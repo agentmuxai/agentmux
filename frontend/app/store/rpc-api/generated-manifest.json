@@ -134,6 +134,11 @@
             "method": "AgentMoveStatusCommand"
         },
         {
+            "command": "agent.retire",
+            "method": "AgentRetireCommand",
+            "opts": "{ timeout: 120000, ...opts }"
+        },
+        {
             "command": "agent.pane.unregister",
             "method": "AgentPaneUnregisterCommand"
         },
@@ -375,7 +380,8 @@
         },
         {
             "command": "block.reveal",
-            "method": "BlockRevealCommand"
+            "method": "BlockRevealCommand",
+            "opts": "{ timeout: 86400000, ...opts }"
         },
         {
             "command": "block.revealed",
@@ -1293,6 +1299,10 @@
         {
             "command": "agent:memory:dreams_list",
             "method": "DreamsListCommand"
+        },
+        {
+            "command": "agent:memory:dreams_metrics",
+            "method": "DreamsMetricsCommand"
         },
         {
             "command": "agent:memory:dream_get",

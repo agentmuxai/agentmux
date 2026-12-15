@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
     onMux: null as ((e: { provider?: string }) => void) | null,
     setServices: null as ((next: Array<{ service: string; state: string }>) => void) | null,
     paneSink: null as ((blockId: string, event: { type: string; outcome?: string }) => void) | null,
+    calls: [] as Array<[string, Record<string, unknown>]>,
+    storedEnv: "" as string,
 }));
 
 vi.mock("@/app/store/global", async () => {
@@ -25,7 +27,33 @@ vi.mock("@/app/store/global", async () => {
         openLink: () => {},
     };
 });
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: {
+        GetAgentContentCommand: (_c: unknown, data: Record<string, unknown>) => {
+            h.calls.push(["get", data]);
+            return Promise.resolve({ content: h.storedEnv });
+        },
+        SetAgentContentCommand: (_c: unknown, data: Record<string, unknown>) => {
+            h.calls.push(["set", data]);
+            return Promise.resolve();
+        },
+        AgentStopCommand: (_c: unknown, data: Record<string, unknown>) => {
+            h.calls.push(["stop", data]);
+            return Promise.resolve();
+        },
+        AgentStartCommand: (_c: unknown, data: Record<string, unknown>) => {
+            h.calls.push(["start", data]);
+            return Promise.resolve({ agent_id: "a1", block_id: "b1" });
+        },
+    },
+}));
 vi.mock("@/app/store/block-meta", () => ({
+    mergeBlockEnv: (_blockId: string, env: Record<string, string>) => {
+        h.calls.push(["merge", env]);
+        h.writeMeta!((prev) => ({ ...prev, "cmd:env": { ...((prev["cmd:env"] as Record<string, string>) ?? {}), ...env } }));
+        return Promise.resolve();
+    },
     setBlockMeta: (_blockId: string, update: Record<string, unknown>) => {
         h.writeMeta!((prev) => ({ ...prev, ...update }));
         return Promise.resolve();
@@ -110,10 +138,12 @@ function mount(over: Record<string, unknown> = {}) {
         account: {
             currentAccount: () => undefined,
             switchCandidates: () => [],
+            bindCandidates: () => [],
             switchToAccount: () => {},
             onBindAccount: () => {},
             onSwitchAccount: () => {},
             signInAnother: () => {},
+            authEmail: () => undefined,
         },
         offline: {
             held,
@@ -151,6 +181,8 @@ const quota = (at: number, resetsAtMs: number) => ({
 });
 
 beforeEach(() => {
+    h.calls.length = 0;
+    h.storedEnv = "";
     h.writeMeta!(() => ({}));
     h.runtimeRow = null;
     h.setServices!([]);
@@ -161,6 +193,107 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     vi.useRealTimers();
+});
+
+describe("useAgentUnavailable: the Google Cloud project", () => {
+    const workspaceAgy = () => ({
+        providerId: () => "agy",
+        account: {
+            currentAccount: () => undefined,
+            switchCandidates: () => [],
+            bindCandidates: () => [],
+            switchToAccount: () => {},
+            onBindAccount: () => {},
+            onSwitchAccount: () => {},
+            signInAnother: () => {},
+            authEmail: () => "me@acme-example.com",
+        },
+    });
+
+    async function openForm() {
+        const c = mount(workspaceAgy());
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 10);
+        const view = c.result().view()!;
+        expect(view.descriptor.primary).toBe("use_cloud_project");
+        expect(view.cloudProject?.open).toBe(false);
+        view.primary.onClick();
+        return c;
+    }
+
+    it("is the primary of a Workspace agy account's starter quota, and opens a form under the sentence", async () => {
+        const c = await openForm();
+        expect(c.result().view()!.cloudProject?.open).toBe(true);
+    });
+
+    it("saves the project into the agent's environment, keeping its other lines, and starts the agent again", async () => {
+        h.storedEnv = "FOO=bar\nGOOGLE_CLOUD_PROJECT=old-project-1\n";
+        const c = await openForm();
+        c.result().view()!.cloudProject!.onSubmit(" proj-12345 ");
+        await vi.advanceTimersByTimeAsync(0);
+        const set = h.calls.find(([name]) => name === "set")![1];
+        expect(set.agent_id).toBe("a1");
+        expect(set.content_type).toBe("env");
+        expect(set.content).toBe("FOO=bar\nAGY_ADC_AUTH=true\nGOOGLE_CLOUD_PROJECT=proj-12345\nGOOGLE_CLOUD_QUOTA_PROJECT=proj-12345\nGOOGLE_CLOUD_LOCATION=global\n");
+        // The pane restarts on its own `cmd:env`, so that carries the project before the restart; its other lines stay.
+        expect(h.calls.map(([name]) => name)).toEqual(["get", "set", "merge", "stop", "start"]);
+        expect(h.calls[3][1]).toEqual({ blockid: "b1", force: false });
+        expect(h.calls[4][1]).toEqual({ agent_id: "a1" });
+        expect(h.readMeta!()["cmd:env"]).toEqual({
+            AGY_ADC_AUTH: "true",
+            GOOGLE_CLOUD_PROJECT: "proj-12345",
+            GOOGLE_CLOUD_QUOTA_PROJECT: "proj-12345",
+            GOOGLE_CLOUD_LOCATION: "global",
+        });
+        // With the project in its environment the agent is no longer on the account's starter quota: the form is gone.
+        expect(c.result().view()?.cloudProject?.open ?? false).toBe(false);
+        expect(c.result().view()?.descriptor.sentence ?? "").not.toContain("starter quota");
+    });
+
+    it("refuses what is not a project ID without touching the agent", async () => {
+        const c = await openForm();
+        c.result().view()!.cloudProject!.onSubmit("Not A Project");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.calls).toEqual([]);
+        expect(c.result().view()!.refused).toContain("not a project ID");
+        expect(c.result().view()!.cloudProject?.open).toBe(true);
+    });
+
+    it("takes srv's starter-quota title for a Workspace account even when no linked account says so (the machine's own sign-in)", async () => {
+        const c = mount({ ...workspaceAgy(), account: { ...workspaceAgy().account, authEmail: () => undefined } });
+        const failure = quota(NOW - 1000, NOW + 86_400_000);
+        c.setFailure({ ...failure, data: { ...failure.data, title: "Antigravity starter quota used up" } });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 10);
+        const view = c.result().view()!;
+        expect(view.descriptor.primary).toBe("use_cloud_project");
+        expect(view.descriptor.sentence).toContain("free starter quota");
+    });
+
+    it("is not offered, and the quota is not called the starter quota, once the agent runs on a Google Cloud project or a key", async () => {
+        for (const env of [{ GOOGLE_CLOUD_PROJECT: "proj-12345", AGY_ADC_AUTH: "true" }, { GEMINI_API_KEY: "vault:k" }]) {
+            h.writeMeta!(() => ({ "cmd:env": env }));
+            const c = mount(workspaceAgy());
+            c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+            c.setVerdict("active");
+            await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 10);
+            const view = c.result().view()!;
+            expect(view.descriptor.sentence).not.toContain("starter quota");
+            expect(view.descriptor.primary).not.toBe("use_cloud_project");
+            cleanup();
+        }
+    });
+
+    it("is not offered to a personal account", async () => {
+        const c = mount({ ...workspaceAgy(), account: { ...workspaceAgy().account, authEmail: () => "me@gmail.com" } });
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 10);
+        const view = c.result().view()!;
+        expect(view.descriptor.secondaries).not.toContain("use_cloud_project");
+        expect(view.cloudProject).toBeUndefined();
+    });
 });
 
 describe("useAgentUnavailable", () => {
@@ -256,10 +389,12 @@ describe("useAgentUnavailable", () => {
             account: {
                 currentAccount: () => personal,
                 switchCandidates: () => [work, personal],
+                bindCandidates: () => [work, personal],
                 switchToAccount,
                 onBindAccount: () => {},
                 onSwitchAccount: () => {},
                 signInAnother: () => {},
+            authEmail: () => undefined,
             },
         });
         await vi.advanceTimersByTimeAsync(0);
@@ -284,10 +419,12 @@ describe("useAgentUnavailable", () => {
             account: {
                 currentAccount: () => personal,
                 switchCandidates: () => [work, personal],
+                bindCandidates: () => [work, personal],
                 switchToAccount,
                 onBindAccount: () => {},
                 onSwitchAccount: () => {},
                 signInAnother: () => {},
+            authEmail: () => undefined,
             },
         });
         await vi.advanceTimersByTimeAsync(0);
@@ -476,10 +613,12 @@ describe("useAgentUnavailable", () => {
             account: {
                 currentAccount: () => expired,
                 switchCandidates: () => [],
+                bindCandidates: () => [],
                 switchToAccount: () => {},
                 onBindAccount: () => {},
                 onSwitchAccount: () => {},
                 signInAnother: () => {},
+            authEmail: () => undefined,
             },
             status: { authUrl: () => null, flowRunning: () => false, relogin, loginViaTerminal: () => Promise.resolve() },
         });
@@ -505,5 +644,32 @@ describe("useAgentUnavailable", () => {
         const click2 = new MouseEvent("click");
         signedOut.result().view()!.primary.onClick(click2);
         expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: true, event: click2 });
+    });
+
+    it("signed out with a linked account it can adopt: Use an existing account binds it", async () => {
+        const onBindAccount = vi.fn();
+        const linked = { id: "acct-1", name: "work", display_name: "Work", status: "valid" };
+        const c = mount({
+            // switchCandidates excludes the linked account while signed out; bindCandidates includes it.
+            account: {
+                currentAccount: () => linked,
+                switchCandidates: () => [],
+                bindCandidates: () => [linked],
+                switchToAccount: () => {},
+                onBindAccount,
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+                authEmail: () => undefined,
+            },
+        });
+        c.setFailure({ at: NOW - 1000, turnAttempted: true, data: { code: "auth", title: "Login required", detail: "", retryable: false } });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("signed_out");
+        const use = view.actions.find((a) => a.id === "use_account");
+        expect(use).toBeDefined();
+        use!.onClick(new MouseEvent("click"));
+        expect(onBindAccount).toHaveBeenCalledTimes(1);
     });
 });

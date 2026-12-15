@@ -6,15 +6,17 @@
 // srv is asked once and each agent's event is followed once.
 
 import { t } from "@/app/i18n/i18n";
-import { isSlowShow, isWorkspaceClosedFailure, revealFailureText, slowShowText } from "@/app/selection/reveal-failure";
+import { isUnplacedShow, isWorkspaceClosedFailure, revealFailureText, slowShowText } from "@/app/selection/reveal-failure";
 import { isFailure } from "@/app/selection/selection-machine";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
 import { reopenParkedWhereItWas, type ParkedReopenDeps } from "@/app/store/agent-parked";
-import { atoms, MOS, pushNotification, removeNotificationById } from "@/app/store/global";
+import { atoms, MOS, pushNotification, removeNotificationById, workspace } from "@/app/store/global";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { WorkspaceService } from "@/app/store/services";
+import { setActiveTab } from "@/app/store/tab-actions";
 import { isSharedFolderRefusal, OPEN_ASK_META } from "@/app/store/shared-folder-open";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { createRoot } from "solid-js";
@@ -98,6 +100,30 @@ export async function openAgentInActiveTab(
     }
 }
 
+/** Open an agent in a tab of its own: a tab per agent, the agent starting in it. My Agents and the Swarm use
+ *  `openAgentInActiveTab`; this is for a caller arranging several agents (Move in's ready step), where each one
+ *  gets the tab the spec asks for. Resolves to why srv refused, as `openAgentInActiveTab` does. */
+export async function openAgentInNewTab(agent: Pick<AgentRuntime, "agent_id" | "name">): Promise<string | undefined> {
+    const ws = workspace();
+    if (!ws) return t("agentRuntime.noWindow");
+    noteOpenedByPerson(agent.agent_id);
+    const stopStartingNotice = noteStarting(agent.name, agent.agent_id);
+    try {
+        const tabId = await WorkspaceService.CreateTab(ws.oid, agent.name, false, false);
+        // Show the new tab before the open: a layout update for a tab whose model is not mounted yet is missed,
+        // which would leave the agent's pane created on the server and invisible here (see editor-open.ts).
+        await setActiveTab(tabId);
+        await RpcApi.AgentOpenCommand(TabRpcClient, { agent_id: agent.agent_id, tab_id: tabId, focus: true });
+        return undefined;
+    } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        console.warn(`[agent-runtime] opening ${agent.name} in a new tab failed`, e);
+        return message;
+    } finally {
+        stopStartingNotice();
+    }
+}
+
 /** srv held the open for a shared folder: an agent pane asks the person in place, then opens the agent into itself. */
 async function askInAPane(agent: Pick<AgentRuntime, "agent_id" | "name">, refusal: string): Promise<string | undefined> {
     try {
@@ -157,10 +183,10 @@ const parkedDeps = (open: (tabId: string) => Promise<unknown>, name: string): Pa
         if (!isFailure(result)) return { ok: true };
         // A newer reveal took over: it shows the pane, and says why itself when it cannot.
         if (result.reason === "superseded") return { ok: false, superseded: true };
-        // The attach worked, so the pane is back; the reveal only ran out of time waiting for a slow window. Not a
-        // failure of the open, and not an error on anyone's row: one neutral notice. No reveal stays pending after
-        // the deadline, so the notice does not promise the pane will show by itself.
-        if (isSlowShow(result)) {
+        // The attach worked, so the pane is back; this window's copy still says it is parked, so it has no pane to
+        // show yet. Not a failure of the open, and not an error on anyone's row: one neutral notice. A reveal that
+        // is only slow does not end here: it goes on waiting and says what for, in its own notice.
+        if (isUnplacedShow(result)) {
             noteSlowShow(name);
             return { ok: true };
         }

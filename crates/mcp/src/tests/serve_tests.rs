@@ -38,12 +38,13 @@ fn rig() -> Rig {
     let started = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let dropped_by_runner = Arc::clone(&dropped);
-    let runner: Arc<dyn ToolRunner> = Arc::new(move |params: Value| -> CallFuture {
+    let runner: Arc<dyn ToolRunner> = Arc::new(move |params: Value, client: ClientInfo| -> CallFuture {
         let name = params["name"].as_str().unwrap_or("").to_string();
         let started = Arc::clone(&started);
         let dropped = Arc::clone(&dropped_by_runner);
         Box::pin(async move {
             match name.as_str() {
+                "Who" => Ok(format!("client {}", client.name)),
                 // Async work that never ends, and says when it is dropped.
                 "Track" => {
                     let _flag = SetOnDrop(dropped);
@@ -284,6 +285,20 @@ fn deadlines_are_under_the_clis_idle_limit_and_longer_for_tools_that_wait() {
         call_deadline("Terminal", &json!({ "timeout_ms": 9_999_999_999u64 })),
         Duration::from_secs(29 * 60)
     );
+}
+
+#[tokio::test]
+async fn initialize_tells_the_tools_which_client_they_answer() {
+    let mut r = rig();
+    r.send(json!({
+        "jsonrpc": "2.0", "id": "init",
+        "method": "initialize",
+        "params": { "clientInfo": { "name": "dsh-mcp-client" } }
+    }))
+    .await;
+    assert_eq!(r.next().await["id"], "init");
+    r.call(1, "Who", "").await;
+    assert_eq!(Rig::text(&r.next().await), "client dsh-mcp-client");
 }
 
 #[test]

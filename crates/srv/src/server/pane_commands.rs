@@ -16,13 +16,13 @@ use serde_json::Value;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     AgentMoveAnswer, AgentPaneUnregisterResult, AgentTakeoverResult, CommandAgentBringBackData, CommandAgentMoveHereData,
-    CommandAgentMoveStatusData, CommandAgentMoveToComputerData, CommandAgentPaneUnregisterData, CommandAgentTakeoverData,
-    COMMAND_AGENT_BRING_BACK, COMMAND_AGENT_MOVE_HERE, COMMAND_AGENT_MOVE_STATUS, COMMAND_AGENT_MOVE_TO_COMPUTER,
+    CommandAgentMoveStatusData, CommandAgentMoveToComputerData, CommandAgentPaneUnregisterData, CommandAgentRetireData, CommandAgentTakeoverData,
+    COMMAND_AGENT_BRING_BACK, COMMAND_AGENT_MOVE_HERE, COMMAND_AGENT_MOVE_STATUS, COMMAND_AGENT_MOVE_TO_COMPUTER, COMMAND_AGENT_RETIRE,
     COMMAND_AGENT_PANE_UNREGISTER, COMMAND_AGENT_TAKEOVER,
 };
 
 use super::agent_move_here::move_here;
-use super::app_api::{agent_handover, agent_move};
+use super::app_api::{agent_handover, agent_move, agent_retire};
 use super::agent_takeover::{take_over, TakeoverRequest};
 use super::reactive::{unregister_pane, UnregisterRequest};
 use super::AppState;
@@ -89,6 +89,18 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             ctx.operator_only("only the operator's window brings an agent back")?;
             let req = serde_json::from_value(serde_json::json!({ "agent": cmd.agent, "force": cmd.force.unwrap_or(false) })).map_err(|e| e.to_string())?;
             Ok(AgentMoveAnswer { answer: answer(agent_handover::handle_agent_bring_back(axum::extract::State(state), None, axum::Json(req)).await).await? })
+        }
+    });
+    let retire_state = state.clone();
+    engine.register_typed(COMMAND_AGENT_RETIRE, move |cmd: CommandAgentRetireData, ctx| {
+        let state = retire_state.clone();
+        async move {
+            ctx.operator_only("only the operator's window keeps or restores a retired agent")?;
+            if !matches!(cmd.step.as_str(), "retired" | "retire_keep" | "retire_restore") {
+                return Err(format!("agent.retire: {:?} is not a step the window takes (retired, retire_keep, retire_restore)", cmd.step));
+            }
+            let req = serde_json::from_value(serde_json::json!({ "step": cmd.step, "agent": cmd.agent })).map_err(|e| e.to_string())?;
+            Ok(AgentMoveAnswer { answer: answer(agent_retire::handle_agent_retire(axum::extract::State(state), None, axum::Json(req)).await).await? })
         }
     });
     let status_state = state.clone();

@@ -163,6 +163,7 @@ export const WpsEvent = {
     AgentReactiveRegistered: "agent:reactive-registered",
     AgentReactiveUnregistered: "agent:reactive-unregistered",
     AgentsChanged: "agents:changed",
+    DreamsChanged: "dreams:changed",
     /** An Audit row was written; the Audit asks `audit.query` for the newest rows (crates/srv-core/src/backend/audit_live.rs). */
     AuditChanged: "audit:changed",
     HistorySessionsChanged: "history:sessions:changed",

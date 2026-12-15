@@ -10,6 +10,8 @@ export type DropAt = 0 | 1 | 2 | 3 | 4;
 export const SUMMARY_ID = "agentmux:summary";
 /** The Graphics item's id: the one place the status bar says that this window's page is busy. */
 export const GPU_ID = "agentmux:gpu";
+/** The dreams item's id: kept while a retirement counts down, because the countdown has a veto and no other row says it runs. */
+export const DREAMS_ID = "agentmux:dreams";
 /** The token count's id: the item that carries the dot for AgentMux's own failing model calls. */
 export const TOKEN_USAGE_ID = "agentmux:token-usage";
 
@@ -19,18 +21,21 @@ export const TOKEN_USAGE_ID = "agentmux:token-usage";
  * has gone before the last tier); the others keep their own. The token count is kept in the same way while AgentMux's
  * own model calls are failing, because its red dot is the only place that says so: from the tier it would go at, it
  * shrinks to the dot (StatusBar.scss). The Graphics item is kept in the same way while this window's page is busy,
- * because its red colour is the only place that says so.
+ * because its red colour is the only place that says so. The dreams item is kept while a retirement counts down (it
+ * shrinks to its icon and total, StatusBar.scss).
  */
 export function slotDropAt(
     id: string,
     base: DropAt | undefined,
     waiting: boolean,
     failing = false,
-    busy = false
+    busy = false,
+    counting = false
 ): DropAt | undefined {
     if (id === SUMMARY_ID && waiting) return undefined;
     if (id === TOKEN_USAGE_ID && failing) return undefined;
     if (id === GPU_ID && busy) return undefined;
+    if (id === DREAMS_ID && counting) return undefined;
     return base;
 }
 

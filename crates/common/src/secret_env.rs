@@ -15,7 +15,7 @@
 //! block, which is what another process reads, so removing the variable there
 //! is enough.
 //!
-//! The two startup secrets are moved out of the environment as the first thing
+//! The startup secrets are moved out of the environment as the first thing
 //! srv and the host do ([`stash_startup_secrets`]), before they start anything,
 //! so no process they spawn inherits them; the code that needs a value takes it
 //! from the stash with [`take`].
@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// What the launcher hands srv and the host in their environment.
-pub const STARTUP_SECRETS: &[&str] = &["AGENTMUX_AUTH_KEY", "AGENTMUX_HOST_REG_SECRET"];
+pub const STARTUP_SECRETS: &[&str] = &["AGENTMUX_AUTH_KEY", "AGENTMUX_HOST_REG_SECRET", "AGENTMUX_CLIENT_KEY"];
 
 static STASH: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 

@@ -76,20 +76,104 @@ const CHUNK_GAP: Duration = Duration::from_millis(15);
 const POLL: Duration = Duration::from_millis(200);
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const MAX_TIMEOUT_MS: u64 = 600_000;
+/// Room left inside a client's tool-call budget for the call's setup, its
+/// last poll and the answer. The wait cap is the client's limit minus this.
+const CLIENT_WAIT_MARGIN_MS: u64 = 20_000;
+
+/// An MCP client whose own tool-call timeout is shorter than the wait a tool
+/// can be asked for. The protocol does not carry that limit, so it is known
+/// here from the client's `initialize` name.
+struct ClientCallLimit {
+    client: &'static str,
+    limit_ms: u64,
+}
+
+const SHORT_TOOL_CALL_CLIENTS: &[ClientCallLimit] = &[
+    ClientCallLimit { client: "dsh-mcp-client", limit_ms: 60_000 },
+];
+
+/// `timeout_ms` as asked for and as this client can be made to wait.
+#[derive(Clone, Debug, PartialEq)]
+struct WaitTimeout {
+    requested_ms: u64,
+    effective_ms: u64,
+    client_limit_ms: Option<u64>,
+}
+
+impl WaitTimeout {
+    fn was_clamped(&self) -> bool {
+        self.effective_ms < self.requested_ms
+    }
+
+    /// When this wait's budget starts. For a client with a known tool-call
+    /// limit it starts at the call's entry, so setup cannot push the answer
+    /// past that limit. Any other client keeps the old behaviour: the budget
+    /// starts when polling starts, so setup never eats into the wait.
+    fn budget_started(&self, call_started: Instant, polling_started: Instant) -> Instant {
+        if self.client_limit_ms.is_some() { call_started } else { polling_started }
+    }
+
+    /// The note on a clamped answer: the caller must know its wait ended
+    /// early, why, and that it can call again.
+    fn clamp_note(&self) -> String {
+        let limit_s = self.client_limit_ms.unwrap_or(0) / 1000;
+        format!(
+            "This MCP client stops a tool call after {limit_s} s, so the wait was clamped from {} s to {} s and returned before that limit. Call again to keep waiting.",
+            self.requested_ms / 1000,
+            self.effective_ms / 1000,
+        )
+    }
+}
+
+fn wait_timeout(arguments: &Value, client: &str) -> WaitTimeout {
+    wait_timeout_or(arguments, client, DEFAULT_TIMEOUT_MS)
+}
+
+fn wait_timeout_or(arguments: &Value, client: &str, default_ms: u64) -> WaitTimeout {
+    let requested_ms = arguments
+        .get("timeout_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(default_ms)
+        .min(MAX_TIMEOUT_MS);
+    let client_limit_ms = SHORT_TOOL_CALL_CLIENTS
+        .iter()
+        .find(|c| c.client == client)
+        .map(|c| c.limit_ms);
+    let cap = client_limit_ms
+        .map(|limit| limit.saturating_sub(CLIENT_WAIT_MARGIN_MS))
+        .unwrap_or(MAX_TIMEOUT_MS);
+    WaitTimeout { requested_ms, effective_ms: requested_ms.min(cap), client_limit_ms }
+}
+
+/// Marks a timeout that returned early because of the client's own limit.
+fn add_timeout_clamp(out: &mut Value, wait: &WaitTimeout) {
+    if !wait.was_clamped() {
+        return;
+    }
+    out["requested_timeout_ms"] = json!(wait.requested_ms);
+    out["timeout_ms"] = json!(wait.effective_ms);
+    out["clamped"] = json!(true);
+    let note = wait.clamp_note();
+    let note = match out.get("note").and_then(Value::as_str) {
+        Some(existing) => format!("{existing} {note}"),
+        None => note,
+    };
+    out["note"] = json!(note);
+}
 /// Enough to cover a whole run's output; the result is cut to `MAX_RUN_LINES`.
 const READ_ALL_LINES: u32 = 20_000;
 const MAX_RUN_LINES: usize = 400;
 
-pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+pub(super) async fn call(name: &str, arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> Result<String> {
     match name {
         "Terminal" => {
             let action = arguments.get("action").and_then(|v| v.as_str()).unwrap_or("");
             let out = match action {
                 "open" => open(arguments, cx).await?,
-                "type" => type_action(arguments, cx).await?,
+                "type" => type_action(arguments, client_name, cx).await?,
                 "read" => read_action(arguments, cx).await?,
-                "wait" => wait_action(arguments, cx).await?,
-                "run" => run_action(arguments, cx).await?,
+                "wait" => wait_action(arguments, client_name, cx).await?,
+                "run" => run_action(arguments, client_name, cx).await?,
                 "close" => close(arguments, cx).await?,
                 "connections" => return shell::call("ConnList", arguments, cx).await,
                 "" => anyhow::bail!("missing required parameter: action (one of {})", ACTIONS.join(", ")),
@@ -272,7 +356,9 @@ async fn close(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
 
 // ── type ─────────────────────────────────────────────────────────────────
 
-async fn type_action(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
+async fn type_action(arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> Result<Value> {
+    let started = Instant::now();
+    let wait = wait_timeout(arguments, client_name);
     let id = resolve(arguments, cx).await?;
     let text = arguments.get("text").and_then(|v| v.as_str()).unwrap_or("");
     let keys = key_list(arguments)?;
@@ -312,7 +398,7 @@ async fn type_action(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
         // Skip the echo of typed text, one line per line typed (whether or
         // not the last was submitted): keys or a bare Enter echo no line of
         // their own.
-        let waited = wait_on(arguments, cx, &id, start, text.lines().count()).await?;
+        let waited = wait_on(arguments, cx, &id, start, text.lines().count(), started, wait).await?;
         out["wait"] = waited;
     } else {
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -604,14 +690,16 @@ pub(super) fn strip_ansi(s: &str) -> String {
 
 // ── wait ─────────────────────────────────────────────────────────────────
 
-async fn wait_action(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
+async fn wait_action(arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> Result<Value> {
+    let started = Instant::now();
+    let wait = wait_timeout(arguments, client_name);
     let id = resolve(arguments, cx).await?;
     let since = match arguments.get("since").and_then(|v| v.as_u64()) {
         Some(s) => s,
         None if known(&id).kind == Kind::Pty => read_log(cx, &id, None, 1).await?.end,
         None => 0,
     };
-    let mut out = wait_on(arguments, cx, &id, since, 0).await?;
+    let mut out = wait_on(arguments, cx, &id, since, 0, started, wait).await?;
     out["terminal"] = json!(id);
     Ok(out)
 }
@@ -645,13 +733,31 @@ fn parse_until(arguments: &Value) -> Result<Until> {
 /// Blocks (polling srv) until the condition holds or the timeout passes.
 /// `echo_lines`: the output starts with the echo of that many lines just
 /// typed, which a pattern must not match (`type` with `text`).
-async fn wait_on(arguments: &Value, cx: &ToolCtx<'_>, id: &str, since: u64, echo_lines: usize) -> Result<Value> {
+async fn wait_on(
+    arguments: &Value,
+    cx: &ToolCtx<'_>,
+    id: &str,
+    since: u64,
+    echo_lines: usize,
+    started: Instant,
+    wait: WaitTimeout,
+) -> Result<Value> {
+    wait_on_with_timeout(arguments, cx, id, since, echo_lines, started, wait).await
+}
+
+/// The polling loop. `started` and `wait` are the whole call's budget, so
+/// time spent resolving the terminal and reading its cursor counts against
+/// the same limit; tests pass a short budget without waiting out the cap.
+async fn wait_on_with_timeout(
+    arguments: &Value,
+    cx: &ToolCtx<'_>,
+    id: &str,
+    since: u64,
+    echo_lines: usize,
+    started: Instant,
+    wait: WaitTimeout,
+) -> Result<Value> {
     let until = parse_until(arguments)?;
-    let timeout_ms = arguments
-        .get("timeout_ms")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(DEFAULT_TIMEOUT_MS)
-        .min(MAX_TIMEOUT_MS);
     let quiet_ms = arguments.get("quiet_ms").and_then(|v| v.as_u64()).unwrap_or(1500);
     let background = known(id).kind == Kind::Background;
     let exit = matches!(until, Until::Exit);
@@ -661,8 +767,8 @@ async fn wait_on(arguments: &Value, cx: &ToolCtx<'_>, id: &str, since: u64, echo
     // A wait only reads: it never probes (that would type into whatever is
     // running). Without a known family, any shell's prompt counts.
     let family = known(id).family;
-    let started = Instant::now();
-    let deadline = started + Duration::from_millis(timeout_ms);
+    let started = wait.budget_started(started, Instant::now());
+    let deadline = started + Duration::from_millis(wait.effective_ms);
     // Quiet means no new bytes, not text of the same length: a spinner that
     // keeps overwriting one line is still printing.
     let mut last_end = u64::MAX;
@@ -713,11 +819,15 @@ async fn wait_on(arguments: &Value, cx: &ToolCtx<'_>, id: &str, since: u64, echo
                 return Ok(out);
             }
             if Instant::now() >= deadline {
-                return Ok(json!({ "how": "timeout", "elapsed_ms": elapsed, "since": log.end, "tail": tail(&text, 20) }));
+                let mut out = json!({ "how": "timeout", "elapsed_ms": elapsed, "since": log.end, "tail": tail(&text, 20) });
+                add_timeout_clamp(&mut out, &wait);
+                return Ok(out);
             }
         }
         if Instant::now() >= deadline {
-            return Ok(json!({ "how": "timeout", "elapsed_ms": started.elapsed().as_millis() as u64 }));
+            let mut out = json!({ "how": "timeout", "elapsed_ms": started.elapsed().as_millis() as u64 });
+            add_timeout_clamp(&mut out, &wait);
+            return Ok(out);
         }
         tokio::time::sleep(POLL).await;
     }
@@ -969,14 +1079,20 @@ const NEVER_STARTED: Duration = Duration::from_secs(15);
 /// first), waits for it to end, and returns its output as srv cleaned it of the
 /// Vault values, with its exit code. A job that outlasts `timeout_ms` keeps running
 /// as a background job.
-async fn run_with_secrets(arguments: &Value, command: &str, cx: &ToolCtx<'_>) -> Result<Value> {
+async fn run_with_secrets(
+    arguments: &Value,
+    command: &str,
+    cx: &ToolCtx<'_>,
+    started: Instant,
+    wait: WaitTimeout,
+) -> Result<Value> {
     if command.contains('\n') {
         anyhow::bail!("run takes one command line; join steps with && (or put them in a script file)");
     }
     let mut args = arguments.clone();
     args["cmd"] = json!(command);
     let created = shell::create(&args, cx).await?;
-    let mut out = wait_for_job(arguments, created.shell_id, cx).await?;
+    let mut out = wait_for_job(arguments, created.shell_id, cx, started, wait).await?;
     if let Some(a) = created.approval {
         out["approval"] = json!(a);
     }
@@ -984,14 +1100,19 @@ async fn run_with_secrets(arguments: &Value, command: &str, cx: &ToolCtx<'_>) ->
 }
 
 /// Waits for job `id`, started by [`run_with_secrets`], and returns its output.
-async fn wait_for_job(arguments: &Value, id: String, cx: &ToolCtx<'_>) -> Result<Value> {
+async fn wait_for_job(
+    arguments: &Value,
+    id: String,
+    cx: &ToolCtx<'_>,
+    started: Instant,
+    wait: WaitTimeout,
+) -> Result<Value> {
     remember(&id, Kind::Background, arg_str(arguments, "connection").map(str::to_string));
     if captures(arguments) {
         CAPTURES.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone());
     }
-    let timeout_ms = arguments.get("timeout_ms").and_then(|v| v.as_u64()).unwrap_or(120_000).min(MAX_TIMEOUT_MS);
-    let started = Instant::now();
-    let deadline = started + Duration::from_millis(timeout_ms);
+    let started = wait.budget_started(started, Instant::now());
+    let deadline = started + Duration::from_millis(wait.effective_ms);
     let base = cx.local_url.trim_end_matches('/').to_string();
     // Proves which agent is asking: the output is the pane's own. Signed afresh for each poll, since srv
     // refuses a signature older than five minutes and a wait can be longer.
@@ -1050,7 +1171,7 @@ async fn wait_for_job(arguments: &Value, id: String, cx: &ToolCtx<'_>) -> Result
             return Ok(done);
         }
         if Instant::now() >= deadline {
-            return Ok(json!({
+            let mut out = json!({
                 "terminal": id,
                 "how": "timeout",
                 "running": true,
@@ -1061,7 +1182,9 @@ async fn wait_for_job(arguments: &Value, id: String, cx: &ToolCtx<'_>) -> Result
                 } else {
                     "Still running as a background job: wait with until \"exit\" waits for it; close stops it."
                 },
-            }));
+            });
+            add_timeout_clamp(&mut out, &wait);
+            return Ok(out);
         }
         tokio::time::sleep(POLL).await;
     }
@@ -1111,7 +1234,9 @@ async fn run_background(arguments: &Value, command: &str, cx: &ToolCtx<'_>) -> R
     Ok(out)
 }
 
-async fn run_action(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
+async fn run_action(arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> Result<Value> {
+    let started = Instant::now();
+    let wait = wait_timeout_or(arguments, client_name, 120_000);
     let command = arg_str(arguments, "command").ok_or_else(|| anyhow::anyhow!("run needs command"))?;
     let background = arguments.get("background").and_then(|v| v.as_bool()).unwrap_or(false);
     check_run_arguments(arguments)?;
@@ -1119,7 +1244,7 @@ async fn run_action(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
     // line would be typed there with the value in the environment's reach, and its output
     // read back from the screen): it runs as a job whose output srv cleans of the values.
     if !background && gives_secrets(arguments) {
-        return run_with_secrets(arguments, command, cx).await;
+        return run_with_secrets(arguments, command, cx, started, wait).await;
     }
     if background {
         return run_background(arguments, command, cx).await;
@@ -1157,13 +1282,8 @@ async fn run_action(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let start = read_log(cx, &id, None, 1).await?.end;
     write(cx, &id, &format!("{}\r", with_exit_marker(&line, family, &nonce))).await?;
-    let timeout_ms = arguments
-        .get("timeout_ms")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(120_000)
-        .min(MAX_TIMEOUT_MS);
-    let started = Instant::now();
-    let deadline = started + Duration::from_millis(timeout_ms);
+    let started = wait.budget_started(started, Instant::now());
+    let deadline = started + Duration::from_millis(wait.effective_ms);
     loop {
         let log = read_log(cx, &id, Some(start), READ_ALL_LINES).await?;
         let text = strip_ansi(&log.content);
@@ -1181,13 +1301,15 @@ async fn run_action(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
             }));
         }
         if Instant::now() >= deadline {
-            return Ok(json!({
+            let mut out = json!({
                 "terminal": id,
                 "how": "timeout",
                 "note": "Still running (or waiting for input). Read it, type into it, or send keys [\"Ctrl+C\"].",
                 "tail": tail(&text, 20),
                 "since": log.end,
-            }));
+            });
+            add_timeout_clamp(&mut out, &wait);
+            return Ok(out);
         }
         tokio::time::sleep(POLL).await;
     }

@@ -62,6 +62,7 @@ fn checked(store: &Store, account_id: &str, reference: &SecretRef) -> Result<(Va
 
 /// Puts a new key in the entry, leaving its label, fields and tags as they are.
 pub fn replace(store: &Store, account_id: &str, reference: &SecretRef, key: &str) -> Result<SecretRef, String> {
+    let _writing = super::write_lock();
     let (row, link_id) = checked(store, account_id, reference)?;
     if row.kind != "api-key" { return Err("the account key entry is not an api-key entry".into()); }
     let kept = super::versions::of(&row, super::PERSON, "replaced");

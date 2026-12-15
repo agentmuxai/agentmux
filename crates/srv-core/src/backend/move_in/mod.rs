@@ -6,15 +6,22 @@
 //! them, the inventory a dry run reports, and the plan other steps read), then the ingest into the store.
 
 pub mod canonical;
+pub mod create;
 pub mod domains;
+pub mod dream;
+pub mod environment;
 pub mod ingest;
 pub mod inventory;
+pub mod manifest;
+pub mod ongoing;
 pub mod parsers;
 pub mod plan;
 pub mod secrets;
 pub mod session;
 pub mod stores;
 pub mod team;
+pub mod threads;
+pub mod vault_store;
 
 pub use inventory::Inventory;
 pub use session::{Message, Role, Session};

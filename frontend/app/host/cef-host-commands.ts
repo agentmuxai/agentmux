@@ -329,6 +329,8 @@ export const cefApprovals: ApprovalHostApi = {
     vaultConfirmStatus: () => invokeCommand("vault_confirm_status", {}),
     vaultConfirmPassphrase: (args) => invokeCommand("vault_confirm_passphrase", args),
     vaultExport: (args) => invokeCommand("vault_export", args),
+    vaultKeyBackup: (args) => invokeCommand("vault_key_backup", args),
+    vaultKeyRestore: (args) => invokeCommand("vault_key_restore", args),
     vaultImport: (args) => invokeCommand("vault_import", args),
     vaultImportDelete: (args) => invokeCommand("vault_import_delete", args),
 };

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __resetTabSwitchCover, beginTabSwitchCover, revealTabSwitchCover } from "@/app/store/tab-switch-cover";
 import {
     BACKGROUND_DELAY_MS,
     FRAME_BUDGET_MS,
@@ -43,12 +44,45 @@ beforeEach(() => {
         frames = [];
     });
     vi.spyOn(performance, "now").mockImplementation(() => clock);
+    __resetTabSwitchCover();
     __resetStreamSchedulerForTests();
 });
 afterEach(() => {
     __resetStreamSchedulerForTests();
+    __resetTabSwitchCover();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+});
+
+describe("the tab-switch cover animation gets the frames", () => {
+    it("flushes at most one pane a frame behind the opaque cover, none while it fades, and resumes after", () => {
+        const order: string[] = [];
+        beginTabSwitchCover("tab-2");
+        for (const id of ["a", "b", "c"]) requestStreamFlush(id, () => order.push(id));
+        frame();
+        expect(order).toEqual(["a"]);
+        frame();
+        expect(order).toEqual(["a", "b"]);
+        // The reveal's animation frames: nothing flushes until the cover has left the screen.
+        revealTabSwitchCover(1);
+        frame();
+        expect(order).toEqual(["a", "b"]);
+        __resetTabSwitchCover();
+        frame();
+        expect(order).toEqual(["a", "b", "c"]);
+    });
+
+    it("holds a request made during the fade until the cover is gone", () => {
+        beginTabSwitchCover("tab-2");
+        revealTabSwitchCover(1);
+        let flushed = 0;
+        requestStreamFlush("a", () => flushed++);
+        frame();
+        expect(flushed).toBe(0);
+        __resetTabSwitchCover();
+        frame();
+        expect(flushed).toBe(1);
+    });
 });
 
 describe("the lab's flush counter", () => {

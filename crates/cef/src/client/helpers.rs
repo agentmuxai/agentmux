@@ -940,16 +940,16 @@ pub(crate) fn register_ipc_with_backend(
     ipc_port: u16,
     ipc_token: &str,
     host_reg_secret: &str,
-) {
-    let Some(addr) = parse_web_endpoint(web_endpoint, "register_ipc_with_backend") else {
-        return;
-    };
-    let body = service_body("host_ipc", "Register", serde_json::json!([ipc_port, ipc_token, host_reg_secret]));
+) -> Option<String> {
+    let addr = parse_web_endpoint(web_endpoint, "register_ipc_with_backend")?;
+    let body = service_body("host_ipc", "Register", serde_json::json!([ipc_port, ipc_token, host_reg_secret, env!("CARGO_PKG_VERSION")]));
     match service_call(addr, auth_key, &body) {
         Ok(r) if r.status_ok() => {
             dlog("register_ipc_with_backend: srv acknowledged host_ipc.Register");
             // srv cleared the sign-in forms it knew of when it took the registration.
             crate::browser_pane::signin_notice::resend_forms();
+            // Its answer carries the window credential of this srv start.
+            return r.data_string("window_key");
         }
         Ok(r) => tracing::error!(
             response = %r.first_line(),
@@ -970,6 +970,7 @@ pub(crate) fn register_ipc_with_backend(
             "[register_ipc_with_backend] connect failed — srv will not be able to proxy UI-automation calls to this host until a future retry succeeds"
         ),
     }
+    None
 }
 
 /// Flush the session snapshot to srv, synchronously, for an OS shutdown.

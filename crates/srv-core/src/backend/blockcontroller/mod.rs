@@ -35,6 +35,7 @@ pub mod durable_tmux;
 pub mod health;
 pub mod loop_stop;
 pub mod msp;
+mod msp_sandbox;
 pub mod msp_protocol;
 pub mod msp_session;
 pub mod persistent;
@@ -394,6 +395,12 @@ pub trait Controller: Send + Sync {
     /// the Stop button's: `send_input(SIGINT)`, which kills the process (the session resumes at the next message).
     fn interrupt_turn(&self) -> Result<(), String> {
         self.send_input(BlockInputUnion::signal("SIGINT"), None)
+    }
+
+    /// [`Self::interrupt_turn`], for a turn the Supervisor found stuck: a controller that records why it ended the turn says
+    /// so as the Supervisor's, and answers `Err` when no turn is in flight.
+    fn interrupt_stuck_turn(&self) -> Result<(), String> {
+        self.interrupt_turn()
     }
 
     /// Ask the harness to end the turn in progress and keep its session, as the protocol offers it (ACP's `session/cancel`).

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{blank, has_table, ms_of, open_sqlite, push};
+use super::{blank, has_table, ms_of, open_sqlite, push, ParseReport, Parsed};
 use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
@@ -23,19 +23,20 @@ pub fn session_sources(global_storage: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-pub fn parse(db: &Path) -> Result<Vec<Session>, String> {
-    let mut out = Vec::new();
-    parse_into(db, &mut |session| out.push(session))?;
-    Ok(out)
+pub fn parse(db: &Path) -> Result<Parsed, String> {
+    let mut sessions = Vec::new();
+    let warnings = parse_into(db, &mut |session| sessions.push(session))?;
+    Ok(Parsed { sessions, warnings })
 }
 
-/// One session at a time.
-pub fn parse_into(db: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String> {
+/// One session at a time; a database has no line records to skip, so it reports no per-line warnings.
+pub fn parse_into(db: &Path, f: &mut dyn FnMut(Session)) -> Result<Vec<ParseReport>, String> {
     if db.file_name().and_then(|n| n.to_str()) == Some("state.vscdb") {
-        composers(db, f)
+        composers(db, f)?;
     } else {
-        search_index(db, f)
+        search_index(db, f)?;
     }
+    Ok(Vec::new())
 }
 
 /// One session per composer, from the JSON kept in `cursorDiskKV`.
@@ -201,8 +202,9 @@ mod tests {
     #[test]
     fn a_composer_reads_in_header_order() {
         let dir = tempfile::tempdir().unwrap();
-        let sessions = parse(&store(dir.path())).unwrap();
-        let s = &sessions[0];
+        let parsed = parse(&store(dir.path())).unwrap();
+        assert!(parsed.warnings.is_empty());
+        let s = &parsed.sessions[0];
         assert_eq!(s.session_id, "c1");
         assert_eq!(s.messages.len(), 2);
         assert_eq!((s.messages[0].role, s.messages[0].text.as_str()), (Role::User, "why is it slow?"));

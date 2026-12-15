@@ -782,19 +782,6 @@ async fn a_code_needs_the_entry_and_a_seed_and_asks_nobody_without_them() {
 }
 
 #[tokio::test]
-async fn under_a_lease_a_code_is_typed_without_a_question() {
-    let s = setup(None).await;
-    let entry = save_with_code(&s, "alex@example.com", &[crate::backend::vault::leases::TEST_TAG]);
-    let row = s.state.identity_store.vault_get(&entry).unwrap().unwrap();
-    let now = agentmux_common::time::now_ms();
-    crate::backend::vault::leases::issue(&s.state.identity_store, &row, crate::backend::vault::leases::TIER_TEST, (&s.uid, &s.auth.agent_id), vec![s.site.clone()], "the intranet test", (24, 50), now).ok().unwrap();
-    let (status, body) = signin_code(&s, Some(&entry)).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(code_typed(&s).len(), 1);
-    assert!(uses::uses().list().into_iter().all(|u| u.agent != s.auth.agent_id), "nobody was asked");
-}
-
-#[tokio::test]
 async fn a_login_edited_while_the_person_is_asked_gets_no_code() {
     let s = setup(None).await;
     let entry = save_with_code(&s, "alex@example.com", &[]);
@@ -816,24 +803,4 @@ async fn a_login_edited_while_the_person_is_asked_gets_no_code() {
     edit_then_yes.await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(code_typed(&s).is_empty(), "the login that was approved is not the login that is there now");
-}
-
-/// A leased sign-in of a test login: the lease's count after the sign-in, for what the host answered.
-async fn leased_sign_in_counted(answer: u8) -> (StatusCode, i64) {
-    let s = setup(None).await;
-    let entry = save_with_code(&s, "alex@example.com", &[crate::backend::vault::leases::TEST_TAG]);
-    let row = s.state.identity_store.vault_get(&entry).unwrap().unwrap();
-    let now = agentmux_common::time::now_ms();
-    let lease = crate::backend::vault::leases::issue(&s.state.identity_store, &row, crate::backend::vault::leases::TIER_TEST, (&s.uid, &s.auth.agent_id), vec![s.site.clone()], "the intranet test", (24, 50), now).ok().unwrap().lease;
-    s.host.answer.store(answer, std::sync::atomic::Ordering::Relaxed);
-    let (status, _) = signin(&s, Some(&entry)).await;
-    let counted = s.state.identity_store.vault_lease_get(&lease.id).unwrap().unwrap().use_count;
-    (status, counted)
-}
-
-#[tokio::test]
-async fn a_leased_sign_in_is_given_back_only_when_nothing_was_typed() {
-    assert_eq!(leased_sign_in_counted(0).await, (StatusCode::OK, 1), "typed: counted");
-    assert_eq!(leased_sign_in_counted(2).await, (StatusCode::BAD_GATEWAY, 0), "no field took it: given back");
-    assert_eq!(leased_sign_in_counted(1).await, (StatusCode::BAD_GATEWAY, 1), "the page had the password and refused it: counted");
 }

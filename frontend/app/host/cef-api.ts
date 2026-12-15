@@ -8,6 +8,7 @@
 // the React app bootstraps.
 
 import { invokeCommand, listenEvent } from "@/app/platform/ipc";
+import { invokeLaneOnly } from "@/app/platform/ipc-query";
 import type { HostKey } from "@/app/keybindings/host-keys";
 import type { MenuKey } from "@/app/keybindings/menu-keys";
 import type { HealthPayload } from "@/app/store/health-signals";
@@ -144,6 +145,7 @@ function cachedValueApi() {
     return {
         // --- Synchronous getters (return cached values) ---
         getAuthKey: () => cachedValues!.authKey,
+        getWindowKey: () => invokeLaneOnly<string>("get_window_key"),
         // A plain reload drops the IPC creds cef-init.ts strips from the URL.
         reloadWindow: reloadKeepingHostCredentials,
         getIsDev: () => cachedValues!.isDev,

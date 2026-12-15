@@ -13,15 +13,26 @@
 // the status bar.
 .notification,
 .notification-bubble {
+    // The corner controls (copy, close, and the pin or lock) are one size in one row, centred on the title's first
+    // line, and the text beside them takes only the width they use. The card sets `--toast-pad-top` and
+    // `--toast-pad-right` to its own padding.
+    --corner-size: 22px;
+    --corner-gap: 2px;
+    --corner-edge: var(--space-2);
+    --corner-top: calc(var(--toast-pad-top) + 9px - var(--corner-size) / 2);
+    // The pin takes a little more than a button: its icon and a small margin.
+    --corner-pin: 20px;
+    // What the buttons take from the text column: their row and a little air, less the card's own right padding.
+    --corner-reach: calc(var(--corner-edge) + 2 * var(--corner-size) + var(--corner-gap) + var(--space-1-5) - var(--toast-pad-right));
+
     .notification-title {
         font-size: var(--text-base);
         font-style: normal;
         font-weight: 500;
         line-height: 18px;
         margin-bottom: 3px;
-        // Clear of the close and pin buttons (absolute, top right): a long
-        // title ran under the pin.
-        padding-right: 72px;
+        // Clear of the corner buttons (absolute, top right): a long title ran under the pin.
+        padding-right: var(--corner-reach);
         // A long unbroken word (an id, a path) breaks inside the box instead of running on under those buttons.
         overflow-wrap: anywhere;
 
@@ -51,7 +62,15 @@
 
         // A toast with no title starts with its message, which is then the line beside the buttons.
         &:first-child {
-            padding-right: 72px;
+            padding-right: var(--corner-reach);
+        }
+    }
+
+    // A toast that stays until closed has the pin in the row too.
+    &:has(.pin-btn) {
+        .notification-title,
+        .notification-message:first-child {
+            padding-right: calc(var(--corner-reach) + var(--corner-pin));
         }
     }
 
@@ -84,22 +103,38 @@
 
     .close-btn {
         position: absolute;
-        top: 5px;
-        right: 5px;
+        top: var(--corner-top);
+        right: var(--corner-edge);
+        // The same box as the copy button beside it; the red is the hover's, as everywhere else.
+        --ui-close-size: var(--corner-size);
+        --ui-close-icon: 12px;
     }
 
     // Copy details: beside the close button, before the pin. Its icon turns to a check
     // for a moment after a copy; the word goes to screen readers only, so the button
-    // never grows into the pin or the title.
+    // never grows into the pin or the title. A quiet icon button in the close button's box.
     .copy-btn {
         position: absolute;
-        top: 5px;
-        right: 34px;
+        top: var(--corner-top);
+        right: calc(var(--corner-edge) + var(--corner-size) + var(--corner-gap));
         display: inline-flex;
         color: rgb(from var(--main-text-color) r g b / 0.5);
 
         &.copied {
             color: var(--success-text-color);
+        }
+
+        // The tooltip's wrapper and the button take exactly the box, with no line height around them.
+        .ui-tooltip-anchor {
+            display: flex;
+        }
+
+        .ui-button {
+            width: var(--corner-size);
+            height: var(--corner-size);
+            min-height: 0;
+            padding: 0;
+            --ui-icon-size: 12px;
         }
     }
 
@@ -110,18 +145,26 @@
     // A toast that stays until closed, beside its copy button.
     .pin-btn {
         position: absolute;
-        top: 5px;
-        right: 62px;
-        padding: 10px var(--space-1);
+        top: var(--corner-top);
+        right: calc(var(--corner-edge) + 2 * (var(--corner-size) + var(--corner-gap)));
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: var(--corner-pin);
+        height: var(--corner-size);
         font-size: var(--text-xs);
         color: rgb(from var(--main-text-color) r g b / 0.5);
     }
 
     .lock-btn {
         position: absolute;
-        top: 5px;
-        right: 5px;
-        padding: 10px var(--space-2);
+        top: var(--corner-top);
+        right: var(--corner-edge);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: var(--corner-size);
+        height: var(--corner-size);
         font-size: var(--text-xs);
         color: rgb(from var(--main-text-color) r g b / 0.5);
     }
@@ -164,6 +207,8 @@
 
 // The two variants' own boxes, at top level so they match the item itself.
 .notification {
+    --toast-pad-top: var(--space-3);
+    --toast-pad-right: 10px;
     width: 100%;
     color: var(--main-text-color);
     padding: var(--space-3) 10px;
@@ -186,6 +231,8 @@
 // dark theme, dark on a light one — instead of being the same colour as it, which is what made a toast easy to
 // miss.
 .notification-bubble {
+    --toast-pad-top: var(--space-4);
+    --toast-pad-right: var(--space-6);
     position: relative;
     display: flex;
     width: 380px;

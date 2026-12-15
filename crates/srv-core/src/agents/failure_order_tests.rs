@@ -32,6 +32,17 @@ fn the_plain_billing_words_are_a_usage_limit_that_a_retry_cannot_fix() {
 }
 
 #[test]
+fn a_gemini_key_with_no_ai_studio_prepayment_says_cloud_credit_applies_through_vertex() {
+    let f = classify(Some(1), None, "HTTP 402: Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.", None);
+    assert_eq!((f.code, f.title.as_str(), f.retryable), (FailureClass::UsageLimit, ROUTE_CREDITS_TITLE, false));
+    assert!(f.is_route_credits(), "held and retried as any 402 is");
+    assert!(f.detail.contains("AI Studio") && f.detail.contains("Google Cloud credit") && f.detail.contains("Vertex"), "{}", f.detail);
+    // Another route's 402 keeps its own words.
+    let other = classify(Some(1), None, "HTTP 402 payment required: insufficient credits", None);
+    assert!(other.detail.contains("route's key") && !other.detail.contains("Vertex"), "{}", other.detail);
+}
+
+#[test]
 fn a_quota_refusal_with_an_auth_word_beside_it_is_still_a_usage_limit() {
     for stderr in [
         "403 Forbidden: Individual quota reached. Please upgrade your subscription to increase your limits.",

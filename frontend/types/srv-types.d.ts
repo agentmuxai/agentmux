@@ -1242,6 +1242,7 @@ declare global {
         "debug:layoutreadprobe"?: boolean;
         "layout:livereflow"?: boolean;
         /** Dreams (background memory organizing): on only when the person turns it on. Default off. */
+        "agents:retire:auto"?: boolean;
         "dreams:enabled"?: boolean;
         /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
         "dreams:model"?: string;
@@ -1381,6 +1382,16 @@ declare global {
         "supervisor:noprogress"?: number;
         "supervisor:cooldown"?: number;
         "supervisor:hourly"?: number;
+        "supervisor:daily"?: number;
+        "supervisor:daily:agent"?: number;
+        "supervisor:judge"?: "auto" | "claude" | "route" | "local";
+        "supervisor:judge:route"?: string;
+        "supervisor:judge:model"?: string;
+        "supervisor:judge:local"?: string;
+        "supervisor:autoworkers"?: boolean;
+        "supervisor:stuck:minutes"?: number;
+        "supervisor:stuck:toolminutes"?: number;
+        "supervisor:stuck:overlong"?: number;
         "supervisor:notify:needsyou"?: boolean;
         "supervisor:notify:limit"?: boolean;
         "supervisor:notify:failed"?: boolean;

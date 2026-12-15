@@ -61,13 +61,16 @@ describe("asking the server for the pane's browser", () => {
         expect(sleeps).toEqual([2000, 2000]);
     });
 
-    it("gives up on a browser that is never ready, with its own words", async () => {
-        let clock = 0;
-        const r = run([answer(200, { ready: false })], {
-            now: () => clock,
-            sleep: async (ms) => void (clock += ms * 30),
-        });
-        expect(await r.promise).toEqual({ ok: false, message: t("browser.streamed.leaseTimeout") });
+    it("keeps asking for a browser that is slow to start, however long, and goes on when it is ready", async () => {
+        // Four times the six minutes the page used to give: 720 asks, two seconds apart.
+        const r = run([...Array(720).fill(answer(200, { ready: false })), answer(200, { ready: true })]);
+        expect(await r.promise).toEqual({ ok: true });
+        expect(r.calls).toHaveLength(721);
+    });
+
+    it("ends a start the server says failed, with the server's words", async () => {
+        const r = run([answer(200, { ready: false }), answer(503, { message: "no capacity" })]);
+        expect(await r.promise).toEqual({ ok: false, message: "no capacity" });
     });
 });
 

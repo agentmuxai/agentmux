@@ -84,6 +84,12 @@ docs/manual/refresh/
 # effect at all — a directory-matching ignore stops git from descending into
 # it even to check further patterns.
 .claude/*
+# `.claude/REVIEW_CONTEXT.md` is committed on purpose too: it is reviewer-only
+# project context (muxreview reads it from the PR base). It is not an agent startup
+# file — agents must not auto-load a root CLAUDE.md here; a review-only file keeps
+# the rules with the reviewer without adding them to every agent's context.
+!.claude/REVIEW_CONTEXT.md
+
 !.claude/skills/
 !.claude/skills/**
 

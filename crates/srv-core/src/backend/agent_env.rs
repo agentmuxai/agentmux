@@ -225,12 +225,16 @@ const ALLOWED_NAMES: &[&str] = &[
 /// (`spawn_env/vault_refs.rs`). Spelled out, no pattern, and none of them names a server: the
 /// harness keeps its own endpoint, because an agent that could point a harness at a server of its
 /// own while a key is injected could collect the key there. A new harness's key name is added here.
-pub const VAULT_KEY_NAMES: &[&str] = &["GOOGLE_CLOUD_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY"];
+///
+/// `AGY_VERTEX_CREDENTIALS_ENTRY` is not a key the harness reads: it names a Google service account key in the Vault
+/// that AgentMux itself signs with, to give the Antigravity CLI short-lived Vertex tokens (`agy_vertex`). The key
+/// never reaches the agent, and the reference is not put in as a value (the name does not look like a credential).
+pub const VAULT_KEY_NAMES: &[&str] = &["GOOGLE_CLOUD_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "AGY_VERTEX_CREDENTIALS_ENTRY"];
 
 /// The [`VAULT_KEY_NAMES`] a Google harness reads in place of the sign-in of the account linked to the agent:
 /// a reference to one is refused on an agent that has such an account (`server/app_api/agent_env.rs`), so
 /// no agent can swap the account another agent works under.
-pub const GOOGLE_KEY_NAMES: &[&str] = &["GOOGLE_CLOUD_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"];
+pub const GOOGLE_KEY_NAMES: &[&str] = &["GOOGLE_CLOUD_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "AGY_VERTEX_CREDENTIALS_ENTRY"];
 
 /// Whether `name` is one of [`GOOGLE_KEY_NAMES`] (any case).
 pub fn is_google_key_name(name: &str) -> bool {

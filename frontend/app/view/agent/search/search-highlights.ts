@@ -10,7 +10,8 @@
  * counted and current. Where `CSS.highlights` is missing nothing is painted and the row treatment stands alone.
  */
 
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect, onCleanup, untrack } from "solid-js";
+import { afterTwoFrames } from "../../../util/after-two-frames";
 import type { SearchPaint } from "./search-paint";
 
 export const HIGHLIGHT_ALL = "agent-search";
@@ -32,17 +33,17 @@ function bucket(reg: HighlightRegistry, name: string): Highlight {
     return found;
 }
 
-/** The ranges of `needle` (already folded) in the text nodes under `root`. */
-export function findRanges(root: HTMLElement, needle: string): Range[] {
+/** The ranges of `needle` (already folded) in the text nodes under `root`, at most `limit` of them. */
+export function findRanges(root: HTMLElement, needle: string, limit: number = MAX_RANGES_PER_ROW): Range[] {
     const ranges: Range[] = [];
     if (!needle) return ranges;
     const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node && ranges.length < MAX_RANGES_PER_ROW; node = walker.nextNode()) {
+    for (let node = walker.nextNode(); node && ranges.length < limit; node = walker.nextNode()) {
         const text = (node as Text).data;
         const folded = text.toLowerCase();
         // A fold that changes the length (a few letters do) would put the offsets in the wrong place.
         if (folded.length !== text.length) continue;
-        for (let at = folded.indexOf(needle); at >= 0 && ranges.length < MAX_RANGES_PER_ROW; at = folded.indexOf(needle, at + needle.length)) {
+        for (let at = folded.indexOf(needle); at >= 0 && ranges.length < limit; at = folded.indexOf(needle, at + needle.length)) {
             const range = root.ownerDocument.createRange();
             range.setStart(node, at);
             range.setEnd(node, at + needle.length);
@@ -61,6 +62,55 @@ export function paintRanges(ranges: Range[], current: boolean): () => void {
     return () => {
         for (const r of ranges) set.delete(r);
     };
+}
+
+/** What a row shows now, folded as the index folds it: text a closed section does not draw is not in it. */
+function shownText(el: HTMLElement): string {
+    return (el.innerText ?? el.textContent ?? "").toLowerCase();
+}
+
+/** How a row opens and closes, for the search to reach a match inside it. */
+export interface RowDisclosureControls {
+    /** The row has a part that is shut and a click or key that opens it. */
+    canOpen: () => boolean;
+    /** The part is open now. */
+    isOpen: () => boolean;
+    /** Flip it, as the row's own header click does. */
+    toggle: () => void;
+}
+
+/**
+ * Bring the current match in sight (the query found it in the row's text, which a shut tool or section does not
+ * draw). When the row is the one the search is on and does not show the query, open it as the person would; the
+ * row folds back when the search moves on. A match that is still not shown (a row that cannot be opened to it) is
+ * said to the bar, which says so beside the count rather than leave the jump on nothing.
+ */
+export function createCurrentMatchReveal(root: () => HTMLElement | undefined, paint: SearchPaint, nodeId: () => string, row: RowDisclosureControls): void {
+    createEffect(() => {
+        const el = root();
+        const needle = paint.searched();
+        const id = nodeId();
+        if (!el || !needle || paint.currentId() !== id) return;
+        let stale = false;
+        let opened = false;
+        const check = (mayOpen: boolean): void => {
+            if (stale) return;
+            if (shownText(el).includes(needle)) return paint.reportUnseen(id, false);
+            // Read without tracking: opening the row changes the state this effect would otherwise be rerun by.
+            if (mayOpen && untrack(row.canOpen) && !untrack(row.isOpen)) {
+                opened = true;
+                untrack(row.toggle);
+                return afterTwoFrames(() => check(false));
+            }
+            paint.reportUnseen(id, true);
+        };
+        afterTwoFrames(() => check(true));
+        onCleanup(() => {
+            stale = true;
+            paint.reportUnseen(id, false);
+            if (opened && untrack(row.isOpen)) untrack(row.toggle);
+        });
+    });
 }
 
 /**

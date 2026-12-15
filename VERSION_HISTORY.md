@@ -1,5 +1,129 @@
 # AgentMux Version History
 
+## 0.60.80 — 2026-12-15
+
+- Status bar: a dreams item shows the dreams that run and the agents counting down to retirement
+- Swarm row: the name keeps its floor and never paints over the state chip in a narrow pane
+- Undoing a pane-identity rename gives a sealed pane's row back byte for byte
+- Move in: one lock around the first domain map build and its edits so a concurrent first build cannot overwrite an edit
+- Two tests no longer depend on which test ran before them in the same process
+- Opening an agent whose pane its tab lists but its layout has no node for now gives the pane a node and shows it, instead of failing with "the tab did not show it in time"
+- Closing AgentMux's last shown window no longer relaunches it when another window is minimized, and a host that keeps exiting cleanly is left closed after two relaunches
+- A tab now gives an agent pane it lists but whose layout has no node a node of its own, so the pane shows without a click
+
+## 0.60.79 — 2026-12-14
+
+- The app's window opens its socket with a single-use ticket it asks srv for with its own credential (step 1b of giving the window its own credential)
+- Toasts: copy, close and pin share one box and one row, centred on the title's first line, and the title keeps the width they do not use
+- Dreams: a background pass waits while the person is typing to an agent or the machine is busy; a pass the person asks for does not
+- DeepSeek Harness agents and the product default run deepseek-flash (DeepSeek V4.1 Flash)
+- The app's launcher uses a credential of its own for its notification connection, the host reports its version when it registers with srv, and a dev build's discovery file carries the window's credential for test harnesses
+- Retirement of lost agents, step R1a: the idle rules and the record of proposals, keeps and retirements. Spec: docs/specs/SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md
+- fix(move-in): pluralise the withheld secret count in the import report
+- fix(move-in): the notice card says a timeout waits for an answer
+- fix(move-in): keep the dream fact separator off a wrapped line
+- fix(browser): no doubled spaces in the zoom no-size message; spec names viewport
+- Move in's ongoing list puts a gap between each store's checkbox and its name, and a store read from the folders you add says so instead of 'not found'
+- Retiring lost agents, step R1b: Agents retire, retire_keep, retire_now, retire_restore and retired; a countdown that runs out stops the agent, writes its archive and hides it (reversible); the rules propose only when agents:retire:auto is on
+- task dev prefers the pinned CEF runtime and refuses a stale local build
+- Move in summary stays readable in a narrow split pane at zoom 125%
+- Move in: stream JSONL session reads and keep a per-file parse report for skipped lines
+- A stray console Ctrl+C no longer ends the window's renderers or quits the host (a launcher-started host ignores it, and so do its children); a data: address (the recovery page) is no longer turned into a web search
+- Move in dream separator uses a non-breaking space so it never wraps alone
+- polish the window-tab switch cover animation: keep its fade and mark on the compositor and hold heavy update work for the reveal
+- The Vault form no longer says a key is required once it has a value, such as one a Move in request starts with
+- A Copilot Login Again on an account other agents use signs in to an account of its own, so the shared account's folder never gains another GitHub user
+- Move in: a Settings row to open the pane and read Copilot CLI's events.jsonl sessions
+- fix(move-in): wrap the long report path so the Move in pane no longer scrolls sideways at 360px
+- Retiring lost agents, step R1c: My Agents shows the agents counting down to retirement with Keep, and the retired agents with Restore
+- Move in: publish an imported transcript atomically and parse each shared source once
+- fix(agent): offer Use an existing account for a signed-out agent's linked account
+
+## 0.60.78 — 2026-12-14
+
+- Headless on Windows: the logon task runs the install's current folder, so an upgrade starts the new version instead of the old one again
+- seal connector oauth tokens with the vault key
+- srv accepts the app's own window and client credentials, besides the instance key (step 1 of giving the window its own credential)
+- Add the MoveIn MCP tool so agents can run each Move in step, with the person's approvals recorded on the plan
+- The Supervisor can judge with a route model or a local model, and stops judging at a daily cap and the hourly budget
+- AgentMux Headless on Windows: an upgrade asks the logon task to start the new version again until it answers, so a start dropped while the old task was still ending no longer rolls the upgrade back
+- feat(vault): leases are no longer made or read; a sign-in goes ahead on the agent's reason
+- Back up and restore the Vault key, so losing it does not lose the machine's sealed keys, LAN/WAN identity and pins
+- On macOS, clicking a second AgentMux window is no longer taken back by the first, and a browser pane that can't hold the keyboard no longer loses and regains focus ten times a second
+- fix(vault): Add one-time code reads every QR code in one screenshot and says which export codes are missing
+- Move in: ready environment, seeded board, Vault requests, ongoing mode and full undo
+- A message to an agent whose account the provider refused (no Antigravity license, not eligible) is held until the agent moves to another account, not delivered to an account that cannot run it
+- The Supervisor tool: an agent reads and sets the Supervisor for itself and the agents it leads, with ranks, mutes and limits
+- Vault: the lease code, card, list and the Vault lease action are removed; a use goes ahead on the agent's reason
+- The Supervisor's policy: a worker holding a Kanban task is supervised in Steady by default, a judge can say an agent is waiting, it is told the tasks and pull requests the agent holds, steps only the person decides stop it, and its waits grow with each continuation (supervisor 5/7)
+- The Supervisor notices a turn that is running but going nowhere, has the judge look at it, and in Drive cancels it and continues it (supervisor 6/7)
+- Fix Move in held-pane stall banner, summary Start clearing the hold, and singular summary labels
+- The Supervisor chip is on every agent's row whatever its harness and shows stuck and auto states, and its settings gain the judge, daily caps, workers default and stuck thresholds
+- Agents env_set now reaches the environment of the pane an agent already has, so a started or reopened agent launches with it
+- An Antigravity agent can run on a Google Cloud project's Vertex credit with a service account kept in the Vault: AgentMux serves it one-hour tokens and the agent never holds the key (AGY_VERTEX_CREDENTIALS_ENTRY=vault:<entry id>)
+- The Vertex token endpoint of an Antigravity agent answers only the agent's own credentials file, each use of the service account key is recorded in the Vault, and an entry kept for the person only is not used
+- A message quoting the person, sent between their own machines over the LAN, now arrives person-attested even when the machines' person ids differ
+- A message that arrives twice, once over the LAN and once through the cloud relay, is delivered once
+- Dreams: a nightly sweep and a compaction queue a dream by themselves for a memory that changed, and a queued dream over an unchanged memory is held with its reason
+- An Antigravity agent whose Gemini API key has no Google AI Studio prepaid balance is told that Google Cloud credit does not pay it and that Cloud credit applies through Vertex
+
+## 0.60.77 — 2026-12-14
+
+- Move in: group a dry run into domains by folder, with evidence and edits
+- A quota refusal in an agy agent's transcript no longer offers Login Again; a pasted sign-in code is sent as Enter, and a sign-in that was handed its code says so within 20 seconds if it did not finish
+- Log in on a Hermes agent signs in to the Nous Portal in the app (a link and code in the panel, and the browser) instead of opening a terminal
+- A macOS build that is not a release build no longer makes the Vault key at startup, so a dev or unsigned build cannot leave the installed app unable to open the Vault
+- A Pi container agent runs on the model it shows: a session begun before the route is moved to the route's model, the agent's AWS profile no longer makes Pi start on Amazon Bedrock, and Pi's update notice is off
+- An Antigravity agent shows which Google account it is on and what kind it is; a license or eligibility refusal gets its own panel with the fix instead of a sign-in
+- Unify the out-of-quota reset time wording across the account strip, status bar, Kanban and Swarm chip
+- AgentMux checks whether the disk holding its data is encrypted and shows a quiet notice when it is off, in Settings > Security and the Vault, and reports it in App health
+- An account key an older build kept in the OS secret store moves into the Vault the first time it is read
+- Linux AppImage upgrades remove the older AppImages and the menu entries made for them: once a version has run for ten minutes, the older AgentMux AppImages beside it (and their AppImageLauncher launchers and icons) are removed, so the menu lists AgentMux once and the folder stops growing
+- A Hermes agent signed in to the Nous Portal with no model picked is given Hermes's own default model at launch, so its first turn no longer sends an empty one
+- A container agent's AWS grant no longer makes OpenCode, Pi or Hermes offer Amazon Bedrock as a model provider: the default grant is the config's [default] profile and AWS_PROFILE is no longer set; Pi is raised to 1.10.0
+- A headless file store seals its entries with the Vault key where systemd-creds is not usable, so no secret is a plain file
+- fix(web): the headless web UI's audio and video viewer plays files (its policy had no media-src, so every video failed with a codec-like error); a refused media address is named as such
+- The headless file store protects its entries with the machine where it can: Windows DPAPI, with older plain entries and the Vault key's file sealed at startup, and doctor says how.
+- Log in on a container Hermes agent signs in to the Nous Portal inside its container (link and code in the panel, browser on this computer) and gives it Hermes's own default model
+- An agent's environment is sealed at rest with the Vault key
+- A headless server (Linux, macOS and Windows) now refuses other programs of the same user its memory, as the desktop app already did; agentmux status and stop still recognise it on Linux.
+- Move in: one Cursor chat in the composer store and the search index is one session
+- AgentMux Web: the served UI's policy lets a widget pane's frame load and lets Copy read a picture's bytes, and the file server names mkv, avi and the other common media types
+- MuxBus: a locked keyring no longer wedges the reconnect, and Cancel ends a sign-in at once
+- A one-time code is typed for the site of a login's own sites that the page is on, not always its first
+- agents.status answers with names and states when the facts take too long to read, so a stuck read no longer makes a machine look unreachable
+- The machine's signing private keys are sealed at rest with the Vault key
+- Move in: propose one agent per domain from its folder, its tool and repeated corrections
+- ws: a window whose socket write stalls loses the connection, and a silent stream reconnects
+- Agents create takes account none: the new agent starts signed out, with no account linked, so a sign-in flow can be driven from the start
+- A one-time code field that only has a label such as Verification code is found
+- Move in: the team proposal's routes and panel, with names and approvals kept
+- A pane's environment is sealed at rest with the Vault key
+- A sign-in step's History row can show the masked picture of the pane it left, for the person only
+- After Turn off on an agent's lease, keyboard focus moves to the next lease or the pane's first control
+- Move in: create the approved agents and undo what was made
+- A Muse agent whose folder has AgentMux's .mcp.json opens its session again instead of being refused for a duplicate MCP server name
+- muxbus: a busy credential store is an error, not a sign-out, at the GitHub connect and LAN pairing
+- macOS: the Headless service now runs through AgentMux Headless.app, so System Settings lists it as AgentMux Headless with the AgentMux icon; entries left there by earlier versions are not removed by an upgrade, delete them under Login Items & Extensions
+- feat(container): point a Claude Code container agent at a model server of its own, through the gateway, with the address and the key kept in srv
+- Perf lab: the minimize-click lab skips a click when another element covers the control
+- macOS: what the Headless service asks the system for (Screen Recording, Accessibility, Local Network) is now recorded once for AgentMux Headless instead of a new lowercase agentmux entry for every version; remove the old agentmux entries with the minus button in Privacy & Security, and keep AgentMux Headless
+- Swarm Supervisor reads every harness's conversation (Codex, Gemini and the ACP harnesses as well as Claude) and writes a durable decision log
+- Pi and Hermes tool rows show a command's output (read from the ACP terminal_output frame data)
+- fix(host): recover an app window whose renderer hung with no input pending
+- A container Hermes agent's Login via terminal signs in inside its container, not the Hermes of this computer
+- Agents use a Vault api key, login or note with no card, on their stated reason, recorded in the entry's History and within a pace
+- Antigravity agent: a Google Workspace account's used-up starter quota is named as such, and "Use a Google Cloud project" takes the project to bill (the business route)
+- Copilot sign-in: a login that GitHub confirms now counts as finished (a clean exit of the login is the change, since Copilot keeps no credential file), instead of reporting the link timed out
+- Move in: estimate each agent's memory pass from its imported sessions, run it on the Dreams route with citations and a second check, and undo it
+- The Swarm Supervisor continues Codex and Gemini agents by starting their next turn, and sends nothing into a question the agent waits on, behind a queued message or just after you typed
+- A new agent introduces itself in its first session, on every provider and without waiting for the person to type: it says what it is, then that nothing needs setting up by hand (just ask it to start agents, set seats, open panes)
+- feat(vault): a login's share, an import's share and a value an agent set go ahead on the agent's reason, recorded
+- Antigravity agent: switching to a Gemini API key or a Google Cloud project drops the old account's used-up quota, so queued messages are no longer held
+- Antigravity agent: a long startup file keeps its security rules and skills in the first file, and an alias of agy gets the same size cap
+- Antigravity agent: a reply that is the used-up quota warning shows the agent as limited, not idle
+- Antigravity agent: a Gemini API key now works for an agent with no account of its own, and a key that cannot be used stops the start with the reason
+
 ## 0.60.76 — 2026-12-13
 
 - Vault pane: Add one-time code reads authenticator QR codes, exports and keys into a login's code part, never through an agent

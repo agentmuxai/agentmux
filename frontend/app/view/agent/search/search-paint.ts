@@ -20,6 +20,8 @@ export interface SearchPaint {
     dim: Accessor<boolean>;
     /** The row the search is on, if any. */
     currentId: Accessor<string | null>;
+    /** The row the search is on says its match is, or is no longer, out of sight (the bar says so). */
+    reportUnseen: (nodeId: string, unseen: boolean) => void;
 }
 
 export const SearchPaintContext = createContext<SearchPaint>();
@@ -28,12 +30,13 @@ export const SearchPaintContext = createContext<SearchPaint>();
 export const useSearchPaint = (): SearchPaint | undefined => useContext(SearchPaintContext);
 
 export function createSearchPaint(
-    search: Pick<UseInSessionSearch, "matchSet" | "searched" | "dim" | "highlightId">
+    search: Pick<UseInSessionSearch, "matchSet" | "searched" | "dim" | "highlightId" | "reportUnseen">
 ): SearchPaint {
     return {
         matches: search.matchSet,
         searched: search.searched,
         dim: () => search.dim() && search.searched() !== "",
         currentId: search.highlightId,
+        reportUnseen: search.reportUnseen,
     };
 }

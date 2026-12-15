@@ -112,13 +112,17 @@ impl RowState {
     }
 }
 
-/// Something the scan could not read, with the reason the person sees.
+/// Something the scan could not read, with the reason the person sees. A file read only partly is listed
+/// here too (it stays a parsed row, not a failed one), with its parse report: the counts and offsets of
+/// what was skipped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Problem {
     pub tool: String,
     pub path: String,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<parsers::ParseReport>,
 }
 
 /// The panel's totals.
@@ -173,6 +177,37 @@ pub fn scan(request: &Request) -> Inventory {
     inventory
 }
 
+/// A cheap read-only stamp of every source file the request would read: path, size and modified time. The
+/// ongoing watcher skips a scan when the stamp is unchanged.
+pub fn source_stamp(request: &Request) -> String {
+    let wanted: Vec<Tool> = if request.tools.is_empty() { Tool::ALL.to_vec() } else { request.tools.clone() };
+    let stores = stores::discover(&request.home);
+    let mut parts: Vec<String> = Vec::new();
+    for tool in wanted {
+        let store = stores.iter().find(|s| s.tool == tool);
+        let sources = match tool {
+            Tool::Aider | Tool::Exports => sources_in_extra_folders(tool, request),
+            _ => store.map(|s| parsers::session_files(tool, &s.paths)).unwrap_or_default(),
+        };
+        for source in sources {
+            if excluded(&source, &request.exclusions) {
+                continue;
+            }
+            let meta = std::fs::metadata(&source).ok();
+            let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let mtime = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            parts.push(format!("{}:{len}:{mtime}", source.to_string_lossy()));
+        }
+    }
+    parts.sort();
+    parts.join("|")
+}
+
 /// One tool's part of a scan: its rows, the reasons it could not read some sources, and its panel line.
 struct ToolScan {
     line: ToolInventory,
@@ -202,20 +237,33 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
                 tool: tool.id().to_string(),
                 path: source.to_string_lossy().into_owned(),
                 reason: format!("larger than the {} GiB import cap", MAX_SOURCE_BYTES / (1024 * 1024 * 1024)),
+                report: None,
             });
             rows.push(row(tool, &source, bytes, RowState::Failed, None, Some("larger than the import cap")));
             continue;
         }
-        let parsed = parsers::parse_into(tool, &source, &mut |session| {
+        let warnings = parsers::parse_into(tool, &source, &mut |session| {
             rows.push(session_row(tool, &source, &session, seen));
         });
-        match parsed {
-            Ok(()) => {}
+        match warnings {
+            Ok(warnings) => {
+                // A file with a bad line is still read: the session row stays parsed and the file is listed
+                // under "could not be read" with what was skipped.
+                for warning in warnings {
+                    problems.push(Problem {
+                        tool: tool.id().to_string(),
+                        path: warning.path.clone(),
+                        reason: warning.reason(),
+                        report: Some(warning),
+                    });
+                }
+            }
             Err(reason) => {
                 problems.push(Problem {
                     tool: tool.id().to_string(),
                     path: source.to_string_lossy().into_owned(),
                     reason: reason.clone(),
+                    report: None,
                 });
                 rows.push(row(tool, &source, bytes, RowState::Failed, None, Some(&reason)));
             }
@@ -464,6 +512,37 @@ mod tests {
         let codex = inv.tools.iter().find(|t| t.tool == Tool::Codex).unwrap();
         assert!(!codex.found);
         assert_eq!(codex.sessions, 0);
+    }
+
+    #[test]
+    fn a_file_with_a_corrupt_line_between_good_ones_is_parsed_and_listed_partly_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join(".claude").join("projects").join("-work-site");
+        std::fs::create_dir_all(&projects).unwrap();
+        let line = |id: &str, text: &str| {
+            format!(
+                r#"{{"type":"user","sessionId":"{id}","cwd":"/work/site","timestamp":"2026-12-01T10:00:00.000Z","message":{{"role":"user","content":"{text}"}}}}"#
+            )
+        };
+        let first = line("s1", "hello");
+        let corrupt = r#"{"type":"assistant","message":{"role":"assistant""#;
+        let last = line("s1", "world");
+        std::fs::write(projects.join("s1.jsonl"), format!("{first}\n{corrupt}\n{last}\n")).unwrap();
+        let inv = scan(&request(dir.path(), 1));
+        let claude = inv.tools.iter().find(|t| t.tool == Tool::ClaudeCode).unwrap();
+        assert_eq!((claude.sessions, claude.parsed, claude.skipped), (1, 1, 0), "read, not skipped or failed");
+        assert_eq!(inv.summary.failed, 0, "a partly read file is read, not failed");
+        assert_eq!(inv.sessions[0].state, RowState::Parsed);
+        assert_eq!(inv.sessions[0].messages, 2, "the good records on both sides are kept");
+        assert_eq!(inv.problems.len(), 1, "the partial read is listed under what could not be fully read");
+        let problem = &inv.problems[0];
+        assert_eq!(problem.tool, "claude_code");
+        assert!(problem.path.ends_with("s1.jsonl"));
+        assert!(problem.reason.starts_with("partly read: 1 of 3 lines skipped; offsets: "), "{}", problem.reason);
+        let report = problem.report.as_ref().expect("the per-file parse report is kept");
+        assert_eq!((report.parsed, report.skipped, report.partial), (2, 1, true));
+        assert_eq!(report.offsets, vec![(first.len() + 1) as u64]);
+        assert_eq!(report.error, None);
     }
 
     #[test]

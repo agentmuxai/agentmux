@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::host_page::data_url;
+use super::frontend_stalled::take_marked_hung;
 use super::recovery_pages::{
     crash_loop_terminal_page, crash_recovery_page, memory_paused_page, record_memory_pause, recovery_navigation_url,
 };
@@ -32,9 +33,9 @@ impl AgentMuxHandler {
         // The host itself killed this renderer for hanging (unresponsive.rs).
         // It still goes through the crash budget below like any other
         // termination; only the reported reason differs.
-        let killed_for_hang = browser
-            .as_ref()
-            .is_some_and(|b| self.terminated_unresponsive.remove(&b.identifier()));
+        let killed_for_hang = browser.as_ref().is_some_and(|b| {
+            self.terminated_unresponsive.remove(&b.identifier()) || take_marked_hung(b.identifier())
+        });
         let reason = if killed_for_hang {
             "renderer stopped responding"
         } else if status == TerminationStatus::PROCESS_OOM {

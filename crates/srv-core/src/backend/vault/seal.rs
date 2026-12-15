@@ -71,7 +71,7 @@ pub fn sealed_data_exists() -> bool {
 fn refuse_new_key(sealed_data: bool) -> Option<String> {
     sealed_data.then(|| {
         format!(
-            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the key where it was kept",
+            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the Vault key from the keychain (on a headless host, from the backup of the same build)",
             secret_store::backend_name()
         )
     })
@@ -113,11 +113,74 @@ pub fn key(create: bool) -> Result<Key, String> {
     Ok(key)
 }
 
-/// The key if it has already been read this process, without touching the keychain. A caller that
+/// The Vault key if it has already been read this process, without touching the keychain. A caller that
 /// must not ask (a spawn, a store read) seals only when this answers; the boot pass through
 /// [`key`] is what makes it answer.
 pub fn cached() -> Option<Key> {
     CACHED.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// The stored Vault key, if there is one: read from the secret store and cached, never created.
+/// `Ok(None)` when no key is stored yet. An unreadable key (the wrong build's, damaged) is an error.
+pub fn stored_key() -> Result<Option<Key>, String> {
+    let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(k) = cached.as_ref() {
+        return Ok(Some(k.clone()));
+    }
+    let key = match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
+        Some(hex_key) => decode_key(&hex_key)?,
+        None => return Ok(None),
+    };
+    *cached = Some(key.clone());
+    drop(cached);
+    crate::identity::secret_store::seal_plain_file_entries(&key);
+    Ok(Some(key))
+}
+
+/// Puts `key` in the process cache after a restore installed it in the secret store, and seals any
+/// file-store entries still plain with it (as reading a key does).
+pub(crate) fn install_key(key: Key) {
+    let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
+    *cached = Some(key.clone());
+    drop(cached);
+    crate::identity::secret_store::seal_plain_file_entries(&key);
+}
+
+/// The key as stored now, read from the secret store without using or setting the cache and never
+/// created; `Ok(None)` when none is stored. An unreadable key (consent, damage) is an error in the
+/// Vault's words, as [`stored_key`] gives it.
+pub(crate) fn stored_key_fresh() -> Result<Option<Key>, String> {
+    match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
+        Some(hex_key) => decode_key(&hex_key).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The stored key as read now for a restore: `(Some(key), true)` for a valid stored key, `(None, true)` when
+/// an item is stored but does not decode as a Vault key (a wrong or damaged item a restore may replace), and
+/// `(None, false)` when none is stored. A read error (consent, keychain) is still an error.
+pub(crate) fn stored_key_fresh_or_damaged() -> Result<(Option<Key>, bool), String> {
+    let raw = secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))?;
+    Ok(decode_stored(raw.as_ref().map(|h| h.as_str())))
+}
+
+/// [`stored_key_fresh_or_damaged`]'s decode step: a value that is not a valid key is `(None, true)` (an
+/// item is stored, damaged), not a read error.
+fn decode_stored(raw: Option<&str>) -> (Option<Key>, bool) {
+    match raw {
+        Some(hex_key) => (decode_key(hex_key).ok(), true),
+        None => (None, false),
+    }
+}
+
+/// The stored key as hex text, as backup writes it; `None` when no key exists.
+pub(crate) fn stored_key_hex() -> Result<Option<Zeroizing<String>>, String> {
+    Ok(stored_key_fresh()?.map(|key| Zeroizing::new(hex::encode(&key[..]))))
+}
+
+/// A key from its hex text (a backup file's `key`), the same checks as a stored key.
+pub(crate) fn key_from_hex(hex_key: &str) -> Result<Key, String> {
+    decode_key(hex_key)
 }
 
 /// A keychain error reading the Vault key, in the Vault's words. On macOS an item
@@ -126,7 +189,7 @@ pub fn cached() -> Option<Key> {
 /// Vault: a new key would not open the entries the old one sealed.
 fn explain_key_error(err: &str) -> String {
     if secret_store::is_needs_consent(err) {
-        "the Vault key was saved by a different AgentMux build than this one (this one is likely a development or unsigned build), which macOS won't let this build read without asking: open the Vault from the build that created it, normally the installed, signed AgentMux. Nothing was changed, and the entries are safe."
+        "the Vault key was saved by a different AgentMux build than this one (this one is likely a development or unsigned build), which macOS won't let this build read without asking: restore it from the keychain of the build that created it, normally the installed, signed AgentMux. Nothing was changed, and the entries are safe."
             .to_string()
     } else {
         err.to_string()
@@ -249,5 +312,13 @@ mod tests {
         assert!(decode_key("zz").is_err());
         assert!(decode_key(&"ab".repeat(16)).is_err(), "16 bytes is too short");
         assert!(decode_key(&"ab".repeat(32)).is_ok());
+        // A restore reads a damaged stored item as `(None, true)` (an item exists, replaceable), never as a
+        // read error, and no item as `(None, false)`.
+        let (key, existed) = decode_stored(Some("zz"));
+        assert!(key.is_none() && existed);
+        let (key, existed) = decode_stored(Some(&"ab".repeat(32)));
+        assert!(key.is_some() && existed);
+        let (key, existed) = decode_stored(None);
+        assert!(key.is_none() && !existed);
     }
 }

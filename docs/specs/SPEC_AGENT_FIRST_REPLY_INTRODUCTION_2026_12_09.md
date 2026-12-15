@@ -9,7 +9,7 @@ A freshly created agent answered its first message with "I'm Lanza, and I'm set 
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Mechanism | A **one-time note that srv puts in front of the first message the person sends in a new agent's first conversation**, not an Operator Config entry (section 2). |
+| D1 | Mechanism | A **one-time note that srv puts with the first turn of a new agent's first session, whoever starts it** (the person's message, a leader's brief, the context AgentMux hands a new session, or a turn AgentMux starts itself when none comes), not an Operator Config entry (section 2; changed 2026-12-14, section 11.2: it was "the first message the person sends"). |
 | D2 | What the text says | Fixed lines, chosen by facts about this agent, at most four (section 3). The exact words are in 3.2 for the operator's approval. |
 | D3 | How "first conversation of a new agent" is known | A flag made when the agent is created and cleared when the note is delivered; agents that exist today never get it (section 4). |
 | D4 | Numbers | No number the code does not enforce. The text says "several" for browser panes and helpers (section 6, open question Q1). |
@@ -59,11 +59,11 @@ Lines to give, in this order:
 
 With every pointer eligible, the first four are used:
 
-> I'm {name}, an AgentMux agent. A few ways to get the most out of me here:
+> I'm {name}, a {provider} agent running in the AgentMux factory. Here are a few ways to get the most out of me:
+> - **No setup by hand:** just tell me what you want, like starting another agent, giving your agents their seats (roles and who leads whom), opening a pane, or anything else, and I'll do it.
 > - **Build:** ask me to build something. I write a spec, you approve it, and I fan out helper agents to build it (you name them or I do).
 > - **Browser:** I can open browser panes and drive them, several at once, for research or checking a page.
-> - **Kanban:** I can put work on your Kanban board, where you see what is queued, in progress and done.
-> - **Vault:** I sign in to sites with your saved logins; you approve once and I never see the password.
+> - **Vault:** I sign in to sites with your saved logins without ever seeing the password.
 >
 > What would you like to work on?
 
@@ -77,6 +77,7 @@ Each line has a condition, read from this agent's real state when the note is ma
 
 | Line | Held when | Variant |
 |---|---|---|
+| No setup by hand (added 2026-12-14, always first) | the `Agents` tool is enabled (start an agent, set seats) | an agent that cannot start agents (a worker): "Just tell your lead agent what you want, like starting another agent or setting seats, and it will do it." (not built: see section 11) |
 | Build | always (the agent can always write a spec and build) | if the agent is not itself a worker, the `Agents` tool is enabled and fewer than `MAX_LIVE_WORKERS` workers are live: "... and I fan out helper agents to build it (you name them or I do)."; otherwise: "... and I build it." |
 | Browser | the `Browser` tool is enabled for the agent | a container agent: "in its own profile" is added ("I can open browser panes of my own, ...") |
 | Kanban | the `Tasks` tool is enabled | none |
@@ -92,7 +93,7 @@ A line whose condition is false is left out, and the next eligible line takes it
 
 **Set** when an agent is created from the picker or by `Agents create`. **Never set** for: an agent that exists before the release (no flag, so no introduction, whatever it is doing); a worker made by `Agents spawn` (its first message is its brief); an agent imported or moved from another computer, in either mode (it has history and its own arrival note); a clone or fork.
 
-**Delivered** on the first message **typed by the person** in the agent's first session, then cleared at once (at most once, even if the session dies before the reply).
+**Delivered** with the first turn of the agent's first session, **whoever starts it** (section 11.2), then cleared at once (at most once, even if the session dies before the reply).
 
 | Case | What happens |
 |---|---|
@@ -153,6 +154,25 @@ Approved by the operator, 2026-12-09 ("sure those are good recommendations, go w
 - **Mechanism.** The note is a held `[AgentMux]` note (`reactive::held_notes`, key `first-start-introduction`), put in front of the person's first message in `run_agent_turn_joining` (`server/agent_handlers/input.rs`), the one place every turn of every controller (Claude persistent, Codex app-server, ACP, subprocess stream-JSON, Kimi included) is made. A terminal agent typed into by keystrokes is never given held notes, so it gets none. The note is shown the way every held `[AgentMux]` note is shown (after the message's own text, not as a turn of its own).
 - **The list.** `db_agent_intro_pending`, created on first use, no schema bump (`storage/agent_intro.rs`). An agent is listed when `create_from_template` makes it (the picker's "new from template" and `Agents create`). A worker is a copy made by `Agents spawn` and is never listed; neither is an agent made by `agent.define`, an import or a fork.
 - **When it goes.** On the first message typed by the person (`TriggerKind::User`), in whichever session that is; the agent leaves the list in the same step, so it goes once. A message from another agent, a schedule or AgentMux itself, a resent message, and a message that starts with `/` (a slash command) leave the agent on the list. So the rows of section 4 about a session ending first are simpler than written: the introduction waits for the person's first message, in the first session or a later one.
-- **Lines.** Build, Browser, Kanban and Vault, always, with the Build line in its fan-out form and the Browser line in its "of my own" form for a container agent. The code has no per-agent tool switch (every agent is given every MuxAPI tool) and an agent that can be listed is never a worker, so the other conditions of 3.3 never differ today: the no-helpers form of the Build line, the Messaging and Editor lines and the "fewer than two lines" form are not built. If a per-agent tool switch is added, section 3.3 is where it plugs in.
+- **Lines.** (Changed 2026-12-14, section 11.1: a "No setup by hand" line first, and no Kanban line.) Build, Browser, Kanban and Vault, always, with the Build line in its fan-out form and the Browser line in its "of my own" form for a container agent. The code has no per-agent tool switch (every agent is given every MuxAPI tool) and an agent that can be listed is never a worker, so the other conditions of 3.3 never differ today: the no-helpers form of the Build line, the Messaging and Editor lines and the "fewer than two lines" form are not built. If a per-agent tool switch is added, section 3.3 is where it plugs in.
 - **Numbers.** None, as approved: "several". The code limit of 12 live helpers and the absence of a browser-pane limit are not in the text.
 - **Name.** The agent's name goes through the same quoting as every name inside an `[AgentMux]` note, so a name cannot open a marker.
+
+### 11.1 The first pointer (task #50167, 2026-12-14)
+
+Requirement (2026-12-14): the introduction's first pointer tells the person they need do almost nothing by hand: they ask the agent, whether to start another agent, set seats, or anything else, so they know they never set seats manually.
+
+- **Wording.** A new first pointer, "**No setup by hand:** just tell me what you want, like starting another agent, giving your agents their seats (roles and who leads whom), opening a pane, or anything else, and I'll do it." It names only what every agent that can be listed does: the `Agents` tool (start an agent, `set_seat`) and `Pane` are MuxAPI tools every agent is given, a container agent included (it starts container agents and opens panes in its own browser profile; it changes no host file and runs no host program, and the line promises neither).
+- **Four-pointer cap.** The Kanban pointer gave up its line (the weakest: the board shows what the agent has queued whether or not the person was told about it). The other three are unchanged, and so are the Browser line for a container agent and the Vault line. The snapshot test is the new four lines; a second test holds the first pointer to naming seats, starting an agent and opening a pane, and the list to four pointers, for a native and a container agent.
+- **A worker.** A worker cannot start agents and is never listed, so its form ("tell your lead agent") is the table's variant in 3.3 and is not built; if a per-agent tool switch or a listed worker comes, that form is what plugs in.
+- **Docs.** The user docs do not quote the introduction, so nothing there changes.
+
+### 11.2 The first turn of any kind (task #50167, 2026-12-14)
+
+The first run showed the person nothing: a new container agent's first session started with a turn AgentMux made itself (the session's own context, no message from the person), which did not count as "the person's first message", so the agent answered it with no introduction and the introduction waited for a message the person had no reason to type. The requirement that replaces D1: when a new agent's first session has loaded, on every provider, the agent speaks first and introduces itself, with no typing from the person; it is said once, on the first session only.
+
+- **Delivery.** `hold_for_first_message` no longer asks who started the turn. The first turn that is not a slash command and not a resend takes the agent off the list and carries the note: the person's message (as before, the note after it), a leader's brief (the agent introduces itself, then acts on the brief), AgentMux's own context turn, or the turn below. It is the one place every controller family (Claude persistent and per-turn, Codex app-server, ACP, the stream-JSON subprocess harnesses) makes a turn, so it holds on every provider, native or container.
+- **When no turn comes.** A pane that registers its agent while the agent is still on the list is watched (`server/agent_intro_start.rs`). After a grace of 8 s (the turns above start within a second or two), if the agent is still on the list and no turn is running, AgentMux starts one itself: one line, "Your first session has started. Nothing has been asked yet.", with the introduction held for it. If the session is not open yet the start is tried again every 3 s for up to 3 minutes; the introduction stays held and goes with whichever turn does start. If the person types first, their message carries it and the watcher finds the agent off the list.
+- **Words.** "I'm {name}, a {provider} agent running in the AgentMux factory. Here are a few ways to get the most out of me:" and the four pointers of 11.1. `{provider}` is the catalog's name for the agent's harness (Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, Pi, OpenCode, Grok Build, Hermes, Antigravity CLI, DeepSeek Harness, Muse Code; another registered harness shows its id with a capital), with "a" or "an". The note asks the agent to say it in its own words if it likes, no longer, then do what the message it came with asks, or end with "What would you like to work on?" when that asks for nothing. Cost: one short turn, or none when a turn was starting anyway.
+- **Not changed.** Only an agent made from a template is listed: a worker made by `Agents spawn`, an imported or moved agent, a fork and an existing agent never are, so a Move's hand-off and a worker's brief give no introduction (a moved agent has history and is not new; a worker's first message is its work). A terminal agent typed into by keystrokes has no turns AgentMux makes and gets none.
+- **Tests.** `agent_intro.rs`: the first turn carries the note whoever starts it (a person's message, a brief, the context turn, AgentMux's own start line), once; every provider is named as the catalog names it, with the right article; a slash command or a resend leaves the agent on the list. `agent_intro_start.rs`: the watcher's decision (nothing to do when the agent is introduced, wait for a running turn or the grace, start after it) and one watcher per pane.

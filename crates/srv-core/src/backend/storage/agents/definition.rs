@@ -43,7 +43,7 @@ impl Store {
     /// instead of acting on a partial answer — the name resolver treats "no
     /// such UID" as "send the bare name", which a hidden fault must not
     /// trigger (Codex P2 on #3568).
-    pub(crate) fn agent_def_get_strict(&self, id: &str) -> Result<Option<AgentDefinition>, String> {
+    pub fn agent_def_get_strict(&self, id: &str) -> Result<Option<AgentDefinition>, String> {
         if let Some(local) = self.agent_row_get(id).map_err(|e| e.to_string())? {
             return Ok(Some(self.with_canonical_slug(local)));
         }

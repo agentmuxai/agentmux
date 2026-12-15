@@ -44,7 +44,9 @@ mod loops;
 mod memory;
 mod memory_tool;
 mod message_tool;
+mod move_in_tool;
 mod notify_tool;
+mod supervisor_tool;
 mod clone_behind;
 mod open_prs;
 mod overlap;
@@ -293,7 +295,13 @@ const REPLACED: &[(&str, &str)] = &[
 ];
 
 /// Try each family in turn; the first that owns `name` answers.
-pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+/// Terminal goes first because it alone needs the calling client's name:
+/// its waits must fit inside that client's own tool-call limit.
+pub(crate) async fn call(name: &str, arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> Result<String> {
+    match terminal::call(name, arguments, client_name, cx).await {
+        Err(e) if e.is::<NotInFamily>() => {}
+        answered => return answered,
+    }
     macro_rules! route {
         ($($family:ident),*) => {$(
             match $family::call(name, arguments, cx).await {
@@ -303,7 +311,6 @@ pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         )*};
     }
     route!(
-        terminal,
         pane_tool,
         stop_tool,
         agents_tool,
@@ -325,7 +332,9 @@ pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         chat_tool,
         google_tool,
         zoom_tool,
-        notify_tool
+        notify_tool,
+        move_in_tool,
+        supervisor_tool
     );
     if let Some((_, instead)) = REPLACED.iter().find(|(old, _)| *old == name) {
         anyhow::bail!("{name} was replaced: use {instead}");
@@ -349,7 +358,9 @@ mod tests {
         ("identity_tool", include_str!("identity_tool.rs")),
         ("memory_tool", include_str!("memory_tool.rs")),
         ("message_tool", include_str!("message_tool.rs")),
+        ("move_in_tool", include_str!("move_in_tool.rs")),
         ("notify_tool", include_str!("notify_tool.rs")),
+        ("supervisor_tool", include_str!("supervisor_tool.rs")),
         ("pane_tool", include_str!("pane_tool.rs")),
         ("presence_tool", include_str!("presence_tool.rs")),
         ("schedule_tool", include_str!("schedule_tool.rs")),
@@ -447,7 +458,7 @@ mod tests {
         let loops = super::LoopRegistry::default();
         let counter = std::sync::atomic::AtomicU64::new(0);
         let cx = super::ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
-        let err = super::call("PtyShellInput", &serde_json::json!({}), &cx).await.unwrap_err();
+        let err = super::call("PtyShellInput", &serde_json::json!({}), "", &cx).await.unwrap_err();
         assert!(err.to_string().starts_with("PtyShellInput was replaced: use Terminal"), "{err}");
     }
 
@@ -464,7 +475,7 @@ mod tests {
             loops: &loops,
             loop_counter: &counter,
         };
-        let err = super::call("NoSuchTool", &serde_json::json!({}), &cx)
+        let err = super::call("NoSuchTool", &serde_json::json!({}), "", &cx)
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "unknown tool: NoSuchTool");

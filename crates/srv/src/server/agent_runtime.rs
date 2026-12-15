@@ -136,6 +136,7 @@ pub fn state_of(av: &Availability) -> (AgentRuntimeState, Option<String>, Option
         Availability::SignedOut { .. } => {
             (AgentRuntimeState::SignedOut, Some(WaitReason::NeedsLogin.as_str().to_string()), None)
         }
+        Availability::Refused { .. } => (AgentRuntimeState::Limited, Some(WaitReason::UsageLimit.as_str().to_string()), None),
     }
 }
 

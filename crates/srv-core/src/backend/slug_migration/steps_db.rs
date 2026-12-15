@@ -573,6 +573,10 @@ struct S7Row {
     /// nothing else has written the row since.
     version: i64,
     changes: Vec<S7Change>,
+    /// The row's stored bytes before the step (base64; empty in a journal from before this was recorded), which its undo
+    /// puts back when the row holds the same words again.
+    #[serde(default)]
+    data: String,
 }
 
 /// The value an identity variable takes after the rename, if it named the
@@ -636,7 +640,7 @@ fn collect(value: &Value, pointer: &str, a: &Agent, out: &mut Vec<S7Change>) {
 const S7_ROOTS: [(&str, &str); 2] = [("db_block", "/meta"), ("db_client", "/meta/session:last_topology")];
 
 /// A row S7 would change: its table, oid, version and the variables.
-pub(super) type S7Found = (String, String, i64, Vec<S7Change>);
+pub(super) type S7Found = (String, String, i64, Vec<S7Change>, Vec<u8>);
 
 pub(super) fn s7_rows(db: &Path, a: &Agent) -> Result<Vec<S7Found>, String> {
     let conn = open_ro(db)?;
@@ -667,7 +671,7 @@ pub(super) fn s7_rows(db: &Path, a: &Agent) -> Result<Vec<S7Found>, String> {
             let mut changes = Vec::new();
             collect(start, root, a, &mut changes);
             if !changes.is_empty() {
-                out.push((table.to_string(), oid, version, changes));
+                out.push((table.to_string(), oid, version, changes, data));
             }
         }
     }
@@ -677,11 +681,36 @@ pub(super) fn s7_rows(db: &Path, a: &Agent) -> Result<Vec<S7Found>, String> {
 pub(super) fn s7_before(ctx: &Ctx, a: &Agent) -> Result<Value, String> {
     let mut rows = Vec::new();
     for db in ctx.objects_dbs() {
-        for (table, oid, version, changes) in s7_rows(&db, a)? {
-            rows.push(S7Row { db: path_str(&db), table, oid, version, changes });
+        for (table, oid, version, changes, data) in s7_rows(&db, a)? {
+            use base64::{engine::general_purpose::STANDARD, Engine as _};
+            rows.push(S7Row { db: path_str(&db), table, oid, version, changes, data: STANDARD.encode(data) });
         }
     }
     Ok(serde_json::json!({ "rows": to_value(&rows)? }))
+}
+
+/// The bytes to store for a row whose identity variables were just set (`value`, opened). Going back, a row that holds
+/// its original words again is stored as its original bytes: sealing a pane's environment makes a new ciphertext every
+/// time, so the undo would otherwise leave the row different in bytes from before the step, with the same words.
+fn s7_bytes(row: &S7Row, value: &mut Value, forward: bool) -> Result<Vec<u8>, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let is_block = row.table == "db_block";
+    if !forward {
+        if let Ok(original) = STANDARD.decode(&row.data) {
+            if let Ok(mut words) = serde_json::from_slice::<Value>(&original) {
+                if is_block {
+                    crate::backend::storage::block_env_seal::open_row(&row.oid, &mut words);
+                }
+                if !original.is_empty() && words == *value {
+                    return Ok(original);
+                }
+            }
+        }
+    }
+    if is_block {
+        crate::backend::storage::block_env_seal::seal_row(&row.oid, value);
+    }
+    serde_json::to_vec(value).map_err(|e| e.to_string())
 }
 
 /// Rewrite each recorded variable whose value is still `from` to `to`, in
@@ -713,10 +742,7 @@ fn s7_write(a: &Agent, before: &Value, forward: bool) -> Result<Vec<String>, Str
                     }
                 }
                 if changed {
-                    if is_block {
-                        crate::backend::storage::block_env_seal::seal_row(&row.oid, &mut value);
-                    }
-                    let bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+                    let bytes = s7_bytes(row, &mut value, forward)?;
                     if forward {
                         c.execute(&format!("UPDATE {} SET data = ?1, version = version + 1 WHERE oid = ?2", row.table), params![bytes, row.oid])
                     } else {

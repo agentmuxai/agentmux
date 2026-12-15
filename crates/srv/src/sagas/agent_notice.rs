@@ -62,6 +62,8 @@ pub enum Kind {
     Google,
     /// Adopting memory from the agent's earlier accounts.
     Memory,
+    /// Running a Move in step that reads the person's other tools' history, creates agents or undoes them.
+    MoveIn,
 }
 
 impl Kind {
@@ -71,6 +73,7 @@ impl Kind {
             Kind::SshAccess => "ssh",
             Kind::Google => "google",
             Kind::Memory => "memory",
+            Kind::MoveIn => "move_in",
         }
     }
 
@@ -79,7 +82,7 @@ impl Kind {
             Kind::Spawn => Some(Topic::Spawn),
             Kind::Google => Some(Topic::Google),
             Kind::Memory => Some(Topic::Memory),
-            Kind::SshAccess => None,
+            Kind::SshAccess | Kind::MoveIn => None,
         }
     }
 }

@@ -266,6 +266,12 @@ partial list.
 |---|---|---|---|---|
 | [`SPEC_OMARCHY_THEMES_2026_12_04`](SPEC_OMARCHY_THEMES_2026_12_04.md) | SPEC: The Omarchy themes for AgentMux (2026-12-04) | implemented | 2026-12-04 |  |
 
+### vault
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14`](SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md) | Spec: agents use a Vault secret without a person's approval; every use is recorded with its reason | active | 2026-12-14 |  |
+
 ### unsorted
 
 No `**Area:**` line yet (or one that is not a short plain name), newest
@@ -274,13 +280,18 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14`](SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14.md) | SPEC: Connector OAuth tokens are sealed at rest with the Vault key | active | 2026-12-14 |  |
 | [`SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14`](SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14.md) | SPEC: The headless Vault key is protected by the machine where it can be | active | 2026-12-14 |  |
+| [`SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14`](SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md) | Pollination: knowledge moves from the agent that picked it up to the specialist who owns it, and a lost agent is pollinated, then retired | active | 2026-12-14 |  |
+| [`SPEC_SIGNING_KEYS_SEALED_AT_REST_2026_12_14`](SPEC_SIGNING_KEYS_SEALED_AT_REST_2026_12_14.md) | SPEC: The machine's signing keys are sealed at rest | active | 2026-12-14 |  |
 | [`SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14`](SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14.md) | SPEC: The Vault key against other programs of the same user | active | 2026-12-14 |  |
+| [`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14`](SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md) | SPEC: The Vault key has a backup and a restore | active | 2026-12-14 |  |
 | [`SPEC_AGENT_ENV_SEALED_AT_REST_2026_12_13`](SPEC_AGENT_ENV_SEALED_AT_REST_2026_12_13.md) | SPEC: An agent's environment is sealed at rest | active | 2026-12-13 |  |
 | [`SPEC_AGENT_IDENTITY_TOKEN_SEALED_AT_REST_2026_12_13`](SPEC_AGENT_IDENTITY_TOKEN_SEALED_AT_REST_2026_12_13.md) | SPEC: An agent's identity token is sealed at rest | active | 2026-12-13 |  |
 | [`SPEC_CONTAINER_AGENT_MODEL_ENDPOINT_2026_12_13`](SPEC_CONTAINER_AGENT_MODEL_ENDPOINT_2026_12_13.md) | Spec: a container agent on a model server of its own | active | 2026-12-13 |  |
 | [`SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13`](SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md) | SPEC: Every harness's sign-in is sealed at rest (Codex first) | active | 2026-12-13 |  |
 | [`SPEC_KANBAN_PERFORMANCE_2026_12_13`](SPEC_KANBAN_PERFORMANCE_2026_12_13.md) | Spec: Kanban performance, very snappy, efficient, and no slowdown anywhere else | active | 2026-12-13 |  |
+| [`SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13`](SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md) | Spec: the Swarm Supervisor for every harness, with a MuxAPI interface and stuck-turn recovery | active | 2026-12-13 |  |
 | [`SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12`](SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md) | Spec: agent sign-in autonomy: a built-in authenticator, leases for real accounts, and tests that sign in only through the AgentMux browser | active | 2026-12-12 |  |
 | [`SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12`](SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md) | Spec: one "agent can't run" panel in the agent pane | active | 2026-12-12 |  |
 | [`SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12`](SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12.md) | SPEC: Antigravity (agy) agents get accounts, as Claude Code's do | active | 2026-12-12 |  |
@@ -331,6 +342,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_BACK_FORWARD_FOLLOW_THE_WHOLE_TRAIL_2026_11_26`](SPEC_BACK_FORWARD_FOLLOW_THE_WHOLE_TRAIL_2026_11_26.md) | Back and Forward follow the whole trail: pane selections and link-driven moves, one history per window | active | 2026-11-26 |  |
 | [`SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25`](SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25.md) | Spec: tear-off, the host arms the pane's picture at the press (#48707) | active | 2026-11-25 |  |
 | [`SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25`](SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25.md) | Spec: An agent adds or edits a Vault entry without asking the person; the history line is the record | active | 2026-11-25 |  |
+| [`SPEC_WINDOW_OWN_CREDENTIAL_2026_11_25`](SPEC_WINDOW_OWN_CREDENTIAL_2026_11_25.md) | Spec: the window's channel has its own credential | active | 2026-11-25 |  |
 | [`SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24`](SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md) | Spec: a message the person types reaches the agent marked as theirs; agent messages and notes are never presented as theirs | active | 2026-11-24 |  |
 | [`SPEC_BROWSER_PANE_NOT_ON_SCREEN_2026_11_24`](SPEC_BROWSER_PANE_NOT_ON_SCREEN_2026_11_24.md) | Spec: a browser pane the agent opened that is not on screen, or too small to use | active | 2026-11-24 |  |
 | [`SPEC_MUXAPI_ZOOM_2026_11_24`](SPEC_MUXAPI_ZOOM_2026_11_24.md) | Spec: MuxAPI zoom: an agent reads and sets pane and chrome zoom by value, fits a pane to its content, checks what is cut off, and does the same on another AgentMux instance | active | 2026-11-24 |  |

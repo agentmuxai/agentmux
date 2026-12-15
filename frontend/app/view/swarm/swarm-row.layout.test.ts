@@ -28,19 +28,45 @@ const css = [join(__dirname, "swarm-view.scss"), join(__dirname, "swarm-seats.sc
 const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#333;
 --font-sans:Arial,sans-serif;--text-2xs:10px;--text-xs:11px;--text-sm:12px;--text-base:13px;--leading-tight:1.2;
 --space-1:2px;--space-1-5:3px;--space-2:4px;--radius-full:999px;--radius-sm:3px;--tint-3:#2a2a2a;--success-color:#58c142;
---success-edge:#3a7a2c;--modal-bg-color:#1c1c1c;--highlight-bg-color:#333;--model-sonnet:#497bf8;--model-sonnet-edge:#9ab4fb}
+--success-edge:#3a7a2c;--modal-bg-color:#1c1c1c;--highlight-bg-color:#333;--model-sonnet:#497bf8;--model-sonnet-edge:#9ab4fb;
+--warning-text-color:#e8a33d}
 body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}
 .swarm-supervisor-chip{display:inline-flex;align-items:center;gap:2px}
 .pane{margin:6px 0}`;
 
+type UnavailableKind = "quota" | "route" | "signed_out";
+const UNAVAILABLE_KINDS: readonly UnavailableKind[] = ["quota", "route", "signed_out"];
+
+/** The "agent can't run" chip (swarm-row-notes.tsx), and for out-of-quota its Check now button. */
+function unavailableState(kind: UnavailableKind): string {
+    const text = kind === "quota" ? "Out of quota · until Sun 7 PM" : kind === "route" ? "Route out of credits" : "Signed out";
+    const check =
+        kind === "quota"
+            ? `<span class="ui-tooltip-anchor"><span class="swarm-unavailable-check ui-button" style="display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:1px solid #444;white-space:nowrap"><i style="display:inline-block;width:10px;height:10px;background:#e8a33d"></i><span class="swarm-unavailable-check-text">Check now</span></span></span>`
+            : "";
+    return `<span class="swarm-unavailable-chip swarm-unavailable-chip--${kind}"><i class="fa-solid fa-circle-exclamation swarm-unavailable-icon" style="display:inline-block;width:10px;height:10px;background:#e8a33d"></i><span class="swarm-unavailable-label">${text}</span></span>${check}`;
+}
+
 /**
  * A row as `AgentCardHead` lays it out: the name and its chips in `.swarm-row-chips`, the rest after it.
- * `parked`: the "No pane" mark. `name`: the agent's name (a long one wraps sooner).
+ * `parked`: the "No pane" mark. `name`: the agent's name (a long one wraps sooner). `unavailable`: the
+ * "agent can't run" chip that takes the status chip's place.
  */
-function row(id: string, width: number, parked: boolean, quiet = false, state = "Waiting for an answer", name = "Quill"): string {
+function row(
+    id: string,
+    width: number,
+    parked: boolean,
+    quiet = false,
+    state = "Waiting for an answer",
+    name = "Quill",
+    unavailable?: UnavailableKind
+): string {
     const mark = parked
         ? `<span class="swarm-nopane-slot"><span class="ui-tag ui-tag--chip ui-tag--ok ui-tag--sm">No pane</span></span>`
         : "";
+    const stateMarkup = unavailable
+        ? unavailableState(unavailable)
+        : `<span class="swarm-status-chip" style="display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:1px solid #444;white-space:nowrap"><i style="display:inline-block;width:6px;height:6px;background:#58c142;border-radius:3px"></i><span class="swarm-status-label">${state}</span></span>`;
     return `<div class="pane" style="width:${width}px"><div class="swarm-tree" id="${id}"><div class="swarm-agent-row">
 <span style="width:16px;flex:none;height:14px"></span>
 <span class="swarm-agent-expand-spacer"></span>
@@ -54,7 +80,7 @@ function row(id: string, width: number, parked: boolean, quiet = false, state = 
 ${mark}
 <span class="swarm-ctx-size">63k</span>
 <span class="swarm-last-active">1m ago</span>
-<span class="swarm-status-chip" style="display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:1px solid #444;white-space:nowrap"><i style="display:inline-block;width:6px;height:6px;background:#58c142;border-radius:3px"></i><span class="swarm-status-label">${state}</span></span>
+${stateMarkup}
 ${quiet ? `<span class="swarm-quiet">quiet 22 min</span>` : ""}
 <span class="swarm-supervisor-chip"><i style="display:inline-block;width:14px;height:14px;background:#777"></i><span class="swarm-supervisor-mode">auto</span></span>
 </div></div></div>`;
@@ -77,6 +103,10 @@ const LONG_NAMES: Array<[string, string]> = [
 ];
 const LONG_NAME_PANES = [240, 300, 440];
 
+// The "agent can't run" chip is the widest state chip: at 320 px and below, the name's group gives way to its floor
+// and the chip is cut with an ellipsis, never the name painting over it (#50065).
+const UNAVAILABLE_WIDTHS = [160, 200, 220, 240, 260, 280, 300, 320, 340, 360, 400, 440, 560];
+
 const MEASURE = `
 const fits = (el, whole) => {
   if (!el || getComputedStyle(el).display === 'none') return false;
@@ -98,9 +128,22 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
   const nr = name.getBoundingClientRect();
   const tr = tag ? tag.getBoundingClientRect() : null;
   const rr = r.getBoundingClientRect();
+  const grp = q('.swarm-row-chips');
+  const gr = grp.getBoundingClientRect();
+  const stateChip = q('.swarm-unavailable-chip') || q('.swarm-status-chip');
+  const sr = stateChip ? stateChip.getBoundingClientRect() : null;
+  const chipLabel = stateChip ? stateChip.querySelector('.swarm-unavailable-label') || stateChip.querySelector('.swarm-status-label') : null;
+  const xOverlap = sr ? Math.min(nr.right, sr.right) - Math.max(nr.left, sr.left) : 0;
+  const yOverlap = sr ? Math.min(nr.bottom, sr.bottom) - Math.max(nr.top, sr.top) : 0;
+  const groupMin = parseFloat(getComputedStyle(grp).minWidth);
   result[tree.id] = {
     row: { scrollWidth: r.scrollWidth, clientWidth: r.clientWidth, height: +rr.height.toFixed(1) },
-    groupW: +q('.swarm-row-chips').getBoundingClientRect().width.toFixed(1),
+    groupW: +gr.width.toFixed(1),
+    groupMin: isNaN(groupMin) ? 0 : +groupMin.toFixed(1),
+    labelW: +nr.width.toFixed(1),
+    labelInGroup: nr.left >= gr.left - 0.5 && nr.right <= gr.right + 0.5 && nr.top >= gr.top - 0.5 && nr.bottom <= gr.bottom + 0.5,
+    labelOverChip: !!sr && xOverlap > 0.5 && yOverlap > 0.5,
+    chipLabelCut: !!chipLabel && chipLabel.scrollWidth > chipLabel.clientWidth + 0.5,
     name: fits(name, name) && name.scrollWidth <= name.clientWidth + 0.5,
     // A name with more words than room: drawn with an ellipsis (its scrollWidth is then wider than its box).
     nameCut: name.scrollWidth > name.clientWidth + 0.5,
@@ -140,6 +183,11 @@ const out = document.createElement('pre'); out.id = 'result'; out.textContent = 
 interface Measured {
     row: { scrollWidth: number; clientWidth: number; height: number };
     groupW: number;
+    groupMin: number;
+    labelW: number;
+    labelInGroup: boolean;
+    labelOverChip: boolean;
+    chipLabelCut: boolean;
     name: boolean;
     nameCut: boolean;
     status: boolean;
@@ -171,6 +219,11 @@ beforeAll(async () => {
         ...LONG_NAME_PANES.flatMap((w) => LONG_NAMES.map(([id, name]) => row(`${id}-${w}`, w, false, false, "idle", name))),
         // A short state word at the widths the look check compared against main: the row must stay one line there.
         ...[240, 300, 440].map((w) => row(`idle-${w}`, w, false, false, "idle")),
+        // An agent that can't run: its chip is the widest state chip, and its name is longer than the floor it
+        // gives way to (the name used in the look check's repro, #50065).
+        ...UNAVAILABLE_WIDTHS.flatMap((w) => UNAVAILABLE_KINDS.map((kind) => row(`${kind}-${w}`, w, false, false, "idle", "Deephar", kind))),
+        // A name longer than its floor with the widest chip: it ellipsizes at the floor, never over the chip.
+        row("quota-long-320", 320, false, false, "idle", "Quillmaster-the-third-of-its-name", "quota"),
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -330,5 +383,45 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         for (const w of LONG_NAME_WIDTHS) {
             expect(measured[`long-${w}`].row.scrollWidth, `long-${w}`).toBeLessThanOrEqual(measured[`long-${w}`].row.clientWidth + 1);
         }
+    });
+
+    it("gives the name's chip group the name's floor and never paints the name over the cannot-run chip", () => {
+        for (const w of UNAVAILABLE_WIDTHS) {
+            for (const kind of UNAVAILABLE_KINDS) {
+                const key = `${kind}-${w}`;
+                const m = measured[key];
+                expect(m.labelOverChip, `name paints over the state chip at ${key}: ${JSON.stringify(m)}`).toBe(false);
+                expect(m.labelInGroup, `name paints outside its chip group at ${key}: ${JSON.stringify(m)}`).toBe(true);
+                expect(m.row.scrollWidth, `row grows past the pane at ${key}: ${JSON.stringify(m.row)}`).toBeLessThanOrEqual(m.row.clientWidth + 1);
+            }
+        }
+    });
+
+    it("keeps the name at its floor (5ch under 280 px, 6ch above) instead of collapsing to 0-2 px", () => {
+        for (const w of UNAVAILABLE_WIDTHS.filter((v) => v >= 220)) {
+            for (const kind of UNAVAILABLE_KINDS) {
+                const key = `${kind}-${w}`;
+                const m = measured[key];
+                expect(m.groupMin, `no chip-group floor at ${key}`).toBeGreaterThan(0);
+                expect(m.labelW, `name collapsed at ${key}: ${JSON.stringify(m)}`).toBeGreaterThanOrEqual(m.groupMin - 0.5);
+                expect(m.labelW, `name collapsed at ${key}: ${JSON.stringify(m)}`).toBeGreaterThan(20);
+            }
+        }
+        // The widest chip gives up its words with an ellipsis before the name's floor does (320-360 px), and a wide
+        // pane leaves the chip whole. Under 280 px the chip group has a line of its own, so the chip is whole there too.
+        for (const w of [300, 320, 340, 360]) {
+            const m = measured[`quota-${w}`];
+            expect(m.chipLabelCut, `quota chip not cut at ${w}px: ${JSON.stringify(m)}`).toBe(true);
+        }
+        expect(measured["quota-560"].chipLabelCut, "quota chip cut at 560px").toBe(false);
+        expect(measured["quota-240"].chipLabelCut, "quota chip cut at 240px with its own line").toBe(false);
+    });
+
+    it("ellipsizes a long name at its floor, never over the cannot-run chip", () => {
+        const m = measured["quota-long-320"];
+        expect(m.nameCut, `long name not ellipsized at 320px: ${JSON.stringify(m)}`).toBe(true);
+        expect(m.labelOverChip, `long name paints over the chip: ${JSON.stringify(m)}`).toBe(false);
+        expect(m.labelInGroup, `long name paints outside its chip group: ${JSON.stringify(m)}`).toBe(true);
+        expect(m.row.scrollWidth, `row grows past the pane: ${JSON.stringify(m.row)}`).toBeLessThanOrEqual(m.row.clientWidth + 1);
     });
 });

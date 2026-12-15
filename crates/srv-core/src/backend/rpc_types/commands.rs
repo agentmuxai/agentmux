@@ -638,6 +638,9 @@ pub const COMMAND_AGENT_MOVE_TO_COMPUTER: &str = "agent.move-to-computer";
 /// `agent.bring-back`: the window brings an agent that was handed over or moved back to this computer
 /// (`CommandAgentBringBackData`, `AgentMoveAnswer`). The operator's client only.
 pub const COMMAND_AGENT_BRING_BACK: &str = "agent.bring-back";
+/// One step of retiring a lost agent from the window: the lists, Keep and Restore (`CommandAgentRetireData`, `AgentMoveAnswer`).
+/// The operator's client only.
+pub const COMMAND_AGENT_RETIRE: &str = "agent.retire";
 
 /// `agent.move-status`: where an agent's move stands (`CommandAgentMoveStatusData`, `AgentMoveAnswer`). The operator's client only.
 pub const COMMAND_AGENT_MOVE_STATUS: &str = "agent.move-status";
@@ -1062,6 +1065,8 @@ pub const COMMAND_LAN_FIREWALL_SETUP: &str = "lan:firewall:setup";
 /// The Dreams record, read by the Memory pane (SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9). Window only.
 pub const COMMAND_DREAMS_LIST: &str = "agent:memory:dreams_list";
 pub const COMMAND_DREAM_GET: &str = "agent:memory:dream_get";
+/// The snapshots behind the metrics view: what each memory holds and what its Dreams did, by day (SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES §7a). Window only.
+pub const COMMAND_DREAMS_METRICS: &str = "agent:memory:dreams_metrics";
 /// A dream of one agent's memory, asked for now by the person (queued as a `person` dream). Window only.
 pub const COMMAND_DREAM_NOW: &str = "agent:memory:dream_now";
 /// What the person decides about a dream in the Memory pane: apply it, reject it, or revert an applied one. Window only.

@@ -452,6 +452,13 @@ impl Store {
         }
     }
 
+    /// Hide (`true`) or show agent `id` on its shared definition record, which the lists overlay over the channel's own row. `Ok(false)`
+    /// when there is no shared record (the local row alone then decides).
+    pub fn agent_user_hidden_set(&self, id: &str, hidden: bool) -> Result<bool, StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(false) };
+        reg.set_user_hidden(id, hidden).map_err(|e| StoreError::Other(format!("could not save the hidden flag of agent {id}: {e}")))
+    }
+
     /// The host-wide seat lock ([`crate::registry::DefinitionStore::lock_seat_graph`]):
     /// `agent.setSeat` holds it from reading the seats it validates against
     /// to writing its own.

@@ -6,6 +6,10 @@
 
 use super::*;
 
+async fn call_terminal(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    call("Terminal", arguments, "", cx).await
+}
+
 #[test]
 fn enter_is_cr_everywhere_and_line_breaks_are_typed_as_enter() {
     assert_eq!(key_bytes("Enter").as_deref(), Some("\r"));
@@ -249,6 +253,80 @@ fn a_prompt_is_recognised_per_shell() {
 }
 
 #[test]
+fn a_wait_is_clamped_only_for_a_client_with_a_short_tool_call_limit() {
+    // DeepSeek Harness gives a tool call 60 s; leave room for setup and the
+    // answer, so the wait itself stops at 40 s rather than being killed.
+    let dsh = wait_timeout(&json!({ "timeout_ms": 60_000 }), "dsh-mcp-client");
+    assert_eq!((dsh.requested_ms, dsh.effective_ms, dsh.client_limit_ms), (60_000, 40_000, Some(60_000)));
+    assert!(dsh.was_clamped());
+    let mut out = json!({});
+    add_timeout_clamp(&mut out, &dsh);
+    assert_eq!(out["requested_timeout_ms"], 60_000);
+    assert_eq!(out["timeout_ms"], 40_000);
+    assert_eq!(out["clamped"], true);
+    let note = out["note"].as_str().unwrap();
+    assert!(note.contains("stops a tool call after 60 s"), "{note}");
+    assert!(note.contains("clamped from 60 s to 40 s"), "{note}");
+    assert!(note.contains("Call again to keep waiting"), "{note}");
+    // An existing timeout note is kept, with the clamp appended.
+    let mut out = json!({ "note": "still running" });
+    add_timeout_clamp(&mut out, &dsh);
+    assert!(out["note"].as_str().unwrap().starts_with("still running "), "{out}");
+    // Another client keeps the full wait, with no clamp in the answer.
+    for client in ["claude-code", "", "some-other-client"] {
+        let wait = wait_timeout(&json!({ "timeout_ms": 600_000 }), client);
+        assert_eq!((wait.requested_ms, wait.effective_ms), (600_000, 600_000), "{client}");
+        let mut out = json!({});
+        add_timeout_clamp(&mut out, &wait);
+        assert_eq!(out, json!({}), "{client}: {out}");
+    }
+    // Defaults are unchanged: wait 30 s, run 120 s, then the hard maximum.
+    assert_eq!(wait_timeout(&json!({}), "dsh-mcp-client").effective_ms, 30_000);
+    assert_eq!(wait_timeout_or(&json!({}), "dsh-mcp-client", 120_000).effective_ms, 40_000);
+    let short = wait_timeout(&json!({ "timeout_ms": 10_000 }), "dsh-mcp-client");
+    assert_eq!(short.effective_ms, 10_000);
+    assert_eq!(wait_timeout(&json!({ "timeout_ms": 9_999_999 }), "").effective_ms, MAX_TIMEOUT_MS);
+    // A known client's budget covers the whole call, setup included, even
+    // when the requested wait is already under the cap. For every other
+    // client the budget starts when polling starts, as it always did, so
+    // setup never eats into the requested wait.
+    let call_started = Instant::now();
+    let polling_started = call_started + Duration::from_secs(3);
+    assert_eq!(dsh.budget_started(call_started, polling_started), call_started);
+    assert_eq!(short.budget_started(call_started, polling_started), call_started);
+    let other = wait_timeout(&json!({ "timeout_ms": 60_000 }), "claude-code");
+    assert_eq!(other.budget_started(call_started, polling_started), polling_started);
+}
+
+#[tokio::test]
+async fn a_wait_past_a_short_client_limit_returns_a_clamped_result_not_an_error() {
+    use super::super::test_stub::{stub_srv, Fixture};
+    // A terminal with no output: the pattern never matches, so the wait must
+    // end at its budget rather than being killed by the caller.
+    let srv = stub_srv("200 OK", json!({ "content": "", "truncated": false, "end": 0 }));
+    let fx = Fixture::new(&srv);
+    let wait = WaitTimeout { requested_ms: 60_000, effective_ms: 20, client_limit_ms: Some(60_000) };
+    let out = wait_on_with_timeout(
+        &json!({ "until": "pattern", "pattern": "READY" }),
+        &fx.cx(),
+        "sh-1",
+        0,
+        0,
+        Instant::now(),
+        wait,
+    )
+    .await
+    .expect("a clamped wait is an ordinary result, not an error");
+    assert_eq!(out["how"], "timeout");
+    assert_eq!(out["requested_timeout_ms"], 60_000);
+    assert_eq!(out["timeout_ms"], 20);
+    assert_eq!(out["clamped"], true);
+    let note = out["note"].as_str().unwrap();
+    assert!(note.contains("clamped from 60 s"), "{note}");
+    assert!(note.contains("Call again to keep waiting"), "{note}");
+}
+
+#[test]
 fn a_wait_needs_a_known_condition() {
     assert!(parse_until(&json!({ "until": "pattern", "pattern": "ready on (\\d+)" })).is_ok());
     assert!(parse_until(&json!({ "until": "pattern", "pattern": "a.b", "fixed": true })).is_ok());
@@ -294,9 +372,9 @@ async fn an_unknown_action_lists_the_actions() {
     let loops = crate::LoopRegistry::default();
     let counter = std::sync::atomic::AtomicU64::new(0);
     let cx = ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
-    let err = call("Terminal", &json!({ "action": "launch" }), &cx).await.unwrap_err().to_string();
+    let err = call_terminal(&json!({ "action": "launch" }), &cx).await.unwrap_err().to_string();
     assert!(err.contains("unknown action \"launch\"") && err.contains("open, type, read"), "{err}");
-    let err = call("Terminal", &json!({}), &cx).await.unwrap_err().to_string();
+    let err = call_terminal(&json!({}), &cx).await.unwrap_err().to_string();
     assert!(err.starts_with("missing required parameter: action"), "{err}");
 }
 
@@ -309,7 +387,7 @@ async fn a_malformed_capture_is_refused_before_anything_runs() {
     let cx = ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
     let one_rule = json!({ "as": { "kind": "api-key", "label": "GitHub token" }, "from": { "stdout": "all" } });
     for capture in [one_rule, json!([]), json!("all"), json!([1])] {
-        let err = call("Terminal", &json!({ "action": "run", "command": "gh auth token", "capture": capture }), &cx).await.unwrap_err().to_string();
+        let err = call_terminal(&json!({ "action": "run", "command": "gh auth token", "capture": capture }), &cx).await.unwrap_err().to_string();
         assert!(err.starts_with("capture is a list of rules") && err.contains("did not run"), "{capture}: {err}");
     }
 }
@@ -325,24 +403,24 @@ async fn a_run_with_arguments_that_cannot_work_is_refused_before_anything_runs()
         args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         args
     };
-    let err = call("Terminal", &json!({ "action": "run" }), &cx).await.unwrap_err().to_string();
+    let err = call_terminal(&json!({ "action": "run" }), &cx).await.unwrap_err().to_string();
     assert_eq!(err, "run needs command");
-    let err = call("Terminal", &json!({ "action": "run", "command": "  " }), &cx).await.unwrap_err().to_string();
+    let err = call_terminal(&json!({ "action": "run", "command": "  " }), &cx).await.unwrap_err().to_string();
     assert_eq!(err, "run needs command");
     for key in ["secrets", "secret_files"] {
         for bad in [json!("A=b"), json!(["A"]), json!({ "A": 3 })] {
-            let err = call("Terminal", &run(json!({ key: bad })), &cx).await.unwrap_err().to_string();
+            let err = call_terminal(&run(json!({ key: bad })), &cx).await.unwrap_err().to_string();
             assert!(err.starts_with(&format!("{key} must be an object of environment variable names to Vault entry ids")), "{key} {bad}: {err}");
         }
     }
     for bad in [json!(3), json!(["x"]), json!({ "a": 1 })] {
-        let err = call("Terminal", &run(json!({ "stdin_secret": bad })), &cx).await.unwrap_err().to_string();
+        let err = call_terminal(&run(json!({ "stdin_secret": bad })), &cx).await.unwrap_err().to_string();
         assert_eq!(err, "stdin_secret is one Vault entry id, e.g. \"api-key-registry\"", "{bad}");
     }
     // One command line: a script goes in a file (when it holds secrets) or through type.
-    let err = call("Terminal", &run(json!({ "command": "a\nb" })), &cx).await.unwrap_err().to_string();
+    let err = call_terminal(&run(json!({ "command": "a\nb" })), &cx).await.unwrap_err().to_string();
     assert_eq!(err, "run takes one command line; join steps with && (or use type for a script)");
-    let err = call("Terminal", &run(json!({ "command": "a\nb", "secrets": { "A": "api-key-a" } })), &cx).await.unwrap_err().to_string();
+    let err = call_terminal(&run(json!({ "command": "a\nb", "secrets": { "A": "api-key-a" } })), &cx).await.unwrap_err().to_string();
     assert_eq!(err, "run takes one command line; join steps with && (or put them in a script file)");
 }
 
@@ -352,8 +430,7 @@ async fn a_background_run_starts_a_job_and_says_how_to_wait_for_it() {
     let srv = stub_srv("200 OK", json!({ "shell_id": "sh-bg-1" }));
     let fx = Fixture::new(&srv);
     let said: Value = serde_json::from_str(
-        &call(
-            "Terminal",
+        &call_terminal(
             &json!({ "action": "run", "command": " make ", "background": true, "connection": "me@box", "cwd": "/w" }),
             &fx.cx(),
         )
@@ -378,7 +455,7 @@ async fn a_background_run_with_capture_rules_is_remembered_as_a_capture_job() {
     let srv = stub_srv("200 OK", json!({ "shell_id": "sh-bg-2" }));
     let fx = Fixture::new(&srv);
     let capture = json!([{ "as": { "kind": "api-key", "label": "GitHub token" }, "from": { "stdout": "all" } }]);
-    call("Terminal", &json!({ "action": "run", "command": "gh auth token", "background": true, "capture": capture }), &fx.cx()).await.unwrap();
+    call_terminal(&json!({ "action": "run", "command": "gh auth token", "background": true, "capture": capture }), &fx.cx()).await.unwrap();
     assert!(CAPTURES.lock().unwrap().contains("sh-bg-2"));
     // The capture rules go on to srv with the job.
     assert_eq!(srv.seen.lock().unwrap()[0].1["capture"], capture);

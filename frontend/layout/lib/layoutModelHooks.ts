@@ -10,6 +10,7 @@ import type { Properties as CSSProperties } from "csstype";
 import { createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { getLayoutStateAtomFromTab } from "./layoutAtom";
 import { hasMinimizedNode } from "./layoutInvariants";
+import { useStrayPaneHealing } from "./layoutStrays";
 import type { LayoutModel } from "./layoutModel";
 import { LayoutNode, NodeModel, TileLayoutContents } from "./types";
 
@@ -127,6 +128,8 @@ export function useTileLayout(tabAtom: () => Tab, tileContent: TileLayoutContent
         const cleanup = layoutModel.registerTileLayout(tileContent);
         if (typeof cleanup === "function") onCleanup(cleanup);
     });
+
+    useStrayPaneHealing(layoutModel, tabAtom);
 
     // Minimized-pane chips are sized from the chrome zoom (the header they
     // show scales with it), so re-lay out when it changes. Geometry only — no

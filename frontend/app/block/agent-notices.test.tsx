@@ -121,6 +121,18 @@ describe("a card with a countdown", () => {
         expect(screen.getByRole("timer").textContent).toContain("Goes ahead in");
     });
 
+    it("a Move in card waits for an answer: no Always, no 'goes ahead' on a timeout", () => {
+        onEvent!({ ...CARD, id: "n3", kind: "move_in", headline: "Move in: import 3 sessions", always_label: "" });
+        const r = requestOf("agent-notice")!;
+        const Card = r.Component;
+        render(() => <Card {...r.props} close={vi.fn()} />);
+        expect(screen.queryByRole("button", { name: /Always/ })).toBeNull();
+        const timer = screen.getByRole("timer").textContent!;
+        expect(timer).toContain("Needs your answer within 0:30");
+        expect(timer).toContain("silence is a no");
+        expect(timer).not.toContain("Goes ahead in");
+    });
+
     it("shows a failed answer and stays", async () => {
         onEvent!(CARD);
         const r = requestOf("agent-notice")!;

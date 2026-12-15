@@ -100,6 +100,7 @@ POST /api/v1/agent/memory/session-start/part	Never
 POST /api/v1/agent/memory/write	Always
 POST /api/v1/agent/migrate-ids	Handler
 POST /api/v1/agent/move	Handler
+POST /api/v1/agent/move-in	Always
 POST /api/v1/agent/move_status	Handler
 POST /api/v1/agent/mute-quiet	Always
 POST /api/v1/agent/open	Always
@@ -109,6 +110,7 @@ POST /api/v1/agent/pane/close	Always
 POST /api/v1/agent/pin-ask	Handler
 POST /api/v1/agent/remote/op	Always
 POST /api/v1/agent/rename	Handler
+POST /api/v1/agent/retire	Handler
 POST /api/v1/agent/rotate-token	Always
 POST /api/v1/agent/routes	Never
 POST /api/v1/agent/seats	Handler
@@ -128,6 +130,7 @@ POST /api/v1/agent/spawn_many	Always
 POST /api/v1/agent/start	Always
 POST /api/v1/agent/status	Always
 POST /api/v1/agent/stop	Always
+POST /api/v1/agent/supervisor	Always
 POST /api/v1/agent/takeover	Always
 POST /api/v1/agent/tool-chunk	Never
 POST /api/v1/agent/unhide	Handler
@@ -182,14 +185,21 @@ POST /api/v1/host/shutdown	Plumbing
 POST /api/v1/host/upgrade_request	Plumbing
 POST /api/v1/host/vault	Plumbing
 POST /api/v1/host/widget_approval	Plumbing
+POST /api/v1/move-in/create	Always
 POST /api/v1/move-in/domains	Always
 POST /api/v1/move-in/domains/edit	Always
+POST /api/v1/move-in/dream	Always
+POST /api/v1/move-in/dream/action	Always
+POST /api/v1/move-in/dreams	Always
 POST /api/v1/move-in/ingest	Always
 POST /api/v1/move-in/inventory	Always
+POST /api/v1/move-in/ongoing	Always
 POST /api/v1/move-in/status	Never
 POST /api/v1/move-in/stores	Never
 POST /api/v1/move-in/team	Always
 POST /api/v1/move-in/team/edit	Always
+POST /api/v1/move-in/undo	Always
+POST /api/v1/move-in/vault/action	Always
 POST /api/v1/muxspect/dock/clear	Always
 POST /api/v1/pane/open	Always
 POST /api/v1/pane/open_link	Handler
@@ -269,7 +279,6 @@ POST /api/v1/vault/health	Never
 POST /api/v1/vault/history	Never
 POST /api/v1/vault/import	Always
 POST /api/v1/vault/import_batch	Always
-POST /api/v1/vault/lease	Always
 POST /api/v1/vault/list	Never
 POST /api/v1/vault/merge	Always
 POST /api/v1/vault/request	Always

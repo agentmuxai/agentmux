@@ -262,6 +262,12 @@ declare global {
          *  `{ cancelled: true }`. `links_only` writes a `.vault` file of the linked entries
          *  alone, with no value in it. */
         vaultExport?(args: { ids?: string[]; passphrase?: string; default_name?: string; format?: "vault" | "kdbx" | "csv" | "json"; links_only?: boolean; pick_id?: string; confirmed?: boolean; cancel?: boolean }): Promise<unknown>;
+        /** Back up the Vault key to a `.vaultkey` file: with no `pick_id` the host asks where to
+         *  save and answers the place; with one and the passphrase srv writes the backup there. */
+        vaultKeyBackup?(args: { passphrase?: string; default_name?: string; pick_id?: string; cancel?: boolean }): Promise<unknown>;
+        /** Restore the Vault key from a `.vaultkey` backup: with no `pick_id` the host asks which
+         *  file; with one and the passphrase srv checks it against the sealed data and installs it. */
+        vaultKeyRestore?(args: { pick_id?: string; passphrase?: string; cancel?: boolean }): Promise<unknown>;
         /** Import from a `.vault` file: with no `pick_id` the host asks which file;
          *  with one it reads the same file again with `passphrase`. */
         vaultImport?(args: { pick_id?: string; passphrase?: string; mapping?: unknown; choose_key_file?: boolean; clear_key_file?: boolean }): Promise<unknown>;
@@ -588,6 +594,10 @@ declare global {
          *  input owner last saw it; null where the host doesn't track it. */
         inputOwnerState(windowLabel: string): Promise<InputOwnerReport | null>;
         getAuthKey(): string;
+        /** The window credential the host holds for this window (srv gave it to the host when it registered), asked of the host's
+         *  process-message lane, which only an app window's own main frame has. Null where there is none: an older host, a browser
+         *  host, or srv has not answered the host yet. */
+        getWindowKey?(): Promise<string | null>;
         /** A browser host signed in by `agentmux-srv open`: this tab's session token, sent as
          *  `X-AM-Session` and as the WebSocket's second protocol. Absent where the host holds the key. */
         getSessionToken?(): string | undefined;

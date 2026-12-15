@@ -91,6 +91,10 @@ export interface UseInSessionSearch {
     dim: Accessor<boolean>;
     setDim: Setter<boolean>;
     searching: Accessor<boolean>;
+    /** The row the search is on holds its match where it cannot be shown (a row that cannot be opened to it): the bar says so. */
+    unseen: Accessor<boolean>;
+    /** A row says the current match is, or is no longer, out of sight; ignored for a row that is not the current one. */
+    reportUnseen: (nodeId: string, unseen: boolean) => void;
     performSearch: (query: string) => void;
     next: () => void;
     prev: () => void;
@@ -314,6 +318,13 @@ export function useInSessionSearch(opts: UseInSessionSearchOptions): UseInSessio
 
     const matchSet = createMemo<ReadonlySet<string>>(() => new Set(matches()));
 
+    // Whether the current row's match is out of sight; a new current row starts clear, and its row says if it is not.
+    const [unseen, setUnseen] = createSignal(false);
+    createEffect(on(highlightId, () => setUnseen(false)));
+    const reportUnseen = (nodeId: string, hidden: boolean) => {
+        if (nodeId === untrack(highlightId)) setUnseen(hidden);
+    };
+
     const { performSearch, restore, flushTyping, stop, clearIndex, dropSeed } = createSearchPasses(opts, {
         visible,
         highlightId,
@@ -376,6 +387,8 @@ export function useInSessionSearch(opts: UseInSessionSearchOptions): UseInSessio
         dim,
         setDim,
         searching,
+        unseen,
+        reportUnseen,
         performSearch,
         next,
         prev,

@@ -214,6 +214,44 @@ impl FileStore {
         self.replace_inner(zone_id, name, data, None, drop, None).map(|_| ())
     }
 
+    /// Rename `from` to `to` in one transaction, replacing `to` if it already
+    /// exists. The rows move without copying, so a reader sees `from`'s whole
+    /// content under `to` or whatever `to` held before, never a mix.
+    /// `from` must exist.
+    #[track_caller]
+    pub fn rename_file(&self, zone_id: &str, from: &str, to: &str) -> Result<(), StoreError> {
+        debug_assert_ne!(from, to, "rename_file would move a file onto itself");
+        self.write_txn(|tx| {
+            let exists = tx
+                .query_row(
+                    "SELECT 1 FROM db_wave_file WHERE zoneid = ?1 AND name = ?2",
+                    params![zone_id, from],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if !exists {
+                return Err(StoreError::NotFound);
+            }
+            delete_file_rows_in_tx(tx, zone_id, to)?;
+            tx.execute(
+                "UPDATE db_file_data SET name = ?1 WHERE zoneid = ?2 AND name = ?3",
+                params![to, zone_id, from],
+            )?;
+            tx.execute(
+                "UPDATE db_file_frame SET name = ?1 WHERE zoneid = ?2 AND name = ?3",
+                params![to, zone_id, from],
+            )?;
+            tx.execute(
+                "UPDATE db_wave_file SET name = ?1 WHERE zoneid = ?2 AND name = ?3",
+                params![to, zone_id, from],
+            )?;
+            Ok(())
+        })?;
+        self.forget_cached(zone_id, &[from, to]);
+        Ok(())
+    }
+
     /// Replace `name`'s content with `data` (creating the file if missing)
     /// and merge `meta` into its metadata (a null value removes a key), in
     /// one transaction — so the metadata can describe the content without a

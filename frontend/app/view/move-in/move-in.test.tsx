@@ -6,14 +6,21 @@
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import fs from "node:fs";
 import path from "node:path";
+import * as sass from "sass";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import { openAgentInNewTab } from "@/app/store/agent-runtime-live";
 import { formatDay, moveInPaneTab, MoveInView } from "./move-in";
 import { formatBytes } from "@/util/format-bytes";
 
 vi.mock("@/app/store/auth-headers", () => ({ authHeaders: () => ({}) }));
 vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://srv" }));
+vi.mock("@/app/store/agent-runtime-live", () => ({
+    openAgentInNewTab: vi.fn(async () => undefined),
+    startAgent: vi.fn(async () => undefined),
+    sharedAgentRuntime: () => ({ rowOf: () => undefined }),
+}));
 
 const STORES = {
     ok: true,
@@ -94,6 +101,24 @@ const TEAM = {
 
 const TEAM_WITHOUT_SITE = { ok: true, planId: "1-2", team: { ...TEAM.team, agents: [{ ...TEAM.team.agents[0], included: false }] } };
 
+/** One agent the ready step made. */
+const READY_AGENT = {
+    proposedId: "a-1",
+    domainId: "d-1",
+    domainName: "Site",
+    definitionId: "def-1",
+    slug: "webby",
+    name: "Webby",
+    provider: "claude",
+    workspace: "/work/site",
+    workspaceCreated: false,
+    instanceStubId: "stub-1",
+    sessions: [],
+    createdMs: 5,
+};
+
+const READY = { version: 1, planId: "1-2", createdMs: 5, undoneMs: null, agents: [READY_AGENT] };
+
 let status: unknown = { ok: true, inventory: null };
 
 beforeEach(() => {
@@ -119,7 +144,9 @@ describe("MoveInView dry run", () => {
         await settle();
         expect(getByText("Claude Code")).toBeTruthy();
         expect(getByText("Windsurf")).toBeTruthy();
-        expect(getAllByText("not found on this computer")).toHaveLength(2);
+        // Windsurf has nothing here; Aider is read from the folders the person adds, so it is not "not found".
+        expect(getAllByText("not found on this computer")).toHaveLength(1);
+        expect(getAllByText("read from folders you add")).toHaveLength(1);
         expect(container.textContent).toContain("/home/u/.claude/projects");
         expect(container.textContent).toContain("protobuf with no public schema");
         expect(container.textContent).toContain("binary");
@@ -160,6 +187,28 @@ describe("MoveInView dry run", () => {
         // Only the value cells are nowrap; the tool cell may wrap and the table scrolls inside its panel.
         expect(scss).toContain("white-space: normal;");
         expect(scss).toContain("overflow-x: auto;");
+        // A failed agent's reason and an undo note carry long folder paths: they wrap inside the panel.
+        expect(scss).toContain("overflow-wrap: anywhere;");
+        // A wrapped dream fact starts cleanly: the separator hangs off the fact before it, not on
+        // the wrapped one, and the last fact has no trailing dot.
+        expect(scss).toContain(".move-in-muted:has(+ .move-in-muted)::after");
+        expect(scss).not.toContain(".move-in-muted + .move-in-muted::before");
+        // #50233: the separator's space is non-breaking, so at 368-380px the dot cannot break
+        // onto a line of its own. Check the compiled CSS the browser gets.
+        const css = sass.compile(path.resolve(__dirname, "move-in.scss")).css;
+        const rule = css.match(/\.move-in-dream-head \.move-in-muted:has\(\+ \.move-in-muted\)::after \{[^}]*\}/)?.[0] ?? "";
+        expect(rule).toContain(`content: "${String.fromCharCode(0xa0)}·"`);
+        expect(rule).not.toMatch(/content: " ·"/);
+        // The last fact has no separator: the only ::after rule requires a
+        // following muted fact, so a lone last fact gets no trailing dot.
+        const style = document.createElement("style");
+        style.textContent = css;
+        document.head.appendChild(style);
+        const rules = [...style.sheet!.cssRules] as CSSStyleRule[];
+        const sep = rules.filter((r) => r.selectorText?.includes("move-in-dream-head") && r.selectorText.includes("::after"));
+        document.head.removeChild(style);
+        expect(sep.length).toBeGreaterThan(0);
+        expect(sep.every((r) => r.selectorText.includes(":has(+ .move-in-muted)"))).toBe(true);
     });
 
     it("imports the sessions and shows what the run did", async () => {
@@ -170,6 +219,42 @@ describe("MoveInView dry run", () => {
                 planId: "1-2",
                 imported: 3,
                 skipped: 1,
+                appended: 0,
+                failed: [],
+                withheld: [
+                    { tool: "claude_code", sessionId: "s1", path: "/p", line: 1 },
+                    { tool: "claude_code", sessionId: "s2", path: "/q", line: 2 },
+                ],
+                bytes: 100,
+            },
+        };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/inventory") ? DRY_RUN : u.endsWith("/api/v1/move-in/ingest") ? ingest : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Import these sessions" }));
+        await settle();
+        await settle();
+        expect(getByText("3 imported · 1 already there · 0 updated · 0 failed")).toBeTruthy();
+        // Plural for 2, singular for 1: the count picks the dictionary's plural form, not a fixed "values".
+        expect(getByText("2 secret-shaped values were withheld; they are in no stored line and no prompt")).toBeTruthy();
+    });
+
+    it("says one secret-shaped value was withheld, in the singular", async () => {
+        const ingest = {
+            ok: true,
+            planId: "1-2",
+            report: {
+                planId: "1-2",
+                imported: 1,
+                skipped: 0,
                 appended: 0,
                 failed: [],
                 withheld: [{ tool: "claude_code", sessionId: "s1", path: "/p", line: 1 }],
@@ -190,8 +275,7 @@ describe("MoveInView dry run", () => {
         fireEvent.click(getByRole("button", { name: "Import these sessions" }));
         await settle();
         await settle();
-        expect(getByText("3 imported · 1 already there · 0 updated · 0 failed")).toBeTruthy();
-        expect(getByText("1 secret-shaped values were withheld; they are in no stored line and no prompt")).toBeTruthy();
+        expect(getByText("1 secret-shaped value was withheld; it is in no stored line and no prompt")).toBeTruthy();
     });
 
     it("groups the work by folder and keeps an edit", async () => {
@@ -284,6 +368,257 @@ describe("MoveInView dry run", () => {
         expect(sent?.edit?.value).toBe(false);
         expect(container.querySelector(".move-in-agent-skipped")).not.toBeNull();
         expect(container.textContent).toContain("0 of 1 chosen");
+    });
+
+    it("makes the approved agents, opens one in a tab of its own, and undoes what it made", async () => {
+        const created = { ok: true, planId: "1-2", ready: READY, created: [READY_AGENT], failed: [] };
+        const undone = {
+            ok: true,
+            planId: "1-2",
+            ready: { ...READY, undoneMs: 9 },
+            removed: ["Webby"],
+            workspaces: [],
+            notes: [],
+            undone: true,
+        };
+        let sent: { planId?: string; keepAgents?: boolean } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? TEAM
+                    : u.endsWith("/api/v1/move-in/create")
+                      ? ((sent = JSON.parse(init?.body ?? "{}")), created)
+                      : u.endsWith("/api/v1/move-in/undo")
+                        ? ((sent = JSON.parse(init?.body ?? "{}")), undone)
+                        : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Create 1 agents" }));
+        await settle();
+        await settle();
+        expect(sent?.planId).toBe("1-2");
+        expect(getByText("1 agents made")).toBeTruthy();
+        fireEvent.click(getByRole("button", { name: "Open" }));
+        await settle();
+        expect(vi.mocked(openAgentInNewTab)).toHaveBeenCalledWith({ agent_id: "def-1", name: "Webby" });
+        fireEvent.click(getByRole("button", { name: "Undo this move-in" }));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Undo and remove the agents" }));
+        await settle();
+        await settle();
+        expect(sent?.keepAgents).toBe(false);
+        expect(getByText("This move-in was undone.")).toBeTruthy();
+        expect(getByText(/Removed 1 agents and 0 folders/)).toBeTruthy();
+    });
+
+    it("says which approved agent was not made and still shows the ones that were", async () => {
+        const created = {
+            ok: true,
+            planId: "1-2",
+            ready: READY,
+            created: [READY_AGENT],
+            failed: [{ proposedId: "a-2", name: "Finny", reason: "another agent is already called Finny" }],
+        };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? TEAM
+                    : u.endsWith("/api/v1/move-in/create")
+                      ? created
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Create 1 agents" }));
+        await settle();
+        await settle();
+        expect(getByText("Finny: another agent is already called Finny")).toBeTruthy();
+        expect(getByText("1 agents made")).toBeTruthy();
+    });
+
+    it("shows the dreaming estimate and starts a memory pass for the agent", async () => {
+        const estimate = {
+            sessions: 2,
+            sessionsFound: 2,
+            messages: 8,
+            trustedBytes: 12000,
+            tokens: 4000,
+            passes: 1,
+            costLowUsd: 0.004,
+            costHighUsd: 0.2,
+        };
+        const idle = {
+            version: 1,
+            planId: "1-2",
+            updatedMs: 5,
+            route: { via: "bedrock", model: "anthropic.claude-haiku-5-5", priced: true },
+            jobs: [
+                {
+                    proposedId: "a-1",
+                    domainId: "d-1",
+                    agentName: "Webby",
+                    agentId: "def-1",
+                    workspace: "/work/site",
+                    private: false,
+                    sessions: 2,
+                    missingSessions: 0,
+                    estimate,
+                    dreamId: null,
+                    state: "idle",
+                    holdReason: "",
+                    error: "",
+                    model: "",
+                    inputTokens: 0,
+                    outputTokens: 0,
+                    costUsd: null,
+                    capsHit: [],
+                    ops: [],
+                    checks: {},
+                    reason: null,
+                    canRun: true,
+                    canApply: false,
+                    canRevert: false,
+                },
+            ],
+        };
+        const running = {
+            ...idle,
+            jobs: [{ ...idle.jobs[0], dreamId: "d-9", state: "queued", canRun: false }],
+        };
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming: idle };
+        let sent: { planId?: string; proposedId?: string } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming: idle }
+                : u.endsWith("/api/v1/move-in/dream")
+                  ? ((sent = JSON.parse(init?.body ?? "{}")), { ok: true, planId: "1-2", dreaming: running, started: [{ proposedId: "a-1", name: "Webby", dreamId: "d-9" }], skipped: [] })
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(getByText("Memory for your agents")).toBeTruthy();
+        expect(container.textContent).toContain("2 of 2 sessions · 4000 tokens · about 1 passes");
+        expect(container.textContent).toContain("estimate $0.00–$0.20; caps apply");
+        expect(container.textContent).toContain("anthropic.claude-haiku-5-5");
+        fireEvent.click(getByRole("button", { name: "Dream now" }));
+        await settle();
+        await settle();
+        expect(sent?.proposedId).toBe("a-1");
+        expect(sent?.planId).toBe("1-2");
+        expect(container.textContent).toContain("queued");
+    });
+
+    it("applies and undoes a memory pass from the dreaming panel", async () => {
+        const baseJob = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 2,
+            missingSessions: 0,
+            estimate: {
+                sessions: 2,
+                sessionsFound: 2,
+                messages: 8,
+                trustedBytes: 12000,
+                tokens: 4000,
+                passes: 1,
+                costLowUsd: null,
+                costHighUsd: null,
+            },
+            dreamId: "d-9",
+            state: "ready",
+            holdReason: "",
+            error: "",
+            model: "claude-sonnet-5-5",
+            inputTokens: 100,
+            outputTokens: 20,
+            costUsd: null,
+            capsHit: [],
+            ops: [{ op: "add", file: "notes.md", reason: "a standing preference", flags: [], applied: false }],
+            checks: { approved: 1, refused: 0, unchecked: 0 },
+            reason: null,
+            canRun: false,
+            canApply: true,
+            canRevert: false,
+        };
+        const readyDreaming = { version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "claude-sonnet-5-5", priced: false }, jobs: [baseJob] };
+        const appliedDreaming = {
+            ...readyDreaming,
+            jobs: [
+                {
+                    ...baseJob,
+                    state: "applied",
+                    canApply: false,
+                    canRevert: true,
+                    ops: [{ ...baseJob.ops[0], applied: true }],
+                },
+            ],
+        };
+        const revertedDreaming = {
+            ...readyDreaming,
+            jobs: [{ ...baseJob, state: "reverted", canApply: false, canRevert: false, ops: [{ ...baseJob.ops[0], applied: false }] }],
+        };
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming: readyDreaming };
+        let action: { action?: string; proposedId?: string } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming: readyDreaming }
+                : u.endsWith("/api/v1/move-in/dream/action")
+                  ? ((action = JSON.parse(init?.body ?? "{}")), {
+                        ok: true,
+                        planId: "1-2",
+                        dreaming: (action?.action === "apply" ? appliedDreaming : revertedDreaming),
+                    })
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("1 changes proposed, 0 applied");
+        fireEvent.click(getByRole("button", { name: "Apply pass" }));
+        await settle();
+        await settle();
+        expect(action?.action).toBe("apply");
+        expect(action?.proposedId).toBe("a-1");
+        expect(container.textContent).toContain("1 changes proposed, 1 applied");
+        fireEvent.click(getByRole("button", { name: "Undo pass" }));
+        await settle();
+        await settle();
+        expect(action?.action).toBe("revert");
+        expect(container.textContent).toContain("undone");
     });
 
     it("registers as a native pane tab with its label and icon", () => {

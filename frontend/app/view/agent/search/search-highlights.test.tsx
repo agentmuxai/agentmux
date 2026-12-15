@@ -94,7 +94,7 @@ function mountRows(nodes: DocumentNode[]) {
     const [matches, setMatches] = createSignal<ReadonlySet<string>>(new Set());
     const [searched, setSearched] = createSignal("");
     const [currentId, setCurrentId] = createSignal<string | null>(null);
-    const paint: SearchPaint = { matches, searched, dim: () => false, currentId };
+    const paint: SearchPaint = { matches, searched, dim: () => false, currentId, reportUnseen: () => {} };
     const [state] = createSignal(docState());
     const utils = render(() => (
         <SearchPaintContext.Provider value={paint}>

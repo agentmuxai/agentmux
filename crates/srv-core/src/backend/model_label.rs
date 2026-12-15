@@ -5,9 +5,45 @@
 //! "Sonnet 5.5", `claude-opus-4-1-20250805` is "Opus 4.1", `sonnet[1m]` is "Sonnet (1M)". An id this does not
 //! recognise is returned as it is, so a label is never a guess.
 
-/// Two names for one model: equal, or one is the other's alias (`sonnet` and `claude-sonnet-5-5`).
+/// The current id for a model id that was retired or is kept as a compatibility alias. DeepSeek retired
+/// `deepseek-v4-flash` when V4.1 Flash shipped; it still routes to DeepSeek V4.1 Flash temporarily, so a saved
+/// choice or a session report of the old id names `deepseek-flash` (V4.1-Flash-1214).
+pub fn canonical_model_id(model: &str) -> String {
+    let id = model.trim();
+    if id.eq_ignore_ascii_case("deepseek-v4-flash") { "deepseek-flash".to_string() } else { id.to_string() }
+}
+
+/// The model id of a DeepSeek Harness model choice value, which is the opaque pair `["provider","model"]`
+/// (`["deepseek-official","deepseek-flash"]`); `None` when the value is not that shape.
+pub fn dsh_pair_model(value: &str) -> Option<String> {
+    let parts: Vec<String> = serde_json::from_str(value.trim()).ok()?;
+    (parts.len() == 2 && !parts[0].is_empty() && !parts[1].trim().is_empty()).then(|| parts[1].trim().to_string())
+}
+
+/// A model choice value with a retired model id mapped to its current one, keeping a DeepSeek Harness opaque
+/// pair in the same shape the harness lists it. A value this does not recognise is left as it was given.
+pub fn canonical_choice_value(value: &str) -> String {
+    let trimmed = value.trim();
+    if let Ok(mut parts) = serde_json::from_str::<Vec<String>>(trimmed) {
+        if parts.len() == 2 {
+            let model = canonical_model_id(&parts[1]);
+            if model != parts[1] {
+                parts[1] = model;
+                return serde_json::to_string(&parts).unwrap_or_else(|_| trimmed.to_string());
+            }
+            return trimmed.to_string();
+        }
+    }
+    canonical_model_id(trimmed)
+}
+
+/// Two names for one model: equal, or one is the other's alias (`sonnet` and `claude-sonnet-5-5`), or a retired id
+/// that now names the same model (`deepseek-v4-flash` and `deepseek-flash`).
 pub fn same_model(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.trim().trim_end_matches("[1m]").to_ascii_lowercase();
+    let norm = |s: &str| {
+        let s = s.trim().trim_end_matches("[1m]");
+        canonical_model_id(s).to_ascii_lowercase()
+    };
     let (a, b) = (norm(a), norm(b));
     !a.is_empty() && !b.is_empty() && (a == b || a.contains(&b) || b.contains(&a))
 }
@@ -19,11 +55,21 @@ pub fn label_of(model: &str) -> String {
         Some(rest) => (rest, true),
         None => (id, false),
     };
-    let label = claude_label(id).unwrap_or_else(|| id.to_string());
+    let label = claude_label(id).or_else(|| deepseek_label(id)).unwrap_or_else(|| id.to_string());
     if long {
         format!("{label} (1M)")
     } else {
         label
+    }
+}
+
+/// The DeepSeek Harness's model ids, as a person reads them: `deepseek-flash` is DeepSeek V4.1 Flash (the retired
+/// `deepseek-v4-flash` alias maps to it), and `deepseek-v4-pro` is DeepSeek V4 Pro.
+fn deepseek_label(id: &str) -> Option<String> {
+    match canonical_model_id(id).to_ascii_lowercase().as_str() {
+        "deepseek-flash" => Some("DeepSeek V4.1 Flash".to_string()),
+        "deepseek-v4-pro" => Some("DeepSeek V4 Pro".to_string()),
+        _ => None,
     }
 }
 
@@ -63,7 +109,7 @@ fn capitalised(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::label_of;
+    use super::{canonical_choice_value, canonical_model_id, dsh_pair_model, label_of, same_model};
 
     #[test]
     fn a_claude_id_reads_as_its_family_and_version() {
@@ -89,5 +135,21 @@ mod tests {
         assert_eq!(label_of("deepseek-chat"), "deepseek-chat");
         assert_eq!(label_of(""), "");
         assert_eq!(label_of("claude-mystery-9"), "claude-mystery-9");
+    }
+
+    #[test]
+    fn deepseek_harness_models_read_as_their_version_including_the_retired_alias() {
+        assert_eq!(label_of("deepseek-flash"), "DeepSeek V4.1 Flash");
+        assert_eq!(label_of("deepseek-v4-flash"), "DeepSeek V4.1 Flash", "the retired compatibility id is V4.1 Flash");
+        assert_eq!(label_of("deepseek-v4-pro"), "DeepSeek V4 Pro");
+        assert_eq!(canonical_model_id("deepseek-v4-flash"), "deepseek-flash");
+        assert_eq!(canonical_model_id("deepseek-v4-pro"), "deepseek-v4-pro");
+        assert_eq!(canonical_choice_value("[\"deepseek-official\",\"deepseek-v4-flash\"]"), "[\"deepseek-official\",\"deepseek-flash\"]");
+        assert_eq!(canonical_choice_value("[\"deepseek-official\",\"deepseek-v4-pro\"]"), "[\"deepseek-official\",\"deepseek-v4-pro\"]");
+        assert_eq!(canonical_choice_value("deepseek-v4-flash"), "deepseek-flash");
+        assert_eq!(dsh_pair_model("[\"deepseek-official\",\"deepseek-flash\"]").as_deref(), Some("deepseek-flash"));
+        assert_eq!(dsh_pair_model("grok-4.7"), None);
+        assert!(same_model("deepseek-v4-flash", "deepseek-flash"), "a saved choice of the retired id names the same model");
+        assert!(!same_model("deepseek/deepseek-v4.1-flash-1017", "deepseek-flash"), "another id is not guessed");
     }
 }

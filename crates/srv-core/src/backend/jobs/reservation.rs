@@ -216,7 +216,7 @@ impl RunLedger {
     /// interrupt its turn, and stop a worker it started (§5.3).
     pub(crate) fn over_budget(&self, run_id: &str, cost: RunCost, cap: f64) {
         let Some(run) = self.store.job_run_get(run_id).ok().flatten() else { return };
-        let summary = format!("stopped: the run reached its spending cap (${cap:.2}; spent ${:.2})", cost.cost_usd);
+        let summary = format!("stopped after a pass that took it over its spending cap (${cap:.2}; spent ${:.2}); the cap is checked when a pass ends", cost.cost_usd);
         match self.store.job_run_over_budget(run_id, cost, &summary, now_ms()) {
             Ok(true) => {
                 tracing::info!(run_id, job_id = %run.job_id, spent = cost.cost_usd, cap, "jobs: a run reached its spending cap and was stopped");

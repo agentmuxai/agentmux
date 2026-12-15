@@ -37,12 +37,12 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
 import {
     checkCliAuth,
-    linkedAccountFor,
     logInAndConfirm,
     resolveProviderCli,
     type LoginConfirmation,
 } from "../flows/login-and-confirm";
 import { registerController } from "../flows/register-controller";
+import { accountToReconnect } from "../flows/shared-account-relogin";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import type { LoginChoice, ProviderDefinition } from "../providers";
 import { choiceTarget } from "../flows/login-choice";
@@ -538,7 +538,7 @@ async function runLoginAndConfirm(
         linkTarget: agentDefinitionId ? { blockId: opts.blockId, agentDefinitionId } : undefined,
         // Refresh the account already bound here instead of minting
         // and orphaning a new one on every retry.
-        existingAccountId: agentDefinitionId ? await linkedAccountFor(agentDefinitionId, prov.id) : undefined,
+        existingAccountId: agentDefinitionId ? await accountToReconnect(agentDefinitionId, prov) : undefined,
         skipTier1,
         containerBlockId: via !== "terminal" && runsInContainer(opts.blockId, prov) ? opts.blockId : undefined,
         // Relogin keeps the in-app session open in runProviderLogin
@@ -638,6 +638,10 @@ function chooseLogin(c: ControllerCtx, choices: LoginChoice[], reloginOpts: Relo
 // A real visible terminal, so the browser OAuth works: runProviderLogin's
 // tier 3, with tier 1 skipped since the user asked for a terminal.
 function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: boolean } = {}) {
+    // A terminal of this computer signs in this computer's copy of the CLI, which a container agent never reads: its sign-in is the
+    // one run in its container, as "Log in" does.
+    const prov = c.opts.provider();
+    if (prov && runsInContainer(c.opts.blockId, prov)) return relogin(c, { retryAfterLogin: terminalOpts.retryAfterLogin });
     return runPaneLogin(c, "terminal", terminalOpts.retryAfterLogin ?? true);
 }
 

@@ -7,6 +7,7 @@
 // Spec: docs/specs/SPEC_EDITOR_FILE_TREE_2026-05-26.md
 
 @use "../../mixins.scss";
+@use "../agent/styles/search-bar";
 
 .editor-view {
     display: flex;
@@ -569,6 +570,19 @@
     border-top: 1px solid var(--border-color);
     min-height: 0;
     overflow: hidden;
+}
+
+// Find in the rendered preview: the agent pane's find bar, as a strip above the document. The words it finds are
+// painted by the page's `::highlight` rules (view/agent/styles/_search.scss).
+.editor-preview-find {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    padding: var(--space-1) var(--space-2);
+    border-bottom: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+
+    @include search-bar.search-bar;
 }
 
 .editor-preview-content {

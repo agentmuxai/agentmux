@@ -786,15 +786,23 @@ jobs:
           [ -n "$CERT" ] || { echo "::error::no 'Developer ID Application' identity in the keychain"; exit 1; }
           app="app/AgentMux Headless.app"
           /bin/rm -rf app && /bin/mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          # The executable is the launcher the service's file runs, so the system lists the service under this app's name and icon:
-          # it starts <install>/current/bin/agentmux, beside the app's own folder, with the arguments it was given.
+          # The executable is the launcher the service's file runs, so the system lists the service under this app's name and
+          # icon. It starts <install>/current/bin/agentmux, beside the app's own folder, with the arguments it was given, and
+          # stays: what a program asks the system for (Screen Recording, Accessibility, the local network) is recorded for the
+          # app its parent belongs to, and a launcher that replaced itself with the program would leave the program on its own,
+          # a new entry in the list for every version folder. It passes the stop signals on and ends the way the program ended.
           /usr/bin/cc -x c - -o "$app/Contents/MacOS/agentmux-headless" <<'LAUNCHER'
+          #include <errno.h>
           #include <limits.h>
           #include <mach-o/dyld.h>
+          #include <signal.h>
           #include <stdint.h>
           #include <stdio.h>
           #include <string.h>
+          #include <sys/wait.h>
           #include <unistd.h>
+          static volatile sig_atomic_t program = 0;
+          static void pass_on(int sig) { if (program > 0) kill(program, sig); }
           int main(int argc, char **argv) {
               (void)argc;
               char self[PATH_MAX];
@@ -809,8 +817,35 @@ jobs:
               char target[PATH_MAX + 32];
               if (snprintf(target, sizeof target, "%s/current/bin/agentmux", self) >= (int)sizeof target) { fputs("agentmux-headless: path too long\n", stderr); return 111; }
               argv[0] = target;
-              execv(target, argv);
-              perror(target);
+              /* The stop signals wait until the program's number is known, then go to it. */
+              const int stops[] = { SIGTERM, SIGINT, SIGHUP };
+              sigset_t held, before;
+              sigemptyset(&held);
+              for (size_t i = 0; i < sizeof stops / sizeof stops[0]; i++) sigaddset(&held, stops[i]);
+              sigprocmask(SIG_BLOCK, &held, &before);
+              struct sigaction act;
+              memset(&act, 0, sizeof act);
+              act.sa_handler = pass_on;
+              sigemptyset(&act.sa_mask);
+              for (size_t i = 0; i < sizeof stops / sizeof stops[0]; i++) sigaction(stops[i], &act, NULL);
+              pid_t pid = fork();
+              if (pid < 0) { perror("agentmux-headless: fork"); return 111; }
+              if (pid == 0) {
+                  sigprocmask(SIG_SETMASK, &before, NULL);
+                  execv(target, argv);
+                  perror(target);
+                  _exit(111);
+              }
+              program = pid;
+              sigprocmask(SIG_SETMASK, &before, NULL);
+              int status = 0;
+              for (;;) {
+                  pid_t done = waitpid(pid, &status, 0);
+                  if (done == pid) break;
+                  if (done < 0 && errno != EINTR) { perror("agentmux-headless: waitpid"); return 111; }
+              }
+              if (WIFEXITED(status)) return WEXITSTATUS(status);
+              if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
               return 111;
           }
           LAUNCHER
@@ -1082,8 +1117,8 @@ jobs:
           <key>CFBundleIconFile</key><string>AgentMux</string>
           <key>CFBundleExecutable</key><string>agentmux-headless</string>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>3</string>
-          <key>CFBundleShortVersionString</key><string>3</string>
+          <key>CFBundleVersion</key><string>4</string>
+          <key>CFBundleShortVersionString</key><string>4</string>
           <key>LSBackgroundOnly</key><true/>
           <key>NSLocalNetworkUsageDescription</key><string>AgentMux Headless uses your local network to reach your other AgentMux computers.</string>
           <key>NSBonjourServices</key><array><string>_agentmux._tcp</string></array>

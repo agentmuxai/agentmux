@@ -265,6 +265,9 @@ struct AcpInner {
     /// The agent's `cmd:env`, which `.mcp.json`'s `${VAR}` placeholders expand from
     /// (then srv's own environment, which the agent inherits).
     mcp_env: HashMap<String, String>,
+    /// The token endpoint of an Antigravity agent on a Vertex service account (`agy_vertex`): it serves while the
+    /// agent's process lives, and ends when the agent stops or starts again.
+    agy_vertex: Option<crate::backend::agy_vertex::Running>,
     /// The harness runs in the agent's container: its MCP servers keep the command names the image knows, and none
     /// of this machine's environment expands into them.
     in_container: bool,
@@ -407,6 +410,7 @@ impl AcpController {
                 mcp_json: None,
                 mcp_servers: Vec::new(),
                 mcp_env: HashMap::new(),
+                agy_vertex: None,
                 in_container: false,
                 harness: Default::default(),
                 option_switches: HashMap::new(),
@@ -789,14 +793,14 @@ impl AcpController {
                 _ => return Err(format!("unknown setting: {kind}")),
             }
             .ok_or_else(|| format!("this harness lists no {kind} to switch"))?;
-            if !select.offers(value) {
+            let Some(value) = select.resolve_value(value) else {
                 return Err(format!("the harness does not list {value} as a {kind}"));
-            }
+            };
             let config_id = select.config_id.clone();
             let id = self.next_id();
-            let request = crate::backend::harness_options::switch_request(id, &session_id, &config_id, &select.wire_value(value)).to_string();
+            let request = crate::backend::harness_options::switch_request(id, &session_id, &config_id, &select.wire_value(&value)).to_string();
             // A model read from the `models` block is answered with no options: the answer's handler shows the new one.
-            let moved_model = (kind == "model" && config_id == crate::backend::harness_options::MODELS_BLOCK_ID).then(|| value.to_string());
+            let moved_model = (kind == "model" && config_id == crate::backend::harness_options::MODELS_BLOCK_ID).then(|| value.clone());
             let (answer_tx, rx) = tokio::sync::oneshot::channel();
             inner.option_switches.insert(id, (answer_tx, moved_model));
             if tx.try_send(request).is_err() {
@@ -845,6 +849,9 @@ pub(super) fn session_agent_env(
     // A `vault:<id>` key in the agent's own environment, for the variables that look like a credential.
     crate::backend::spawn_env::vault_refs::resolve_for_launch(&mut env_vars, block_meta, block_id, mstore.as_deref(), identity_store.as_deref());
     if let Some(mstore) = mstore {
+        // The route the agent's own environment chose (a Gemini API key, a Google Cloud project): a launch on another one drops the
+        // last route's usage limit, which would otherwise hold the agent's messages (the persistent spawn does the same).
+        crate::backend::spawn_env::run_account::note_run_route(mstore, block_id, &env_vars);
         crate::backend::spawn_env::block_identity::carry_block_identity_env(mstore, block_id, &mut env_vars);
         // An agent on a model route is pointed at the gateway, over what `cmd:env` carried (as on the persistent path).
         crate::backend::model_gateway::launch::carry_for_block(mstore, block_id, &mut env_vars);
@@ -931,9 +938,12 @@ impl Controller for AcpController {
         if provider == "hermes" {
             super::hermes_default_model::at_launch(&cmd, &env_vars);
         }
+        // An Antigravity CLI agent with a Vertex service account in the Vault is given tokens from it, not the key.
+        let vertex = crate::backend::agy_vertex::at_launch(&provider, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
         // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
         crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
-        let args = super::agy_home::launch_args(&provider, &env_vars, args)?;
+        let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
+        let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
         // DeepSeek Harness signs in with a key, not an account: the Vault's key goes into the harness's own credential
@@ -946,9 +956,15 @@ impl Controller for AcpController {
             let mut inner = self.inner.lock().unwrap();
             inner.mcp_json = mcp_json;
             inner.mcp_env = env_vars.clone();
+            inner.agy_vertex = vertex;
         }
 
-        self.spawn_process(cmd, args, cwd, env_vars)
+        let started = self.spawn_process(cmd, args, cwd, env_vars);
+        if started.is_err() {
+            // No harness is running: no token endpoint either.
+            self.inner.lock().unwrap().agy_vertex = None;
+        }
+        started
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
@@ -969,6 +985,7 @@ impl Controller for AcpController {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             inner.pending_model_choice = None;
+            inner.agy_vertex = None;
             inner.kill_tx.take()
         };
         self.write_model_choice(None);

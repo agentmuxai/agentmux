@@ -133,7 +133,74 @@ fn kept(state: &AppState) -> Vec<Value> {
     for p in crate::backend::tower::peers::Peers::global().list() {
         out.push(json!({ "label": p.hostname, "what": "paired Tower computer's token", "managed_in": "tower" }));
     }
+    // The Vault key: where it lives on this platform, and whether it can be read (its backup and restore
+    // live on this row; no agent route reaches them).
+    let key_home = if crate::identity::secret_store::backend_name() == "file" { "headless file store" } else { "OS keychain" };
+    let mut key_row = json!({
+        "label": "Vault key",
+        "what": "unlocks the Vault and this machine's sealed keys",
+        "managed_in": "vault-key",
+        "key_home": key_home,
+    });
+    // Readability is only reported from the key this process already holds: opening the Kept list must
+    // not read the secret store (which could ask for consent/unlock) just to draw the row. When it is
+    // not known, the backup dialog lets the person try and answers plainly if there is no readable key.
+    if vault::seal::cached().is_some() {
+        key_row["key_readable"] = json!(true);
+    }
+    out.push(key_row);
     out
+}
+
+/// `key_backup`: writes a backup of the Vault key to the file the person chose, encrypted to the passphrase.
+/// The host picks the path (its native save dialog); an agent never chooses one.
+fn op_key_backup(store: &Store, body: &Value) -> OpResult {
+    let path = file_path(body)?;
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or("");
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match vault::key_backup::backup_key(&path, passphrase) {
+        Ok(info) => {
+            vault::key_backup::record_activity(store, "backed up the Vault key", &info.file_name, "done");
+            Ok((json!({ "file_name": info.file_name }), true))
+        }
+        Err(e) => {
+            vault::key_backup::record_activity(store, "backed up the Vault key", &file_name, &vault::key_backup::refused_outcome(&e));
+            Err(e)
+        }
+    }
+}
+
+/// `key_restore`: checks the backup key against every sealed row on this machine, then installs it.
+/// Refuses a backup that does not match the sealed data and never replaces a key that opens it; no reset
+/// is done or mentioned.
+fn op_key_restore(state: &AppState, store: &Store, body: &Value) -> OpResult {
+    let path = file_path(body)?;
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or("");
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Only one restore at a time in this process, so two cannot race each other's check and write.
+    static RESTORING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = RESTORING.lock().unwrap_or_else(|e| e.into_inner());
+    let probe = |key: &vault::seal::Key| -> Result<crate::backend::storage::seal_probe::SealedProbe, String> {
+        vault::key_backup::probe_live(&state.identity_store, &state.mstore, key)
+    };
+    match vault::key_backup::restore_key(&path, passphrase, &probe) {
+        Ok(vault::key_backup::RestoreOutcome::AlreadyKey) => {
+            vault::key_backup::record_activity(store, "restored the Vault key", &file_name, "already the key");
+            Ok((json!({ "status": "already" }), false))
+        }
+        Ok(vault::key_backup::RestoreOutcome::Restored { replaced, checked }) => {
+            vault::key_backup::record_activity(store, "restored the Vault key", &file_name, "done");
+            // The restored key is cached and the refusal cleared; verify the sealed signing keys with it
+            // and rebuild the agent-token index so running agents attribute again.
+            let _ = state.mstore.verify_signing_keys();
+            let _ = state.mstore.attach_token_index();
+            Ok((json!({ "status": "restored", "replaced": replaced, "checked": checked }), true))
+        }
+        Err(e) => {
+            vault::key_backup::record_activity(store, "restored the Vault key", &file_name, &vault::key_backup::refused_outcome(&e));
+            Err(e)
+        }
+    }
 }
 
 /// Who may use a Vault, from a host op's body: `agents` is `all`, `none`, or `named` with `agent_ids`.
@@ -383,7 +450,18 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         }
         "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
-        "requests" => Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false)),
+        "requests" => {
+            crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
+            Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false))
+        }
+        // The withheld value behind a Move in request, for the person's Vault form only (host route).
+        "move_in_secret" => {
+            let value = crate::backend::move_in::vault_store::secret_value(
+                &crate::backend::base::get_mux_data_dir(),
+                &text_arg(&body, "request_id"),
+            )?;
+            Ok((json!({ "value": value }), false))
+        }
         "answer_use" => op_answer_use(&body),
         "hold_use" => hold_use(&body),
         "grants" => op_grants(store),
@@ -397,17 +475,14 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         // Export and import: the host picks the file in its native dialog and
         // passes the path, so no agent chooses one (spec section 8.1).
         "suggest_passphrase" => Ok((json!({ "passphrase": vault::transfer::suggest_passphrase()? }), false)),
+        "key_backup" => op_key_backup(store, &body),
+        "key_restore" => op_key_restore(state, store, &body),
         "export" => Ok((export(store, &body)?, true)),
         "import_inspect" => op_import_inspect(store, &body),
         "import_commit" => import_commit(store, &body),
         "import_cancel" => {
             vault::transfer::cancel(body.get("token").and_then(Value::as_str).unwrap_or(""));
             Ok((json!({}), false))
-        }
-        // The person turns off a lease (the list "Accounts agents can use without asking").
-        "lease_end" => {
-            let ended = vault::leases::end(store, &text_arg(&body, "id"), vault::PERSON)?;
-            Ok((json!({ "ended": ended.is_some() }), true))
         }
         // The person adds one-time code keys from QR codes, links or a pasted key (Add one-time code): what the pane
         // read comes in, the accounts it holds go back without any key, and the person's picks attach the keys.
@@ -423,21 +498,12 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::code_import::cancel(&text_arg(&body, "token"));
             Ok((json!({}), false))
         }
-        // The person's answer to an agent's request for a lease on a real account (the card in the Vault pane).
-        "lease_allow" => {
-            let limits = (body.get("hours").and_then(Value::as_i64).unwrap_or(0), body.get("cap").and_then(Value::as_i64).unwrap_or(0));
-            let issued = vault::lease_card::allow(store, &text_arg(&body, "id"), limits, agentmux_common::time::now_ms())?;
-            Ok((json!({ "lease": issued.lease.id }), true))
-        }
-        "lease_decline" => {
-            let declined = vault::lease_card::decline(store, &text_arg(&body, "id"), agentmux_common::time::now_ms())?;
-            Ok((json!({ "declined": declined }), true))
-        }
         other => Err(format!("unknown Vault operation {other:?}")),
     }
 }
 
 fn op_list(store: &Store) -> OpResult {
+    crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
     let (entries, problem) = vault::list_for_pane(store)?;
     Ok((
         json!({
@@ -448,8 +514,6 @@ fn op_list(store: &Store) -> OpResult {
             "requests": requests::requests().list(),
             "uses": vault::uses::uses().list(),
             "archived": vault::tidy::list(store)?,
-            "leases": vault::leases::listed(store, agentmux_common::time::now_ms()),
-            "lease_asks": vault::lease_card::waiting(agentmux_common::time::now_ms()),
             "backend": crate::identity::secret_store::backend_name(),
         }),
         false,
@@ -467,6 +531,18 @@ fn op_create(store: &Store, body: Value) -> OpResult {
             vault::record(store, &id, &req.label, vault::PERSON, requests::FILLED, &req.agent, "done");
         }
         requests::requests().answer(&request_id, requests::Answer::Created(id.clone()));
+        if crate::backend::move_in::vault_store::parse_request_id(&request_id).is_some() {
+            let data_dir = crate::backend::base::get_mux_data_dir();
+            if let Err(e) = crate::backend::move_in::vault_store::mark_request(
+                &data_dir,
+                &request_id,
+                crate::backend::move_in::vault_store::FILLED,
+                Some(&id),
+                agentmux_common::time::now_ms(),
+            ) {
+                tracing::warn!(request_id, error = %e, "move-in: a filled Vault request could not be marked");
+            }
+        }
     }
     Ok((json!({ "id": id }), true))
 }
@@ -477,6 +553,18 @@ fn op_decline_request(store: &Store, body: &Value) -> OpResult {
         vault::record(store, "", &req.label, vault::PERSON, "declined a request", &req.agent, "declined");
     }
     requests::requests().answer(id, requests::Answer::Declined);
+    if crate::backend::move_in::vault_store::parse_request_id(id).is_some() {
+        let data_dir = crate::backend::base::get_mux_data_dir();
+        if let Err(e) = crate::backend::move_in::vault_store::mark_request(
+            &data_dir,
+            id,
+            crate::backend::move_in::vault_store::DISMISSED,
+            None,
+            agentmux_common::time::now_ms(),
+        ) {
+            tracing::warn!(request_id = id, error = %e, "move-in: a dismissed Vault request could not be marked");
+        }
+    }
     Ok((json!({}), true))
 }
 

@@ -706,6 +706,22 @@ impl Store {
         Ok(out)
     }
 
+    /// How many tasks are assigned to or held by this agent and not finished: open (also one that is not claimable yet, for a later
+    /// time or after another task), claimed, held, blocked on a question, or waiting in review. By name or by UID, as
+    /// [`work_queue_claimed_by`](Self::work_queue_claimed_by) matches a holder. What retiring an agent asks.
+    pub fn work_queue_unfinished_for(&self, agent_id: &str, uid: &str) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_work_queue
+              WHERE state IN ('open', 'claimed', 'held', 'blocked', 'review')
+                AND ((?2 != '' AND (target_agent_uid = ?2 OR claimed_by_uid = ?2))
+                  OR (?1 != '' AND ((target_agent_uid = '' AND target_agent = ?1) OR claimed_by = ?1)))",
+            params![agent_id, uid],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as usize)
+    }
+
     /// The newest task of `kind` that is still open (not done, failed or
     /// cancelled) whose text starts with `prefix`. Looks at every such task, not a
     /// window of the latest ones.

@@ -220,10 +220,15 @@ pub(crate) async fn delete_agent_instance(
         .instance_get(&cmd.id)
         .map_err(|e| format!("deleteagentinstance: {e}"))?
         .map(|i| i.definition_id);
+    let slug = state.mstore.agent_def_get(&cmd.id).ok().flatten().map(|d| d.slug).unwrap_or_default();
     let deleted = state
         .mstore
         .instance_delete(&cmd.id)
         .map_err(|e| format!("deleteagentinstance: {e}"))?;
+    // The same delete as `deleteagent`, so the same follow-up: an agent that is gone leaves no job running.
+    if deleted {
+        crate::server::cron_authority::pause_jobs_of(state, &cmd.id, &slug);
+    }
     // Unconditional, matching the sibling `deleteagent` handler
     // (ReAgent P1 round 2 on PR #3262). Gating on `deleted`
     // skipped the identity-store purge on a RETRY — where the

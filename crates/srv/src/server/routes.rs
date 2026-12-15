@@ -591,6 +591,9 @@ declared_routes! {
     POST "/api/v1/agent/stop", Always => app_api::agent_lifecycle::handle_agent_stop;
     // A leader mutes one of its agents' quiet watch for a stated time.
     POST "/api/v1/agent/mute-quiet", Always => app_api::agent_mute_quiet::handle_agent_mute_quiet;
+    // The Supervisor tool: an agent reads and sets the Supervisor for itself and for the agents it leads, as the agent its token
+    // names (SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 6).
+    POST "/api/v1/agent/supervisor", Always => app_api::agent_supervisor::handle_agent_supervisor;
     POST "/api/v1/agent/detach", Always => app_api::agent_lifecycle::handle_agent_detach;
     POST "/api/v1/agent/rotate-token", Always => app_api::agent_rotate_token::handle_agent_rotate_token;
     // Delete an agent the caller made, once it is stopped (`Agents delete`).
@@ -1092,6 +1095,7 @@ declared_routes! {
     POST "/api/v1/agent/migrate-ids", Handler => app_api::agent_migrate_ids::handle_agent_migrate_ids;
     POST "/api/v1/agent/rename", Handler => app_api::agent_rename::handle_agent_rename;
     POST "/api/v1/agent/export", Handler => app_api::agent_export::handle_agent_export;
+    POST "/api/v1/agent/retire", Handler => app_api::agent_retire::handle_agent_retire;
     POST "/api/v1/agent/bring_back", Handler => app_api::agent_handover::handle_agent_bring_back;
     POST "/api/v1/agent/move", Handler => app_api::agent_move::handle_agent_move;
     POST "/api/v1/agent/move_status", Handler => app_api::agent_handover::handle_agent_move_status;

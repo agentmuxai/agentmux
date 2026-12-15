@@ -17,6 +17,7 @@ import type { VaultRequest } from "@/types/rpc/VaultRequest";
 const h = vi.hoisted(() => ({
     createEntry: vi.fn(),
     updateEntry: vi.fn(),
+    loadMoveInSecret: vi.fn(),
     ensure: vi.fn(),
     entries: undefined as unknown[] | undefined,
     profiles: [] as { id: string; name: string }[],
@@ -31,6 +32,7 @@ vi.mock("@/util/focusutil", async (orig) => ({
 vi.mock("./vault-store", () => ({
     createEntry: (...a: unknown[]) => h.createEntry(...a),
     updateEntry: (...a: unknown[]) => h.updateEntry(...a),
+    loadMoveInSecret: (...a: unknown[]) => h.loadMoveInSecret(...a),
     vaultEntries: () => h.entries,
     // The desktop form's own path: the host has the Vault, so the request form saves through `createEntry`.
     vaultAvailable: () => true,
@@ -124,6 +126,7 @@ beforeEach(() => {
     onClose = vi.fn();
     h.createEntry.mockReset().mockResolvedValue({ id: "new-1" });
     h.updateEntry.mockReset().mockResolvedValue({});
+    h.loadMoveInSecret.mockReset().mockResolvedValue({ value: "" });
     h.ensure.mockReset();
     h.entries = [{}];
     h.profiles = [];
@@ -143,6 +146,30 @@ describe("title and description", () => {
         mountNew("api-keys", { request: req() });
         expect(screen.getByText("Clamk asks for: Stripe key")).toBeTruthy();
         expect(screen.getByText("Why: to open the invoices")).toBeTruthy();
+    });
+
+    it("starts a Move in request with the value the host holds for it, never putting it in the request", async () => {
+        h.loadMoveInSecret.mockResolvedValue({ value: "sk-from-move-in-123456" });
+        mountNew("api-keys", { request: req({ id: "move-in:p1:s1", agent: "Move in", label: "Stripe key" }) });
+        await waitFor(() => expect(field("Key").value).toBe("sk-from-move-in-123456"));
+        expect(h.loadMoveInSecret).toHaveBeenCalledWith("move-in:p1:s1");
+        // An ordinary agent request never asks the host for a Move in value.
+        cleanup();
+        h.loadMoveInSecret.mockClear();
+        mountNew("api-keys", { request: req() });
+        await Promise.resolve();
+        expect(h.loadMoveInSecret).not.toHaveBeenCalled();
+    });
+
+    it("says the key is required until it has a value: not for one a Move in request starts with, nor one typed", async () => {
+        h.loadMoveInSecret.mockResolvedValue({ value: "sk-from-move-in-123456" });
+        mountNew("api-keys", { request: req({ id: "move-in:p1:s1", agent: "Move in", label: "Stripe key" }) });
+        await waitFor(() => expect(field("Key").value).toBe("sk-from-move-in-123456"));
+        expect(hintOf("Key")).toBeNull();
+        fireEvent.input(field("Key"), { target: { value: "" } });
+        expect(hintOf("Key")).toBe("Required.");
+        fireEvent.input(field("Key"), { target: { value: "sk-typed" } });
+        expect(hintOf("Key")).toBeNull();
     });
 
     it("says no reason when the request has none", () => {

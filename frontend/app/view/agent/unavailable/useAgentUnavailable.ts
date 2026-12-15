@@ -15,7 +15,7 @@
 
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { getBlockMetaKeyAtom, openLink } from "@/app/store/global";
-import { setBlockMeta } from "@/app/store/block-meta";
+import { mergeBlockEnv, setBlockMeta } from "@/app/store/block-meta";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { connectivity, loadConnectivity } from "@/app/store/connectivity";
 import { addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
@@ -33,6 +33,9 @@ import type { Account } from "@/app/view/identity/identity-model";
 import { guideFor, type ProviderGuide } from "@/app/view/accounts/provider-guide";
 import { isContainerAgentMode } from "@/util/runtime-kind";
 import { resolveProviderAlias, type ProviderDefinition } from "../providers";
+import { ENV_CONTENT_TYPE } from "../agent-env";
+import { googleAccountKind } from "../failure/google-account-kind";
+import { cloudProjectEnv, isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
 import type { LogFn } from "../../../agent-model/types";
 import type { UseAgentControllerStatus } from "../hooks/useAgentControllerStatus";
 import type { useOfflineInput } from "../offline/useOfflineInput";
@@ -49,6 +52,7 @@ import {
     isBlockingKind,
     isDismissed,
     resolveUnavailable,
+    STARTER_QUOTA_TITLE,
     type AgentUnavailableView,
     type UnavailableAction,
     type UnavailableActionId,
@@ -83,10 +87,16 @@ export interface UseAgentUnavailableOptions {
     account: {
         currentAccount: () => Account | undefined;
         switchCandidates: () => Account[];
+        /** The accounts "Use an existing account…" can adopt: the pane's bind candidates.
+         *  Unlike switchCandidates these include the linked account while the agent is signed out,
+         *  because adopting it is exactly what that action does. */
+        bindCandidates: () => Account[];
         switchToAccount: (account: Account) => void;
         onBindAccount: (e?: MouseEvent) => void;
         onSwitchAccount: (e: MouseEvent) => void;
         signInAnother: () => void;
+        /** The address the agent is signed in with, when it is known. */
+        authEmail: () => string | undefined;
     };
     offline: ReturnType<typeof useOfflineInput>;
     /** The pane's daily-cap card, when it is at the cap. */
@@ -195,6 +205,7 @@ function readFacts(args: {
         account: account ? { linked: true, label: account.display_name ?? account.name, status: account.status } : { linked: false },
         signedOut: opts.signedOut(),
         candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
+        bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
         canAddAccount: canSignInAnotherFor(opts),
         spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
         api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
@@ -205,6 +216,12 @@ function readFacts(args: {
         signInFlowRunning: !!opts.status.authUrl(),
         dismissed,
         containerOrHeadless: isContainerAgentMode(opts.block()?.meta?.["agentMode"]),
+        // srv names a used-up quota of a Workspace account by its title (it reads the machine's own sign-in too); a linked account's address
+        // says it otherwise. An agent on a key or a Google Cloud project is on that route's quota, whatever account is linked.
+        workspaceAccount:
+            opts.providerId() === "agy" &&
+            !routeChosenByHand(meta?.["cmd:env"]) &&
+            (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.authEmail()) === "workspace"),
     };
 }
 
@@ -303,6 +320,8 @@ interface UnavailableActs {
     setRefused: (message: string | undefined) => void;
     /** The account a failover moved away from, while the move is still news. */
     movedFromId: () => string | undefined;
+    /** Opens the Google Cloud project form under the sentence. */
+    openCloudProject: () => void;
 }
 
 /** srv's refusal reason, in the words the panel can show. */
@@ -331,6 +350,42 @@ async function startAgent(
         setRefused(e instanceof Error ? e.message : String(e));
     } finally {
         setBusy(false);
+    }
+}
+
+/**
+ * Antigravity's business route: the agent's environment gets the Google Cloud project (`withCloudProject`), and the agent starts
+ * again, since an environment is read at a launch. The form closes once both are done; a refusal at either step is said under it.
+ */
+async function useCloudProject(
+    opts: UseAgentUnavailableOptions,
+    project: string,
+    state: { setBusy: (value: boolean) => void; setOpen: (value: boolean) => void; setRefused: (value: string | undefined) => void }
+): Promise<void> {
+    if (!opts.agentId) return;
+    if (!isCloudProjectId(project)) {
+        state.setRefused(t("unavailable.cloud.invalid"));
+        return;
+    }
+    state.setBusy(true);
+    state.setRefused(undefined);
+    try {
+        const stored = await RpcApi.GetAgentContentCommand(TabRpcClient, { agent_id: opts.agentId, content_type: ENV_CONTENT_TYPE });
+        await RpcApi.SetAgentContentCommand(TabRpcClient, {
+            agent_id: opts.agentId,
+            content_type: ENV_CONTENT_TYPE,
+            content: withCloudProject(stored?.content, project),
+        });
+        // The pane restarts on its own launch environment (`cmd:env`), not on the definition: it gets the lines as well.
+        await mergeBlockEnv(opts.blockId, cloudProjectEnv(project));
+        opts.log("auth", "Google Cloud project saved to the agent's environment — starting the agent again");
+        await RpcApi.AgentStopCommand(TabRpcClient, { blockid: opts.blockId, force: false });
+        await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId });
+        state.setOpen(false);
+    } catch (e) {
+        state.setRefused(t("unavailable.cloud.saveFailed", { reason: reasonOf(e) }));
+    } finally {
+        state.setBusy(false);
     }
 }
 
@@ -366,6 +421,12 @@ function attemptedTurn(opts: UseAgentUnavailableOptions): boolean {
     return failure != null && failure.turnAttempted !== false && opts.verdict() === "active";
 }
 
+/** "Switch to …": the candidate the descriptor names moves the agent over. */
+function switchToCandidate(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
+    const target = opts.account.switchCandidates().find((a) => a.id === d.switchToId || (a.display_name ?? a.name) === d.switchTo);
+    if (target) opts.account.switchToAccount(target);
+}
+
 /** What each action id does; the one switch every panel button goes through. */
 function actOn(
     acts: UnavailableActs,
@@ -393,18 +454,17 @@ function actOn(
         case "use_account":
             opts.account.onBindAccount(e);
             return;
-        case "switch_to": {
-            const target = opts.account
-                .switchCandidates()
-                .find((a) => a.id === d.switchToId || (a.display_name ?? a.name) === d.switchTo);
-            if (target) opts.account.switchToAccount(target);
+        case "switch_to":
+            switchToCandidate(opts, d);
             return;
-        }
         case "switch_account":
             if (e) opts.account.onSwitchAccount(e);
             return;
         case "add_account":
             opts.account.signInAnother();
+            return;
+        case "use_cloud_project":
+            acts.openCloudProject();
             return;
         case "open_accounts":
             void openConnectors("accounts");
@@ -487,6 +547,7 @@ function buildView(
         expanded: Accessor<boolean>;
         copyState: Accessor<AgentUnavailableView["copyState"]>;
         refused: Accessor<string | undefined>;
+        cloud: { open: Accessor<boolean>; busy: Accessor<boolean>; submit: (project: string) => void; cancel: () => void };
     },
     acts: UnavailableActs
 ): AgentUnavailableView {
@@ -512,6 +573,9 @@ function buildView(
         copyState: state.copyState(),
         refused: state.refused(),
         startBusy: state.startBusy(),
+        ...(ids.includes("use_cloud_project")
+            ? { cloudProject: { open: state.cloud.open(), busy: state.cloud.busy(), onSubmit: state.cloud.submit, onCancel: state.cloud.cancel } }
+            : {}),
         onSendNow: () => void opts.offline.sendNow(),
         onCancelHeld: (id: string) => opts.offline.cancel(id),
         onDismiss: () => acts.dismissedWrite(d),
@@ -533,6 +597,8 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     const [copyState, setCopyState] = createSignal<"idle" | "copied" | "failed">("idle");
     const [refused, setRefused] = createSignal<string | undefined>(undefined);
     const [startBusy, setStartBusy] = createSignal(false);
+    const [cloudOpen, setCloudOpen] = createSignal(false);
+    const [cloudBusy, setCloudBusy] = createSignal(false);
     let copyTimer: ReturnType<typeof setTimeout> | undefined;
     onCleanup(() => clearTimeout(copyTimer));
 
@@ -572,13 +638,26 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         toggleDetails: () => setExpanded((was) => !was),
         setRefused: (message) => setRefused(message),
         movedFromId: () => facts().moved?.fromId,
+        openCloudProject: () => {
+            setRefused(undefined);
+            setCloudOpen(true);
+        },
+    };
+    const cloud = {
+        open: cloudOpen,
+        busy: cloudBusy,
+        submit: (project: string) => void useCloudProject(opts, project, { setBusy: setCloudBusy, setOpen: setCloudOpen, setRefused }),
+        cancel: () => {
+            setRefused(undefined);
+            setCloudOpen(false);
+        },
     };
 
     const view = createMemo<AgentUnavailableView | null>(() => {
         const d = descriptor();
         if (!d) return null;
         if (!armed() && !heldWaiting()) return null;
-        return buildView(opts, d, { startBusy, expanded, copyState, refused }, acts);
+        return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud }, acts);
     });
 
     return {

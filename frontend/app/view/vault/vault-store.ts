@@ -31,8 +31,13 @@ import { errorText } from "./vault-action";
 export interface KeptSecret {
     label: string;
     what: string;
-    /** Where it is managed: `accounts`, `muxbus` or `tower`. */
+    /** Where it is managed: `accounts`, `muxbus`, `tower`, `browser`, or `vault-key` (the Vault key). */
     managed_in: string;
+    /** For the Vault key: where it lives on this platform (`OS keychain` or `headless file store`). */
+    key_home?: string;
+    /** For the Vault key: true when this process already holds the key; absent when it was not read
+     *  (drawing the list never reads the secret store, so it cannot ask for consent/unlock). */
+    key_readable?: boolean;
 }
 
 /** An entry an agent archived: kept sealed until `removed_at`. Never a value. */
@@ -46,38 +51,6 @@ export interface ArchivedEntry {
     /** The agent that archived it. */
     by: string;
     reason: string;
-}
-
-/** A lease: an agent may sign in with a login on these sites without being asked, until `expires_at`. Never a value. */
-export interface VaultLease {
-    id: string;
-    entry: string;
-    label: string;
-    agent: string;
-    /** A test account's lease, given at once. */
-    test: boolean;
-    sites: string[];
-    granted_at: number;
-    expires_at: number;
-    cap_per_day: number;
-    used_today: number;
-    /** `used_today` is for the day that ends then; after it, none is used. */
-    used_until: number;
-}
-
-/** An agent's request for a lease on a real account, waiting for the person's yes. Never a value. */
-export interface VaultLeaseAsk {
-    id: string;
-    entry: string;
-    label: string;
-    agent: string;
-    sites: string[];
-    /** The agent's own words: shown as what it says, never trusted. */
-    reason: string;
-    asked_at: number;
-    /** The limits the card starts with: hours, and sign-ins a day. */
-    hours: number;
-    cap: number;
 }
 
 export interface NewVaultEntry {
@@ -128,8 +101,6 @@ const store = createRoot(() => {
     const [uses, setUses] = createSignal<UseRequest[]>([]);
     const [changes, setChanges] = createSignal<AgentChange[]>([]);
     const [archived, setArchived] = createSignal<ArchivedEntry[]>([]);
-    const [leases, setLeases] = createSignal<VaultLease[]>([]);
-    const [leaseAsks, setLeaseAsks] = createSignal<VaultLeaseAsk[]>([]);
     const [problem, setProblem] = createSignal<string | null>(null);
     const [error, setError] = createSignal<string | null>(null);
     const [loading, setLoading] = createSignal(false);
@@ -138,7 +109,7 @@ const store = createRoot(() => {
     const [listAsOf, setListAsOf] = createSignal(-1);
     // On a page with no host, the requests it may answer (the DeepSeek key's, one per agent): empty when none waits.
     const [answerable, setAnswerable] = createSignal<string[]>([]);
-    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, leases, setLeases, leaseAsks, setLeaseAsks, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
+    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
 });
 
 export const vaultEntries = store.entries;
@@ -153,10 +124,6 @@ export const deepSeekKeyRequestIds = store.answerable;
 export const vaultChanges = store.changes;
 /** The entries archived in the last 30 days, the latest first. */
 export const vaultArchived = store.archived;
-/** The leases that hold now: the agents that may sign in without asking. */
-export const vaultLeases = store.leases;
-/** The requests for a lease on a real account that wait for the person. */
-export const vaultLeaseAsks = store.leaseAsks;
 /** Agents' uses of an entry (filling a web form) waiting for the person to allow them. */
 export const vaultUses = store.uses;
 /** Why the values couldn't be opened, when they couldn't. */
@@ -219,8 +186,6 @@ export async function refreshVault(): Promise<void> {
             requests: VaultRequest[];
             uses: UseRequest[];
             archived?: ArchivedEntry[];
-            leases?: VaultLease[];
-            lease_asks?: VaultLeaseAsk[];
         }>("list");
         store.setEntries(data.entries);
         store.setVaults(data.vaults ?? []);
@@ -230,8 +195,6 @@ export async function refreshVault(): Promise<void> {
         store.setRequests(data.requests);
         store.setUses(data.uses ?? []);
         store.setArchived(data.archived ?? []);
-        store.setLeases(data.leases ?? []);
-        store.setLeaseAsks(data.lease_asks ?? []);
         store.setError(null);
         await refreshChanges();
     } catch (e) {
@@ -484,6 +447,82 @@ export async function cancelPlainPlace(format: PlainFormat): Promise<void> {
     await getApi()?.approvals?.vaultExport?.({ format, cancel: true }).catch(() => undefined);
 }
 
+/** Where a Vault key backup will be written, as the host chose it (a `.vaultkey` file). */
+export interface KeyBackupPlace {
+    pickId: string;
+    fileName: string;
+    folder: string;
+    syncedFolder: string | null;
+}
+
+/** Asks the host where to save a Vault key backup. `null` if the person closed the dialog. */
+export async function chooseKeyBackupPlace(defaultName: string): Promise<KeyBackupPlace | null> {
+    const relay = getApi()?.approvals?.vaultKeyBackup;
+    if (!relay) throw new Error("Backing up the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({ default_name: defaultName })) as {
+        cancelled?: boolean;
+        pick_id?: string;
+        file_name?: string;
+        folder?: string;
+        synced_folder?: string | null;
+    };
+    if (res?.cancelled || !res?.pick_id) return null;
+    return {
+        pickId: res.pick_id,
+        fileName: res.file_name ?? "",
+        folder: res.folder ?? "",
+        syncedFolder: res.synced_folder ?? null,
+    };
+}
+
+/** Writes the Vault key backup to the place already chosen, encrypted to `passphrase`. */
+export async function writeKeyBackup(place: KeyBackupPlace, passphrase: string): Promise<{ file_name: string }> {
+    const relay = getApi()?.approvals?.vaultKeyBackup;
+    if (!relay) throw new Error("Backing up the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({ pick_id: place.pickId, passphrase })) as { file_name?: string };
+    return { file_name: res?.file_name ?? place.fileName };
+}
+
+/** The person backed out after choosing where to save: the host forgets it. */
+export async function cancelKeyBackup(): Promise<void> {
+    await getApi()?.approvals?.vaultKeyBackup?.({ cancel: true }).catch(() => undefined);
+}
+
+/** A Vault key backup file the person picked, by the host's id (the path stays in the host). */
+export interface KeyRestoreFile {
+    pickId: string;
+    fileName: string;
+}
+
+/** Asks the host which `.vaultkey` file to restore. `null` if the person closed the dialog. */
+export async function chooseKeyRestoreFile(): Promise<KeyRestoreFile | null> {
+    const relay = getApi()?.approvals?.vaultKeyRestore;
+    if (!relay) throw new Error("Restoring the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({})) as { cancelled?: boolean; pick_id?: string; file_name?: string };
+    if (res?.cancelled || !res?.pick_id) return null;
+    return { pickId: res.pick_id, fileName: res.file_name ?? "" };
+}
+
+/** Restores the Vault key from the picked backup file: srv checks it against the sealed data first. */
+export async function restoreVaultKey(
+    file: KeyRestoreFile,
+    passphrase: string
+): Promise<{ status: "restored" | "already"; replaced?: boolean; checked?: number }> {
+    const relay = getApi()?.approvals?.vaultKeyRestore;
+    if (!relay) throw new Error("Restoring the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({ pick_id: file.pickId, passphrase })) as {
+        status?: "restored" | "already";
+        replaced?: boolean;
+        checked?: number;
+    };
+    return { status: res?.status === "restored" ? "restored" : "already", replaced: res?.replaced, checked: res?.checked };
+}
+
+/** The person backed out after picking the backup file: the host forgets it. */
+export async function cancelKeyRestore(): Promise<void> {
+    await getApi()?.approvals?.vaultKeyRestore?.({ pick_id: "", cancel: true }).catch(() => undefined);
+}
+
 export type Duplicates = "skip" | "replace" | "keep_both";
 
 /** Where an import is: the file needs its passphrase, or is read and described. */
@@ -540,6 +579,8 @@ export const suggestPassphrase = () => call<{ passphrase: string }>("suggest_pas
 
 export const createEntry = (entry: NewVaultEntry) => call<{ id: string }>("create", { ...entry });
 export const updateEntry = (change: VaultEntryChange) => call<unknown>("update", { ...change });
+/** The withheld value behind a Move in Vault request, for the person's form only. */
+export const loadMoveInSecret = (requestId: string) => call<{ value: string }>("move_in_secret", { request_id: requestId });
 export const deleteEntry = (id: string) => call<unknown>("delete", { id });
 
 /** A login an authenticator account may belong to. Never a key. */
@@ -583,15 +624,6 @@ export const commitCodes = (token: string, picks: { id: string; entry: string }[
 export const cancelCodes = (token: string) => call<unknown>("code_cancel", { token }).catch(() => {});
 /** Puts an archived entry back where it was. */
 export const restoreArchived = (id: string) => call<unknown>("restore_archived", { id });
-/** Turns a lease off: the agent is asked again from its next sign-in. */
-export const endLease = (id: string) => call<unknown>("lease_end", { id });
-
-/** The person's yes to an agent's request for a lease, with the limits they chose. */
-export const allowLease = (id: string, hours: number, cap: number) => call<unknown>("lease_allow", { id, hours, cap });
-
-/** The person's no to an agent's request for a lease. */
-export const declineLease = (id: string) => call<unknown>("lease_decline", { id });
-
 /** The wire form of a Vault's agents setting (`VaultAgents` is the form srv sends back). */
 const agentsBody = (agents: VaultAgents) =>
     agents.mode === "named" ? { agents: "named", agent_ids: agents.agents } : { agents: agents.mode };

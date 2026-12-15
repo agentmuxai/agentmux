@@ -94,7 +94,8 @@ pub fn check(ask: Ask) -> Result<(), String> {
 pub fn plan(pane_w: f64, pane_h: f64, ask: Ask, content_w: f64) -> Result<Plan, String> {
     if !(pane_w >= 1.0 && pane_h >= 1.0) {
         return Err(format!(
-            "the pane has no size to fit ({pane_w} x {pane_h}): it is not on screen, so nothing can be laid out in it;              open the page again with Browser open and floating: true"
+            "the pane has no size to fit ({pane_w} x {pane_h}): it is not on screen, so nothing can be laid out in it; \
+             open the page again with Browser open and floating: true"
         ));
     }
     check(ask)?;
@@ -584,6 +585,14 @@ mod tests {
         let plan = p(600.0, 400.0, Ask::Fit, 90000.0);
         assert_eq!(plan.scale, MIN_FACTOR);
         assert!(!describe(&plan).contains("asked"));
+    }
+
+    #[test]
+    fn a_pane_with_no_size_says_so_without_a_run_of_spaces() {
+        let said = plan(0.0, 0.0, Ask::Factor(1.0), 0.0).expect_err("a pane with no size has no plan");
+        assert!(said.contains("the pane has no size to fit (0 x 0)"), "{said}");
+        assert!(said.contains("in it; open the page again"), "{said}");
+        assert!(!said.contains("  "), "no doubled space: {said}");
     }
 
     #[test]

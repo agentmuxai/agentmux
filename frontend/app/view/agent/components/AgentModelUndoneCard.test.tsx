@@ -47,10 +47,10 @@ describe("AgentModelUndoneCard", () => {
     it("keeps the card and says why when the switch could not be done", async () => {
         const onDismiss = vi.fn();
         const { container } = render(() => (
-            <AgentModelUndoneCard card={undone} onCompactThenSwitch={() => Promise.reject(new Error("not compacted in time"))} onDismiss={onDismiss} />
+            <AgentModelUndoneCard card={undone} onCompactThenSwitch={() => Promise.reject(new Error("The compaction did not start"))} onDismiss={onDismiss} />
         ));
         fireEvent.click(button(container, "Compact, then switch"));
-        await waitFor(() => expect(container.querySelector("[role=alert]")?.textContent).toContain("not compacted in time"));
+        await waitFor(() => expect(container.querySelector("[role=alert]")?.textContent).toContain("The compaction did not start"));
         expect(onDismiss).not.toHaveBeenCalled();
         expect(button(container, "Compact, then switch").disabled).toBe(false);
     });

@@ -14,7 +14,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{blank, ms_of, push, read_text};
+use super::{blank, ms_of, push, read_text, ParseReport, Parsed};
 use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
@@ -25,14 +25,15 @@ const MAX_EXPORT_BYTES: u64 = 512 * 1024 * 1024;
 /// The deepest the ChatGPT tree is walked; a malformed file cannot make the reader loop.
 const MAX_DEPTH: usize = 10_000;
 
-pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
-    let mut out = Vec::new();
-    parse_into(path, &mut |session| out.push(session))?;
-    Ok(out)
+pub fn parse(path: &Path) -> Result<Parsed, String> {
+    let mut sessions = Vec::new();
+    let warnings = parse_into(path, &mut |session| sessions.push(session))?;
+    Ok(Parsed { sessions, warnings })
 }
 
-/// One conversation at a time, so a large export is never held as a list of sessions.
-pub fn parse_into(path: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String> {
+/// One conversation at a time, so a large export is never held as a list of sessions. A whole-document
+/// store has no line records to skip, so it reports no per-line warnings.
+pub fn parse_into(path: &Path, f: &mut dyn FnMut(Session)) -> Result<Vec<ParseReport>, String> {
     let text = source(path)?;
     let value: Value = serde_json::from_str(&text).map_err(|e| format!("not readable as JSON: {e}"))?;
     let conversations: Vec<Value> = match value {
@@ -70,7 +71,7 @@ pub fn parse_into(path: &Path, f: &mut dyn FnMut(Session)) -> Result<(), String>
     if !any {
         return Err("no conversation in this export could be read".to_string());
     }
-    Ok(())
+    Ok(Vec::new())
 }
 
 /// ChatGPT's tree: walk from the root through each node's `children`, so the messages come out in the order
@@ -218,9 +219,10 @@ mod tests {
     fn a_chatgpt_export_is_read_in_tree_order() {
         let dir = tempfile::tempdir().unwrap();
         let path = zip_with(dir.path(), "conversations.json", CHATGPT);
-        let sessions = parse(&path).unwrap();
-        assert_eq!(sessions.len(), 1);
-        let s = &sessions[0];
+        let parsed = parse(&path).unwrap();
+        assert!(parsed.warnings.is_empty());
+        assert_eq!(parsed.sessions.len(), 1);
+        let s = &parsed.sessions[0];
         assert_eq!(s.session_id, "c1");
         assert_eq!(s.messages.len(), 2);
         assert_eq!((s.messages[0].role, s.messages[0].text.as_str()), (Role::User, "does it work?"));
@@ -233,7 +235,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("conversations.json");
         std::fs::write(&path, CLAUDE).unwrap();
-        let s = &parse(&path).unwrap()[0];
+        let s = &parse(&path).unwrap().sessions[0];
         assert_eq!(s.session_id, "k1");
         assert_eq!(s.messages.len(), 2);
         assert_eq!((s.messages[0].role, s.messages[1].text.as_str()), (Role::User, "hi"));

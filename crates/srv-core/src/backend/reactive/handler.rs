@@ -875,6 +875,10 @@ impl Handler {
             return refusal;
         }
 
+        if let Some(duplicate) = super::cross_tier_dup::duplicate_response(&req, &sanitized, &request_id, &block_id, now) {
+            return duplicate;
+        }
+
         let deliver_steps::TierDecision { effective_tier, requires_stop } = deliver_steps::decide_tier(&req, &sanitized);
         let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
 
@@ -908,6 +912,9 @@ impl Handler {
             outcome_on_failure,
         };
         let response = self.deliver_structured(&delivery, &final_msg).unwrap_or_else(|| self.deliver_to_pty(&delivery, &final_msg));
+        if response.success && !super::cross_tier_dup::carries_files(&req) {
+            super::cross_tier_dup::note_delivered(&delivery.block_id, req.source_agent.as_deref().unwrap_or(""), delivery_tier, &sanitized, now);
+        }
         // The quiet watch's record of an urgent message that names a task, made once the delivery is decided (backend::urgent_asks).
         crate::backend::urgent_asks::note_delivery(&req, &response);
         response

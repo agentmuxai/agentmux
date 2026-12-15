@@ -617,6 +617,13 @@
     // See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.
     // "agent:rawsessionidledays": 7,
 
+    // Let AgentMux propose lost agents for retirement by rule: idle 14 days with no seat, 30
+    // days with one, or a finished worker stopped 7 days. A proposal is a 24 hour countdown
+    // that anyone can stop with Keep; at its end the agent is stopped, archived and hidden from
+    // the lists, and Restore brings it back. Nothing is deleted. Off by default; an agent asked
+    // for by a leader or the person is retired the same way whatever this says.
+    // "agents:retire:auto": false,
+
     // Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy
     // them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a
     // model and queued dreams wait. A dream only proposes: nothing changes until you apply it
@@ -954,10 +961,48 @@
     // docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.
     // "supervisor:cooldown": 30,
 
-    // The most continuations the Supervisor sends across all panes in a rolling hour. At the
-    // cap it stops continuing until the hour rolls. 0 is no cap. See
-    // docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.
-    // "supervisor:hourly": 30,
+    // The most judge calls and continuations the Supervisor makes across all panes in a rolling
+    // hour (a continued turn takes two). At the cap it stops judging and continuing until the
+    // hour rolls. 0 is no cap. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.
+    // "supervisor:hourly": 60,
+
+    // The most judge calls the Supervisor makes across all agents in a day (UTC). At the cap
+    // nothing is judged until the next day. 0 is no cap. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.
+    // "supervisor:daily": 400,
+
+    // The most judge calls the Supervisor makes about one agent in a day (UTC). At the cap that
+    // agent is not judged until the next day. 0 is no cap. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.
+    // "supervisor:daily:agent": 60,
+
+    // Who runs the Supervisor's judge, for agents of every harness. auto: a signed-in Claude
+    // account's small model, else the route model named in supervisor:judge:route and
+    // supervisor:judge:model, else the model server named in supervisor:judge:local. claude,
+    // route and local use only that one. With none available the Supervisor judges nothing and
+    // the pane says so. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.
+    // "supervisor:judge": "auto",
+
+    // Keep a worker or specialist agent in Steady while it holds a Kanban task, unless someone
+    // set its mode. Leaders, the super agent, analysts, testers and your own agents are never
+    // put in a mode this way. Needs the Supervisor switched on. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 7.
+    // "supervisor:autoworkers": true,
+
+    // Minutes with no output after which the Supervisor calls a running turn stuck, says so on
+    // the agent's row, tells its lead and has the judge look at it. 0 turns the check off. In
+    // Drive it may then cancel the turn and continue it. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 5.
+    // "supervisor:stuck:minutes": 20,
+
+    // The same, while a tool the agent started has not returned (a build or a long test run).
+    // "supervisor:stuck:toolminutes": 60,
+
+    // The fewest minutes a turn runs to be called overlong: it also has to run over three times
+    // the median of the agent's last turns, even if it keeps writing.
+    // "supervisor:stuck:overlong": 45,
 
     // Send an OS notice when the Supervisor stops because the agent needs you (a question,
     // needs you, blocked). See
@@ -1327,6 +1372,20 @@
     // agent:livefeedturns: Optional cap on how many finished turns an agent pane keeps before
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
+    // supervisor:judge:route: The model route the judge asks when supervisor:judge is route (or
+    // auto with no Claude account): a route id from the model catalog, such as openrouter. Its
+    // key is the one in the Vault; the call counts to the supervised agent's spend and daily
+    // caps on that route. Empty for none. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.
+    // supervisor:judge:model: The model the judge asks: a model that supervisor:judge:route
+    // serves, or the model on the server named in supervisor:judge:local (when that is empty
+    // and supervisor:judge is local, one of the models found on this computer). Empty for none.
+    // See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.
+    // supervisor:judge:local: The address of a model server the judge asks (Chat Completions,
+    // as Ollama and LM Studio serve it), such as http://127.0.0.1:11434. An address on this
+    // computer or on your own network, written as an IP address or localhost: an agent's
+    // conversation is sent there. Needs supervisor:judge:model. Empty for none. See
+    // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.
     // messaging:discord:target: Agent ID that receives Discord messages. Unset: they are
     // logged, not forwarded. Use a plan or API key whose provider does not train on inputs.
     // messaging:discord:guild: Guild ID for guild-scoped slash commands.

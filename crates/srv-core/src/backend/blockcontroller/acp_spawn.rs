@@ -290,6 +290,8 @@ impl AcpController {
         let (filestore_wait, mstore_wait) = (self.filestore.clone(), self.mstore.clone());
         let outstanding_prompt_ids_wait = self.outstanding_prompt_ids.clone();
         let root_pid = process.root_pid();
+        // The Vertex token endpoint made for the launch this process is: its exit ends that one, never a later launch's.
+        let vertex_run = self.inner.lock().unwrap().agy_vertex.as_ref().map(|r| r.id());
         tokio::spawn(async move {
             tokio::select! {
                 _ = kill_rx => {
@@ -304,6 +306,9 @@ impl AcpController {
                     }
                     inner.stdin_tx = None;
                     inner.current_pid = None;
+                    if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
+                        inner.agy_vertex = None;
+                    }
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     drop(inner);
 
@@ -345,6 +350,10 @@ impl AcpController {
                     }
                     inner.proc_exit_code = exit_code;
                     inner.stdin_tx = None;
+                    // The Vertex token endpoint serves only while the harness lives.
+                    if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
+                        inner.agy_vertex = None;
+                    }
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     let in_container = inner.in_container;
                     drop(inner);
@@ -1078,7 +1087,7 @@ pub(super) fn model_is_local(value: &str) -> bool {
 fn local_to_hosted_fallback(choice: &serde_json::Value, options: &harness_options::Options) -> Option<PendingModelChoice> {
     let asked = choice.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty())?;
     let select = options.model.as_ref()?;
-    if select.offers(asked) || !model_is_local(asked) || model_is_local(&select.current) {
+    if select.resolve_value(asked).is_some() || !model_is_local(asked) || model_is_local(&select.current) {
         return None;
     }
     let hosted = select.choices.iter().find(|c| c.value == select.current).map_or_else(|| select.current.clone(), |c| c.name.clone());
@@ -1195,22 +1204,34 @@ impl AcpController {
     }
 }
 
+/// The model select of an ACP answer's `configOptions` (category `model`, else id `model`), when it lists one.
+fn model_select_of(json: &serde_json::Value) -> Option<&serde_json::Value> {
+    json.pointer("/result/configOptions")?
+        .as_array()?
+        .iter()
+        .find(|o| o.get("category").and_then(|c| c.as_str()) == Some("model") || o.get("id").and_then(|c| c.as_str()) == Some("model"))
+}
+
 /// The model a harness says it runs in its `session/new` or `session/resume` answer, for the harnesses whose answer is read for it.
-/// Only the DeepSeek Harness's: its choice's name is the model id, and its pane has no model of its own to show. Another
-/// harness's model is read from its options as they are (`harness_options`) and told as the CLI's own report.
+/// Only the DeepSeek Harness's: its model is the model id in its opaque choice value `["provider","model"]`, else the
+/// name of the choice its `currentValue` selects when that is plain text, and its pane has no model of its own to show.
+/// Another harness's model is read from its options as they are (`harness_options`) and told as the CLI's own report.
 pub(super) fn model_the_harness_reports(provider: &str, json: &serde_json::Value) -> Option<String> {
-    (provider == "dsh").then(|| model_of_config_options(json)).flatten()
+    if provider != "dsh" {
+        return None;
+    }
+    model_select_of(json)
+        .and_then(|option| option.get("currentValue"))
+        .and_then(|v| v.as_str())
+        .and_then(crate::backend::model_label::dsh_pair_model)
+        .or_else(|| model_of_config_options(json))
 }
 
 /// The model an ACP harness runs, from the `configOptions` of its `session/new` or `session/resume` answer: the option whose
-/// category is `model`, shown as the name of the choice its `currentValue` selects (the harness's own name for it, such as
-/// `deepseek-v4-flash`), else the `currentValue` itself when it is plain text. `None` when the answer lists no model option.
+/// category is `model`, shown as the name of the choice its `currentValue` selects (the harness's own name for it), else the
+/// `currentValue` itself when it is plain text. `None` when the answer lists no model option.
 pub(super) fn model_of_config_options(json: &serde_json::Value) -> Option<String> {
-    let option = json
-        .pointer("/result/configOptions")?
-        .as_array()?
-        .iter()
-        .find(|o| o.get("category").and_then(|c| c.as_str()) == Some("model") || o.get("id").and_then(|c| c.as_str()) == Some("model"))?;
+    let option = model_select_of(json)?;
     let current = option.get("currentValue").and_then(|v| v.as_str())?;
     // A choice is `{value, name}`, listed flat or under groups (`{group, name, options: [...]}`).
     let choices = option.get("options")?.as_array()?;
@@ -1231,8 +1252,9 @@ pub(super) const MODEL_FALLBACK_NOTE_KEY: &str = "harness-model-fallback";
 fn model_fallback_warning(choice: &serde_json::Value, options: &harness_options::Options) -> Option<String> {
     let asked = choice.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty())?;
     let select = options.model.as_ref()?;
-    // The harness already runs the asked model, even if its list leaves that model out: nothing was replaced.
-    if select.offers(asked) || select.current == asked {
+    // The harness already runs the asked model (or one a retired id maps to), even if its list leaves that model out:
+    // nothing was replaced.
+    if select.resolve_value(asked).is_some() || select.current == asked {
         return None;
     }
     let name_of = |value: &str| select.choices.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());

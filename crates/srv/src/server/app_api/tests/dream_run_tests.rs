@@ -87,6 +87,22 @@ async fn a_dream_is_queued_for_an_agent_one_at_a_time() {
     assert!(e.contains("no agent"), "{e}");
 }
 
+/// A sweep queued over a memory nothing has changed since a pass read it would stay queued for good and stand in the way of
+/// the agent's next dream: it is held with its reason, and nothing is sent.
+#[tokio::test]
+async fn a_queued_sweep_over_an_unchanged_memory_is_held_and_nothing_is_sent() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).unwrap();
+    state.id_store.dream_insert(&Dream::queued("past", memory_kind::PERSONAL, AGENT, trigger::PERSON, 1)).unwrap();
+    assert!(state.id_store.dream_move("past", dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    assert!(state.id_store.dream_move("past", dstate::RUNNING, dstate::READY, "", "", i64::MAX / 2).unwrap());
+    let got = run_next(&state, &on(), NOW, own(&state), must_not_be_called).await.unwrap();
+    assert!(got.is_none(), "no pass ran");
+    let held = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!((held.state.as_str(), held.hold_reason.as_str()), (dstate::HELD, crate::backend::memory::dream_schedule::hold::UNCHANGED));
+    assert!(queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).is_ok(), "a held dream does not stand in the way of the next");
+}
+
 #[tokio::test]
 async fn nothing_is_sent_while_dreams_are_off() {
     let (_tmp, state) = seeded();
@@ -411,6 +427,120 @@ async fn a_second_model_is_ready_only_when_the_private_routes_key_is_in_the_vaul
     assert!(second_model_ready(&state));
 }
 
+// ---- Move in scoped passes (SPEC_MOVE_IN §10) ----
+
+fn scoped_scope(private: bool) -> crate::backend::move_in::dream::Scope {
+    crate::backend::move_in::dream::Scope {
+        plan_id: "1-2".into(),
+        proposed_id: "a-1".into(),
+        domain_id: "d-1".into(),
+        agent_id: AGENT.into(),
+        private,
+        sessions: vec![crate::backend::move_in::dream::StoredSession {
+            tool: "claude_code".into(),
+            session_id: "s1".into(),
+            zone: "move-in:claude_code".into(),
+            name: "import/s1/abcd1234/transcript.jsonl".into(),
+        }],
+    }
+}
+
+const MOVE_IN_SESSION: &str = concat!(
+    r#"{"type":"user","session_id":"s1","message":{"role":"user","content":"Always use pnpm for installs."},"timestamp":"2026-12-01T10:00:00.000Z"}"#,
+    "\n",
+    r#"{"type":"assistant","session_id":"s1","message":{"role":"assistant","content":[{"type":"text","text":"Noted."},{"type":"tool_use","id":"t1","name":"Bash"}]},"timestamp":"2026-12-01T10:00:01.000Z"}"#,
+    "\n",
+    r#"{"type":"user","session_id":"s1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"TOOL-OUTPUT-NEVER-SENT"}]},"timestamp":"2026-12-01T10:00:02.000Z"}"#,
+    "\n"
+);
+
+#[tokio::test]
+async fn a_move_in_pass_reads_only_trusted_session_text_and_cites_session_and_line() {
+    use crate::backend::transcript::provider_end::{FsZone, Zone};
+    let tmp = tempfile::tempdir().unwrap();
+    let state = crate::server::tests::test_state();
+    add_agent(&state, AGENT, tmp.path());
+    let zone = "move-in:claude_code";
+    FsZone { fs: &state.filestore, zone }
+        .append("import/s1/abcd1234/transcript.jsonl", MOVE_IN_SESSION.as_bytes())
+        .unwrap();
+    let scope = scoped_scope(false);
+    let id = queue_dream_scoped(&state, AGENT, trigger::PERSON, &serde_json::to_string(&scope).unwrap(), NOW).unwrap();
+    let seen = std::sync::Mutex::new(String::new());
+    let expected = json!({ "ops": [{ "op": "add", "file": "working-style.md",
+        "new_text": "Always use pnpm for installs.", "reason": "the person's standing preference",
+        "evidence": [{ "source": "s1:1", "quote": "Always use pnpm for installs." }] }] })
+    .to_string();
+    let got = run_next(&state, &on(), NOW, own(&state), |_c, prompt| {
+        *seen.lock().unwrap() = prompt.clone();
+        let expected = expected.clone();
+        async move { Ok(answer(expected)) }
+    })
+    .await
+    .unwrap();
+    assert_eq!(got, Some((id.clone(), End::Ready { ops: 1, dropped: 0 })));
+    let prompt = seen.lock().unwrap().clone();
+    assert!(prompt.contains("SESSION id=s1:1 by=person"), "{prompt}");
+    assert!(prompt.contains("Always use pnpm for installs."));
+    assert!(prompt.contains("SESSION id=s1:2 by=agent"), "{prompt}");
+    assert!(!prompt.contains("TOOL-OUTPUT-NEVER-SENT"), "tool output never reaches the prompt");
+    let dream = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert!(dream.read_set.contains("s1:1"), "{}", dream.read_set);
+    let ops = state.id_store.dream_ops(&id).unwrap();
+    let evidence: serde_json::Value = serde_json::from_str(&ops[0].evidence).unwrap();
+    assert_eq!(evidence[0]["source"], "s1:1", "the citation names the session and line");
+    assert_eq!(evidence[0]["checked"], true, "the quote resolved in the trusted source");
+}
+
+#[tokio::test]
+async fn a_private_domains_move_in_pass_is_held_and_nothing_is_sent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = crate::server::tests::test_state();
+    add_agent(&state, AGENT, tmp.path());
+    let scope = scoped_scope(true);
+    let id = queue_dream_scoped(&state, AGENT, trigger::PERSON, &serde_json::to_string(&scope).unwrap(), NOW).unwrap();
+    let calls = AtomicUsize::new(0);
+    let got = run_next(&state, &on(), NOW, own(&state), |c, p| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        must_not_be_called(c, p)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(got, Some((_, End::Held(ref why))) if why.contains("private")), "{got:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "nothing is sent for a private domain");
+    let dream = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!(dream.state, "held");
+    assert!(dream.hold_reason.contains("private"), "{}", dream.hold_reason);
+}
+
+#[tokio::test]
+async fn a_move_in_pass_whose_agent_is_gone_is_held_and_the_drain_moves_on() {
+    let state = crate::server::tests::test_state();
+    let scope = scoped_scope(false);
+    let mut dream = Dream::queued("mi-gone", memory_kind::PERSONAL, "no-such-agent", trigger::PERSON, NOW);
+    dream.scope = serde_json::to_string(&scope).unwrap();
+    state.id_store.dream_insert(&dream).unwrap();
+    assert!(run_move_in_one(&state, &on(), NOW, &dream).await.unwrap());
+    let dream = state.id_store.dream_get("mi-gone").unwrap().unwrap();
+    assert_eq!(dream.state, "held");
+    assert!(dream.hold_reason.contains("memory folder could not be resolved"), "{}", dream.hold_reason);
+}
+
+#[tokio::test]
+async fn a_move_in_pass_held_by_the_daily_cap_is_marked_held_so_the_person_can_retry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = crate::server::tests::test_state();
+    add_agent(&state, AGENT, tmp.path());
+    spent(&state, "s-cap", AGENT, 0.50);
+    let scope = scoped_scope(false);
+    let id = queue_dream_scoped(&state, AGENT, trigger::PERSON, &serde_json::to_string(&scope).unwrap(), NOW).unwrap();
+    let dream = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert!(run_move_in_one(&state, &on(), NOW, &dream).await.unwrap());
+    let dream = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!(dream.state, "held");
+    assert_eq!(dream.hold_reason, "this agent's daily spend cap is reached");
+}
+
 /// A past pass of `agent` that cost `usd` on a priced route, an hour ago.
 fn spent(state: &AppState, id: &str, agent: &str, usd: f64) {
     let past = Dream::queued(id, memory_kind::PERSONAL, agent, trigger::NIGHTLY, NOW - 3_600_000);
@@ -453,4 +583,24 @@ async fn an_agents_daily_budget_and_the_fleets_hold_a_queued_dream_and_send_noth
     let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
     let got = run_next(&state, &on(), NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }).await.unwrap();
     assert_eq!(got, Some((id, End::Ready { ops: 1, dropped: 0 })), "under both budgets it runs");
+}
+
+/// A background pass waits while the person is at the machine or the machine is busy, and stays queued for a later round;
+/// one the person asked for does not.
+#[tokio::test]
+async fn a_background_pass_waits_for_a_quiet_machine_and_a_requested_one_does_not() {
+    let (_tmp, state) = seeded();
+    let nightly = queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).unwrap();
+    for live in [Live { person_active: true, ..Live::default() }, Live { host_under_load: true, ..Live::default() }] {
+        let busy = Settings { live, ..on() };
+        let got = run_next(&state, &busy, NOW, own(&state), must_not_be_called).await.unwrap();
+        assert!(got.is_none(), "nothing ran for {live:?}");
+        assert_eq!(state.id_store.dream_get(&nightly).unwrap().unwrap().state, dstate::QUEUED, "{live:?}");
+    }
+
+    let (_tmp, state) = seeded();
+    let asked = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let busy = Settings { live: Live { person_active: true, host_under_load: true }, ..on() };
+    let got = run_next(&state, &busy, NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }).await.unwrap();
+    assert_eq!(got.map(|(id, _)| id), Some(asked), "a person's own request runs whatever the machine is doing");
 }

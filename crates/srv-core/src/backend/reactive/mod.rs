@@ -13,6 +13,7 @@ pub mod activity_watcher;
 pub mod action_audit;
 pub mod audit_store;
 pub mod controller_wait;
+pub mod cross_tier_dup;
 pub mod cli_native_audit;
 pub mod turn_audit;
 pub mod handler;

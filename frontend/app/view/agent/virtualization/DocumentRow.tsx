@@ -32,7 +32,7 @@ import { useNodePeek } from "../hooks/useNodePeek";
 import type { ContextDeliveryNode, DocumentNode, DocumentState, HiddenRunNode, ShellNode, UserMessageNode } from "../../../agent-model/types";
 import { markRowMount } from "../../../agent-model/perf-probe";
 import { useTick } from "@/app/hook/useTick";
-import { createRowHighlights } from "../search/search-highlights";
+import { createCurrentMatchReveal, createRowHighlights } from "../search/search-highlights";
 import { useSearchPaint } from "../search/search-paint";
 
 export interface DocumentRowProps {
@@ -162,6 +162,14 @@ function DocumentRowBody(props: DocumentRowProps): JSX.Element {
     // isn't toggleable at all (normal user input, fixed rows).
     const canExpand = (): boolean => rowDisclosureIn(props.node(), props.documentState()).toggle !== null;
     const onExpand = (): void => flipRow(props.node(), props.documentState(), props);
+    // The match the search is on may sit in a part of the row that is shut: the search opens it, and says so when it cannot.
+    if (paint) {
+        createCurrentMatchReveal(() => rowEl, paint, () => props.node().id, {
+            canOpen: canExpand,
+            isOpen: () => rowDisclosureIn(props.node(), props.documentState()).open,
+            toggle: onExpand,
+        });
+    }
 
     const handleRowKey = (e: KeyboardEvent): void => {
         if (e.metaKey || e.ctrlKey || e.altKey) return;

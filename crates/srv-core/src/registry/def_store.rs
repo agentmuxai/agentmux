@@ -379,6 +379,22 @@ impl DefinitionStore {
             Ok(true)
         })
     }
+
+    /// Set record `id`'s `user_hidden` flag (a retired agent is hidden from the lists), leaving every other field as it is on
+    /// disk. `Ok(false)` when there is no active record.
+    pub fn set_user_hidden(&self, id: &str, hidden: bool) -> Result<bool, DefStoreError> {
+        self.with_record_locked(id, |locked| {
+            let Some(raw) = locked.raw()? else { return Ok(false) };
+            let mut value: Value = serde_json::from_slice(&raw)?;
+            let data = value
+                .get_mut("data")
+                .and_then(Value::as_object_mut)
+                .ok_or(DefValidationError::MissingField("data"))?;
+            data.insert("user_hidden".to_string(), Value::from(i64::from(hidden)));
+            locked.replace_raw(&record_bytes(&value)?)?;
+            Ok(true)
+        })
+    }
 }
 
 /// A held host-wide lock: slug allocation ([`DefinitionStore::lock_slug_allocation`])

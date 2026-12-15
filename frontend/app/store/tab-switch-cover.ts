@@ -53,6 +53,49 @@ const HIDDEN: TabSwitchCoverState = { phase: "hidden", target: null, gen: 0 };
 const [state, setState] = createSignal<TabSwitchCoverState>(HIDDEN);
 export { state as tabSwitchCover };
 
+type PhaseListener = (phase: TabSwitchCoverPhase) => void;
+const phaseListeners = new Set<PhaseListener>();
+
+/** Watch phase changes without a component scope (schedulers holding work through the reveal, tests). */
+export function onTabSwitchCoverPhase(listener: PhaseListener): () => void {
+    phaseListeners.add(listener);
+    return () => phaseListeners.delete(listener);
+}
+
+function publish(next: TabSwitchCoverState): void {
+    setState(next);
+    for (const listener of [...phaseListeners]) listener(next.phase);
+}
+
+/** True while the cover is fading out: the reveal animation's frames. */
+export function tabSwitchCoverFading(): boolean {
+    return state().phase === "fading";
+}
+
+/**
+ * Run `cb` once the cover is not fading (now, if it is not). Returns a cancel. The reveal lasts a fixed
+ * 160 ms: work held for it runs after the cover has left the screen, never in an animation frame.
+ */
+export function whenTabSwitchCoverNotFading(cb: () => void): () => void {
+    if (state().phase !== "fading") {
+        cb();
+        return () => {};
+    }
+    let cancelled = false;
+    let off: (() => void) | undefined;
+    off = onTabSwitchCoverPhase((phase) => {
+        if (cancelled || phase === "fading") return;
+        cancelled = true;
+        off?.();
+        cb();
+    });
+    return () => {
+        if (cancelled) return;
+        cancelled = true;
+        off?.();
+    };
+}
+
 // Timers, not effects: this is module state that must survive the component that renders the cover, and a
 // switch can begin before any workspace has mounted (a test host, a first switch during startup).
 let capTimer: ReturnType<typeof setTimeout> | undefined;
@@ -81,7 +124,7 @@ function clearTimers(): void {
 export function beginTabSwitchCover(target: string | null): number {
     clearTimers();
     const gen = state().gen + 1;
-    setState({ phase: "covered", target, gen });
+    publish({ phase: "covered", target, gen });
     capTimer = setTimeout(
         () => revealTabSwitchCover(gen),
         target == null ? TAB_SWITCH_COVER_CREATION_CAP_MS : TAB_SWITCH_COVER_CAP_MS
@@ -97,10 +140,10 @@ export function revealTabSwitchCover(gen: number): void {
     const current = state();
     if (current.gen !== gen || current.phase !== "covered") return;
     clearTimers();
-    setState({ ...current, phase: "fading" });
+    publish({ ...current, phase: "fading" });
     fadeTimer = setTimeout(() => {
         const now = state();
-        if (now.gen === gen && now.phase === "fading") setState({ phase: "hidden", target: null, gen: now.gen });
+        if (now.gen === gen && now.phase === "fading") publish({ phase: "hidden", target: null, gen: now.gen });
     }, TAB_SWITCH_COVER_FADE_MS + 40);
 }
 
@@ -112,5 +155,5 @@ export function tabSwitchCoverHoldsPanes(): boolean {
 /** Tests only: back to hidden, with no timer left to fire into another test. */
 export function __resetTabSwitchCover(): void {
     clearTimers();
-    setState(HIDDEN);
+    publish(HIDDEN);
 }

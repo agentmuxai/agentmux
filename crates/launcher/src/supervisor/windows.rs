@@ -518,7 +518,7 @@ pub(crate) async fn run_windows(
     // whenever the launcher runs (SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24 §3.2).
     crate::notify::start(
         &srv_result.ws_endpoint,
-        &srv_result.auth_key,
+        &srv_result.client_key,
         &srv_result.host_reg_secret,
         paths.data_dir.clone(),
         dir_hash.clone(),
@@ -938,7 +938,7 @@ pub(crate) async fn run_windows(
                         break 1;
                     }
                 };
-                if code == 0 && crate::host_quit::finished(&state).await && !crate::host_stop_wait::lost_to_old_host() {
+                if code == 0 && !crate::host_stop_wait::lost_to_old_host() && (crate::host_quit::finished(&state).await || !super::another_clean_exit_relaunch()) {
                     log("CEF host exited cleanly (code 0) — shutting down");
                     break 0;
                 }
@@ -1305,7 +1305,7 @@ pub(crate) async fn run_windows(
                         srv_child = new_child;
                         // OS notification presenter follows srv to its new
                         // endpoint + auth key (SPEC_OS_NOTIFICATIONS §3.3).
-                        crate::notify::update_endpoint(&srv_result.ws_endpoint, &srv_result.auth_key, &srv_result.host_reg_secret);
+                        crate::notify::update_endpoint(&srv_result.ws_endpoint, &srv_result.client_key, &srv_result.host_reg_secret);
                         // Park the NEW srv's stdin exactly like cold boot does
                         // (see `srv_stdin_keepalive`'s comment above): the next
                         // `srv_child.wait()` poll would otherwise drop it, and

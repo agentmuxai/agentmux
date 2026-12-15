@@ -1,6 +1,6 @@
 # Spec: agent sign-in autonomy: a built-in authenticator, leases for real accounts, and tests that sign in only through the AgentMux browser
 
-**Status:** active — approved; built in slices (task #49939; the Vault part is #49972): the lease record, the `lease` action, and a lease's effect on `Browser signin` are the first PR that commits this file. Owner: AgentX. Revised the same day: the operator settled that the agent never holds the secrets and that autonomy is a **lease** (sections 3 and 5 now make the lease the one mechanism); research findings are in section 13.
+**Status:** active — approved; sections 3 and 5 (leases) are superseded by `SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md` (a use goes ahead on the agent's reason; no lease is made, and the lease code is deleted); built in slices (task #49939; the Vault part is #49972): the lease record, the `lease` action, and a lease's effect on `Browser signin` are the first PR that commits this file. Owner: AgentX. Revised the same day: the operator settled that the agent never holds the secrets and that autonomy is a **lease** (sections 3 and 5 now make the lease the one mechanism); research findings are in section 13.
 
 ## 1. Goal and non-goals
 

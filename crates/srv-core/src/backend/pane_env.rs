@@ -539,6 +539,8 @@ mod spawn_site_coverage {
          "own-exe: `agentmux run` becomes the server program of its own install (exec), with the channel's own folders in its environment; the shell's AGENTMUX_* variables were dropped first"),
         ("src/agentmux_cli/keyring_probe.rs", "srv", 1,
          "own-exe: `agentmux setup` on Linux runs `agentmux-srv probe-keychain` of its own install, once on a first run, to learn whether the keychain answers (it stores, reads back and deletes one test entry); no input, a few seconds' wait, output (one word) read then discarded; the shell's AGENTMUX_* variables were dropped first"),
+        ("src/agentmux_cli/vault_key.rs", "&srv", 1,
+         "own-exe: `agentmux vault-key` runs the server program of its own install to back up or restore the Vault key with the server's code identity and secret store (the passphrase comes from the person's terminal or an owner-only file, never an argument); the shell's AGENTMUX_* variables were dropped by the CLI context first, and the folders are passed explicitly"),
         ("src/backend/lan/firewall_setup.rs", "helper", 1,
          "own-exe: Windows only, when the person clicks Set up in the AgentMux window: runs `agentmux.exe --configure-lan-firewall` of its own install (the folder above this program's), which asks Windows for administrator permission itself and adds two port rules; no input, its last stderr line is read and shown, no environment is added"),
         ("src/agentmuxw.rs", "agentmux", 1,

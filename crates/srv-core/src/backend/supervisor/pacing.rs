@@ -52,14 +52,26 @@ impl Budget {
     }
 }
 
-/// The sentence a pane shows when the fleet budget stops its continuation: what went out in the
-/// last hour, the cap, and when there is room again.
+/// The sentence a pane shows when the fleet budget stops its judgement or continuation: what was spent in the
+/// last hour (judge calls and continuations), the cap, and when there is room again.
 pub fn budget_reached(sent: usize, cap: u32, wait_ms: u64) -> String {
     let minutes = wait_ms.div_ceil(60_000).max(1);
-    let noun = if sent == 1 { "continuation" } else { "continuations" };
+    let noun = if sent == 1 { "judge call or continuation" } else { "judge calls and continuations" };
     format!(
-        "Fleet budget reached: {sent} {noun} in the last hour (the cap is {cap}). It can continue again in about {minutes} min."
+        "Fleet budget reached: {sent} {noun} in the last hour (the cap is {cap}). It can go on again in about {minutes} min."
     )
+}
+
+/// The longest the wait before a continuation grows to, in seconds (a cooldown set higher is left as it is).
+pub const BACKOFF_MAX_SECS: u32 = 600;
+
+/// The wait before the next continuation of a run that has sent `sent` of them: the cooldown, doubled for each one sent
+/// (30 s, 60 s, 120 s ...), up to ten minutes. A cooldown of 0 sends at once, always. Spec §8.
+pub fn backed_off(cooldown_secs: u32, sent: u32) -> u32 {
+    if cooldown_secs == 0 {
+        return 0;
+    }
+    cooldown_secs.saturating_mul(1 << sent.min(10)).min(BACKOFF_MAX_SECS.max(cooldown_secs))
 }
 
 /// The start of a pane's reason while its continuation waits ("Continuing after a 30 s wait: ...").
@@ -185,9 +197,9 @@ mod tests {
     fn the_budget_sentence_says_what_went_out_and_the_cap() {
         assert_eq!(
             budget_reached(1, 1, 3_420_000),
-            "Fleet budget reached: 1 continuation in the last hour (the cap is 1). It can continue again in about 57 min."
+            "Fleet budget reached: 1 judge call or continuation in the last hour (the cap is 1). It can go on again in about 57 min."
         );
-        assert!(budget_reached(3, 1, 60_000).starts_with("Fleet budget reached: 3 continuations in the last hour (the cap is 1)."));
+        assert!(budget_reached(3, 1, 60_000).starts_with("Fleet budget reached: 3 judge calls and continuations in the last hour (the cap is 1)."));
     }
 
     #[test]
@@ -197,6 +209,16 @@ mod tests {
         b.spend(1_000, 0).unwrap();
         assert_eq!(b.sent_in_hour(2_000), 2);
         assert_eq!(b.sent_in_hour(HOUR_MS + 500), 1);
+    }
+
+    #[test]
+    fn the_wait_doubles_with_each_continuation_up_to_ten_minutes() {
+        let waits: Vec<u32> = (0..7).map(|sent| backed_off(30, sent)).collect();
+        assert_eq!(waits, [30, 60, 120, 240, 480, 600, 600]);
+        assert_eq!(backed_off(30, u32::MAX), 600, "a long run does not overflow");
+        assert_eq!(backed_off(0, 5), 0, "no cooldown is no wait, however long the run");
+        assert_eq!(backed_off(900, 0), 900, "a cooldown set above the cap is left as it is");
+        assert_eq!(backed_off(900, 3), 900);
     }
 
     #[test]

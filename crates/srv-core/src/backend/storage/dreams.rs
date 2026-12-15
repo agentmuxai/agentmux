@@ -43,7 +43,8 @@ pub(crate) const SCHEMA: &str = "
         started_at_ms  INTEGER,
         ended_at_ms    INTEGER,
         decided_at_ms  INTEGER,
-        decided_by     TEXT NOT NULL DEFAULT ''
+        decided_by     TEXT NOT NULL DEFAULT '',
+        scope          TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_ids_dreams_created ON db_dreams(created_at_ms);
     CREATE INDEX IF NOT EXISTS idx_ids_dreams_memory ON db_dreams(memory_kind, agent_id, created_at_ms);
@@ -86,11 +87,20 @@ pub(crate) const SCHEMA: &str = "
 
 /// Columns added after the tables' first shape, run on every open as the other stores' are: a table an earlier build
 /// created gains them, and "duplicate column" is the column already being there.
-const COLUMNS: [&str; 1] = ["ALTER TABLE db_dream_ops ADD COLUMN merged_bases TEXT NOT NULL DEFAULT '[]'"];
+const COLUMNS: [&str; 2] = [
+    "ALTER TABLE db_dream_ops ADD COLUMN merged_bases TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE db_dreams ADD COLUMN scope TEXT NOT NULL DEFAULT ''",
+];
 
 /// Create the tables, then add any column an earlier build's table lacks.
 pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
+    // The record of retiring lost agents is kept beside the record of passes, so it is created wherever that is.
+    super::agent_retirements::apply_schema(conn)?;
+    // So is the daily snapshot of what each memory holds, which the metrics view draws its trend from.
+    super::dream_snapshots::apply_schema(conn)?;
+    // And the layer a history dream writes of what it understood, kept apart from the record it read.
+    super::history_layer::apply_schema(conn)?;
     super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 
@@ -198,6 +208,8 @@ pub struct Dream {
     pub ended_at_ms: Option<i64>,
     pub decided_at_ms: Option<i64>,
     pub decided_by: String,
+    /// The input scope a Move in pass reads, as JSON; empty for a dream of the agent's own memory files.
+    pub scope: String,
 }
 
 impl Dream {
@@ -231,6 +243,7 @@ impl Dream {
             ended_at_ms: None,
             decided_at_ms: None,
             decided_by: String::new(),
+            scope: String::new(),
         }
     }
 }
@@ -299,7 +312,7 @@ pub struct DreamResult {
 
 const DREAM_COLS: &str = "id, memory_kind, agent_id, trigger_kind, state, hold_reason, error, model, account_id, \
      requested_by, read_set, caps_hit, input_tokens, output_tokens, cost_usd, cost_known, created_at_ms, started_at_ms, \
-     ended_at_ms, decided_at_ms, decided_by";
+     ended_at_ms, decided_at_ms, decided_by, scope";
 const OP_COLS: &str = "id, dream_id, seq, op, filename, merged_from, base_hash, base_text, new_text, reason, evidence, \
      flags, applied_version_id, merged_bases";
 
@@ -326,6 +339,7 @@ fn dream_from(r: &Row<'_>) -> rusqlite::Result<Dream> {
         ended_at_ms: r.get(18)?,
         decided_at_ms: r.get(19)?,
         decided_by: r.get(20)?,
+        scope: r.get(21)?,
     })
 }
 
@@ -353,13 +367,15 @@ impl Store {
     pub fn dream_insert(&self, d: &Dream) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            &format!("INSERT INTO db_dreams ({DREAM_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)"),
+            &format!("INSERT INTO db_dreams ({DREAM_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)"),
             params![
                 d.id, d.memory_kind, d.agent_id, d.trigger_kind, d.state, d.hold_reason, d.error, d.model, d.account_id,
                 d.requested_by, d.read_set, d.caps_hit, d.input_tokens, d.output_tokens, d.cost_usd, d.cost_known as i64,
-                d.created_at_ms, d.started_at_ms, d.ended_at_ms, d.decided_at_ms, d.decided_by,
+                d.created_at_ms, d.started_at_ms, d.ended_at_ms, d.decided_at_ms, d.decided_by, d.scope,
             ],
         )?;
+        drop(conn);
+        self.notify_dream_changed();
         Ok(())
     }
 
@@ -427,6 +443,10 @@ impl Store {
              WHERE id = ?1 AND state = ?2",
             params![id, from, to, hold, error, decided, by, now_ms],
         )?;
+        drop(conn);
+        if n == 1 {
+            self.notify_dream_changed();
+        }
         Ok(n == 1)
     }
 

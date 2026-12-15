@@ -12,6 +12,7 @@
 // this file must still compile on those platforms.
 
 mod app;
+mod console_ctrl;
 mod dev_home_check;
 #[cfg(test)]
 mod tls_test_init;
@@ -639,6 +640,7 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
         log_dir = %log_dir.display(),
         "Initializing CEF browser process"
     );
+    console_ctrl::ignore_ctrl_c_when_launched();
 
     // macOS 26 Tahoe compat: CEF 146 calls private NSApplication selectors
     // (e.g. `isHandlingSendEvent`, `isSendingEvent`) during NSDraggingSession

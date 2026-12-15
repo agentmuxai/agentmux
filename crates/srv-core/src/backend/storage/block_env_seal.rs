@@ -143,6 +143,45 @@ fn holds_sealed_value(value: &mut Value) -> bool {
     with_env(value, |env| env.values().any(|v| v.as_str().is_some_and(is_sealed))).unwrap_or(false)
 }
 
+/// Opens every sealed pane-environment value in `db_block` with `key` (a restore's verification).
+pub(crate) fn probe_sealed(conn: &rusqlite::Connection, key: &seal::Key) -> Result<super::seal_probe::SealedProbe, StoreError> {
+    let mut probe = super::seal_probe::SealedProbe::default();
+    if !super::seal_probe::table_exists(conn, "db_block")? {
+        return Ok(probe);
+    }
+    let mut stmt = conn.prepare("SELECT oid, data FROM db_block WHERE instr(CAST(data AS TEXT), ?1) > 0")?;
+    let rows = stmt.query_map(params![PREFIX], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+    for row in rows {
+        let (oid, data) = row?;
+        let Ok(block) = serde_json::from_slice::<Value>(&data) else { continue };
+        let Some(env) = block
+            .get("meta")
+            .and_then(|m| m.get(ENV_KEY))
+            .and_then(|v| match v {
+                Value::Object(map) => Some(map.clone()),
+                Value::String(text) => match serde_json::from_str::<Value>(text) {
+                    Ok(Value::Object(map)) => Some(map),
+                    _ => None,
+                },
+                _ => None,
+            })
+        else {
+            continue;
+        };
+        for (name, v) in env.iter() {
+            let Value::String(text) = v else { continue };
+            if !is_sealed(text) {
+                continue;
+            }
+            probe.note_checked(1);
+            if open_one(key, &oid, name, text).is_err() {
+                probe.note_failure("a pane environment sealed with the Vault key");
+            }
+        }
+    }
+    Ok(probe)
+}
+
 /// The name of the first variable of `meta`'s `cmd:env` whose value is still sealed (so it could not be opened here), if any.
 /// The pane's process must not be started with it: it would get the ciphertext in place of the value.
 pub(crate) fn unopened_var(meta: &crate::backend::obj::MetaMapType) -> Option<String> {

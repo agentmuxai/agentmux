@@ -10,6 +10,7 @@
     zoom: var(--pane-zoom, 1);
     flex: 1 1 auto;
     box-sizing: border-box;
+    min-width: 0;
     width: 100%;
     height: 100%;
     overflow: auto;
@@ -132,6 +133,7 @@
 
 .move-in-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin-top: var(--space-3);
 }
@@ -333,4 +335,207 @@
 
 .move-in-report {
     margin-top: var(--space-2);
+    // "Report: <path>" carries a long unbroken path: wrap it rather than widen the pane (#50237).
+    overflow-wrap: anywhere;
+}
+
+.move-in-ready {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+    // A failed agent's reason and an undo note can carry a long folder path: break it rather than widen the panel.
+    overflow-wrap: anywhere;
+}
+
+.move-in-created,
+.move-in-failures {
+    list-style: none;
+    margin: var(--space-1) 0;
+    padding: 0;
+}
+
+.move-in-created li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: baseline;
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.move-in-created-name {
+    font-weight: 600;
+}
+
+// The folder goes on its own line, so a long path cannot push the Open button out of the panel.
+.move-in-created .move-in-path {
+    flex-basis: 100%;
+}
+
+.move-in-failures li {
+    padding: var(--space-1) 0;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+    overflow-wrap: anywhere;
+}
+
+.move-in-consent-model {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    margin-top: var(--space-2);
+    cursor: pointer;
+}
+
+.move-in-consent-model input {
+    margin: 0;
+}
+
+.move-in-dreams {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+    // A pass's reason and operation paths can be long: break them rather than widen the panel.
+    overflow-wrap: anywhere;
+}
+
+.move-in-dream-jobs {
+    list-style: none;
+    margin: var(--space-1) 0;
+    padding: 0;
+}
+
+.move-in-dream-job {
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.move-in-dream-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: baseline;
+}
+
+// Consecutive muted facts in one row (evidence, missing sessions, estimate) get a visible separator.
+// It hangs off the preceding fact's end, not the next one's start: when a fact wraps onto its own
+// line, the separator stays at the end of the line above instead of leading the wrapped line.
+// The space is non-breaking (#50233): a normal space let the dot break onto a line of its own at
+// 368-380px. With \00a0 the dot stays on its fact's last line and the break happens after it.
+.move-in-dream-head .move-in-muted:has(+ .move-in-muted)::after {
+    content: "\00a0·";
+}
+
+.move-in-dream-detail {
+    margin: var(--space-1) 0;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+}
+
+.move-in-dream-job .move-in-actions {
+    margin-top: var(--space-2);
+}
+
+.move-in-summary {
+    margin-top: var(--space-4);
+    padding: var(--space-3);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--panel-bg-color);
+    min-width: 0;
+}
+
+.move-in-summary__grid {
+    display: grid;
+    // min(240px, 100%) keeps the two-column feel while letting one column shrink below 240px:
+    // in a narrow split pane at zoom 125% the panel's content box is under 240px, and a hard
+    // minmax(240px, 1fr) floor pushed the whole summary sideways.
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.move-in-summary__section,
+.move-in-summary__next {
+    margin-top: var(--space-3);
+    min-width: 0;
+}
+
+.move-in-summary__section h3,
+.move-in-summary__next h3 {
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-base);
+}
+
+.move-in-summary__list,
+.move-in-summary__stores {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.move-in-summary__row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border-color);
+    min-width: 0;
+}
+
+.move-in-summary__row > * {
+    min-width: 0;
+}
+
+.move-in-summary__row-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+// A summary action can be as long as an agent's name. The shared .move-in-actions
+// already wraps; inside the summary the buttons themselves must shrink and break
+// rather than hold the row open past the pane (ui-button's default is nowrap).
+.move-in-summary .move-in-actions {
+    min-width: 0;
+}
+
+.move-in-summary .move-in-actions button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    height: auto;
+    min-height: var(--ui-height);
+    text-align: center;
+}
+
+.move-in-summary__strong {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.move-in-summary__stores li label {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    cursor: pointer;
+}
+
+.move-in-summary__stores li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-1) 0;
+    align-items: center;
+}
+
+.move-in-summary__confirm {
+    display: flex;
+    gap: var(--space-1);
+    align-items: center;
+    margin: var(--space-2) 0;
+    overflow-wrap: anywhere;
 }

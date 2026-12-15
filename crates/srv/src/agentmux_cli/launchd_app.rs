@@ -13,9 +13,14 @@
 //!
 //! The same app gives the service its name. The system lists a background item under the name of the app its program lives in,
 //! and under the program's own file name (`agentmux`) when the program is not in an app. So the service's file runs the app's
-//! own executable, a launcher that only starts `<install>/current/bin/agentmux` with the arguments it was given (the sign-macos
-//! job of build-server-package.yml builds it). The launcher is the job's program only until that start: what runs after it is
-//! the server of whichever version `current` leads to, so an upgrade changes nothing in the service's file.
+//! own executable, a launcher that starts `<install>/current/bin/agentmux` with the arguments it was given (the sign-macos job
+//! of build-server-package.yml builds it), so an upgrade changes nothing in the service's file: the program is whichever
+//! version `current` leads to.
+//!
+//! The launcher stays running as the program's parent, and that is what keeps the system's permission lists short. What a
+//! program asks for (Screen Recording, Accessibility, the local network) is recorded for the app that is responsible for it, and
+//! a process started by another is the responsibility of its parent. A launcher that replaced itself with the program would
+//! leave the program on its own, recorded under its path, which is a version folder: a new entry in every list for each upgrade.
 //!
 //! The service's file is changed by [`swap_file`], which never leaves the service down: it waits for the job to be gone before
 //! it loads the new file, loads it again when the manager is slow to take it, and when the new file will not load puts the one
@@ -34,9 +39,9 @@ pub const APP_NAME: &str = "AgentMux Headless.app";
 const KEY: &str = "AssociatedBundleIdentifiers";
 /// The app's executable: the launcher the service runs.
 pub const LAUNCHER: &str = "agentmux-headless";
-/// The first `CFBundleVersion` whose executable is the launcher. Before it the executable did nothing and returned, so a service
-/// file that ran it would be a service that is down: no file is pointed at an app older than this.
-pub const LAUNCHER_FROM: u32 = 3;
+/// The first `CFBundleVersion` whose executable is the launcher that stays as the program's parent. Before it the executable did
+/// nothing and returned, so a service file that ran it would be a service that is down: no file is pointed at an older app.
+pub const LAUNCHER_FROM: u32 = 4;
 
 /// Where the install keeps the stub: in the install folder, beside the version folders, so an upgrade never replaces it.
 pub fn installed_app(base: &Path) -> PathBuf {

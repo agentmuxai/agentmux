@@ -29,7 +29,19 @@ describe("a toast's text beside its buttons", () => {
     });
 
     it("keeps the title's and a title-less message's first line clear of the buttons", () => {
-        expect(rule(".notification-title")).toMatch(/padding-right:\s*72px;/);
-        expect(rule("&:first-child")).toMatch(/padding-right:\s*72px;/);
+        expect(rule(".notification-title")).toMatch(/padding-right:\s*var\(--corner-reach\);/);
+        expect(rule("&:first-child")).toMatch(/padding-right:\s*var\(--corner-reach\);/);
+    });
+
+    it("gives the copy, close, pin and lock controls one box, in one row, on the title's first line", () => {
+        const top = /top:\s*var\(--corner-top\);/;
+        for (const selector of [".close-btn", ".copy-btn", ".pin-btn", ".lock-btn"]) expect(rule(selector), selector).toMatch(top);
+        expect(rule(".close-btn")).toMatch(/--ui-close-size:\s*var\(--corner-size\);/);
+        expect(scss).toMatch(/\.ui-button \{\s*width:\s*var\(--corner-size\);\s*height:\s*var\(--corner-size\);/);
+    });
+
+    it("shares the title's width with the controls only as far as they reach, and more when a pin is there", () => {
+        expect(scss).toMatch(/--corner-reach:\s*calc\(/);
+        expect(scss).toMatch(/&:has\(\.pin-btn\)/);
     });
 });

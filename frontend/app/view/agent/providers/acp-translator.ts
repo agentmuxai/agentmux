@@ -44,6 +44,8 @@ export class AcpTranslator implements OutputTranslator {
     // the input (often empty at first) or a better title later.
     // `named`: the name came from the call's own `name`/`title`, not its `kind`.
     private calls = new Map<string, { name: string; named: boolean; input: Record<string, any> }>();
+    /** A call's terminal output so far, from `_meta.terminal_output` on its frames (an agent that streams a command's output). */
+    private terminal = new Map<string, string>();
 
     constructor(private readonly opts: { readsPromptUsage?: boolean; replay?: boolean } = {}) {}
 
@@ -65,6 +67,7 @@ export class AcpTranslator implements OutputTranslator {
             const ended = this.endOpenCalls(stopReason === "end_turn" || stopReason === "max_tokens" ? "success" : "failed");
             this.ended.clear();
             this.calls.clear();
+            this.terminal.clear();
             const stats = this.opts.readsPromptUsage ? promptUsageStats(rawEvent.result.usage) : {};
             return [...ended, { type: "session_end", stats }];
         }
@@ -123,6 +126,8 @@ export class AcpTranslator implements OutputTranslator {
                 this.calls.set(toolId, call);
                 // A new call frame starts a fresh lifecycle for its id.
                 this.ended.delete(toolId);
+                this.terminal.delete(toolId);
+                this.noteTerminal(toolId, u);
                 const events: StreamEvent[] = [this.tools.call(call.name, toolId, call.input)];
                 // An agent may report a call that has already finished.
                 const end = this.endIfDone(toolId, u);
@@ -132,6 +137,7 @@ export class AcpTranslator implements OutputTranslator {
             case "tool_call_update": {
                 const toolId = typeof u.toolCallId === "string" ? u.toolCallId : "";
                 if (!toolId) return [];
+                this.noteTerminal(toolId, u);
                 const events: StreamEvent[] = [];
                 // New input or a new name: the same call again, upgraded in place.
                 const known = this.calls.get(toolId);
@@ -165,7 +171,8 @@ export class AcpTranslator implements OutputTranslator {
         for (const [toolId, call] of this.calls) {
             if (this.ended.has(toolId)) continue;
             this.ended.add(toolId);
-            events.push(this.tools.result(toolId, status, wrapOutput(""), call.name));
+            events.push(this.tools.result(toolId, status, wrapOutput(this.terminal.get(toolId) ?? ""), call.name));
+            this.terminal.delete(toolId);
         }
         return events;
     }
@@ -177,7 +184,19 @@ export class AcpTranslator implements OutputTranslator {
         this.ended.add(toolId);
         const name = this.calls.get(toolId)?.name ?? toolName(u);
         this.calls.delete(toolId);
-        return this.tools.result(toolId, u.status === "failed" ? "failed" : "success", wrapOutput(toolOutput(u)), name);
+        const output = toolOutput(u, this.terminal.get(toolId) ?? "");
+        this.terminal.delete(toolId);
+        return this.tools.result(toolId, u.status === "failed" ? "failed" : "success", wrapOutput(output), name);
+    }
+
+    /** Keeps what a frame's `_meta.terminal_output` says of the call's output. */
+    private noteTerminal(toolId: string, u: any): void {
+        if (this.ended.has(toolId)) return;
+        const data = terminalData(u);
+        if (!data) return;
+        // `data` is what the terminal wrote since the last frame (the ACP terminal extension streams chunks): appended as it comes,
+        // so two identical chunks stay two.
+        this.terminal.set(toolId, (this.terminal.get(toolId) ?? "") + data);
     }
 
     /** The flat shape the first version expected (`params.type`). */
@@ -214,6 +233,7 @@ export class AcpTranslator implements OutputTranslator {
         this.tools.reset();
         this.ended.clear();
         this.calls.clear();
+        this.terminal.clear();
     }
 }
 
@@ -287,10 +307,22 @@ function toolInput(u: any): Record<string, any> {
 }
 
 /**
- * A finished tool call's output, as text: its `content` items (text blocks,
- * diffs as `path` plus the new text, terminals by id), else `rawOutput`.
+ * The command output an agent reports in a frame's `_meta.terminal_output` (`{ terminal_id, data }`, the ACP terminal
+ * extension: Pi and Hermes send a command's output there, with a `terminal` content item that names only the terminal).
  */
-function toolOutput(u: any): string {
+function terminalData(u: any): string {
+    const t = u?._meta?.terminal_output;
+    const data = typeof t === "string" ? t : t?.data;
+    return typeof data === "string" ? data : "";
+}
+
+/**
+ * A finished tool call's output, as text: its `content` items (text blocks,
+ * diffs as `path` plus the new text, terminals as the command's output when the
+ * agent sent it, else by id), else `rawOutput`. `streamed` is the terminal
+ * output the call's frames carried (this one included).
+ */
+function toolOutput(u: any, streamed = ""): string {
     const parts: string[] = [];
     if (Array.isArray(u.content)) {
         for (const item of u.content) {
@@ -300,11 +332,18 @@ function toolOutput(u: any): string {
                 if (t) parts.push(t);
             } else if (item.type === "diff" && typeof item.path === "string") {
                 parts.push(`${item.path}\n${typeof item.newText === "string" ? item.newText : ""}`);
-            } else if (item.type === "terminal" && typeof item.terminalId === "string") {
-                parts.push(`[terminal ${item.terminalId}]`);
+            } else if (item.type === "terminal") {
+                if (streamed) {
+                    parts.push(streamed);
+                    streamed = "";
+                } else if (typeof item.terminalId === "string") {
+                    parts.push(`[terminal ${item.terminalId}]`);
+                }
             }
         }
     }
+    // Output with no content item to carry it: the call's own frames still said it.
+    if (streamed) parts.push(streamed);
     if (parts.length > 0) return parts.join("\n");
     if (u.rawOutput == null) return "";
     return typeof u.rawOutput === "string" ? u.rawOutput : JSON.stringify(u.rawOutput, null, 2);

@@ -37,17 +37,35 @@ pub(crate) type CallResult = anyhow::Result<String>;
 /// future is made and run on one thread (see [`serve`]).
 pub(crate) type CallFuture = Pin<Box<dyn Future<Output = CallResult>>>;
 
+/// Who is on the other end of the MCP connection, from `initialize`'s
+/// `params.clientInfo`. A client's own tool-call timeout is not in the
+/// protocol, so a tool that waits has to know the client it is answering.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ClientInfo {
+    pub(crate) name: String,
+}
+
+fn client_info_from(params: &Value) -> ClientInfo {
+    let name = params
+        .get("clientInfo")
+        .and_then(|c| c.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    ClientInfo { name }
+}
+
 /// Runs one `tools/call`'s `params` (`{name, arguments}`).
 pub(crate) trait ToolRunner: Send + Sync + 'static {
-    fn run(&self, params: Value) -> CallFuture;
+    fn run(&self, params: Value, client: ClientInfo) -> CallFuture;
 }
 
 impl<F> ToolRunner for F
 where
-    F: Fn(Value) -> CallFuture + Send + Sync + 'static,
+    F: Fn(Value, ClientInfo) -> CallFuture + Send + Sync + 'static,
 {
-    fn run(&self, params: Value) -> CallFuture {
-        self(params)
+    fn run(&self, params: Value, client: ClientInfo) -> CallFuture {
+        self(params, client)
     }
 }
 
@@ -212,7 +230,14 @@ pub(crate) async fn serve<R, W>(
     W: AsyncWrite + Unpin + Send + 'static,
 {
     let (out_tx, writer) = spawn_writer(output);
-    let session = Session { runner, health, out_tx, queues: Arc::default(), running: Arc::default() };
+    let mut session = Session {
+        runner,
+        health,
+        out_tx,
+        queues: Arc::default(),
+        running: Arc::default(),
+        client: ClientInfo::default(),
+    };
     let tells_client = tokio::spawn(tell_tools_changed(tools_changed, session.out_tx.clone()));
     let mut line = String::new();
     loop {
@@ -240,6 +265,7 @@ pub(crate) async fn serve<R, W>(
         }
         match method {
             "initialize" => {
+                session.client = client_info_from(&params);
                 let _ = session.out_tx.send(initialize_answer(&id));
             }
             "tools/list" => {
@@ -313,6 +339,8 @@ struct Session {
     out_tx: mpsc::UnboundedSender<Value>,
     queues: Arc<ToolQueues>,
     running: Running,
+    /// The client this MCP process serves, as `initialize` named it.
+    client: ClientInfo,
 }
 
 impl Session {
@@ -331,12 +359,13 @@ impl Session {
         let tool = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
         let key = id.to_string();
         self.health.begin(key.clone(), tool.clone());
-        let (runner, queue, out_tx, health, running_map) = (
+        let (runner, queue, out_tx, health, running_map, client) = (
             Arc::clone(&self.runner),
             self.queues.of(&tool),
             self.out_tx.clone(),
             Arc::clone(&self.health),
             Arc::clone(&self.running),
+            self.client.clone(),
         );
         let key_for_task = key.clone();
         let handle = tokio::runtime::Handle::current();
@@ -345,7 +374,15 @@ impl Session {
         let mut running_now = self.running.lock().unwrap();
         let task = tokio::spawn(async move {
             // The deadline covers the wait for the tool's earlier calls too.
-            let work = run_in_turn(runner, queue, params, &tool, Arc::clone(&health), handle);
+            let work = run_in_turn(
+                runner,
+                queue,
+                params,
+                &tool,
+                Arc::clone(&health),
+                handle,
+                client,
+            );
             let outcome = tokio::time::timeout(deadline, work).await.ok();
             let answer = answer_for(&id, &tool, deadline, outcome);
             health.end(&key_for_task);
@@ -365,6 +402,7 @@ async fn run_in_turn(
     tool: &str,
     health: Arc<Health>,
     handle: tokio::runtime::Handle,
+    client: ClientInfo,
 ) -> Result<CallResult, String> {
     let _turn = queue.lock().await;
     let (done_tx, done_rx) = tokio::sync::oneshot::channel();
@@ -382,7 +420,7 @@ async fn run_in_turn(
             let _counted = counted;
             let result = handle.block_on(async {
                 tokio::select! {
-                    result = runner.run(params) => Some(result),
+                    result = runner.run(params, client) => Some(result),
                     _ = cancel_rx => None,
                 }
             });

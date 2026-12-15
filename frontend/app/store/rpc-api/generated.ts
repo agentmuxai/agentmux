@@ -130,6 +130,7 @@ import type { CommandAgentOpenData } from "@/types/rpc/CommandAgentOpenData";
 import type { CommandAgentOpenTailData } from "@/types/rpc/CommandAgentOpenTailData";
 import type { CommandAgentPaneUnregisterData } from "@/types/rpc/CommandAgentPaneUnregisterData";
 import type { CommandAgentQuitData } from "@/types/rpc/CommandAgentQuitData";
+import type { CommandAgentRetireData } from "@/types/rpc/CommandAgentRetireData";
 import type { CommandAgentSessionAppendOutputData } from "@/types/rpc/CommandAgentSessionAppendOutputData";
 import type { CommandAgentSessionArchiveData } from "@/types/rpc/CommandAgentSessionArchiveData";
 import type { CommandAgentSessionListArchivesData } from "@/types/rpc/CommandAgentSessionListArchivesData";
@@ -224,6 +225,7 @@ import type { CommandDreamNowData } from "@/types/rpc/CommandDreamNowData";
 import type { CommandDreamRejectData } from "@/types/rpc/CommandDreamRejectData";
 import type { CommandDreamRevertData } from "@/types/rpc/CommandDreamRevertData";
 import type { CommandDreamsListData } from "@/types/rpc/CommandDreamsListData";
+import type { CommandDreamsMetricsData } from "@/types/rpc/CommandDreamsMetricsData";
 import type { CommandEventReadHistoryData } from "@/types/rpc/CommandEventReadHistoryData";
 import type { CommandFleetBroadcastData } from "@/types/rpc/CommandFleetBroadcastData";
 import type { CommandFleetBulkStopData } from "@/types/rpc/CommandFleetBulkStopData";
@@ -981,6 +983,10 @@ export const GeneratedApi = {
   ): Promise<AgentMoveAnswer> {
     return client.rpcCall("agent.move-status", data, opts);
   },
+  // command "agent.retire"
+  AgentRetireCommand(client: RpcClient, data: CommandAgentRetireData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
+    return client.rpcCall("agent.retire", data, { timeout: 120000, ...opts });
+  },
   // command "agent.pane.unregister"
   AgentPaneUnregisterCommand(
     client: RpcClient,
@@ -1308,7 +1314,7 @@ export const GeneratedApi = {
   },
   // command "block.reveal"
   BlockRevealCommand(client: RpcClient, data: BlockRevealParams, opts?: RpcOpts): Promise<BlockRevealResult> {
-    return client.rpcCall("block.reveal", data, opts);
+    return client.rpcCall("block.reveal", data, { timeout: 86400000, ...opts });
   },
   // command "block.revealed"
   BlockRevealedCommand(client: RpcClient, data: BlockRevealedParams, opts?: RpcOpts): Promise<BlockRevealedResult> {
@@ -2511,6 +2517,10 @@ export const GeneratedApi = {
   // command "agent:memory:dreams_list"
   DreamsListCommand(client: RpcClient, data: CommandDreamsListData, opts?: RpcOpts): Promise<DreamsListResult> {
     return client.rpcCall("agent:memory:dreams_list", data, opts);
+  },
+  // command "agent:memory:dreams_metrics"
+  DreamsMetricsCommand(client: RpcClient, data: CommandDreamsMetricsData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
+    return client.rpcCall("agent:memory:dreams_metrics", data, opts);
   },
   // command "agent:memory:dream_get"
   DreamGetCommand(client: RpcClient, data: CommandDreamGetData, opts?: RpcOpts): Promise<DreamGetResult> {

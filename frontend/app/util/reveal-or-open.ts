@@ -157,7 +157,7 @@ export async function revealOrOpen(req: RevealRequest, deps: RevealDeps): Promis
             // layout was waited for: a block just created is in its tab's list a moment before its pane) is opened
             // afresh: a newer click taking over, or a tab that was slow, leaves the pane where it is and a second one
             // would be a copy.
-            const stray = shown.reason === "layout-timeout" && (await deps.isUnplaced?.(elsewhere)) === true;
+            const stray = shown.reason === "unplaced" && (await deps.isUnplaced?.(elsewhere)) === true;
             if (!absent(shown) && !stray) {
                 deps.tell?.(elsewhere, shown);
                 return { kind: "failed", reason: shown.reason, blockId: elsewhere };

@@ -217,6 +217,7 @@ pub async fn resume_unresolved_sagas(state: &AppState) {
 fn spawn_spend_services(state: &AppState) {
     backend::model_gateway::spend::attach(Arc::clone(&state.mstore));
     crate::server::spend_watch::start(state.clone());
+    crate::server::move_in_watch::start(state.clone());
 }
 
 /// Background-task rows end when their command exits, whose process is gone, or that nothing has reported on for a day
@@ -452,6 +453,8 @@ pub fn start_data_home_services(config: &config::Config, bg: &BackgroundSubsyste
     // Where a command's Vault secret files go, emptied of any a crash left
     // (SPEC_VAULT_GENERATE_CAPTURE_AND_BROWSER_SIGNINS_2026_10_28.md §4.3).
     backend::vault::files::init(&config.data_home);
+    // The credentials files an Antigravity agent's Vertex endpoint left when srv last ended.
+    backend::agy_vertex::sweep();
 }
 
 /// Tells the launcher srv is ready (the pipe on Windows, then `AGENTMUXSRV-ESTART`), logs the

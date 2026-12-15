@@ -588,6 +588,7 @@ pub fn store_value(store: &Store, plan: &Plan, value: &Zeroizing<String>, userna
 }
 
 fn replace_main(store: &Store, id: &str, created_at: i64, part: &str, value: &Zeroizing<String>, agent: &str) -> Result<(), String> {
+    let _writing = super::write_lock();
     let key = seal::key(false)?;
     let gone = || "the entry was deleted while the secret was read, so nothing was saved".to_string();
     let row = store.vault_get(id).map_err(|e| e.to_string())?.filter(|r| r.created_at == created_at).ok_or_else(gone)?;

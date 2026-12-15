@@ -8,13 +8,13 @@ import { AgentSearchBar, LIVE_COUNT_MS } from "./AgentSearchBar";
 
 afterEach(cleanup);
 
-function bar(count: number, index: number, searching = false) {
+function bar(count: number, index: number, searching = false, unseen = false) {
     const [c, setC] = createSignal(count);
     const [i, setI] = createSignal(index);
     const [s, setS] = createSignal(searching);
     const props = { onSearch: vi.fn(), onNext: vi.fn(), onPrev: vi.fn(), onClose: vi.fn() };
     const view = render(() => (
-        <AgentSearchBar visible={() => true} matchIndex={i} matchCount={c} searching={s} {...props} />
+        <AgentSearchBar visible={() => true} matchIndex={i} matchCount={c} searching={s} unseen={() => unseen} {...props} />
     ));
     const counter = () => view.container.querySelector(".agent-search-counter")?.textContent;
     return { counter, setC, setI, setS, props, view };
@@ -36,6 +36,11 @@ describe("AgentSearchBar", () => {
     it("counts the matches when none is current yet", () => {
         expect(bar(5, -1).counter()).toBe("5 matches");
         expect(bar(1, -1).counter()).toBe("1 match");
+    });
+
+    it("says beside the count that the match is not shown, when its row cannot show it", () => {
+        expect(bar(2, 0, false, true).counter()).toBe("1 of 2 · match not shown");
+        expect(bar(2, 0, false, false).counter()).toBe("1 of 2");
     });
 
     it("says Searching… while a long pass runs, then the count", () => {

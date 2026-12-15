@@ -30,6 +30,7 @@ mod editor_pick;
 mod agent_config_parity_tests;
 pub(crate) mod agent_lifecycle;
 pub(crate) mod agent_mute_quiet;
+pub(crate) mod agent_supervisor;
 pub(crate) mod agent_watch;
 #[cfg(test)]
 mod agent_attach_tests;
@@ -58,6 +59,7 @@ pub(crate) mod agent_migrate_ids;
 pub(crate) mod agent_rotate_token;
 pub(crate) mod agent_seats;
 pub(crate) mod agent_export;
+pub(crate) mod agent_retire;
 pub(crate) mod agent_handover;
 pub(crate) mod agent_move;
 pub(crate) mod agent_rename;
@@ -124,9 +126,12 @@ mod identity;
 pub(crate) mod bundle;
 mod memory;
 pub(crate) mod dream_exec;
+pub(crate) mod dream_metrics;
 pub(crate) mod dream_target;
 pub(crate) mod dream_undo;
 pub(crate) mod dream_run;
+pub(crate) mod dream_triggers;
+pub(crate) mod person_activity;
 mod global_memory;
 // MuxAPI bodies live with the submodule that registers them; these
 // re-exports keep every `app_api::…` path unchanged.

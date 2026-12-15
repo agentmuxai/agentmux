@@ -7,14 +7,14 @@
 
 use std::path::Path;
 
-use super::{blank, ms_of_str, push, read_text, session_id_of};
+use super::{blank, ms_of_str, push, read_text, session_id_of, Parsed};
 use crate::backend::move_in::session::{Role, Session};
 use crate::backend::move_in::stores::Tool;
 
 /// The most a transcript may be to be read whole. Aider transcripts are small; this is room, not a target.
 const MAX_TRANSCRIPT_BYTES: u64 = 256 * 1024 * 1024;
 
-pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
+pub fn parse(path: &Path) -> Result<Parsed, String> {
     let text = read_text(path, MAX_TRANSCRIPT_BYTES)?;
     let mut session = blank(Tool::Aider, path, session_id_of(Tool::Aider, path));
     session.cwd = path.parent().map(|p| p.to_string_lossy().into_owned());
@@ -47,7 +47,7 @@ pub fn parse(path: &Path) -> Result<Vec<Session>, String> {
     if session.messages.is_empty() {
         return Err("no messages in this transcript".to_string());
     }
-    Ok(vec![session])
+    Ok(Parsed { sessions: vec![session], warnings: Vec::new() })
 }
 
 /// The answer text collected since the last prompt, as one assistant message.
@@ -84,7 +84,7 @@ All tests pass.
         std::fs::create_dir_all(&repo).unwrap();
         let path = repo.join(".aider.chat.history.md");
         std::fs::write(&path, HISTORY).unwrap();
-        let s = &parse(&path).unwrap()[0];
+        let s = &parse(&path).unwrap().sessions[0];
         assert_eq!(s.cwd.as_deref(), Some(repo.to_string_lossy().as_ref()));
         assert_eq!(s.messages.len(), 4);
         assert_eq!(s.messages[0].text, "add a test for the parser");

@@ -582,6 +582,29 @@ pub(crate) fn key_surface_of(win: *mut std::ffi::c_void) -> Option<Option<String
     }
 }
 
+/// Who holds key status, as seen from the app window `win`, for a log line:
+/// `self`, `own-overlay`, `other-overlay` (a pane overlay of another window),
+/// `other-window` (another of our windows, or anything else) or `none`, with
+/// whether the app is active. UI thread only. Task #50179 diagnostics: an
+/// activation report says nothing about who really has the keyboard.
+#[cfg(target_os = "macos")]
+pub(crate) fn key_report(win: *mut std::ffi::c_void) -> String {
+    unsafe {
+        let key = keywin_objc::key_window();
+        let app_active = keywin_objc::get_bool(keywin_objc::ns_app(), b"isActive\0");
+        let who = if key.is_null() {
+            "none"
+        } else if key == win {
+            "self"
+        } else if is_tagged_pane_overlay(key) {
+            if keywin_objc::get(key, b"parentWindow\0") == win { "own-overlay" } else { "other-overlay" }
+        } else {
+            "other-window"
+        };
+        format!("key={who} app_active={app_active}")
+    }
+}
+
 // Identities (pointer + timestamp) of the most recent key events dispatched
 // to a pane overlay, to recognise Chromium re-sending the same NSEvent (the
 // matching keyUp can land in between, hence a few slots). The timestamp

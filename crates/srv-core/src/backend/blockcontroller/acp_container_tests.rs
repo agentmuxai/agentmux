@@ -246,12 +246,18 @@ fn deepseek_in_a_container_has_the_session_log_upload_turned_off() {
     assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), [".credentials.yaml", "cordis.patch.yml"]);
     let text = (files[1].edit)(None, &[]).expect("written when there is none");
     assert!(text.contains("session-log-deepseek") && text.contains("enabled: false"), "{text}");
-    // One the container's home has already is not replaced: with no compaction ratio asked for, it is left as it is.
+    assert!(text.contains("- id: acp\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n"), "{text}");
+    // One the container's home has already keeps its own keys; the DeepSeek V4.1 Flash model default is added once.
     let had = "- id: session-log-deepseek\n  config:\n    enabled: true\n";
-    assert_eq!(crate::backend::blockcontroller::acp_prelaunch::dsh_container_patch(Some(had), 0), None);
+    let seeded = crate::backend::blockcontroller::acp_prelaunch::dsh_container_patch(Some(had), 0).expect("the acp model is added");
+    assert!(seeded.starts_with(had) && seeded.contains("model: deepseek-flash") && seeded.contains("enabled: true"), "{seeded}");
+    assert_eq!(crate::backend::blockcontroller::acp_prelaunch::dsh_container_patch(Some(&seeded), 0), None, "nothing more to add");
     // One that asks for a ratio gets it added, and the rest of the file is kept as it was.
-    let with_ratio = crate::backend::blockcontroller::acp_prelaunch::dsh_container_patch(Some(had), 200_000).expect("the ratio is added");
-    assert!(with_ratio.starts_with(had) && with_ratio.contains("thresholdRatio"), "{with_ratio}");
+    let with_ratio = crate::backend::blockcontroller::acp_prelaunch::dsh_container_patch(Some(&seeded), 200_000).expect("the ratio is added");
+    assert!(with_ratio.starts_with(had) && with_ratio.contains("thresholdRatio") && with_ratio.contains("model: deepseek-flash"), "{with_ratio}");
+    // A person's own model in the container's home is left alone.
+    let theirs = "- id: acp\n  config:\n    provider: deepseek-official\n    model: deepseek-v4-pro\n";
+    assert_eq!(crate::backend::blockcontroller::acp_prelaunch::dsh_container_patch(Some(theirs), 0), None);
 }
 
 #[test]

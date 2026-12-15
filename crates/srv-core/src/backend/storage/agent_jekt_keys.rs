@@ -28,8 +28,11 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use rusqlite::params;
 
 use super::error::StoreError;
+use super::signing_key_seal::{self, JEKT};
 use super::store::Store;
 use super::agent_lan_keys::random_seed_bytes;
+
+use crate::backend::vault::seal;
 
 use agentmux_common::time::now_secs;
 
@@ -38,27 +41,29 @@ use agentmux_common::time::now_secs;
 /// docs/specs/SPEC_JEKT_HOST_KEY_TTL_ROTATION_2026_09_14.md §2.
 pub const JEKT_KEY_TTL_SECS: i64 = 24 * 60 * 60;
 
+/// The decoded key a row holds: opened from the sealed column with the Vault key, else the plaintext
+/// column. The associated data binds it to its row (`jekt:<agent_id>`), so a value moved to another
+/// agent's row does not open.
+fn open_hmac(key: &str, encoded: &str, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
+    let encoded = signing_key_seal::open_value(&signing_key_seal::aad(&JEKT, key), encoded, sealed)
+        .map_err(StoreError::SealedKeyUnopenable)?;
+    crate::backend::transcript::withhold::register(&encoded);
+    BASE64
+        .decode(&encoded)
+        .map_err(|e| StoreError::Other(format!("agent_jekt_key: stored key is not valid base64: {e}")))
+}
+
 impl Store {
     /// Load this agent's signing key if one has already been minted, without
     /// creating one. Returns raw key bytes (decoded from the stored base64).
     pub fn agent_jekt_key_load(&self, agent_id: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let key = agent_id.to_lowercase();
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT hmac_key FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
-        let encoded: Option<String> = match stmt.query_row(params![key], |row| row.get(0)) {
-            Ok(v) => Some(v),
-            Err(rusqlite::Error::QueryReturnedNoRows) => None,
-            Err(e) => return Err(e.into()),
-        };
-        match encoded {
-            None => Ok(None),
-            Some(encoded) => {
-                crate::backend::transcript::withhold::register(&encoded);
-                BASE64
-                    .decode(&encoded)
-                    .map(Some)
-                    .map_err(|e| StoreError::Other(format!("agent_jekt_key: stored key is not valid base64: {e}")))
-            }
+        let mut stmt = conn.prepare("SELECT hmac_key, sealed FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
+        match stmt.query_row(params![key], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))) {
+            Ok((encoded, sealed)) => open_hmac(&key, &encoded, &sealed).map(Some),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
         }
     }
 
@@ -74,18 +79,14 @@ impl Store {
     fn agent_jekt_key_load_with_created_at(&self, agent_id: &str) -> Result<Option<(Vec<u8>, i64)>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt =
-            conn.prepare("SELECT hmac_key, created_at FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
+            conn.prepare("SELECT hmac_key, sealed, created_at FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
         match stmt.query_row(params![agent_id], |row| {
             let encoded: String = row.get(0)?;
-            let created_at: i64 = row.get(1)?;
-            Ok((encoded, created_at))
+            let sealed: Vec<u8> = row.get(1)?;
+            let created_at: i64 = row.get(2)?;
+            Ok((encoded, sealed, created_at))
         }) {
-            Ok((encoded, created_at)) => {
-                let bytes = BASE64.decode(&encoded).map_err(|e| {
-                    StoreError::Other(format!("agent_jekt_key: stored key is not valid base64: {e}"))
-                })?;
-                Ok(Some((bytes, created_at)))
-            }
+            Ok((encoded, sealed, created_at)) => Ok(Some((open_hmac(agent_id, &encoded, &sealed)?, created_at))),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -93,11 +94,29 @@ impl Store {
 
     /// Replace this agent's signing key with a fresh one, if it has one (none is minted for an agent
     /// that never had one). The old key signs nothing from then on. `true` when a key was replaced.
+    /// An existing row is opened first: a sealed key that does not open refuses the rotation, it is
+    /// never silently replaced.
     pub fn agent_jekt_key_rotate(&self, agent_id: &str) -> Result<bool, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
+        let key = agent_id.to_lowercase();
+        let aad = signing_key_seal::aad(&JEKT, &key);
         let conn = self.conn.lock().unwrap();
+        let existing = {
+            let mut stmt = conn.prepare("SELECT hmac_key, sealed FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
+            match stmt.query_row(params![key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))) {
+                Ok(row) => Some(row),
+                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let Some((encoded, existing_sealed)) = existing else { return Ok(false) };
+        open_hmac(&key, &encoded, &existing_sealed)?;
+        // Only a row that exists and opens is replaced: a missing row mints nothing (and touches no key).
+        let (hmac_key, sealed) =
+            signing_key_seal::mint_columns(&aad, &BASE64.encode(random_seed_bytes()))?;
         let changed = conn.execute(
-            "UPDATE db_agent_jekt_keys SET hmac_key = ?1, created_at = ?2 WHERE agent_id = ?3",
-            params![BASE64.encode(random_seed_bytes()), now_secs(), agent_id.to_lowercase()],
+            "UPDATE db_agent_jekt_keys SET hmac_key = ?1, sealed = ?2, created_at = ?3 WHERE agent_id = ?4",
+            params![hmac_key, sealed, now_secs(), key],
         )?;
         Ok(changed > 0)
     }
@@ -120,45 +139,46 @@ impl Store {
     }
 
     fn agent_jekt_key_ensure_unwithheld(&self, agent_id: &str) -> Result<Vec<u8>, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
         let key = agent_id.to_lowercase();
         if let Some((existing, created_at)) = self.agent_jekt_key_load_with_created_at(&key)? {
             if now_secs() - created_at < JEKT_KEY_TTL_SECS {
                 return Ok(existing);
             }
             let conn = self.conn.lock().unwrap();
-            let fresh = random_seed_bytes();
-            let encoded = BASE64.encode(fresh);
+            let aad = signing_key_seal::aad(&JEKT, &key);
+            let (hmac_key, sealed) =
+                signing_key_seal::mint_columns(&aad, &BASE64.encode(random_seed_bytes()))?;
             // Guarded on the stale created_at we just read so two
             // concurrent rotators for the same overdue agent_id agree on
             // one winner instead of each minting a different key — same
             // "re-read regardless of whether our own write won" shape as
             // the first-mint path below.
             conn.execute(
-                "UPDATE db_agent_jekt_keys SET hmac_key = ?1, created_at = ?2 \
-                 WHERE agent_id = ?3 AND created_at = ?4",
-                params![encoded, now_secs(), key, created_at],
+                "UPDATE db_agent_jekt_keys SET hmac_key = ?1, sealed = ?2, created_at = ?3 \
+                 WHERE agent_id = ?4 AND created_at = ?5",
+                params![hmac_key, sealed, now_secs(), key, created_at],
             )?;
-            let mut stmt = conn.prepare("SELECT hmac_key FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
-            let winning: String = stmt.query_row(params![key], |row| row.get(0))?;
-            return BASE64
-                .decode(&winning)
-                .map_err(|e| StoreError::Other(format!("agent_jekt_key: stored key is not valid base64: {e}")));
+            let mut stmt = conn.prepare("SELECT hmac_key, sealed FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
+            let (winning, winning_sealed): (String, Vec<u8>) =
+                stmt.query_row(params![key], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            return open_hmac(&key, &winning, &winning_sealed);
         }
         let conn = self.conn.lock().unwrap();
-        let fresh = random_seed_bytes();
-        let encoded = BASE64.encode(fresh);
+        let aad = signing_key_seal::aad(&JEKT, &key);
+        let (hmac_key, sealed) =
+            signing_key_seal::mint_columns(&aad, &BASE64.encode(random_seed_bytes()))?;
         conn.execute(
-            "INSERT OR IGNORE INTO db_agent_jekt_keys (agent_id, hmac_key, created_at) VALUES (?1, ?2, ?3)",
-            params![key, encoded, now_secs()],
+            "INSERT OR IGNORE INTO db_agent_jekt_keys (agent_id, hmac_key, sealed, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![key, hmac_key, sealed, now_secs()],
         )?;
         // Re-read regardless of whether our insert won the race — this is
         // the single source of truth for "what key does this agent have,"
         // not an assumption that our own insert succeeded.
-        let mut stmt = conn.prepare("SELECT hmac_key FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
-        let winning: String = stmt.query_row(params![key], |row| row.get(0))?;
-        BASE64
-            .decode(&winning)
-            .map_err(|e| StoreError::Other(format!("agent_jekt_key: stored key is not valid base64: {e}")))
+        let mut stmt = conn.prepare("SELECT hmac_key, sealed FROM db_agent_jekt_keys WHERE agent_id = ?1")?;
+        let (winning, winning_sealed): (String, Vec<u8>) =
+            stmt.query_row(params![key], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        open_hmac(&key, &winning, &winning_sealed)
     }
 }
 
@@ -284,5 +304,37 @@ mod tests {
         let a_after = store.agent_jekt_key_ensure("agentx").unwrap();
         assert_ne!(a_before, a_after);
         assert_eq!(b, store.agent_jekt_key_load("agenty").unwrap().unwrap());
+    }
+
+    #[test]
+    fn a_sealed_key_that_does_not_open_fails_closed_and_is_not_rotated() {
+        use crate::backend::storage::signing_key_seal;
+        use crate::backend::vault::seal;
+        seal::use_test_key();
+        signing_key_seal::clear_unavailable();
+        let store = object_store();
+        let sealed = signing_key_seal::seal_value(&seal::cached().unwrap(), "jekt-v1:someone-else", "other-key").unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_agent_jekt_keys (agent_id, hmac_key, sealed, created_at) VALUES ('agentx', '', ?1, 1)",
+                params![sealed.clone()],
+            )
+            .unwrap();
+        assert!(store.agent_jekt_key_load("agentx").is_err());
+        assert!(store.agent_jekt_key_ensure("agentx").is_err(), "a key that cannot open is never rotated over");
+        assert!(
+            store.agent_jekt_key_rotate("agentx").is_err(),
+            "a direct rotate refuses over a sealed key it cannot open"
+        );
+        let now: Vec<u8> = store
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT sealed FROM db_agent_jekt_keys WHERE agent_id = 'agentx'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(now, sealed, "the sealed row is left as it was");
     }
 }

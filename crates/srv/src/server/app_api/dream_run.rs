@@ -20,10 +20,11 @@ use super::{AppState, SelfOwner};
 use crate::backend::memory::dream_budget;
 use crate::backend::memory::dream_model::{self, Route, DEFAULT_MODEL};
 use crate::backend::memory::dream_prompt::Caps;
-use crate::backend::memory::dream_proposal::MemoryFile;
+use crate::backend::memory::dream_proposal::{MemoryFile, Source};
 use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
 use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, End, ModelAnswer, Pass};
-use crate::backend::memory::dream_schedule::{pick, Candidate, Signals};
+use crate::backend::memory::dream_schedule::{hold, pick, verdict, Candidate, Signals, Verdict};
+use crate::backend::move_in::dream as move_in_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
 use crate::server::model_oneshot::{ask_once, family_of, Answer, OneShot};
@@ -45,6 +46,19 @@ pub(crate) const BEDROCK_PROPOSER: &str = "anthropic.claude-haiku-5-5";
 pub(crate) const BEDROCK_CHECKER: &str = "openai.gpt-oss-120b-1:0";
 /// The most output a call of a pass may be, its reasoning included (SPEC_DREAMS_V2 §7.2).
 const MAX_OUTPUT_TOKENS: u32 = 12_000;
+/// How many of the newest dreams a round of the loop looks at: the queue and what is running.
+const RECENT_DREAMS: usize = 500;
+/// How often the loop looks for agents whose nightly sweep is due (the sweep is once per local day; this only bounds the looking).
+const NIGHTLY_SCAN_EVERY_MS: i64 = 10 * 60_000;
+
+/// Whether the agent's memory changed since its last pass. A memory that cannot be told (a store error) counts as changed,
+/// so a fault never keeps a pass from running; the error is logged.
+fn memory_changed_or_assume(state: &AppState, agent_id: &str) -> bool {
+    super::dream_triggers::memory_changed(state, agent_id).unwrap_or_else(|e| {
+        tracing::warn!(agent = %agent_id, "dream.run: could not tell whether the memory changed: {e}");
+        true
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -72,6 +86,16 @@ pub(crate) struct Settings {
     pub mode: Option<Mode>,
     pub via: Via,
     pub check_model: String,
+    /// What is true of the machine now (set by the loop each round, never a setting): the person using it, the load.
+    pub live: Live,
+}
+
+/// The facts about the machine a round of the loop reads (SPEC_DREAMS_V2 §7.3): they hold a background pass, never one a
+/// person asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Live {
+    pub person_active: bool,
+    pub host_under_load: bool,
 }
 
 impl Default for Settings {
@@ -83,6 +107,7 @@ impl Default for Settings {
             mode: None,
             via: Via::Cli,
             check_model: BEDROCK_CHECKER.to_string(),
+            live: Live::default(),
         }
     }
 }
@@ -111,11 +136,28 @@ pub(crate) fn settings_from_extra_with(extra: &std::collections::HashMap<String,
         },
         via,
         check_model: text(SETTING_CHECK_MODEL).unwrap_or(d.check_model),
+        live: Live::default(),
     }
 }
 
-fn settings(state: &AppState) -> Settings {
+pub(crate) fn settings(state: &AppState) -> Settings {
     settings_from_extra_with(&state.config_watcher.get_settings().extra, second_model_ready(state))
+}
+
+/// The proposer route's price per million tokens when it has one: the private route is priced, a person's own CLI
+/// login plan has no dollar figure (SPEC_MOVE_IN §12.1).
+pub(crate) fn price_for(settings: &Settings) -> Option<move_in_dream::Price> {
+    if settings.via != Via::Bedrock {
+        return None;
+    }
+    let route = crate::backend::model_gateway::catalog::route("bedrock")?;
+    let wanted = settings.model.trim();
+    let model = route
+        .models
+        .iter()
+        .find(|model| model.id == wanted)
+        .or_else(|| route.models.iter().find(|model| wanted.ends_with(model.id)))?;
+    Some(move_in_dream::Price { input_per_million: model.price_in, output_per_million: model.price_out })
 }
 
 /// Whether a second model can check a pass: the private cloud route has its key in the Vault and serves the checker. The key
@@ -154,6 +196,18 @@ impl Spend {
 /// Queue a dream of an agent's personal memory. One at a time per agent: an agent that has a dream queued or running
 /// gets none more.
 pub(crate) fn queue_dream(state: &AppState, agent_id: &str, trigger_kind: &str, now_ms: i64) -> Result<String, String> {
+    queue_dream_scoped(state, agent_id, trigger_kind, "", now_ms)
+}
+
+/// Queue a dream that reads a Move in scope (the imported sessions of one domain) instead of the agent's own memory
+/// files alone. The scope is kept with the dream, so the runner reads the same input the estimate described.
+pub(crate) fn queue_dream_scoped(
+    state: &AppState,
+    agent_id: &str,
+    trigger_kind: &str,
+    scope: &str,
+    now_ms: i64,
+) -> Result<String, String> {
     const L: &str = "dream.queue";
     let agent = state
         .mstore
@@ -171,10 +225,9 @@ pub(crate) fn queue_dream(state: &AppState, agent_id: &str, trigger_kind: &str, 
         return Err(format!("{L}: a dream of this memory is already {}", d.state));
     }
     let id = uuid::Uuid::new_v4().to_string();
-    state
-        .id_store
-        .dream_insert(&Dream::queued(&id, memory_kind::PERSONAL, &agent.id, trigger_kind, now_ms))
-        .map_err(|e| format!("{L}: store: {e}"))?;
+    let mut dream = Dream::queued(&id, memory_kind::PERSONAL, &agent.id, trigger_kind, now_ms);
+    dream.scope = scope.to_string();
+    state.id_store.dream_insert(&dream).map_err(|e| format!("{L}: store: {e}"))?;
     Ok(id)
 }
 
@@ -253,7 +306,8 @@ where
     KFut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
     const L: &str = "dream.run";
-    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 50).map_err(|e| format!("{L}: store: {e}"))?;
+    // The newest `RECENT_DREAMS`: a night's sweep queues a dream per agent, more than fifty on a large fleet.
+    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, RECENT_DREAMS).map_err(|e| format!("{L}: store: {e}"))?;
     let queued: Vec<&Dream> = all.iter().filter(|d| d.state == dstate::QUEUED).collect();
     if queued.is_empty() {
         return Ok(None);
@@ -262,6 +316,8 @@ where
     let signals = Signals {
         paused: !settings.enabled,
         pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING),
+        person_active: settings.live.person_active,
+        host_under_load: settings.live.host_under_load,
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
         fleet_cap_micro_usd: Some(dream_budget::FLEET_DAY_MICRO_USD),
         fleet_spent_micro_usd: spend.fleet,
@@ -281,15 +337,85 @@ where
         .map(|(d, _, files)| Candidate {
             dream: d,
             agent_mid_turn: false,
-            memory_changed: true,
+            memory_changed: memory_changed_or_assume(state, &d.agent_id),
             new_session_text: false,
             conflict_copies: files.iter().filter(|f| f.name.contains("__conflict_")).count(),
             memory_bytes: files.iter().map(|f| f.text.len() as u64).sum(),
             spent_today_micro_usd: spend.of(&d.agent_id),
         })
         .collect();
+    // A dream whose memory has not changed since the last pass would stay queued for good, and a queued dream stands in
+    // the way of the agent's next one: it is held, with the reason, and a later trigger queues another.
+    for c in candidates.iter().filter(|c| verdict(c, &signals) == Verdict::Hold(hold::UNCHANGED)) {
+        if let Err(e) = state.id_store.dream_move(&c.dream.id, dstate::QUEUED, dstate::HELD, hold::UNCHANGED, "", now_ms) {
+            tracing::warn!(dream = %c.dream.id, "{L}: the dream could not be held: {e}");
+        }
+    }
     let Some(i) = pick(&candidates, &signals) else { return Ok(None) };
     let (dream, _dir, files) = &facts[i];
+    let sessions = match read_scope_sessions(state, dream) {
+        ScopedSessions::Sessions(sessions) => sessions,
+        ScopedSessions::Held(why) => {
+            let _ = state.id_store.dream_move(&dream.id, dstate::QUEUED, dstate::HELD, &why, "", now_ms);
+            return Ok(Some((dream.id.clone(), End::Held(why))));
+        }
+    };
+    let end = run_core(state, settings, now_ms, dream, files.to_vec(), sessions, account, call, second).await?;
+    Ok(Some((dream.id.clone(), end)))
+}
+
+/// What a dream's scope says the pass may read: a Move in domain's trusted session text, or nothing for a dream of
+/// the agent's own memory files.
+enum ScopedSessions {
+    Sessions(Vec<Source>),
+    Held(String),
+}
+
+/// The sessions a dream may read. A Move in scope carries the imported store files; only their trusted text is read
+/// and tool output never is. A private domain's pass has no local model in this build, so it is refused here in code
+/// before any call and never sent to a cloud route (SPEC_MOVE_IN §10.2, §11).
+fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
+    if dream.scope.trim().is_empty() {
+        return ScopedSessions::Sessions(Vec::new());
+    }
+    let scope: move_in_dream::Scope = match serde_json::from_str(&dream.scope) {
+        Ok(scope) => scope,
+        Err(e) => return ScopedSessions::Held(format!("the pass's scope could not be read: {e}")),
+    };
+    if scope.private {
+        return ScopedSessions::Held(
+            "this domain is private: its memory runs only on a local model, and this build has none".to_string(),
+        );
+    }
+    let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+    let trusted = move_in_dream::read_trusted(&fs, &scope);
+    if !trusted.problems.is_empty() {
+        tracing::warn!(dream = %dream.id, problems = ?trusted.problems, "move-in dream: some sessions could not be read");
+    }
+    ScopedSessions::Sessions(trusted.sources)
+}
+
+/// One pass over `files` and `sessions`: resolves the agent's account, builds the pass and the second check, runs it
+/// and applies an autonomous pass that passed both checks. `run_next_with` and the Move in runner share this core.
+#[allow(clippy::too_many_arguments)]
+async fn run_core<A, C, Fut, K, KFut>(
+    state: &AppState,
+    settings: &Settings,
+    now_ms: i64,
+    dream: &Dream,
+    files: Vec<MemoryFile>,
+    sessions: Vec<Source>,
+    account: A,
+    call: C,
+    second: Option<Second<K>>,
+) -> Result<End, String>
+where
+    A: FnOnce(&str) -> DreamAccount,
+    C: FnOnce(Call, String) -> Fut,
+    Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
+    K: FnOnce(String, String) -> KFut,
+    KFut: Future<Output = Result<ModelAnswer, CallFailed>>,
+{
     let (config_dir, unusable) = match account(&dream.agent_id) {
         DreamAccount::Dir(dir) => (Some(dir), None),
         DreamAccount::Default => (None, None),
@@ -299,8 +425,8 @@ where
     let pass = Pass {
         dream_id: &dream.id,
         memory_kind: &dream.memory_kind,
-        files,
-        sessions: &[],
+        files: &files,
+        sessions: &sessions,
         protected: &[],
         caps: Caps { max_input_tokens: settings.max_tokens, ..Caps::default() },
         max_file_bytes: crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize,
@@ -335,7 +461,156 @@ where
             Err(e) => tracing::warn!(dream = %dream.id, "dream pass: the apply did not finish: {e}"),
         }
     }
-    Ok(Some((dream.id.clone(), end)))
+    Ok(end)
+}
+
+/// Serializes the Move in background runner: a click queues passes and this drains them one at a time in order.
+static MOVE_IN_LOOP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Run the queued Move in passes, oldest first, one at a time, until none is left. A pass the schedule holds (a
+/// budget cap, or another pass running) is moved to `held` with its reason, so the panel says why and the person can
+/// retry it. A pass the person asked for runs even while Dreams' nightly switch is off; the model consent is the
+/// plan's own (§5, §10).
+pub(crate) async fn run_move_in_queue(state: &AppState) {
+    let _guard = MOVE_IN_LOOP.lock().await;
+    loop {
+        let Some(dream) = next_move_in_queued(state) else { break };
+        let settings = settings(state);
+        let now = agentmux_common::time::now_ms();
+        match run_move_in_one(state, &settings, now, &dream).await {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) => {
+                tracing::warn!(dream = %dream.id, "move-in dream: {e}");
+                break;
+            }
+        }
+    }
+}
+
+fn next_move_in_queued(state: &AppState) -> Option<Dream> {
+    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 200).ok()?;
+    all.into_iter()
+        .filter(|d| d.state == dstate::QUEUED && !d.scope.is_empty())
+        .min_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then_with(|| a.id.cmp(&b.id)))
+}
+
+/// Run one queued Move in pass now. A pass the schedule holds (a cap, or another pass running) is moved to `held`
+/// with its reason so the panel says why and the person can retry; a pass held by its own scope (private domain,
+/// unreadable scope) is also ended `held`. Returns whether the drain may continue to the next queued pass.
+async fn run_move_in_one(state: &AppState, settings: &Settings, now_ms: i64, dream: &Dream) -> Result<bool, String> {
+    const L: &str = "dream.move_in";
+    let current = state.id_store.dream_get(&dream.id).map_err(|e| format!("{L}: store: {e}"))?;
+    if !current.is_some_and(|d| d.state == dstate::QUEUED) {
+        return Ok(true);
+    }
+    let dir = match SelfOwner::Uid(&dream.agent_id).dir_for_write(&state.mstore) {
+        Ok(dir) => dir,
+        Err(e) => {
+            let why = format!("the agent's memory folder could not be resolved: {e}");
+            return hold_move_in_pass(state, dream, &why, now_ms);
+        }
+    };
+    let files = match memory_files(&dir) {
+        Ok(files) => files,
+        Err(e) => {
+            let why = format!("the memory could not be read: {e}");
+            return hold_move_in_pass(state, dream, &why, now_ms);
+        }
+    };
+    let sessions = match read_scope_sessions(state, dream) {
+        ScopedSessions::Sessions(sessions) => sessions,
+        ScopedSessions::Held(why) => return hold_move_in_pass(state, dream, &why, now_ms),
+    };
+    if let Some(reason) = move_in_hold_reason(state, dream, &files, now_ms)? {
+        return hold_move_in_pass(state, dream, reason, now_ms);
+    }
+    let proposer_family = match settings.via {
+        Via::Cli => "anthropic".to_string(),
+        Via::Bedrock => family_of("bedrock", &settings.model).unwrap_or_default().to_string(),
+    };
+    let second = settings.mode.map(|mode| Second {
+        proposer_family,
+        checker_family: family_of("bedrock", &settings.check_model).unwrap_or_default().to_string(),
+        model: settings.check_model.clone(),
+        autonomous: mode == Mode::Autonomous,
+        call: {
+            let (st, model) = (state.clone(), settings.check_model.clone());
+            move |agent: String, prompt: String| async move { ask_private(&st, &model, &agent, prompt).await }
+        },
+    });
+    let called = state.clone();
+    let call = move |c: Call, prompt: String| async move { call_model(&called, c, prompt).await };
+    let end = match run_core(
+        state,
+        settings,
+        now_ms,
+        dream,
+        files,
+        sessions,
+        |id| agent_dream_account(&state.mstore, id),
+        call,
+        second,
+    )
+    .await
+    {
+        Ok(end) => end,
+        Err(e) => {
+            let _ = state.id_store.dream_move(&dream.id, dstate::QUEUED, dstate::HELD, &format!("the pass could not start: {e}"), "", now_ms);
+            return Err(e);
+        }
+    };
+    tracing::info!(dream = %dream.id, ?end, "move-in dream pass ended");
+    Ok(true)
+}
+
+/// End a queued Move in pass as `held` with `why`, so the drain moves on to the next pass and the panel shows the
+/// reason. A pass that is no longer queued (another caller took it) is left as it is; a store error stops the drain
+/// instead of looping on the same pass.
+fn hold_move_in_pass(state: &AppState, dream: &Dream, why: &str, now_ms: i64) -> Result<bool, String> {
+    state
+        .id_store
+        .dream_move(&dream.id, dstate::QUEUED, dstate::HELD, why, "", now_ms)
+        .map(|_| true)
+        .map_err(|e| format!("dream.move_in: the pass could not be held: {e}"))
+}
+
+/// Whether any Move in pass is queued and needs the drain started again (for example after a restart).
+pub(crate) fn has_queued_move_in(state: &AppState) -> bool {
+    state
+        .id_store
+        .dream_list(Some(memory_kind::PERSONAL), None, None, 200)
+        .map(|all| all.iter().any(|d| d.state == dstate::QUEUED && !d.scope.is_empty()))
+        .unwrap_or(false)
+}
+
+/// Why the cap and one-pass rules hold this pass back now, if they do. The person asked for it, so only the pause
+/// of another pass and the Dreams caps apply.
+fn move_in_hold_reason(state: &AppState, dream: &Dream, files: &[MemoryFile], now_ms: i64) -> Result<Option<&'static str>, String> {
+    const L: &str = "dream.move_in";
+    let spend = Spend::read(state, now_ms, std::iter::once(dream.agent_id.as_str())).map_err(|e| format!("{L}: store: {e}"))?;
+    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 50).map_err(|e| format!("{L}: store: {e}"))?;
+    let signals = Signals {
+        paused: false,
+        pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING),
+        daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
+        fleet_cap_micro_usd: Some(dream_budget::FLEET_DAY_MICRO_USD),
+        fleet_spent_micro_usd: spend.fleet,
+        ..Default::default()
+    };
+    let candidate = Candidate {
+        dream,
+        agent_mid_turn: false,
+        memory_changed: true,
+        new_session_text: true,
+        conflict_copies: files.iter().filter(|f| f.name.contains("__conflict_")).count(),
+        memory_bytes: files.iter().map(|f| f.text.len() as u64).sum(),
+        spent_today_micro_usd: spend.of(&dream.agent_id),
+    };
+    Ok(match crate::backend::memory::dream_schedule::verdict(&candidate, &signals) {
+        Verdict::Run => None,
+        Verdict::Hold(reason) => Some(reason),
+    })
 }
 
 /// How long a pass may be `running` before it is taken for dead: the gate and the call each have the call limit, and a
@@ -409,17 +684,51 @@ async fn call_cli(c: Call, prompt: String) -> Result<ModelAnswer, CallFailed> {
     dream_model::invoke(&Route { cli_path, model: c.model, config_dir: c.config_dir }, &prompt).await
 }
 
+/// The person's typing and the machine's load, as they are now. The load is sampled once a round (a minute apart), and the first
+/// round after srv starts reads no processor figure yet, which counts as not busy.
+fn read_live(now_ms: i64) -> Live {
+    use crate::backend::memory::dream_schedule::{host_under_load, person_active};
+    static SYSTEM: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
+    let busy = match SYSTEM.lock() {
+        Ok(mut guard) => {
+            let sys = guard.get_or_insert_with(sysinfo::System::new);
+            sys.refresh_cpu_usage();
+            sys.refresh_memory();
+            host_under_load(sys.global_cpu_usage(), sys.available_memory(), sys.total_memory())
+        }
+        Err(_) => false,
+    };
+    Live { person_active: person_active(super::person_activity::last_typed_ms(), now_ms), host_under_load: busy }
+}
+
+/// Queue the nightly sweeps that are due, at most once in `NIGHTLY_SCAN_EVERY_MS`. A scan that finds the queue full of the same
+/// agents again adds nothing: each agent has one sweep a local day and none while one of its dreams is open.
+fn scan_for_nightly(state: &AppState, now_ms: i64) {
+    static LAST_SCAN_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+    let last = LAST_SCAN_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if last != i64::MIN && now_ms.saturating_sub(last) < NIGHTLY_SCAN_EVERY_MS {
+        return;
+    }
+    LAST_SCAN_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+    let queued = super::dream_triggers::queue_nightly(state, now_ms);
+    if queued > 0 {
+        tracing::info!(queued, "dream nightly: queued the sweeps that are due");
+    }
+}
+
 /// One round of the loop: nothing happens while Dreams are off.
 pub(crate) async fn tick(state: &AppState) {
-    let settings = settings(state);
+    let mut settings = settings(state);
     if !settings.enabled {
         return;
     }
     let now = agentmux_common::time::now_ms();
+    settings.live = read_live(now);
     let ended = sweep_interrupted(state, now, STALE_AFTER_MS);
     if ended > 0 {
         tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
     }
+    scan_for_nightly(state, now);
     let proposer_family = match settings.via {
         Via::Cli => "anthropic".to_string(),
         Via::Bedrock => family_of("bedrock", &settings.model).unwrap_or_default().to_string(),
@@ -452,6 +761,7 @@ pub(crate) fn start_loop(state: &AppState) {
         return;
     }
     let state = state.clone();
+    let resume = state.clone();
     runtime.spawn(async move {
         // A pass left `running` by the srv that quit before this one is over: nothing of this srv has begun.
         let ended = sweep_interrupted(&state, agentmux_common::time::now_ms(), 0);
@@ -462,7 +772,15 @@ pub(crate) fn start_loop(state: &AppState) {
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             every.tick().await;
+            // The snapshots of what each memory holds are taken whether or not Dreams are on: the metrics view shows memory too.
+            super::dream_metrics::maybe_take(&state).await;
             tick(&state).await;
+        }
+    });
+    // Move in passes a person asked for are not tied to the nightly switch: resume any left queued by a restart.
+    runtime.spawn(async move {
+        if has_queued_move_in(&resume) {
+            run_move_in_queue(&resume).await;
         }
     });
 }

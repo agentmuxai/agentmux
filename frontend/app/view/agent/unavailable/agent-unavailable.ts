@@ -61,6 +61,7 @@ export type UnavailableActionId =
     | "switch_to"
     | "switch_account"
     | "add_account"
+    | "use_cloud_project"
     | "open_accounts"
     | "upgrade_plan"
     | "open_settings"
@@ -109,6 +110,8 @@ export interface UnavailableFacts {
     signedOut: boolean;
     /** Other signed-in accounts this agent could switch to. */
     candidates: Array<{ id: string; label: string }>;
+    /** The accounts "Use an existing account…" can adopt; may include the linked account while signed out. */
+    bindCandidates: Array<{ id: string; label: string }>;
     /** The in-app sign-in can add an account for this provider. */
     canAddAccount: boolean;
     /** An agent or route daily spend cap is reached. */
@@ -129,6 +132,16 @@ export interface UnavailableFacts {
     dismissed: { kind?: string; at?: number } | null;
     /** A container or headless agent: the sign-in opens in a browser, with no display of its own. */
     containerOrHeadless: boolean;
+    /** An Antigravity agent signed in with a Google Workspace (or other managed-domain) account: its default plan is a starter quota. */
+    workspaceAccount?: boolean;
+}
+
+/** What the panel needs to take a Google Cloud project: the form under the sentence and what it does (Antigravity's business route). */
+export interface CloudProjectForm {
+    open: boolean;
+    busy: boolean;
+    onSubmit: (project: string) => void;
+    onCancel: () => void;
 }
 
 /** The resolved descriptor: everything the panel draws, and nothing it has to decide. */
@@ -191,6 +204,8 @@ export interface AgentUnavailableView {
     /** A command the pane ran that srv refused (Start, Raise cap, Reset today), shown under the buttons. */
     refused?: string;
     startBusy: boolean;
+    /** Present when the state can take a Google Cloud project (a Workspace account on Antigravity). */
+    cloudProject?: CloudProjectForm;
     onSendNow: () => void;
     onCancelHeld: (id: string) => void;
     onDismiss: () => void;
@@ -207,6 +222,7 @@ export const ACTION_LABEL_KEY: Record<UnavailableActionId, string> = {
     switch_to: "unavailable.action.switchTo",
     switch_account: "unavailable.action.switchAccount",
     add_account: "unavailable.action.addAnotherAccount",
+    use_cloud_project: "unavailable.action.useCloudProject",
     open_accounts: "unavailable.action.openAccounts",
     upgrade_plan: "unavailable.action.upgradePlan",
     open_settings: "unavailable.action.openSettings",
@@ -307,6 +323,14 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             const resets = f.failure?.resetsAtMs ?? f.runtime?.resetsAt;
             const known = typeof resets === "number" && Number.isFinite(resets) && resets > f.now;
             const window = windowWords(f.failure?.limitWindow);
+            // A Workspace account's own plan is the free starter quota: say so, and where the real use is.
+            if (f.workspaceAccount) {
+                return {
+                    sentence: known
+                        ? t("unavailable.sentence.starterQuota", { time: formatResetTime(resets!, f.now), in: inLabel(resets!, f.now) })
+                        : t("unavailable.sentence.starterQuotaNoReset"),
+                };
+            }
             if (!known) {
                 return { sentence: t("unavailable.sentence.outOfQuotaNoReset", { window }) };
             }
@@ -374,8 +398,9 @@ function describeLifecycle(kind: "cant_start" | "stopped", f: UnavailableFacts):
 /** No account, a sign-in that expired, and a provider that refused the sign-in. */
 function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", f: UnavailableFacts): DescribedState {
     const failure = f.failure;
-    const candidates = f.candidates;
-    const useAccount = candidates.length > 0 ? (["use_account"] as UnavailableActionId[]) : [];
+    // The button runs onBindAccount, so offer it for the accounts that action can actually adopt:
+    // while signed out the linked account is one of them, though it is not a switch candidate.
+    const useAccount = f.bindCandidates.length > 0 ? (["use_account"] as UnavailableActionId[]) : [];
     if (kind === "no_account") {
         return {
             tone: "accent",
@@ -429,6 +454,9 @@ function describeRoute(kind: "route_credits" | "route_refused", f: UnavailableFa
     };
 }
 
+/** The title srv gives a used-up quota of an Antigravity agent on a Google Workspace account (failure.rs `STARTER_QUOTA_TITLE`). */
+export const STARTER_QUOTA_TITLE = "Antigravity starter quota used up";
+
 /** The failure's title srv gives a refusal for lack of a license (failure.rs `ACCOUNT_NO_LICENSE_TITLE`): the other account refusal is "not eligible". */
 const NO_LICENSE_TITLE = "No Antigravity license for this account";
 
@@ -444,7 +472,13 @@ function describeAccountRefused(f: UnavailableFacts): DescribedState {
         sigil: "🏢",
         title: t(isNoLicense(failure) ? "unavailable.title.noLicense" : "unavailable.title.notEligible"),
         primary: f.canAddAccount ? "add_account" : "open_accounts",
-        secondaries: [...(f.canAddAccount ? (["open_accounts"] as UnavailableActionId[]) : []), "copy_details", "details", "dismiss"],
+        secondaries: [
+            ...(f.workspaceAccount ? (["use_cloud_project"] as UnavailableActionId[]) : []),
+            ...(f.canAddAccount ? (["open_accounts"] as UnavailableActionId[]) : []),
+            "copy_details",
+            "details",
+            "dismiss",
+        ],
         ...(failure?.detail ? { detail: failure.detail } : {}),
         codeLine: codeLineOf(failure),
         dismissible: true,
@@ -460,18 +494,21 @@ function describeQuota(f: UnavailableFacts): DescribedState {
     const candidates = f.candidates;
     const resets = failure?.resetsAtMs ?? f.runtime?.resetsAt;
     const known = typeof resets === "number" && Number.isFinite(resets) && resets > f.now;
-    const primary: UnavailableActionId =
-        candidates.length === 1
-            ? "switch_to"
-            : candidates.length > 1
-              ? "switch_account"
-              : f.canAddAccount
-                ? "add_account"
-                : "upgrade_plan";
+    const primary: UnavailableActionId = f.workspaceAccount
+        ? "use_cloud_project"
+        : candidates.length === 1
+          ? "switch_to"
+          : candidates.length > 1
+            ? "switch_account"
+            : f.canAddAccount
+              ? "add_account"
+              : "upgrade_plan";
     const secondaries: UnavailableActionId[] = [];
+    // The Workspace account's own way out is the business route; another account is the next one.
+    if (f.workspaceAccount) secondaries.push(...(candidates.length === 1 ? (["switch_to"] as const) : candidates.length > 1 ? (["switch_account"] as const) : []));
     if (f.canAddAccount && primary !== "add_account") secondaries.push("add_account");
     secondaries.push("open_accounts");
-    if (primary !== "upgrade_plan") secondaries.push("upgrade_plan");
+    if (primary !== "upgrade_plan" && !f.workspaceAccount) secondaries.push("upgrade_plan");
     secondaries.push("copy_details", "details", "dismiss");
     return {
         tone: "error",

@@ -25,6 +25,7 @@ pub mod call;
 pub mod cli_locator;
 pub mod cli;
 pub mod digest;
+pub mod digest_neutral;
 pub mod limits;
 pub mod outcome;
 pub mod prompt;

@@ -94,10 +94,21 @@ impl Fx {
 
     /// A WAN key under `name` in `channel`'s `wan.db`, published once.
     pub fn wan_key(&self, channel: &str, name: &str) {
+        use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
         let path = self.root().join("channels").join(channel).join("wan-identity").join("wan.db");
         let wan = crate::backend::storage::wan_identity::WanIdentityStore::open(&path).unwrap();
-        let key = wan.agent_key_ensure(name, None).unwrap();
-        assert!(wan.agent_key_mark_published(name, &key.public_key, "relay|account").unwrap());
+        // Written directly, like the name-keyed rows above, not minted: a mint resolves the Vault key
+        // (under the test key here), and a key in hand would seal the fixture's `cmd:env` blocks too.
+        let (public, private) = agentmux_common::jekt_sign::generate_wan_keypair([0x5a; 32]);
+        let public = BASE64.encode(public);
+        let private = BASE64.encode(private);
+        self.exec(
+            &path,
+            &format!(
+                "INSERT INTO wan_agent_keys (agent_id, public_key, private_key, created_at) VALUES ('{name}', '{public}', '{private}', 1);"
+            ),
+        );
+        assert!(wan.agent_key_mark_published(name, &public, "relay|account").unwrap());
     }
 
     /// A pane of `uid` whose persisted `cmd:env` names `slug`, working in

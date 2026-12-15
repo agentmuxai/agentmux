@@ -32,7 +32,7 @@ use crate::backend::google::gmail_write::WRITE_ACTIONS;
 use crate::backend::google::gmail::GmailArgs;
 use crate::backend::google::{access, LiveGoogleHttp, Service};
 use crate::backend::storage::store::AgentDefinition;
-use crate::identity::oauth_tokens::{KeychainSecrets, LiveHttp};
+use crate::identity::oauth_tokens::{ConnectorTokens, LiveHttp};
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
@@ -105,7 +105,7 @@ pub(crate) async fn handle_google_calendar(
     let deps = CallDeps {
         google: &LiveGoogleHttp,
         oauth: &LiveHttp,
-        secrets: &KeychainSecrets,
+        secrets: &ConnectorTokens,
         mstore: &state.mstore,
         id_store: &state.id_store,
         identity_store: &state.identity_store,
@@ -140,7 +140,7 @@ pub(crate) async fn handle_google_drive(
     let deps = CallDeps {
         google: &LiveGoogleHttp,
         oauth: &LiveHttp,
-        secrets: &KeychainSecrets,
+        secrets: &ConnectorTokens,
         mstore: &state.mstore,
         id_store: &state.id_store,
         identity_store: &state.identity_store,
@@ -181,7 +181,7 @@ pub(crate) async fn handle_google_gmail(
     let deps = CallDeps {
         google: &LiveGoogleHttp,
         oauth: &LiveHttp,
-        secrets: &KeychainSecrets,
+        secrets: &ConnectorTokens,
         mstore: &state.mstore,
         id_store: &state.id_store,
         identity_store: &state.identity_store,
@@ -298,7 +298,7 @@ where
 /// Start the picker for `account` with the client it was made with; the session id is
 /// polled with `account.oauth.poll`.
 async fn start_picker_for(state: &AppState, account: &crate::backend::storage::store::IdentityAccount) -> Result<String, String> {
-    let client = crate::identity::oauth_client::picker_client(&KeychainSecrets, account).await?;
+    let client = crate::identity::oauth_client::picker_client(&ConnectorTokens, account).await?;
     let (session_id, _) = crate::identity::oauth_client::start_picker(
         account.clone(),
         client,

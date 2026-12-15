@@ -10,9 +10,9 @@
 //!
 //! Idempotency, in the order it is checked: the checkpoint says this exact version is done; the file is already
 //! there and reads back byte-for-byte; the previous version's stored copy is a prefix of the new one, so only
-//! the tail is appended (a session that grew while it was open). A file is written to `<name>.part`, read back,
-//! compared, and only then appended under its real name, so a crash leaves a `.part` the next run deletes rather
-//! than a half a session that reads as one.
+//! the tail is appended (a session that grew while it was open). A file is written to `<name>.part`, read back
+//! and compared, then renamed over its real name in one store transaction, so a crash leaves a `.part` the next
+//! run deletes rather than a half a session that reads as one.
 
 use std::path::{Path, PathBuf};
 
@@ -26,8 +26,10 @@ use super::canonical;
 use super::inventory::{Inventory, RowState, SessionRow};
 use super::parsers;
 use super::plan;
+use super::secrets::{self, FoundSecret};
 use super::session::Session;
 use super::stores::Tool;
+use super::vault_store;
 
 /// The most written in one append: the store's own provider-end chunk, so a large import never holds a big
 /// transaction and a running agent's capture is not stalled behind it.
@@ -41,6 +43,12 @@ pub const CHECKPOINT: &str = "ingest.json";
 
 /// The room left on the volume beyond the import itself.
 const FREE_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    /// How many sources this test thread parsed; lets the parse-once test count reads.
+    static PARSED_SOURCES: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
 
 /// The zone a tool's imported sessions are kept in.
 pub fn zone_of(tool: &str) -> String {
@@ -90,11 +98,16 @@ pub struct Withheld {
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub tool: String,
+    /// The safe session id used in the stored path (`import/<sid>/…`).
     pub session_id: String,
     pub content_hash: String,
     pub zone: String,
     pub name: String,
     pub bytes: u64,
+    /// The session id the source tool wrote, which a domain's session reference names. Empty in checkpoints
+    /// written before this field existed.
+    #[serde(default)]
+    pub source_session_id: String,
 }
 
 /// A plan's import record: what is already in the store, so a re-run does not read the sources again for
@@ -165,10 +178,15 @@ pub fn run(fs: &FileStore, inventory: &Inventory, data_dir: &Path) -> Result<Rep
         }
     }
     let mut withheld = std::mem::take(&mut report.withheld);
+    let plan_id = inventory.plan_id.clone();
     let mut since_save = 0usize;
-    for path in source_order(&parsed) {
-        let rows: Vec<&SessionRow> = parsed.iter().copied().filter(|row| row.path == path).collect();
-        let Some(tool) = Tool::of_id(&rows[0].tool) else {
+    for (tool_id, path) in source_order(&parsed) {
+        let rows: Vec<&SessionRow> = parsed
+            .iter()
+            .copied()
+            .filter(|row| row.tool == tool_id && row.path == path)
+            .collect();
+        let Some(tool) = Tool::of_id(tool_id) else {
             for row in rows {
                 report.failed.push(Failed {
                     tool: row.tool.clone(),
@@ -188,9 +206,11 @@ pub fn run(fs: &FileStore, inventory: &Inventory, data_dir: &Path) -> Result<Rep
         {
             let mut sink = |session: Session| {
                 if let Some(row) = wanted.remove(&session.session_id) {
-                    outcomes.push((row, ingest_session(fs, row, session, &mut checkpoint, &mut withheld)));
+                    outcomes.push((row, ingest_session(fs, row, session, &mut checkpoint, &mut withheld, data_dir, &plan_id)));
                 }
             };
+            #[cfg(test)]
+            PARSED_SOURCES.with(|count| count.set(count.get() + 1));
             if let Err(reason) = parsers::parse_into(tool, Path::new(path), &mut sink) {
                 parse_error = Some(reason);
             }
@@ -244,33 +264,40 @@ fn needed_bytes(rows: &[&SessionRow]) -> u64 {
     rows.iter().filter(|row| seen.insert(row.path.as_str())).map(|row| row.bytes).sum()
 }
 
-/// The distinct source paths of these rows, in the order the inventory lists them.
-fn source_order<'a>(rows: &[&'a SessionRow]) -> Vec<&'a str> {
+/// The distinct sources of these rows as `(tool, path)`, in the order the inventory lists them.
+fn source_order<'a>(rows: &[&'a SessionRow]) -> Vec<(&'a str, &'a str)> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for row in rows {
-        if seen.insert(row.path.as_str()) {
-            out.push(row.path.as_str());
+        let source = (row.tool.as_str(), row.path.as_str());
+        if seen.insert(source) {
+            out.push(source);
         }
     }
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ingest_session(
     fs: &FileStore,
     row: &SessionRow,
     session: Session,
     checkpoint: &mut CheckpointBook,
     withheld: &mut Vec<Withheld>,
+    data_dir: &Path,
+    plan_id: &str,
 ) -> Result<Outcome, String> {
-    let (bytes, secret_lines) = canonical_bytes(&session);
-    for line in secret_lines {
+    let (bytes, scanned) = canonical_bytes(&session);
+    for line in &scanned.lines {
         withheld.push(Withheld {
             tool: row.tool.clone(),
             session_id: row.session_id.clone(),
             path: row.path.clone(),
-            line,
+            line: *line,
         });
+    }
+    if let Err(e) = record_secrets(data_dir, plan_id, row, &session, &scanned) {
+        tracing::warn!(tool = %row.tool, session = %row.session_id, error = %e, "move-in: the withheld value could not be added to the Vault list");
     }
     let hash = hex(&bytes);
     let sid = safe_sid(&session.session_id, &hash);
@@ -306,6 +333,7 @@ fn ingest_session(
             zone,
             name,
             bytes: bytes.len() as u64,
+            source_session_id: session.session_id.clone(),
         });
         return Ok(Outcome::Skipped);
     }
@@ -317,66 +345,90 @@ fn ingest_session(
         zone,
         name,
         bytes: bytes.len() as u64,
+        source_session_id: session.session_id.clone(),
     });
     Ok(Outcome::Imported(bytes.len() as u64))
 }
 
-/// The session's canonical bytes with every secret-shaped value withheld, and the lines something was
-/// withheld from.
-fn canonical_bytes(session: &Session) -> (Vec<u8>, Vec<usize>) {
-    let (clean, found) = scrub_session(session);
+/// What the pre-ingest scan found in one session: the line numbers something was withheld from, and the
+/// found values per message line (for the plan's Vault list).
+struct Scanned {
+    lines: Vec<usize>,
+    found: Vec<(usize, Vec<FoundSecret>)>,
+}
+
+/// The session's canonical bytes with every secret-shaped value withheld, and the scan's findings.
+fn canonical_bytes(session: &Session) -> (Vec<u8>, Scanned) {
+    let (clean, scanned) = scrub_session(session);
     let mut body = String::new();
     for line in canonical::lines(&clean) {
         body.push_str(&line);
         body.push('\n');
     }
-    (body.into_bytes(), found)
+    (body.into_bytes(), scanned)
 }
 
-/// A copy of the session whose message text and tool names hold no secret-shaped value, and the messages
-/// (1-based) something was withheld from. The scrub runs on the text, not on a serialized record: a
-/// `key: value` match can run into the record's own quotes, and a line that no longer parses is not a
-/// message the store can read.
-fn scrub_session(session: &Session) -> (Session, Vec<usize>) {
+/// Record the found values as Vault requests beside the plan. A failure here never fails the import: the
+/// stored session still has the value withheld, and the withheld location is in the report.
+fn record_secrets(data_dir: &Path, plan_id: &str, row: &SessionRow, session: &Session, scanned: &Scanned) -> Result<(), String> {
+    let now = agentmux_common::time::now_ms();
+    for (line, secrets) in &scanned.found {
+        for secret in secrets {
+            vault_store::record_found(data_dir, plan_id, &row.tool, &session.session_id, &row.path, *line, secret, now)?;
+        }
+    }
+    Ok(())
+}
+
+/// A copy of the session whose message text and tool names hold no secret-shaped value, the lines
+/// something was withheld from and the values found. The scrub runs on the text, not on a serialized
+/// record: a `key: value` match can run into the record's own quotes, and a line that no longer parses is
+/// not a message the store can read.
+fn scrub_session(session: &Session) -> (Session, Scanned) {
     let mut clean = session.clone();
-    let mut found = Vec::new();
+    let mut scanned = Scanned { lines: Vec::new(), found: Vec::new() };
     for (index, message) in clean.messages.iter_mut().enumerate() {
-        let (text, text_found) = super::secrets::scrub(&message.text);
+        let mut values = secrets::scan(&message.text);
+        let (text, text_found) = secrets::scrub(&message.text);
         message.text = text;
         let mut was = text_found;
         if let Some(tool) = message.tool.take() {
-            let (tool, tool_found) = super::secrets::scrub(&tool);
+            values.extend(secrets::scan(&tool));
+            let (tool, tool_found) = secrets::scrub(&tool);
             message.tool = Some(tool);
             was |= tool_found;
         }
         if was {
-            found.push(index + 1);
+            scanned.lines.push(index + 1);
+        }
+        if !values.is_empty() {
+            scanned.found.push((index + 1, values));
         }
     }
-    (clean, found)
+    (clean, scanned)
 }
 
-/// Write `bytes` as `name` in `zone`: to `<name>.part` first, read back and compared, then appended under its
-/// real name. An empty or different file already at `name` is replaced; a version path never changes.
+/// Write `bytes` as `name` in `zone`: stage them in `<name>.part` in chunks, read the staging copy back and
+/// compare it, then rename it over its real name in one store transaction. A reader sees the old file or the
+/// complete new one, never a partial transcript; a crash leaves only `.part`, which the next run clears.
 fn put(fs: &FileStore, zone: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
     let store = FsZone { fs, zone };
     let part = format!("{name}.part");
     let _ = store.delete(&part);
-    for chunk in bytes.chunks(CHUNK_BYTES) {
-        store.append(&part, chunk)?;
+    if bytes.is_empty() {
+        fs.make_file(zone, &part, Default::default(), Default::default())
+            .map_err(|e| e.to_string())?;
+    } else {
+        for chunk in bytes.chunks(CHUNK_BYTES) {
+            store.append(&part, chunk)?;
+        }
     }
     let back = store.read_all(&part)?;
     if back != bytes {
         let _ = store.delete(&part);
         return Err("the written copy did not read back the same".to_string());
     }
-    if store.size(name)? > 0 {
-        store.delete(name)?;
-    }
-    for chunk in back.chunks(CHUNK_BYTES) {
-        store.append(name, chunk)?;
-    }
-    store.delete(&part)?;
+    fs.rename_file(zone, &part, name).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -399,6 +451,21 @@ fn hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     format!("{:x}", hasher.finalize())
+}
+
+/// The checkpoint a plan's import wrote, or an empty book when this plan has not imported yet.
+pub fn read_checkpoint(data_dir: &Path, plan_id: &str) -> Result<CheckpointBook, String> {
+    let dir = plan::plan_dir(data_dir, plan_id);
+    let mut book = load(&dir)?;
+    if book.plan_id.is_empty() {
+        book.plan_id = plan_id.to_string();
+    }
+    Ok(book)
+}
+
+/// Write a plan's checkpoint (used by undo to drop the sessions it removed).
+pub fn write_checkpoint(data_dir: &Path, book: &CheckpointBook) -> Result<(), String> {
+    save(&plan::plan_dir(data_dir, &book.plan_id), book)
 }
 
 /// The plan's checkpoint, or an empty book when this is its first run.
@@ -526,6 +593,12 @@ mod tests {
         let (_, bytes) = stored(&fs, &plan::plan_dir(&data, &inv.plan_id));
         let text = String::from_utf8(bytes).unwrap();
         assert!(!text.contains("sk-abcdefghijklmnopqrstuvwxyz012345"), "{text}");
+        let requests = vault_store::read_requests(&data, &inv.plan_id).unwrap();
+        assert_eq!(requests.requests.len(), 1, "the withheld value is offered as a Vault request");
+        assert_eq!(requests.requests[0].status, vault_store::PENDING);
+        assert_eq!(requests.requests[0].line, 1);
+        let report_text = std::fs::read_to_string(plan::plan_dir(&data, &inv.plan_id).join(plan::INGEST_REPORT)).unwrap_or_default();
+        assert!(!report_text.contains("sk-abcdefghijklmnopqrstuvwxyz012345"), "the report never holds the value");
     }
 
     #[test]
@@ -638,5 +711,69 @@ mod tests {
         let other = row("s3", "other.jsonl", 50);
         let rows: Vec<&SessionRow> = vec![&first, &second, &other];
         assert_eq!(needed_bytes(&rows), 1050, "one source's bytes are counted once");
+    }
+
+    #[test]
+    fn a_multi_session_source_is_parsed_once() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("exports");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("conversations.json");
+        std::fs::write(
+            &file,
+            r#"[{"uuid":"e1","chat_messages":[{"sender":"human","text":"one"}]},{"uuid":"e2","chat_messages":[{"sender":"human","text":"two"}]}]"#,
+        )
+        .unwrap();
+        let inv = inventory::scan(&inventory::Request {
+            home: Home::for_os(Os::Linux, home.path()),
+            extra_folders: vec![file],
+            exclusions: Vec::new(),
+            tools: vec![Tool::Exports],
+            consent: Consent::default(),
+            now_ms: 1_700_000_000_001,
+        });
+        assert_eq!(inv.sessions.len(), 2, "the export holds two sessions");
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        PARSED_SOURCES.with(|count| count.set(0));
+        let report = run(&fs, &inv, &data).unwrap();
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.imported, 2);
+        assert_eq!(PARSED_SOURCES.with(|count| count.get()), 1, "the shared source is parsed once");
+    }
+
+    #[test]
+    fn a_failure_mid_publish_leaves_no_partial_transcript_and_the_next_run_repairs_it() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        let source = home.path().join(".claude").join("projects").join("-work-site").join("s1.jsonl");
+        let first = canonical_bytes(&parsers::parse_session(Tool::ClaudeCode, &source, "s1").unwrap()).0;
+        let name = format!("import/s1/{}/transcript.jsonl", &hex(&first)[..8]);
+        let zone = zone_of("claude_code");
+        let store = FsZone { fs: &fs, zone: zone.as_str() };
+        // Fail the rename that would publish the staged copy over its final name.
+        fs.conn()
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER inject_publish_failure BEFORE UPDATE OF name ON db_wave_file
+                 WHEN OLD.name LIKE '%.part'
+                 BEGIN SELECT RAISE(ABORT, 'injected publish failure'); END;",
+            )
+            .unwrap();
+        let report = run(&fs, &inv, &data).unwrap();
+        assert_eq!((report.imported, report.failed.len()), (0, 1), "{:?}", report.failed);
+        assert!(fs.stat(&zone, &name).unwrap().is_none(), "no partial final transcript is visible");
+        assert_eq!(store.size(&name).unwrap(), 0);
+        assert_eq!(store.size(&format!("{name}.part")).unwrap(), first.len() as u64, "only the staged copy remains");
+        // Once the failure clears, the next run removes the stale part and publishes the transcript.
+        fs.conn().lock().unwrap().execute_batch("DROP TRIGGER inject_publish_failure;").unwrap();
+        let again = run(&fs, &inv, &data).unwrap();
+        assert!(again.failed.is_empty(), "{:?}", again.failed);
+        assert_eq!(again.imported, 1);
+        assert_eq!(store.read_all(&name).unwrap(), first);
+        assert_eq!(store.size(&format!("{name}.part")).unwrap(), 0, "the staged copy is gone");
     }
 }
