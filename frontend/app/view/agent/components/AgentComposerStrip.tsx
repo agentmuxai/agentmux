@@ -67,6 +67,7 @@ import { isContainerAgentMode, parseRuntimeKind } from "@/util/runtime-kind";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import { accountKindLabel } from "../failure/google-account-kind";
+import { unknownAccount } from "./account-unknown";
 
 // ── Props ──────────────────────────────────────────────────────────────────
 
@@ -363,7 +364,7 @@ function authSlot(props: AgentComposerStripProps): Slot {
                     ? t("composerStrip.notLoggedIn")
                     : props.authEmail
                     ? cut(props.authEmail)
-                    : t("composerStrip.loggedIn");
+                    : unknownAccount(props.providerId)?.label ?? t("composerStrip.loggedIn");
                 return props.pendingAccountLabel ? t("composerStrip.switchingLabel", { base, to: cut(props.pendingAccountLabel) }) : base;
             };
             const label = () => labelWith(shortenEmail);
@@ -389,7 +390,7 @@ function authSlot(props: AgentComposerStripProps): Slot {
                     ? (props.authEmail ? withKind(t("composerStrip.accountEmail", { email: props.authEmail })) : t("composerStrip.noAccount"))
                     : props.authEmail
                     ? withKind(t("composerStrip.signedInAs", { email: props.authEmail }))
-                    : t("composerStrip.signedInProvider");
+                    : unknownAccount(props.providerId)?.why ?? t("composerStrip.signedInProvider");
                 if (props.prepCountdown) {
                     return t("composerStrip.switchingPrep", { base, to: props.pendingAccountLabel ?? t("composerStrip.anotherAccount"), countdown: props.prepCountdown });
                 }
