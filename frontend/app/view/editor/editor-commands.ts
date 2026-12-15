@@ -14,6 +14,7 @@ import type { EditorBuffer } from "@/app/store/editor-pane-state-store";
 import { trackSave } from "./editor-doc-tabs";
 import { createTabRename, noteSavedTo, type TabRename } from "./editor-tab-rename";
 import type { EditorViewModel } from "./editor-model";
+import type { PreviewFind } from "./editor-preview-find";
 
 type Root = () => HTMLDivElement | undefined;
 
@@ -21,6 +22,8 @@ type Root = () => HTMLDivElement | undefined;
 export interface EditorShows {
     showsText: () => boolean;
     isMarkdown: () => boolean;
+    /** Find in the rendered Markdown preview. */
+    previewFind: PreviewFind;
 }
 
 /** The Save As flow of a scratch tab: its name box in the tab bar, and what confirming does. */
@@ -110,6 +113,12 @@ export function focusEditorBody(model: EditorViewModel, cm: CmHandle, root: Root
     else giveBlockFocus(model.blockId);
 }
 
+/** The keyboard is in the Markdown preview (or its find bar). */
+function keyboardInPreview(el: HTMLElement | undefined): boolean {
+    const active = el?.ownerDocument.activeElement;
+    return !!active && !!el?.querySelector(".editor-preview-pane")?.contains(active);
+}
+
 interface CommandDeps extends EditorShows {
     model: EditorViewModel;
     cm: CmHandle;
@@ -134,10 +143,15 @@ export function useEditorCommands(d: CommandDeps): (command: string) => boolean 
             return true;
         }
         switch (command) {
-            // Find → CodeMirror's native find panel (find/replace, regex, case, whole-word).
-            // Only in source view: in rendered markdown there's nothing editable to search.
+            // Find → CodeMirror's native find panel (find/replace, regex, case, whole-word) in the source,
+            // and the preview's own find bar (editor-preview-find.ts) in the rendered Markdown: the whole
+            // preview, or in the split view the preview when the keyboard is in it.
             // See docs/specs/SPEC_EDITOR_AND_APP_FIND_2026_06_17.md.
             case "editor:find":
+                if (d.isMarkdown() && (model.editorMode() === "preview" || (model.editorMode() === "split" && keyboardInPreview(root())))) {
+                    d.previewFind.open();
+                    return true;
+                }
                 if (!cm.view || model.editorMode() === "preview") return false;
                 openSearchPanel(cm.view);
                 return true;

@@ -3,16 +3,18 @@
 
 /** What the Editor draws around an open file: the Markdown mode toolbar and preview, the panel for a file that would not open, the language server's install banner and its status chip. */
 
-import { createMemo, type Accessor, type JSX } from "solid-js";
+import { createMemo, onCleanup, type Accessor, type JSX } from "solid-js";
 import { Show } from "solid-js";
 import { Markdown } from "@/app/element/markdown";
 import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import { AgentSearchBar } from "@/app/view/agent/components/AgentSearchBar";
 import { useWindowHidden } from "@/app/view/agent/render-dormant";
 import { Button, CloseButton, SegmentedControl } from "@/app/element/ui";
 import { redactSecrets } from "@/app/errors/redact";
 import { t } from "@/app/i18n/i18n";
 import { keyLabel } from "@/app/keybindings";
 import type { EditorMode, EditorViewModel } from "./editor-model";
+import type { PreviewFind } from "./editor-preview-find";
 import { previewMedia } from "./editor-preview-media";
 import { lspBannerKey } from "./editor-lsp-status";
 import { installHintFor } from "./lsp/install-hints";
@@ -128,8 +130,14 @@ export function EditorLspBanner(props: {
 }
 
 /** The preview beside (or in place of) the source of a Markdown file. */
-export function EditorMarkdownPreview(props: { model: EditorViewModel; text: Accessor<string> }): JSX.Element {
+export function EditorMarkdownPreview(props: { model: EditorViewModel; text: Accessor<string>; find: PreviewFind }): JSX.Element {
     const model = props.model;
+    const find = props.find;
+    // The preview going away (the source view, another kind of file) takes its find with it.
+    onCleanup(() => {
+        find.setContent(undefined);
+        find.close(true);
+    });
     const visibility = usePaneTabVisibility(model.blockId);
     const windowHidden = useWindowHidden();
     // A document's images load only while its pane is on screen: a heavy preview in a hidden tab must never put its
@@ -147,7 +155,31 @@ export function EditorMarkdownPreview(props: { model: EditorViewModel; text: Acc
                     : { flex: "1 1 auto" }
             }
         >
-            <div class="editor-preview-content">
+            <Show when={find.visible()}>
+                <div
+                    class="editor-preview-find"
+                    ref={(el) => find.setBar(el)}
+                    onKeyDown={(e) => {
+                        // F3 and Shift+F3 step, as in the agent pane's find.
+                        if (e.key !== "F3") return;
+                        e.preventDefault();
+                        if (e.shiftKey) find.prev();
+                        else find.next();
+                    }}
+                >
+                    <AgentSearchBar
+                        visible={find.visible}
+                        onSearch={find.search}
+                        onNext={find.next}
+                        onPrev={find.prev}
+                        onClose={() => find.close()}
+                        matchIndex={find.index}
+                        matchCount={find.count}
+                    />
+                </div>
+            </Show>
+            {/* tabindex -1: a click in the document puts the keyboard here, so Ctrl+F reaches the editor's keys. */}
+            <div class="editor-preview-content" tabindex="-1" ref={(el) => find.setContent(el)}>
                 <Markdown
                     textAtom={() => props.text()}
                     contentClass="editor-preview-markdown-content"

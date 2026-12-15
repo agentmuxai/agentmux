@@ -260,7 +260,7 @@
     "access.free.alsoRoute": "Also free models through OpenRouter with your own key; their providers may keep or train on prompts.",
     "login.authorize": "1 · Authorize in your browser",
     "login.authorizeOnly": "Authorize in your browser",
-    "login.authorizeHint": "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:",
+    "login.authorizeHint": "No browser opened? Use Open link to open the sign-in page, or copy this link and open it yourself:",
     "login.openLink": "Open link",
     "login.copyLink": "Copy link",
     "login.deviceCodeHint": "The page asks for this code:",

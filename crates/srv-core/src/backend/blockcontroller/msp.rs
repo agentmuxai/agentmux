@@ -376,6 +376,20 @@ impl MspController {
         Ok(())
     }
 
+    /// The shell tool runs inside a Windows sandbox that needs a one-time setup: say so in the pane when it has not run.
+    #[cfg(windows)]
+    fn note_unready_sandbox(&self, cli_command: &str) {
+        let (cli, outlet) = (cli_command.to_string(), self.outlet());
+        tokio::spawn(async move {
+            if super::msp_sandbox::needs_setup(&cli).await {
+                outlet.write(&super::msp_sandbox::setup_required_line());
+            }
+        });
+    }
+
+    #[cfg(not(windows))]
+    fn note_unready_sandbox(&self, _cli_command: &str) {}
+
     /// Spawn `muse serve` and send `initialize`; the stdout reader carries
     /// the handshake on (`MspSession`).
     fn spawn_process(&self, cli_command: String, cli_args: Vec<String>, launch: Launch) -> Result<(), String> {
@@ -436,21 +450,8 @@ impl MspController {
             });
         }
 
-        let block_id_stdin = self.block_id.clone();
-        tokio::spawn(async move {
-            let mut stdin = tokio::io::BufWriter::new(stdin);
-            while let Some(line) = msg_rx.recv().await {
-                let written = async {
-                    stdin.write_all(line.as_bytes()).await?;
-                    stdin.write_all(b"\n").await?;
-                    stdin.flush().await
-                };
-                if let Err(e) = written.await {
-                    tracing::error!(block_id = %block_id_stdin, error = %e, "[msp] stdin write error");
-                    break;
-                }
-            }
-        });
+        self.note_unready_sandbox(&cli_command);
+        spawn_stdin_writer(self.block_id.clone(), stdin, msg_rx);
 
         let outlet = self.outlet();
         let (mstore, event_bus) = (self.mstore.clone(), self.event_bus.clone());
@@ -537,6 +538,24 @@ impl MspController {
     }
 }
 
+/// Writes each line to `muse serve`'s stdin, one per line, until the channel closes or a write fails.
+fn spawn_stdin_writer(block_id: String, stdin: tokio::process::ChildStdin, mut msg_rx: mpsc::Receiver<String>) {
+    tokio::spawn(async move {
+        let mut stdin = tokio::io::BufWriter::new(stdin);
+        while let Some(line) = msg_rx.recv().await {
+            let written = async {
+                stdin.write_all(line.as_bytes()).await?;
+                stdin.write_all(b"\n").await?;
+                stdin.flush().await
+            };
+            if let Err(e) = written.await {
+                tracing::error!(block_id = %block_id, error = %e, "[msp] stdin write error");
+                break;
+            }
+        }
+    });
+}
+
 /// Where and how a process is started, read from the pane's meta.
 struct Launch {
     working_dir: String,
@@ -567,7 +586,12 @@ impl Controller for MspController {
             |raw| {
                 let path = env_vars.get("PATH").map(String::as_str);
                 let lookup = |k: &str| env_vars.get(k).cloned().or_else(|| std::env::var(k).ok());
-                super::msp_protocol::msp_mcp_servers(&raw, |c| super::acp_mcp::resolve_command(c, path), lookup)
+                // The address of srv is in srv's own environment, not in the agent's `cmd:env`: `agentmux-mcp` needs it too.
+                let mut mcp_env = env_vars.clone();
+                if let Ok(url) = std::env::var("AGENTMUX_LOCAL_URL") {
+                    mcp_env.entry("AGENTMUX_LOCAL_URL".to_string()).or_insert(url);
+                }
+                super::msp_protocol::msp_mcp_servers(&raw, &mcp_env, |c| super::acp_mcp::resolve_command(c, path), lookup)
             },
         );
         self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume })
