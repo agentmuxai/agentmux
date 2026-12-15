@@ -38,6 +38,8 @@ mod identity_delete;
 pub(crate) use identity_delete::delete_identity_account;
 mod endpoint;
 mod instance;
+#[cfg(test)]
+pub(crate) use instance::delete_agent_instance;
 mod session;
 pub(crate) mod seat;
 #[cfg(test)]

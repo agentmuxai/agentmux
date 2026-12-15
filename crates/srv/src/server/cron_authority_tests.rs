@@ -107,6 +107,19 @@ mod deleting {
     }
 
     #[tokio::test]
+    async fn deleting_the_agent_through_its_instance_pauses_its_jobs_too() {
+        let state = state();
+        let mut def = crate::backend::storage::agents::test_agent_def("uid-orla", "orla", "claude", "host", 1, "");
+        def.slug = "orla".to_string();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        seed_job(&state, "made", "someone", "uid-someone", "uid-orla");
+        let cmd = crate::backend::rpc_types::CommandDeleteAgentInstanceData { id: "uid-orla".to_string() };
+        let out = crate::server::agent_handlers::instance::delete_agent_instance(&state, cmd).await.unwrap();
+        assert!(out.deleted);
+        assert!(!enabled(&state, "made"), "the deleted agent's job no longer fires");
+    }
+
+    #[tokio::test]
     async fn a_job_already_paused_is_left_and_nothing_is_reported() {
         let state = state();
         seed_job(&state, "made", "someone", "uid-someone", "uid-orla");
