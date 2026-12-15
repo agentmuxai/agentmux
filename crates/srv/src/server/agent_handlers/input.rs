@@ -401,6 +401,10 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
     }
     // From the connection, before anything else runs (composer_origin.rs).
     let origin = super::composer_origin::composer_origin(ctx, cmd.hidden.unwrap_or(false) || cmd.system.unwrap_or(false))?;
+    // The person typing: a background Dreams pass waits while they are at the machine.
+    if origin == crate::backend::blockcontroller::health::TurnOrigin::User {
+        crate::server::app_api::person_activity::note(agentmux_common::time::now_ms());
+    }
     tracing::info!(block_id = %cmd.blockid, "AgentInput");
     // Authoritative hidden-window gate for ambient digest reads
     // (next_prompt_suggestion / activity_summary / activity_watcher)

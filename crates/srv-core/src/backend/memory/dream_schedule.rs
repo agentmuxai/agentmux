@@ -133,6 +133,25 @@ pub fn pick(candidates: &[Candidate], s: &Signals) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// How long after the person last typed to an agent they still count as using the machine.
+pub const PERSON_ACTIVE_WINDOW_MS: i64 = 5 * 60_000;
+/// The processor use, in percent of all cores, from which the machine counts as busy.
+pub const HOST_BUSY_CPU_PERCENT: f32 = 80.0;
+/// The share of memory that must be free: below one in ten the machine counts as busy.
+pub const HOST_MIN_FREE_MEMORY_DIVISOR: u64 = 10;
+
+/// Whether the person is using the machine: they typed to an agent in the last `PERSON_ACTIVE_WINDOW_MS`. A time in the
+/// future (a clock that moved back) counts as active; no input yet since srv started does not.
+pub fn person_active(last_typed_ms: Option<i64>, now_ms: i64) -> bool {
+    last_typed_ms.is_some_and(|at| now_ms.saturating_sub(at) < PERSON_ACTIVE_WINDOW_MS)
+}
+
+/// Whether the machine is too busy for a background pass: processor use at or over `HOST_BUSY_CPU_PERCENT`, or less than a
+/// tenth of its memory free. A machine that reports no memory (`total_bytes` of 0) is judged by its processor alone.
+pub fn host_under_load(cpu_percent: f32, available_bytes: u64, total_bytes: u64) -> bool {
+    cpu_percent >= HOST_BUSY_CPU_PERCENT || (total_bytes > 0 && available_bytes < total_bytes / HOST_MIN_FREE_MEMORY_DIVISOR)
+}
+
 /// Whether the nightly sweep (T4) is due for a memory: its last sweep was on an earlier local day. Days are counted
 /// in the person's local time by the caller, so the sweep follows their day, not UTC.
 pub fn nightly_due(last_sweep_local_day: Option<i64>, today_local_day: i64) -> bool {

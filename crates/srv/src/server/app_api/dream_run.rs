@@ -86,6 +86,16 @@ pub(crate) struct Settings {
     pub mode: Option<Mode>,
     pub via: Via,
     pub check_model: String,
+    /// What is true of the machine now (set by the loop each round, never a setting): the person using it, the load.
+    pub live: Live,
+}
+
+/// The facts about the machine a round of the loop reads (SPEC_DREAMS_V2 §7.3): they hold a background pass, never one a
+/// person asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Live {
+    pub person_active: bool,
+    pub host_under_load: bool,
 }
 
 impl Default for Settings {
@@ -97,6 +107,7 @@ impl Default for Settings {
             mode: None,
             via: Via::Cli,
             check_model: BEDROCK_CHECKER.to_string(),
+            live: Live::default(),
         }
     }
 }
@@ -125,6 +136,7 @@ pub(crate) fn settings_from_extra_with(extra: &std::collections::HashMap<String,
         },
         via,
         check_model: text(SETTING_CHECK_MODEL).unwrap_or(d.check_model),
+        live: Live::default(),
     }
 }
 
@@ -304,6 +316,8 @@ where
     let signals = Signals {
         paused: !settings.enabled,
         pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING),
+        person_active: settings.live.person_active,
+        host_under_load: settings.live.host_under_load,
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
         fleet_cap_micro_usd: Some(dream_budget::FLEET_DAY_MICRO_USD),
         fleet_spent_micro_usd: spend.fleet,
@@ -670,6 +684,23 @@ async fn call_cli(c: Call, prompt: String) -> Result<ModelAnswer, CallFailed> {
     dream_model::invoke(&Route { cli_path, model: c.model, config_dir: c.config_dir }, &prompt).await
 }
 
+/// The person's typing and the machine's load, as they are now. The load is sampled once a round (a minute apart), and the first
+/// round after srv starts reads no processor figure yet, which counts as not busy.
+fn read_live(now_ms: i64) -> Live {
+    use crate::backend::memory::dream_schedule::{host_under_load, person_active};
+    static SYSTEM: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
+    let busy = match SYSTEM.lock() {
+        Ok(mut guard) => {
+            let sys = guard.get_or_insert_with(sysinfo::System::new);
+            sys.refresh_cpu_usage();
+            sys.refresh_memory();
+            host_under_load(sys.global_cpu_usage(), sys.available_memory(), sys.total_memory())
+        }
+        Err(_) => false,
+    };
+    Live { person_active: person_active(super::person_activity::last_typed_ms(), now_ms), host_under_load: busy }
+}
+
 /// Queue the nightly sweeps that are due, at most once in `NIGHTLY_SCAN_EVERY_MS`. A scan that finds the queue full of the same
 /// agents again adds nothing: each agent has one sweep a local day and none while one of its dreams is open.
 fn scan_for_nightly(state: &AppState, now_ms: i64) {
@@ -687,11 +718,12 @@ fn scan_for_nightly(state: &AppState, now_ms: i64) {
 
 /// One round of the loop: nothing happens while Dreams are off.
 pub(crate) async fn tick(state: &AppState) {
-    let settings = settings(state);
+    let mut settings = settings(state);
     if !settings.enabled {
         return;
     }
     let now = agentmux_common::time::now_ms();
+    settings.live = read_live(now);
     let ended = sweep_interrupted(state, now, STALE_AFTER_MS);
     if ended > 0 {
         tracing::warn!(ended, "dream pass: ended passes that ran past the limit");

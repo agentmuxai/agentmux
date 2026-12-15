@@ -584,3 +584,23 @@ async fn an_agents_daily_budget_and_the_fleets_hold_a_queued_dream_and_send_noth
     let got = run_next(&state, &on(), NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }).await.unwrap();
     assert_eq!(got, Some((id, End::Ready { ops: 1, dropped: 0 })), "under both budgets it runs");
 }
+
+/// A background pass waits while the person is at the machine or the machine is busy, and stays queued for a later round;
+/// one the person asked for does not.
+#[tokio::test]
+async fn a_background_pass_waits_for_a_quiet_machine_and_a_requested_one_does_not() {
+    let (_tmp, state) = seeded();
+    let nightly = queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).unwrap();
+    for live in [Live { person_active: true, ..Live::default() }, Live { host_under_load: true, ..Live::default() }] {
+        let busy = Settings { live, ..on() };
+        let got = run_next(&state, &busy, NOW, own(&state), must_not_be_called).await.unwrap();
+        assert!(got.is_none(), "nothing ran for {live:?}");
+        assert_eq!(state.id_store.dream_get(&nightly).unwrap().unwrap().state, dstate::QUEUED, "{live:?}");
+    }
+
+    let (_tmp, state) = seeded();
+    let asked = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let busy = Settings { live: Live { person_active: true, host_under_load: true }, ..on() };
+    let got = run_next(&state, &busy, NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }).await.unwrap();
+    assert_eq!(got.map(|(id, _)| id), Some(asked), "a person's own request runs whatever the machine is doing");
+}
