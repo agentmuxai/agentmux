@@ -22,14 +22,15 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    // As wide as its columns need, so a row's line runs under the last button when the pane scrolls sideways.
-    width: max-content;
-    min-width: 100%;
+    // The pane's width, and never narrower than the columns need (the Passes column is as wide as its widest chip), so a
+    // row's line runs under the last button when the pane scrolls sideways.
+    width: 100%;
+    min-width: min-content;
 }
 
 .metrics-row {
     display: grid;
-    grid-template-columns: minmax(7rem, 1.4fr) 5.5rem minmax(8rem, 1.4fr) 8.5rem 4.5rem 4rem minmax(12rem, 1.4fr) minmax(8.5rem, 1fr) 9rem;
+    grid-template-columns: minmax(7rem, 1.4fr) 5.5rem minmax(8rem, 1.4fr) 8.5rem 4.5rem 4rem minmax(min-content, 1.4fr) minmax(8.5rem, 1fr) 9rem;
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1-5);
