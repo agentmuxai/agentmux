@@ -1,5 +1,33 @@
 # AgentMux Version History
 
+## 0.60.79 — 2026-12-14
+
+- The app's window opens its socket with a single-use ticket it asks srv for with its own credential (step 1b of giving the window its own credential)
+- Toasts: copy, close and pin share one box and one row, centred on the title's first line, and the title keeps the width they do not use
+- Dreams: a background pass waits while the person is typing to an agent or the machine is busy; a pass the person asks for does not
+- DeepSeek Harness agents and the product default run deepseek-flash (DeepSeek V4.1 Flash)
+- The app's launcher uses a credential of its own for its notification connection, the host reports its version when it registers with srv, and a dev build's discovery file carries the window's credential for test harnesses
+- Retirement of lost agents, step R1a: the idle rules and the record of proposals, keeps and retirements. Spec: docs/specs/SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md
+- fix(move-in): pluralise the withheld secret count in the import report
+- fix(move-in): the notice card says a timeout waits for an answer
+- fix(move-in): keep the dream fact separator off a wrapped line
+- fix(browser): no doubled spaces in the zoom no-size message; spec names viewport
+- Move in's ongoing list puts a gap between each store's checkbox and its name, and a store read from the folders you add says so instead of 'not found'
+- Retiring lost agents, step R1b: Agents retire, retire_keep, retire_now, retire_restore and retired; a countdown that runs out stops the agent, writes its archive and hides it (reversible); the rules propose only when agents:retire:auto is on
+- task dev prefers the pinned CEF runtime and refuses a stale local build
+- Move in summary stays readable in a narrow split pane at zoom 125%
+- Move in: stream JSONL session reads and keep a per-file parse report for skipped lines
+- A stray console Ctrl+C no longer ends the window's renderers or quits the host (a launcher-started host ignores it, and so do its children); a data: address (the recovery page) is no longer turned into a web search
+- Move in dream separator uses a non-breaking space so it never wraps alone
+- polish the window-tab switch cover animation: keep its fade and mark on the compositor and hold heavy update work for the reveal
+- The Vault form no longer says a key is required once it has a value, such as one a Move in request starts with
+- A Copilot Login Again on an account other agents use signs in to an account of its own, so the shared account's folder never gains another GitHub user
+- Move in: a Settings row to open the pane and read Copilot CLI's events.jsonl sessions
+- fix(move-in): wrap the long report path so the Move in pane no longer scrolls sideways at 360px
+- Retiring lost agents, step R1c: My Agents shows the agents counting down to retirement with Keep, and the retired agents with Restore
+- Move in: publish an imported transcript atomically and parse each shared source once
+- fix(agent): offer Use an existing account for a signed-out agent's linked account
+
 ## 0.60.78 — 2026-12-14
 
 - Headless on Windows: the logon task runs the install's current folder, so an upgrade starts the new version instead of the old one again
