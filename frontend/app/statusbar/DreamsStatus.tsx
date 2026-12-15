@@ -10,8 +10,9 @@
  * `dreams-pulse.ts` when they change.
  */
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { openViewForPerson } from "@/app/deeplinks/open-view";
+import { agentPickerBlockDef } from "@/app/view/agent/agent-picker-blockdef";
 import { t } from "@/app/i18n/i18n";
+import { openPane } from "@/app/store/palette-open-pane";
 import { openMemory } from "@/app/store/section-panes";
 import { dreamsPulse, pulseShown, startDreamsPulse, timeLeft } from "./dreams-pulse";
 import { StatusChip } from "./StatusChip";
@@ -25,17 +26,23 @@ function leftText(endsAtMs: number, now: number): string {
 export const DreamsStatus = (): JSX.Element => {
     onMount(startDreamsPulse);
     // The countdown's text moves by the minute; this clock runs only while one counts down.
-    const [now, setNow] = createSignal(Date.now());
+    const [tick, setTick] = createSignal(0);
     createEffect(() => {
         if (dreamsPulse().retiring === 0) return;
-        const timer = setInterval(() => setNow(Date.now()), 60_000);
+        const timer = setInterval(() => setTick((n) => n + 1), 60_000);
         onCleanup(() => clearInterval(timer));
     });
     const open = async (): Promise<void> => {
         if (dreamsPulse().running > 0) return openMemory("dreams");
-        return openViewForPerson("agent");
+        // The picker pane, as the bar's Agent button opens it (the open of the bare view finds no pane to show when none is open).
+        await openPane(agentPickerBlockDef());
     };
-    const left = () => leftText(dreamsPulse().endsAtMs ?? now(), now());
+    // The clock is read when the text is drawn, never kept: a text drawn right after a countdown starts is not an old tick's.
+    const left = () => {
+        tick();
+        const at = Date.now();
+        return leftText(dreamsPulse().endsAtMs ?? at, at);
+    };
     const retiringText = () => t("statusbar.dreams.retiring", { n: String(dreamsPulse().retiring), left: left() });
     const tip = () => {
         const p = dreamsPulse();

@@ -21,7 +21,8 @@ vi.mock("./dreams-pulse", async (orig) => ({
     startDreamsPulse: () => h.started(),
 }));
 vi.mock("@/app/store/section-panes", () => ({ openMemory: (...a: unknown[]) => h.openMemory(...a) }));
-vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: (...a: unknown[]) => h.openView(...a) }));
+vi.mock("@/app/store/palette-open-pane", () => ({ openPane: (...a: unknown[]) => h.openView(...a) }));
+vi.mock("@/app/view/agent/agent-picker-blockdef", () => ({ agentPickerBlockDef: () => ({ meta: { view: "agent" } }) }));
 
 import { DreamsStatus } from "./DreamsStatus";
 
@@ -58,6 +59,18 @@ describe("DreamsStatus", () => {
         expect(document.querySelector(".status-dreams-total")?.textContent).toBe("3");
     });
 
+    it("reads the clock when it draws, so a countdown that starts in a window open for a while shows its whole hours", () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            render(() => <DreamsStatus />);
+            vi.setSystemTime(Date.now() + 10 * 60_000);
+            h.state![1](pulse(0, 1, 24));
+            expect(screen.getByTestId("status-dreams-retiring").textContent).toBe("1 retiring · 24 h");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("draws only the part that applies", () => {
         h.state![1](pulse(0, 3, 0.5));
         render(() => <DreamsStatus />);
@@ -77,7 +90,7 @@ describe("DreamsStatus", () => {
         h.state![1](pulse(0, 1, 5));
         render(() => <DreamsStatus />);
         fireEvent.click(screen.getByTestId("status-dreams"));
-        await vi.waitFor(() => expect(h.openView).toHaveBeenCalledWith("agent"));
+        await vi.waitFor(() => expect(h.openView).toHaveBeenCalledWith({ meta: { view: "agent" } }));
         expect(h.openMemory).not.toHaveBeenCalled();
     });
 
