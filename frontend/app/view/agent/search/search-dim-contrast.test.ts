@@ -66,6 +66,6 @@ describe("the stylesheet paints what is measured", () => {
         const rule = sheet.match(/\.agent-node-search-match\s*\{([^}]*)\}/);
         expect(rule, "the row rule").toBeTruthy();
         expect(rule![1]).not.toMatch(/background/);
-        expect(sheet).toMatch(/prefers-reduced-motion:\s*reduce\)\s*\{\s*\.agent-node-search-match\s*\{\s*animation:\s*none/);
+        expect(rule![1]).toMatch(/when-motion-reduced\(feedback\)\s*\{\s*animation:\s*none/);
     });
 });

@@ -62,10 +62,15 @@
     // === Search-match row ===
     // The row the search is on says so with a gutter bar and a brief ring that fades; the row itself is never
     // tinted (the words are what is highlighted, below), and the bar is an inset shadow so nothing moves. Reduced
-    // motion keeps the bar and drops the ring's animation.
+    // motion (the motion policy's) keeps the bar and drops the ring's animation.
     .agent-node-search-match {
         box-shadow: inset 3px 0 0 var(--find-current-bg);
         animation: search-match-ring calc(var(--duration-slow) * 3) var(--ease-out);
+
+        // Feedback motion: the motion policy says when it is reduced (SPEC_MOTION_TIERS_AND_STYLESHEET_DRY §4.6).
+        @include mixins.when-motion-reduced(feedback) {
+            animation: none;
+        }
     }
 
     @keyframes search-match-ring {
@@ -76,12 +81,6 @@
         to {
             outline: 2px solid transparent;
             outline-offset: -2px;
-        }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .agent-node-search-match {
-            animation: none;
         }
     }
 
