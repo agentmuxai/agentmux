@@ -986,25 +986,6 @@
     }
   },
   {
-    "command": "agent:memory:dreams_metrics",
-    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamsMetricsData",
-    "requestName": "CommandDreamsMetricsData",
-    "requestTs": {
-      "imports": [
-        "CommandDreamsMetricsData"
-      ],
-      "name": "CommandDreamsMetricsData"
-    },
-    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
-    "responseName": "AgentMoveAnswer",
-    "responseTs": {
-      "imports": [
-        "AgentMoveAnswer"
-      ],
-      "name": "AgentMoveAnswer"
-    }
-  },
-  {
     "command": "agent:memory:dream_get",
     "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamGetData",
     "requestName": "CommandDreamGetData",
@@ -1097,6 +1078,25 @@
         "DreamsListResult"
       ],
       "name": "DreamsListResult"
+    }
+  },
+  {
+    "command": "agent:memory:dreams_metrics",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamsMetricsData",
+    "requestName": "CommandDreamsMetricsData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamsMetricsData"
+      ],
+      "name": "CommandDreamsMetricsData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
     }
   },
   {
