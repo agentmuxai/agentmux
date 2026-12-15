@@ -64,6 +64,16 @@ pub(super) async fn auth_middleware(
         return next.run(req).await;
     }
 
+    // A single-use ticket opens the app's socket (`window_credential`): its URL carries the ticket and no key.
+    if let Some(ticket) = super::window_credential::ticket_in(req.uri()) {
+        if !super::window_credential::redeem_ticket(&ticket) {
+            return unauthorized();
+        }
+        req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
+        req.extensions_mut().insert(super::window_credential::Credential::Window);
+        return next.run(req).await;
+    }
+
     let auth_key = req
         .headers()
         .get(AUTH_KEY_HEADER)

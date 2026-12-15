@@ -90,6 +90,11 @@ impl ServiceResponse {
         }
         parsed.get("data").cloned()
     }
+
+    /// A non-empty string field of the reply's `data` ([`Self::data_if_success`]).
+    pub(crate) fn data_string(&self, field: &str) -> Option<String> {
+        self.data_if_success()?.get(field)?.as_str().filter(|v| !v.is_empty()).map(str::to_string)
+    }
 }
 
 /// Build the `/agentmux/service` request body. `uicontext` is always
@@ -183,6 +188,18 @@ mod tests {
 
         let garbage = resp("HTTP/1.1 200 OK\r\n\r\nnot json");
         assert!(garbage.data_if_success().is_none());
+    }
+
+    #[test]
+    fn a_data_string_is_a_non_empty_string_of_a_successful_reply() {
+        let ok = resp("HTTP/1.1 200 OK\r\n\r\n{\"success\":true,\"data\":{\"window_key\":\"k\",\"empty\":\"\",\"n\":1}}");
+        assert_eq!(ok.data_string("window_key").as_deref(), Some("k"));
+        assert_eq!(ok.data_string("empty"), None);
+        assert_eq!(ok.data_string("n"), None);
+        assert_eq!(ok.data_string("missing"), None);
+        let failed = resp("HTTP/1.1 200 OK\r\n\r\n{\"success\":false,\"data\":{\"window_key\":\"k\"}}");
+        assert_eq!(failed.data_string("window_key"), None);
+        assert_eq!(resp("").data_string("window_key"), None);
     }
 
     /// End-to-end against a real socket: the request carries the auth

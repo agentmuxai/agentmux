@@ -52,7 +52,10 @@ const APP_KEY: &str = "agentmux_app";
 /// The commands this lane carries.
 const SET_RECTS: &str = "browser_panes_set_rects";
 const SET_OVERLAY_CLIP: &str = "browser_panes_set_overlay_clip";
-const COMMANDS: &[&str] = &[SET_RECTS, SET_OVERLAY_CLIP];
+/// The window credential srv gave this host (`state.window_key`), to an app window's own main frame. This lane only: the
+/// host's HTTP `/ipc` has no such command, so nothing reaches it with the IPC token alone.
+const GET_WINDOW_KEY: &str = "get_window_key";
+const COMMANDS: &[&str] = &[SET_RECTS, SET_OVERLAY_CLIP, GET_WINDOW_KEY];
 
 /// Why a query the handler took was refused (`onFailure`'s code). The router's
 /// own -1 means no handler took the query at all.
@@ -62,6 +65,8 @@ const NOT_AN_APP_WINDOW: i32 = 403;
 /// A clip the UI thread could not apply (the clip cache was busy on it): the page's HTTP call applies it, waiting
 /// for the cache. Deliberately not the router's -1, which would make the page stop using the lane for every command.
 const CLIP_NOT_APPLIED: i32 = 503;
+/// srv has not given this host a window credential (it has not registered yet, or its registration failed).
+const NO_WINDOW_KEY: i32 = 404;
 
 /// The same values on both sides, or the renderer's messages go unanswered.
 fn config() -> MessageRouterConfig {
@@ -128,7 +133,7 @@ impl BrowserSideHandler for PaneRectsHandler {
     fn on_query_str(
         &self,
         browser: Option<Browser>,
-        _frame: Option<Frame>,
+        frame: Option<Frame>,
         _query_id: i64,
         request: &str,
         _persistent: bool,
@@ -151,6 +156,10 @@ impl BrowserSideHandler for PaneRectsHandler {
             .is_some();
         if from_pane {
             fail(&callback, NOT_AN_APP_WINDOW, "a browser pane can't move or clip panes");
+            return true;
+        }
+        if cmd == GET_WINDOW_KEY {
+            answer_window_key(&self.state, frame.as_ref(), &callback);
             return true;
         }
         if cmd == SET_OVERLAY_CLIP {
@@ -177,6 +186,22 @@ impl BrowserSideHandler for PaneRectsHandler {
             Err(e) => fail(&callback, BAD_REQUEST, &e),
         }
         true
+    }
+}
+
+/// The window credential, to the app window's own main frame: the function that asks is put on an app window's main frame
+/// only, and a browser pane is refused above; the frame is checked here too, and nothing about the page's address is read.
+fn answer_window_key(state: &AppState, frame: Option<&Frame>, callback: &Arc<StdMutex<dyn BrowserSideCallback>>) {
+    if !frame.is_some_and(|f| f.is_main() != 0) {
+        fail(callback, NOT_AN_APP_WINDOW, "the window credential goes to an app window's main frame only");
+        return;
+    }
+    let Some(key) = state.window_key.lock().clone() else {
+        fail(callback, NO_WINDOW_KEY, "this host has no window credential from srv");
+        return;
+    };
+    if let Ok(cb) = callback.lock() {
+        cb.success_str(&serde_json::Value::String(key).to_string());
     }
 }
 
@@ -311,6 +336,14 @@ mod tests {
         assert_eq!(screen(&query(SET_RECTS, "guess"), TOKEN, FORWARD), Some(Err(UNAUTHORIZED)));
         let no_token = serde_json::json!({ "cmd": SET_RECTS, "args": {} }).to_string();
         assert_eq!(screen(&no_token, TOKEN, FORWARD), Some(Err(UNAUTHORIZED)));
+    }
+
+    #[test]
+    fn the_window_credential_is_asked_for_with_the_hosts_token_and_never_with_the_forwarding_one() {
+        let (cmd, _) = screen(&query(GET_WINDOW_KEY, TOKEN), TOKEN, FORWARD).unwrap().unwrap();
+        assert_eq!(cmd, GET_WINDOW_KEY);
+        assert_eq!(screen(&query(GET_WINDOW_KEY, FORWARD), TOKEN, FORWARD), Some(Err(UNAUTHORIZED)));
+        assert_eq!(screen(&query(GET_WINDOW_KEY, "guess"), TOKEN, FORWARD), Some(Err(UNAUTHORIZED)));
     }
 
     #[test]

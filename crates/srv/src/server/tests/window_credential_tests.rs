@@ -77,3 +77,122 @@ async fn the_window_credential_opens_no_other_route() {
     assert_eq!(status_of("GET", "/agentmux/discovery", window_key(), "").await, StatusCode::UNAUTHORIZED);
     assert_eq!(status_of("GET", "/ws", window_key(), "").await, StatusCode::UNAUTHORIZED);
 }
+
+fn uri(text: &str) -> axum::http::Uri {
+    text.parse().unwrap()
+}
+
+fn empty() -> Tickets {
+    Tickets { held: Vec::new() }
+}
+
+#[test]
+fn a_ticket_opens_one_connection_and_is_used_up() {
+    let now = Instant::now();
+    let mut tickets = empty();
+    let ticket = tickets.issue(now);
+    assert!(tickets.redeem(&ticket, now));
+    assert!(!tickets.redeem(&ticket, now), "a second use");
+}
+
+#[test]
+fn a_ticket_that_was_never_issued_or_has_expired_opens_nothing() {
+    let now = Instant::now();
+    let mut tickets = empty();
+    assert!(!tickets.redeem("", now));
+    assert!(!tickets.redeem("never-issued", now));
+    let ticket = tickets.issue(now);
+    assert!(!tickets.redeem(&ticket, now + TICKET_LIFETIME + Duration::from_secs(1)));
+    // Expiry used it up too.
+    assert!(!tickets.redeem(&ticket, now));
+}
+
+#[test]
+fn only_so_many_tickets_wait_and_the_oldest_goes_first() {
+    let now = Instant::now();
+    let mut tickets = empty();
+    let first = tickets.issue(now);
+    let later: Vec<String> = (0..MAX_TICKETS).map(|_| tickets.issue(now)).collect();
+    assert!(!tickets.redeem(&first, now));
+    assert!(tickets.redeem(later.last().unwrap(), now));
+}
+
+#[test]
+fn the_ticket_is_read_from_the_websocket_route_only() {
+    assert_eq!(ticket_in(&uri("/ws?tabid=1&ticket=abc")).as_deref(), Some("abc"));
+    assert_eq!(ticket_in(&uri("/ws?ticket=abc&tabid=1")).as_deref(), Some("abc"));
+    assert_eq!(ticket_in(&uri("/ws?tabid=1")), None);
+    assert_eq!(ticket_in(&uri("/ws")), None);
+    assert_eq!(ticket_in(&uri("/agentmux/service?ticket=abc")), None);
+    assert_eq!(ticket_in(&uri("/api/v1/agents?ticket=abc")), None);
+}
+
+#[test]
+fn the_service_issues_a_ticket_and_refuses_any_other_method_by_name() {
+    let call = |method: &str| WebCallType { service: "window_credential".into(), method: method.into(), uicontext: None, args: vec![] };
+    let answer = handle_service(&call("IssueWsTicket"), Some(Credential::Window));
+    assert!(answer.success);
+    let data = answer.data.unwrap();
+    assert!(data["ticket"].as_str().is_some_and(|t| t.len() >= 64));
+    assert_eq!(data["lifetime_ms"], 10_000);
+    let refused = handle_service(&call("Nope"), Some(Credential::Window));
+    assert_eq!(refused.error.as_deref(), Some("unknown window_credential method: Nope"));
+}
+
+#[test]
+fn a_ticket_is_given_to_the_window_credential_and_to_nothing_else() {
+    let call = WebCallType { service: "window_credential".into(), method: "IssueWsTicket".into(), uicontext: None, args: vec![] };
+    for admitted_by in [None, Some(Credential::Client)] {
+        let answer = handle_service(&call, admitted_by);
+        assert!(!answer.success);
+        assert!(answer.data.is_none());
+    }
+}
+
+#[tokio::test]
+async fn the_service_route_gives_no_ticket_to_the_instance_key() {
+    let issue = r#"{"service":"window_credential","method":"IssueWsTicket"}"#;
+    let req = Request::builder()
+        .uri("/agentmux/service")
+        .method("POST")
+        .header("X-AuthKey", "test-secret-key")
+        .header("Content-Type", "application/json")
+        .body(Body::from(issue))
+        .unwrap();
+    let resp = build_router(test_state()).oneshot(req).await.unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    // A failed answer leaves `success` out of the JSON.
+    assert!(answer["success"].is_null());
+    assert!(answer["error"].as_str().is_some_and(|e| e.contains("own credential only")));
+    assert!(answer["data"].is_null());
+}
+
+#[tokio::test]
+async fn a_ticket_from_the_service_opens_the_socket_once() {
+    let issue = r#"{"service":"window_credential","method":"IssueWsTicket"}"#;
+    let req = Request::builder()
+        .uri("/agentmux/service")
+        .method("POST")
+        .header("X-AuthKey", window_key())
+        .header("Content-Type", "application/json")
+        .body(Body::from(issue))
+        .unwrap();
+    let state = test_state();
+    let resp = build_router(state.clone()).oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let ticket = answer["data"]["ticket"].as_str().unwrap().to_string();
+    let open = |ticket: String| {
+        let state = state.clone();
+        async move {
+            let req = Request::builder().uri(format!("/ws?tabid=t1&ticket={ticket}")).body(Body::empty()).unwrap();
+            build_router(state).oneshot(req).await.unwrap().status()
+        }
+    };
+    // Admitted: what follows is the upgrade the plain request is not (it is anything but the refusal).
+    assert_ne!(open(ticket.clone()).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(open(ticket).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(open("never-issued".to_string()).await, StatusCode::UNAUTHORIZED);
+}

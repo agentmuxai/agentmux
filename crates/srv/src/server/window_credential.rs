@@ -9,11 +9,17 @@
 //! - The **client credential** is made by the launcher for its own notification client and handed to srv in its start-up
 //!   environment, like the other start-up secrets. It is admitted on the websocket route.
 //!
-//! Neither is placed in an environment, a file or a URL. In this step each is admitted exactly as the instance key is on the one
-//! route it is for, and the instance key is still admitted there: no client is refused anything it could do before.
+//! - A **ticket** opens one `/ws` connection: the window asks for one on the service route (`IssueWsTicket`) and its socket's URL
+//!   carries the ticket alone. A ticket is used once and expires a few seconds after it is issued.
+//!
+//! None of them is placed in an environment or a file, and neither credential is in a URL. In this step each credential is admitted
+//! exactly as the instance key is on the one route it is for, and the instance key is still admitted there: no client is refused
+//! anything it could do before.
 
+use crate::backend::service::{WebCallType, WebReturnType};
 use agentmux_common::secret_eq::secret_eq;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// What the launcher puts in srv's environment for its notification client's credential.
 const CLIENT_KEY_VAR: &str = "AGENTMUX_CLIENT_KEY";
@@ -21,6 +27,11 @@ const CLIENT_KEY_VAR: &str = "AGENTMUX_CLIENT_KEY";
 const SERVICE_ROUTE: &str = "/agentmux/service";
 /// The route the client credential is admitted on.
 const SOCKET_ROUTE: &str = "/ws";
+
+/// How long a ticket can be used after it is issued.
+const TICKET_LIFETIME: Duration = Duration::from_secs(10);
+/// The most tickets waiting at once; past it the oldest is dropped.
+const MAX_TICKETS: usize = 64;
 
 /// Which credential admitted a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +74,70 @@ fn admits_with(held: &Credentials, presented: &str, path: &str) -> Option<Creden
     }
     let client = held.client.as_deref()?;
     (path == SOCKET_ROUTE && secret_eq(presented.as_bytes(), client.as_bytes())).then_some(Credential::Client)
+}
+
+/// The tickets waiting to be used.
+struct Tickets {
+    held: Vec<(String, Instant)>,
+}
+
+static TICKETS: Mutex<Tickets> = Mutex::new(Tickets { held: Vec::new() });
+
+impl Tickets {
+    /// A ticket good until `now` plus its lifetime; past [`MAX_TICKETS`] waiting, the oldest is dropped.
+    fn issue(&mut self, now: Instant) -> String {
+        let ticket = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        self.held.retain(|(_, expires)| *expires > now);
+        if self.held.len() >= MAX_TICKETS {
+            self.held.remove(0);
+        }
+        self.held.push((ticket.clone(), now + TICKET_LIFETIME));
+        ticket
+    }
+
+    /// Whether `presented` is a ticket that was issued and has not been used or expired; it is used up either way.
+    fn redeem(&mut self, presented: &str, now: Instant) -> bool {
+        self.held.retain(|(_, expires)| *expires > now);
+        match self.held.iter().position(|(ticket, _)| secret_eq(presented.as_bytes(), ticket.as_bytes())) {
+            Some(at) => {
+                self.held.remove(at);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+fn tickets() -> std::sync::MutexGuard<'static, Tickets> {
+    TICKETS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The `window_credential` service: the window's one call, for a ticket to open its socket with. `admitted_by` is the credential the
+/// request was admitted with; only the window's gets a ticket.
+pub(crate) fn handle_service(call: &WebCallType, admitted_by: Option<Credential>) -> WebReturnType {
+    if admitted_by != Some(Credential::Window) {
+        return WebReturnType::error("window_credential: a ticket is given to the window's own credential only");
+    }
+    match call.method.as_str() {
+        "IssueWsTicket" => WebReturnType::success(serde_json::json!({
+            "ticket": tickets().issue(Instant::now()),
+            "lifetime_ms": TICKET_LIFETIME.as_millis() as u64,
+        })),
+        other => WebReturnType::error(format!("unknown window_credential method: {other}")),
+    }
+}
+
+/// Whether `presented` is a ticket that was issued and has not been used or expired; it is used up either way.
+pub(crate) fn redeem_ticket(presented: &str) -> bool {
+    tickets().redeem(presented, Instant::now())
+}
+
+/// The ticket a `/ws` request carries in its query, if it carries one.
+pub(crate) fn ticket_in(uri: &axum::http::Uri) -> Option<String> {
+    if uri.path() != SOCKET_ROUTE {
+        return None;
+    }
+    uri.query()?.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == "ticket").map(|(_, value)| value.to_string())
 }
 
 #[cfg(test)]

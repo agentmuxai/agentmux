@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeCommand } from "./ipc";
-import { invokeFastCommand, queryLaneAvailable, resetQueryLane } from "./ipc-query";
+import { invokeFastCommand, invokeLaneOnly, queryLaneAvailable, resetQueryLane } from "./ipc-query";
 
 vi.mock("./ipc", () => ({ invokeCommand: vi.fn(async () => "over-http") }));
 vi.mock("@/perf", () => ({ recordIpcRoundtrip: vi.fn() }));
@@ -78,5 +78,31 @@ describe("invokeFastCommand", () => {
         delete window.__AGENTMUX_IPC_TOKEN__;
         expect(await invokeFastCommand("browser_panes_set_rects", {})).toBe("over-http");
         expect(fn).not.toHaveBeenCalled();
+    });
+});
+
+describe("invokeLaneOnly", () => {
+    it("answers from the lane and never goes over HTTP", async () => {
+        const fn = host((q) => q.onSuccess('"the-key"'));
+        expect(await invokeLaneOnly<string>("get_window_key")).toBe("the-key");
+        expect(JSON.parse(fn.mock.calls[0][0].request)).toEqual({ cmd: "get_window_key", token: "tok", args: {} });
+        expect(invokeCommand).not.toHaveBeenCalled();
+    });
+
+    it("gives null, with no HTTP call, when the window has no lane or no token", async () => {
+        delete window.agentmuxQuery;
+        expect(await invokeLaneOnly("get_window_key")).toBeNull();
+        host((q) => q.onSuccess('"x"'));
+        delete window.__AGENTMUX_IPC_TOKEN__;
+        expect(await invokeLaneOnly("get_window_key")).toBeNull();
+        expect(invokeCommand).not.toHaveBeenCalled();
+    });
+
+    it("gives null, with no HTTP call, when the host refuses or has no answer", async () => {
+        for (const code of [-1, 403, 404]) {
+            host((q) => q.onFailure(code, "refused"));
+            expect(await invokeLaneOnly("get_window_key")).toBeNull();
+        }
+        expect(invokeCommand).not.toHaveBeenCalled();
     });
 });

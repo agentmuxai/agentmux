@@ -53,6 +53,9 @@ type WSEventCallback = (arg0: WSEventType) => void;
 
 type WSAuthOpts = {
     authKey: string;
+    /** Asks srv for a single-use ticket to open one connection with, read again at every connect. When it gives none the
+     *  connection is opened with `authKey`, as before. */
+    ticket?: () => Promise<string | null>;
     windowLabel?: string;
 };
 
@@ -83,6 +86,9 @@ class WSControl {
     authOpts: WSAuthOpts;
     noReconnect: boolean = false;
     onOpenTimeoutId: NodeJS.Timeout = null;
+    /** The ticket the next connection is opened with (`connectWithTicket`). */
+    pendingTicket: string | null = null;
+    gettingTicket: boolean = false;
 
     constructor(
         baseHostPort: string,
@@ -120,7 +126,28 @@ class WSControl {
         }
         this.open = false;
         this.opening = false;
-        this.connectNow("changeEndpoint");
+        void this.connectWithTicket("changeEndpoint");
+    }
+
+    /** `connectNow`, with a ticket asked for first when this connection has a way to ask. */
+    async connectWithTicket(desc: string) {
+        if (!this.authOpts?.ticket) {
+            this.connectNow(desc);
+            return;
+        }
+        if (this.gettingTicket || this.open || this.noReconnect) {
+            return;
+        }
+        this.gettingTicket = true;
+        try {
+            this.pendingTicket = (await this.authOpts.ticket().catch(() => null)) ?? null;
+        } finally {
+            this.gettingTicket = false;
+        }
+        // A connection made while the ticket was awaited stands; a second one would leave it open beside it.
+        if (!this.open && !this.opening) {
+            this.connectNow(desc);
+        }
     }
 
     connectNow(desc: string) {
@@ -130,18 +157,15 @@ class WSControl {
         this.lastReconnectTime = Date.now();
         dlog("try reconnect:", desc);
         this.opening = true;
+        const ticket = this.pendingTicket;
+        this.pendingTicket = null;
         let url = this.baseHostPort + "/ws?tabid=" + this.tabId;
         if (this.authOpts?.windowLabel) {
             url += "&windowLabel=" + encodeURIComponent(this.authOpts.windowLabel);
         }
-        this.wsConn = newWebSocket(
-            url,
-            this.authOpts
-                ? {
-                      [AUTH_KEY_HEADER]: this.authOpts.authKey,
-                  }
-                : null
-        );
+        this.wsConn = ticket
+            ? newWebSocket(url + "&ticket=" + encodeURIComponent(ticket), null)
+            : newWebSocket(url, this.authOpts ? { [AUTH_KEY_HEADER]: this.authOpts.authKey } : null);
         this.wsConn.onopen = (e: Event) => {
             this.onopen(e);
         };
@@ -161,10 +185,14 @@ class WSControl {
             return;
         }
         this.authOpts = { ...this.authOpts, windowLabel: label };
+        if (this.gettingTicket) {
+            // The connection that is waiting for its ticket names the window by the new label when it opens.
+            return;
+        }
         if (this.open || this.opening) {
             this.wsConn?.close();
         } else {
-            this.connectNow("windowLabel");
+            void this.connectWithTicket("windowLabel");
         }
     }
 
@@ -195,7 +223,7 @@ class WSControl {
             dlog(`sleeping ${timeout}s`);
         }
         setTimeout(() => {
-            this.connectNow(String(this.reconnectTimes));
+            void this.connectWithTicket(String(this.reconnectTimes));
         }, timeout * 1000);
     }
 

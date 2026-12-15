@@ -55,6 +55,29 @@ export function queryLaneAvailable(): boolean {
 }
 
 /**
+ * A command the host answers on the lane only, never over HTTP (the window credential). Null when this window has no lane,
+ * or the host refuses the query or has nothing to answer with.
+ */
+export async function invokeLaneOnly<T = unknown>(cmd: string, args: Record<string, unknown> = {}): Promise<T | null> {
+    const query = lane();
+    const token = window.__AGENTMUX_IPC_TOKEN__;
+    if (!query || !token) return null;
+    try {
+        const response = await new Promise<string>((resolve, reject) => {
+            query({
+                request: JSON.stringify({ cmd, token, args }),
+                persistent: false,
+                onSuccess: resolve,
+                onFailure: (code, message) => reject(new QueryFailure(code, message)),
+            });
+        });
+        return JSON.parse(response) as T;
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Run a host command over the lane when this window has one, else over HTTP
  * like `invokeCommand`. The host checks the IPC token on both.
  */

@@ -13,6 +13,7 @@ import { noteSrvConnectionLost, noteSrvConnectionOpened, noteSrvInfoMessage } fr
 import { noteEventsDroppedMessage, noteWSReconnected } from "./resync";
 import { expectOperatorProof, proveOperatorConnection } from "./operator-proof";
 import { RpcApi } from "./rpc-api";
+import { windowSocketTicket } from "./ws-ticket";
 
 let TabRpcClient: TabClient;
 
@@ -41,8 +42,7 @@ function initWshrpc(tabId: string): WSControl {
     const authKey = getApi().getAuthKey();
     // Only the CEF app window has a host auth key; a web-host page has none and
     // must not be named as a window (srv reports a stalled window only to the host).
-    const authOpts = authKey ? { authKey, windowLabel: currentWindowLabel() } : undefined;
-
+    const authOpts = authKey ? { authKey, ticket: windowSocketTicket, windowLabel: currentWindowLabel() } : undefined;
     initGlobalWS(getWSServerEndpoint(), tabId, handleFn, authOpts);
     // Each connection reports its own srvinfo (a reconnect can reach another srv).
     addWSReconnectHandler(noteSrvConnectionOpened);
@@ -58,7 +58,7 @@ function initWshrpc(tabId: string): WSControl {
             connected: () => globalWS?.open === true,
         });
     });
-    globalWS.connectNow("connectWshrpc");
+    void globalWS.connectWithTicket("connectWshrpc");
     TabRpcClient = new TabClient(makeTabRouteId(tabId));
     DefaultRouter.registerRoute(TabRpcClient.routeId, TabRpcClient);
     addWSReconnectHandler(() => {
