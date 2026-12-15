@@ -9,6 +9,7 @@ import { getApi } from "@/util/app-api";
 import { createPrewarmScheduler, setPrewarmLease, type Pressure } from "@/app/store/agent-prewarm";
 import { intentLine, setSwitchReporter, tabIntentId } from "@/app/store/tab-intent";
 import { tabSwitching } from "@/app/store/tab-reveal";
+import { tabSwitchCoverHoldsPanes } from "@/app/store/tab-switch-cover";
 import { windowResizing } from "@/app/platform/window-resize";
 import { scheduleOnSettle } from "@/app/util/settle-detector";
 import { getSettingsKeyAtom } from "@/store/global";
@@ -52,11 +53,19 @@ async function hostPressure(): Promise<Pressure> {
 export const agentPrewarm = createPrewarmScheduler({
     enabled: () => getSettingsKeyAtom("window:prewarmagenttabs")() === true,
     idle: () =>
-        !document.hidden && !tabSwitching() && !windowResizing() && performance.now() - lastInputAt >= PREWARM_QUIET_MS,
+        !document.hidden &&
+        !tabSwitching() &&
+        !tabSwitchCoverHoldsPanes() &&
+        !windowResizing() &&
+        performance.now() - lastInputAt >= PREWARM_QUIET_MS,
     // A hover is a pointer move, so the intent draw does not wait for the pointer to be still.
     intentEnabled: () => getSettingsKeyAtom("window:drawtabonhover")() !== false,
     intentIdle: () =>
-        !document.hidden && !tabSwitching() && !windowResizing() && performance.now() - lastKeyAt >= INTENT_KEY_QUIET_MS,
+        !document.hidden &&
+        !tabSwitching() &&
+        !tabSwitchCoverHoldsPanes() &&
+        !windowResizing() &&
+        performance.now() - lastKeyAt >= INTENT_KEY_QUIET_MS,
     pressure: hostPressure,
     heapBytes: () => (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? null,
     lease: setPrewarmLease,
