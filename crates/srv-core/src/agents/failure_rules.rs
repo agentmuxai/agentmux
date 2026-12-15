@@ -392,8 +392,8 @@ const ROUTE_CREDITS_FIX: &str = "The model route this agent uses answered HTTP 4
 
 /// What Google AI Studio answers (HTTP 402, "Your prepayment credits are depleted") to a Gemini API key whose project has no prepaid
 /// balance there. That balance is AI Studio's own: a Google Cloud credit (a free-trial credit, a grant) does not pay it. Cloud credit
-/// pays Vertex AI, which an Antigravity agent reaches with a Google Cloud project instead of a key.
-const AI_STUDIO_CREDITS_FIX: &str = "The Gemini API key this agent uses bills Google AI Studio's own prepaid balance (HTTP 402: its prepayment credits are depleted), and a Google Cloud credit does not pay it. Add prepaid credit in AI Studio, or run the agent on a Google Cloud project instead of the key: Google Cloud credits apply through Vertex (give the agent a service account kept in the Vault, or use the panel's \"Use a Google Cloud project\"). Messages wait and a turn tries again in a few minutes.";
+/// pays Vertex AI, which an Antigravity agent reaches with a Google Cloud project instead of a key (a service account in the Vault, or the project and Application Default Credentials set in its Environment).
+const AI_STUDIO_CREDITS_FIX: &str = "The Gemini API key this agent uses bills Google AI Studio's own prepaid balance (HTTP 402: its prepayment credits are depleted), and a Google Cloud credit does not pay it. Add prepaid credit in AI Studio, or run the agent on a Google Cloud project instead of the key: Google Cloud credits apply through Vertex (give the agent a service account kept in the Vault with AGY_VERTEX_CREDENTIALS_ENTRY in its Environment, or a Google Cloud project: the Antigravity section of the docs on accounts says how). Messages wait and a turn tries again in a few minutes.";
 
 /// The conversation outgrew the context window.
 fn context_exceeded(ev: &Evidence<'_>) -> Option<AgentFailure> {
