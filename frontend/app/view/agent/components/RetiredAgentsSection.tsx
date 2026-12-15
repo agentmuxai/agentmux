@@ -37,9 +37,73 @@ function when(ms: number | null | undefined): string {
     return ms == null ? "" : new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** The countdowns: each with the date it ends, why, and a Keep. */
+const RetiringList = (props: { rows: Retirement[]; keep: (row: Retirement) => Promise<void> }): JSX.Element => (
+    <>
+        <div class="agent-picker-retire-title">{t("retire.retiringHeader", { n: String(props.rows.length) })}</div>
+        <div class="agent-picker-retire-body" data-testid="agent-retiring-list">
+            <For each={props.rows}>
+                {(row) => (
+                    <div class="agent-picker-retire-row" data-testid={`agent-retiring-${row.agent_id}`}>
+                        <span class="agent-picker-retire-name">{row.agent_name}</span>
+                        <span class="agent-picker-retire-note">{t("retire.retiringOn", { when: when(row.ends_at_ms), reason: row.reason })}</span>
+                        <Button
+                            density="compact"
+                            onClick={() => props.keep(row)}
+                            data-testid={`agent-retire-keep-${row.agent_id}`}
+                            aria-label={t("retire.keepAria", { name: row.agent_name })}
+                        >
+                            {t("retire.keep")}
+                        </Button>
+                    </div>
+                )}
+            </For>
+        </div>
+    </>
+);
+
+/** What was retired: closed until opened, each with a Restore. */
+const RetiredList = (props: { rows: Retirement[]; restore: (row: Retirement) => Promise<void> }): JSX.Element => {
+    const [expanded, setExpanded] = createSignal(false);
+    return (
+        <>
+            <Button
+                variant="row"
+                density="compact"
+                class="agent-picker-hidden-templates-header"
+                aria-expanded={expanded()}
+                onClick={() => setExpanded((v) => !v)}
+                data-testid="agent-retired-toggle"
+            >
+                <span class="agent-picker-hidden-templates-caret">{expanded() ? "▾" : "▸"}</span>
+                <span>{t("retire.retiredHeader", { n: String(props.rows.length) })}</span>
+            </Button>
+            <Show when={expanded()}>
+                <div class="agent-picker-retire-body" data-testid="agent-retired-list">
+                    <For each={props.rows}>
+                        {(row) => (
+                            <div class="agent-picker-retire-row" data-testid={`agent-retired-${row.agent_id}`}>
+                                <span class="agent-picker-retire-name">{row.agent_name}</span>
+                                <span class="agent-picker-retire-note">{t("retire.retiredOn", { when: when(row.retired_at_ms) })}</span>
+                                <Button
+                                    density="compact"
+                                    onClick={() => props.restore(row)}
+                                    data-testid={`agent-retire-restore-${row.agent_id}`}
+                                    aria-label={t("retire.restoreAria", { name: row.agent_name })}
+                                >
+                                    {t("retire.restore")}
+                                </Button>
+                            </div>
+                        )}
+                    </For>
+                </div>
+            </Show>
+        </>
+    );
+};
+
 export const RetiredAgentsSection = (): JSX.Element => {
     const [lists, setLists] = createSignal<Lists>(EMPTY);
-    const [expanded, setExpanded] = createSignal(false);
     const [failed, setFailed] = createSignal<string | null>(null);
 
     let cancelled = false;
@@ -74,62 +138,10 @@ export const RetiredAgentsSection = (): JSX.Element => {
         <Show when={lists().retiring.length > 0 || lists().retired.length > 0}>
             <div class="agent-picker-retire" data-testid="agent-retire-section">
                 <Show when={lists().retiring.length > 0}>
-                    <div class="agent-picker-retire-title">{t("retire.retiringHeader", { n: String(lists().retiring.length) })}</div>
-                    <div class="agent-picker-retire-body" data-testid="agent-retiring-list">
-                        <For each={lists().retiring}>
-                            {(row) => (
-                                <div class="agent-picker-retire-row" data-testid={`agent-retiring-${row.agent_id}`}>
-                                    <span class="agent-picker-retire-name">{row.agent_name}</span>
-                                    <span class="agent-picker-retire-note">
-                                        {t("retire.retiringOn", { when: when(row.ends_at_ms), reason: row.reason })}
-                                    </span>
-                                    <Button
-                                        density="compact"
-                                        onClick={() => void act("retire_keep", row)}
-                                        data-testid={`agent-retire-keep-${row.agent_id}`}
-                                        aria-label={t("retire.keepAria", { name: row.agent_name })}
-                                    >
-                                        {t("retire.keep")}
-                                    </Button>
-                                </div>
-                            )}
-                        </For>
-                    </div>
+                    <RetiringList rows={lists().retiring} keep={(row) => act("retire_keep", row)} />
                 </Show>
                 <Show when={lists().retired.length > 0}>
-                    <Button
-                        variant="row"
-                        density="compact"
-                        class="agent-picker-hidden-templates-header"
-                        aria-expanded={expanded()}
-                        onClick={() => setExpanded((v) => !v)}
-                        data-testid="agent-retired-toggle"
-                    >
-                        <span class="agent-picker-hidden-templates-caret">{expanded() ? "▾" : "▸"}</span>
-                        <span>{t("retire.retiredHeader", { n: String(lists().retired.length) })}</span>
-                    </Button>
-                    <Show when={expanded()}>
-                        <div class="agent-picker-retire-body" data-testid="agent-retired-list">
-                            <For each={lists().retired}>
-                                {(row) => (
-                                    <div class="agent-picker-retire-row" data-testid={`agent-retired-${row.agent_id}`}>
-                                        <span class="agent-picker-retire-name">{row.agent_name}</span>
-                                        <span class="agent-picker-retire-note">
-                                            {t("retire.retiredOn", { when: when(row.retired_at_ms) })}
-                                        </span>
-                                        <Button
-                                            density="compact"
-                                            onClick={() => void act("retire_restore", row)}
-                                            data-testid={`agent-retire-restore-${row.agent_id}`}
-                                            aria-label={t("retire.restoreAria", { name: row.agent_name })}
-                                        >
-                                            {t("retire.restore")}
-                                        </Button>
-                                    </div>
-                                )}
-                            </For>
-                        </div>
-                    </Show>
+                    <RetiredList rows={lists().retired} restore={(row) => act("retire_restore", row)} />
                 </Show>
                 <Show when={failed()}>
                     <div class="agent-picker-retire-note" role="alert" data-testid="agent-retire-error">
