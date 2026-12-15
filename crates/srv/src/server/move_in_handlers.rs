@@ -286,7 +286,20 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     })
     .await;
     match joined {
-        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Ok(value)) => {
+            // Agents created before this import have dreaming jobs built against the old checkpoint: rebuild
+            // the record so they pick up the newly imported sessions and their estimate without a reload. The
+            // import itself already succeeded, so a failed refresh is warned about, not reported as its failure.
+            if let Some(plan_id) = value.get("planId").and_then(Value::as_str) {
+                let ready_live = matches!(plan::read_ready(&data_dir, plan_id), Ok(Some(ready)) if ready.undone_ms.is_none());
+                if ready_live {
+                    if let Err(e) = ensure_dreaming(&state, &data_dir, plan_id).await {
+                        tracing::warn!(plan = plan_id, error = %e, "move-in: the dreaming record was not refreshed after the import");
+                    }
+                }
+            }
+            Json(value).into_response()
+        }
         Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the import failed: {e}")),
     }
@@ -1154,5 +1167,73 @@ mod tests {
         assert_eq!(answer["ok"], json!(false));
         assert_eq!(answer["error"], json!("files changed since the pass read them: a.md, b.md"));
         assert_eq!(answer["stale"], json!(["a.md", "b.md"]));
+    }
+
+    /// Agents created before an import keep dreaming jobs built against the old checkpoint until the panel
+    /// reloads: the import itself rebuilds the record, so the job finds its sessions and can run.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_import_after_create_refreshes_the_dreaming_jobs() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let state = crate::server::tests::test_state();
+        let data_dir = get_mux_data_dir();
+        let plan_id = "p-import-refresh";
+        // One real Claude Code session file, as a dry run would have inventoried it.
+        let home = tempfile::tempdir().unwrap();
+        let projects = home.path().join(".claude").join("projects").join("-work-site");
+        std::fs::create_dir_all(&projects).unwrap();
+        let line = r#"{"type":"user","sessionId":"s1","cwd":"/work/site","timestamp":"2026-12-01T10:00:00.000Z","uuid":"a","message":{"role":"user","content":"hello"}}"#;
+        let source = projects.join("s1.jsonl");
+        std::fs::write(&source, format!("{line}\n")).unwrap();
+        let mut inv = inventory(plan_id);
+        inv.consent.model = true;
+        inv.sessions[0].path = source.to_string_lossy().into_owned();
+        plan::write(&data_dir, &inv).unwrap();
+        let ready = create::ReadyState {
+            version: create::READY_VERSION,
+            plan_id: plan_id.to_string(),
+            created_ms: 1,
+            undone_ms: None,
+            agents: vec![create::CreatedAgent {
+                proposed_id: "a-1".into(),
+                domain_id: "d-1".into(),
+                domain_name: "Site".into(),
+                definition_id: "def-1".into(),
+                slug: "webby".into(),
+                name: "Webby".into(),
+                provider: "claude_code".into(),
+                workspace: "/w/site".into(),
+                workspace_created: false,
+                instance_stub_id: None,
+                sessions: vec![domains::SessionRef {
+                    tool: "claude_code".into(),
+                    session_id: "s1".into(),
+                    path: source.to_string_lossy().into_owned(),
+                    cwd: Some("/work/site".into()),
+                    started_ms: Some(10),
+                    ended_ms: Some(20),
+                    messages: 1,
+                }],
+                created_ms: 1,
+            }],
+        };
+        plan::write_ready(&data_dir, &ready).unwrap();
+
+        // Before the import the job has no sessions in the store and Dream now is held.
+        let before = ok_json(handle_dreams(State(state.clone()), Json(DreamsBody { plan_id: plan_id.into() })).await, "dreams before").await;
+        let job = &before["dreaming"]["jobs"][0];
+        assert_eq!(job["estimate"]["sessionsFound"], json!(0));
+        assert_eq!(job["canRun"], json!(false));
+
+        // The import rebuilds the dreaming record itself.
+        let imported = ok_json(handle_ingest(State(state.clone()), Json(IngestBody { plan_id: plan_id.into() })).await, "import").await;
+        assert_eq!(imported["ok"], json!(true));
+        let record = plan::read_dreaming(&data_dir, plan_id).unwrap().expect("the dreaming record was written");
+        assert_eq!(record.jobs[0].estimate.sessions_found, 1, "the job picked up the imported session");
+
+        let after = ok_json(handle_dreams(State(state.clone()), Json(DreamsBody { plan_id: plan_id.into() })).await, "dreams after").await;
+        let job = &after["dreaming"]["jobs"][0];
+        assert_eq!(job["estimate"]["sessionsFound"], json!(1));
+        assert_eq!(job["canRun"], json!(true));
     }
 }
