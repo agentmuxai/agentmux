@@ -528,6 +528,7 @@
     "agentSearchBar.prev": "Previous match ({{primary}}, {{secondary}})",
     "agentSearchBar.next": "Next match ({{primary}}, {{secondary}})",
     "agentSearchBar.dim": "Dim rows that do not match",
+    "agentSearchBar.unseen": "match not shown",
     "agentSearchBar.close": "Close search ({{key}})",
     "agentSeatPanel.close": "Close",
     "session.notice.seconds": "{{seconds}}s",

@@ -709,9 +709,16 @@
     // text still reads at 4.5:1 on its surface, so a theme that cannot reach it at 0.5 sets its own. The words
     // the query finds are washed with `--search-mark-bg`, and the current row's with the stronger one; the
     // text keeps its colour on both, so each wash has to leave 4.5:1.
+    // The find in an agent pane uses its own pair, so the editor's marks keep theirs: `--find-mark-bg` washes the other
+    // matches (a light wash of the warning colour; the text keeps its colour, so it has to leave 4.5:1), and the
+    // current match is `--find-current-bg` with its own dark `--find-current-text`, the same in every theme and apart
+    // from the accent blue and from selection.
     --search-dim-opacity: 0.5;
     --search-mark-bg: color-mix(in srgb, var(--accent-color) 20%, transparent);
     --search-mark-current-bg: color-mix(in srgb, var(--accent-color) 28%, transparent);
+    --find-mark-bg: color-mix(in srgb, var(--warning-color) 22%, transparent);
+    --find-current-bg: rgba(255, 196, 0, 1);
+    --find-current-text: rgb(20, 20, 20);
     --success-bg-subtle:   color-mix(in srgb, var(--success-color) 6%, transparent);
     --success-bg-strong:   color-mix(in srgb, var(--success-color) 16%, transparent);
     --success-bg-heavy:    color-mix(in srgb, var(--success-color) 23%, transparent);
