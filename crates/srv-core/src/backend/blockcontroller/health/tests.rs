@@ -831,6 +831,7 @@ fn a_task_that_lost_the_race_is_not_credited_to_a_later_continuation() {
 fn a_cli_pass_with_no_task_has_no_trigger() {
     let mut inner = TurnActivityTrackerInner {
         session_cost_usd: 0.0,
+        baseline_pending: false,
         active_turn: true,
         exit_code: None,
         provenance: None,
