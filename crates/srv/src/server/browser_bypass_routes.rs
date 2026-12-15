@@ -489,8 +489,8 @@ mod tests {
     }
 
     /// A Vault fill is covered by the grant only in the granted site's own page.
-    #[test]
-    fn a_grant_covers_a_vault_fill_only_in_the_granted_sites_own_page() {
+    #[tokio::test]
+    async fn a_grant_covers_a_vault_fill_only_in_the_granted_sites_own_page() {
         let state = crate::server::tests::test_state();
         let (agent, pane) = ("fill-cover-agent", "fill-cover-pane");
         let site = "https://fill-cover.example.com";
