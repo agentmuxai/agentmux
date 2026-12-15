@@ -21,13 +21,24 @@ import { runMuseSandboxSetup } from "../flows/run-muse-sandbox-setup";
 function WindowsNotice(): JSX.Element {
     const [checks, setChecks] = createSignal(0);
     const [state] = createResource(checks, () => readMuseSandboxState());
+    // The setup button locks while its pane opens (the kit's Button holds until the promise settles) and stays off once
+    // the pane has opened: a second click would start a second setup, and each one raises an administrator prompt.
+    // Checking again turns it back on, for a setup that was cancelled at the prompt.
+    const [opened, setOpened] = createSignal(false);
+    const setup = async () => {
+        if (await runMuseSandboxSetup()) setOpened(true);
+    };
+    const checkAgain = () => {
+        setOpened(false);
+        setChecks(checks() + 1);
+    };
     return (
         <Show when={state() !== "ready"} fallback={<p data-testid="muse-sandbox-ready">{t("museSandbox.ready")}</p>}>
             <p>{museSandboxNote()}</p>
-            <Button tone="quiet" icon="shield-halved" onClick={() => runMuseSandboxSetup()} data-testid="muse-sandbox-setup">
+            <Button tone="quiet" icon="shield-halved" disabled={opened()} onClick={setup} data-testid="muse-sandbox-setup">
                 {t("museSandbox.setup")}
             </Button>
-            <Button tone="quiet" icon="rotate" onClick={() => setChecks(checks() + 1)} data-testid="muse-sandbox-check-again">
+            <Button tone="quiet" icon="rotate" onClick={checkAgain} data-testid="muse-sandbox-check-again">
                 {t("museSandbox.checkAgain")}
             </Button>
         </Show>
