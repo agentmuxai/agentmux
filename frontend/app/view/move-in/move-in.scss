@@ -387,8 +387,9 @@
 .move-in-failures li {
     padding: var(--space-1) 0;
     font-size: var(--text-xs);
-    // A failure must not read as quiet detail next to the made list: the error tone carries it.
-    color: var(--error-color);
+    // A failure must not read as quiet detail next to the made list: the error text tone carries it
+    // (the status-text token, AA-safe as text on every theme, not --error-color itself).
+    color: var(--error-text-color);
     overflow-wrap: anywhere;
 }
 

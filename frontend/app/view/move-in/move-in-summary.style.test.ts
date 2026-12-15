@@ -79,7 +79,7 @@ describe("the Move in summary's narrow layout", () => {
     it("carries a failed agent in the error tone and breaks its long path", () => {
         mount(`<ul class="move-in-failures"><li>Finny: the folder /very/long/path/that/keeps/going/outside/the/pane was not made</li></ul>`);
         const line = getComputedStyle(document.querySelector(".move-in-failures li")!);
-        expect(line.color).toBe("var(--error-color)");
+        expect(line.color).toBe("var(--error-text-color)");
         expect(line.overflowWrap).toBe("anywhere");
     });
 
