@@ -1,6 +1,8 @@
 # Spec: a turn marked by a message that needs the person cannot make dangerous calls until the person confirms
 
-Task #48743 (build #48744). Author Fenn@narko, 2026-11-26; re-read against main at `a329a5205e` on 2026-12-07 (paths, tool table and the person-only proof updated). Status: active. Approved 2026-12-15. Built in three PRs of task #48744 (mark and MuxAPI gate, then the panel and the harness hook, then containers), shadow by default.
+Task #48743 (build #48744). Author Fenn@narko, 2026-11-26; re-read against main at `a329a5205e` on 2026-12-07 (paths, tool table and the person-only proof updated).
+
+**Status:** active. Approved 2026-12-15. Built in three PRs of task #48744 (mark and MuxAPI gate, then the panel and the harness hook, then containers), shadow by default.
 
 ## 1. What this guarantees (the whole public contract)
 
