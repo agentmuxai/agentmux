@@ -62,22 +62,47 @@ const KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 struct Marks {
     held: HashMap<String, Mark>,
     file: Option<PathBuf>,
+    /// How many times the marks changed: a write of an older state never replaces a newer one.
+    version: u64,
+    /// The version last written to the file, shared with the writes that are waiting.
+    written: std::sync::Arc<Mutex<u64>>,
+}
+
+/// The marks as they were after one change, to be written to their file once the lock on the marks is let go.
+struct Snapshot {
+    file: PathBuf,
+    text: String,
+    version: u64,
+    written: std::sync::Arc<Mutex<u64>>,
+}
+
+impl Snapshot {
+    /// Write the file: a write that fails is logged, and the marks stay held in memory.
+    fn write(self) {
+        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        if self.version <= *written {
+            return;
+        }
+        let temp = self.file.with_extension("tmp");
+        match std::fs::write(&temp, &self.text).and_then(|()| std::fs::rename(&temp, &self.file)) {
+            Ok(()) => *written = self.version,
+            Err(error) => tracing::warn!(%error, "[gate] could not write the marks of agents that need the person"),
+        }
+    }
 }
 
 impl Marks {
-    fn set(&mut self, block_id: &str, mark: Mark) {
+    fn set(&mut self, block_id: &str, mark: Mark) -> Option<Snapshot> {
         let now = mark.at_ms;
         self.held.retain(|_, held| now.saturating_sub(held.at_ms) < KEEP_MS);
         self.held.insert(block_id.to_string(), mark);
-        self.save();
+        self.snapshot()
     }
 
-    fn clear(&mut self, block_id: &str) -> bool {
+    /// Whether the agent had a mark, and what to write when it did.
+    fn clear(&mut self, block_id: &str) -> (bool, Option<Snapshot>) {
         let was = self.held.remove(block_id).is_some();
-        if was {
-            self.save();
-        }
-        was
+        (was, if was { self.snapshot() } else { None })
     }
 
     /// Read the marks kept in `file`, and keep writing them there.
@@ -86,16 +111,10 @@ impl Marks {
         self.file = Some(file);
     }
 
-    /// Write the marks to their file: a write that fails is logged, and the marks stay held in memory.
-    fn save(&self) {
-        let Some(file) = &self.file else { return };
-        let written = serde_json::to_string(&self.held).map_err(|e| e.to_string()).and_then(|text| {
-            let temp = file.with_extension("tmp");
-            std::fs::write(&temp, text).and_then(|()| std::fs::rename(&temp, file)).map_err(|e| e.to_string())
-        });
-        if let Err(error) = written {
-            tracing::warn!(error, "[gate] could not write the marks of agents that need the person");
-        }
+    fn snapshot(&mut self) -> Option<Snapshot> {
+        let file = self.file.clone()?;
+        self.version += 1;
+        serde_json::to_string(&self.held).ok().map(|text| Snapshot { file, text, version: self.version, written: self.written.clone() })
     }
 }
 
@@ -113,7 +132,10 @@ pub fn open(file: PathBuf) {
 /// Mark the agent in `block_id`: a message AgentMux could not prove was delivered to it.
 pub fn mark(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms: u64) {
     let mark = Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms };
-    with_marks(|marks| marks.set(block_id, mark));
+    // The file is written after the lock on the marks is let go: a lookup never waits on the disk.
+    if let Some(snapshot) = with_marks(|marks| marks.set(block_id, mark)) {
+        snapshot.write();
+    }
     tracing::info!(block_id, from, trust, "[gate] agent marked: a message that needs the person reached it");
 }
 
@@ -124,7 +146,11 @@ pub fn mark_of(block_id: &str) -> Option<Mark> {
 
 /// Lift the mark on the agent in `block_id`. Whether it had one.
 pub fn clear(block_id: &str) -> bool {
-    with_marks(|marks| marks.clear(block_id))
+    let (was, snapshot) = with_marks(|marks| marks.clear(block_id));
+    if let Some(snapshot) = snapshot {
+        snapshot.write();
+    }
+    was
 }
 
 /// An input reached the agent in `block_id`: the person's own, typed in the agent's pane or sent to every pane from the Swarm, lifts

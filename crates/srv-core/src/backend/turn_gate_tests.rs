@@ -96,9 +96,9 @@ fn the_marks_survive_a_restart_through_their_file() {
     let file = dir.path().join("turn_gate_marks.json");
     let mut first = Marks::default();
     first.open(file.clone());
-    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5 });
-    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6 });
-    first.clear("b2");
+    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5 }).unwrap().write();
+    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6 }).unwrap().write();
+    first.clear("b2").1.unwrap().write();
     let mut second = Marks::default();
     second.open(file);
     assert_eq!(second.held.len(), 1);
