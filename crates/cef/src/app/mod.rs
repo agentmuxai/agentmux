@@ -799,12 +799,20 @@ wrap_app! {
                 //     a local single-user workbench; AgentMux's own UI uses no
                 //     WebRTC, and voice input (getUserMedia audio) is
                 //     unaffected. See feedback_no_os_notices_at_launch.
-                let val = CefString::from(
+                // PROBE ONLY (hollis/cef-160-wayland-probe): extra features to disable.
+                let mut features = String::from(
                     "CalculateNativeWinOcclusion,MediaRouter,PreconnectToSearch,\
                      AutofillServerCommunication,MachPortRendezvousValidatePeerRequirements,\
                      MachPortRendezvousEnforcePeerRequirements,MacAppCodeSignClone,\
                      WebRtcHideLocalIpsWithMdns",
                 );
+                if let Ok(extra) = std::env::var("AGENTMUX_PROBE_DISABLE_FEATURES") {
+                    if !extra.is_empty() {
+                        features.push(',');
+                        features.push_str(&extra);
+                    }
+                }
+                let val = CefString::from(features.as_str());
                 cmd.append_switch_with_value(Some(&key), Some(&val));
                 #[cfg(target_os = "windows")]
                 crate::pane_backend::append_surface_deadline(cmd);
@@ -1035,7 +1043,9 @@ wrap_app! {
                     crate::app::SELECTED_OZONE_PLATFORM.get().map(String::as_str) == Some("wayland");
                 #[cfg(not(target_os = "linux"))]
                 let native_wayland = false;
-                let alpha_capable = process_type.is_none() && (is_transparent || native_wayland);
+                // PROBE ONLY: AGENTMUX_PROBE_OPAQUE=1 forces an opaque surface on native Wayland.
+                let probe_opaque = std::env::var("AGENTMUX_PROBE_OPAQUE").is_ok_and(|v| v == "1");
+                let alpha_capable = process_type.is_none() && !probe_opaque && (is_transparent || native_wayland);
                 if process_type.is_none() {
                     window_settings::WINDOW_ALPHA_ENABLED
                         .store(alpha_capable, std::sync::atomic::Ordering::Relaxed);
