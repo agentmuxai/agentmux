@@ -15,11 +15,13 @@
     margin: var(--space-2) 0;
     // Top and bottom padding belong to the header and the actions below, which stick to the panel's edges.
     padding: 0 var(--space-3);
-    background: var(--modal-bg-color);
-    // The agent waits on this: the attention colour, with a heavy left line
-    // (REPORT_AGENT_ATTENTION_CTA_CONTRAST_AND_TONE_2026_10_10.md §1).
-    border: 1px solid var(--attention-color);
-    border-left-width: 3px;
+    // The frame of the Question class (element/ui/prompt-frame.scss sets the bar colour from `data-prompt-class`): a neutral
+    // body, a 4px bar, and the class header above the agent's own header row. Magenta is the Your turn class's alone.
+    --prompt-pad: var(--space-3);
+    --prompt-pad-y: 0px;
+    background: var(--prompt-surface);
+    border: 1px solid var(--border-color);
+    border-left: 4px solid var(--prompt-edge);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-lg);
     color: var(--main-text-color);
@@ -77,14 +79,9 @@
     flex-shrink: 0;
 }
 
-.agent-question-panel-icon {
-    font-size: var(--text-md);
-}
-
 .agent-question-panel-title {
     font-weight: 600;
     font-size: var(--text-base);
-    color: var(--attention-color);
 }
 
 .agent-question-panel-queue {
