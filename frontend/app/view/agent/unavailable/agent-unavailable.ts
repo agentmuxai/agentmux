@@ -217,7 +217,7 @@ export const ACTION_LABEL_KEY: Record<UnavailableActionId, string> = {
     try_again: "unavailable.action.tryAgain",
     sign_in: "unavailable.action.signIn",
     sign_in_again: "unavailable.action.signInAgain",
-    sign_in_terminal: "unavailable.action.signInTerminal",
+    sign_in_terminal: "unavailable.action.signInWithTerminal",
     use_account: "unavailable.action.useAccount",
     switch_to: "unavailable.action.switchTo",
     switch_account: "unavailable.action.switchAccount",

@@ -468,7 +468,7 @@ describe("the pane's own login", () => {
             expect(a.cliPath).toBe("/cli/venv/bin/hermes");
             expect(a.provider).toMatchObject({ authLoginCommand: ["auth", "add", "nous", "--type", "oauth", "--no-browser"], authCheckCommand: ["auth", "status", "nous"], requiresLoginTty: true });
             expect(a.skipTier1).toBe(false);
-            // "Login via terminal" is still the whole setup, in a terminal.
+            // "Sign in with terminal" is still the whole setup, in a terminal.
             hub.logInAndConfirm.mockClear();
             await status.loginViaTerminal({ retryAfterLogin: false });
             expect(loginArgs().skipTier1).toBe(true);
@@ -493,7 +493,7 @@ describe("the pane's own login", () => {
             expect(hub.resolveProviderCli).not.toHaveBeenCalled();
             expect(loginArgs().containerBlockId).toBe(BLOCK);
             expect(loginArgs().skipTier1).toBe(false);
-            // A terminal of this computer would sign in this computer's Hermes, which the agent never reads: "Login via terminal" is the
+            // A terminal of this computer would sign in this computer's Hermes, which the agent never reads: "Sign in with terminal" is the
             // same sign-in in the container.
             hub.logInAndConfirm.mockClear();
             await status.loginViaTerminal({ retryAfterLogin: false });
@@ -908,7 +908,7 @@ describe("cancelling and using the terminal instead", () => {
             await switched;
             expect(h.status.authNotice()).toBe(
                 "The previous login attempt is taking longer than expected to stop. " +
-                    "Please wait a moment and try “Login via terminal” again."
+                    "Please wait a moment and try “Sign in with terminal” again."
             );
             expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
             gate.resolve({ kind: "not-detected", stage: "link" });

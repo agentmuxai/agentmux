@@ -169,7 +169,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
     // the same "Use terminal instead". Without this, that escape read the
     // resting `false` and called onReady(), silently dropping a retry that
     // WAS owed when a real auth failure was pending — while clicking the
-    // row's own "Login via terminal" in the identical state retried. Same
+    // row's own "Sign in with terminal" in the identical state retried. Same
     // situation, opposite outcome, decided by which entry point the user
     // happened to use. Note this is also a behaviour CHANGE rather than a
     // pre-existing gap: before this PR that handler defaulted to true and
