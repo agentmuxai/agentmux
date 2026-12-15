@@ -16,6 +16,8 @@ needs the instance started with `AGENTMUX_DEV_OPEN_RPC=1` (for example `AGENTMUX
 build honours it, and every other build ignores it. Harnesses that drive the window over the debugging port
 (CDP) are the window and need nothing.
 
+**The instance key opens neither `/ws` nor `/agentmux/service` in a build that is not started this way** (only the methods that prove their caller in their own arguments). With `AGENTMUX_DEV_OPEN_RPC=1` both take it, as the window's credential published in `authkey.dev` (`window_key`) does on the service route.
+
 ## `authfile.ps1`
 
 Helper module sourced by the other scripts. Exports:

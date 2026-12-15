@@ -66,7 +66,7 @@ pub fn introduction(name: &str, provider: &str, container: bool) -> String {
     let label = provider_label(provider);
     let a = article(&label);
     format!(
-        "I'm {name}, {a} {label} agent running in the AgentMux factory. Since this is my first run, I'm supposed to let you know a few ways to get the most out of me here:\n{NO_SETUP}\n{BUILD}\n{browser}\n{VAULT}"
+        "I'm {name}, {a} {label} agent running in the AgentMux factory. Here are a few ways to get the most out of me:\n{NO_SETUP}\n{BUILD}\n{browser}\n{VAULT}"
     )
 }
 
@@ -120,7 +120,7 @@ mod tests {
     /// What the person sees, exactly as the operator approved it (2026-12-09).
     #[test]
     fn the_introduction_is_the_approved_text() {
-        let want = "I'm Lanza, a Claude Code agent running in the AgentMux factory. Since this is my first run, I'm supposed to let you know a few ways to get the most out of me here:\n\
+        let want = "I'm Lanza, a Claude Code agent running in the AgentMux factory. Here are a few ways to get the most out of me:\n\
 - **No setup by hand:** just tell me what you want, like starting another agent, giving your agents their seats (roles and who leads whom), opening a pane, or anything else, and I'll do it.\n\
 - **Build:** ask me to build something. I write a spec, you approve it, and I fan out helper agents to build it (you name them or I do).\n\
 - **Browser:** I can open browser panes and drive them, several at once, for research or checking a page.\n\
@@ -224,7 +224,7 @@ mod tests {
             ("dsh", "a DeepSeek Harness agent"),
             ("muse", "a Muse Code agent"),
         ] {
-            assert!(introduction("Zed", id, false).starts_with(&format!("I'm Zed, {label} running in the AgentMux factory. Since this is my first run")), "{id}");
+            assert!(introduction("Zed", id, false).starts_with(&format!("I'm Zed, {label} running in the AgentMux factory. Here are a few ways to get the most out of me:")), "{id}");
         }
         assert!(introduction("Zed", "mything", true).starts_with("I'm Zed, a Mything agent running in the AgentMux factory."));
     }

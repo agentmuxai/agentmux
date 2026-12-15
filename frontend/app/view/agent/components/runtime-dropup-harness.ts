@@ -8,6 +8,7 @@ import { harnessEffortLevels, harnessPaneOf, isHarnessProvider, pickHarnessOptio
 import { rememberRuntime } from "../remembered-runtime";
 import type { AgentRuntimeConfig } from "../../../agent-model/types";
 import type { AgentRuntimeDropupProps } from "./runtime-dropup-options";
+import { harnessModelLabel } from "./harness-model-label";
 import { routeModelOf } from "./runtime-dropup-routes";
 
 export function createHarnessFacts(
@@ -25,7 +26,7 @@ export function createHarnessFacts(
         const reported = getProvider(props.providerId)?.models ?? [];
         const running = runningModel();
         const own = running && !routeModelOf(props.blockAtom()?.meta);
-        return own && !reported.some((m) => m.value === running) ? [{ value: running, label: running }, ...reported] : reported;
+        return own && !reported.some((m) => m.value === running) ? [{ value: running, label: harnessModelLabel(running) }, ...reported] : reported;
     };
 
     // srv moves the open session to the pick; a refusal is the harness's own words. True when the pick was saved.

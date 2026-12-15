@@ -144,6 +144,8 @@ fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String,
     let child = Command::new(binary)
         .env("AGENTMUX_AUTH_KEY", auth_key)
         .env("AGENTMUX_DATA_DIR", data_dir)
+        // The test drives the service route with the instance key, which only a source-tree build started open admits.
+        .env("AGENTMUX_DEV_OPEN_RPC", "1")
         // Shared data stays with the data folder, never in the real home (srv refuses to start otherwise).
         .env("AGENTMUX_SHARED_DIR", data_dir.join("shared"))
         .env("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER", "1")

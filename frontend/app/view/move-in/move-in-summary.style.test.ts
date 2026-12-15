@@ -66,6 +66,23 @@ describe("the Move in summary's narrow layout", () => {
         expect(button.overflowWrap).toBe("anywhere");
     });
 
+    it("lets a ready-panel action row shrink and break at pane width", () => {
+        mount(
+            `<div class="move-in-ready"><div class="move-in-actions"><button>Undo but keep the agents</button><button>Cancel</button></div></div>`,
+        );
+        const button = getComputedStyle(document.querySelector(".move-in-actions button")!);
+        expect(button.maxWidth).toBe("100%");
+        expect(button.whiteSpace).toBe("normal");
+        expect(button.overflowWrap).toBe("anywhere");
+    });
+
+    it("carries a failed agent in the error tone and breaks its long path", () => {
+        mount(`<ul class="move-in-failures"><li>Finny: the folder /very/long/path/that/keeps/going/outside/the/pane was not made</li></ul>`);
+        const line = getComputedStyle(document.querySelector(".move-in-failures li")!);
+        expect(line.color).toBe("var(--error-text-color)");
+        expect(line.overflowWrap).toBe("anywhere");
+    });
+
     it("wraps the report's long inventory path instead of widening the pane", () => {
         mount(`<p class="move-in-muted move-in-report">Report: /Users/agentxx/.agentmux/agents/demoo/agentmux/.dev-home/00000/dev/default/0000000000000000/data/move-in/0000000000000-00000/inventory.json</p>`);
         const report = getComputedStyle(document.querySelector(".move-in-report")!);

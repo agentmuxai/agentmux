@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{decide, dev_open_from, guard_with, Mode, Verdict};
+use super::{decide, dev_open_for, guard_with, Mode, Verdict};
 use crate::backend::rpc::action_access::EVENT_COMMANDS;
 use crate::backend::rpc::action_access::{OPEN, OWN_PANE};
 use crate::backend::rpc::action_commands::{ALWAYS, LIVE_INPUT, READ_ONLY, UNLESS_OPERATOR};
@@ -167,13 +167,9 @@ fn a_headless_srv_admits_an_unproven_connection_only_with_no_host_and_no_sign_in
 
 #[test]
 fn the_dev_switch_counts_only_in_a_dev_build() {
-    use agentmux_common::RuntimeMode;
-    let dev = || Some(RuntimeMode::Dev { branch: "b".into(), clone_id: None });
-    assert!(dev_open_from(dev(), Some("1")));
-    assert!(!dev_open_from(dev(), None) && !dev_open_from(dev(), Some("0")), "a dev build runs the guard unless asked");
-    for runtime in [Some(RuntimeMode::Installed), Some(RuntimeMode::Portable), None] {
-        assert!(!dev_open_from(runtime, Some("1")), "ignored outside a dev build");
-    }
+    assert!(dev_open_for(true, Some("1")));
+    assert!(!dev_open_for(true, None) && !dev_open_for(true, Some("0")), "a dev build runs the guard unless asked");
+    assert!(!dev_open_for(false, Some("1")), "an installed or portable build ignores it");
     let open = Mode { dev_open: true, ..Default::default() };
     assert_eq!(decide_for("agent.kill-tree", &RpcContext::default(), open), Verdict::Allow);
 }

@@ -5,59 +5,10 @@
 // the pre-split file (SPEC_AGENT_VIEW_SCSS_SPLIT_2026_04_24).
 
 @use "../../../mixins.scss";
+@use "search-bar";
 .agent-view {
     // === In-session Search Bar ===
-
-    // The bar is the top band's controls item (top-band/): the band is the row across the pane's top, so the bar
-    // needs no sticky position or ground of its own.
-    .agent-search-bar {
-        flex: 1 1 auto;
-        min-width: 0;
-        display: flex;
-        align-items: center;
-        gap: var(--space-1);
-    }
-
-    // The band measures a copy of the bar with the field at its narrowest, so the bar is never asked for more room
-    // than it needs.
-    .agent-search-bar--measuring .agent-search-input {
-        flex: 0 0 96px;
-    }
-
-    .agent-search-input {
-        flex: 1;
-        min-width: 0;
-        background: var(--main-bg-color);
-        color: var(--main-text-color);
-        border: 1px solid var(--border-color);
-        border-radius: 0;
-        padding: 3px var(--space-1-5);
-        font-size: var(--text-sm);
-        // A set line height, so the band can be as tall without the bar as with it (_top-band.scss).
-        line-height: 1.2;
-        font-family: inherit;
-        outline: none;
-        transition: border-color var(--duration-decorative-base);
-
-        &:focus {
-            border-color: var(--accent-color);
-        }
-
-        &::placeholder {
-            color: var(--secondary-text-color);
-            opacity: 0.6;
-        }
-    }
-
-    .agent-search-counter {
-        flex-shrink: 0;
-        font-size: var(--text-xs);
-        color: var(--secondary-text-color);
-        white-space: nowrap;
-        min-width: 56px;
-        text-align: right;
-        opacity: 0.75;
-    }
+    @include search-bar.search-bar;
 
     // === Search-match row ===
     // The row the search is on says so with a gutter bar and a brief ring that fades; the row itself is never
