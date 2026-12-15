@@ -520,11 +520,17 @@ fn kill_targets(state: &AppState, label: &str, browser_id: i32) -> Result<(u32, 
 /// The host-namespace PID of a renderer that reported `reported`. On Linux the
 /// Chromium sandbox puts renderers in their own PID namespace, so the PID a
 /// renderer reports is its innermost NSpid: find the descendant of this host
-/// process whose innermost `NSpid` is that value.
+/// process whose innermost `NSpid` is that value *and* whose command line says
+/// it is a Chromium renderer. Descendants outside that namespace (srv, agent
+/// shells) have a single NSpid equal to their real PID, which can collide with
+/// a renderer's inner PID, so the NSpid match alone is not enough to signal.
+/// Returns `None` when there is no such process or more than one (ambiguous),
+/// so the caller refuses rather than terminating a process it cannot name.
 #[cfg(target_os = "linux")]
 fn host_pid_for_renderer(reported: u32) -> Option<u32> {
     let me = std::process::id();
     let entries = std::fs::read_dir("/proc").ok()?;
+    let mut found = Vec::new();
     for entry in entries.flatten() {
         let Some(pid) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
             continue;
@@ -535,16 +541,47 @@ fn host_pid_for_renderer(reported: u32) -> Option<u32> {
         let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
             continue;
         };
-        let inner = status
-            .lines()
-            .find_map(|line| line.strip_prefix("NSpid:"))
-            .and_then(|rest| rest.split_whitespace().last())
-            .and_then(|value| value.parse::<u32>().ok());
-        if inner == Some(reported) && is_descendant_of(pid, me) {
-            return Some(pid);
+        if innermost_nspid(&status) != Some(reported) || !is_descendant_of(pid, me) {
+            continue;
         }
+        let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+            continue;
+        };
+        found.push((pid, cmdline_is_renderer(&cmdline)));
     }
-    None
+    pick_renderer_candidate(&found)
+}
+
+/// The last (innermost) value of the `NSpid:` line of a `/proc/<pid>/status`.
+#[cfg(any(target_os = "linux", test))]
+fn innermost_nspid(status: &str) -> Option<u32> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("NSpid:"))
+        .and_then(|rest| rest.split_whitespace().last())
+        .and_then(|value| value.parse::<u32>().ok())
+}
+
+/// Whether a `/proc/<pid>/cmdline` carries `--type=renderer`. Chromium rewrites
+/// a forked child's argv in place, so the arguments may be NUL-separated or
+/// joined by spaces: split on both.
+#[cfg(any(target_os = "linux", test))]
+fn cmdline_is_renderer(cmdline: &[u8]) -> bool {
+    cmdline
+        .split(|b| *b == 0 || b.is_ascii_whitespace())
+        .any(|arg| arg == b"--type=renderer")
+}
+
+/// From the NSpid-matching descendants `(pid, looks_like_a_renderer)`, the one
+/// PID that may be signalled: exactly one renderer. None or several give `None`.
+#[cfg(any(target_os = "linux", test))]
+fn pick_renderer_candidate(candidates: &[(u32, bool)]) -> Option<u32> {
+    let mut renderers = candidates.iter().filter(|(_, renderer)| *renderer);
+    let first = renderers.next()?;
+    if renderers.next().is_some() {
+        return None;
+    }
+    Some(first.0)
 }
 
 #[cfg(target_os = "linux")]
@@ -651,6 +688,41 @@ wrap_task! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_innermost_nspid_is_the_last_value() {
+        let status = "Name:	chrome
+NSpid:	4242	318	57
+PPid:	1
+";
+        assert_eq!(innermost_nspid(status), Some(57));
+        assert_eq!(innermost_nspid("NSpid:	900
+"), Some(900));
+        assert_eq!(innermost_nspid("Name:	x
+"), None);
+    }
+
+    #[test]
+    fn only_a_renderer_command_line_is_accepted() {
+        assert!(cmdline_is_renderer(b"/opt/agentmux/cef --type=renderer --lang=en-US "));
+        assert!(cmdline_is_renderer(b"cef --type=renderer --lang=en-US"));
+        assert!(!cmdline_is_renderer(b"/opt/agentmux/agentmuxsrv --listen "));
+        assert!(!cmdline_is_renderer(b"cef --type=gpu-process "));
+        assert!(!cmdline_is_renderer(b"cef --type=renderer-extra "));
+        assert!(!cmdline_is_renderer(b""));
+    }
+
+    #[test]
+    fn a_pid_match_that_is_not_a_renderer_is_never_picked() {
+        assert_eq!(pick_renderer_candidate(&[]), None);
+        assert_eq!(pick_renderer_candidate(&[(310, false)]), None);
+        assert_eq!(pick_renderer_candidate(&[(310, false), (4321, true)]), Some(4321));
+        assert_eq!(
+            pick_renderer_candidate(&[(4321, true), (4400, true)]),
+            None,
+            "two renderers with the same inner PID are ambiguous: refuse"
+        );
+    }
 
     fn at(secs: u64) -> Instant {
         Instant::now() + Duration::from_secs(secs)
