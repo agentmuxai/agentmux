@@ -64,10 +64,11 @@ R6. Nothing changes for a pane that is on screen and large enough, apart from th
 
 ### Phase 1: say the truth, and give a way out (no CEF behaviour change)
 
-1. **`Browser open` answer** gains `pane: { width, height, shown }` in CSS pixels, measured after placement, and
-   `shown: false` when the tab is not the active one of its window. When the pane is smaller than 400 x 300, or not
-   shown, the answer adds one line: "this pane is N x M and not on screen: open with floating: true to get a pane
-   that is shown without taking the person's focus". A floating open already reports `placed`.
+1. **`Browser open` answer** gains `viewport: { width, height, shown }` in CSS pixels, measured after placement, and
+   `shown: false` when the tab is not the active one of its window. The answer's `pane` key is already the pane's
+   id, so the size lives under `viewport`. When the pane is smaller than 400 x 300, or not shown, the answer adds
+   a `size_warning` line: "this pane is N x M and not on screen: open with floating: true to get a pane that is
+   shown without taking the person's focus". A floating open already reports `placed`.
 2. **Refusal text.** `PAGE_HIDDEN` becomes: "this pane is in a tab that is not on screen, so it takes no clicks:
    nothing was clicked. Close it and open it again with floating: true (shown without taking the person's focus),
    or ask the person to bring the tab forward." The first half is something the agent can do now.
