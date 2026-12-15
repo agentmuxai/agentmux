@@ -11,16 +11,22 @@
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { isWindows } from "@/util/platformutil";
-import { Show, type JSX } from "solid-js";
+import { createSignal, Show, type JSX } from "solid-js";
 import { museSandboxNote } from "../defaults/muse-sandbox-note";
 import { runMuseSandboxSetup } from "../flows/run-muse-sandbox-setup";
 
 export function MuseSandboxNotice(): JSX.Element {
+    // The button locks while its pane opens (the kit's Button holds until the promise settles) and stays off once the
+    // pane has opened: a second click would start a second setup, and each one raises an administrator prompt.
+    const [opened, setOpened] = createSignal(false);
+    const setup = async () => {
+        if (await runMuseSandboxSetup()) setOpened(true);
+    };
     return (
         <section class="agent-create-panel-text" data-testid="muse-sandbox-notice" aria-label={t("museSandbox.title")}>
             <p>{museSandboxNote()}</p>
             <Show when={isWindows()}>
-                <Button tone="quiet" icon="shield-halved" onClick={() => runMuseSandboxSetup()} data-testid="muse-sandbox-setup">
+                <Button tone="quiet" icon="shield-halved" disabled={opened()} onClick={setup} data-testid="muse-sandbox-setup">
                     {t("museSandbox.setup")}
                 </Button>
             </Show>

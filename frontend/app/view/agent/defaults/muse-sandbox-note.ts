@@ -7,17 +7,18 @@
  * one-time setup that asks for administrator approval, on Linux Bubblewrap and user namespaces, and macOS has its own.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { isLinux, isWindows } from "@/util/platformutil";
 
 /** One or two sentences for the platform: the step and whether it needs administrator rights. */
 export function museSandboxNote(): string {
     if (isWindows()) {
-        return "Muse runs commands in its own sandbox. On Windows that needs a one-time setup, `muse sandbox windows setup`, which asks for administrator approval (a UAC prompt).";
+        return t("museSandbox.note.windows");
     }
     if (isLinux()) {
-        return "Muse runs commands in its own sandbox. On Linux that needs Bubblewrap (bwrap) installed and user namespaces enabled; installing a package or changing that setting needs administrator rights (sudo), and most current distributions already have both.";
+        return t("museSandbox.note.linux");
     }
-    return "Muse runs commands in its own sandbox, which needs no extra step and no administrator rights on macOS.";
+    return t("museSandbox.note.macos");
 }
 
 /** `text` with the platform's note added after it. */
