@@ -98,6 +98,10 @@ export function PanelView(props: { p: PanelParts }): JSX.Element {
                 </p>
             </Show>
 
+            <Show when={flow.step() === "install" && (s.providerId() ?? s.props.template.provider) === "muse"}>
+                <MuseSandboxNotice textOnly />
+            </Show>
+
             <Switch>
                 <Match when={flow.step() === "tools"}>
                     <ToolsStep p={props.p} />

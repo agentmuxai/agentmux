@@ -155,6 +155,7 @@ mod pane_caller;
 mod ws_register;
 mod window_credential;
 mod channel_policy;
+mod turn_gate_layer;
 mod cli_version;
 mod ws_resync;
 mod drone_agent;

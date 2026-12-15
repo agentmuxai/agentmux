@@ -10,6 +10,7 @@ import { getApi } from "@/util/app-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { t } from "@/app/i18n/i18n";
+import type { GmailEarlyInfo } from "@/types/rpc/GmailEarlyInfo";
 
 const PREFIX = "https://www.googleapis.com/auth/";
 
@@ -76,24 +77,61 @@ export function serviceOffered(info: ServiceInfo, clientMode: string | undefined
     return offered.includes(info.service);
 }
 
-let offeredAsked: Promise<string[] | null> | null = null;
+export interface ClientOffer {
+    /** The services AgentMux's own Google client offers in this build, or null when srv doesn't say. */
+    offered: string[] | null;
+    /** Gmail for early users, on a client of its own; null when srv doesn't say. */
+    gmailEarly: GmailEarlyInfo | null;
+}
 
-/** The services AgentMux's own Google client offers in this build, or null when srv doesn't say. The list is
- *  fixed for a running srv, so every row of every account shares one question; an unanswered one is asked again. */
-export function loadOfferedServices(): Promise<string[] | null> {
-    offeredAsked ??= RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).then(
-        (info) => info.offeredServices ?? null,
+let offerAsked: Promise<ClientOffer | null> | null = null;
+
+/** What AgentMux's own Google client offers in this build. It is fixed for a running srv, so every row of every
+ *  account shares one question; an unanswered one is asked again. */
+export function loadClientOffer(): Promise<ClientOffer | null> {
+    offerAsked ??= RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).then(
+        (info): ClientOffer => ({ offered: info.offeredServices ?? null, gmailEarly: info.gmailEarly ?? null }),
         () => null,
-    ).then((offered) => {
-        if (offered == null) offeredAsked = null;
-        return offered;
+    ).then((offer) => {
+        if (offer == null || offer.offered == null) offerAsked = null;
+        return offer;
     });
-    return offeredAsked;
+    return offerAsked;
+}
+
+/** The services AgentMux's own Google client offers in this build, or null when srv doesn't say. */
+export function loadOfferedServices(): Promise<string[] | null> {
+    return loadClientOffer().then((offer) => offer?.offered ?? null);
+}
+
+/** Gmail early access in this build, or null when srv doesn't say. */
+export function loadGmailEarly(): Promise<GmailEarlyInfo | null> {
+    return loadClientOffer().then((offer) => offer?.gmailEarly ?? null);
 }
 
 /** Forget the answer, so the next question goes to srv (tests). */
 export function forgetOfferedServices(): void {
-    offeredAsked = null;
+    offerAsked = null;
+}
+
+/** Whether a Gmail connect runs on the early-access client: the build has it, and the person has not brought a client of their own. */
+export function gmailRunsOnEarlyClient(clientMode: string | undefined, early: GmailEarlyInfo | null): boolean {
+    return early?.available === true && clientMode !== "byo" && clientMode !== "workspace";
+}
+
+/**
+ * Whether Gmail is its own connection for `account`: the build connects Gmail on the early-access client, and
+ * this account is a Drive or Calendar one made on AgentMux's other client, which Gmail is never added to.
+ */
+export function gmailIsOwnConnection(
+    info: ServiceInfo,
+    early: GmailEarlyInfo | null,
+    clientMode: string | undefined,
+    clientId: string | undefined,
+): boolean {
+    if (info.service !== "gmail" || !early?.available) return false;
+    if (clientMode === "byo" || clientMode === "workspace") return false;
+    return clientId !== early.clientId;
 }
 
 /** Whether the account's token covers `scopes`: all, some or none of them. */

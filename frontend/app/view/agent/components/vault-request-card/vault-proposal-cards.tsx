@@ -13,6 +13,8 @@
  */
 
 import { createEffect, createRoot, on, Show, type JSX } from "solid-js";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -57,7 +59,8 @@ export function ProposalCard(props: ProposalCardProps): JSX.Element {
     const isSite = () => p().field === "site" || p().field === "also_sites";
     const title = () => t("vault.proposalCard.title", { agent: clip(c().agent, CLIP.name), field: p().field, label: clip(c().entry_label, CLIP.label) });
     return (
-        <section class="vault-request-card" aria-label={title()} data-testid="vault-proposal-card">
+        <section class="vault-request-card" data-prompt-class={promptClassOf("vault.proposal")} aria-label={title()} data-testid="vault-proposal-card">
+            <PromptHeader class={promptClassOf("vault.proposal")} />
             <h3 class="vault-request-card-title">{title()}</h3>
             <div class="vault-request-card-body">
                 <p data-testid="vault-proposal-now">

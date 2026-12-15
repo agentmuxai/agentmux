@@ -113,3 +113,14 @@ describe("a jekt's delivery tag and meta row", () => {
         }
     });
 });
+
+describe("the Needs-you card's class", () => {
+    it("is a Confirm card: a sensitive jekt that waits for the person", () => {
+        const { container } = render(() => (
+            <JektNeedsYouCard jekt={jekt()} earlier={0} onShow={vi.fn()} onDismiss={vi.fn()} close={vi.fn()} />
+        ));
+        const section = container.querySelector(".jekt-needs-you-card") as HTMLElement;
+        expect(section.getAttribute("data-prompt-class")).toBe("confirm");
+        expect(section.querySelector(".prompt-frame__label")?.textContent).toBe("Confirm");
+    });
+});

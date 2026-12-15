@@ -493,7 +493,7 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                         {u.needs_value ? t("vault.use.fillIn") : u.share ? t("vault.shareCard.allow") : t("vault.use.allowOnce")}
                     </Button>
                     <Show when={u.offer_always && !pickedExpired(u, a)}>
-                        <Button tone="attention" disabled={a.busy() || (!!u.choices?.length && !a.card())} onClick={() => a.decide("always")}>
+                        <Button tone="accent" disabled={a.busy() || (!!u.choices?.length && !a.card())} onClick={() => a.decide("always")}>
                             {alwaysLabel(u)}
                         </Button>
                     </Show>

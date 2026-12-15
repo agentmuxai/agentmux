@@ -406,6 +406,31 @@ pub fn read_dreaming(data_dir: &Path, plan_id: &str) -> Result<Option<super::dre
 
 /// Write `bytes` to `path` through `<path>.part`, renamed the moment it is complete.
 pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, bytes, false)
+}
+
+/// [`write_atomic`] for a file that holds secrets: on Unix the part file is made readable by its owner alone before its
+/// first byte is written (so no other user reads it while it is written, or from a part file a failed write leaves), a
+/// failure to make it so is the write's failure, and a part file a failed write leaves is removed.
+pub(super) fn write_atomic_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, bytes, true)
+}
+
+/// The part file, created for writing; for `private` one that only its owner can read.
+fn create_part(part: &Path, private: bool) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(part)?;
+        // A part file that was already there keeps the mode it had when it is opened: set it before anything is written.
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        return Ok(file);
+    }
+    let _ = private;
+    std::fs::File::create(part)
+}
+
+fn write_atomic_with(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     // One temporary per call: two runs finishing together must not write the same part file.
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -415,12 +440,21 @@ pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    {
-        let mut f = std::fs::File::create(&part)?;
+    let written = create_part(&part, private).and_then(|mut f| {
         f.write_all(bytes)?;
-        f.sync_all()?;
+        f.sync_all()
+    });
+    if let Err(e) = written {
+        if private {
+            let _ = std::fs::remove_file(&part);
+        }
+        return Err(e);
     }
-    std::fs::rename(&part, path)
+    let renamed = std::fs::rename(&part, path);
+    if renamed.is_err() && private {
+        let _ = std::fs::remove_file(&part);
+    }
+    renamed
 }
 
 #[cfg(test)]
@@ -428,6 +462,44 @@ mod tests {
     use super::*;
     use crate::backend::move_in::inventory::{Problem, RowState, SessionRow, Summary, ToolInventory};
     use crate::backend::move_in::stores::Tool;
+
+    /// A private part file is the owner's alone from the moment it exists, whatever the umask makes of a plain create, and
+    /// the file it is renamed to keeps that.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_of_secrets_is_private_from_its_first_byte() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let part = dir.path().join("fresh.part");
+        drop(create_part(&part, true).unwrap());
+        assert_eq!(mode(&part), 0o600, "no byte is written before it is private");
+        // A part file that was already there, readable by others, is made private before it is written to.
+        let stale = dir.path().join("stale.part");
+        std::fs::write(&stale, b"old").unwrap();
+        std::fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(create_part(&stale, true).unwrap());
+        assert_eq!(mode(&stale), 0o600);
+        let out = dir.path().join("secrets.json");
+        write_atomic_private(&out, b"{}").unwrap();
+        assert_eq!(mode(&out), 0o600);
+        assert_eq!(std::fs::read(&out).unwrap(), b"{}");
+        assert!(std::fs::read_dir(dir.path()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".json.part")), "no part file is left");
+    }
+
+    #[test]
+    fn a_failed_private_write_leaves_no_part_file_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        // The target's folder is not there: the part file cannot be made, and the error is the write's.
+        let missing = dir.path().join("nope").join("secrets.json");
+        assert!(write_atomic_private(&missing, b"{}").is_err());
+        // A target that is a folder cannot be renamed over: the write fails, and the secrets stay in no part file.
+        let blocked = dir.path().join("secrets.json");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("x"), b"x").unwrap();
+        assert!(write_atomic_private(&blocked, b"{}").is_err());
+        assert!(std::fs::read_dir(dir.path()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".part")), "no part file is left");
+    }
 
     fn sample() -> Inventory {
         Inventory {

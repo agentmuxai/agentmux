@@ -15,6 +15,8 @@
  */
 
 import { createEffect, createRoot, on, Show, type JSX } from "solid-js";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 
 import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
@@ -57,7 +59,8 @@ export function VaultUseCard(props: { use: UseRequest } & PaneRequestProps): JSX
     const title = promptTitle(props.use);
     const shown = promptTitle(props.use, true);
     return (
-        <section class="vault-request-card" aria-label={title}>
+        <section class="vault-request-card" data-prompt-class={promptClassOf("vault.use")} aria-label={title}>
+            <PromptHeader class={promptClassOf("vault.use")} />
             <h3 class="vault-request-card-title" {...tip(shown === title ? undefined : title)}>
                 {shown}
             </h3>
@@ -79,7 +82,8 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
     const r = props.request;
     const kind = vaultKind(r.kind);
     return (
-        <section class="vault-request-card" aria-label={t("vaultRequestCards.askAria", { agent: r.agent, label: r.label })}>
+        <section class="vault-request-card" data-prompt-class={promptClassOf("vault.request")} aria-label={t("vaultRequestCards.askAria", { agent: r.agent, label: r.label })}>
+            <PromptHeader class={promptClassOf("vault.request")} />
             <h3 class="vault-request-card-title">
                 <Slotted
                     k="vaultRequestCards.askTitle"
@@ -112,7 +116,7 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
                 {/* A page with no host (a Headless instance) can answer the DeepSeek key's request and no other: its route
                     creates that one entry. Anything else waits for the desktop app rather than sending a value nowhere. */}
                 {vaultAvailable() || deepSeekKeyRequestIds().includes(r.id) ? (
-                    <Button tone="accent" onClick={() => openPaneModal(r.block_id || r.pane, RequestForm, { request: r }, { source: "vault-request-form", waits: false, operatorOnly: true })}>
+                    <Button tone="attention" onClick={() => openPaneModal(r.block_id || r.pane, RequestForm, { request: r }, { source: "vault-request-form", waits: false, operatorOnly: true })}>
                         {t("vaultRequestCards.addIt")}
                     </Button>
                 ) : (

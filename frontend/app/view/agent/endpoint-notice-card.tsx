@@ -8,6 +8,8 @@
  * quiet; it goes by itself when the window is over.
  */
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 import { Button } from "@/app/element/ui";
 import { useTick } from "@/app/hook/useTick";
 import type { PaneRequestProps } from "@/app/store/pane-requests";
@@ -35,7 +37,8 @@ export function EndpointNoticeCard(props: { notice: EndpointNoticeEvent } & Pane
         }
     };
     return (
-        <section class="endpoint-notice-card" aria-label={t("endpointNotice.aria")} role="status">
+        <section class="endpoint-notice-card" data-prompt-class={promptClassOf("agent.endpoint-notice")} aria-label={t("endpointNotice.aria")} role="status">
+            <PromptHeader class={promptClassOf("agent.endpoint-notice")} />
             <h3 class="endpoint-notice-card-title">{endpointNoticeText(props.notice)}</h3>
             <p class="endpoint-notice-card-note">
                 {t("endpointNotice.note")}
@@ -48,7 +51,7 @@ export function EndpointNoticeCard(props: { notice: EndpointNoticeEvent } & Pane
             <div class="endpoint-notice-card-actions">
                 <Button onClick={() => props.close()}>{t("endpointNotice.keep")}</Button>
                 <Show when={canUndoEndpoint(props.notice, now())}>
-                    <Button tone="attention" busy={busy()} disabled={busy()} onClick={() => undo()}>
+                    <Button tone="accent" busy={busy()} disabled={busy()} onClick={() => undo()}>
                         {t("endpointNotice.undoIn", { seconds: left() })}
                     </Button>
                 </Show>

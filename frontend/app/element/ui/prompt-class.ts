@@ -71,6 +71,8 @@ export const PROMPT_CARDS = {
     "vault.proposal": "allow",
     "agent.start": "allow",
     "agent.notice": "blocked",
+    // The model server changed (an Undo for a while): it happened, and the person is told.
+    "agent.endpoint-notice": "notice",
     "agent.shutdown": "confirm",
     "app.upgrade": "confirm",
     "desktop.request": "confirm",
@@ -121,4 +123,9 @@ export type AskFacts = {
 /** Confirm if any fact is true, otherwise Allow: the test written once, applied by the card's author. */
 export function classifyAsk(facts: AskFacts): "confirm" | "allow" {
     return facts.irreversible || facts.outward || facts.changesSecurity || facts.widensPower || facts.runsCommand ? "confirm" : "allow";
+}
+
+/** The kit's button tone for a class's main button (Confirm is red, Allow blue, Your turn magenta). */
+export function promptTone(cls: PromptClass): UiTone {
+    return PROMPT_CLASS_LOOK[cls].tone;
 }

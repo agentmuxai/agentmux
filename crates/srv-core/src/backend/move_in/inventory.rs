@@ -178,7 +178,9 @@ pub fn scan(request: &Request) -> Inventory {
 }
 
 /// A cheap read-only stamp of every source file the request would read: path, size and modified time. The
-/// ongoing watcher skips a scan when the stamp is unchanged.
+/// ongoing watcher skips a scan when the stamp is unchanged. A SQLite store in WAL mode (Cursor, OpenCode)
+/// can change only its `-wal` sidecar while the database file's size and time stand still, so a present
+/// sidecar contributes its own stamp beside its database; a missing one contributes nothing.
 pub fn source_stamp(request: &Request) -> String {
     let wanted: Vec<Tool> = if request.tools.is_empty() { Tool::ALL.to_vec() } else { request.tools.clone() };
     let stores = stores::discover(&request.home);
@@ -193,19 +195,27 @@ pub fn source_stamp(request: &Request) -> String {
             if excluded(&source, &request.exclusions) {
                 continue;
             }
-            let meta = std::fs::metadata(&source).ok();
-            let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-            let mtime = meta
-                .as_ref()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
-            parts.push(format!("{}:{len}:{mtime}", source.to_string_lossy()));
+            parts.push(file_stamp(&source).unwrap_or_else(|| format!("{}:0:0", source.to_string_lossy())));
+            let wal = PathBuf::from(format!("{}-wal", source.to_string_lossy()));
+            if let Some(stamp) = file_stamp(&wal) {
+                parts.push(stamp);
+            }
         }
     }
     parts.sort();
     parts.join("|")
+}
+
+/// One file's stamp part: its path, size and modified time in milliseconds, or nothing when it cannot be read.
+fn file_stamp(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    Some(format!("{}:{}:{mtime}", path.to_string_lossy(), meta.len()))
 }
 
 /// One tool's part of a scan: its rows, the reasons it could not read some sources, and its panel line.
@@ -693,4 +703,31 @@ mod tests {
     }
 
     const AIDER: &str = "# aider chat started at 2026-05-20 10:00:00\n\n#### add a test\n\n> Tokens: 1k sent\n\n#### now the fix\n";
+
+    #[test]
+    fn the_stamp_changes_when_only_the_wal_sidecar_changes() {
+        // A Cursor store is a SQLite database in globalStorage; in WAL mode new messages can land only in
+        // its `-wal` sidecar, so the ongoing watcher must see the stamp move (and must not require one).
+        let dir = tempfile::tempdir().unwrap();
+        let storage = dir.path().join(".config").join("Cursor").join("User").join("globalStorage");
+        std::fs::create_dir_all(&storage).unwrap();
+        let db = storage.join("state.vscdb");
+        std::fs::write(&db, b"main database").unwrap();
+        let mut req = request(dir.path(), 1);
+        req.tools = vec![Tool::Cursor];
+
+        let before = source_stamp(&req);
+        assert!(before.contains("state.vscdb"), "{before}");
+        assert_eq!(source_stamp(&req), before, "no sidecar, no change: the stamp is stable");
+
+        let wal = storage.join("state.vscdb-wal");
+        std::fs::write(&wal, b"new messages").unwrap();
+        let with_wal = source_stamp(&req);
+        assert_ne!(with_wal, before, "an appearing sidecar changes the stamp");
+        assert!(with_wal.contains("state.vscdb-wal"), "{with_wal}");
+
+        std::fs::write(&wal, b"new messages, and more").unwrap();
+        assert_ne!(source_stamp(&req), with_wal, "a changed sidecar changes the stamp while the database stands still");
+        assert_eq!(std::fs::read(&db).unwrap(), b"main database", "the test never touched the database file");
+    }
 }

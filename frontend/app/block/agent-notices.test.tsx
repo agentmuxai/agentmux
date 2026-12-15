@@ -289,3 +289,26 @@ describe("an event with no pane", () => {
         expect(paneRequests.of("")).toEqual([]);
     });
 });
+
+describe("the class of an agent notice", () => {
+    const classOf = (source: string, notice: NoticeView): string | null => {
+        onEvent!(notice);
+        const r = requestOf(source)!;
+        const View = r.Component;
+        const { container } = render(() => <View {...r.props} close={vi.fn()} />);
+        return container.querySelector("[data-prompt-class]")?.getAttribute("data-prompt-class") ?? null;
+    };
+
+    it("is Allow for a start that goes ahead unless stopped, with its label", () => {
+        expect(classOf("agent-notice", CARD)).toBe("allow");
+        expect(document.body.querySelector(".prompt-frame__label")?.textContent).toBe("Allow?");
+    });
+
+    it("is Blocked for a refused credential, and a Notice for a start that needed no answer", () => {
+        const refused: NoticeView = { ...LINE, id: "c9", kind: "github", headline: "GitHub isn't connected", body: "", quote: "" };
+        expect(classOf("agent-notice-line", refused)).toBe("blocked");
+        cleanup();
+        onEvent!({ ...refused, status: "cleared" });
+        expect(classOf("agent-notice-line", { ...LINE, id: "l9" })).toBe("notice");
+    });
+});
