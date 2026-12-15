@@ -422,6 +422,21 @@
                 "Open Storage"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "How much disk the recorded conversations, what you typed and the event history use, where they are kept and for how long. Opens the Audit pane's Storage section"
+    <div class="setting-row" id="setting-advanced.move_in">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Bring your history"
+                <span class="ui-field-label-tail">
+                  "in"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+            <div class="ui-field-control">
+              <button type="button" class="ui-button ui-tone-neutral">
+                "Open Move in"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "Read the sessions other agent tools on this computer kept, import them into AgentMux's history and make your agents from them. Opens the Move in pane"
     <div class="settings-subheader">
       "Developer"
     <div class="setting-row" id="setting-advanced.dev_mode">
