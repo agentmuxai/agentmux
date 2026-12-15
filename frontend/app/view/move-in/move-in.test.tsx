@@ -390,9 +390,11 @@ describe("MoveInView dry run", () => {
             const u = String(url);
             const body = u.endsWith("/api/v1/move-in/stores")
                 ? STORES
-                : u.endsWith("/api/v1/move-in/team")
-                  ? { ok: false, error: "group your work into domains first" }
-                  : status;
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? { ok: false, error: "group your work into domains first" }
+                    : status;
             return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
         });
         const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
@@ -404,6 +406,13 @@ describe("MoveInView dry run", () => {
         const inline = container.querySelector(".move-in-team .move-in-error");
         expect(inline?.textContent).toContain("group your work into domains first");
         expect(container.querySelector(".move-in > .move-in-error")).toBeNull();
+        // A reset and a fresh run start a new plan: the old plan's failure must not reappear in its section.
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        expect(container.querySelector(".move-in-team .move-in-error")).toBeNull();
     });
 
     it("makes the approved agents, opens one in a tab of its own, and undoes what it made", async () => {

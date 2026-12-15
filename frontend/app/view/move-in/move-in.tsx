@@ -526,7 +526,12 @@ function useDomains(planId: () => string) {
             return false;
         }
     };
-    return { state, setState, busy, error, build, edit };
+    // A new plan (or a reset) starts clean: the old plan's failure must not show inside the new plan's section.
+    const reset = () => {
+        setState(null);
+        setError(null);
+    };
+    return { state, setState, busy, error, build, edit, reset };
 }
 
 /** The team's state and its two calls. Like the map, its failures stay in its own section (#50115): proposing
@@ -556,7 +561,11 @@ function useTeam(planId: () => string) {
             return false;
         }
     };
-    return { state, setState, busy, error, build, edit };
+    const reset = () => {
+        setState(null);
+        setError(null);
+    };
+    return { state, setState, busy, error, build, edit, reset };
 }
 
 /** The ready step's state and its calls: make the approved agents, open one, and the undo. */
@@ -734,8 +743,8 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         setInventory(answer.inventory);
         s.setPlan(answer.plan);
         // A new plan has its own map; the old plan's ids are not this run's.
-        domains.setState(null);
-        team.setState(null);
+        domains.reset();
+        team.reset();
         ready.setState(null);
         dreaming.reset();
         summary.clear();
@@ -749,8 +758,8 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         setInventory(null);
         s.setPlan(null);
         setReport(null);
-        domains.setState(null);
-        team.setState(null);
+        domains.reset();
+        team.reset();
         ready.setState(null);
         dreaming.reset();
         summary.clear();
