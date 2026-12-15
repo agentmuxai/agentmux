@@ -596,10 +596,12 @@ jobs:
           [ -n "$value" ]
           echo "::add-mask::$value"
           echo "value=$value" >> "$GITHUB_OUTPUT"
+
       # Gmail for early users runs on a Google client of its own, so Drive and Calendar never show an
       # unverified-app screen. Its secret rides in the same grant. It is optional: a grant without it builds
       # with no Gmail early access (the connect says so), and never fails a release.
       - name: Read the Gmail early-access client secret from the grant
+        if: needs.gate.outputs.pieces != 'true'
         id: gmail_early
         shell: bash
         env:
