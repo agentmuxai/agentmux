@@ -293,6 +293,10 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
             if let Some(plan_id) = value.get("planId").and_then(Value::as_str) {
                 let ready_live = matches!(plan::read_ready(&data_dir, plan_id), Ok(Some(ready)) if ready.undone_ms.is_none());
                 if ready_live {
+                    // Under DREAMING_LOCK, like every other ensure_dreaming caller: the rebuild reads the
+                    // existing record and overwrites it, so it must not race a queued or decided pass writing
+                    // the same record. (IMPORT_LOCK is already held; no DREAMING_LOCK holder takes it.)
+                    let _dreaming = DREAMING_LOCK.lock().await;
                     if let Err(e) = ensure_dreaming(&state, &data_dir, plan_id).await {
                         tracing::warn!(plan = plan_id, error = %e, "move-in: the dreaming record was not refreshed after the import");
                     }
