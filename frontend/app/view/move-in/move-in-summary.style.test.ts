@@ -83,6 +83,19 @@ describe("the Move in summary's narrow layout", () => {
         expect(line.overflowWrap).toBe("anywhere");
     });
 
+    it("puts a domain's folder path on its own line and lets the name field shrink", () => {
+        // #50115: a short folder path beside the Private flag read as one label, and at ~220px the name
+        // field (a flex item with min-width: auto) held the panel open sideways.
+        mount(
+            `<div class="move-in-domain"><input class="move-in-domain-name"><span class="move-in-domain-flags"></span><span class="move-in-path">/work/site</span></div>`,
+        );
+        const path = getComputedStyle(document.querySelector(".move-in-domain .move-in-path")!);
+        const name = getComputedStyle(document.querySelector(".move-in-domain-name")!);
+        expect(path.flexBasis).toBe("100%");
+        expect(name.minWidth).toMatch(/^0(px)?$/);
+        expect(name.maxWidth).toBe("100%");
+    });
+
     it("wraps the report's long inventory path instead of widening the pane", () => {
         mount(`<p class="move-in-muted move-in-report">Report: /Users/agentxx/.agentmux/agents/demoo/agentmux/.dev-home/00000/dev/default/0000000000000000/data/move-in/0000000000000-00000/inventory.json</p>`);
         const report = getComputedStyle(document.querySelector(".move-in-report")!);

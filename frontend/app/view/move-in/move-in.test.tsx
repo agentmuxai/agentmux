@@ -338,7 +338,7 @@ describe("MoveInView dry run", () => {
         await settle();
         await settle();
         expect((container.querySelector(".move-in-domain-name") as HTMLInputElement).value).toBe("Site");
-        expect(getByText("1 sessions · 1 folders · 1970-01-01 to 1970-01-01")).toBeTruthy();
+        expect(getByText("1 session · 1 folder · 1970-01-01 to 1970-01-01")).toBeTruthy();
         const include = container.querySelector(".move-in-domain-flag input") as HTMLInputElement;
         expect(include.checked).toBe(true);
         fireEvent.click(include);
@@ -369,7 +369,8 @@ describe("MoveInView dry run", () => {
         await settle();
         expect((container.querySelector(".move-in-agent-name") as HTMLInputElement).value).toBe("Webby");
         expect(container.textContent).toContain("1 of 1 chosen");
-        expect(container.textContent).toContain("2 sessions · 1 corrections");
+        expect(container.textContent).toContain("2 sessions · 1 correction");
+        expect(container.textContent).toContain("1 instruction from repeated corrections");
         expect(container.textContent).toContain("always use pnpm for installs");
         expect(container.textContent).toContain("/work/site");
         const include = container.querySelector(".move-in-agent-flag input") as HTMLInputElement;
@@ -381,6 +382,28 @@ describe("MoveInView dry run", () => {
         expect(sent?.edit?.value).toBe(false);
         expect(container.querySelector(".move-in-agent-skipped")).not.toBeNull();
         expect(container.textContent).toContain("0 of 1 chosen");
+    });
+
+    it("shows a team failure in the team section, not only at the top of the pane", async () => {
+        status = { ok: true, inventory: INVENTORY, domains: null, team: null };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/team")
+                  ? { ok: false, error: "group your work into domains first" }
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        const inline = container.querySelector(".move-in-team .move-in-error");
+        expect(inline?.textContent).toContain("group your work into domains first");
+        expect(container.querySelector(".move-in > .move-in-error")).toBeNull();
     });
 
     it("makes the approved agents, opens one in a tab of its own, and undoes what it made", async () => {
