@@ -20,7 +20,7 @@ export function MuseSandboxNotice(): JSX.Element {
         <section class="agent-create-panel-text" data-testid="muse-sandbox-notice" aria-label={t("museSandbox.title")}>
             <p>{museSandboxNote()}</p>
             <Show when={isWindows()}>
-                <Button tone="quiet" icon="shield-halved" onClick={() => void runMuseSandboxSetup()} data-testid="muse-sandbox-setup">
+                <Button tone="quiet" icon="shield-halved" onClick={() => runMuseSandboxSetup()} data-testid="muse-sandbox-setup">
                     {t("museSandbox.setup")}
                 </Button>
             </Show>
