@@ -173,9 +173,12 @@ pub(super) fn process_exit_error(exit_code: i32, stderr_tail: &[String]) -> Stri
 /// the ACP list (`acp_mcp`, which expands placeholders and resolves commands).
 /// MSP takes stdio and streamable-HTTP servers, keyed by name. Each is
 /// `optional`: one that fails to start leaves the agent without its tools
-/// rather than failing every turn.
+/// rather than failing every turn. `muse serve` starts a stdio server with only the `env` given here,
+/// so `agentmux-mcp` gets the agent's `AGENTMUX_*` variables (its auth key and address) added the same
+/// way the ACP agents' do; without them every call is refused.
 pub(super) fn msp_mcp_servers(
     mcp_json: &str,
+    agent_env: &std::collections::HashMap<String, String>,
     resolve: impl Fn(&str) -> Option<String>,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Map<String, Value> {
@@ -189,7 +192,9 @@ pub(super) fn msp_mcp_servers(
             .unwrap_or_default()
     };
     let mut out = Map::new();
-    for s in super::acp_mcp::acp_mcp_servers(mcp_json, true, false, resolve, lookup) {
+    let mut servers = super::acp_mcp::acp_mcp_servers(mcp_json, true, false, resolve, lookup);
+    super::acp_mcp::carry_agentmux_env(&mut servers, agent_env);
+    for s in servers {
         let Some(name) = s.get("name").and_then(Value::as_str) else { continue };
         let server = if s.get("type").and_then(Value::as_str) == Some("http") {
             json!({ "transport": "streamableHttp", "url": s["url"], "headers": pairs(&s["headers"]), "mode": "optional" })
@@ -318,7 +323,7 @@ mod tests {
         }}"#;
         let resolve = |c: &str| (c == "agentmux-mcp").then(|| "C:/AgentMux/agentmux-mcp.exe".to_string());
         let lookup = |k: &str| (k == "T").then(|| "t0k".to_string());
-        let s = msp_mcp_servers(raw, resolve, lookup);
+        let s = msp_mcp_servers(raw, &Default::default(), resolve, lookup);
         assert_eq!(
             s["agentmux"],
             json!({"transport": "stdio", "command": "C:/AgentMux/agentmux-mcp.exe", "args": [],
@@ -330,6 +335,31 @@ mod tests {
                    "headers": {"Authorization": "Bearer t0k"}, "mode": "optional"})
         );
         assert!(s.get("feed").is_none(), "MSP has no SSE transport");
-        assert!(msp_mcp_servers("not json", |_| None, |_| None).is_empty());
+        assert!(msp_mcp_servers("not json", &Default::default(), |_| None, |_| None).is_empty());
+    }
+
+    #[test]
+    fn agentmux_mcp_gets_the_agents_address_and_key_but_another_server_does_not() {
+        let raw = r#"{"mcpServers":{
+            "agentmux":{"type":"stdio","command":"agentmux-mcp","args":[],"env":{"AGENTMUX_AGENT_ID":"aria"}},
+            "git":{"type":"stdio","command":"uvx","args":["mcp-server-git"]}
+        }}"#;
+        let env: std::collections::HashMap<String, String> = [
+            ("AGENTMUX_AUTH_KEY", "the-key"),
+            ("AGENTMUX_LOCAL_URL", "http://127.0.0.1:1"),
+            ("AGENTMUX_AGENT_ID", "from-process"),
+            ("AWS_PROFILE", "p"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let resolve = |c: &str| Some(format!("/bin/{c}"));
+        let s = msp_mcp_servers(raw, &env, resolve, |_| None);
+        assert_eq!(
+            s["agentmux"]["env"],
+            json!({"AGENTMUX_AGENT_ID": "aria", "AGENTMUX_AUTH_KEY": "the-key", "AGENTMUX_LOCAL_URL": "http://127.0.0.1:1"}),
+            "the entry's own identity wins; the key and address are added; nothing else of the agent's env"
+        );
+        assert_eq!(s["git"]["env"], json!({}), "only agentmux-mcp is given the agent's variables");
     }
 }

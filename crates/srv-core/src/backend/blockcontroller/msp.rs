@@ -567,7 +567,12 @@ impl Controller for MspController {
             |raw| {
                 let path = env_vars.get("PATH").map(String::as_str);
                 let lookup = |k: &str| env_vars.get(k).cloned().or_else(|| std::env::var(k).ok());
-                super::msp_protocol::msp_mcp_servers(&raw, |c| super::acp_mcp::resolve_command(c, path), lookup)
+                // The address of srv is in srv's own environment, not in the agent's `cmd:env`: `agentmux-mcp` needs it too.
+                let mut mcp_env = env_vars.clone();
+                if let Ok(url) = std::env::var("AGENTMUX_LOCAL_URL") {
+                    mcp_env.entry("AGENTMUX_LOCAL_URL".to_string()).or_insert(url);
+                }
+                super::msp_protocol::msp_mcp_servers(&raw, &mcp_env, |c| super::acp_mcp::resolve_command(c, path), lookup)
             },
         );
         self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume })
