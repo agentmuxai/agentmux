@@ -95,6 +95,8 @@ const COLUMNS: [&str; 2] = [
 /// Create the tables, then add any column an earlier build's table lacks.
 pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
+    // The record of retiring lost agents is kept beside the record of passes, so it is created wherever that is.
+    super::agent_retirements::apply_schema(conn)?;
     super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 

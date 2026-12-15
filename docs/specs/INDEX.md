@@ -282,6 +282,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 |---|---|---|---|---|
 | [`SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14`](SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14.md) | SPEC: Connector OAuth tokens are sealed at rest with the Vault key | active | 2026-12-14 |  |
 | [`SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14`](SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14.md) | SPEC: The headless Vault key is protected by the machine where it can be | active | 2026-12-14 |  |
+| [`SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14`](SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md) | Pollination: knowledge moves from the agent that picked it up to the specialist who owns it, and a lost agent is pollinated, then retired | active | 2026-12-14 |  |
 | [`SPEC_SIGNING_KEYS_SEALED_AT_REST_2026_12_14`](SPEC_SIGNING_KEYS_SEALED_AT_REST_2026_12_14.md) | SPEC: The machine's signing keys are sealed at rest | active | 2026-12-14 |  |
 | [`SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14`](SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14.md) | SPEC: The Vault key against other programs of the same user | active | 2026-12-14 |  |
 | [`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14`](SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md) | SPEC: The Vault key has a backup and a restore | active | 2026-12-14 |  |
