@@ -235,13 +235,14 @@ fn tool_runner(
     loops: Arc<LoopRegistry>,
     loop_counter: Arc<AtomicU64>,
 ) -> Arc<dyn serve::ToolRunner> {
-    Arc::new(move |params: Value| -> serve::CallFuture {
+    Arc::new(move |params: Value, client_info: serve::ClientInfo| -> serve::CallFuture {
         let (client, local_url, auth_key, block_id) =
             (client.clone(), local_url.clone(), auth_key.clone(), block_id.clone());
         let (loops, loop_counter) = (Arc::clone(&loops), Arc::clone(&loop_counter));
         Box::pin(async move {
             call_tool(
                 &params,
+                client_info,
                 &local_url,
                 &auth_key,
                 &block_id,
@@ -264,6 +265,7 @@ use tool_helpers::*;
 
 async fn call_tool(
     params: &Value,
+    client_info: serve::ClientInfo,
     local_url: &str,
     auth_key: &str,
     block_id: &str,
@@ -287,6 +289,7 @@ async fn call_tool(
         tools::call(
             name,
             &arguments,
+            &client_info.name,
             &tools::ToolCtx {
                 local_url,
                 auth_key,

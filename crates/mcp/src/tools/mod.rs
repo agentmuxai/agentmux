@@ -295,7 +295,13 @@ const REPLACED: &[(&str, &str)] = &[
 ];
 
 /// Try each family in turn; the first that owns `name` answers.
-pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+/// Terminal goes first because it alone needs the calling client's name:
+/// its waits must fit inside that client's own tool-call limit.
+pub(crate) async fn call(name: &str, arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> Result<String> {
+    match terminal::call(name, arguments, client_name, cx).await {
+        Err(e) if e.is::<NotInFamily>() => {}
+        answered => return answered,
+    }
     macro_rules! route {
         ($($family:ident),*) => {$(
             match $family::call(name, arguments, cx).await {
@@ -305,7 +311,6 @@ pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         )*};
     }
     route!(
-        terminal,
         pane_tool,
         stop_tool,
         agents_tool,
@@ -453,7 +458,7 @@ mod tests {
         let loops = super::LoopRegistry::default();
         let counter = std::sync::atomic::AtomicU64::new(0);
         let cx = super::ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
-        let err = super::call("PtyShellInput", &serde_json::json!({}), &cx).await.unwrap_err();
+        let err = super::call("PtyShellInput", &serde_json::json!({}), "", &cx).await.unwrap_err();
         assert!(err.to_string().starts_with("PtyShellInput was replaced: use Terminal"), "{err}");
     }
 
@@ -470,7 +475,7 @@ mod tests {
             loops: &loops,
             loop_counter: &counter,
         };
-        let err = super::call("NoSuchTool", &serde_json::json!({}), &cx)
+        let err = super::call("NoSuchTool", &serde_json::json!({}), "", &cx)
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "unknown tool: NoSuchTool");

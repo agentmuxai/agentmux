@@ -31,7 +31,7 @@ pub(crate) const TERMINAL_TOOL: &str = r#"{
       "pattern":       { "type": "string", "description": "until \"pattern\": a regex matched against output that arrived after the call (not the echo of what you typed); its groups are returned" },
       "fixed":         { "type": "boolean", "description": "until \"pattern\": match pattern as plain text" },
       "quiet_ms":      { "type": "integer", "description": "until \"quiet\": how long without output counts as quiet (default 1500)" },
-      "timeout_ms":    { "type": "integer", "description": "wait, type with until, run: give up after this long (default 30000; run 120000; max 600000)" },
+      "timeout_ms":    { "type": "integer", "description": "wait, type with until, run: give up after this long (default 30000; run 120000; max 600000). A client with a shorter tool-call limit (DeepSeek Harness: 60000 ms) is clamped to 40000 ms so the call returns before its own limit; a clamped answer carries requested_timeout_ms, timeout_ms, clamped: true, and a note to call again" },
       "since":         { "type": "integer", "description": "read, wait: start from this cursor (from an earlier call's since)" },
       "tail_lines":    { "type": "integer", "description": "read: lines to return (default 80); type: lines of new output to return (default 15, 0 for none)" },
       "raw":           { "type": "boolean", "description": "read: keep escape sequences" },

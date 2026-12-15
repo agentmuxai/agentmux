@@ -171,7 +171,7 @@
           "type": "string"
         },
         "timeout_ms": {
-          "description": "wait, type with until, run: give up after this long (default 30000; run 120000; max 600000)",
+          "description": "wait, type with until, run: give up after this long (default 30000; run 120000; max 600000). A client with a shorter tool-call limit (DeepSeek Harness: 60000 ms) is clamped to 40000 ms so the call returns before its own limit; a clamped answer carries requested_timeout_ms, timeout_ms, clamped: true, and a note to call again",
           "type": "integer"
         },
         "title": {
