@@ -55,6 +55,9 @@ impl Select {
     /// DeepSeek Harness's retired `deepseek-v4-flash` inside its opaque `["provider","model"]` value, or a saved bare
     /// model id beside those pairs). `None` when the harness does not list it.
     pub fn resolve_value(&self, value: &str) -> Option<String> {
+        if self.offers(value) {
+            return Some(value.to_string());
+        }
         let wanted = canonical_choice_value(value);
         if self.offers(&wanted) {
             return Some(wanted);
@@ -514,6 +517,18 @@ mod tests {
         let pick_pro = json!({ "model": pro });
         assert_eq!(switches_to_apply(&options, Some(&pick_pro)), vec![("model".to_string(), pro.to_string())]);
         assert!(switches_to_apply(&options, Some(&json!({ "model": "deepseek-chat" }))).is_empty(), "an unlisted model is left alone");
+        // A harness that lists the raw retired id as its own choice still matches it exactly.
+        let raw = json!({ "result": { "configOptions": [{
+            "id": "model", "category": "model", "type": "select", "currentValue": "deepseek-v4-pro",
+            "options": [{ "value": "deepseek-v4-flash", "name": "deepseek-v4-flash" }, { "value": "deepseek-v4-pro", "name": "deepseek-v4-pro" }]
+        }]}});
+        let raw_options = options_in(&raw).unwrap();
+        assert_eq!(raw_options.model.as_ref().unwrap().resolve_value("deepseek-v4-flash").as_deref(), Some("deepseek-v4-flash"));
+        assert_eq!(
+            switches_to_apply(&raw_options, Some(&json!({ "model": "deepseek-v4-flash" }))),
+            vec![("model".to_string(), "deepseek-v4-flash".to_string())],
+            "a listed raw id is switched to as listed"
+        );
     }
 
     #[test]
