@@ -939,7 +939,7 @@ impl Controller for AcpController {
             super::hermes_default_model::at_launch(&cmd, &env_vars);
         }
         // An Antigravity CLI agent with a Vertex service account in the Vault is given tokens from it, not the key.
-        let vertex = crate::backend::agy_vertex::at_launch(&provider, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.as_deref())?;
+        let vertex = crate::backend::agy_vertex::at_launch(&provider, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
         // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
         crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
