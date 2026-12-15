@@ -116,6 +116,8 @@ enum ServerMsg {
     // Zero-metadata wake signal. The sidecar polls all its registered agents on receipt.
     // No agent_id, no injection_id — subscribers gain no information from this frame.
     InjectAvailable,
+    /// A connected assistant's tool call is waiting at the relay (`muxbus::assistant_wake`). Carries nothing else.
+    AssistantCallsAvailable,
     Subscribed {
         #[allow(dead_code)]
         agents: Vec<String>,
@@ -908,6 +910,7 @@ async fn handle_server_msg(
             // Another sidecar evicted us. Reconnect to re-subscribe (reclaim).
             return Err("reconnect:evicted".to_string());
         }
+        ServerMsg::AssistantCallsAvailable => crate::muxbus::assistant_wake::kick(),
         ServerMsg::Pong | ServerMsg::Subscribed { .. } | ServerMsg::Unknown => {}
     }
     Ok(())

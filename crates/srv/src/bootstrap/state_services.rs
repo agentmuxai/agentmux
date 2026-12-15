@@ -218,6 +218,7 @@ fn spawn_spend_services(state: &AppState) {
     backend::model_gateway::spend::attach(Arc::clone(&state.mstore));
     crate::server::spend_watch::start(state.clone());
     crate::server::move_in_watch::start(state.clone());
+    crate::server::assistant::start(state.clone());
 }
 
 /// Background-task rows end when their command exits, whose process is gone, or that nothing has reported on for a day

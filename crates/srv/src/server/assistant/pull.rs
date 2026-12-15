@@ -1,0 +1,124 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The loop that answers connected assistants: it lists the connections (AgentMux Cloud is the source of truth for who is
+//! connected and with which scopes), makes each active one's board, pulls the tool calls waiting for this computer with the
+//! person's own sign-in, runs each through the gate and posts the answer. Cloud wakes it when a call is waiting
+//! (`muxbus::assistant_wake`); a timer covers a missed wake, fast while a connection is active and slow while none is.
+//! A computer with no connection does one small request every two minutes.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::entry::{parse_list, Entry};
+use super::gate::{ensure_board, run, Answer};
+use crate::server::AppState;
+
+/// The audit entry's action for a call an assistant made.
+const AUDIT_CALL: &str = "assistant.call";
+
+/// How often the connections are listed again.
+const LIST_EVERY: Duration = Duration::from_secs(60);
+/// The wait between pulls while a connection is active, and while none is.
+const ACTIVE_EVERY: Duration = Duration::from_secs(10);
+const IDLE_EVERY: Duration = Duration::from_secs(120);
+/// A request to Cloud gives up after this.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Start the loop. It does nothing until the person is signed in to AgentMux Cloud.
+pub(crate) fn start(state: AppState) {
+    let wake = crate::muxbus::assistant_wake::notifier();
+    tokio::spawn(async move {
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut listed_at: Option<Instant> = None;
+        loop {
+            tick(&state, &mut entries, &mut listed_at).await;
+            let wait = if entries.iter().any(Entry::active) { ACTIVE_EVERY } else { IDLE_EVERY };
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = wake.notified() => {}
+            }
+        }
+    });
+}
+
+/// The name this computer gives Cloud for the calls it takes: letters, digits and a few separators, at most 80.
+fn instance_name() -> String {
+    let label = crate::backend::reactive::registry::local_host_label();
+    let clean: String = label.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-') { c } else { '-' }).take(80).collect();
+    if clean.is_empty() { "local".to_string() } else { clean }
+}
+
+async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option<Instant>) {
+    let Some(scheduler) = crate::broker::get_global() else { return };
+    let Some(token) = crate::muxbus::cloud_subscriber::load_valid_token(&state.id_store, &scheduler).await else { return };
+    let base = crate::muxbus::gateway::rest_base_url();
+
+    if listed_at.map_or(true, |t| t.elapsed() >= LIST_EVERY) {
+        let Some(body) = get_text(state, &format!("{base}/api/assistant/v1/connections"), &token).await else { return };
+        *entries = parse_list(&body);
+        *listed_at = Some(Instant::now());
+        for entry in entries.iter().filter(|e| e.active()) {
+            if let Err(why) = ensure_board(state, entry) {
+                tracing::warn!(connection = %entry.id, error = %why, "assistant: a connection's board could not be made");
+            }
+        }
+    }
+    if !entries.iter().any(Entry::active) {
+        return;
+    }
+
+    let url = format!("{base}/api/assistant/v1/calls?instance={}", instance_name());
+    let Some(body) = get_text(state, &url, &token).await else { return };
+    let Ok(pulled) = serde_json::from_str::<Value>(&body) else { return };
+    for call in pulled.get("calls").and_then(Value::as_array).into_iter().flatten() {
+        let Some(call_id) = call.get("id").and_then(Value::as_str) else { continue };
+        let connection_id = call.pointer("/connection/id").and_then(Value::as_str).unwrap_or("");
+        let tool = call.get("tool").and_then(Value::as_str).unwrap_or("");
+        let args = call.get("arguments").cloned().unwrap_or(Value::Null);
+        let entry = entries.iter().find(|e| e.id == connection_id).cloned();
+        let answer = match &entry {
+            Some(entry) => run(state, entry, tool, &args),
+            None => {
+                // Not in the list this computer holds: list again at the next pull, and answer nothing was done.
+                *listed_at = None;
+                Answer::refused("this computer does not know this connection (yet); try again")
+            }
+        };
+        audit(state, entry.as_ref(), connection_id, tool, &args, &answer);
+        post_answer(state, &base, &token, call_id, &answer).await;
+    }
+}
+
+fn audit(state: &AppState, entry: Option<&Entry>, connection_id: &str, tool: &str, args: &Value, answer: &Answer) {
+    let actor = entry.map(Entry::actor).unwrap_or_else(|| format!("assistant:{connection_id}"));
+    let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+    let object = args.get("id").and_then(Value::as_str).unwrap_or("");
+    // The call and its outcome, never its content.
+    let reason = format!("{actor}: {tool} {action} {object}").trim().to_string();
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let error = answer.is_error.then_some("refused");
+    state.reactive_handler.log_fleet_action_audit(Some(&actor), tool, "", AUDIT_CALL, !answer.is_error, error, &request_id, Some(&reason));
+}
+
+async fn get_text(state: &AppState, url: &str, token: &str) -> Option<String> {
+    let res = state.http_client.get(url).bearer_auth(token).timeout(HTTP_TIMEOUT).send().await.ok()?;
+    if !res.status().is_success() {
+        tracing::debug!(status = res.status().as_u16(), "assistant: Cloud did not answer a pull");
+        return None;
+    }
+    res.text().await.ok()
+}
+
+async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, answer: &Answer) {
+    let url = format!("{base}/api/assistant/v1/calls/{call_id}/result");
+    let mut body = json!({ "content": [{ "type": "text", "text": answer.text }] });
+    if answer.is_error {
+        body["isError"] = json!(true);
+    }
+    let sent = state.http_client.post(&url).bearer_auth(token).timeout(HTTP_TIMEOUT).json(&body).send().await;
+    if !matches!(&sent, Ok(r) if r.status().is_success()) {
+        tracing::warn!("assistant: an answer could not be posted to Cloud");
+    }
+}

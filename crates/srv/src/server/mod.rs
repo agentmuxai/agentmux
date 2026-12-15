@@ -306,6 +306,7 @@ mod move_in_routes;
 pub(crate) mod move_in_undo;
 pub(crate) mod move_in_vault;
 pub(crate) mod move_in_watch;
+pub(crate) mod assistant;
 pub(crate) mod vault_source;
 pub(crate) mod browser_caller_lookup;
 pub(crate) mod browser_capture;
