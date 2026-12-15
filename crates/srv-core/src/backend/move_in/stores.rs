@@ -148,8 +148,8 @@ impl Tool {
     pub fn capability(self) -> Capability {
         match self {
             Tool::ClaudeCode | Tool::Codex | Tool::Gemini | Tool::Aider | Tool::Exports => Capability::Full,
-            Tool::Cursor => Capability::Pinned,
-            Tool::Copilot | Tool::Antigravity => Capability::Partial,
+            Tool::Cursor | Tool::Copilot => Capability::Pinned,
+            Tool::Antigravity => Capability::Partial,
             Tool::OpenCode => Capability::Pinned,
             Tool::Windsurf => Capability::Binary,
         }
@@ -160,7 +160,7 @@ impl Tool {
         match self {
             Tool::ClaudeCode | Tool::Codex | Tool::Gemini | Tool::Aider | Tool::Exports => "",
             Tool::Cursor => "the composer and search formats change between releases",
-            Tool::Copilot => "the session format is documented but versioned",
+            Tool::Copilot => "read from events.jsonl; the session event format is versioned",
             Tool::OpenCode => "the database schema is read as this build knows it",
             Tool::Antigravity => "read from the transcript the app writes, not its protobuf state",
             Tool::Windsurf => "protobuf with no public schema: counted and listed, not imported",
@@ -360,6 +360,7 @@ mod tests {
     fn capabilities_and_ids_are_the_ones_the_plan_and_the_panel_use() {
         assert_eq!(Tool::ClaudeCode.id(), "claude_code");
         assert_eq!(Tool::Cursor.capability(), Capability::Pinned);
+        assert_eq!(Tool::Copilot.capability(), Capability::Pinned, "the event format is pinned to version 1");
         assert_eq!(Tool::Windsurf.capability(), Capability::Binary);
         assert!(!Tool::Windsurf.capability().importable(), "binary bytes are never stored unread");
         assert!(Capability::Partial.importable());

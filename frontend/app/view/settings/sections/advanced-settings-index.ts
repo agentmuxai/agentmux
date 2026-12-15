@@ -9,6 +9,11 @@ export function openHistoryStorage(): void {
     void import("@/app/view/audit/open-audit").then((m) => m.openAuditSection("storage"));
 }
 
+/** Opens the Move in pane ("Bring your history in"). Imported when it is chosen, so Settings does not load the pane with it. */
+export function openMoveIn(): void {
+    void import("@/app/view/move-in/open-move-in").then((m) => m.openMoveIn());
+}
+
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
 
 export const ADVANCED_SETTINGS = {
@@ -204,6 +209,30 @@ export const ADVANCED_SETTINGS = {
         groupKey: "settings.advanced.group.history",
         keywords: ["history", "storage", "disk space", "retention", "conversations", "audit", "how long", "delete history"],
         opens: openHistoryStorage,
+    }),
+    moveIn: settingEntry({
+        id: "advanced.move_in",
+        labelKey: "settings.advanced.moveIn.label",
+        descriptionKey: "settings.advanced.moveIn.description",
+        section: "advanced",
+        groupKey: "settings.advanced.group.history",
+        keywords: [
+            "move in",
+            "bring your history in",
+            "import history",
+            "import sessions",
+            "migrate",
+            "claude code",
+            "codex",
+            "gemini",
+            "copilot",
+            "cursor",
+            "aider",
+            "antigravity",
+            "chatgpt export",
+            "claude export",
+        ],
+        opens: openMoveIn,
     }),
     globalEnvVars: settingEntry({
         id: "advanced.global_env_vars",

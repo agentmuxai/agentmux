@@ -14,7 +14,7 @@ import { KANBAN_REMINDERS_SETTING, kanbanRemindersOn } from "@/app/view/kanban/k
 import { resolveSkidNotches, SKID_NOTCHES_MAX, SKID_NOTCHES_SETTING } from "@/app/view/agent/components/scroll-handoff";
 import { KeyValueEditor, NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { trackSave } from "../settings-saved";
-import { ADVANCED_SETTINGS, openHistoryStorage } from "./advanced-settings-index";
+import { ADVANCED_SETTINGS, openHistoryStorage, openMoveIn } from "./advanced-settings-index";
 
 const s = () => settingsAtom() ?? ({} as any);
 
@@ -72,7 +72,8 @@ function LimitInput(props: { settingKey: "agent:container_memory" | "agent:conta
     );
 }
 
-/** Conversation history: where it is kept and for how long is the Audit pane's Storage section; this row opens it. */
+/** Conversation history: where it is kept and for how long is the Audit pane's Storage section, and
+ *  bringing another tool's history in is the Move in pane; these rows open them. */
 export function HistoryGroup(): JSX.Element {
     return (
         <>
@@ -82,6 +83,12 @@ export function HistoryGroup(): JSX.Element {
                 label={ADVANCED_SETTINGS.historyStorage.label}
                 description={ADVANCED_SETTINGS.historyStorage.description}
                 control={<Button onClick={openHistoryStorage}>{t("settings.advanced.historyStorage.open")}</Button>}
+            />
+            <SettingRow
+                id={ADVANCED_SETTINGS.moveIn.id}
+                label={ADVANCED_SETTINGS.moveIn.label}
+                description={ADVANCED_SETTINGS.moveIn.description}
+                control={<Button onClick={openMoveIn}>{t("settings.advanced.moveIn.open")}</Button>}
             />
         </>
     );
