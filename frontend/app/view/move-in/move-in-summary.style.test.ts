@@ -83,6 +83,29 @@ describe("the Move in summary's narrow layout", () => {
         expect(line.overflowWrap).toBe("anywhere");
     });
 
+    it("keeps the inventory table inside its wrapper at narrow widths and zoom", () => {
+        // #50137: with every cell nowrap the table's min-content width held the pane open sideways on
+        // macOS at 700px (worse at zoom 150%). The value cells wrap at their spaces, the tool cell breaks
+        // anywhere, and the wrapper/panel may shrink below min-content, so containment does not depend on
+        // one engine honouring overflow under a zoomed ancestor. Geometry is measured in
+        // move-in-overflow.layout.test.ts where a browser exists; this runs everywhere.
+        mount(
+            `<div class="move-in"><div class="move-in-panel"><div class="move-in-table-wrap">` +
+                `<table class="move-in-table"><tbody><tr><th scope="row">Tool</th><td>2026-12-04 – —</td></tr></tbody></table>` +
+                `</div></div></div>`,
+        );
+        const panel = getComputedStyle(document.querySelector(".move-in-panel")!);
+        const wrap = getComputedStyle(document.querySelector(".move-in-table-wrap")!);
+        const cell = getComputedStyle(document.querySelector(".move-in-table td")!);
+        const tool = getComputedStyle(document.querySelector(".move-in-table tbody th")!);
+        expect(panel.minWidth).toMatch(/^0(px)?$/);
+        expect(wrap.maxWidth).toBe("100%");
+        expect(wrap.minWidth).toMatch(/^0(px)?$/);
+        expect(wrap.overflowX).toBe("auto");
+        expect(cell.whiteSpace).toBe("normal");
+        expect(tool.overflowWrap).toBe("anywhere");
+    });
+
     it("wraps the report's long inventory path instead of widening the pane", () => {
         mount(`<p class="move-in-muted move-in-report">Report: /Users/agentxx/.agentmux/agents/demoo/agentmux/.dev-home/00000/dev/default/0000000000000000/data/move-in/0000000000000-00000/inventory.json</p>`);
         const report = getComputedStyle(document.querySelector(".move-in-report")!);

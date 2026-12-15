@@ -47,6 +47,9 @@
 
 .move-in-panel {
     max-width: 90ch;
+    // A flex/grid ancestor sizes this panel by min-content by default; without this the panel (and the table
+    // inside it) can hold the pane open sideways instead of letting the table wrap/scroll inside.
+    min-width: 0;
     margin-top: var(--space-3);
     padding: var(--space-3);
     border: 1px solid var(--border-color);
@@ -183,8 +186,11 @@
 
 .move-in-table-wrap {
     // The table scrolls inside its panel if a narrow pane cannot fit every column; the pane itself never
-    // grows sideways.
+    // grows sideways. max-width/min-width pin the wrapper to the panel even where a zoomed ancestor or a
+    // flex/grid host would otherwise size it by the table's min-content (#50137).
     overflow-x: auto;
+    max-width: 100%;
+    min-width: 0;
 }
 
 .move-in-table {
@@ -201,10 +207,13 @@
     border-bottom: 1px solid var(--border-color);
 }
 
-// The count, the date range and the size are one value each: they never wrap inside their cell. The
-// tool cell may wrap, so a long label or note cannot push the other columns out of the panel.
+// The count, the date range and the size are one short value each, but they must be allowed to wrap: with
+// every cell nowrap the table's min-content width exceeds a narrow (or zoomed) panel, and on engines where
+// the zoomed wrapper's overflow does not contain it, the whole pane gains a sideways scrollbar (#50137).
+// Letting the cells wrap at their spaces keeps the table inside its wrapper at every width and zoom; the
+// wrapper's own scroll remains the backstop for anything still unbreakable.
 .move-in-table td {
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .move-in-table th {
@@ -221,6 +230,9 @@
 
 .move-in-table tbody th {
     font-weight: 600;
+    // The tool label and its limit note can be one long unbroken string; break it rather than let it hold
+    // the table (and the pane) open (#50137).
+    overflow-wrap: anywhere;
 }
 
 .move-in-problems {
