@@ -281,7 +281,7 @@ fn every_other_verdict_maps_to_its_action_whatever_the_limits() {
             , &f),
         Action::Pause("Blocked: no access".into())
     );
-    assert_eq!(policy::decide(&state, SupervisorMode::Steady, None, &f), Action::NoVerdict);
+    assert_eq!(policy::decide(&state, SupervisorMode::Steady, None, &f), Action::NoVerdict(String::new()));
 }
 
 #[test]
@@ -306,9 +306,14 @@ fn applying_a_pause_or_no_verdict_says_why() {
     let f = facts(Some(TriggerKind::User));
     policy::apply(&mut state, &Action::Pause("pick one".into()), Some(Verdict::NeedsUser), &f);
     assert_eq!((state.status, state.reason.as_str()), (SupervisorStatus::Paused, "pick one"));
-    policy::apply(&mut state, &Action::NoVerdict, None, &f);
+    policy::apply(&mut state, &Action::NoVerdict(String::new()), None, &f);
     assert_eq!(state.status, SupervisorStatus::Watching);
     assert_eq!(state.history.last().unwrap().action, SupervisorAction::NoVerdict);
+    assert_eq!(state.reason, "Couldn't judge this turn, so it stopped as usual.");
+    // A decision with no verdict says why when it is known: a failed call, an answer out of format, a stopped agent.
+    policy::apply(&mut state, &Action::NoVerdict("the judge's call failed: ambient CLI exited with status exit code: 1".into()), None, &f);
+    assert_eq!(state.reason, "Couldn't judge this turn, so it stopped as usual: the judge's call failed: ambient CLI exited with status exit code: 1");
+    assert_eq!(state.history.last().unwrap().reason, state.reason);
 }
 
 // ── The judge's reply (spec §3.3) ───────────────────────────────────────
@@ -900,6 +905,23 @@ async fn with_no_judge_available_the_pane_pauses_and_says_so() {
     assert!(target.is_none());
     assert_eq!(state.status, SupervisorStatus::Paused);
     assert_eq!(state.reason, runner::NO_JUDGE);
+}
+
+/// An agent that has stopped (its pane has no controller) has nothing to send a continuation to: its turn is not judged, no
+/// judge call is spent on it, and the decision says why instead of failing a continue later on "no controller for block".
+#[tokio::test]
+async fn a_pane_whose_agent_has_stopped_is_not_judged_and_says_so() {
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = judging_claude_pane(&store, "agent-stopped");
+    let mut state = running(SupervisorMode::Steady);
+    let target = sup.judge_for_running(&pane.oid, 1, &pane, &mut state, &facts(Some(TriggerKind::User)), false).await;
+    assert!(target.is_none(), "no judge is asked");
+    assert_eq!(state.status, SupervisorStatus::Watching);
+    assert_eq!(state.reason, policy::no_verdict_reason(pacing::NO_CONTROLLER));
+    assert_eq!(state.history.last().unwrap().action, SupervisorAction::NoVerdict);
+    assert!(state.reason.contains("its agent had stopped"), "{}", state.reason);
 }
 
 /// An agent that has used its day's judge calls is not judged again that day; another agent still is.

@@ -148,10 +148,10 @@ pub(super) fn agent_of(block: &Block) -> String {
 #[derive(Debug)]
 pub enum Outcome {
     Judged(Judgement),
-    /// The CLI failed or timed out: worth one more try.
-    Failed,
-    /// The model answered, out of format: no verdict.
-    NoVerdict,
+    /// The CLI failed or timed out: worth one more try. Why, in a line.
+    Failed(String),
+    /// No verdict: the model answered out of format, or the call never ran. Why, in a line.
+    NoVerdict(String),
     /// A newer request for this pane took over, or the call never ran.
     Superseded,
 }
@@ -191,11 +191,11 @@ pub async fn judge(mstore: &Store, block_id: &str, generation: u64, turn: &Turn<
     // sees the switch off and settles the pane.
     if !super::settings::enabled() {
         slot.abandon(crate::ambient::outcome::Outcome::Gated);
-        return Outcome::NoVerdict;
+        return Outcome::NoVerdict("the Supervisor was switched off while it waited".to_string());
     }
     let Some(block) = mstore.get::<Block>(block_id).ok().flatten() else {
         slot.abandon(crate::ambient::outcome::Outcome::Gated);
-        return Outcome::NoVerdict;
+        return Outcome::NoVerdict("its pane is gone".to_string());
     };
     let prompt = build_prompt_for(turn);
     let verdict_of = |raw: &str| judge_line(raw, |answer| parse_answer(answer, mode).map(|_| answer.to_string()));
@@ -211,8 +211,8 @@ pub async fn judge(mstore: &Store, block_id: &str, generation: u64, turn: &Turn<
     if slot.is_superseded() {
         return Outcome::Superseded;
     }
-    if reply.error.is_some() {
-        return Outcome::Failed;
+    if let Some(error) = &reply.error {
+        return Outcome::Failed(format!("the judge's call failed: {}", clip(error)));
     }
     match parse_answer(&reply.text, mode) {
         Some(mut j) => {
@@ -224,6 +224,6 @@ pub async fn judge(mstore: &Store, block_id: &str, generation: u64, turn: &Turn<
             }
             Outcome::Judged(j)
         }
-        None => Outcome::NoVerdict,
+        None => Outcome::NoVerdict("the judge's answer was not in the verdict format".to_string()),
     }
 }

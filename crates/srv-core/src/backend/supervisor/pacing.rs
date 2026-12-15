@@ -138,9 +138,29 @@ pub fn pause_group(action: &Action, verdict: Option<Verdict>, undeliverable: boo
     }
 }
 
+/// Why a pane that has stopped is not judged: its turn ended, and nothing is left to send a continuation to.
+pub const NO_CONTROLLER: &str = "its agent had stopped (its pane has no controller), so there was nothing to continue.";
+
+/// What a continuation that could not be delivered says: an agent that stopped while it was judged is told as such, not
+/// by the delivery's own words.
+pub fn undelivered(error: &str) -> String {
+    if error.starts_with("no controller for block") {
+        format!("Couldn't continue it: {NO_CONTROLLER}")
+    } else {
+        format!("Couldn't continue it: {error}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_continuation_for_a_stopped_agent_says_it_stopped() {
+        let said = undelivered("no controller for block 20f7d47b-be08-46b9-8485-9d5ff4d106f6");
+        assert!(said.contains("its agent had stopped") && !said.contains("20f7d47b"), "{said}");
+        assert_eq!(undelivered("its input is full"), "Couldn't continue it: its input is full");
+    }
 
     #[test]
     fn the_budget_stops_at_the_cap_and_frees_a_slot_as_the_hour_rolls() {
@@ -264,6 +284,6 @@ mod tests {
         assert_eq!(pause_group(&pause, Some(Verdict::Continue), false), NoticeGroup::Limit);
         assert_eq!(pause_group(&pause, Some(Verdict::Continue), true), NoticeGroup::Failed);
         assert_eq!(pause_group(&Action::Done("x".into()), Some(Verdict::Done), false), NoticeGroup::Done);
-        assert_eq!(pause_group(&Action::NoVerdict, None, false), NoticeGroup::Done);
+        assert_eq!(pause_group(&Action::NoVerdict(String::new()), None, false), NoticeGroup::Done);
     }
 }

@@ -111,7 +111,9 @@ impl Thresholds {
         if reading.silent_ms >= quiet.saturating_mul(scale) {
             return Some(Evidence { kind: Kind::Silent, reading: reading.clone() });
         }
-        let usual = reading.median_ms?;
+        // A median under a minute is no usual turn length to measure against ("over 3 times its usual 0 min"): only the
+        // silence thresholds judge such an agent.
+        let usual = reading.median_ms.filter(|m| *m >= MINUTE_MS)?;
         let overlong = usual.saturating_mul(OVERLONG_FACTOR).max(self.overlong_ms);
         (reading.turn_age_ms >= overlong.saturating_mul(scale)).then(|| Evidence { kind: Kind::Overlong, reading: reading.clone() })
     }
@@ -252,6 +254,15 @@ mod tests {
         assert!(th().assess(&Reading { turn_age_ms: 91 * MIN, ..usual(30) }, 0).is_some());
         // With no median there is nothing to compare with.
         assert_eq!(th().assess(&Reading { turn_age_ms: 500 * MIN, ..reading(0, 1) }, 0), None);
+        // A median under a minute is no baseline either: 45 minutes is not "over 3 times its usual 0 min".
+        for usual_ms in [0, 20_000, MIN - 1] {
+            let quick = Reading { median_ms: Some(usual_ms), ..reading(0, 1) };
+            assert_eq!(th().assess(&Reading { turn_age_ms: 500 * MIN, ..quick }, 0), None, "a usual turn of {usual_ms} ms");
+        }
+        // A minute is one (the floor still holds: 45 min).
+        let one = Reading { median_ms: Some(MIN), ..reading(0, 1) };
+        assert_eq!(th().assess(&Reading { turn_age_ms: 44 * MIN, ..one.clone() }, 0), None);
+        assert!(th().assess(&Reading { turn_age_ms: 46 * MIN, ..one }, 0).is_some());
     }
 
     #[test]
