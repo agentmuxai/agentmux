@@ -26,7 +26,7 @@ function harness(boundaries: Array<number | null>, busy: boolean[] = [true]) {
             },
             now: () => clock,
             pollMs: 100,
-            timeoutMs: 1000,
+            startMs: 1000,
         },
     };
 }
@@ -39,9 +39,16 @@ describe("compactThenSwitch", () => {
         expect(h.calls).toEqual(["compact", "switch"]);
     });
 
-    it("does not switch when the conversation is not compacted in time", async () => {
-        const h = harness([7], [true]);
-        await expect(compactThenSwitch(h.deps)).rejects.toThrow(/not compacted in time/);
+    it("waits for a compaction that is running however long it takes, then switches", async () => {
+        // Far past the time a compaction is given to start: it is running, so it is waited for.
+        const h = harness([...Array(500).fill(7), 9], [true]);
+        await compactThenSwitch(h.deps);
+        expect(h.calls).toEqual(["compact", "switch"]);
+    });
+
+    it("says so when the compaction never starts, and does not switch", async () => {
+        const h = harness([7], [false]);
+        await expect(compactThenSwitch(h.deps)).rejects.toThrow(/did not start/);
         expect(h.calls).toEqual(["compact"]);
     });
 
@@ -65,15 +72,15 @@ describe("compactThenSwitch", () => {
         expect(h.calls).toEqual(["compact", "switch"]);
     });
 
-    it("does not give up on a pane that has not started the turn yet (the compaction is queued)", async () => {
+    it("does not give up on a pane that has not started the turn yet, within the time it is given (the compaction is queued)", async () => {
         const h = harness([7, 7, 7, 7, 7, 7, 7, 7, 8], [false]);
         await compactThenSwitch(h.deps);
         expect(h.calls).toEqual(["compact", "switch"]);
     });
 
     it("does not take a boundary that is not later than the one the pane had", async () => {
-        const h = harness([7, 3], [true]);
-        await expect(compactThenSwitch(h.deps)).rejects.toThrow(/not compacted in time/);
+        const h = harness([7, 3], [true, true, false]);
+        await expect(compactThenSwitch(h.deps)).rejects.toThrow(/did not finish/);
         expect(h.calls).toEqual(["compact"]);
     });
 
