@@ -232,7 +232,7 @@ impl Supervisor {
         let tasks = task_facts::prompt_text(&task_facts::held_tasks(block));
         let continuations = self.state_for(block_id, block, mode, now_ms).continuations;
         let turn = judge::Turn { mode, digest: &activity.text, continuations, limit: mode.limits().continuations, tasks: &tasks, stuck: &what };
-        let Some((judged, judged_generation)) = self.run_judge(block_id, generation, &turn, &target).await else { return };
+        let Some((judged, _, judged_generation)) = self.run_judge(block_id, generation, &turn, &target).await else { return };
         generation = judged_generation;
         if !self.is_current(block_id, generation) {
             return;
