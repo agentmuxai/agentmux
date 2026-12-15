@@ -263,6 +263,19 @@ jobs:
           [ -n "$value" ]
           echo "::add-mask::$value"
           echo "value=$value" >> "$GITHUB_OUTPUT"
+      # Gmail for early users runs on a Google client of its own, so Drive and Calendar never show an
+      # unverified-app screen. Its secret rides in the same grant. It is optional: a grant without it builds
+      # with no Gmail early access (the connect says so), and never fails a release.
+      - name: Read the Gmail early-access client secret from the grant
+        id: gmail_early
+        shell: bash
+        env:
+          GRANT_FILE: ${{ steps.google_grant.outputs.grant-file }}
+        run: |
+          set -euo pipefail
+          value="$(jq -r '.build_secrets.AGENTMUX_GMAIL_EARLY_CLIENT_SECRET // empty' "$GRANT_FILE")"
+          if [ -n "$value" ]; then echo "::add-mask::$value"; fi
+          echo "value=$value" >> "$GITHUB_OUTPUT"
 
 
       # The ref above can be older than the CI helper scripts (a tag rebuilt by hand, a dispatch for an old SHA),
@@ -396,6 +409,7 @@ jobs:
         shell: bash
         env:
           AGENTMUX_GOOGLE_CLIENT_SECRET: ${{ steps.google.outputs.value }}
+          AGENTMUX_GMAIL_EARLY_CLIENT_SECRET: ${{ steps.gmail_early.outputs.value }}
         run: |
           mkdir -p "$OUT"
           REQUIRE_REMOTE_HELPERS=1 STRIP_MAPS=1 RELEASE_CHANNEL=stable bash scripts/package.sh "$OUT"

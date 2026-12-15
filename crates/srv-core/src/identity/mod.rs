@@ -47,6 +47,7 @@ pub mod signin_seal;
 pub mod foreign_dir;
 pub mod aws_broker;
 pub mod github_connect;
+pub mod gmail_early;
 pub mod google_offered;
 pub mod github_installs;
 pub mod github_trip;

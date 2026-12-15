@@ -551,6 +551,9 @@ fn pick_secret(runtime: Option<String>, compiled: Option<&str>) -> Option<String
 /// account was made with AgentMux's own client. A built-in account never stores the
 /// secret, so a rotated one reaches it at the next refresh.
 pub(crate) fn builtin_secret_for(cfg: &ServiceOAuthConfig, client_id: &str) -> Option<String> {
+    if cfg.provider == "google" && client_id == super::gmail_early::CLIENT_ID {
+        return super::gmail_early::client_secret();
+    }
     (cfg.client_id == Some(client_id)).then(|| builtin_client_secret(cfg)).flatten()
 }
 
@@ -889,6 +892,8 @@ pub fn start(
     }
     let client = resolve_client(&cfg, opts.byo.as_ref(), opts.saved.as_ref())?;
     let requested = requested_scopes(&cfg, &opts.extra_scopes)?;
+    // Gmail, whose scope Google hasn't approved for AgentMux, runs on a client of its own.
+    let client = super::gmail_early::route(provider, client, &requested, &super::gmail_early::Target::of(&opts.target))?;
     let ctx = FlowCtx {
         cfg,
         client,
@@ -973,7 +978,7 @@ fn needs_cloud_sign_in(provider: &str, cloud_signed_in: bool, client: &ResolvedC
 /// reviewed against their own project, so it is not limited. A Reconnect asks again for the scopes the account
 /// already holds; that keeps a service on, it does not turn one on, so those are not checked.
 fn scope_not_offered(provider: &str, requested: &[String], client: &ResolvedClient, target: &FlowTarget) -> Option<String> {
-    if provider != "google" || client.mode != ClientMode::Builtin {
+    if provider != "google" || client.mode != ClientMode::Builtin || client.client_id == super::gmail_early::CLIENT_ID {
         return None;
     }
     let held: Vec<&str> = match target {

@@ -174,6 +174,31 @@ pub struct AccountOAuthClientInfo {
     /// For Google: the services AgentMux's own client may ask for in this build (`google_offered`);
     /// empty for any other provider, and moot for a client the person brought.
     offered_services: Vec<String>,
+    /// For Google: Gmail for early users, on a client of its own (`gmail_early`).
+    gmail_early: GmailEarlyInfo,
+}
+
+/// Whether this build connects Gmail on the early-access client, and whether early access takes new people.
+#[derive(serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "camelCase")]
+pub struct GmailEarlyInfo {
+    /// The build has the early-access client, so Gmail connects on it.
+    available: bool,
+    /// Early access takes new people; false once it is full.
+    open: bool,
+    /// The early-access client's id, which an account made on it records: how a Gmail account is told from a Drive one.
+    client_id: String,
+}
+
+impl GmailEarlyInfo {
+    pub(super) fn now() -> Self {
+        GmailEarlyInfo {
+            available: crate::identity::gmail_early::available(),
+            open: crate::identity::gmail_early::open(),
+            client_id: crate::identity::gmail_early::CLIENT_ID.to_string(),
+        }
+    }
 }
 
 /// What `account.oauth.client.clear` answers: whether a client was saved.
