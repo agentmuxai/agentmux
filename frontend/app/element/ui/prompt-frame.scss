@@ -7,37 +7,42 @@
 // docs/specs/SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §2. The numbers are in prompt-class.ts; the contrast
 // test (prompt-class-contrast.test.ts) reads this file and fails if it paints something else.
 
-.prompt-frame {
+// The class colour, by the attribute any card carries (a card that draws its own chrome with the `attention-card`
+// mixin reads these too).
+[data-prompt-class] {
     --prompt-edge: var(--secondary-text-color);
     --prompt-surface: var(--modal-bg-color);
+}
+
+[data-prompt-class="blocked"] {
+    --prompt-edge: var(--warning-edge);
+}
+
+[data-prompt-class="confirm"] {
+    --prompt-edge: var(--error-edge);
+}
+
+[data-prompt-class="allow"] {
+    --prompt-edge: var(--accent-edge);
+}
+
+// Magenta is this class's alone.
+[data-prompt-class="your-turn"] {
+    --prompt-edge: var(--attention-color);
+}
+
+[data-prompt-class="question"] {
+    --prompt-edge: var(--secondary-text-color);
+}
+
+[data-prompt-class="notice"] {
+    --prompt-edge: var(--success-edge);
+}
+
+.prompt-frame {
     background: var(--prompt-surface);
     color: var(--main-text-color);
     border-left: 4px solid var(--prompt-edge);
-
-    &[data-prompt-class="blocked"] {
-        --prompt-edge: var(--warning-edge);
-    }
-
-    &[data-prompt-class="confirm"] {
-        --prompt-edge: var(--error-edge);
-    }
-
-    &[data-prompt-class="allow"] {
-        --prompt-edge: var(--accent-edge);
-    }
-
-    // Magenta is this class's alone.
-    &[data-prompt-class="your-turn"] {
-        --prompt-edge: var(--attention-color);
-    }
-
-    &[data-prompt-class="question"] {
-        --prompt-edge: var(--secondary-text-color);
-    }
-
-    &[data-prompt-class="notice"] {
-        --prompt-edge: var(--success-edge);
-    }
 }
 
 // The header: the class icon and its label, on the class colour at 8% over the surface. The label is the main text
@@ -57,4 +62,19 @@
         color: color-mix(in srgb, var(--prompt-edge) 70%, var(--main-text-color));
         font-size: var(--text-md);
     }
+}
+
+// In a card that pads its own content (`--prompt-pad`, set by the `attention-card` mixin), the header runs to the card's
+// edges instead of sitting inside the padding.
+[data-prompt-class] > .prompt-frame__head {
+    margin: calc(var(--prompt-pad, 0px) * -1) calc(var(--prompt-pad, 0px) * -1) 0;
+}
+
+// A one-line card (a notice that goes by) carries its class as an icon and a word at the start of the line, not as a
+// header row of its own.
+.prompt-frame__head--inline {
+    background: none;
+    padding: 0;
+    flex: none;
+    white-space: nowrap;
 }

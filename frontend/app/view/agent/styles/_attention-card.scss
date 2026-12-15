@@ -1,15 +1,18 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The chrome of a card the agent waits on above the composer: the attention
-// colour with a heavy left line (REPORT_AGENT_ATTENTION_CTA_CONTRAST_AND_TONE_2026_10_10.md §1).
-// The Vault request card uses it. The question card (AgentQuestionPanel.scss)
-// has the same values written out: change both together until it uses it too.
+// The chrome of a card the agent or the app waits on above the composer: the frame of a prompt class (a 4px left bar in
+// the class colour, a neutral body; element/ui/prompt-frame.scss sets `--prompt-edge` from the card's `data-prompt-class`,
+// and the card's `PromptHeader` is its tinted header), docs/specs/SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §2.
+// It used to be the attention magenta for every card; magenta is now the "Your turn" class's alone.
+// The question card (AgentQuestionPanel.scss) has its own values written out: it joins in the third part of that work.
 
 @mixin attention-card {
-    background: var(--modal-bg-color);
-    border: 1px solid var(--attention-color);
-    border-left-width: 3px;
+    --prompt-pad: var(--space-3);
+    background: var(--prompt-surface, var(--modal-bg-color));
+    border: 1px solid var(--border-color);
+    border-left: 4px solid var(--prompt-edge, var(--secondary-text-color));
     border-radius: var(--radius-md);
     color: var(--main-text-color);
+    overflow: hidden;
 }

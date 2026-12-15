@@ -21,6 +21,8 @@ import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { Button, CloseButton } from "@/app/element/ui";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 import type { PaneRequestProps } from "@/app/store/pane-requests";
 import { openConnectors } from "@/app/store/section-panes";
 import type { NoticeView } from "@/types/rpc/NoticeView";
@@ -68,7 +70,9 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
         }
     };
     return (
-        <section class="agent-notice-card" aria-label={n.headline}>
+        // Starting an agent goes ahead on its own unless stopped: an Allow, and the countdown bar is the mark of that.
+        <section class="agent-notice-card" data-prompt-class={promptClassOf("agent.start")} aria-label={n.headline}>
+            <PromptHeader class={promptClassOf("agent.start")} />
             <h3 class="agent-notice-title">{n.headline}</h3>
             <p class="agent-notice-deadline" role="timer">
                 {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in waits
@@ -118,13 +122,21 @@ export function isCredentialNotice(kind: NoticeView["kind"]): boolean {
 export function AgentNoticeLine(props: { notice: NoticeView } & PaneRequestProps): JSX.Element {
     const n = props.notice;
     const credential = isCredentialNotice(n.kind);
+    // A refused credential or a memory limit stopped something and offers a way on (Blocked); a start that needed no answer is news.
+    const lineClass = credential ? promptClassOf("agent.notice") : promptClassOf("notice.status");
     // One line, cut with an ellipsis; the whole of it is in the tooltip.
     const whole = [n.headline, n.body, n.quote && `"${n.quote}"`]
         .filter(Boolean)
         .map((part) => String(part).replace(/[.\s]+$/, ""))
         .join(". ");
     return (
-        <section class="agent-notice-line" classList={{ "agent-notice-line--credential": credential }} aria-label={n.headline}>
+        <section
+            class="agent-notice-line"
+            classList={{ "agent-notice-line--credential": credential }}
+            data-prompt-class={lineClass}
+            aria-label={n.headline}
+        >
+            <PromptHeader class={lineClass} inline />
             <p class="agent-notice-line-text" {...tip(whole)}>
                 <strong>{n.headline}</strong>
                 <Show when={n.quote}>

@@ -11,6 +11,8 @@
  */
 
 import { Show, type JSX } from "solid-js";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -38,7 +40,8 @@ export function FolderOverlapAskCard(props: FolderOverlapAskCardProps): JSX.Elem
             ? t("agentPicker.sharedFolder.askTitle", { agent: props.ask.agent, host: props.ask.host_name })
             : t("agentPicker.sharedFolder.resumeTitle", { host: props.ask.host_name });
     return (
-        <section class="vault-request-card" aria-label={title()} data-testid="folder-overlap-ask-card">
+        <section class="vault-request-card" data-prompt-class={promptClassOf("pane.folder-overlap")} aria-label={title()} data-testid="folder-overlap-ask-card">
+            <PromptHeader class={promptClassOf("pane.folder-overlap")} />
             <h3 class="vault-request-card-title">{title()}</h3>
             <div class="vault-request-card-body">
                 <p data-testid="folder-overlap-ask-text">

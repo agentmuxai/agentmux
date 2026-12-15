@@ -45,6 +45,7 @@ const INVENTORY: Record<string, PromptClass> = {
     "input.countdown": "your-turn",
     "pane.media-permission": "allow",
     "notice.status": "notice",
+    "agent.endpoint-notice": "notice",
 };
 
 describe("the class table", () => {

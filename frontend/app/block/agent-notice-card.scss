@@ -63,7 +63,8 @@
 
 .agent-notice-bar-fill {
     height: 100%;
-    background: var(--attention-color);
+    // The countdown is the mark of "goes ahead unless you stop it": in the card's class colour, not magenta.
+    background: var(--prompt-edge);
     transition: width var(--duration-base) linear;
 
     @include mixins.when-motion-reduced(feedback) {
@@ -93,6 +94,7 @@
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border-color);
+    border-left: 4px solid var(--prompt-edge);
     border-radius: var(--radius-md);
     background: var(--modal-bg-color);
     color: var(--secondary-text-color);

@@ -13,12 +13,17 @@
 import { createSignal, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
+import { promptClassOf, promptTone } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 import { t } from "@/app/i18n/i18n";
 import type { PaneRequestProps } from "@/app/store/pane-requests";
 import type { DesktopRequest } from "@/types/rpc/DesktopRequest";
 import "./desktop-request-card.scss";
 
 export type DesktopChoice = "timed" | "session" | "deny";
+
+/** Desktop control lets an agent act as the person on their machine: a Confirm. */
+const CLASS = promptClassOf("desktop.request");
 
 export function DesktopRequestCard(
     props: { request: DesktopRequest; decide: (choice: DesktopChoice) => Promise<void> } & PaneRequestProps
@@ -34,7 +39,8 @@ export function DesktopRequestCard(
         }
     };
     return (
-        <section class="desktop-request-card" aria-label={t("desktopRequest.title", { agent: r.agent, app: r.app })}>
+        <section class="desktop-request-card" data-prompt-class={CLASS} aria-label={t("desktopRequest.title", { agent: r.agent, app: r.app })}>
+            <PromptHeader class={CLASS} />
             <h3 class="desktop-request-card-title">
                 {t("desktopRequest.title", { agent: r.agent, app: r.app })}
             </h3>
@@ -52,7 +58,7 @@ export function DesktopRequestCard(
             <div class="desktop-request-card-actions">
                 <Button onClick={() => answer("deny")}>{t("desktopRequest.deny")}</Button>
                 <Button onClick={() => answer("session")}>{t("desktopRequest.session")}</Button>
-                <Button tone="attention" onClick={() => answer("timed")}>
+                <Button tone={promptTone(CLASS)} onClick={() => answer("timed")}>
                     {t("desktopRequest.timed", { minutes: r.grant_minutes })}
                 </Button>
             </div>
