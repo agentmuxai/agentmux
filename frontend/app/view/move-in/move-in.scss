@@ -335,6 +335,8 @@
 
 .move-in-report {
     margin-top: var(--space-2);
+    // "Report: <path>" carries a long unbroken path: wrap it rather than widen the pane (#50237).
+    overflow-wrap: anywhere;
 }
 
 .move-in-ready {

@@ -65,4 +65,10 @@ describe("the Move in summary's narrow layout", () => {
         expect(button.maxWidth).toBe("100%");
         expect(button.overflowWrap).toBe("anywhere");
     });
+
+    it("wraps the report's long inventory path instead of widening the pane", () => {
+        mount(`<p class="move-in-muted move-in-report">Report: /Users/agentxx/.agentmux/agents/demoo/agentmux/.dev-home/00000/dev/default/0000000000000000/data/move-in/0000000000000-00000/inventory.json</p>`);
+        const report = getComputedStyle(document.querySelector(".move-in-report")!);
+        expect(report.overflowWrap).toBe("anywhere");
+    });
 });
