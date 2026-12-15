@@ -104,7 +104,7 @@ pub struct Outcome {
 }
 
 /// Lower case with runs of white space made one, so a repeat is found whatever its spacing or case.
-fn folded(s: &str) -> String {
+pub(super) fn folded(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
