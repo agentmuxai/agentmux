@@ -6864,6 +6864,8 @@
     "museSandbox.note.linux": "Muse runs commands in its own sandbox. On Linux that needs Bubblewrap (bwrap) installed and user namespaces enabled; installing a package or changing that setting needs administrator rights (sudo), and most current distributions already have both.",
     "museSandbox.note.macos": "Muse runs commands in its own sandbox, which needs no extra step and no administrator rights on macOS.",
     "museSandbox.setup": "Set up Muse's sandbox",
+    "museSandbox.checkAgain": "Check again",
+    "museSandbox.ready": "Muse's sandbox is set up on this computer. Nothing more is needed.",
     "museSandbox.paneTitle": "Muse Code sandbox setup",
     "museSandbox.runFailed": "Muse's sandbox setup didn't open",
     "createPanel.install.copy": "Copy",
