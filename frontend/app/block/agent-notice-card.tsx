@@ -71,9 +71,12 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
         <section class="agent-notice-card" aria-label={n.headline}>
             <h3 class="agent-notice-title">{n.headline}</h3>
             <p class="agent-notice-deadline" role="timer">
-                {/* The card's two timed actions: a start says Start, anything else Allow. */}
+                {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in waits
+                    for the person and refuses on silence, so it says so. */}
                 {n.kind === "spawn" ? (
                     <Rich k="agentNotice.startsIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
+                ) : n.kind === "move_in" ? (
+                    <Rich k="agentNotice.answerWithin" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
                 ) : (
                     <Rich k="agentNotice.goesAheadIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
                 )}

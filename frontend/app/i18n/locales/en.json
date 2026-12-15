@@ -8695,6 +8695,7 @@
     "appShell.invalidConfig": "invalid configuration, client or window was not loaded",
     "agentNotice.startsIn": "<strong>Starts in {{time}}</strong> unless you stop it.",
     "agentNotice.goesAheadIn": "<strong>Goes ahead in {{time}}</strong> unless you stop it.",
+    "agentNotice.answerWithin": "<strong>Needs your answer within {{time}}</strong>; silence is a no.",
     "agentNotice.stopIt": "Stop it",
     "agentNotice.startNow": "Start now",
     "agentNotice.allowNow": "Allow now",
