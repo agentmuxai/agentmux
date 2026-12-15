@@ -7621,7 +7621,7 @@
     "memory.metrics.refreshTip": "Count every memory again now",
     "memory.metrics.counted": "Counted {{when}}",
     "memory.metrics.loadError": "Couldn't load the metrics: {{error}}",
-    "memory.metrics.empty": "Nothing counted yet. The first count is taken when this opens.",
+    "memory.metrics.empty": "Nothing counted yet. An agent shows here once it has a memory folder; Refresh counts again.",
     "memory.metrics.swarm": "All agents",
     "memory.metrics.col.agent": "Agent",
     "memory.metrics.col.notes": "Notes",

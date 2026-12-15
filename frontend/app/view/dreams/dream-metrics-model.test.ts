@@ -115,5 +115,7 @@ describe("text", () => {
         expect(bytesText(3 * 1024 * 1024)).toBe("3.0 MB");
         expect(countText(9_999)).toBe("9999");
         expect(countText(12_345)).toBe("12.3k");
+        expect(countText(3_000_000)).toBe("3.0M");
+        expect(countText(999_999)).toBe("1.0M");
     });
 });

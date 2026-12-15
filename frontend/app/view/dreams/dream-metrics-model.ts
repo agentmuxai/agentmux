@@ -191,8 +191,9 @@ export function bytesText(n: number): string {
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** A count in thousands (`12.3k`) once it passes 9,999. */
+/** A count in thousands (`12.3k`) once it passes 9,999, and in millions (`3.0M`) from a million. */
 export function countText(n: number): string {
+    if (n >= 999_950) return `${(n / 1_000_000).toFixed(1)}M`;
     return n >= 10_000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 }
 

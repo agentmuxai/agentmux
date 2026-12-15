@@ -98,20 +98,26 @@ function MetricsLine(props: { row: MetricsRow; swarm?: boolean }): JSX.Element {
         <li class="metrics-row" classList={{ "is-swarm": props.swarm }}>
             <span class="metrics-name">{props.swarm ? t("memory.metrics.swarm") : r().name}</span>
             <span class="metrics-cell">
-                {l()?.notes ?? 0}
-                {spark("notes", t("memory.metrics.col.notes"))}
+                <span class="metrics-main">
+                    {l()?.notes ?? 0}
+                    {spark("notes", t("memory.metrics.col.notes"))}
+                </span>
             </span>
             <span class="metrics-cell">
                 {t("memory.metrics.size", { bytes: bytesText(l()?.bytes ?? 0), tokens: countText(l()?.est_tokens ?? 0) })}
             </span>
-            <span class="metrics-cell">
-                {(l()?.dup_within ?? 0) + (l()?.dup_across ?? 0)}
+            <span class="metrics-cell metrics-stack">
+                <span class="metrics-main">
+                    {(l()?.dup_within ?? 0) + (l()?.dup_across ?? 0)}
+                    {spark("duplicates", t("memory.metrics.col.duplicates"))}
+                </span>
                 <span class="metrics-sub">{t("memory.metrics.duplicatesSplit", { within: l()?.dup_within ?? 0, across: l()?.dup_across ?? 0 })}</span>
-                {spark("duplicates", t("memory.metrics.col.duplicates"))}
             </span>
             <span class="metrics-cell">
-                {l()?.stale ?? 0}
-                {spark("stale", t("memory.metrics.col.stale"))}
+                <span class="metrics-main">
+                    {l()?.stale ?? 0}
+                    {spark("stale", t("memory.metrics.col.stale"))}
+                </span>
             </span>
             <span class="metrics-cell" {...tip(t("memory.metrics.refusedOpsTip"))}>
                 {r().refusedOps}

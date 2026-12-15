@@ -22,12 +22,14 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    min-width: 62rem;
+    // As wide as its columns need, so a row's line runs under the last button when the pane scrolls sideways.
+    width: max-content;
+    min-width: 100%;
 }
 
 .metrics-row {
     display: grid;
-    grid-template-columns: minmax(7rem, 1.4fr) 5.5rem minmax(8rem, 1.4fr) 8.5rem 4.5rem 4rem minmax(7rem, 1.2fr) minmax(7rem, 1fr) 9rem;
+    grid-template-columns: minmax(7rem, 1.4fr) 5.5rem minmax(8rem, 1.4fr) 8.5rem 4.5rem 4rem minmax(12rem, 1.4fr) minmax(8.5rem, 1fr) 9rem;
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1-5);
@@ -63,6 +65,21 @@
     align-items: center;
     gap: var(--space-1);
     font-variant-numeric: tabular-nums;
+}
+
+// A count with its sparkline beside it, the same in every row.
+.metrics-main {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+// A count over the words that split it, with the sparkline beside the count.
+.metrics-stack {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
 }
 
 .metrics-sub {
