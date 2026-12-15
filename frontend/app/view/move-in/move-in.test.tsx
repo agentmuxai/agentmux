@@ -198,7 +198,10 @@ describe("MoveInView dry run", () => {
                 skipped: 1,
                 appended: 0,
                 failed: [],
-                withheld: [{ tool: "claude_code", sessionId: "s1", path: "/p", line: 1 }],
+                withheld: [
+                    { tool: "claude_code", sessionId: "s1", path: "/p", line: 1 },
+                    { tool: "claude_code", sessionId: "s2", path: "/q", line: 2 },
+                ],
                 bytes: 100,
             },
         };
@@ -217,7 +220,39 @@ describe("MoveInView dry run", () => {
         await settle();
         await settle();
         expect(getByText("3 imported · 1 already there · 0 updated · 0 failed")).toBeTruthy();
-        expect(getByText("1 secret-shaped values were withheld; they are in no stored line and no prompt")).toBeTruthy();
+        // Plural for 2, singular for 1: the count picks the dictionary's plural form, not a fixed "values".
+        expect(getByText("2 secret-shaped values were withheld; they are in no stored line and no prompt")).toBeTruthy();
+    });
+
+    it("says one secret-shaped value was withheld, in the singular", async () => {
+        const ingest = {
+            ok: true,
+            planId: "1-2",
+            report: {
+                planId: "1-2",
+                imported: 1,
+                skipped: 0,
+                appended: 0,
+                failed: [],
+                withheld: [{ tool: "claude_code", sessionId: "s1", path: "/p", line: 1 }],
+                bytes: 100,
+            },
+        };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/inventory") ? DRY_RUN : u.endsWith("/api/v1/move-in/ingest") ? ingest : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Import these sessions" }));
+        await settle();
+        await settle();
+        expect(getByText("1 secret-shaped value was withheld; it is in no stored line and no prompt")).toBeTruthy();
     });
 
     it("groups the work by folder and keeps an edit", async () => {

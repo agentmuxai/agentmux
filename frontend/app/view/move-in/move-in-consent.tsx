@@ -166,7 +166,7 @@ export function ImportPanel(props: { report: ImportReport | null; ingesting: boo
                             </Button>
                         </div>
                         <Show when={report().withheld.length > 0}>
-                            <p class="move-in-muted">{t("moveIn.import.withheld", { count: String(report().withheld.length) })}</p>
+                            <p class="move-in-muted">{t("moveIn.import.withheld", { count: report().withheld.length })}</p>
                         </Show>
                         <Show when={report().failed.length > 0}>
                             <details class="move-in-problems">
