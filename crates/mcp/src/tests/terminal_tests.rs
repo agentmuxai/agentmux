@@ -283,8 +283,19 @@ fn a_wait_is_clamped_only_for_a_client_with_a_short_tool_call_limit() {
     // Defaults are unchanged: wait 30 s, run 120 s, then the hard maximum.
     assert_eq!(wait_timeout(&json!({}), "dsh-mcp-client").effective_ms, 30_000);
     assert_eq!(wait_timeout_or(&json!({}), "dsh-mcp-client", 120_000).effective_ms, 40_000);
-    assert_eq!(wait_timeout(&json!({ "timeout_ms": 10_000 }), "dsh-mcp-client").effective_ms, 10_000);
+    let short = wait_timeout(&json!({ "timeout_ms": 10_000 }), "dsh-mcp-client");
+    assert_eq!(short.effective_ms, 10_000);
     assert_eq!(wait_timeout(&json!({ "timeout_ms": 9_999_999 }), "").effective_ms, MAX_TIMEOUT_MS);
+    // A known client's budget covers the whole call, setup included, even
+    // when the requested wait is already under the cap. For every other
+    // client the budget starts when polling starts, as it always did, so
+    // setup never eats into the requested wait.
+    let call_started = Instant::now();
+    let polling_started = call_started + Duration::from_secs(3);
+    assert_eq!(dsh.budget_started(call_started, polling_started), call_started);
+    assert_eq!(short.budget_started(call_started, polling_started), call_started);
+    let other = wait_timeout(&json!({ "timeout_ms": 60_000 }), "claude-code");
+    assert_eq!(other.budget_started(call_started, polling_started), polling_started);
 }
 
 #[tokio::test]

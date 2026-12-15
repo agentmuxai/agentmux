@@ -105,6 +105,14 @@ impl WaitTimeout {
         self.effective_ms < self.requested_ms
     }
 
+    /// When this wait's budget starts. For a client with a known tool-call
+    /// limit it starts at the call's entry, so setup cannot push the answer
+    /// past that limit. Any other client keeps the old behaviour: the budget
+    /// starts when polling starts, so setup never eats into the wait.
+    fn budget_started(&self, call_started: Instant, polling_started: Instant) -> Instant {
+        if self.client_limit_ms.is_some() { call_started } else { polling_started }
+    }
+
     /// The note on a clamped answer: the caller must know its wait ended
     /// early, why, and that it can call again.
     fn clamp_note(&self) -> String {
@@ -759,6 +767,7 @@ async fn wait_on_with_timeout(
     // A wait only reads: it never probes (that would type into whatever is
     // running). Without a known family, any shell's prompt counts.
     let family = known(id).family;
+    let started = wait.budget_started(started, Instant::now());
     let deadline = started + Duration::from_millis(wait.effective_ms);
     // Quiet means no new bytes, not text of the same length: a spinner that
     // keeps overwriting one line is still printing.
@@ -1102,6 +1111,7 @@ async fn wait_for_job(
     if captures(arguments) {
         CAPTURES.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone());
     }
+    let started = wait.budget_started(started, Instant::now());
     let deadline = started + Duration::from_millis(wait.effective_ms);
     let base = cx.local_url.trim_end_matches('/').to_string();
     // Proves which agent is asking: the output is the pane's own. Signed afresh for each poll, since srv
@@ -1272,6 +1282,7 @@ async fn run_action(arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> R
     tokio::time::sleep(Duration::from_millis(50)).await;
     let start = read_log(cx, &id, None, 1).await?.end;
     write(cx, &id, &format!("{}\r", with_exit_marker(&line, family, &nonce))).await?;
+    let started = wait.budget_started(started, Instant::now());
     let deadline = started + Duration::from_millis(wait.effective_ms);
     loop {
         let log = read_log(cx, &id, Some(start), READ_ALL_LINES).await?;
