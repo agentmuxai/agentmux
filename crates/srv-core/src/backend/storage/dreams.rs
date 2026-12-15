@@ -97,6 +97,8 @@ pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError
     conn.execute_batch(SCHEMA)?;
     // The record of retiring lost agents is kept beside the record of passes, so it is created wherever that is.
     super::agent_retirements::apply_schema(conn)?;
+    // So is the daily snapshot of what each memory holds, which the metrics view draws its trend from.
+    super::dream_snapshots::apply_schema(conn)?;
     super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 

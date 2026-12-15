@@ -1300,6 +1300,10 @@
             "method": "DreamsListCommand"
         },
         {
+            "command": "agent:memory:dreams_metrics",
+            "method": "DreamsMetricsCommand"
+        },
+        {
             "command": "agent:memory:dream_get",
             "method": "DreamGetCommand"
         },
