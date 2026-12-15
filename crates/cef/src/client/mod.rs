@@ -113,6 +113,7 @@ pub(crate) use helpers::{
     backend_browser_dialog, backend_browser_permission, backend_deeplink_open,
 };
 pub(crate) use helpers::backend_close_window;
+pub(crate) use service_call::hold_host_credential;
 // Saving every window before a quit closes them (`commands/window/lifecycle.rs`).
 pub(crate) use helpers::{backend_save_session_snapshot, save_session_snapshot_with};
 // SPEC_PILLAR1_STEP2 Slice A Phase 2 — durable opacity mirror write-through

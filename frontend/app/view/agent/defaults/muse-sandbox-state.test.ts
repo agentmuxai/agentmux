@@ -26,6 +26,11 @@ describe("what the sandbox check says", () => {
         expect(parseMuseSandboxState(done.replace("restricted_network_required=true", "restricted_network_required=false").replace("wfp_ready=true", "wfp_ready=false"))).toBe("ready");
     });
 
+    it("claims nothing from a status that says the check itself failed", () => {
+        const failed = ["status=error", "sandbox_users_ready=true", "capabilities_ready=true", "restricted_network_required=false"].join("\n");
+        expect(parseMuseSandboxState(failed)).toBe("unknown");
+    });
+
     it("claims nothing from output that is not the check's", () => {
         expect(parseMuseSandboxState("")).toBe("unknown");
         expect(parseMuseSandboxState("unknown sandbox command `check`")).toBe("unknown");

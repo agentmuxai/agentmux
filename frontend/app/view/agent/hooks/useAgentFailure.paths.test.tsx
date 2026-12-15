@@ -1328,7 +1328,7 @@ describe("the row hands each action to its caller", () => {
         });
     });
 
-    it("Login Again and Login via terminal pass turnAttempted on, defaulting to true", async () => {
+    it("Login Again and Sign in with terminal pass turnAttempted on, defaulting to true", async () => {
         for (const [turnAttempted, expected] of [
             [undefined, true],
             [false, false],
@@ -1338,7 +1338,7 @@ describe("the row hands each action to its caller", () => {
                 await flush();
                 external(fail("auth"), { turnAttempted });
                 click(ui, expected ? "Login Again" : "Log in");
-                click(ui, "Login via terminal");
+                click(ui, "Sign in with terminal");
                 expect(onLoginAgain.mock.calls[0][0]).toBe(expected);
                 expect(onLoginViaTerminal).toHaveBeenCalledWith(expected);
             });

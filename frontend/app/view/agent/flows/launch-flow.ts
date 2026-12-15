@@ -353,7 +353,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         }
         if (provider.authType === "oauth" && !linkedAccountId && !noSignInResult(provider, blockId, false, await routeLookup)) {
             setPhase({ kind: "first-login" });
-            notify(`${provider.displayName} needs you to sign in before this agent can start. Click "Log in" to continue.`, "info", "sign-in");
+            notify(`${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
             log("auth", "no account linked: waiting for the user to start a login");
             await markLaunchBlockedOnSignIn(blockId);
             return "auth_failed";
@@ -464,10 +464,10 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         // for why first-login and auth-expired still get different wording.
         if (existingAccountId) {
             setPhase({ kind: "auth-expired" });
-            notify(`Your ${provider.displayName} login has expired. Click "Log in" to continue.`, "warning", "sign-in");
+            notify(`Your ${provider.displayName} login has expired. Sign in again to continue.`, "warning", "sign-in");
         } else {
             setPhase({ kind: "first-login" });
-            notify(`${provider.displayName} needs you to sign in before this agent can start. Click "Log in" to continue.`, "info", "sign-in");
+            notify(`${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
         }
         log("auth", "not authenticated — waiting for the user to start a login");
         await markLaunchBlockedOnSignIn(blockId);

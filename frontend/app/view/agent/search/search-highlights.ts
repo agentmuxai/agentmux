@@ -33,17 +33,17 @@ function bucket(reg: HighlightRegistry, name: string): Highlight {
     return found;
 }
 
-/** The ranges of `needle` (already folded) in the text nodes under `root`. */
-export function findRanges(root: HTMLElement, needle: string): Range[] {
+/** The ranges of `needle` (already folded) in the text nodes under `root`, at most `limit` of them. */
+export function findRanges(root: HTMLElement, needle: string, limit: number = MAX_RANGES_PER_ROW): Range[] {
     const ranges: Range[] = [];
     if (!needle) return ranges;
     const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node && ranges.length < MAX_RANGES_PER_ROW; node = walker.nextNode()) {
+    for (let node = walker.nextNode(); node && ranges.length < limit; node = walker.nextNode()) {
         const text = (node as Text).data;
         const folded = text.toLowerCase();
         // A fold that changes the length (a few letters do) would put the offsets in the wrong place.
         if (folded.length !== text.length) continue;
-        for (let at = folded.indexOf(needle); at >= 0 && ranges.length < MAX_RANGES_PER_ROW; at = folded.indexOf(needle, at + needle.length)) {
+        for (let at = folded.indexOf(needle); at >= 0 && ranges.length < limit; at = folded.indexOf(needle, at + needle.length)) {
             const range = root.ownerDocument.createRange();
             range.setStart(node, at);
             range.setEnd(node, at + needle.length);

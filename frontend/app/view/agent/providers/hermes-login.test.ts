@@ -25,7 +25,7 @@ describe("Hermes sign-in", () => {
         expect(target.provider.authLoginCommand).toEqual(hermes.loginChoices![0].loginArgs);
     });
 
-    it("Login via terminal keeps the whole setup, and the launch checks nothing (a provider key needs no sign-in)", () => {
+    it("Sign in with terminal keeps the whole setup, and the launch checks nothing (a provider key needs no sign-in)", () => {
         expect(hermes.authLoginCommand).toEqual(["setup", "--portal"]);
         expect(hermes.headlessLoginUrlUnsupported).toBe(true);
         expect(hermes.authCheckCommand).toEqual([]);

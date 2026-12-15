@@ -494,7 +494,7 @@ describe("useAgentControllerStatus — loginViaTerminal clears canRetry on succe
     // logged in successfully.
     //
     // Only reachable since PLAN_LOGIN_CTA_SURFACE_CONSOLIDATION_2026_09_02
-    // exposed "Login via terminal" on the pre-launch row — the old blue bar
+    // exposed "Sign in with terminal" on the pre-launch row — the old blue bar
     // offered "Log in" (relogin) alone.
 
     it("clears canRetry after a successful terminal login", async () => {
@@ -632,7 +632,7 @@ describe("useAgentControllerStatus — a guard-rejected loginViaTerminal must no
     // its way out. Reachable through the inline transcript CTA this PR keeps
     // (surface C), which can coexist with a different-valued row:
     //   1. old inline "Login Again"        -> relogin(true), in flight
-    //   2. row's "Login via terminal"      -> (false) no-ops, used to write false
+    //   2. row's "Sign in with terminal"      -> (false) no-ops, used to write false
     //   3. "Use terminal instead" on (1)'s panel -> read false -> onReady()
     // i.e. silently dropping the retry of a turn that genuinely ran.
     it("keeps the live flow's intent when a differently-valued call is rejected mid-flight", async () => {
@@ -785,7 +785,7 @@ describe("useAgentControllerStatus — a caller-declared intent survives to the 
     // its session shows the same AuthUrlBox and so the same "Use terminal
     // instead". With the flag resting at false, that escape called onReady()
     // and silently dropped a retry that WAS owed when a real auth failure was
-    // pending — while the row's own "Login via terminal" retried in the
+    // pending — while the row's own "Sign in with terminal" retried in the
     // identical state. Same situation, opposite outcome, by entry point.
     //
     // Also a behaviour CHANGE rather than a pre-existing gap: before this PR
@@ -954,7 +954,7 @@ describe("useAgentControllerStatus — first-flow-wins holds in BOTH orderings (
             // /login begins first and declares "no turn owed".
             status.beginRecoveryFlow(false);
 
-            // User then clicks the row's "Login via terminal", which declares
+            // User then clicks the row's "Sign in with terminal", which declares
             // the opposite. It must NOT redefine the running flow's intent.
             let release!: () => void;
             const gate = new Promise<void>((r) => { release = r; });

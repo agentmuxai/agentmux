@@ -96,7 +96,7 @@ pub(crate) fn backend_close_window(web_endpoint: &str, auth_key: &str, window_id
          Connection: close\r\n\
          \r\n\
          {}",
-        auth_key, body.len(), body
+        super::service_call::host_credential(auth_key), body.len(), body
     );
 
     dlog(&format!("backend_close_window: connecting to {} for window_id={}", addr, window_id));
@@ -1037,7 +1037,7 @@ pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for
          Connection: close\r\n\
          \r\n\
          {}",
-        auth_key,
+        super::service_call::host_credential(auth_key),
         body.len(),
         body
     );

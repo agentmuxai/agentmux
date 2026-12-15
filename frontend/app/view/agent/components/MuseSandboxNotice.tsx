@@ -13,14 +13,23 @@
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { isWindows } from "@/util/platformutil";
-import { createResource, createSignal, Show, type JSX } from "solid-js";
+import { createSignal, onMount, Show, type JSX } from "solid-js";
 import { museSandboxNote } from "../defaults/muse-sandbox-note";
-import { readMuseSandboxState } from "../defaults/muse-sandbox-state";
+import { readMuseSandboxState, type MuseSandboxState } from "../defaults/muse-sandbox-state";
 import { runMuseSandboxSetup } from "../flows/run-muse-sandbox-setup";
 
 function WindowsNotice(): JSX.Element {
-    const [checks, setChecks] = createSignal(0);
-    const [state] = createResource(checks, () => readMuseSandboxState());
+    // A signal filled by the check, never a resource: a resource read while it loads suspends the pane's Suspense and
+    // swaps the whole Create panel for the pane's fallback for as long as the check runs (up to ~15 s). The token
+    // keeps an older check from overwriting a newer one.
+    const [state, setState] = createSignal<MuseSandboxState>("unknown");
+    let latest = 0;
+    const check = async () => {
+        const mine = ++latest;
+        const found = await readMuseSandboxState();
+        if (mine === latest) setState(found);
+    };
+    onMount(() => void check());
     // The setup button locks while its pane opens (the kit's Button holds until the promise settles) and stays off once
     // the pane has opened: a second click would start a second setup, and each one raises an administrator prompt.
     // Checking again turns it back on, for a setup that was cancelled at the prompt.
@@ -30,7 +39,7 @@ function WindowsNotice(): JSX.Element {
     };
     const checkAgain = () => {
         setOpened(false);
-        setChecks(checks() + 1);
+        void check();
     };
     return (
         <Show when={state() !== "ready"} fallback={<p data-testid="muse-sandbox-ready">{t("museSandbox.ready")}</p>}>

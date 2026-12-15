@@ -39,20 +39,25 @@
     }
 }
 
+// A value (the link, the code) and the buttons that act on it share one row; in a pane too narrow for both the buttons wrap
+// beneath their own field, never into a row of their own away from it.
 .in-app-login-url-row {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: var(--space-2);
     min-width: 0;
 }
 
-// The three button rows wrap, rather than run off the side of a narrow pane.
-.in-app-login-url-actions {
+// The buttons of one field, kept together so they wrap as a pair.
+.in-app-login-field-actions {
     display: flex;
+    flex: 0 0 auto;
     flex-direction: row;
     flex-wrap: wrap;
     gap: var(--space-2);
+    max-width: 100%;
 }
 
 // The code box takes the row's width and the two buttons wrap beneath it when they do not fit beside it.
@@ -76,7 +81,8 @@
 
 // A button whose label is wider than a narrow, zoomed pane wraps its label rather than run off the side (a 277 px pane at
 // 200% has about 128 px of room).
-.in-app-login-url-actions button,
+.in-app-login-url-row button,
+.in-app-login-field-actions button,
 .in-app-login-callback-row button,
 .in-app-login-actions button {
     max-width: 100%;
@@ -92,6 +98,8 @@
 .in-app-login-device-code {
     display: block;
     flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding: var(--space-2) var(--space-3);
     background-color: var(--tint-2);
     border: 1px solid var(--border-color);
@@ -106,10 +114,15 @@
 // The captured OAuth URL — this IS the backup link a user copies when the
 // browser didn't open, so it must be fully readable, not hidden behind a
 // hover tooltip. Wraps across lines (a 500-char state= query string can run
-// long) instead of truncating.
+// long) instead of truncating. It scrolls inside a box of its own once it is
+// taller than a few lines: in a narrow pane a long link otherwise runs to dozens
+// of lines and pushes Cancel (below it) out of view.
 .in-app-login-url-text {
     display: block;
-    width: 100%;
+    flex: 1 1 12em;
+    min-width: 0;
+    max-height: 9em;
+    overflow-y: auto;
     padding: var(--space-2) var(--space-3);
     background-color: var(--tint-2);
     border: 1px solid var(--border-color);
