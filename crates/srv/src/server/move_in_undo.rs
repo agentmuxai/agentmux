@@ -561,8 +561,8 @@ mod tests {
 
     // #50157: a job can run a second pass after the first was applied. Undo must revert both, newest first —
     // reverting only the latest left the earlier pass's change (here the whole chain back to "A") in place.
-    #[test]
-    fn undo_reverts_every_applied_pass_newest_first() {
+    #[tokio::test]
+    async fn undo_reverts_every_applied_pass_newest_first() {
         let tmp = tempfile::tempdir().unwrap();
         let state = undo_state(tmp.path());
         memory_write_impl(&state, UNDO_AGENT, "a.md", "A", None).unwrap();
@@ -583,8 +583,8 @@ mod tests {
     }
 
     // #50157: the latest pass being undecided (rejected by undo) must not spare an earlier applied pass.
-    #[test]
-    fn undo_reverts_an_applied_pass_when_the_latest_is_rejected() {
+    #[tokio::test]
+    async fn undo_reverts_an_applied_pass_when_the_latest_is_rejected() {
         let tmp = tempfile::tempdir().unwrap();
         let state = undo_state(tmp.path());
         memory_write_impl(&state, UNDO_AGENT, "a.md", "A", None).unwrap();
