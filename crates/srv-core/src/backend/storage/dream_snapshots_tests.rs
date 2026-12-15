@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::backend::storage::dreams::{memory_kind, state, trigger, Dream, OpCheck};
+use crate::backend::storage::dreams::{memory_kind, op, state, trigger, Dream, DreamOp, OpCheck};
 
 const NOW: i64 = 1_800_000_000_000;
 const DAY: i64 = 86_400_000;
@@ -13,6 +13,26 @@ fn store_at(dir: &tempfile::TempDir) -> Store {
 
 fn snap(agent: &str, day: i64, notes: i64) -> Snapshot {
     Snapshot { agent_id: agent.into(), day, notes, bytes: notes * 100, taken_at_ms: NOW, ..Default::default() }
+}
+
+/// An operation of a dream, recorded before a check of it can be.
+fn op_row(id: &str) -> DreamOp {
+    DreamOp {
+        id: id.into(),
+        dream_id: String::new(),
+        seq: 0,
+        op: op::REWRITE.into(),
+        filename: format!("{id}.md"),
+        merged_from: "[]".into(),
+        base_hash: "h".into(),
+        base_text: "old".into(),
+        new_text: "new".into(),
+        reason: "stale".into(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: String::new(),
+        merged_bases: "[]".into(),
+    }
 }
 
 /// A dream of `agent` queued at `at`, moved to `to` and with `tokens` input tokens.
@@ -103,6 +123,8 @@ fn the_operations_a_check_refused_are_counted_for_the_passes_of_the_span() {
     let s = store_at(&dir);
     dream(&s, "d1", "a", NOW, Some(state::PARTLY), 0);
     dream(&s, "d2", "a", NOW + DAY, Some(state::PARTLY), 0);
+    s.dream_ops_insert("d1", &[op_row("o1"), op_row("o2"), op_row("o3")]).unwrap();
+    s.dream_ops_insert("d2", &[op_row("o4")]).unwrap();
     s.dream_checks_insert(
         "d1",
         &[OpCheck::approved("o1", "[]", "m"), OpCheck::refused("o2", "check", "drops a current fact", "[]", "m"), OpCheck::refused("o3", "flag", "unsupported", "[]", "")],
