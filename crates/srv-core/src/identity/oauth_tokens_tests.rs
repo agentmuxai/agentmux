@@ -475,11 +475,14 @@ async fn a_brokered_github_grant_is_not_refreshed_at_github_and_a_missing_broker
 }
 
 /// The sealed connector store attached and a file `secret_store` standing in for the OS keychain.
-/// One test per process holds these globals (nextest runs each test in its own process).
+/// The file store is chosen once per process, for the rest of it: another test in the same process (the nightly's
+/// `cargo test` runs them all in one) may have chosen it first, so every test here uses one folder kept for the whole
+/// process and keeps to its own account ids.
 fn connector_fixture() -> (tempfile::TempDir, std::sync::Arc<Store>, std::path::PathBuf) {
+    static SECRETS: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     crate::backend::vault::seal::use_test_key();
     let dir = tempfile::tempdir().unwrap();
-    crate::identity::secret_store::use_file_store(dir.path().join("secrets")).unwrap();
+    let _ = crate::identity::secret_store::use_file_store(SECRETS.get_or_init(|| tempfile::tempdir().unwrap()).path().join("secrets"));
     let db = dir.path().join("identity-store.db");
     let store = std::sync::Arc::new(Store::open_identity_store(&db).unwrap());
     let _ = attach_store(store.clone());
