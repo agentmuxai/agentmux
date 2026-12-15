@@ -707,13 +707,14 @@ fn heal_loaded_layout_migrates_legacy_minimize_fields_even_with_nothing_to_prune
         ..Default::default()
     });
 
-    let events = crate::reducer::heal_loaded_layout(&mut state, &tab_id, true);
+    let none = std::collections::HashSet::new();
+    let events = crate::reducer::heal_loaded_layout(&mut state, &tab_id, true, &none);
     assert!(matches!(&events[..], [Event::LayoutTreeReplaced { .. }]), "the migrated tree is stored");
     let root = state.tabs[&tab_id].rootnode.as_ref().unwrap();
     let migrated = root.children.iter().find(|c| c.id == "b").unwrap();
     assert!(migrated.minimized && migrated.extra.get("minimizedSize").is_none());
 
-    assert!(crate::reducer::heal_loaded_layout(&mut state, &tab_id, true).is_empty(), "a current tree is left as loaded");
+    assert!(crate::reducer::heal_loaded_layout(&mut state, &tab_id, true, &none).is_empty(), "a current tree is left as loaded");
 }
 
 /// When the blocks could not be read the tabs' block ids are not to be trusted: the minimize
@@ -730,11 +731,33 @@ fn heal_loaded_layout_without_the_block_list_migrates_but_prunes_nothing() {
         ..Default::default()
     });
 
-    let events = crate::reducer::heal_loaded_layout(&mut state, &tab_id, false);
+    let events = crate::reducer::heal_loaded_layout(&mut state, &tab_id, false, &std::collections::HashSet::new());
     assert!(matches!(&events[..], [Event::LayoutTreeReplaced { .. }]));
     assert!(tree_has(&state, &tab_id, "a") && tree_has(&state, &tab_id, "b"), "no leaf is pruned");
     let root = state.tabs[&tab_id].rootnode.as_ref().unwrap();
     assert!(root.children.iter().find(|c| c.id == "b").unwrap().minimized);
+}
+
+/// A parked agent (closed window, detach) keeps its leaf through a restart: the heal at boot prunes the leaves of blocks
+/// the tab does not own, and a parked block is out of `block_ids` by design. Without this the reopened window attached
+/// the agent back to a tab whose tree had no node for it (#50274); a block parked from another tab, or gone, still goes.
+#[test]
+fn heal_loaded_layout_keeps_the_leaf_of_a_block_parked_from_this_tab() {
+    let (mut state, tab_id) = fresh_tab();
+    let tab = state.tabs.get_mut(&tab_id).unwrap();
+    tab.block_ids = vec!["ba".into()];
+    tab.rootnode = Some(agentmux_common::LayoutNode {
+        id: "root".into(),
+        children: vec![leaf_node("a", "ba"), leaf_node("p", "parked"), leaf_node("o", "parked-elsewhere"), leaf_node("g", "gone")],
+        ..Default::default()
+    });
+    let parked_here: std::collections::HashSet<String> = ["parked".to_string()].into();
+
+    crate::reducer::heal_loaded_layout(&mut state, &tab_id, true, &parked_here);
+
+    assert!(tree_has(&state, &tab_id, "a"), "an owned block keeps its leaf");
+    assert!(tree_has(&state, &tab_id, "p"), "a block parked from this tab keeps its leaf");
+    assert!(!tree_has(&state, &tab_id, "o") && !tree_has(&state, &tab_id, "g"), "a block parked from another tab, or gone, loses it");
 }
 
 /// A restored session seeds its saved layout through `LayoutSetTree`; the window converts

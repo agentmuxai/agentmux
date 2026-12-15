@@ -339,7 +339,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // `pi auth login <provider>` prints a link (and a code for GitHub) on a terminal, so "Log in" offers the
         // OAuth providers and signs in through the app's panel, as the other harnesses do. `--no-browser` has Pi print
         // the link and wait, instead of opening a browser of its own beside the app's. Google is not here: Pi asks it
-        // for an API key, not a sign-in. Any other provider is the Pi window's `/login` ("Login via terminal").
+        // for an API key, not a sign-in. Any other provider is the Pi window's `/login` ("Sign in with terminal").
         get loginChoices() {
             const choice = (id: string, label: string, enterFirst = false): LoginChoice => ({
                 id,
@@ -494,7 +494,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // runs no check. "Log in" is the Nous Portal sign-in in the app: `hermes auth add nous --type oauth --no-browser` prints
         // the page and the code and waits (the panel shows them and opens the page), and `hermes auth status nous` says when it
         // landed. `hermes setup --portal` has no such flag (its sign-in opens a browser and asks for a model in a terminal), so it
-        // is only "Login via terminal"; a provider key or another provider is `hermes model` / `hermes setup`.
+        // is only "Sign in with terminal"; a provider key or another provider is `hermes model` / `hermes setup`.
         authType: "cli-managed",
         authCheckCommand: [],
         authLoginCommand: ["setup", "--portal"],

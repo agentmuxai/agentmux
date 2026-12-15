@@ -22,11 +22,15 @@ use crate::state::State;
 /// `prune` is false when the tab's block ids could not be trusted (the blocks
 /// could not be read): the minimize fields are still migrated, no leaf is removed.
 ///
+/// `parked_here` are the blocks parked from this tab (`agent:parkedFromTab`): out of `block_ids` by design, and
+/// their leaf is kept, because a reopening window attaches them back to it (`reattach_window_agents`). Pruning
+/// them here left the tab with the agent but no node for it once it was attached back.
+///
 /// Returns the events that persist the change (empty when nothing changed),
 /// with versions taken the way an intent's are.
-pub(crate) fn heal_loaded_layout(state: &mut State, tab_id: &str, prune: bool) -> Vec<Event> {
+pub(crate) fn heal_loaded_layout(state: &mut State, tab_id: &str, prune: bool, parked_here: &std::collections::HashSet<String>) -> Vec<Event> {
     let Some(tab) = state.tabs.get_mut(tab_id) else { return Vec::new() };
-    let owned: std::collections::HashSet<String> = tab.block_ids.iter().cloned().collect();
+    let owned: std::collections::HashSet<String> = tab.block_ids.iter().chain(parked_here).cloned().collect();
     let migrated = tab.rootnode.as_mut().map_or(0, migrate_legacy_minimize);
     let pruned = if prune { crate::backend::layout::prune_dangling_block_refs(&mut tab.rootnode, &owned) } else { 0 };
     if migrated == 0 && pruned == 0 {
