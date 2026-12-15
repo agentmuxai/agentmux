@@ -35,6 +35,11 @@ export interface SelectionDeps {
     switchTab(tabId: string): Promise<void>;
     /** Whether the tab's layout contains the block yet. */
     layoutHas(tabId: string, blockId: string): boolean;
+    /**
+     * Put a block the tab lists but its layout has no pane for into the layout, so it can be shown. True when it
+     * inserted one. Left out where nothing can be adopted.
+     */
+    adoptUnplaced?(tabId: string, blockId: string): boolean;
     /** Restore it if minimized, un-magnify another pane, make it its pane's active tab. */
     show(tabId: string, blockId: string): void;
     /** Focus its pane and, with `caret`, put the caret in it. */
@@ -100,6 +105,24 @@ export interface SelectionRunner {
 
 /** How often to look for a just-activated tab's layout; the machine's deadline ends the wait. */
 export const LAYOUT_POLL_MS = 50;
+
+/** How long a pane may be missing from a tab's layout before it is taken for one that has none: a pane being placed is there well within it. */
+export const ADOPT_AFTER_MS = 400;
+
+/**
+ * One look, per call, at whether the tab's layout has the block. A pane the tab lists whose layout never gets a node
+ * would only time out, so once it has been missing for `ADOPT_AFTER_MS` it is given one (once per wait).
+ */
+function layoutWatch(deps: SelectionDeps, tabId: string, blockId: string): () => boolean {
+    const since = deps.now();
+    let tried = false;
+    return () => {
+        if (deps.layoutHas(tabId, blockId)) return true;
+        if (tried || deps.now() - since < ADOPT_AFTER_MS) return false;
+        tried = true;
+        return !!deps.adoptUnplaced?.(tabId, blockId) && deps.layoutHas(tabId, blockId);
+    };
+}
 
 export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace): SelectionRunner {
     let state: SelectionState = IDLE;
@@ -190,13 +213,11 @@ export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace
                 );
                 return;
             case "awaitLayout": {
+                const ready = layoutWatch(deps, effect.tabId, effect.blockId);
                 const look = () => {
                     pollTimer = null;
                     if (liveIntent(state)?.id !== effect.intentId || state.kind !== "awaitingLayout") return;
-                    if (deps.layoutHas(effect.tabId, effect.blockId)) {
-                        dispatch({ type: "layoutReady", intentId: effect.intentId });
-                        return;
-                    }
+                    if (ready()) return void dispatch({ type: "layoutReady", intentId: effect.intentId });
                     pollTimer = deps.setTimer(look, LAYOUT_POLL_MS);
                 };
                 look();

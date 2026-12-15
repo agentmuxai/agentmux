@@ -80,6 +80,8 @@ vi.mock("@/app/util/pane-locate", () => ({
 }));
 vi.mock("@/layout/index", () => ({
     setActiveBlockInStack: (_m: unknown, nodeId: string, blockId: string) => calls.push(`stack:${nodeId}:${blockId}`),
+    LayoutTreeActionType: { InsertNode: "insert" },
+    newLayoutNode: (_a: unknown, _b: unknown, _c: unknown, data: { blockId: string }) => ({ id: `node-${data.blockId}`, data }),
 }));
 vi.mock("@/layout/lib/layoutModelHooks", () => ({ getLayoutModelForTabById: (id: string) => models[id] }));
 vi.mock("@/app/store/rpc-api", () => ({
@@ -124,6 +126,25 @@ function modelWithPane(nodeId: string, members: string[], magnified?: string, mi
             calls.push(`restore:${id}`);
         },
     };
+}
+
+/** A shown tab whose layout has a tree but no pane for the block the tab lists: `treeReducer` gives it one. */
+function modelMissingAPane() {
+    const placed = new Set<string>();
+    const model: any = modelWithPane("n1", ["a"]);
+    model.treeState = { rootNode: { id: "root" }, focusedNodeId: "n1" };
+    const known = model.getNodeByBlockId;
+    model.getNodeByBlockId = (b: string) => (placed.has(b) ? { id: `node-${b}` } : known(b));
+    model.treeReducer = (action: { type: string; node: { id: string; data: { blockId: string } } }) => {
+        calls.push(`insert:${action.node.data.blockId}`);
+        placed.add(action.node.data.blockId);
+        model.treeState.focusedNodeId = action.node.id;
+    };
+    model.focusNode = (id: string) => {
+        model.treeState.focusedNodeId = id;
+        calls.push(`focusNode:${id}`);
+    };
+    return model;
 }
 
 beforeEach(() => {
@@ -203,6 +224,28 @@ describe("revealBlock in this window only", () => {
         expect(calls).toEqual([]);
         expect(calls.some((c) => c.startsWith("block.reveal"))).toBe(false); // no other window is asked
         expect(notices).toEqual([]); // the caller has the answer; nothing to tell the user
+    });
+
+    it("a pane its tab lists but its layout has no node for is given one and shown", async () => {
+        vi.useFakeTimers();
+        tabs = { t1: { blockids: ["a", "orphan"] }, orphan: { meta: { view: "agent" } } } as unknown as typeof tabs;
+        models.t1 = modelMissingAPane();
+        const p = revealBlock("orphan", { localOnly: true });
+        await vi.advanceTimersByTimeAsync(1200);
+        expect((await p).ok).toBe(true);
+        expect(calls.filter((c) => c.startsWith("insert:"))).toEqual(["insert:orphan"]);
+        expect(calls).toContain("focusNode:node-orphan");
+        expect(notices).toEqual([]);
+    });
+
+    it("a parked agent has no pane by design: it is not given one, and the wait ends as before", async () => {
+        vi.useFakeTimers();
+        tabs = { t1: { blockids: ["a", "orphan"] }, orphan: { meta: { view: "agent", "agent:parked": true } } } as unknown as typeof tabs;
+        models.t1 = modelMissingAPane();
+        const p = revealBlock("orphan", { localOnly: true });
+        await vi.advanceTimersByTimeAsync(2000);
+        expect((await p).ok).toBe(false);
+        expect(calls.some((c) => c.startsWith("insert:"))).toBe(false);
     });
 
     it("a this-window-only request that fails for another reason still says so", async () => {

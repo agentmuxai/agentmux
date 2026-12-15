@@ -136,7 +136,9 @@ fn s6_and_s7_rewrite_names_and_keep_everything_else() {
     let stable_a = fx.home.root.join("channels/stable/versions/0.59.1/data/db/objects.db");
     assert_eq!(query::<String>(&stable_a, "SELECT granted_peer_agent_id FROM db_conversation_trust_grants").as_deref(), Some("loap-2"));
     let stable_b = fx.home.root.join("channels/stable/versions/0.59.2/data/db/objects.db");
-    let block: serde_json::Value = serde_json::from_slice(&query::<Vec<u8>>(&stable_b, "SELECT data FROM db_block WHERE oid = 'block-loap2'").unwrap()).unwrap();
+    let mut block: serde_json::Value = serde_json::from_slice(&query::<Vec<u8>>(&stable_b, "SELECT data FROM db_block WHERE oid = 'block-loap2'").unwrap()).unwrap();
+    // Sealed when an earlier test in this process left the Vault key held (`cargo test` runs them in one process): opened to read.
+    crate::backend::storage::block_env_seal::open_row("block-loap2", &mut block);
     let env = &block["meta"]["cmd:env"];
     assert_eq!(env["AGENTMUX_AGENT_ID"], "loap-2");
     assert_eq!(env["GIT_AUTHOR_EMAIL"], "loap-2@agentmux.local");
@@ -191,6 +193,7 @@ fn s7_renames_the_identity_in_a_sealed_pane_and_keeps_it_sealed() {
     let mut back: serde_json::Value = serde_json::from_slice(&stored(&db)).unwrap();
     assert_eq!(open_row("block-loap2", &mut back), None);
     assert_eq!(back["meta"]["cmd:env"]["AGENTMUX_AGENT_ID"], "loap-loap-2");
+    assert_eq!(stored(&db), sealed_before, "the undo puts the row's own bytes back, not a new ciphertext of the same words");
 }
 
 /// S8 keeps both folders when the new name's exists, and moves nothing.

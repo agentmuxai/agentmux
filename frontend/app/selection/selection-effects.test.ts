@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+    ADOPT_AFTER_MS,
     createSelectionRunner,
     createRequestedTabs,
     LAYOUT_POLL_MS,
@@ -21,6 +22,8 @@ function fake() {
     const switches: Array<() => void> = [];
     const handoffs: Array<(o: { outcome: RemoteOutcome; reason?: string }) => void> = [];
     const layout = new Set<string>();
+    /** Panes the tab lists with no node in its layout: adopting one gives it a node. */
+    const adoptable = new Set<string>();
     let verifyOutcomes: VerifyOutcome[] = [];
     const notices: Array<{ blockId: string; reason: string }> = [];
     const deps: SelectionDeps = {
@@ -35,6 +38,12 @@ function fake() {
                 switches.push(done);
             }),
         layoutHas: (tabId, blockId) => layout.has(`${tabId}/${blockId}`),
+        adoptUnplaced: (tabId, blockId) => {
+            log.push(`adopt:${tabId}/${blockId}`);
+            if (!adoptable.has(`${tabId}/${blockId}`)) return false;
+            layout.add(`${tabId}/${blockId}`);
+            return true;
+        },
         show: (tabId, blockId) => void log.push(`show:${tabId}/${blockId}`),
         focus: (tabId, blockId, caret) => void log.push(`focus:${tabId}/${blockId}${caret ? "+caret" : ""}`),
         settle: () => Promise.resolve(),
@@ -60,6 +69,7 @@ function fake() {
         switches,
         handoffs,
         layout,
+        adoptable,
         notices,
         verifyWith: (...o: VerifyOutcome[]) => (verifyOutcomes = o),
     };
@@ -126,6 +136,48 @@ describe("the selection runner", () => {
         expect(await a).toEqual({ ok: false, reason: "superseded" });
         expect(await b).toMatchObject({ ok: false, reason: "not-found" });
         expect(f.notices).toEqual([{ blockId: "b", reason: "not-found" }]);
+    });
+
+    it("a pane its tab lists but its layout has no node for is given one, then shown", async () => {
+        const f = fake();
+        f.adoptable.add("t1/b1");
+        const runner = createSelectionRunner(f.deps, createSelectionTrace(Date.now, () => {}));
+        const result = runner.select({ blockId: "b1", source: "palette" });
+        f.resolves[0].done({ where: "here", tabId: "t1", active: true });
+        await flush();
+        // Not at once: a pane being placed gets its node on its own.
+        await vi.advanceTimersByTimeAsync(ADOPT_AFTER_MS - LAYOUT_POLL_MS * 2);
+        expect(f.log).not.toContain("adopt:t1/b1");
+        await vi.advanceTimersByTimeAsync(LAYOUT_POLL_MS * 4);
+        await flush();
+        expect(await result).toEqual({ ok: true });
+        expect(f.log).toEqual(["resolve:b1", "adopt:t1/b1", "show:t1/b1", "focus:t1/b1+caret", "verify:t1/b1", "flash:b1"]);
+    });
+
+    it("a pane that gets its node on its own is not adopted", async () => {
+        const f = fake();
+        f.adoptable.add("t1/b1");
+        const runner = createSelectionRunner(f.deps, createSelectionTrace(Date.now, () => {}));
+        const result = runner.select({ blockId: "b1" });
+        f.resolves[0].done({ where: "here", tabId: "t1", active: true });
+        await flush();
+        await vi.advanceTimersByTimeAsync(LAYOUT_POLL_MS * 2);
+        f.layout.add("t1/b1");
+        await vi.advanceTimersByTimeAsync(LAYOUT_POLL_MS);
+        await flush();
+        expect(await result).toEqual({ ok: true });
+        expect(f.log).not.toContain("adopt:t1/b1");
+    });
+
+    it("a pane that cannot be adopted is asked about once, and the wait still ends at its deadline", async () => {
+        const f = fake();
+        const runner = createSelectionRunner(f.deps, createSelectionTrace(Date.now, () => {}));
+        const result = runner.select({ blockId: "b1" });
+        f.resolves[0].done({ where: "here", tabId: "t1", active: true });
+        await flush();
+        await vi.advanceTimersByTimeAsync(DEADLINES_MS.awaitingLayout! + 10);
+        expect(await result).toMatchObject({ ok: false, reason: "layout-timeout" });
+        expect(f.log.filter((l) => l === "adopt:t1/b1")).toHaveLength(1);
     });
 
     it("a layout that never arrives fails at its deadline with a notice, not silently", async () => {
