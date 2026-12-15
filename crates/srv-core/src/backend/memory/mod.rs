@@ -27,6 +27,7 @@ pub mod history_answer;
 pub mod history_chunks;
 pub mod history_import;
 pub mod history_links;
+pub mod history_pass;
 pub mod history_prompt;
 pub mod history_runner;
 pub mod index;
