@@ -45,9 +45,9 @@ const PANEL = `<div class="move-in-panel" aria-labelledby="move-in-inventory-tit
 <table class="move-in-table"><thead><tr>
 <th scope="col">Tool</th><th scope="col">Sessions</th><th scope="col">Range</th><th scope="col">Size</th>
 </tr></thead><tbody>
-<tr><th scope="row">Claude Code <span class="move-in-muted">8 sessions could not be read because the transcript folder moved to an external drive</span></th><td>31</td><td>2026-11-02 – 2026-12-15</td><td>1.5 MB</td></tr>
-<tr><th scope="row">Codex</th><td>12</td><td>2026-11-02 – 2026-12-15</td><td>900 KB</td></tr>
-<tr><th scope="row">Cursor</th><td>8</td><td>2026-11-02 – 2026-12-15</td><td>1.8 MB</td></tr>
+<tr><th scope="row">Claude Code <span class="move-in-muted">8 sessions could not be read because the transcript folder moved to an external drive</span></th><td>1,234</td><td>2026-11-02 – 2026-12-15</td><td>123.4 MB</td></tr>
+<tr><th scope="row">Codex</th><td>987</td><td>2026-11-02 – 2026-12-15</td><td>98.7 MB</td></tr>
+<tr><th scope="row">Cursor</th><td>654</td><td>2026-11-02 – 2026-12-15</td><td>65.4 MB</td></tr>
 </tbody></table></div>
 <p class="move-in-muted move-in-report">Report: /home/alex/.local/share/agentmux/move-in/2026-12-15-very-long-plan-directory/inventory.json</p>
 <div class="move-in-actions"><button class="ui-button">Run it again</button></div>
