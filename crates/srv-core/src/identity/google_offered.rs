@@ -26,12 +26,13 @@ pub const SERVICES_VAR: &str = "AGENTMUX_GOOGLE_SERVICES";
 /// The services AgentMux's own Google client offers in this build.
 pub fn offered() -> Vec<String> {
     let secret_given = std::env::var("AGENTMUX_GOOGLE_CLIENT_SECRET").is_ok_and(|v| !v.trim().is_empty());
-    offered_with(std::env::var(SERVICES_VAR).ok().as_deref(), secret_given)
+    offered_with(std::env::var(SERVICES_VAR).ok().as_deref(), secret_given, super::gmail_early::available())
 }
 
 /// [`offered`] with the environment given: the list a developer named, else every service for a build run with
-/// its client secret in the environment (an internal one), else the approved ones.
-fn offered_with(named: Option<&str>, secret_in_environment: bool) -> Vec<String> {
+/// its client secret in the environment (an internal one), else the approved ones, and Gmail besides in a build
+/// that has the early-access client (`gmail_early`): Gmail runs on that client, not on this one.
+fn offered_with(named: Option<&str>, secret_in_environment: bool, gmail_early: bool) -> Vec<String> {
     if let Some(list) = named.filter(|l| !l.trim().is_empty()) {
         return list
             .split(',')
@@ -40,7 +41,11 @@ fn offered_with(named: Option<&str>, secret_in_environment: bool) -> Vec<String>
             .collect();
     }
     let all: &[&str] = if secret_in_environment { &SERVICES } else { APPROVED };
-    all.iter().map(|s| s.to_string()).collect()
+    let mut out: Vec<String> = all.iter().map(|s| s.to_string()).collect();
+    if gmail_early && !out.iter().any(|s| s == "gmail") {
+        out.push("gmail".to_string());
+    }
+    out
 }
 
 /// The service a Google scope belongs to, or `None` for the sign-in scopes (`openid`, `email`, `profile`).
@@ -80,15 +85,21 @@ mod tests {
 
     #[test]
     fn a_public_build_offers_what_google_approved_and_an_internal_one_everything() {
-        assert_eq!(offered_with(None, false), APPROVED.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(offered_with(None, true), vec!["calendar", "drive", "gmail"]);
-        assert_eq!(offered_with(Some("  "), true), vec!["calendar", "drive", "gmail"], "a blank list names nothing");
+        assert_eq!(offered_with(None, false, false), APPROVED.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(offered_with(None, true, false), vec!["calendar", "drive", "gmail"]);
+        assert_eq!(offered_with(Some("  "), true, false), vec!["calendar", "drive", "gmail"], "a blank list names nothing");
+    }
+
+    #[test]
+    fn a_build_with_the_early_access_client_offers_gmail_once_whatever_else_it_offers() {
+        assert_eq!(offered_with(None, false, true), vec!["gmail"]);
+        assert_eq!(offered_with(None, true, true), vec!["calendar", "drive", "gmail"]);
     }
 
     #[test]
     fn a_named_list_wins_and_ignores_what_it_does_not_know() {
-        assert_eq!(offered_with(Some("Drive, calendar"), false), vec!["drive", "calendar"]);
-        assert_eq!(offered_with(Some("drive,photos,"), true), vec!["drive"]);
+        assert_eq!(offered_with(Some("Drive, calendar"), false, true), vec!["drive", "calendar"]);
+        assert_eq!(offered_with(Some("drive,photos,"), true, true), vec!["drive"]);
     }
 
     #[test]
