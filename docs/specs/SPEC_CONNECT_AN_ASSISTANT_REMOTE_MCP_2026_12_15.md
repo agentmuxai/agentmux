@@ -1,6 +1,6 @@
 # SPEC: Connect an assistant: one remote MCP endpoint and one flow for any assistant a person uses (Claude Duet first), with Kanban tasks and dream passes
 
-**Status:** draft for approval, 2026-12-15. Spec task #50305; the build (#50306) waits for the person's word on timing.
+**Status:** active, approved 2026-12-15 (spec task #50305). Build #50306: step 1 (the computer answers the Kanban `list` and `get`) is PR #10202; steps 2 to 5 remain.
 **Author:** Loap@narko.
 **Scope:** a reusable facility: any person can connect their own assistant (a vendor-hosted agent or chat app) to their
 AgentMux so it can pick up their Kanban tasks, read a narrow slice of memory, message its leader and, optionally,
