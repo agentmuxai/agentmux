@@ -540,6 +540,32 @@ pub(crate) fn give_pane_overlay_key(block_id: &str) -> bool {
         let responder_ok = !rwhvc.is_null()
             && (keywin_objc::get(w, b"firstResponder\0") == rwhvc || keywin_objc::make_first_responder(w, rwhvc));
         let is_key = keywin_objc::key_window() == w;
+        // PROBE ONLY (hollis/cef-160-wayland-probe): why makeKeyWindow does not take on 160.
+        {
+            extern "C" {
+                fn object_getClass(obj: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+                fn object_getClassName(cls: *mut std::ffi::c_void) -> *const i8;
+            }
+            let cname = |o: *mut std::ffi::c_void| -> String {
+                if o.is_null() { return "null".into(); }
+                let p = object_getClassName(object_getClass(o));
+                if p.is_null() { "?".into() } else { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() }
+            };
+            let kw = keywin_objc::key_window();
+            let app = keywin_objc::ns_app();
+            tracing::info!(
+                block_id,
+                can_become_key = keywin_objc::get_bool(w, b"canBecomeKeyWindow\0"),
+                is_visible = keywin_objc::get_bool(w, b"isVisible\0"),
+                is_key_flag = keywin_objc::get_bool(w, b"isKeyWindow\0"),
+                app_active = keywin_objc::get_bool(app, b"isActive\0"),
+                key_window = kw as usize,
+                key_window_class = %cname(kw),
+                overlay_class = %cname(w),
+                parent = keywin_objc::get(w, b"parentWindow\0") as usize,
+                "[pane-key-probe] makeKeyWindow state"
+            );
+        }
         tracing::info!(block_id, overlay = w as usize, is_key, responder_ok, "[pane-key] pane overlay made key");
         is_key
     }
