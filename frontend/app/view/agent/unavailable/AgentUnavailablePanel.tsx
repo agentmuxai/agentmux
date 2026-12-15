@@ -18,6 +18,7 @@ import { Show, createMemo, createSignal, createUniqueId, onCleanup, onMount, For
 import { t } from "@/app/i18n/i18n";
 import { clockTime } from "@/store/muxbus-delivery";
 import {
+    layoutZoom,
     panelTier,
     splitActions,
     contentWidth,
@@ -272,6 +273,16 @@ function PanelDetails(props: { descriptor: UnavailableDescriptor; copyState: Age
     );
 }
 
+/** The computed CSS `zoom` of `el` and each ancestor up to and including `pane`, innermost first. */
+function zoomsUpTo(el: HTMLElement, pane: HTMLElement): Array<number | undefined> {
+    const out: Array<number | undefined> = [];
+    for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+        out.push(Number.parseFloat(getComputedStyle(node).getPropertyValue("zoom")) || undefined);
+        if (node === pane) break;
+    }
+    return out;
+}
+
 export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.Element {
     const titleId = createUniqueId();
     const sentenceId = createUniqueId();
@@ -282,13 +293,15 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
         if (!root) return;
         // The tiers are the spec's pane widths, so measure the pane (the panel is the pane minus its
         // margins, ~16 px): a 520 px pane reads medium, not narrow. CSS `zoom` scales the box, and the
-        // pane is laid out at 1/zoom of the width it shows at, so the factor the pane publishes is
-        // divided out: a 520 px pane at 200% is 260 px of content and reads narrow, not wide.
+        // pane is laid out at 1/zoom of the width it shows at, so the zoom is divided out: the product of the
+        // CSS zoom of the panel and its ancestors up to the pane (the pane's, times the chrome's the controls below the
+        // conversation are drawn at), else the factor the pane publishes. A 520 px pane at 200% is 260 px of content and
+        // reads narrow, not wide; a 400 px pane at 150% chrome zoom is 267 px and reads narrow too.
         const pane = (root.closest(".agent-view-zoomed") ?? root.closest(".agent-view") ?? root) as HTMLElement;
         const measure = () => {
             const visual = pane.getBoundingClientRect().width || root?.getBoundingClientRect().width || 0;
-            const zoom = Number.parseFloat(getComputedStyle(pane).getPropertyValue("--agent-pane-zoom")) || 1;
-            setWidth(contentWidth(visual, zoom));
+            const published = Number.parseFloat(getComputedStyle(pane).getPropertyValue("--agent-pane-zoom")) || 1;
+            setWidth(contentWidth(visual, layoutZoom(zoomsUpTo(root, pane), published)));
         };
         measure();
         const ro = new ResizeObserver(measure);

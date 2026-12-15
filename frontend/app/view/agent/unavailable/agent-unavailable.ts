@@ -684,6 +684,18 @@ export function contentWidth(visualWidth: number, zoom: number): number {
     return Number.isFinite(zoom) && zoom > 0 ? visualWidth / zoom : visualWidth;
 }
 
+/**
+ * The factor the panel's layout px are shown at: the product of the CSS `zoom` of the panel and every ancestor up to
+ * the pane (each `undefined` or unusable one skipped). The pane's own zoom and the chrome zoom of the box the panel
+ * sits in (`zoom: --zoomfactor / --agent-pane-zoom`) multiply to the chrome's, so a 400 px pane at 150% chrome zoom
+ * lays the panel out at 267 px, not 400. When no element reports a zoom (a host with no computed `zoom`), `fallback`
+ * (the pane's published `--agent-pane-zoom`) stands in.
+ */
+export function layoutZoom(zooms: Array<number | undefined>, fallback: number): number {
+    const usable = zooms.filter((z): z is number => typeof z === "number" && Number.isFinite(z) && z > 0);
+    return usable.length > 0 ? usable.reduce((a, b) => a * b, 1) : fallback;
+}
+
 export function panelTier(visualWidth: number): PanelTier {
     if (visualWidth >= 520) return "wide";
     if (visualWidth >= 360) return "medium";

@@ -149,6 +149,21 @@ describe("AgentUnavailablePanel", () => {
         expect(document.querySelector(".agent-unavailable-head .agent-unavailable-close")).toBeTruthy();
     });
 
+    it("lays the panel out at the chrome's zoom when it sits in a box drawn at it", () => {
+        // A 400 px pane at 150% chrome zoom: the pane's own zoom is 1 and the controls box carries 1.5, so the panel
+        // has about 267 px of layout: the narrow row, not the medium one that 400 px would read.
+        visualWidth = 400;
+        render(() => (
+            <div class="agent-view" style={{ zoom: "1", "--agent-pane-zoom": "1" }}>
+                <div style={{ zoom: "1.5" }}>
+                    <AgentUnavailablePanel view={view()} />
+                </div>
+            </div>
+        ));
+        const panel = document.querySelector(".agent-unavailable-panel") as HTMLElement;
+        expect(panel.classList.contains("agent-unavailable-panel--narrow")).toBe(true);
+    });
+
     it("hands a More row the button's own position, so a row that opens a picker has an anchor", async () => {
         visualWidth = 300;
         const v = view();
@@ -169,7 +184,7 @@ describe("AgentUnavailablePanel", () => {
         // A 520 px pane at 200% is laid out at 260 px: the narrow row, not the wide one.
         visualWidth = 520;
         render(() => (
-            <div class="agent-view" style={{ "--agent-pane-zoom": "2" }}>
+            <div class="agent-view" style={{ zoom: "2", "--agent-pane-zoom": "2" }}>
                 <AgentUnavailablePanel view={view()} />
             </div>
         ));

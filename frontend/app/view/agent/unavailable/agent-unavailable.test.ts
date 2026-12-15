@@ -11,6 +11,7 @@ import {
     isBlockingKind,
     isDismissed,
     money,
+    layoutZoom,
     panelTier,
     resolveUnavailable,
     splitActions,
@@ -504,5 +505,21 @@ describe("the small pure pieces", () => {
         expect(isBlockingKind("account_removed")).toBe(false);
         expect(isBlockingKind("moved")).toBe(false);
         expect(isBlockingKind("none")).toBe(false);
+    });
+});
+
+describe("layoutZoom", () => {
+    it("multiplies the zoom of the panel and its ancestors, so chrome zoom narrows the tier", () => {
+        // The pane at 1 and the controls box at 1.5 (chrome): a 400 px pane lays the panel out at about 267 px.
+        expect(panelTier(contentWidth(400, layoutZoom([undefined, 1.5, 1], 1)))).toBe("narrow");
+        // Pane zoom 2 with the box dividing it out and applying chrome 1.5: 2 x (1.5 / 2) = 1.5.
+        expect(layoutZoom([1.5 / 2, 2], 2)).toBeCloseTo(1.5);
+        // The sign-in card stays at the pane's zoom.
+        expect(layoutZoom([1, 2], 1)).toBe(2);
+    });
+
+    it("falls back to the published pane zoom when no element reports one", () => {
+        expect(layoutZoom([], 2)).toBe(2);
+        expect(layoutZoom([undefined, Number.NaN, 0, -1], 1.25)).toBe(1.25);
     });
 });
