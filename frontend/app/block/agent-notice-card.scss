@@ -90,6 +90,8 @@
 
 .agent-notice-line {
     display: flex;
+    // Wraps in a narrow pane: the class word, the text, the link and the close button never squeeze the text to a few pixels.
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
@@ -101,7 +103,7 @@
 }
 
 .agent-notice-line-text {
-    flex: 1;
+    flex: 1 1 8em;
     min-width: 0;
     margin: 0;
     overflow: hidden;

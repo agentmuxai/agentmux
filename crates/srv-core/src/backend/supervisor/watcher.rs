@@ -347,7 +347,7 @@ impl Supervisor {
     }
 
     fn log_one(&self, block_id: &str, block: &Block, state: &SupervisorState, d: &SupervisorDecision) {
-        let note = if d.verdict.is_some() {
+        let note = if d.verdict.is_some() || d.action == SupervisorAction::NoVerdict {
             self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).cloned().unwrap_or_default()
         } else {
             JudgeNote::default()
@@ -422,34 +422,33 @@ impl Supervisor {
         generation: u64,
         turn: &judge::Turn<'_>,
         target: &JudgeTarget,
-    ) -> Option<(Option<Judgement>, u64)> {
+    ) -> Option<(Option<Judgement>, String, u64)> {
         let mut generation = generation;
         let mut outcome = judge::judge(&self.mstore, block_id, generation, turn, target).await;
-        if matches!(outcome, judge::Outcome::Failed) && settings::enabled() && self.is_current(block_id, generation) && !turn_active(block_id) {
+        if matches!(outcome, judge::Outcome::Failed(_)) && settings::enabled() && self.is_current(block_id, generation) && !turn_active(block_id) {
             generation = self.next_generation(block_id);
             outcome = judge::judge(&self.mstore, block_id, generation, turn, target).await;
         }
-        Some((self.note_judgement(block_id, outcome)?, generation))
+        Some(match self.note_judgement(block_id, outcome, target)? {
+            Ok(j) => (Some(j), String::new(), generation),
+            Err(why) => (None, why, generation),
+        })
     }
 
-    /// What a judgement came to as a verdict (`None` when it gave none), after keeping what ran it for the decision log;
-    /// `None` outright when a newer request took the pane over.
-    fn note_judgement(&self, block_id: &str, outcome: judge::Outcome) -> Option<Option<Judgement>> {
+    /// What a judgement came to as a verdict (the reason there is none, when it gave none), after keeping what ran it for
+    /// the decision log, also when it gave none; `None` outright when a newer request took the pane over.
+    fn note_judgement(&self, block_id: &str, outcome: judge::Outcome, target: &JudgeTarget) -> Option<Result<Judgement, String>> {
         let judged = match outcome {
             judge::Outcome::Superseded => return None,
-            judge::Outcome::Failed | judge::Outcome::NoVerdict => None,
-            judge::Outcome::Judged(j) => Some(j),
+            judge::Outcome::Failed(why) | judge::Outcome::NoVerdict(why) => Err(why),
+            judge::Outcome::Judged(j) => Ok(j),
         };
-        let mut notes = self.judged_by.lock().unwrap_or_else(|e| e.into_inner());
-        match &judged {
-            Some(j) => {
-                let note = JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out };
-                notes.insert(block_id.to_string(), note);
-            }
-            None => {
-                notes.remove(block_id);
-            }
-        }
+        let note = match &judged {
+            Ok(j) => JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out },
+            // Who was asked, so a run of no-verdict rows says which judge it was that did not answer.
+            Err(_) => JudgeNote { runner: target.runner.to_string(), model: target.model.clone(), ..JudgeNote::default() },
+        };
+        self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), note);
         Some(judged)
     }
 
@@ -591,7 +590,7 @@ impl Supervisor {
         let held = task_facts::held_tasks(&block);
         let tasks = task_facts::prompt_text(&held);
         let turn = judge::Turn::new(mode, &activity.text, &state, &facts, &tasks);
-        let Some((mut judged, judged_generation)) = self.run_judge(block_id, generation, &turn, &target).await else { return };
+        let Some((mut judged, why_not, judged_generation)) = self.run_judge(block_id, generation, &turn, &target).await else { return };
         generation = judged_generation;
         // While the judge ran: a newer turn ended, the mode changed, or the
         // user (or anything else) started the agent again. Any of these takes over.
@@ -622,7 +621,7 @@ impl Supervisor {
 
         Self::hold_at_tripwire(judged.as_mut(), &activity.text, &held);
         let verdict = judged.as_ref().map(|j| (j.verdict, j.reason.as_str()));
-        let action = policy::decide(&state, mode, verdict, &facts);
+        let action = policy::decide(&state, mode, verdict, &facts).explained(why_not);
         let judged_verdict = judged.as_ref().map(|j| j.verdict);
         let next = judged.as_ref().map(|j| j.next.clone()).unwrap_or_default();
         // A continuation waits `supervisor:cooldown` seconds after its turn ended, twice as long after each one it sent in
@@ -796,7 +795,7 @@ impl Supervisor {
                     if let Err(e) = deliver(block_id, &text).await {
                         self.budget.lock().unwrap_or_else(|e| e.into_inner()).refund(ticket);
                         undeliverable = true;
-                        action = Action::Pause(format!("Couldn't continue it: {e}"));
+                        action = Action::Pause(pacing::undelivered(&e));
                     }
                 }
             }
@@ -814,7 +813,7 @@ impl Supervisor {
                     self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
                 }
             }
-            Action::Done(_) | Action::Wait(_) | Action::NoVerdict => self.notify_finished(block_id, trigger),
+            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) => self.notify_finished(block_id, trigger),
         }
     }
 
