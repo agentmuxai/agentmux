@@ -15,6 +15,13 @@ describe("the hand-off's evidence that something happened", () => {
         expect(handoffPageChanged(base, { url: "https://a.example/home", title: "Sign in" })).toBe(true);
         expect(handoffPageChanged(base, { url: "https://a.example/login", title: "Verify" })).toBe(true);
     });
+
+    it("does not count the real title arriving after the card, or a title not loaded yet, as the person doing anything", () => {
+        const early = handoffBaseline({ url: "https://a.example/login", title: "" }, 10_000);
+        expect(handoffPageChanged(early, { url: "https://a.example/login", title: "Sign in" })).toBe(false);
+        expect(handoffPageChanged(base, { url: "https://a.example/login", title: "" })).toBe(false);
+        expect(handoffPageChanged(early, { url: "https://a.example/home", title: "Home" })).toBe(true);
+    });
 });
 
 describe("how Done was given", () => {

@@ -61,6 +61,12 @@ describe("attentionLook", () => {
         for (const kind of all) expect(cls({ kind }) === "your-turn", kind).toBe(kind === "handoff");
     });
 
+    it("keeps Allow the accented button where it unblocks the pane", () => {
+        expect(attentionLook(a({ kind: "notice", url: "https://x.example", allow: true })).tone).toBe("accent");
+        expect(attentionLook(a({ kind: "notice", frame: true, allow: true })).tone).toBe("accent");
+        expect(attentionLook(a({ kind: "handoff" })).tone).toBeUndefined();
+    });
+
     it("tells a notice that stopped something (Blocked) from one that only informs (Notice)", () => {
         const cls = (over: Partial<BrowserAttention>) => attentionLook(a({ kind: "notice", ...over })).promptClass;
         expect(cls({ url: "https://x.example", why: "no" })).toBe("blocked");

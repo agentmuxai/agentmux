@@ -5,6 +5,7 @@
 // so a new kind is a row here, not another branch in the banner.
 
 import { PROMPT_CARDS, promptClassOf, type PromptClass } from "@/app/element/ui/prompt-class";
+import type { UiTone } from "@/app/element/ui/shared";
 import { siteLabel } from "./bypass";
 
 export type AttentionLook = {
@@ -13,6 +14,8 @@ export type AttentionLook = {
      * label come from it, and so does the tone of the main button. Magenta (your turn) is the hand-off's alone.
      */
     promptClass: PromptClass;
+    /** The main button's tone where the card means to stand out from its class's (an Allow that unblocks a pane). */
+    tone?: UiTone;
     density: "compact" | "comfortable";
     /** The first button: its label and the decision it sends. None: nothing to say yes to. */
     yes?: string;
@@ -54,7 +57,7 @@ export function attentionLook(a: BrowserAttention): AttentionLook {
             }
             // A frame from a site off the pane's list: Allow lets the agent act in it, nothing was stopped.
             if (a.frame) {
-                return { promptClass: cls("browser.notice.frame"), density: "compact", yes: "Allow", answer: "approve", no: "Dismiss", text: frameNoticeText(a) };
+                return { promptClass: cls("browser.notice.frame"), tone: "accent", density: "compact", yes: "Allow", answer: "approve", no: "Dismiss", text: frameNoticeText(a) };
             }
             // A file chooser the pane cancelled: the person's own click is what unblocks it.
             if (a.chooser) {
@@ -63,6 +66,8 @@ export function attentionLook(a: BrowserAttention): AttentionLook {
             // A navigation the pane stopped: it offers the way out (Back) or Allow, so it is blocked, not news.
             return {
                 promptClass: cls("browser.notice.blocked"),
+                // Allow is what unblocks the pane: it keeps the accent over Back and Dismiss.
+                tone: "accent",
                 density: "compact",
                 yes: a.allow ? "Allow" : undefined,
                 answer: "approve",

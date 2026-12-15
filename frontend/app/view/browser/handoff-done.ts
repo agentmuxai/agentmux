@@ -16,9 +16,14 @@ export function handoffBaseline(page: { url: string; title: string }, now: numbe
     return { url: page.url, title: page.title, at: now };
 }
 
-/** Whether the page's address or title is other than when the card appeared. */
+/**
+ * Whether the page's address or title is other than when the card appeared. A title counts only when it was the page's own
+ * at both moments: the pane shows a stand-in until the real title loads, and that arriving is not the person doing anything.
+ * The caller passes "" for a stand-in.
+ */
 export function handoffPageChanged(base: HandoffBaseline, page: { url: string; title: string }): boolean {
-    return page.url !== base.url || page.title !== base.title;
+    if (page.url !== base.url) return true;
+    return base.title !== "" && page.title !== "" && page.title !== base.title;
 }
 
 /** How the person gave the answer: after how many seconds, and whether the page had changed or they confirmed it hadn't. */

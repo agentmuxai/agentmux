@@ -178,7 +178,8 @@ export function BrowserAttentionBanner(props: { model: BrowserViewModel; attenti
  * Either way one log line says after how many seconds and whether the page had changed.
  */
 function useHandoffDone(model: BrowserViewModel, a: Accessor<BrowserAttention>, answer: (decision: Decision) => void) {
-    const page = () => ({ url: model.urlAtom() ?? "", title: model.titleAtom() ?? "" });
+    // The title is the page's own only once it has loaded; before that the pane shows a stand-in, which is not evidence.
+    const page = () => ({ url: model.urlAtom() ?? "", title: (model.viewNameIsPlaceholder() ? "" : model.titleAtom()) ?? "" });
     let base = handoffBaseline(page(), Date.now());
     const [checking, setChecking] = createSignal(false);
     // Another request in the same banner is a new card: its own baseline, and not yet asked "did you finish?".
@@ -440,7 +441,7 @@ function AttentionActions(
             <Show when={attentionLook(a()).yes}>
                 {(yes) => (
                     <Button
-                        tone={PROMPT_CLASS_LOOK[attentionLook(a()).promptClass].tone}
+                        tone={attentionLook(a()).tone ?? PROMPT_CLASS_LOOK[attentionLook(a()).promptClass].tone}
                         density={attentionLook(a()).density}
                         disabled={props.answering() || (a().kind === "line" && !!a().long && !props.open())}
                         title={a().kind === "line" && a().long && !props.open() ? t("browser.attention.showAllFirst") : undefined}
