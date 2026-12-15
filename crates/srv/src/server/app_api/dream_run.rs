@@ -772,6 +772,8 @@ pub(crate) fn start_loop(state: &AppState) {
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             every.tick().await;
+            // The snapshots of what each memory holds are taken whether or not Dreams are on: the metrics view shows memory too.
+            super::dream_metrics::maybe_take(&state).await;
             tick(&state).await;
         }
     });

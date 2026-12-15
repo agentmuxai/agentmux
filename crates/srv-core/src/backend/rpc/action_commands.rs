@@ -399,6 +399,7 @@ pub const READ_ONLY: &[&str] = &[
     "agent:memory:diff",
     "agent:memory:dream_get",
     "agent:memory:dreams_list",
+    "agent:memory:dreams_metrics",
     "agent:memory:history",
     "agent:memory:list",
     "agent:memory:read_file",

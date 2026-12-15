@@ -94,6 +94,19 @@ impl From<Dream> for DreamView {
     }
 }
 
+/// `agent:memory:dreams_metrics`: the snapshots of the last `days` days (7, 30 or 90; anything else is 30). `refresh` takes them
+/// again first. The answer is `AgentMoveAnswer`'s object: `{ today, days, taken_at_ms, agents: [{ id, name }], snapshots: [...] }`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamsMetricsData {
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub days: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub refresh: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct DreamsListResult {

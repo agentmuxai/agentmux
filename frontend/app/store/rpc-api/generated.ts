@@ -225,6 +225,7 @@ import type { CommandDreamNowData } from "@/types/rpc/CommandDreamNowData";
 import type { CommandDreamRejectData } from "@/types/rpc/CommandDreamRejectData";
 import type { CommandDreamRevertData } from "@/types/rpc/CommandDreamRevertData";
 import type { CommandDreamsListData } from "@/types/rpc/CommandDreamsListData";
+import type { CommandDreamsMetricsData } from "@/types/rpc/CommandDreamsMetricsData";
 import type { CommandEventReadHistoryData } from "@/types/rpc/CommandEventReadHistoryData";
 import type { CommandFleetBroadcastData } from "@/types/rpc/CommandFleetBroadcastData";
 import type { CommandFleetBulkStopData } from "@/types/rpc/CommandFleetBulkStopData";
@@ -2516,6 +2517,10 @@ export const GeneratedApi = {
   // command "agent:memory:dreams_list"
   DreamsListCommand(client: RpcClient, data: CommandDreamsListData, opts?: RpcOpts): Promise<DreamsListResult> {
     return client.rpcCall("agent:memory:dreams_list", data, opts);
+  },
+  // command "agent:memory:dreams_metrics"
+  DreamsMetricsCommand(client: RpcClient, data: CommandDreamsMetricsData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
+    return client.rpcCall("agent:memory:dreams_metrics", data, opts);
   },
   // command "agent:memory:dream_get"
   DreamGetCommand(client: RpcClient, data: CommandDreamGetData, opts?: RpcOpts): Promise<DreamGetResult> {
