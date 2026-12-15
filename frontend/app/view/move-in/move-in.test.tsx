@@ -196,8 +196,9 @@ describe("MoveInView dry run", () => {
         const scss = fs.readFileSync(path.resolve(__dirname, "move-in.scss"), "utf8");
         expect(scss).toContain("zoom: var(--pane-zoom, 1);");
         expect(scss).toContain("flex: 1 1 auto;");
-        expect(scss).toContain("white-space: nowrap;");
-        // Only the value cells are nowrap; the tool cell may wrap and the table scrolls inside its panel.
+        // No rule keeps a value on one line: the inventory value cells wrap at their spaces (#50137) and the
+        // domain/team flags wrap onto their own lines (#50115), so nothing's min-content holds the pane open.
+        expect(scss).not.toContain("white-space: nowrap;");
         expect(scss).toContain("white-space: normal;");
         expect(scss).toContain("overflow-x: auto;");
         // A failed agent's reason and an undo note carry long folder paths: they wrap inside the panel.
