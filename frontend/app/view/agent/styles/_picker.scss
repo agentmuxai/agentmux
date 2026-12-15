@@ -193,7 +193,11 @@
         margin-top: var(--space-2);
     }
 
+    // The size and weight of the picker's other section titles.
     .agent-picker-retire-title {
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: color-mix(in srgb, var(--main-text-color) 70%, transparent);
         @include mixins.label-caps;
     }
 
