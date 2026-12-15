@@ -19,6 +19,8 @@ pub(crate) const UNTRUSTED_NOTE: &str =
 
 /// The most tasks one `list` returns.
 const LIST_LIMIT: usize = 25;
+/// The most tasks one list answers at all; `get` reads each state up to this.
+const LOOKUP_LIMIT: usize = 500;
 /// The fields of a task an assistant is shown. Anything else a task row holds (links to local files, lease holders) stays here.
 const SHOWN: [&str; 14] = [
     "num", "ref", "board", "title", "payload", "state", "kind", "repo", "priority", "target_agent", "created_by", "created_at", "updated_at", "result",
@@ -127,18 +129,22 @@ fn get(state: &AppState, entry: &Entry, id: &str) -> Answer {
     if id.is_empty() {
         return Answer::refused("id is required: the task's number, for example 12");
     }
-    match items_of(state, entry, "", 500) {
-        Ok(items) => {
-            let found = items.iter().find(|i| {
-                let by = |k: &str| i.get(k).map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()));
-                [by("num"), by("ref"), by("id")].into_iter().flatten().any(|v| v == id || v.trim_matches('"') == id)
-            });
-            match found {
-                Some(task) => Answer::ok(format!("{UNTRUSTED_NOTE}\n{}", shown(task))),
-                // Another board's task, and one that does not exist, answer the same.
-                None => Answer::refused("no such task on your board"),
+    let is_it = |i: &Value| {
+        let by = |k: &str| i.get(k).map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()));
+        [by("num"), by("ref"), by("id")].into_iter().flatten().any(|v| v == id || v.trim_matches('"') == id)
+    };
+    // One list answers at most 500 tasks, so each state is read on its own: a task is found wherever it stands.
+    for filter in ["open", "claimed", "review", "done"] {
+        match items_of(state, entry, filter, LOOKUP_LIMIT) {
+            Ok(items) => {
+                if let Some(task) = items.iter().find(|i| is_it(*i)) {
+                    return Answer::ok(format!("{UNTRUSTED_NOTE}
+{}", shown(task)));
+                }
             }
+            Err(e) => return Answer::refused(format!("could not read the board: {e}")),
         }
-        Err(e) => Answer::refused(format!("could not read the board: {e}")),
     }
+    // Another board's task, and one that does not exist, answer the same.
+    Answer::refused("no such task on your board")
 }

@@ -46,7 +46,7 @@ behaviour come from third-party sources and are **not** relied on for correctnes
 
 | The contract says | So the endpoint |
 |---|---|
-| Claude connects from the vendor's cloud, not from the person's device, over the **public internet on port 443** | is served from AgentMux Cloud's public edge, standard port, no loopback, private or tailnet address; a WAF in front must not block the vendor's published egress ranges (private half). |
+| Claude connects from the vendor's cloud, not from the person's device, over the **public internet on port 443** | is served from AgentMux Cloud's public edge, standard port, no loopback, private or tailnet address. |
 | Auth is **OAuth 2.0** (a client identified by a Client ID Metadata Document, by Dynamic Client Registration, or by an operator-held client), **or a fixed header** the person types in once | OAuth is the primary path; a per-connection bearer token in `Authorization` is the second (D3), for the API-driven agents. |
 | An unauthenticated call must get **401 with a `WWW-Authenticate` header whose `resource_metadata` points at protected-resource metadata**; `resource` equals the endpoint URL exactly; the first `authorization_servers` entry is used | the 401 shape, and the metadata, are served and tested exactly so. |
 | The authorization server serves RFC 8414 or OIDC discovery, supports **PKCE S256** and `code_challenge_methods_supported`, and advertises CIMD (`client_id_metadata_document_supported` and `none` in `token_endpoint_auth_methods_supported`) or a `registration_endpoint` | both are offered; the hosted apps' redirect is `https://claude.ai/api/mcp/auth_callback` (exact, plus the documented possible future `claude.com` host), and Claude Code's loopback redirects match with the port ignored. |
@@ -301,7 +301,7 @@ task is completed with the PR link and the leader's report follows the existing 
 | The person's data leaves for a vendor | Only what a tool returns: task text, the agent's own memory, the brief. Nothing else is reachable; a person who wants less ticks less. The consent page lists these. |
 | Confusing the assistant with a local one in a message | `service-verified` with the connection's name, never `host-verified`; a local agent sees it as outside information. |
 | An assistant claims forever | 2-hour leases, at most 2 held, release on revoke. |
-| The endpoint as an unauthenticated probe | Invite-only sign-in; 401 gives only the metadata pointer; uniform errors; per-IP and per-client rate limits (private half). |
+| The endpoint as an unauthenticated probe | A 401 gives only the metadata pointer; calls are rate-limited. |
 | An assistant writes the operator's words | No tool accepts or records a "from the operator" field; every record names the assistant. |
 
 ## 6. Dreams
@@ -459,8 +459,7 @@ specification of what is looked at.
 
 ## 11. Not in this spec
 
-- The private half: the Cloud authorization server's relationship to the sign-in, how a call is routed to the home
-  install and verified, the relay's own limits, abuse handling and the WAF's settings. A private note covers them.
+- The Cloud side of the endpoint: it is a separate, private document.
 - Exposing AgentMux's connector accounts to an assistant: never (§3 D4).
 - An assistant that starts work on its own schedule from AgentMux's side: it pulls from the board; AgentMux does
   not call it.
