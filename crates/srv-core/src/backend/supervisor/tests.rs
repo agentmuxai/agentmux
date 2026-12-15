@@ -907,23 +907,6 @@ async fn with_no_judge_available_the_pane_pauses_and_says_so() {
     assert_eq!(state.reason, runner::NO_JUDGE);
 }
 
-/// An agent that has stopped (its pane has no controller) has nothing to send a continuation to: its turn is not judged, no
-/// judge call is spent on it, and the decision says why instead of failing a continue later on "no controller for block".
-#[tokio::test]
-async fn a_pane_whose_agent_has_stopped_is_not_judged_and_says_so() {
-    settings::set_enabled_for_test(true);
-    let store = Arc::new(Store::open_in_memory().unwrap());
-    let sup = watcher::for_test(store.clone());
-    let pane = judging_claude_pane(&store, "agent-stopped");
-    let mut state = running(SupervisorMode::Steady);
-    let target = sup.judge_for_running(&pane.oid, 1, &pane, &mut state, &facts(Some(TriggerKind::User)), false).await;
-    assert!(target.is_none(), "no judge is asked");
-    assert_eq!(state.status, SupervisorStatus::Watching);
-    assert_eq!(state.reason, policy::no_verdict_reason(pacing::NO_CONTROLLER));
-    assert_eq!(state.history.last().unwrap().action, SupervisorAction::NoVerdict);
-    assert!(state.reason.contains("its agent had stopped"), "{}", state.reason);
-}
-
 /// An agent that has used its day's judge calls is not judged again that day; another agent still is.
 #[tokio::test]
 async fn an_agent_at_its_daily_judge_cap_is_paused_and_another_is_not() {

@@ -389,26 +389,6 @@ impl Supervisor {
         super::caps::admit(&self.mstore, &self.budget, &judge::agent_of(block), now_ms, &current).map(|_| target).map_err(|why| (why, NoticeGroup::Limit))
     }
 
-    /// The judge to ask about this turn (`admit_judge`), unless the pane's agent has stopped (it has no controller): then
-    /// there is nothing to send a continuation to, no judge call is spent on its turn, and the decision says so.
-    pub(super) async fn judge_for_running(
-        &self,
-        block_id: &str,
-        generation: u64,
-        block: &Block,
-        state: &mut SupervisorState,
-        facts: &TurnFacts,
-        notify: bool,
-    ) -> Option<JudgeTarget> {
-        if crate::backend::blockcontroller::get_controller(block_id).is_some() {
-            return self.admit_judge(block_id, generation, block, state, facts, notify).await;
-        }
-        self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
-        policy::apply(state, &Action::NoVerdict(pacing::NO_CONTROLLER.to_string()), None, facts);
-        self.save(block_id, generation, state);
-        None
-    }
-
     /// Whether a judge may be asked about this turn now, and which: one that exists (`supervisor:judge`), inside the daily
     /// caps and the hourly budget. When not, the pane is paused with the reason, and the person told once.
     pub(super) async fn admit_judge(
@@ -602,7 +582,7 @@ impl Supervisor {
             PreJudge::Judge => {}
         }
 
-        let Some(target) = self.judge_for_running(block_id, generation, &block, &mut state, &facts, notify).await else { return };
+        let Some(target) = self.admit_judge(block_id, generation, &block, &mut state, &facts, notify).await else { return };
         state.status = SupervisorStatus::Judging;
         state.reason.clear();
         self.save(block_id, generation, &state);

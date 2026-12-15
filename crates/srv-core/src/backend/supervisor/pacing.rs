@@ -138,8 +138,8 @@ pub fn pause_group(action: &Action, verdict: Option<Verdict>, undeliverable: boo
     }
 }
 
-/// Why a pane that has stopped is not judged: its turn ended, and nothing is left to send a continuation to.
-pub const NO_CONTROLLER: &str = "its agent had stopped (its pane has no controller), so there was nothing to continue.";
+/// Why a continuation went nowhere: the pane's agent had stopped, so there was nothing to send it to.
+const NO_CONTROLLER: &str = "its agent had stopped (its pane has no controller), so there was nothing to continue.";
 
 /// What a continuation that could not be delivered says: an agent that stopped while it was judged is told as such, not
 /// by the delivery's own words.
