@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    AgentMoveAnswer, CommandDreamsMetricsData, COMMAND_DREAMS_METRICS, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
+    AgentMoveAnswer, CommandDreamsMetricsData, CommandHistoryLayerData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
     DreamDecisionResult, DreamGetResult, DreamNowResult, DreamOpView, DreamsListResult, RpcContext, COMMAND_DREAMS_LIST,
     COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
 };
@@ -41,6 +41,13 @@ fn dreams_list(state: &AppState, ctx: &RpcContext, cmd: CommandDreamsListData) -
         .dream_list(cmd.memory_kind.as_deref(), cmd.agent_id.as_deref(), before, cmd.limit.unwrap_or(PAGE).min(PAGE) as usize)
         .map_err(|e| format!("agent:memory:dreams_list: {e}"))?;
     Ok(DreamsListResult { dreams: dreams.into_iter().map(Into::into).collect(), second_model: super::app_api::dream_run::second_model_ready(state) })
+}
+
+/// An agent's history layer (`app_api::dream_history::layer`). The store reads are small and indexed, so it runs inline.
+fn history_layer(state: &AppState, ctx: &RpcContext, cmd: CommandHistoryLayerData) -> Result<AgentMoveAnswer, String> {
+    ctx.operator_only(WHY)?;
+    let answer = super::app_api::dream_history::layer(state, &cmd.agent_id, cmd.topic.as_deref())?;
+    Ok(AgentMoveAnswer { answer })
 }
 
 /// The snapshots behind the metrics view (`app_api::dream_metrics`). It reads the memory folders when they are old, so it runs off the async threads.
@@ -155,6 +162,11 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_DREAMS_METRICS, move |cmd: CommandDreamsMetricsData, ctx| {
         let s = s.clone();
         async move { dreams_metrics(&s, &ctx, cmd).await }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_HISTORY_LAYER, move |cmd: CommandHistoryLayerData, ctx| {
+        let s = s.clone();
+        async move { history_layer(&s, &ctx, cmd) }
     });
     let s = state.clone();
     engine.register_typed(COMMAND_DREAM_GET, move |cmd: CommandDreamGetData, ctx| {
