@@ -1,0 +1,132 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// Memory → Metrics: a swarm row on top and one row per agent. The columns are shared by the header and every row, so
+// they line up; a narrow pane scrolls sideways instead of wrapping a number into the next column.
+
+.metrics-manager {
+    min-height: 0;
+    // The same inset as the Dreams section's content.
+    padding-inline: var(--space-3);
+}
+
+.metrics-explainer,
+.metrics-counted {
+    margin: 0;
+    padding-block: var(--space-1);
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+.metrics-table {
+    --metrics-cols: minmax(7rem, 1.4fr) 5.5rem minmax(8rem, 1.4fr) 8.5rem 4.5rem 4rem minmax(min-content, 1.4fr) minmax(8.5rem, 1fr) 9rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    // The pane's width, and never narrower than the columns need (the Passes column is as wide as its widest chip), so a
+    // row's line runs under the last button when the pane scrolls sideways.
+    width: 100%;
+    min-width: min-content;
+}
+
+.metrics-row {
+    display: grid;
+    grid-template-columns: var(--metrics-cols);
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1-5);
+    border-bottom: 1px solid var(--border-color);
+
+    &.is-swarm {
+        background: var(--panel-bg-color);
+        font-weight: 600;
+    }
+}
+
+// One set of columns for the whole table, so every row's cells start where the header's do: each row is a subgrid of the
+// table. Without subgrid each row sizes its own columns, which the first rule above does well enough.
+@supports (grid-template-columns: subgrid) {
+    .metrics-table {
+        display: grid;
+        grid-template-columns: var(--metrics-cols);
+        column-gap: var(--space-2);
+    }
+
+    .metrics-row {
+        grid-template-columns: subgrid;
+        grid-column: 1 / -1;
+    }
+}
+
+.metrics-head {
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+.metrics-sort {
+    justify-content: flex-start;
+    padding: 0;
+    font: inherit;
+    white-space: nowrap;
+}
+
+.metrics-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.metrics-cell {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    font-variant-numeric: tabular-nums;
+}
+
+// A count with its sparkline beside it, the same in every row.
+.metrics-main {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+// A count over the words that split it, with the sparkline beside the count.
+.metrics-stack {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+}
+
+.metrics-sub {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+    font-weight: 400;
+}
+
+.metrics-passes {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+}
+
+.metrics-none {
+    color: var(--secondary-text-color);
+    font-weight: 400;
+}
+
+.metrics-links {
+    display: inline-flex;
+    gap: var(--space-1);
+    justify-content: flex-end;
+}
+
+.metrics-spark {
+    flex: none;
+    fill: none;
+    stroke: var(--accent-color);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
