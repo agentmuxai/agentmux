@@ -436,6 +436,17 @@ impl MspController {
             });
         }
 
+        // The shell tool runs inside a Windows sandbox that needs a one-time setup: say so in the pane when it has not run.
+        #[cfg(windows)]
+        {
+            let (cli, outlet) = (cli_command.clone(), self.outlet());
+            tokio::spawn(async move {
+                if super::msp_sandbox::needs_setup(&cli).await {
+                    outlet.write(&super::msp_sandbox::setup_required_line());
+                }
+            });
+        }
+
         let block_id_stdin = self.block_id.clone();
         tokio::spawn(async move {
             let mut stdin = tokio::io::BufWriter::new(stdin);
