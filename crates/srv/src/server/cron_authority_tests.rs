@@ -76,8 +76,8 @@ mod deleting {
         state.mstore.cron_get(id).unwrap().unwrap().enabled
     }
 
-    #[test]
-    fn it_pauses_the_jobs_an_agent_made_owns_or_is_aimed_at_and_no_others() {
+    #[tokio::test]
+    async fn it_pauses_the_jobs_an_agent_made_owns_or_is_aimed_at_and_no_others() {
         let state = state();
         seed_job(&state, "made", "someone", "uid-someone", "uid-orla");
         seed_job(&state, "aimed", "orla", "uid-orla", "uid-else");
@@ -106,8 +106,8 @@ mod deleting {
         assert!(state.mstore.agent_def_get("uid-orla").unwrap().is_none());
     }
 
-    #[test]
-    fn a_job_already_paused_is_left_and_nothing_is_reported() {
+    #[tokio::test]
+    async fn a_job_already_paused_is_left_and_nothing_is_reported() {
         let state = state();
         seed_job(&state, "made", "someone", "uid-someone", "uid-orla");
         state.mstore.cron_set_enabled("made", false).unwrap();
