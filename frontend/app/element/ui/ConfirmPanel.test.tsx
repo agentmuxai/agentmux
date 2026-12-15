@@ -66,3 +66,23 @@ describe("ConfirmPanel", () => {
         await waitFor(() => expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(false));
     });
 });
+
+describe("ConfirmPanel's prompt class", () => {
+    it("is a Confirm panel when destructive: its label, a red bar, and a red confirm", () => {
+        panel();
+        const group = screen.getByRole("group", { name: "Delete me@example.com?" });
+        expect(group.getAttribute("data-prompt-class")).toBe("confirm");
+        expect(group.querySelector(".prompt-frame__label")?.textContent).toBe("Confirm");
+        expect(screen.getByRole("button", { name: "Delete account" }).className).toContain("ui-tone-danger");
+        expect(group.className).toContain("ui-confirm-panel--destructive");
+    });
+
+    it("is an Allow panel otherwise, with an accent confirm, unless the caller names the class", () => {
+        panel({ destructive: false });
+        expect(screen.getByRole("group").getAttribute("data-prompt-class")).toBe("allow");
+        expect(screen.getByRole("button", { name: "Delete account" }).className).toContain("ui-tone-accent");
+        cleanup();
+        panel({ destructive: false, promptClass: "confirm" });
+        expect(screen.getByRole("group").getAttribute("data-prompt-class")).toBe("confirm");
+    });
+});

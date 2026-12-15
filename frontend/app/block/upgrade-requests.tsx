@@ -52,6 +52,7 @@ function UpgradeRequestPrompt(props: { request: UpgradeRequest } & ModalClosePro
             open={true}
             title={t("upgradeRequest.title", { agent: r.agent, version: r.version })}
             attention
+            promptClass="confirm"
             operatorOnly
             confirmLabel={t("upgradeRequest.confirm")}
             cancelLabel={t("upgradeRequest.later")}
