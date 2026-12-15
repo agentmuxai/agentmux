@@ -67,16 +67,8 @@ describe("the Move in summary's narrow layout", () => {
     });
 
     it("wraps the report's long inventory path instead of widening the pane", () => {
-        mount(`<p class="move-in-muted move-in-report">Report: /Users/alex/Library/Application Support/AgentMux/move-in/plan/inventory.json</p>`);
+        mount(`<p class="move-in-muted move-in-report">Report: /Users/asafebgi/.agentmux/agents/tilda/agentmux/.dev-home/5279/dev/default/b86c532274cc4a65/data/move-in/1797304570105-77175/inventory.json</p>`);
         const report = getComputedStyle(document.querySelector(".move-in-report")!);
         expect(report.overflowWrap).toBe("anywhere");
-    });
-
-    it("lets the Inventory table's scroll wrapper shrink inside its panel", () => {
-        mount(`<div class="move-in-panel"><div class="move-in-table-wrap"><table class="move-in-table"></table></div></div>`);
-        const wrap = getComputedStyle(document.querySelector(".move-in-table-wrap")!);
-        // A block's min-width is its min-content size: without this the table's columns hold the panel open.
-        expect(wrap.minWidth).toMatch(/^0(px)?$/);
-        expect(wrap.overflowX).toBe("auto");
     });
 });

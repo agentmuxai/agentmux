@@ -171,10 +171,7 @@
 
 .move-in-table-wrap {
     // The table scrolls inside its panel if a narrow pane cannot fit every column; the pane itself never
-    // grows sideways. A block's min-width is its min-content size, and an overflowing table would otherwise
-    // hold the panel open past a narrow pane (#50237: the Inventory table made a 360px pane scroll at zoom
-    // 125%). min-width: 0 lets the wrapper stay inside the panel and do the scrolling.
-    min-width: 0;
+    // grows sideways.
     overflow-x: auto;
 }
 

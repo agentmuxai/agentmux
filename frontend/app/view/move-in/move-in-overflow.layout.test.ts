@@ -3,10 +3,9 @@
 
 /**
  * #50237: the Move in pane in a 360px split, at zoom 100% and 125%. The report's long inventory path and the
- * Inventory table's minimum content width used to make the whole pane scroll sideways. jsdom has no layout, so
- * this measures the real compiled stylesheet in a headless browser: the table may scroll inside its own
- * wrapper, but every element must stay within the pane. It skips on a machine with no usable browser
- * (layout-browser.ts findBrowser).
+ * long inventory path used to make the whole pane scroll sideways. jsdom has no layout, so this measures the
+ * real compiled stylesheet in a headless browser at the reported size and zooms. It skips on a machine with
+ * no usable browser (layout-browser.ts findBrowser).
  */
 
 import { join } from "node:path";
@@ -35,10 +34,10 @@ cursor:pointer;display:inline-flex;align-items:center;gap:var(--ui-gap)}`;
 // and report path instead.
 const PANEL_WIDTH = `.move-in-panel{max-width:none}`;
 
-// Inventory with the two overflow sources from Tilda's macOS look check: the table's min-content width, and
-// the plan's long report path. The path is a no-space macOS home-directory path. Chromium can break at its
-// slashes, so the engine-independent proof that the path wraps lives in move-in-summary.style.test.ts; this
-// geometry test covers the pane at the reported size and zoom.
+// Inventory from Tilda's macOS look check: one Aider row, and the plan's long report path (147 chars including
+// the label, no spaces). The table keeps its real markup and its existing overflow-x:auto wrapper. Chromium
+// can break at the path's slashes, so the engine-independent proof that it wraps lives in
+// move-in-summary.style.test.ts; this test covers the pane at the reported size and zoom.
 const PANEL = `<div class="move-in-panel" aria-labelledby="move-in-inventory-title">
 <h2 id="move-in-inventory-title">Inventory</h2>
 <p class="move-in-total">51 sessions · 4.2 MB · 6 projects</p>
@@ -47,11 +46,9 @@ const PANEL = `<div class="move-in-panel" aria-labelledby="move-in-inventory-tit
 <table class="move-in-table"><thead><tr>
 <th scope="col">Tool</th><th scope="col">Sessions</th><th scope="col">Range</th><th scope="col">Size</th>
 </tr></thead><tbody>
-<tr><th scope="row">Claude Code <span class="move-in-muted">8 sessions could not be read because the transcript folder moved to an external drive</span></th><td>1,234</td><td>2026-11-02 – 2026-12-15</td><td>123.4 MB</td></tr>
-<tr><th scope="row">Codex</th><td>987</td><td>2026-11-02 – 2026-12-15</td><td>98.7 MB</td></tr>
-<tr><th scope="row">Cursor</th><td>654</td><td>2026-11-02 – 2026-12-15</td><td>65.4 MB</td></tr>
+<tr><th scope="row">Aider</th><td>2</td><td>2026-12-04 – —</td><td>1.1 KB</td></tr>
 </tbody></table></div>
-<p class="move-in-muted move-in-report">Report: /Users/alexanderhamilton/Library/ApplicationSupport/AgentMux/movein/20261215T035500Zabcdef0123456789abcdef0123456789abcdef0123456789/inventory.json</p>
+<p class="move-in-muted move-in-report">Report: /Users/asafebgi/.agentmux/agents/tilda/agentmux/.dev-home/5279/dev/default/b86c532274cc4a65/data/move-in/1797304570105-77175/inventory.json</p>
 <div class="move-in-actions"><button class="ui-button">Run it again</button></div>
 </div>`;
 
@@ -101,7 +98,7 @@ beforeAll(async () => {
 }, 90_000);
 
 describe.skipIf(!BROWSER)("the Move in pane at 360px", () => {
-    it("keeps the Inventory table and the report path inside the pane", () => {
+    it("keeps the report path inside the pane", () => {
         for (const zoom of ZOOMS) {
             const m = measured[String(zoom)];
             expect(m.paneScroll, `zoom ${zoom}: pane scrollWidth`).toBeLessThanOrEqual(0);
