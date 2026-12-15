@@ -102,6 +102,10 @@ pub(crate) extern "C" fn swizzled_is_main_window(
     0
 }
 
+/// PROBE ONLY: true while `give_pane_overlay_key` runs makeKeyWindow, so the isKeyWindow swizzle reports the real value.
+#[cfg(target_os = "macos")]
+pub(crate) static PROBE_REAL_IS_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Swizzled NSWindow::isKeyWindow — same instance-aware pattern as isMainWindow.
 #[cfg(target_os = "macos")]
 pub(crate) extern "C" fn swizzled_is_key_window(
@@ -116,7 +120,8 @@ pub(crate) extern "C" fn swizzled_is_key_window(
     }
     let key = &PANE_OVERLAY_TAG_KEY as *const u8 as *const std::ffi::c_void;
     let tag = unsafe { objc_getAssociatedObject(this, key) };
-    if !tag.is_null() { return 1; }
+    // PROBE: while the key handoff runs, answer with the real value so AppKit does not see the overlay as already key.
+    if !tag.is_null() && !PROBE_REAL_IS_KEY.load(std::sync::atomic::Ordering::SeqCst) { return 1; }
     let orig = ORIG_IS_KEY_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
     if orig != 0 {
         let f: extern "C" fn(*mut std::ffi::c_void, *const std::ffi::c_void) -> u8 =
@@ -525,7 +530,11 @@ pub(crate) fn give_pane_overlay_key(block_id: &str) -> bool {
     };
     unsafe {
         if keywin_objc::key_window() != w {
+            // PROBE: AGENTMUX_PROBE_REAL_IS_KEY=1 lets AppKit see the real isKeyWindow during the handoff.
+            let probe_real = std::env::var("AGENTMUX_PROBE_REAL_IS_KEY").is_ok_and(|v| v == "1");
+            PROBE_REAL_IS_KEY.store(probe_real, std::sync::atomic::Ordering::SeqCst);
             keywin_objc::send0(w, b"makeKeyWindow\0");
+            PROBE_REAL_IS_KEY.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         // Key status alone leaves the overlay window itself as first
         // responder (seen live), so keyDown never reaches Chromium. Point it
@@ -542,7 +551,10 @@ pub(crate) fn give_pane_overlay_key(block_id: &str) -> bool {
         // PROBE ONLY: if makeKeyWindow did not take, try makeKeyAndOrderFront: and log both outcomes.
         let key_after_make = keywin_objc::key_window() == w;
         if !key_after_make {
+            let probe_real = std::env::var("AGENTMUX_PROBE_REAL_IS_KEY").is_ok_and(|v| v == "1");
+            PROBE_REAL_IS_KEY.store(probe_real, std::sync::atomic::Ordering::SeqCst);
             keywin_objc::send_id(w, b"makeKeyAndOrderFront:\0", std::ptr::null_mut());
+            PROBE_REAL_IS_KEY.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         let key_after_front = keywin_objc::key_window() == w;
         tracing::info!(block_id, key_after_make, key_after_front, "[pane-key-probe] outcomes");
