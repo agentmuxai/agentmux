@@ -45,6 +45,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agent.prep.now",
     "agent.process-list",
     "agent.project_instructions",
+    "agent.retire",
     "agent.send",
     "agent.setSeat",
     "agent.spend",

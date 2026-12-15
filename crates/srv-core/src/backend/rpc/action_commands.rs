@@ -41,6 +41,7 @@ pub const ALWAYS: &[&str] = &[
     "agent.open",
     "agent.pane.unregister",
     "agent.prep.now",
+    "agent.retire",
     "agent.send",
     "agent.setSeat",
     "agent.spend",

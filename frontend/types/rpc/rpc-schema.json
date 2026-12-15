@@ -720,6 +720,25 @@
     }
   },
   {
+    "command": "agent.retire",
+    "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentRetireData",
+    "requestName": "CommandAgentRetireData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentRetireData"
+      ],
+      "name": "CommandAgentRetireData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
     "command": "agent.send",
     "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentSendData",
     "requestName": "CommandAgentSendData",
