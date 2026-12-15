@@ -417,8 +417,10 @@
 // Consecutive muted facts in one row (evidence, missing sessions, estimate) get a visible separator.
 // It hangs off the preceding fact's end, not the next one's start: when a fact wraps onto its own
 // line, the separator stays at the end of the line above instead of leading the wrapped line.
+// The space is non-breaking (#50233): a normal space let the dot break onto a line of its own at
+// 368-380px. With \00a0 the dot stays on its fact's last line and the break happens after it.
 .move-in-dream-head .move-in-muted:has(+ .move-in-muted)::after {
-    content: " ·";
+    content: "\00a0·";
 }
 
 .move-in-dream-detail {
