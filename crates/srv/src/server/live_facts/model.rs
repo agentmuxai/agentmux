@@ -297,8 +297,10 @@ mod tests {
         use super::super::asked_by_pane;
         assert_eq!(asked_by_pane("dsh", Some("sonnet")), None);
         assert_eq!(asked_by_pane("claude", Some("sonnet")), Some("sonnet"), "another harness keeps its pane's choice");
-        let m = resolve(&Inputs { observed: Some("deepseek-v4-flash"), meta_model: asked_by_pane("dsh", Some("sonnet")), running: true, ..Default::default() });
-        assert_eq!((m.id.as_deref(), m.label.as_deref(), m.source, m.differs_from_definition), (Some("deepseek-v4-flash"), Some("deepseek-v4-flash"), ModelSource::Observed, false));
+        let m = resolve(&Inputs { observed: Some("deepseek-flash"), meta_model: asked_by_pane("dsh", Some("sonnet")), running: true, ..Default::default() });
+        assert_eq!((m.id.as_deref(), m.label.as_deref(), m.source, m.differs_from_definition), (Some("deepseek-flash"), Some("DeepSeek V4.1 Flash"), ModelSource::Observed, false));
+        let retired = resolve(&Inputs { observed: Some("deepseek-v4-flash"), definition_model: Some("deepseek-flash"), running: true, ..Default::default() });
+        assert_eq!((retired.label.as_deref(), retired.differs_from_definition), (Some("DeepSeek V4.1 Flash"), false), "the retired compatibility id is V4.1 Flash");
         let before = resolve(&Inputs { meta_model: Some("sonnet"), running: true, ..Default::default() });
         assert_eq!((before.source, before.label.as_deref()), (ModelSource::Requested, Some("Sonnet")), "what it showed before the harness reported");
     }

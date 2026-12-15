@@ -22,6 +22,7 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 
 use crate::backend::model_catalog::CatalogModel;
+use crate::backend::model_label::{canonical_choice_value, canonical_model_id, dsh_pair_model};
 
 /// The block meta key holding the pane's reported model and effort (`pane_meta`).
 pub const META_KEY: &str = "agent:harness-options";
@@ -48,6 +49,27 @@ impl Select {
     /// Whether the harness lists `value` as a choice.
     pub fn offers(&self, value: &str) -> bool {
         self.choices.iter().any(|c| c.value == value)
+    }
+
+    /// The listed choice value `value` asks for: the same one, or the one a retired model id maps to (including the
+    /// DeepSeek Harness's retired `deepseek-v4-flash` inside its opaque `["provider","model"]` value, or a saved bare
+    /// model id beside those pairs). `None` when the harness does not list it.
+    pub fn resolve_value(&self, value: &str) -> Option<String> {
+        if self.offers(value) {
+            return Some(value.to_string());
+        }
+        let wanted = canonical_choice_value(value);
+        if self.offers(&wanted) {
+            return Some(wanted);
+        }
+        if dsh_pair_model(&wanted).is_some() {
+            return None;
+        }
+        let wanted_id = canonical_model_id(&wanted);
+        self.choices
+            .iter()
+            .find(|c| dsh_pair_model(&c.value).is_some_and(|id| canonical_model_id(&id).eq_ignore_ascii_case(&wanted_id)))
+            .map(|c| c.value.clone())
     }
 
     /// What is sent to switch to the listed `value`. Hermes Agent lists a model of its plain `custom` provider as
@@ -208,8 +230,9 @@ pub fn switches_to_apply(options: &Options, choice: Option<&Value>) -> Vec<(Stri
     let mut out = Vec::new();
     for (select, key) in [(&options.model, "model"), (&options.effort, "effort")] {
         let (Some(select), Some(value)) = (select, wanted(key)) else { continue };
-        if select.current != value && select.offers(value) {
-            out.push((select.config_id.clone(), value.to_string()));
+        let Some(resolved) = select.resolve_value(value) else { continue };
+        if select.current != resolved {
+            out.push((select.config_id.clone(), resolved));
         }
     }
     out
@@ -467,6 +490,45 @@ mod tests {
         assert_eq!(meta["model"], json!({ "config_id": "model", "current": "grok-4.7" }));
         assert_eq!(meta["effort"]["current"], "high");
         assert_eq!(meta["effort"]["levels"][0], json!({ "value": "xhigh", "label": "Extra High" }));
+    }
+
+    #[test]
+    fn a_saved_deepseek_v4_flash_choice_maps_to_the_listed_deepseek_flash_and_v4_pro_is_offered() {
+        let answer = json!({ "result": { "sessionId": "s", "configOptions": [{
+            "id": "model", "category": "model", "type": "select",
+            "currentValue": "[\"deepseek-official\",\"deepseek-flash\"]",
+            "options": [{ "group": "deepseek-official", "name": "DeepSeek", "options": [
+                { "value": "[\"deepseek-official\",\"deepseek-flash\"]", "name": "DeepSeek-V4.1-Flash" },
+                { "value": "[\"deepseek-official\",\"deepseek-v4-pro\"]", "name": "DeepSeek-V4-Pro" }
+            ]}]
+        }]}});
+        let options = options_in(&answer).unwrap();
+        let model = options.model.as_ref().unwrap();
+        let flash = "[\"deepseek-official\",\"deepseek-flash\"]";
+        let pro = "[\"deepseek-official\",\"deepseek-v4-pro\"]";
+        assert_eq!(model.resolve_value("[\"deepseek-official\",\"deepseek-v4-flash\"]").as_deref(), Some(flash));
+        assert_eq!(model.resolve_value("deepseek-v4-flash").as_deref(), Some(flash), "a saved bare retired id");
+        assert_eq!(model.resolve_value("deepseek-flash").as_deref(), Some(flash), "a saved bare current id");
+        assert_eq!(model.resolve_value(pro).as_deref(), Some(pro), "deepseek-v4-pro is listed and pickable");
+        let old_pair = json!({ "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]" });
+        assert!(switches_to_apply(&options, Some(&old_pair)).is_empty(), "the retired pair is the model already running");
+        let old_bare = json!({ "model": "deepseek-v4-flash" });
+        assert!(switches_to_apply(&options, Some(&old_bare)).is_empty(), "the retired bare id is the model already running");
+        let pick_pro = json!({ "model": pro });
+        assert_eq!(switches_to_apply(&options, Some(&pick_pro)), vec![("model".to_string(), pro.to_string())]);
+        assert!(switches_to_apply(&options, Some(&json!({ "model": "deepseek-chat" }))).is_empty(), "an unlisted model is left alone");
+        // A harness that lists the raw retired id as its own choice still matches it exactly.
+        let raw = json!({ "result": { "configOptions": [{
+            "id": "model", "category": "model", "type": "select", "currentValue": "deepseek-v4-pro",
+            "options": [{ "value": "deepseek-v4-flash", "name": "deepseek-v4-flash" }, { "value": "deepseek-v4-pro", "name": "deepseek-v4-pro" }]
+        }]}});
+        let raw_options = options_in(&raw).unwrap();
+        assert_eq!(raw_options.model.as_ref().unwrap().resolve_value("deepseek-v4-flash").as_deref(), Some("deepseek-v4-flash"));
+        assert_eq!(
+            switches_to_apply(&raw_options, Some(&json!({ "model": "deepseek-v4-flash" }))),
+            vec![("model".to_string(), "deepseek-v4-flash".to_string())],
+            "a listed raw id is switched to as listed"
+        );
     }
 
     #[test]
