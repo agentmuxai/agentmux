@@ -6,8 +6,10 @@
  * `muse sandbox windows check` (key=value lines on stdout). Only Windows has a setup to be done; elsewhere there is
  * nothing to read.
  *
- * "Set up" is claimed only on positive evidence: no `status=setup_required`, and every readiness line the check prints
- * is true. Anything else, including output that is not the check's, is "unknown", and the notice then asks as before.
+ * "Set up" is claimed only on positive evidence: a `status=` line that is neither `setup_required` nor a failure word,
+ * and every readiness line the check prints true. The ready output itself was never seen (the one machine checked is
+ * not set up), so the readiness lines decide. Anything else, including output that is not the check's, is "unknown",
+ * and the notice then asks as before.
  */
 
 import { RpcApi } from "@/app/store/rpc-api";
@@ -30,7 +32,8 @@ function valuesOf(output: string): Map<string, string> {
 export function parseMuseSandboxState(output: string): MuseSandboxState {
     const values = valuesOf(output);
     if (values.get("status") === "setup_required") return "setup_required";
-    if (!values.has("status")) return "unknown";
+    const status = values.get("status");
+    if (status === undefined || /error|fail|unavailable|unsupported/i.test(status)) return "unknown";
     // The network rules count only when the check says they are required.
     const needed = values.get("restricted_network_required") === "true" ? [...READINESS_KEYS, "wfp_ready"] : READINESS_KEYS;
     return needed.every((k) => values.get(k) === "true") ? "ready" : "unknown";
