@@ -47,13 +47,20 @@ pub(crate) fn may_change_by_authority(uid: &str, job: &CronJob, exists: &dyn Fn(
 /// [`may_change_by_authority`] for a request: the caller's agent token against the shared definitions.
 pub(crate) fn may_change(state: &AppState, caller: Option<&Caller>, job: &CronJob) -> bool {
     let Some(uid) = caller.and_then(Caller::uid) else { return true };
-    let exists = |u: &str| state.mstore.agent_def_get(u).ok().flatten().is_some();
+    // A failed read of the shared definitions is not "deleted": it refuses (counts the agent as there), never opens the job.
+    let exists = |u: &str| match state.mstore.agent_def_get_strict(u) {
+        Ok(def) => def.is_some(),
+        Err(e) => {
+            tracing::warn!(agent = %u, error = %e, "a scheduled job's agent could not be looked up, so it counts as defined");
+            true
+        }
+    };
     let lead_of = |u: &str| state.mstore.agent_seat_get(u).and_then(|s| s.lead);
     may_change_by_authority(uid, job, &exists, &lead_of)
 }
 
 /// Pauses every enabled job of the agent (`uid`, and `slug` for a job aimed at it by name). Returns their names.
-/// Run before the definition is removed, so the jobs' own rows still name it.
+/// Found by the jobs' own rows, so it works after the definition is gone (and runs only once the delete has succeeded).
 pub(crate) fn pause_jobs_of(state: &AppState, uid: &str, slug: &str) -> Vec<String> {
     let Some(store) = crate::server::cron::jobs_store(state) else { return Vec::new() };
     let jobs = match store.cron_list() {
