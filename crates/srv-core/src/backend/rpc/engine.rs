@@ -648,7 +648,7 @@ impl WshRpcEngine {
                     _ => Box::pin(async { Err("handler disappeared".to_string()) }),
                 }
             };
-            let result = tokio::time::timeout(timeout_dur, fut).await;
+            let result = super::call_wait::await_handler(fut, (msg.timeout > 0).then_some(timeout_dur), &command, &rpc_context).await;
             let handler_elapsed = handler_start.elapsed();
             let total_elapsed = request_start.elapsed();
 
@@ -669,14 +669,14 @@ impl WshRpcEngine {
             let outcome = match &result {
                 Ok(Ok(resp)) => super::action_record::outcome_of_response(&command, resp.as_ref()),
                 Ok(Err(err)) => Err(err.clone()),
-                Err(_) => Err(format!("EC-TIME: timeout ({}ms)", timeout_ms)),
+                Err(late) => Err(late.text(&command, timeout_ms)),
             };
             super::action_record::after_call(&command, &data, &rpc_context, &msg.reqid, &outcome);
 
             match result {
                 Ok(Ok(resp_data)) => handler.send_response(resp_data, true),
                 Ok(Err(err)) => handler.send_error(&err),
-                Err(_) => handler.send_error(&format!("EC-TIME: timeout ({}ms)", timeout_ms)),
+                Err(late) => handler.send_error(&late.text(&command, timeout_ms)),
             }
         } else {
             // Stream handler: same pattern — build future under lock, await outside.
