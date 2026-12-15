@@ -58,6 +58,8 @@ export interface SelectionDeps {
     stillWaiting?(intent: Intent, on: string): void;
     /** Whether the tab still lists the block: a block it no longer lists is gone, and there is nothing to wait for. */
     stillListed?(tabId: string, blockId: string): boolean;
+    /** Whether the tab lists the block and its layout is loaded, yet no pane can be made for it (a parked agent has none by design). */
+    cannotBePlaced?(tabId: string, blockId: string): boolean;
     setTimer(fn: () => void, ms: number): unknown;
     clearTimer(handle: unknown): void;
     now(): number;
@@ -117,16 +119,17 @@ export const ADOPT_AFTER_MS = 400;
  * One look, per call, at whether the tab's layout has the block. A pane the tab lists whose layout never gets a node
  * would only time out, so once it has been missing for `ADOPT_AFTER_MS` it is given one (once per wait).
  */
-function layoutWatch(deps: SelectionDeps, tabId: string, blockId: string, end: (type: "layoutReady" | "blockGone") => void): () => boolean {
+function layoutWatch(deps: SelectionDeps, tabId: string, blockId: string, end: (e: { type: "layoutReady" } | { type: "blockGone"; unplaced?: boolean }) => void): () => boolean {
     const since = deps.now();
-    let tried = false;
-    const ended = (type: "layoutReady" | "blockGone") => (end(type), true);
+    let inserted = false;
+    const ended = (e: Parameters<typeof end>[0]) => (end(e), true);
     return () => {
-        if (deps.layoutHas(tabId, blockId)) return ended("layoutReady");
-        if (deps.stillListed?.(tabId, blockId) === false) return ended("blockGone");
-        if (tried || deps.now() - since < ADOPT_AFTER_MS) return false;
-        tried = true;
-        return !!deps.adoptUnplaced?.(tabId, blockId) && deps.layoutHas(tabId, blockId) && ended("layoutReady");
+        if (deps.layoutHas(tabId, blockId)) return ended({ type: "layoutReady" });
+        if (deps.stillListed?.(tabId, blockId) === false) return ended({ type: "blockGone" });
+        if (inserted || deps.now() - since < ADOPT_AFTER_MS) return false;
+        inserted = !!deps.adoptUnplaced?.(tabId, blockId);
+        if (!inserted && deps.cannotBePlaced?.(tabId, blockId)) return ended({ type: "blockGone", unplaced: true });
+        return inserted && deps.layoutHas(tabId, blockId) && ended({ type: "layoutReady" });
     };
 }
 
@@ -219,7 +222,7 @@ export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace
                 );
                 return;
             case "awaitLayout": {
-                const ready = layoutWatch(deps, effect.tabId, effect.blockId, (type) => dispatch({ type, intentId: effect.intentId }));
+                const ready = layoutWatch(deps, effect.tabId, effect.blockId, (e) => dispatch({ ...e, intentId: effect.intentId }));
                 const look = () => {
                     pollTimer = null;
                     if (liveIntent(state)?.id !== effect.intentId || state.kind !== "awaitingLayout") return;

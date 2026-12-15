@@ -111,7 +111,7 @@ describe("revealOrOpen", () => {
         ],
         [
             "a block of the shown tab that is in no pane of its layout is waited for once, then a new pane is opened",
-            { unmounted: "b3", unmountedShown: true, stray: true, reveal: { ok: false, reason: "layout-timeout" } as Reveal },
+            { unmounted: "b3", unmountedShown: true, stray: true, reveal: { ok: false, reason: "unplaced" } as Reveal },
             { currentTabOnly: true },
             { kind: "opened_here", blockId: "new-block" },
             ["record", "reveal:b3", "create"],
@@ -125,17 +125,17 @@ describe("revealOrOpen", () => {
         ],
         [
             "a block of another tab that is in no pane is replaced too, once its tab is shown and the layout has no pane for it",
-            { unmounted: "b3", strayOnceShown: true, reveal: { ok: false, reason: "layout-timeout" } as Reveal },
+            { unmounted: "b3", strayOnceShown: true, reveal: { ok: false, reason: "unplaced" } as Reveal },
             {},
             { kind: "opened_here", blockId: "new-block" },
             ["record", "reveal:b3", "create"],
         ],
         [
             "a layout that is only slow still leaves its pane where it is",
-            { unmounted: "b3", reveal: { ok: false, reason: "layout-timeout" } as Reveal },
+            { unmounted: "b3", reveal: { ok: false, reason: "unplaced" } as Reveal },
             {},
-            { kind: "failed", reason: "layout-timeout", blockId: "b3" },
-            ["record", "reveal:b3", "tell:b3:layout-timeout"],
+            { kind: "failed", reason: "unplaced", blockId: "b3" },
+            ["record", "reveal:b3", "tell:b3:unplaced"],
         ],
         ["no pane open: one is opened here", {}, {}, { kind: "opened_here", blockId: "new-block" }, ["record", "create"]],
         [

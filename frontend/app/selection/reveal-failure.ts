@@ -17,6 +17,7 @@ const FAIL_TEXT: Record<string, string> = {
     "resolve-timeout": "it took too long to find",
     "tab-timeout": "its tab did not open in time",
     "layout-timeout": "the tab did not show it in time. Click again",
+    unplaced: "it has no pane in its tab",
     mismatch: "it did not come to the front",
     stuck: "it did not respond in time",
     "remote-timeout": "the other window did not answer",

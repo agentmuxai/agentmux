@@ -176,7 +176,7 @@ describe("the selection runner", () => {
         expect(f.log).not.toContain("adopt:t1/b1");
     });
 
-    it("a pane that cannot be adopted is asked about once, and the wait goes on", async () => {
+    it("a pane that cannot be adopted is asked about again, and the wait goes on", async () => {
         const f = fake();
         const runner = createSelectionRunner(f.deps, createSelectionTrace(Date.now, () => {}));
         let ended = false;
@@ -185,7 +185,19 @@ describe("the selection runner", () => {
         await flush();
         await vi.advanceTimersByTimeAsync(DEADLINES_MS.awaitingLayout! * 4);
         expect(ended).toBe(false);
-        expect(f.log.filter((l) => l === "adopt:t1/b1")).toHaveLength(1);
+        expect(f.log).toContain("adopt:t1/b1");
+    });
+
+    it("a pane its tab lists that cannot have a pane ends the wait with a named cause", async () => {
+        const f = fake();
+        f.deps.cannotBePlaced = (tabId, blockId) => `${tabId}/${blockId}` === "t1/b1";
+        const runner = createSelectionRunner(f.deps, createSelectionTrace(Date.now, () => {}));
+        const result = runner.select({ blockId: "b1" });
+        f.resolves[0].done({ where: "here", tabId: "t1", active: true });
+        await flush();
+        await vi.advanceTimersByTimeAsync(ADOPT_AFTER_MS + LAYOUT_POLL_MS * 2);
+        expect(await result).toMatchObject({ ok: false, reason: "unplaced" });
+        expect(f.notices).toEqual([{ blockId: "b1", reason: "unplaced" }]);
     });
 
     it("a layout that is slow to arrive is waited for: it says what it waits on once, never fails on time, and shows the pane when it comes", async () => {

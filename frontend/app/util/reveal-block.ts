@@ -194,6 +194,13 @@ function adoptUnplacedBlock(tabId: string, blockId: string): boolean {
     return true;
 }
 
+/** A parked agent the tab still lists, in a loaded layout with no node for it: it has no pane by design, and none is made. */
+function parkedInTabWithoutNode(tabId: string, blockId: string): boolean {
+    const model = getLayoutModelForTabById(tabId);
+    if (atoms.activeTabId() !== tabId || !model?.treeState.rootNode || model.getNodeByBlockId(blockId)?.id != null) return false;
+    return isParkedMeta(MOS.getObjectValue<Block>(MOS.makeORef("block", blockId))?.meta);
+}
+
 /** The real tabs, layouts and focus the selection machine drives. */
 const liveDeps: SelectionDeps = {
     async resolve(intent) {
@@ -213,6 +220,7 @@ const liveDeps: SelectionDeps = {
     layoutHas: (tabId, blockId) =>
         atoms.activeTabId() === tabId && getLayoutModelForTabById(tabId)?.getNodeByBlockId(blockId)?.id != null,
     adoptUnplaced: adoptUnplacedBlock,
+    cannotBePlaced: parkedInTabWithoutNode,
     stillListed: (tabId, blockId) => MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId))?.blockids?.includes(blockId) ?? true,
     stillWaiting(intent: Intent, on: string) {
         console.warn(`[select] still working on ${intent.blockId} (asked by ${intent.source}): waiting for ${on}`);

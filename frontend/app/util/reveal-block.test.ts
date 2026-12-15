@@ -238,17 +238,15 @@ describe("revealBlock in this window only", () => {
         expect(notices).toEqual([]);
     });
 
-    it("a parked agent has no pane by design: it is not given one, the wait says what it is for, and ends when the tab drops it", async () => {
+    it("a parked agent has no pane by design: it is not given one, and the reveal ends saying so", async () => {
         vi.useFakeTimers();
         tabs = { t1: { blockids: ["a", "orphan"] }, orphan: { meta: { view: "agent", "agent:parked": true } } } as unknown as typeof tabs;
         models.t1 = modelMissingAPane();
         const p = revealBlock("orphan", { localOnly: true });
-        await vi.advanceTimersByTimeAsync(4000);
+        await vi.advanceTimersByTimeAsync(1200);
+        expect(await p).toMatchObject({ ok: false, reason: "unplaced" });
         expect(calls.some((c) => c.startsWith("insert:"))).toBe(false);
-        expect(notices.map((n) => n.message)).toEqual(["Still opening that pane: waiting for its tab to show it."]);
-        tabs.t1.blockids = ["a"];
-        await vi.advanceTimersByTimeAsync(200);
-        expect((await p).ok).toBe(false);
+        expect(notices.map((n) => n.message)).toEqual(["it has no pane in its tab"]);
     });
 
     it("a layout that is slow to arrive is waited for, with one notice saying what for, and the pane shows when it comes", async () => {

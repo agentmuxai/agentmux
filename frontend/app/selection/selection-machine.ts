@@ -32,6 +32,7 @@ export type FailReason =
     | "resolve-timeout"
     | "tab-timeout"
     | "layout-timeout"
+    | "unplaced"
     | "stuck"
     | "mismatch"
     | "remote-timeout"
@@ -82,7 +83,8 @@ export type SelectionEvent =
     | { type: "remoteDone"; intentId: number; outcome: RemoteOutcome; reason?: string }
     | { type: "effectFailed"; intentId: number; detail: string }
     | { type: "deadline"; intentId: number; step: number }
-    | { type: "blockGone"; intentId: number }
+    /** The tab no longer lists the block; with `unplaced`, it lists it, its layout is loaded, and no pane can be made for it. */
+    | { type: "blockGone"; intentId: number; unplaced?: boolean }
     /** The user selected something else (another window tab) while an intent was in flight. */
     | { type: "userMoved" };
 
@@ -244,7 +246,7 @@ export function transition(state: SelectionState, event: SelectionEvent): Transi
             }
             return same(state);
         case "blockGone":
-            return fail(state, intent, "gone");
+            return fail(state, intent, event.unplaced ? "unplaced" : "gone");
         case "effectFailed":
             return fail(state, intent, "error", event.detail);
         case "deadline": {
