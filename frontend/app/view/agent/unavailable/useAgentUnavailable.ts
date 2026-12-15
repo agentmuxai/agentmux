@@ -448,7 +448,7 @@ function actOn(
             void opts.status.relogin({ retryAfterLogin: attemptedTurn(opts), event: e });
             return;
         case "sign_in_terminal":
-            opts.log("auth", "Sign in via terminal — opening a console window for browser login");
+            opts.log("auth", "Sign in with terminal — opening a console window for browser login");
             void opts.status.loginViaTerminal({ retryAfterLogin: attemptedTurn(opts) });
             return;
         case "use_account":
@@ -529,7 +529,7 @@ function actOn(
 
 function labelFor(d: UnavailableDescriptor, id: UnavailableActionId): { label: string; title?: string } {
     if ((id === "sign_in" || id === "sign_in_again") && d.sentenceSuffix) {
-        return { label: t("unavailable.signInInBrowser") };
+        return { label: t(ACTION_LABEL_KEY.sign_in) };
     }
     if (id === "switch_to") {
         const full = d.switchTo ?? "";

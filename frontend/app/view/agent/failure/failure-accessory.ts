@@ -263,7 +263,7 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
             // ambient `~/.claude` file. See
             // SPEC_AGENT_LOGIN_FLOW_TIGHTENING_2026_09_04.md §0.
             const bindCandidates = view.bindCandidates ?? [];
-            // "Login via terminal" stays unconditionally — it's the only
+            // "Sign in with terminal" stays unconditionally — it's the only
             // working recovery for providers whose in-app OAuth can't
             // complete in-app (SPEC_HOST_CLI_LOGIN_CAPTURE_2026_06_20.md
             // §5.5). What "Use account…" replaces is "Connectors → Accounts",
@@ -293,7 +293,7 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
                     primary: true,
                     onClick: on.loginAgain,
                 },
-                { glyph: "🖥", label: t("failureRow.loginTerminal"), title: t("failureRow.loginTerminalTitle"), onClick: on.loginViaTerminal },
+                { glyph: "🖥", label: t("failureRow.signInTerminal"), title: t("failureRow.signInTerminalTitle"), onClick: on.loginViaTerminal },
                 accountsOrBind,
             );
             break;

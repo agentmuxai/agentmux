@@ -69,7 +69,7 @@ export function useFailureRow(opts: {
         },
         // Opens a real console window so the browser OAuth can launch; polls for the new credentials.
         onLoginViaTerminal: (turnAttempted: boolean) => {
-            log("auth", "Login via terminal — opening a console window for browser login");
+            log("auth", "Sign in with terminal — opening a console window for browser login");
             void status.loginViaTerminal({ retryAfterLogin: turnAttempted });
         },
         // Labelled for the row's "Use <account>" (email, else name).
