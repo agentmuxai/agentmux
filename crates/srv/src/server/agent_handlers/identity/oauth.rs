@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::{
     builtin_client_of, byo_from_req, oauth_status_wire, panel_start_options, reads_saved_client, AccountOAuthClientClearResult, AccountOAuthClientInfo,
-    AccountOAuthStartResult, OAuthClientReq, OAuthSessionReq, OAuthStartReq,
+    AccountOAuthStartResult, GmailEarlyInfo, OAuthClientReq, OAuthSessionReq, OAuthStartReq,
 };
 use crate::backend::rpc_types::AccountOAuthCancelResult;
 use crate::backend::storage::error::StoreError;
@@ -43,6 +43,9 @@ pub(super) async fn start_oauth(
         Ok(signed_in) => signed_in,
         Err(e) => return Ok(start_failed(e)),
     };
+    if req.provider == "google" {
+        crate::identity::gmail_early::refresh().await;
+    }
     let opts = panel_start_options(&req, target, byo, saved, cloud_signed_in);
     match crate::identity::oauth_client::start(&req.provider, opts, mstore, identity_store) {
         Ok((session_id, status)) => {
@@ -113,6 +116,10 @@ fn signed_in_from_load(load: Result<Option<MuxBusCredentials>, StoreError>) -> R
 /// refreshing: each keeps its own copy of what a refresh needs.
 pub(super) async fn oauth_client_info(req: OAuthClientReq) -> Result<AccountOAuthClientInfo, String> {
     let (builtin_available, offered_services) = builtin_client_of(&req.provider)?;
+    // Whether Gmail early access is full is read here, so the panel never offers a connect Google would refuse.
+    if req.provider == "google" {
+        crate::identity::gmail_early::refresh().await;
+    }
     let provider = req.provider.clone();
     let saved = tokio::task::spawn_blocking(move || crate::identity::oauth_tokens::load_saved_client(&provider))
         .await
@@ -125,6 +132,7 @@ pub(super) async fn oauth_client_info(req: OAuthClientReq) -> Result<AccountOAut
         mode: saved.as_ref().map(|c| c.mode.as_str().to_string()),
         builtin_available,
         offered_services,
+        gmail_early: GmailEarlyInfo::now(),
     })
 }
 

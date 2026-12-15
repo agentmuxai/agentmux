@@ -206,6 +206,8 @@ async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body:
             tracing::warn!(target: "google", error = %e, "google connect: the saved OAuth client could not be read");
             None
         });
+    // Whether Gmail early access still takes new people, before a connect that would start on it.
+    crate::identity::gmail_early::refresh().await;
     let opts = StartOptions {
         target,
         byo: None,

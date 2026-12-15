@@ -73,6 +73,13 @@ pub(crate) fn framed_in(origin: &str, page_origin: &str) -> String {
     }
 }
 
+/// Whether an active Auto-approve grant may stand in for the person's answer to a fill of an entry of this kind: only a
+/// login, whose entry is bound to a site. Cards and personal data, and the kinds that carry no site (API keys, notes),
+/// always ask.
+pub(crate) fn covered_by_auto_approve(kind: &str) -> bool {
+    kind == "login"
+}
+
 /// What the host says about the field.
 struct Field {
     origin: String,
@@ -382,7 +389,13 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
         Some(uid) => vault_agent_grant::held(state, &target.id, uid, vault::agent_grants::FILL, &field.grant_key()).await,
         None => false,
     };
-    let granted = site_granted || standing;
+    // An Auto-approve grant on this pane covers a login's fill into the granted site's own page: a login is the one
+    // kind whose entry is checked against the site it is typed into (`login_user_name_fits`), so the person has
+    // already said it is for this site. An API key or a note carries no such site, so it keeps asking.
+    let by_auto_approve = !target.typed
+        && covered_by_auto_approve(target.kind)
+        && crate::server::browser_bypass_routes::covers_vault_fill(fill.block_id, fill.agent, &field.origin, &field.page_origin);
+    let granted = site_granted || standing || by_auto_approve;
     let fits = target.slot.is_some_and(|s| field.slots.iter().any(|x| x == s));
 
     let (mut always, mut went_ahead) = (false, false);

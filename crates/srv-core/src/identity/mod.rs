@@ -29,6 +29,7 @@
 //! is deferred.
 
 pub mod account_email;
+mod account_identity_files;
 pub mod sign_in_hook;
 pub mod auth_dirs;
 pub mod accounts_changed;
@@ -47,6 +48,7 @@ pub mod signin_seal;
 pub mod foreign_dir;
 pub mod aws_broker;
 pub mod github_connect;
+pub mod gmail_early;
 pub mod google_offered;
 pub mod github_installs;
 pub mod github_trip;

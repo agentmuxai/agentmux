@@ -27,6 +27,22 @@ fn bypass_pane(target: &str) -> String {
     banner_for(target).0
 }
 
+/// What the header's Auto-approve button grants: all of the powers, the terminal running freely.
+pub(crate) fn header_powers() -> Vec<Power> {
+    vec![Power::Clicks, Power::Terminal, Power::EnterSpace, Power::Uploads]
+}
+
+/// Does a live grant of `agent` on the pane `block_id` cover a Vault fill of a field on `field_origin`, in a page
+/// on `page_origin` (empty: the field is in the page itself)? Only a field in the granted site's own page counts: a
+/// third-party frame (a card form, a login widget) is its own site and asks. The caller keeps refusing password
+/// and one-time-code fields, and keeps asking for the kinds a grant never covers (cards, personal data).
+pub(crate) fn covers_vault_fill(block_id: &str, agent: &str, field_origin: &str, page_origin: &str) -> bool {
+    if field_origin.is_empty() || (!page_origin.is_empty() && page_origin != field_origin) {
+        return false;
+    }
+    bypass::active_for(&bypass_pane(block_id), agent).is_some_and(|g| g.covers(field_origin))
+}
+
 /// Does the committing click `ask` describes pay? The element's text after its name is judged with the
 /// name, so a payment word on any line asks (roadblocks report R7). A control that submits a form (it has an `action`, or
 /// that is why it asks) is judged on its name as it is.
@@ -413,9 +429,11 @@ pub(crate) async fn handle_host_browser_bypass(
         );
     }
     let minutes = bypass::clamp_minutes(body.get("minutes").and_then(|v| v.as_u64()));
-    // The header's button turns on what Auto-approve always was: committing clicks.
+    // The header's button is the person saying "go ahead on this site": every power a grant can carry except the
+    // terminal asking per line (the stricter of the two, which a person picks on purpose). A button that granted
+    // only clicks left Enter, Space, uploads and a web terminal asking, which read as Auto-approve being broken.
     crate::server::browser_standing::resume(&pane);
-    let g = bypass::grant(&state, &pane, &owner, origins, vec![Power::Clicks], minutes, How::ByUser);
+    let g = bypass::grant(&state, &pane, &owner, origins, header_powers(), minutes, How::ByUser);
     (
         StatusCode::OK,
         Json(json!({ "ok": true, "data": { "origins": g.origins, "minutes": g.minutes, "expires_at": g.expires_at_ms } })),
@@ -454,6 +472,38 @@ mod tests {
         assert!(bypassed_click(&state, pane, agent, &ask_on(elsewhere), json!({}), "act", log_for(pane, agent)).await.is_none());
         assert!(bypass::active_for(pane, agent).is_none());
         let _ = crate::server::browser_standing::revoke(&state, &row);
+    }
+
+    /// The header's button covers every power an ask can need, so no kind of ask is left to a power the person
+    /// could not give from the header: committing clicks, Enter and Space, a file chooser, a web terminal.
+    #[tokio::test]
+    async fn the_headers_auto_approve_carries_every_power_but_the_per_line_terminal() {
+        let state = crate::server::tests::test_state();
+        let g = bypass::grant(&state, "header-powers-pane", "header-powers-agent", vec!["https://header-powers.example.com".to_string()], header_powers(), 15, How::ByUser);
+        for p in [Power::Clicks, Power::Terminal, Power::EnterSpace, Power::Uploads] {
+            assert!(g.satisfies(p), "{p:?}");
+        }
+        assert!(g.allows_terminal() && !g.asks_each_line(), "the terminal runs without a question per line");
+        assert!(g.satisfies(Power::TerminalAsk), "a request for the questioning terminal is already covered");
+        bypass::end(&state, "header-powers-pane", "test", false, How::ByUser);
+    }
+
+    /// A Vault fill is covered by the grant only in the granted site's own page.
+    #[tokio::test]
+    async fn a_grant_covers_a_vault_fill_only_in_the_granted_sites_own_page() {
+        let state = crate::server::tests::test_state();
+        let (agent, pane) = ("fill-cover-agent", "fill-cover-pane");
+        let site = "https://fill-cover.example.com";
+        bypass::grant(&state, pane, agent, vec![site.to_string()], header_powers(), 15, How::ByUser);
+        assert!(covers_vault_fill(pane, agent, site, ""), "the page's own field");
+        assert!(covers_vault_fill(pane, agent, site, site), "the same site named twice");
+        assert!(!covers_vault_fill(pane, agent, "https://pay.example.org", site), "a third-party frame on the page asks");
+        assert!(!covers_vault_fill(pane, agent, "https://other.example.org", "https://other.example.org"), "another site asks");
+        assert!(!covers_vault_fill(pane, agent, "", ""), "an unknown site asks");
+        assert!(!covers_vault_fill(pane, "another-agent", site, ""), "another agent holds no grant");
+        assert!(!covers_vault_fill("no-grant-pane", agent, site, ""), "no grant, no cover");
+        bypass::end(&state, pane, "test", false, How::ByUser);
+        assert!(!covers_vault_fill(pane, agent, site, ""), "after the stop it asks again");
     }
 
     /// A grant for one site does not answer a click on another site.

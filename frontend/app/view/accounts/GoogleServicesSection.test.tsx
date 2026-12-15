@@ -35,7 +35,7 @@ import { GoogleServicesSection } from "./GoogleServicesSection";
 
 const P = "https://www.googleapis.com/auth/";
 
-function account(scopes: string[], clientMode?: "byo" | "workspace" | "builtin"): Account {
+function account(scopes: string[], clientMode?: "byo" | "workspace" | "builtin", clientId?: string): Account {
     return {
         id: "g1",
         name: "google",
@@ -46,7 +46,7 @@ function account(scopes: string[], clientMode?: "byo" | "workspace" | "builtin")
         context: {
             email: "me@example.com",
             granted_scopes: ["openid", ...scopes.map((s) => P + s)],
-            ...(clientMode ? { oauth_client: { mode: clientMode } } : {}),
+            ...(clientMode ? { oauth_client: { mode: clientMode, ...(clientId ? { client_id: clientId } : {}) } } : {}),
         },
         status: "valid",
         created_at: 0,
@@ -202,6 +202,20 @@ describe("GoogleServicesSection", () => {
         render(() => <GoogleServicesSection account={account(DRIVE, "builtin")} />);
         await waitFor(() => expect(screen.getAllByText("Coming soon.").length).toBe(2));
         expect(screen.getByText("On")).toBeTruthy();
+    });
+
+    it("makes Gmail its own connection when the build runs it on the early-access client", async () => {
+        const early = { available: true, open: true, clientId: "early.apps.googleusercontent.com" };
+        rpc.clientGet.mockResolvedValue({ saved: false, hasSecret: false, builtinAvailable: true, offeredServices: ["calendar", "drive", "gmail"], gmailEarly: early });
+        const { unmount } = render(() => <GoogleServicesSection account={account([], "builtin", "main.apps.googleusercontent.com")} />);
+        expect(await screen.findByText(/Gmail is its own connection/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Turn on Gmail" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Turn on Calendar" })).toBeTruthy();
+        unmount();
+        forgetOfferedServices();
+        render(() => <GoogleServicesSection account={account([], "builtin", early.clientId)} />);
+        expect(await screen.findByRole("button", { name: "Turn on Gmail" })).toBeTruthy();
+        expect(screen.queryByText(/Gmail is its own connection/)).toBeNull();
     });
 
     it("shows srv's refusal", async () => {

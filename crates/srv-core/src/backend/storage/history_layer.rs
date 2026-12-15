@@ -305,6 +305,13 @@ impl Store {
         Ok(n.max(0) as u64)
     }
 
+    /// The same for every agent together (the base of the fleet's nightly cap).
+    pub fn history_fleet_spent_micro_usd_since(&self, since_ms: i64) -> Result<u64, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row("SELECT COALESCE(SUM(cost_micro_usd), 0) FROM db_history_reads WHERE at_ms >= ?1", params![since_ms], |r| r.get(0))?;
+        Ok(n.max(0) as u64)
+    }
+
     /// Undo a pass: mark every version it wrote as undone at `now_ms`. Returns how many. Nothing is deleted; an entry the pass
     /// changed shows its earlier version again, and one it created is no longer current. Undoing a pass twice changes nothing.
     pub fn history_undo_pass(&self, pass_id: &str, now_ms: i64) -> Result<usize, StoreError> {

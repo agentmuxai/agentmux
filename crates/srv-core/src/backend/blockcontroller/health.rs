@@ -807,6 +807,9 @@ impl TurnActivityTracker {
     ///   can't be proven to be the user — taints it.
     pub fn mark_turn_active_from(&self, input: Option<TurnInput>) -> bool {
         let now = (self.clock)();
+        if let Some(i) = &input {
+            crate::backend::turn_gate::person_spoke(&self.block_id, &i.from);
+        }
         let mut inner = self.inner.lock().unwrap();
         let before = inner.ledger.clone();
         let was_active = inner.active_turn;
@@ -1012,6 +1015,7 @@ impl TurnActivityTracker {
     /// not the user's, taints it.
     pub fn hint_next_turn(&self, input: TurnInput) {
         let now = (self.clock)();
+        crate::backend::turn_gate::person_spoke(&self.block_id, &input.from);
         let mut inner = self.inner.lock().unwrap();
         // A held message queued behind a spawn keeps its join for the pass the
         // spawn starts (#4492).
