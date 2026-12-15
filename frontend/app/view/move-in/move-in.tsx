@@ -444,7 +444,7 @@ function InventoryPanel(props: {
             </div>
             <ProblemsList problems={props.inventory.problems} />
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
-            <DomainsPanel domains={props.domains} onEdited={() => props.team.setState(null)} />
+            <DomainsPanel domains={props.domains} onEdited={() => props.team.reset()} />
             <TeamPanel team={props.team} />
             <Show when={props.team.state() || props.ready.state()}>
                 <ReadyPanel
@@ -828,6 +828,12 @@ function DomainsPanel(props: {
         if (ok) props.onEdited();
         return ok;
     };
+    // Grouping successfully also fixes the cause of a team error left by pressing Propose before any domains
+    // existed, so it clears the stale team (and its error) the same way an edit does.
+    const build = async () => {
+        await props.domains.build();
+        if (props.domains.state()) props.onEdited();
+    };
     return (
         <div class="move-in-domains">
             <h2>{t("moveIn.domains.title")}</h2>
@@ -842,7 +848,7 @@ function DomainsPanel(props: {
                     <>
                         <p class="move-in-muted">{t("moveIn.domains.hint")}</p>
                         <div class="move-in-actions">
-                            <Button tone="accent" pending="lock" disabled={props.domains.busy()} onClick={props.domains.build}>
+                            <Button tone="accent" pending="lock" disabled={props.domains.busy()} onClick={build}>
                                 {props.domains.busy() ? t("moveIn.domains.reading") : t("moveIn.domains.run")}
                             </Button>
                         </div>

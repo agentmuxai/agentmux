@@ -386,6 +386,27 @@ describe("MoveInView dry run", () => {
 
     it("shows a team failure in the team section, not only at the top of the pane", async () => {
         status = { ok: true, inventory: INVENTORY, domains: null, team: null };
+        const grouped = {
+            version: 1,
+            planId: "1-2",
+            updatedMs: 1,
+            domains: [
+                {
+                    id: "d-1",
+                    name: "Site",
+                    key: "/w/site",
+                    folders: ["/w/site"],
+                    sessions: [
+                        { tool: "claude_code", sessionId: "s1", path: "/p", cwd: "/w/site", startedMs: 1, endedMs: 2, messages: 3 },
+                    ],
+                    firstMs: 1,
+                    lastMs: 2,
+                    confidence: "clear",
+                    private: false,
+                    skipped: false,
+                },
+            ],
+        };
         vi.stubGlobal("fetch", (url: string) => {
             const u = String(url);
             const body = u.endsWith("/api/v1/move-in/stores")
@@ -394,10 +415,12 @@ describe("MoveInView dry run", () => {
                   ? DRY_RUN
                   : u.endsWith("/api/v1/move-in/team")
                     ? { ok: false, error: "group your work into domains first" }
-                    : status;
+                    : u.endsWith("/api/v1/move-in/domains")
+                      ? { ok: true, domains: grouped }
+                      : status;
             return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
         });
-        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        const { getByRole, getByText, container } = render(() => <MoveInView ctx={ctx()} />);
         await settle();
         await settle();
         fireEvent.click(getByRole("button", { name: "Propose my team" }));
@@ -406,6 +429,11 @@ describe("MoveInView dry run", () => {
         const inline = container.querySelector(".move-in-team .move-in-error");
         expect(inline?.textContent).toContain("group your work into domains first");
         expect(container.querySelector(".move-in > .move-in-error")).toBeNull();
+        // Grouping fixes the cause, so the stale team failure clears with it — no second Propose needed.
+        fireEvent.click(getByText("Group my work"));
+        await settle();
+        await settle();
+        expect(container.querySelector(".move-in-team .move-in-error")).toBeNull();
         // A reset and a fresh run start a new plan: the old plan's failure must not reappear in its section.
         fireEvent.click(getByRole("button", { name: "Run again" }));
         await settle();
