@@ -60,8 +60,9 @@ fn page_origin<'a>(site: &str, origins: &'a [String]) -> Option<&'a String> {
 }
 
 /// The field of a login that lists further origins it may also be used on, besides its `site`: exact `https` origins,
-/// separated by commas or spaces. Only the person puts one there: an agent proposes it, and the person accepts each
-/// change (`proposals`), also on a login the agent made. A sign-in saved for `signin.aws.amazon.com` that the site shows
+/// separated by commas or spaces. An agent sets one with `update`, recorded and shown to the person, when it is of the same
+/// registrable domain as an origin the login has; an origin of another registrable domain goes to the super agent first
+/// (`vault_place_add`). A sign-in saved for `signin.aws.amazon.com` that the site shows
 /// on `us-east-2.signin.aws.amazon.com` is offered there once that origin is listed, and nowhere else.
 pub const ALSO: &str = "also_sites";
 /// How many extra origins one login may list.
