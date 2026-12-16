@@ -63,7 +63,8 @@ fn a_marked_agent_may_send_work_to_ten_agents_a_minute_and_no_more() {
     let b = "send-test-carry-limit";
     marked(b);
     for n in 0..10 {
-        let facts = Facts { carries_work: true, is_lead: true, ..to(&format!("lead-{n}")) };
+        let target = format!("lead-{n}");
+        let facts = Facts { carries_work: true, is_lead: true, ..to(&target) };
         assert_eq!(row_of(b, &facts, n), None, "{n}");
     }
     assert_eq!(row_of(b, &Facts { carries_work: true, is_lead: true, ..to("lead-10") }, 11), Some(ROW_BROADCAST));
