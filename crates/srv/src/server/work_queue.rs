@@ -159,6 +159,7 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
     // else by its name, and named in the note as the filer typed it.
     let target = (if target_agent_uid.is_empty() { req.target_agent.clone() } else { target_agent_uid.clone() }, req.target_agent.clone());
     let item = new_work_item(&req, target_agent_uid, caller, now);
+    let filer = super::turn_gate_tasks::TaskFiler::of_caller(&state, caller); // a task a marked agent files carries its mark to whoever it reaches
 
     let after = match super::work_tasks::resolve_after(&state, &req.after) {
         Ok(a) => a,
@@ -180,6 +181,7 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
     let Some(first) = first else {
         return match enqueue_one(&state, &item, &after, &card) {
             Ok(num) => {
+                filer.remember(&item.id);
                 let _ = state.work_store.work_ui_set(&item.id, ui_change, None, 0, now);
                 publish_changed(&state);
                 let note = super::availability_view::enqueue_note(&state, &target.0, &target.1).await;
@@ -189,7 +191,9 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
             Err(e) => e,
         };
     };
-    file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await
+    let (status, answer) = file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await;
+    filer.remember_filed(&answer);
+    (status, answer)
 }
 
 /// Why a request can't be filed on any board, if so: a missing title, a payload that is no prompt, or
@@ -602,6 +606,7 @@ async fn claim_named(
             }
             super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "claimed", "open", "claimed", "");
             publish_changed(state);
+            super::turn_gate_tasks::claimed(state, caller, &item.id);
             claimed_reply(state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller)))
         }
         Ok(None) => {
@@ -629,6 +634,7 @@ fn claim_next(
             publish_changed(state);
             // `attempt` is echoed at the top level as well as inside `item`: every later call
             // (heartbeat, complete, release) passes it back as a fence, see the ABA note above.
+            super::turn_gate_tasks::claimed(state, caller, &item.id);
             claimed_reply(state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller)))
         }
         Ok(None) => nothing_to_claim(state, filter, now, floor),
