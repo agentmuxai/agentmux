@@ -62,7 +62,10 @@ fn every_row_is_a_gated_action_or_a_named_extra() {
         let named_extra = [REMOTE_OP_ROW, "Message.files", "Schedule.update"].contains(&label);
         assert!(gated.contains(label) || held.contains(label) || named_extra, "{label} is a row but no gated action is it");
     }
-    assert!(row_labels().contains(REMOTE_OP_ROW) && row_labels().contains("Message.files"));
+    assert!(row_labels().contains("Message.files"));
+    // The remote operation row is told by the body's `op`, so it is in no table of rows.
+    let remote = crate::backend::turn_gate::classify_call("POST", REMOTE_OP_ROUTE, b"{}");
+    assert_eq!(remote, crate::backend::turn_gate::Row::Gated(REMOTE_OP_ROW));
 }
 
 #[test]
