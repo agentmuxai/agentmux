@@ -479,24 +479,30 @@ pub(crate) async fn handle_ui_browser_navigate(
         Ok(b) => b,
         Err((code, e)) => return err_response(code, e),
     };
-    // Off the pane's site list: a web address goes ahead and its site joins the list, with the agent told;
-    // only an address that is no web site at all is refused. The person is never asked.
+    // Off the pane's site list: a web address goes ahead and its site joins the list, with the agent told once
+    // the navigation was sent; only an address that is no web site at all is refused. The person is never asked.
     let log = || note(&block_id, &req.auth.agent_id, Kind::Navigate).url(&req.url);
     let pane = banner_for(&block_id).0;
-    if let Some(e) = crate::server::browser_allowlist::refuse_agent_navigation(&pane, &req.url) {
+    if let Some(e) = crate::server::browser_allowlist::refuse_non_web_navigation(&pane, &req.url) {
         return log().fail(&state, StatusCode::FORBIDDEN, e);
     }
-    crate::server::browser_allowlist::admit_agent_navigation(&state, &pane, &req.auth.agent_id, &req.url).await;
-    let host = match get_host_ipc(&state).await {
-        Ok(h) => h,
-        Err(e) => return err_response(StatusCode::SERVICE_UNAVAILABLE, e),
-    };
-    if let Err(resp) = proxy_ack(&state, &host, "navigate", json!({ "block_id": block_id, "url": req.url })).await {
+    let added = crate::server::browser_allowlist::admit_agent_navigation(&state, &pane, &req.url).await;
+    let sent = send_navigate(&state, &block_id, &req.url).await;
+    if let Some(origin) = &added {
+        crate::server::browser_allowlist::settle_agent_navigation(&state, &pane, &req.auth.agent_id, origin, sent.is_ok()).await;
+    }
+    if let Err(resp) = sent {
         return resp;
     }
     tracing::info!(agent_id = %req.auth.agent_id, block_id = %block_id, url = %req.url, "[ui-automation] browser navigate");
     log().record(&state);
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+/// Ask the host to load `url` in `block_id`.
+async fn send_navigate(state: &AppState, block_id: &str, url: &str) -> Result<(), Response> {
+    let host = get_host_ipc(state).await.map_err(|e| err_response(StatusCode::SERVICE_UNAVAILABLE, e))?;
+    proxy_ack(state, &host, "navigate", json!({ "block_id": block_id, "url": url })).await
 }
 
 /// `POST /api/v1/ui/browser/back` — backs `BrowserBack`.

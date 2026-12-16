@@ -174,8 +174,8 @@ mod tests {
         browser_allowlist::restore("rec-popup", "rec-root", vec!["https://a.example".to_string()]);
         assert_eq!(browser_owner::owner_of("rec-popup").as_deref(), Some("lark"));
         assert_eq!(browser_allowlist::list_for("rec-popup"), Some(vec!["https://a.example".to_string()]));
-        assert!(browser_allowlist::refuse_agent_navigation("rec-popup", "data:text/html,hi").is_some());
-        assert!(browser_allowlist::refuse_agent_navigation("rec-popup", "https://b.example/x").is_none(), "a web address goes ahead");
+        assert!(browser_allowlist::refuse_non_web_navigation("rec-popup", "data:text/html,hi").is_some());
+        assert!(browser_allowlist::refuse_non_web_navigation("rec-popup", "https://b.example/x").is_none(), "a web address goes ahead");
         let now = current();
         assert_eq!(now.owners.get("rec-popup").map(String::as_str), Some("lark"));
         assert_eq!(now.members.get("rec-popup").map(String::as_str), Some("rec-root"));
