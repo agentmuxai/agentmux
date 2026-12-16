@@ -254,6 +254,9 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
             continue;
         }
         let warnings = parsers::parse_into(tool, &source, &mut |session| {
+            if let Some(problem) = over_cap_problem(tool, &source, &session) {
+                problems.push(problem);
+            }
             rows.push(session_row(tool, &source, &session));
         });
         match warnings {
@@ -316,6 +319,21 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
         projects: projects.keys().cloned().collect(),
     };
     ToolScan { line, rows, problems }
+}
+
+/// A session longer than the per-session cap is read only partly: its row stays parsed (the kept prefix is
+/// real) but the loss is listed, never a silent full success (#50069).
+fn over_cap_problem(tool: Tool, source: &Path, session: &Session) -> Option<Problem> {
+    (session.dropped_messages > 0).then(|| Problem {
+        tool: tool.id().to_string(),
+        path: source.to_string_lossy().into_owned(),
+        reason: format!(
+            "only the first {} of {} messages could be read; the rest were dropped at the per-session cap",
+            session.messages.len(),
+            session.messages.len() + session.dropped_messages
+        ),
+        report: None,
+    })
 }
 
 /// The same conversation can live in two of Cursor's stores: a chat in its composer database and again in
@@ -571,6 +589,34 @@ mod tests {
         assert_eq!((report.parsed, report.skipped, report.partial), (2, 1, true));
         assert_eq!(report.offsets, vec![(first.len() + 1) as u64]);
         assert_eq!(report.error, None);
+    }
+
+    // #50069: a session longer than the per-session cap keeps its parsed prefix row but is listed as not
+    // fully read — never reported as a silent, complete parse.
+    #[test]
+    fn a_session_over_the_message_cap_is_listed_as_partly_read() {
+        use crate::backend::move_in::session::MAX_SESSION_MESSAGES;
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join(".claude").join("projects").join("-work-site");
+        std::fs::create_dir_all(&projects).unwrap();
+        let line = r#"{"type":"user","sessionId":"s1","cwd":"/work/site","timestamp":"2026-12-01T10:00:00.000Z","message":{"role":"user","content":"hello"}}"#;
+        let mut text = String::with_capacity((line.len() + 1) * (MAX_SESSION_MESSAGES + 3));
+        for _ in 0..MAX_SESSION_MESSAGES + 3 {
+            text.push_str(line);
+            text.push('\n');
+        }
+        std::fs::write(projects.join("s1.jsonl"), text).unwrap();
+        let inv = scan(&request(dir.path(), 1));
+        assert_eq!(inv.sessions.len(), 1);
+        assert_eq!(inv.sessions[0].state, RowState::Parsed, "the kept prefix is a real parsed row");
+        assert_eq!(inv.sessions[0].messages, MAX_SESSION_MESSAGES);
+        assert_eq!(inv.summary.failed, 0);
+        assert_eq!(inv.problems.len(), 1, "the dropped tail is listed, not silent: {:?}", inv.problems);
+        assert!(
+            inv.problems[0].reason.contains(&format!("of {} messages", MAX_SESSION_MESSAGES + 3)),
+            "{}",
+            inv.problems[0].reason
+        );
     }
 
     #[test]

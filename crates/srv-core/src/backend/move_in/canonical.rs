@@ -104,6 +104,7 @@ mod tests {
             ended_ms: None,
             messages,
             bytes: 1,
+            dropped_messages: 0,
         }
     }
 
