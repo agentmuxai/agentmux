@@ -17,10 +17,10 @@ const rpc = vi.hoisted(() => ({
     SetConfigCommand: vi.fn(),
     DreamNowCommand: vi.fn(),
 }));
-const setting = vi.hoisted(() => ({ on: false, mode: undefined as string | undefined }));
+const setting = vi.hoisted(() => ({ on: false, mode: undefined as string | undefined, reviewFirst: undefined as string[] | undefined }));
 vi.mock("@/app/store/global", async (orig) => ({
     ...(await orig<object>()),
-    getSettingsKeyAtom: (key: string) => () => (key === "dreams:enabled" ? setting.on : key === "dreams:mode" ? setting.mode : undefined),
+    getSettingsKeyAtom: (key: string) => () => (key === "dreams:enabled" ? setting.on : key === "dreams:mode" ? setting.mode : key === "dreams:reviewfirst" ? setting.reviewFirst : undefined),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -78,6 +78,7 @@ beforeEach(() => {
     Object.values(rpc).forEach((f) => f.mockReset().mockResolvedValue(undefined));
     setting.on = false;
     setting.mode = undefined;
+    setting.reviewFirst = undefined;
     rpc.ListAgentDefinitionsCommand.mockResolvedValue([
         { id: "agent-1", name: "Wren", slug: "wren", is_seeded: 0 },
         { id: "template-1", name: "Template", slug: "template", is_seeded: 1 },
@@ -499,5 +500,63 @@ describe("Memory → Dreams: how a dream is applied", () => {
         rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
         render(() => <DreamsManager />);
         expect(await screen.findByText(/A dream waits for you to apply it\. No second model reads it\./)).toBeTruthy();
+    });
+});
+
+describe("Memory → Dreams: an agent put back on review first", () => {
+    const row = () => screen.findByRole("combobox", { name: "Agent to hold back" });
+
+    it("is offered only while dreams apply on their own", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: true });
+        render(() => <DreamsManager />);
+        expect(await row()).toBeTruthy();
+        cleanup();
+        for (const mode of ["off", "review"]) {
+            setting.mode = mode;
+            render(() => <DreamsManager />);
+            await screen.findByRole("combobox", { name: "How a dream is applied" });
+            expect(screen.queryByRole("combobox", { name: "Agent to hold back" })).toBeNull();
+            cleanup();
+        }
+        setting.mode = undefined;
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: false });
+        render(() => <DreamsManager />);
+        await screen.findByRole("combobox", { name: "How a dream is applied" });
+        expect(screen.queryByRole("combobox", { name: "Agent to hold back" })).toBeNull();
+    });
+
+    it("puts an agent on the list and takes it off again, keeping the others, and lists only agents (never a template)", async () => {
+        setting.reviewFirst = ["agent-9"];
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: true });
+        render(() => <DreamsManager />);
+        const select = (await row()) as HTMLSelectElement;
+        expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Hold back one agent", "Wren"]);
+        expect(screen.queryByRole("switch", { name: "Wait for me on this agent" })).toBeNull();
+        fireEvent.change(select, { target: { value: "agent-1" } });
+        const on = await screen.findByRole("switch", { name: "Wait for me on this agent" });
+        fireEvent.click(on);
+        await waitFor(() => expect(rpc.SetConfigCommand).toHaveBeenCalledWith({}, { "dreams:reviewfirst": ["agent-9", "agent-1"] }));
+    });
+
+    it("shows an agent on the list as waiting for the person, and turning it off writes the list without it", async () => {
+        setting.reviewFirst = ["agent-1", "agent-9"];
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: true });
+        render(() => <DreamsManager />);
+        const select = (await row()) as HTMLSelectElement;
+        expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Hold back one agent", "Wren (waits for me)"]);
+        fireEvent.change(select, { target: { value: "agent-1" } });
+        const on = (await screen.findByRole("switch", { name: "Wait for me on this agent" })) as HTMLElement;
+        expect(on.getAttribute("aria-checked")).toBe("true");
+        fireEvent.click(on);
+        await waitFor(() => expect(rpc.SetConfigCommand).toHaveBeenCalledWith({}, { "dreams:reviewfirst": ["agent-9"] }));
+    });
+
+    it("says why when the list could not be written", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: true });
+        rpc.SetConfigCommand.mockRejectedValue(new Error("no disk"));
+        render(() => <DreamsManager />);
+        fireEvent.change((await row()) as HTMLSelectElement, { target: { value: "agent-1" } });
+        fireEvent.click(await screen.findByRole("switch", { name: "Wait for me on this agent" }));
+        expect(await screen.findByText("Couldn't change it: no disk")).toBeTruthy();
     });
 });

@@ -14,6 +14,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import { errorText, modeOf, MODES, shownMode, type DreamMode } from "./dreams-model";
+import { ReviewFirstRow } from "./dreams-review-first";
 
 export interface DreamAgent {
     id: string;
@@ -107,6 +108,9 @@ export function DreamControls(props: { agents: DreamAgent[]; secondModel: boolea
                 </span>
             </div>
             <ModeRows chosen={chosen()} secondModel={props.secondModel} disabled={switching()} onChange={setMode} />
+            <Show when={shownMode(chosen(), props.secondModel) === "autonomous" && props.agents.length > 0}>
+                <ReviewFirstRow agents={props.agents} />
+            </Show>
             <div class="dreams-control-row">
                 <Select
                     ariaLabel={t("memory.dreams.now.agent")}
