@@ -212,6 +212,7 @@ function readFacts(args: {
         accountRemoved: revoked,
         moved: moveFact(meta),
         waiting: opts.offline.held().length + (runtime?.held_for_you ?? 0),
+        heldHere: opts.offline.held().length,
         disconnected: phase.kind === "Disconnected",
         signInFlowRunning: !!opts.status.authUrl(),
         dismissed,
