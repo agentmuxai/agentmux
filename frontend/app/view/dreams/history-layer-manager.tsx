@@ -70,7 +70,6 @@ function Ask(props: { answer: HistoryAnswer; busy: boolean; failed: string | nul
             fallback={
                 <Notice
                     tone="accent"
-                    icon="comments"
                     title={t("memory.history.off.title")}
                     actions={
                         <Button tone="accent" density="compact" busy={props.busy} onClick={props.onTurnOn}>
