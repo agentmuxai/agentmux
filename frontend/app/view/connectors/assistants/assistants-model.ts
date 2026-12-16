@@ -65,11 +65,12 @@ export interface AssistantsModel {
     /** The connection being changed now, or empty. */
     busy: Accessor<string>;
     refresh: () => Promise<void>;
-    pause: (id: string) => Promise<void>;
-    resume: (id: string) => Promise<void>;
-    revoke: (id: string) => Promise<void>;
-    dismiss: (id: string) => Promise<void>;
-    setScopes: (id: string, scopes: string[]) => Promise<void>;
+    /** Each change answers whether it was made; when it was not, `error()` says why and stays until the next change. */
+    pause: (id: string) => Promise<boolean>;
+    resume: (id: string) => Promise<boolean>;
+    revoke: (id: string) => Promise<boolean>;
+    dismiss: (id: string) => Promise<boolean>;
+    setScopes: (id: string, scopes: string[]) => Promise<boolean>;
 }
 
 /**
@@ -99,18 +100,22 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
         onCleanup(() => window.clearInterval(timer));
     });
 
-    // A change, then the list again with a wake, so the computer's gate holds what the person just set.
-    const change = async (id: string, run: () => Promise<unknown>) => {
+    // A change, then the list again with a wake, so the computer's gate holds what the person just set. The reason a change
+    // failed is shown after that read: a read that succeeds clears the error, and must not clear this one.
+    const change = async (id: string, run: () => Promise<unknown>): Promise<boolean> => {
         setBusy(id);
         setError("");
+        let failure = "";
         try {
             await run();
         } catch (e) {
-            setError(plainError(e));
+            failure = plainError(e);
         } finally {
             setBusy("");
         }
         await read(true);
+        if (failure) setError(failure);
+        return !failure;
     };
     const act = (action: string) => (id: string) => change(id, () => RpcApi.AssistantActCommand(TabRpcClient, { id, action }));
 

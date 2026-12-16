@@ -183,3 +183,25 @@ describe("connecting an assistant", () => {
         }
     });
 });
+
+describe("a change that fails", () => {
+    it("shows why after the list is read again, and does not clear it", async () => {
+        act.mockRejectedValue(new Error("NOT_FOUND: that connection is gone (ended, or not yours)"));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+        expect(await screen.findByText("that connection is gone (ended, or not yours)")).toBeTruthy();
+        // The read that followed the change succeeded: it must not have put the error away.
+        await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(1));
+        expect(screen.getByText("that connection is gone (ended, or not yours)")).toBeTruthy();
+    });
+
+    it("keeps the end-connection panel open when the connection could not be ended", async () => {
+        act.mockRejectedValue(new Error("UNAVAILABLE: AgentMux Cloud refused the change; nothing was changed"));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "End connection" }));
+        const panel = await screen.findByRole("group", { name: "End the connection to Claude?" });
+        fireEvent.click(Array.from(panel.querySelectorAll("button")).find((b) => b.textContent === "End connection")!);
+        expect(await screen.findByText("AgentMux Cloud refused the change; nothing was changed")).toBeTruthy();
+        expect(screen.getByRole("group", { name: "End the connection to Claude?" })).toBeTruthy();
+    });
+});

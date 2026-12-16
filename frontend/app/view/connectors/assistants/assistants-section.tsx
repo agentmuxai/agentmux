@@ -123,8 +123,8 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
                     confirmLabel={t("connectors.assistants.revokeConfirm.confirm")}
                     cancelLabel={t("connectors.assistants.revokeConfirm.cancel")}
                     onConfirm={async () => {
-                        await props.m.revoke(props.row.id);
-                        setEnding(false);
+                        // A connection that could not be ended keeps its panel; the reason is in the error above the list.
+                        if (await props.m.revoke(props.row.id)) setEnding(false);
                     }}
                     onCancel={() => setEnding(false)}
                 >
