@@ -147,8 +147,6 @@ pub fn open(file: PathBuf) {
 /// Mark the agent in `block_id`: a message AgentMux could not prove was delivered to it.
 pub fn mark(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms: u64) {
     set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, root: String::new() });
-    // The one that sent the message may be answered.
-    super::turn_gate_send::note_heard(block_id, from);
 }
 
 /// Mark the agent in `block_id` with the mark of `root`, which a message of work from a marked agent carried to it. An agent that is
@@ -158,7 +156,6 @@ pub fn mark_carried(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms
         return;
     }
     set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, root: root.to_string() });
-    super::turn_gate_send::note_heard(block_id, from);
 }
 
 /// The block whose clearing lifts the mark of `block_id`: the agent itself, or the one its mark was carried from.

@@ -891,7 +891,7 @@ impl Handler {
         // ("actually verified") rather than collapsing both to the same
         // label — see `wrap_jekt_message`'s doc comment.
         let body = super::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req);
-        let sender = crate::backend::turn_gate_send::Sender::of(self, &req); // a sender that needs the person says so in its marker
+        let sender = crate::backend::turn_gate_send::Sender::of(self, &self.delivery_source_uid); // a sender that needs the person says so in its marker
         let wrapped = sender.wrap(Marker::from_request(&req, &body, effective_tier, requires_stop, &request_id).wrap());
 
         // Legacy source-prefix format preserved for PTY controllers that don't

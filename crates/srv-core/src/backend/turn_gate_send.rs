@@ -154,8 +154,9 @@ pub struct Sender {
 }
 
 impl Sender {
-    pub fn of(handler: &Handler, req: &InjectionRequest) -> Self {
-        let uid = req.audit_source_uid.trim();
+    /// `uid` is the sender's, as its token named it when the message was accepted.
+    pub fn of(handler: &Handler, uid: &str) -> Self {
+        let uid = uid.trim();
         let found = if uid.is_empty() { LookupOutcome::NotFound } else { handler.lookup_delivery_target(uid) };
         let block = match found {
             LookupOutcome::One(reg) => Some(reg.block_id),
@@ -173,14 +174,15 @@ impl Sender {
     /// The message was delivered to the agent in `recipient`. A marked recipient may answer who sent it; a message that asks for work from a
     /// marked sender marks the recipient with the sender's root.
     pub fn delivered(&self, req: &InjectionRequest, recipient: &str, msg_id: &str, at_ms: u64) {
+        // Only a sender the host knows by its token is remembered as one to answer: a name an unproven message claims is not.
+        let Some(sender) = self.block.as_deref() else { return };
         let from = req.source_agent.as_deref().unwrap_or("");
-        if turn_gate::mark_of(recipient).is_some() {
-            note_heard(recipient, from);
-        }
-        let Some(root) = self.block.as_deref().filter(|_| self.marked).and_then(turn_gate::root_of) else { return };
-        if carries_work(req) {
+        if let Some(root) = Some(sender).filter(|_| self.marked).and_then(turn_gate::root_of).filter(|_| carries_work(req)) {
             let trust = super::reactive::sanitize::delivery_how(req).1;
             turn_gate::mark_carried(recipient, from, &trust, msg_id, at_ms, &root);
+        }
+        if turn_gate::mark_of(recipient).is_some() {
+            note_heard(recipient, from);
         }
     }
 }

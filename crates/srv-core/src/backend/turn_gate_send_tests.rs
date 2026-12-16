@@ -20,7 +20,7 @@ fn a_marked_agent_may_reach_its_lead_the_front_door_and_whoever_messaged_it_and_
     assert_eq!(row_of(b, &to("a-stranger"), 10), Some(ROW_FIRST_CONTACT));
     assert_eq!(row_of(b, &Facts { is_lead: true, ..to("its-lead") }, 11), None, "its lead");
     assert_eq!(row_of(b, &to("AgentY"), 12), None, "the front door, however it is written");
-    assert_eq!(row_of(b, &to("the-marker"), 13), None, "the one whose message marked it may be answered");
+    assert_eq!(row_of(b, &to("the-marker"), 13), Some(ROW_FIRST_CONTACT), "the name an unproven message claimed is not one to answer");
     note_heard(b, "Someone-Else");
     assert_eq!(row_of(b, &to("someone-else"), 14), None, "an agent that messaged it since");
     assert_eq!(row_of(b, &to("a-stranger"), 15), Some(ROW_FIRST_CONTACT), "still not a stranger it never heard from");

@@ -83,10 +83,9 @@ async fn a_marked_agent_may_still_reach_the_front_door_and_answer_whoever_messag
     std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
     let state = state_in("enforce", "send-hold-uid-3", "send-hold-block-3");
     turn_gate::mark("send-hold-block-3", "the-asker", "network-claimed", "m-3", 1);
-    for (target, msgid) in [("agenty", "send-hold-msg-5"), ("the-asker", "send-hold-msg-6")] {
-        let out = send(&state, "send-hold-uid-3", target, msgid).await;
-        assert!(!held(&out), "{target}: {out}");
-    }
+    let out = send(&state, "send-hold-uid-3", "agenty", "send-hold-msg-5").await;
+    assert!(!held(&out), "{out}");
+    assert!(held(&send(&state, "send-hold-uid-3", "the-asker", "send-hold-msg-6").await), "the name an unproven message claimed is not one to answer");
     turn_gate_send::note_heard("send-hold-block-3", "Colleague");
     assert!(!held(&send(&state, "send-hold-uid-3", "colleague", "send-hold-msg-7").await), "an agent that messaged it since");
     assert!(held(&send(&state, "send-hold-uid-3", "someone-it-never-met", "send-hold-msg-8").await));
