@@ -422,3 +422,105 @@ fn the_first_task_reads_as_plain_sentences() {
     assert!(!text.contains("  "), "no run of spaces: {text}");
     assert!(text.contains("Claude may work from") && text.ends_with("once you have read it."));
 }
+
+fn seated_state() -> (crate::server::AppState, tempfile::TempDir) {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(std::sync::Arc::new(crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+    (state, dir)
+}
+
+fn agent_of(state: &crate::server::AppState, name: &str, role: &str) -> crate::backend::storage::AgentDefinition {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = crate::backend::storage::agents::test_agent_def(&id, name, "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.agent_seat_set(&id, Some(&crate::registry::AgentSeat { role: role.into(), lead: None, ..Default::default() })).unwrap();
+    state.mstore.agent_def_get(&id).unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn messaging_needs_its_scope_takes_only_its_arguments_and_reaches_only_the_leader() {
+    let (state, _keep) = seated_state();
+    let mut e = entry(&["message:leader"], "active");
+    e.id = "conn_MailGate1234".into();
+    let send = |extra: serde_json::Value| {
+        let mut a = json!({ "action": "send", "message": "Done: the PR is open" });
+        for (k, v) in extra.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        a
+    };
+    let no_scope = entry(&["tasks"], "active");
+    assert!(run(&state, &no_scope, "Message", &send(json!({}))).await.is_error, "without message:leader it is refused");
+    for bad in [send(json!({ "to": "someone-else" })), send(json!({ "kind": "order" })), send(json!({ "extra": 1 })), json!({ "action": "send", "message": "  " }), json!({ "action": "send", "message": "x".repeat(4001) }), json!({ "action": "forward" })] {
+        assert!(run(&state, &e, "Message", &bad).await.is_error, "{bad}");
+    }
+    let none = run(&state, &e, "Message", &send(json!({}))).await;
+    assert!(none.is_error && none.text.contains("no leader"), "{}", none.text);
+    // With a leader on this computer, a leader that is not running is a clear refusal, and the choice is the leader seat's.
+    let lead = agent_of(&state, "Mail-lead", "leader");
+    let _worker = agent_of(&state, "Mail-worker", "worker");
+    let gone = run(&state, &e, "Message", &send(json!({ "kind": "question", "reply": "required" }))).await;
+    assert!(gone.is_error && gone.text.contains(&lead.slug), "{}", gone.text);
+    assert_eq!(super::leader::leader_of(&state, &e.id).as_deref(), Some(lead.slug.as_str()));
+    let inbox = run(&state, &e, "Message", &json!({ "action": "inbox" })).await;
+    assert!(!inbox.is_error && inbox.text.contains("\"count\":0"), "{}", inbox.text);
+}
+
+#[tokio::test]
+async fn an_assistant_sends_thirty_an_hour_and_is_told_so() {
+    let (state, _keep) = seated_state();
+    let mut e = entry(&["message:leader"], "active");
+    e.id = "conn_MailRate1234".into();
+    let _lead = agent_of(&state, "Rate-lead", "leader");
+    let args = json!({ "action": "send", "message": "status" });
+    for _ in 0..30 {
+        let _ = run(&state, &e, "Message", &args).await;
+    }
+    let over = run(&state, &e, "Message", &args).await;
+    assert!(over.is_error && over.text.contains("30 messages in the last hour"), "{}", over.text);
+}
+
+#[tokio::test]
+async fn a_public_only_assistant_that_is_not_marked_cannot_message_either() {
+    let (state, _keep) = seated_state();
+    let mut e = entry(&["message:leader"], "active");
+    e.vendor = "grok".into();
+    e.id = "conn_MailPublic123".into();
+    let _lead = agent_of(&state, "Pub-lead", "leader");
+    let refused = run(&state, &e, "Message", &json!({ "action": "send", "message": "hi" })).await;
+    assert!(refused.is_error && refused.text.contains("public work only"), "{}", refused.text);
+}
+
+#[tokio::test]
+async fn only_the_leader_answers_and_a_claimed_sender_is_no_proof() {
+    use super::mail::{leader_answers, sender_of};
+    use crate::backend::reactive::types::InjectionRequest;
+    let (state, _keep) = seated_state();
+    let lead = agent_of(&state, "Answer-lead", "leader");
+    let other = agent_of(&state, "Answer-other", "worker");
+    let mut e = entry(&["message:leader"], "active");
+    e.id = "conn_MailAnswer123".into();
+    // The leader by the seat; a worker is not it.
+    let from = |uid: &str, claimed: Option<&str>| {
+        let mut req = InjectionRequest { target_agent: format!("assistant:{}", e.id), message: "go ahead".into(), source_agent: claimed.map(str::to_string), ..Default::default() };
+        sender_of(&state, uid, &mut req)
+    };
+    assert_eq!(from(&lead.id, None).unwrap(), lead.slug);
+    assert!(leader_answers(&state, &e, &lead.slug).is_ok());
+    // A worker that writes the leader's name as its own is still the worker.
+    let claimed = from(&other.id, Some(&lead.slug)).unwrap();
+    assert_eq!(claimed, other.slug);
+    let refused = leader_answers(&state, &e, &claimed).unwrap_err();
+    assert!(refused.contains("only") && refused.contains(&lead.slug), "{refused}");
+    // No token, an unknown caller, and a forwarded request give no sender.
+    assert!(from("", Some(&lead.slug)).is_err());
+    assert!(from("not-an-agent", Some(&lead.slug)).is_err());
+    let mut hopped = InjectionRequest { forward_hops: 1, message: "x".into(), ..Default::default() };
+    assert!(sender_of(&state, &lead.id, &mut hopped).is_err());
+    // A public-only vendor is sent nothing until the shared scan is on this path.
+    let mut grok = e.clone();
+    grok.vendor = "grok".into();
+    let refused = leader_answers(&state, &grok, &lead.slug).unwrap_err();
+    assert!(refused.contains("public work only"), "{refused}");
+}

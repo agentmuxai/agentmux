@@ -489,6 +489,10 @@ pub(crate) async fn deliver(
     caller_uid: &str,
     mut req: InjectionRequest,
 ) -> serde_json::Value {
+    // A connected assistant is not an agent here: its leader's answer goes to its inbox, nowhere else (assistant/mail.rs).
+    if crate::backend::reactive::sanitize::is_assistant_address(&req.target_agent) {
+        return super::assistant::reply_to_assistant(state, caller_uid, req).await;
+    }
     let mut replay = match admit(state, auth_via, caller_uid, &mut req).await {
         Ok(replay) => replay,
         Err(answer) => return flow_notes::noted(state, &req, answer),

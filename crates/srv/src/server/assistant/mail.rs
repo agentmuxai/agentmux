@@ -142,16 +142,40 @@ fn send(state: &AppState, entry: &Entry, args: &serde_json::Map<String, Value>, 
     }
 }
 
+/// Who sent it, from the caller's own token and nothing the request says: a request that names its own `source_agent` is a
+/// claim, and a claim must not make one agent the leader.
+pub(super) fn sender_of(state: &AppState, caller_uid: &str, req: &mut InjectionRequest) -> Result<String, String> {
+    if caller_uid.is_empty() {
+        return Err("only an agent of this computer, proven by its token, may message an assistant".to_string());
+    }
+    if req.forward_hops > 0 {
+        return Err("a message that was forwarded from another computer is not delivered to an assistant".to_string());
+    }
+    req.source_agent = None;
+    crate::server::actor::source_from_token(&state.mstore, caller_uid, req);
+    req.source_agent.clone().filter(|s| validate_agent_id(s)).ok_or_else(|| "only an agent of this computer may message an assistant".to_string())
+}
+
+/// Whether `sender` may answer this connection: only its leader.
+pub(super) fn leader_answers(state: &AppState, entry: &Entry, sender: &str) -> Result<(), String> {
+    match super::leader::leader_of(state, &entry.id) {
+        Some(leader) if leader.eq_ignore_ascii_case(sender) => {}
+        Some(leader) => return Err(format!("only {leader} is {}'s leader, so only it may answer: tell {leader}", entry.name)),
+        None => return Err("that assistant has no leader set up".to_string()),
+    }
+    if entry.public_only() {
+        return Err(format!("{} may see public work only. Nothing is sent to it until the local scan for secrets and identifiers is on this path: put what it needs on its board's tasks instead", entry.name));
+    }
+    Ok(())
+}
+
 /// A local agent's `Message send` to `assistant:<connection>`: put in the connection's inbox if the sender is its leader. The
 /// answer is the one `POST /agentmux/reactive/inject` gives.
 pub(crate) async fn reply_to_assistant(state: &AppState, caller_uid: &str, mut req: InjectionRequest) -> Value {
     let fail = |why: String| json!({ "success": false, "error": why });
-    if caller_uid.is_empty() {
-        return fail("only an agent of this computer, proven by its token, may message an assistant".to_string());
-    }
-    crate::server::actor::source_from_token(&state.mstore, caller_uid, &mut req);
-    let Some(sender) = req.source_agent.clone().filter(|s| validate_agent_id(s)) else {
-        return fail("only an agent of this computer may message an assistant".to_string());
+    let sender = match sender_of(state, caller_uid, &mut req) {
+        Ok(s) => s,
+        Err(why) => return fail(why),
     };
     let id = req.target_agent.trim().get(ASSISTANT_ADDRESS_PREFIX.len()..).unwrap_or("").to_string();
     let entry = match super::manage::entry_of(state, &id).await {
@@ -159,13 +183,8 @@ pub(crate) async fn reply_to_assistant(state: &AppState, caller_uid: &str, mut r
         Ok(_) => return fail("that connection has ended".to_string()),
         Err(why) => return fail(why),
     };
-    match super::leader::leader_of(state, &id) {
-        Some(leader) if leader.eq_ignore_ascii_case(&sender) => {}
-        Some(leader) => return fail(format!("only {leader} is {}'s leader, so only it may answer: tell {leader}", entry.name)),
-        None => return fail("that assistant has no leader set up".to_string()),
-    }
-    if entry.public_only() {
-        return fail(format!("{} may see public work only. Nothing is sent to it until the local scan for secrets and identifiers is on this path: put what it needs on its board's tasks instead", entry.name));
+    if let Err(why) = leader_answers(state, &entry, &sender) {
+        return fail(why);
     }
     let text = req.message.trim();
     if text.is_empty() || text.chars().count() > MAX_TEXT {
