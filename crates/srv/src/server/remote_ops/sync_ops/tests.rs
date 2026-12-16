@@ -281,7 +281,12 @@ async fn a_machine_pinned_only_by_age_gets_no_key_for_any_kind() {
         }
         let who = caller(&p.subject.id);
         let ask = json!({ "collection": C, "subject": p.subject });
-        assert_eq!(join(&state, &who, ask).await.unwrap(), json!("Pending"), "{kind}: an old pin is not a proof");
+        let joined = join(&state, &who, ask).await;
+        if kind == "vault" {
+            assert_eq!(code(joined), "not_member", "{kind}: an old pin is not a proof, and a Vault does not queue it for a person");
+        } else {
+            assert_eq!(joined.unwrap(), json!("Pending"), "{kind}: an old pin is not a proof");
+        }
         assert_eq!(code(super::keys(&state, &who, json!({ "collection": C, "have": [] })).await), "not_member", "{kind}: no key is given");
     }
 }

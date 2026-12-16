@@ -316,7 +316,7 @@ fn a_join_without_a_person_needs_the_policy_the_kind_and_a_proven_caller() {
     // A Vault joins without a person under the same three conditions as a board: its policy, its kind and a proven caller.
     a.found("vault.1", "vault", Policy::AutoProven);
     let vault = JoinReq { collection: "vault.1".into(), subject: b.subject.clone() };
-    assert_eq!(ops::join(&mut a.ctx(), &b.id, &vault), Ok(Joined::Pending), "not proven: a person confirms, a Vault included");
+    assert_eq!(ops::join(&mut a.ctx(), &b.id, &vault), Err(OpError::NotMember), "not proven: a Vault answers as it does a stranger, and no person is asked");
     assert_eq!(a.chains["vault.1"].entries.len(), 1);
     a.proven = true;
     let Ok(Joined::Added { entries, .. }) = ops::join(&mut a.ctx(), &b.id, &vault) else { panic!("a proven machine joins a Vault at once") };
