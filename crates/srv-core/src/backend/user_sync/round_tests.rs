@@ -11,7 +11,7 @@ use super::log::{self, Refused};
 use super::chain_store;
 use super::members::{Change, Entry, Policy};
 use super::ops::{self, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
-use super::ops_tests::{ended, node, three, Node, C};
+use super::ops_tests::{ended, node, three, Node, C, NOW};
 use super::ops::{Ctx, KeyDelivery};
 use super::record::Record;
 use super::members::Subject;
@@ -260,7 +260,7 @@ impl PeerCalls for Answering<'_> {
     }
     fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
         match &self.pulled {
-            Some(records) => Ok(PullAns { records: records.clone(), more: false, epoch: 0, n: 3 }),
+            Some(records) => Ok(PullAns { records: records.clone(), more: false, epoch: 0, n: 3, floors: Default::default() }),
             None => self.inner.pull(req),
         }
     }
@@ -520,4 +520,201 @@ fn a_machine_restored_from_a_backup_takes_back_its_own_records_before_it_writes_
     assert_eq!(next.header.seq, 3, "the next write follows what the peers hold");
     let r = round(&mut b, &mut a);
     assert!(matches!(r.ended, Ended::Synced) && r.pushed == 1 && r.refused.is_empty(), "pushed {} refused {:?}", r.pushed, r.refused);
+}
+
+// The floor: what a log lets go of once every member holds it, and what a machine without it is told.
+
+/// A peer whose answers to a pull state the given floors in place of the real ones (a peer that does not know the field states none).
+struct Saying<'a> {
+    inner: Link<'a>,
+    floors: log::Vector,
+}
+
+impl PeerCalls for Saying<'_> {
+    fn hello(&mut self, collections: &[String]) -> Result<Vec<Held>, CallError> {
+        self.inner.hello(collections)
+    }
+    fn members(&mut self, req: &MembersReq) -> Result<MembersAns, CallError> {
+        self.inner.members(req)
+    }
+    fn keys(&mut self, req: &KeysReq) -> Result<KeysAns, CallError> {
+        self.inner.keys(req)
+    }
+    fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
+        let mut ans = self.inner.pull(req)?;
+        ans.floors = self.floors.clone();
+        Ok(ans)
+    }
+    fn push(&mut self, req: &PushReq) -> Result<PushAns, CallError> {
+        self.inner.push(req)
+    }
+}
+
+fn round_hearing(asker: &mut Node, host: &mut Node, floors: log::Vector) -> Round {
+    let mut l = Saying { inner: link(asker, host), floors };
+    sync_collection(&mut Mine(asker), &mut l, C, &NewestWins)
+}
+
+fn rows(n: &Node) -> usize {
+    n.conn.query_row("SELECT COUNT(*) FROM db_sync_log WHERE collection = ?1", [C], |r| r.get::<_, i64>(0)).unwrap() as usize
+}
+
+fn has_row(n: &Node, origin: &str, seq: u64) -> bool {
+    log::get(&n.conn, C, origin, seq).unwrap().is_some()
+}
+
+fn delete_record(n: &mut Node, record: &str) {
+    let mut signer = log::Signer { machine: &n.id, private: &n.private, clock: &mut n.clock };
+    log::append_local(&n.conn, &mut signer, C, record, Vec::new(), true, NOW).unwrap();
+}
+
+/// Everyone hears everyone, twice (what a machine asks with is what it says it holds), then `a` runs a round, which is when it sweeps.
+fn let_go(a: &mut Node, b: &mut Node, c: &mut Node) {
+    for _ in 0..2 {
+        assert_eq!(round(b, a).ended, Ended::Synced);
+        assert_eq!(round(c, a).ended, Ended::Synced);
+    }
+    assert_eq!(round(a, b).ended, Ended::Synced);
+}
+
+/// Three members of a collection where `a` wrote a record twice and let go of the first version.
+fn compacted() -> (Node, Node, Node) {
+    let (mut a, mut b, mut c) = three("kanban");
+    a.write(C, "task.1", "old");
+    a.write(C, "task.1", "new");
+    let_go(&mut a, &mut b, &mut c);
+    (a, b, c)
+}
+
+#[test]
+fn a_superseded_record_is_let_go_of_once_every_member_holds_it_and_the_machine_still_counts_it_as_held() {
+    let (mut a, mut b, mut c) = three("kanban");
+    a.write(C, "task.1", "old");
+    a.write(C, "task.1", "new");
+    // Only b has said it holds both: c has said nothing yet, so nothing goes.
+    for _ in 0..2 {
+        assert_eq!(round(&mut b, &mut a).ended, Ended::Synced);
+    }
+    assert_eq!(round(&mut a, &mut b).ended, Ended::Synced);
+    assert!(has_row(&a, &a.id, 1) && has_row(&a, &a.id, 2), "a member that has said nothing holds everything back");
+    for _ in 0..2 {
+        assert_eq!(round(&mut c, &mut a).ended, Ended::Synced);
+    }
+    assert_eq!(round(&mut a, &mut b).ended, Ended::Synced);
+    assert!(!has_row(&a, &a.id, 1), "the old version is gone once every member holds it");
+    assert!(has_row(&a, &a.id, 2), "the current one stays");
+    assert_eq!(a.vector(C).get(&a.id), Some(&2), "what was let go of still counts as held");
+    assert_eq!(super::floor::floor(&a.conn, C, &a.id).unwrap(), 1);
+    assert_eq!(super::floor::floor(&b.conn, C, &a.id).unwrap(), 0, "another machine lets go of its own copy only once it has heard from every member");
+    // The next write follows on, and the others take it.
+    a.write(C, "task.1", "newer");
+    assert_eq!(a.vector(C).get(&a.id), Some(&3));
+    assert_eq!(round(&mut b, &mut a).pulled, 1);
+    assert_eq!(round(&mut c, &mut a).pulled, 1);
+}
+
+#[test]
+fn a_machine_that_joins_later_gets_exactly_the_current_records_and_later_changes_apply() {
+    let (mut a, _b, _c) = compacted();
+    a.write(C, "task.2", "other");
+    let mut d = node(4);
+    super::ops_tests::join(&mut a, &mut d, C, "kanban");
+    let r = round(&mut d, &mut a);
+    assert_eq!(r.ended, Ended::Synced);
+    assert!(r.refused.is_empty(), "{:?}", r.refused);
+    assert_eq!(rows(&d), 2, "the two current records, and not the one that was let go of");
+    assert_eq!(d.vector(C), a.vector(C), "it holds as much as the others say they do");
+    assert_eq!(super::floor::floor(&d.conn, C, &a.id).unwrap(), 1);
+    a.write(C, "task.1", "newer");
+    let r = round(&mut d, &mut a);
+    assert_eq!((r.pulled, r.refused.len()), (1, 0));
+    assert_eq!(log::current(&d.conn, C, "task.1").unwrap().unwrap().header.seq, 4);
+}
+
+#[test]
+fn a_floor_that_claims_more_than_the_records_reach_is_refused_and_recorded_and_the_vector_does_not_rise() {
+    let (mut a, _b, _c) = compacted();
+    let mut d = node(4);
+    super::ops_tests::join(&mut a, &mut d, C, "kanban");
+    let lie = log::Vector::from([(a.id.clone(), 50u64)]);
+    let r = round_hearing(&mut d, &mut a, lie);
+    assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
+    assert!(r.refused.iter().any(|n| n == "gap"), "the record after the hole is not taken on a claim that fails: {:?}", r.refused);
+    assert_eq!(d.vector(C).get(&a.id).copied().unwrap_or(0), 0, "the vector does not rise above what is held");
+    assert_eq!(super::floor::floor(&d.conn, C, &a.id).unwrap(), 0);
+    assert_eq!(log::forks(&d.conn, C).unwrap().len(), 1, "recorded once");
+    // The same claim again is not recorded twice, and the honest answer after it is taken.
+    round_hearing(&mut d, &mut a, log::Vector::from([(a.id.clone(), 50u64)]));
+    assert_eq!(log::forks(&d.conn, C).unwrap().len(), 1);
+    let r = round(&mut d, &mut a);
+    assert!(r.refused.is_empty(), "{:?}", r.refused);
+    assert_eq!(d.vector(C), a.vector(C));
+}
+
+#[test]
+fn a_peer_that_does_not_state_floors_still_syncs_once_it_holds_what_was_let_go_of() {
+    let (mut a, mut b, _c) = compacted();
+    // b is a member that held everything; it ignores the field, as a version that does not know it does.
+    a.write(C, "task.1", "newer");
+    let r = round_hearing(&mut b, &mut a, log::Vector::new());
+    assert_eq!(r.ended, Ended::Synced);
+    assert!(r.refused.is_empty(), "{:?}", r.refused);
+    assert_eq!(b.vector(C), a.vector(C));
+    let empty = PullAns { records: vec![], more: false, epoch: 0, n: 1, floors: Default::default() };
+    assert!(!serde_json::to_string(&empty).unwrap().contains("floors"), "an answer with no floors is the answer an older version sends");
+    let older = r#"{"records":[],"more":false,"epoch":0,"n":1}"#;
+    assert!(serde_json::from_str::<PullAns>(older).unwrap().floors.is_empty());
+}
+
+#[test]
+fn a_member_that_was_removed_no_longer_holds_anything_back() {
+    let (mut a, mut b, _c) = three("kanban");
+    a.write(C, "task.1", "old");
+    a.write(C, "task.1", "new");
+    for _ in 0..2 {
+        round(&mut b, &mut a);
+    }
+    // c has said nothing, so nothing goes while it is a member; with only b named as a member, it does.
+    assert_eq!(super::floor::compact(&a.conn, C, &[b.id.clone(), "c-gone".to_string()], NOW).unwrap(), 0);
+    super::floor::record_ack(&a.conn, C, "c-gone", &log::Vector::new(), NOW).unwrap();
+    assert_eq!(super::floor::compact(&a.conn, C, &[b.id.clone()], NOW).unwrap(), 1);
+    let left: i64 = a.conn.query_row("SELECT COUNT(*) FROM db_sync_peer_ack WHERE collection = ?1 AND machine = 'c-gone'", [C], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0, "the word of a machine that is not a member is dropped");
+}
+
+#[test]
+fn a_deleted_record_is_let_go_of_after_the_horizon_and_not_before() {
+    let (mut a, mut b, mut c) = three("kanban");
+    a.write(C, "task.1", "x");
+    delete_record(&mut a, "task.1");
+    let_go(&mut a, &mut b, &mut c);
+    assert!(has_row(&a, &a.id, 2), "a tombstone younger than the horizon stays");
+    a.now = NOW + (log::horizon_days("kanban") + 1) * 86_400_000;
+    assert_eq!(round(&mut a, &mut b).ended, Ended::Synced);
+    assert!(!has_row(&a, &a.id, 2) && !has_row(&a, &a.id, 1));
+    assert!(log::current(&a.conn, C, "task.1").unwrap().is_none());
+    assert_eq!(a.vector(C).get(&a.id), Some(&2));
+}
+
+#[test]
+fn a_machine_restored_from_a_backup_goes_on_from_what_the_others_held_of_it_even_when_they_let_go_of_all_of_it() {
+    let (mut a, mut b, mut c) = three("kanban");
+    b.write(C, "task.1", "one");
+    b.write(C, "task.1", "two");
+    assert_eq!(round(&mut a, &mut b).ended, Ended::Synced);
+    // a writes the record over, so none of b's rows is its state any more.
+    a.write(C, "task.1", "three");
+    let_go(&mut a, &mut b, &mut c);
+    assert!(!has_row(&a, &b.id, 1) && !has_row(&a, &b.id, 2));
+    assert_eq!(a.vector(C).get(&b.id), Some(&2));
+    // b comes back from a backup that held none of its own records.
+    b.conn.execute("DELETE FROM db_sync_log WHERE collection = ?1 AND origin = ?2", rusqlite::params![C, b.id]).unwrap();
+    b.conn.execute("DELETE FROM db_sync_floor WHERE collection = ?1", [C]).unwrap();
+    let r = round(&mut b, &mut a);
+    assert!(r.rewound && r.ended == Ended::Synced, "{r:?}");
+    assert!(!log::is_held(&b.conn, C).unwrap(), "its writes are let go once it holds as many as the others do");
+    assert_eq!(b.vector(C).get(&b.id), Some(&2));
+    assert_eq!(b.write(C, "task.2", "after").header.seq, 3, "the next write does not reuse a sequence the others held");
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.is_empty() && r.pushed == 1, "{r:?}");
 }

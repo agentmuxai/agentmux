@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::adapter::Adapter;
 use super::chain_store;
+use super::floor;
 use super::hlc::Clock;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken};
@@ -280,6 +281,10 @@ pub struct PullAns {
     pub more: bool,
     pub epoch: u32,
     pub n: u64,
+    /// For an origin whose older records were let go of here, the sequence up to which that was done (see `floor`). A peer that does not know the
+    /// field takes the records as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub floors: Vector,
 }
 
 /// `sync.pull`: the records the caller lacks, capped in count and bytes.
@@ -288,12 +293,15 @@ pub fn pull(ctx: &Ctx, caller: &str, req: &PullReq) -> Result<PullAns, OpError> 
     if req.vector.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
+    // What the caller asks with is what it holds: that is what lets this machine let go of what it no longer needs.
+    floor::record_ack(ctx.conn, &req.collection, caller, &req.vector, ctx.now_ms)?;
     let cap = req.limit.clamp(1, MAX_BATCH_RECORDS);
     let mut records = log::since(ctx.conn, &req.collection, &req.vector, cap + 1)?;
     let mut more = records.len() > cap;
     records.truncate(cap);
     more |= cap_bytes(&mut records);
-    Ok(PullAns { records, more, epoch: state.epoch, n: state.n })
+    let floors = floor::floors_for(ctx.conn, &req.collection, &records, caller)?;
+    Ok(PullAns { records, more, epoch: state.epoch, n: state.n, floors })
 }
 
 /// Cuts a batch to the byte cap (a first record always stays): whether anything was cut.

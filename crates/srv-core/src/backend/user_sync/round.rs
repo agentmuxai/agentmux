@@ -16,6 +16,7 @@
 
 use super::adapter::AdapterSource;
 use super::chain_store;
+use super::floor;
 use super::log::{self, Outcome, Refused, Signer, SyncError};
 use super::members::{Change, Entry, Kind, MemberError, Taken};
 use super::ops::{self, Ctx, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
@@ -116,6 +117,7 @@ impl Round {
             Refused::Rollback => "rollback",
             Refused::Fork { .. } => "fork",
             Refused::Held => "held",
+            Refused::Floor { .. } => "floor",
         };
         if !self.refused.iter().any(|r| r == name) {
             self.refused.push(name.to_string());
@@ -304,6 +306,11 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
             let pins = state.pins();
             let mut stalled = false;
             let conn = ctx.conn;
+            // The floors the peer states are used only as far as the records it sends (and what is held) reach.
+            let claims = floor::check_claims(conn, collection, &ans.records, &ans.floors, &pins, ctx.me.id, ctx.now_ms).map_err(db)?;
+            for origin in &claims.inflated {
+                out.refuse(&Refused::Floor { origin: origin.clone() });
+            }
             source.using(conn, |adapter| {
                 for rec in &ans.records {
                     // Only the collection asked about: its members' pins say nothing of another collection's.
@@ -311,7 +318,7 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
                         out.refuse(&Refused::UnknownCollection);
                         continue;
                     }
-                    match log::apply_remote(conn, rec, &pins, ctx.clock, ctx.now_ms, adapter) {
+                    match log::apply_remote_floored(conn, rec, &pins, ctx.clock, ctx.now_ms, adapter, &claims.usable) {
                         Ok(Outcome::Applied) => out.pulled += 1,
                         Ok(Outcome::KeptLocal) => out.kept_local += 1,
                         Ok(Outcome::Conflict) => out.conflicts += 1,
@@ -326,6 +333,11 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
                         Err(SyncError::Seal(e)) => return Err(Ended::Failed(e)),
                     }
                 }
+                // This machine is the only writer of its own origin: once the last page has brought its records back, it goes on
+                // from what the others hold of it, whatever they have let go of.
+                if let (false, Some(own)) = (ans.more, claims.own) {
+                    floor::raise_floor(conn, collection, ctx.me.id, own).map_err(db)?;
+                }
                 Ok((log::vector(conn, collection).map_err(db)?, stalled))
             })
         })??;
@@ -336,11 +348,23 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
     Ok(())
 }
 
+/// Lets go of what every other member has said it holds and no record needs any more (see `floor`).
+fn sweep<S: Session>(s: &mut S, collection: &str) -> Result<(), Ended> {
+    lent(s, |ctx| -> rusqlite::Result<usize> {
+        let Some(state) = ctx.chains.get(collection).and_then(|c| c.state(collection).ok()) else { return Ok(0) };
+        let others: Vec<String> = state.members.values().filter(|m| m.kind == Kind::Machine && m.id != ctx.me.id).map(|m| m.id.clone()).collect();
+        floor::compact(ctx.conn, collection, &others, ctx.now_ms)
+    })?
+    .map_err(db)?;
+    Ok(())
+}
+
 /// Pushes what the peer lacks, batch by batch, until it holds all of it or a batch moves nothing.
 fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, mut theirs: log::Vector, out: &mut Round) -> Result<(), Ended> {
     for _ in 0..MAX_BATCHES {
         let records = lent(s, |ctx| {
             let mut records = log::since(ctx.conn, collection, &theirs, ops::MAX_BATCH_RECORDS).map_err(db)?;
+            floor::keep_contiguous(ctx.conn, collection, &mut records, &theirs).map_err(db)?;
             ops::cap_bytes(&mut records);
             Ok::<_, Ended>(records)
         })??;
@@ -414,7 +438,8 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         // After the pull: what the others wrote to the same record meanwhile is then in its state, and a write this
         // machine made that it no longer is the state of is not written again over it.
         reissue(s, collection, &mut out)?;
-        push_all(s, peer, collection, held.vector.clone(), &mut out)
+        push_all(s, peer, collection, held.vector.clone(), &mut out)?;
+        sweep(s, collection)
     })();
     match steps {
         Ok(()) => out,

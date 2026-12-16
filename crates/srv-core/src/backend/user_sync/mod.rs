@@ -9,6 +9,7 @@
 pub mod adapter;
 pub mod chain_store;
 pub mod declined;
+pub mod floor;
 pub mod forget;
 pub mod hlc;
 pub mod kanban;
