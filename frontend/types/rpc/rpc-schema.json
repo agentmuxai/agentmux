@@ -6473,13 +6473,13 @@
       ],
       "name": "ListAssistantsReq | null"
     },
-    "response": "alloc::vec::Vec<agentmux_srv::server::assistant::manage::AssistantRow>",
-    "responseName": "alloc::vec::Vec<agentmux_srv::server::assistant::manage::AssistantRow>",
+    "response": "agentmux_srv::server::assistant::manage::AssistantList",
+    "responseName": "AssistantList",
     "responseTs": {
       "imports": [
-        "AssistantRow"
+        "AssistantList"
       ],
-      "name": "Array<AssistantRow>"
+      "name": "AssistantList"
     }
   },
   {

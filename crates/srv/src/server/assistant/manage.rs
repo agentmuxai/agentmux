@@ -32,7 +32,7 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 /// The audit entry's action for a change to a connection.
 const AUDIT_CHANGE: &str = "assistant.change";
 
-/// A connected assistant as the person's window shows it.
+// A connected assistant as the person's window shows it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct AssistantRow {
@@ -51,6 +51,15 @@ pub struct AssistantRow {
     pub board: String,
     // The scopes an agent asked for on the person's behalf and that wait for the person's answer.
     pub wanted: Vec<String>,
+}
+
+// What the Assistants section shows: where an assistant connects to, and the ones that have.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AssistantList {
+    // The address the person gives their assistant's settings.
+    pub mcp_url: String,
+    pub assistants: Vec<AssistantRow>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, ts_rs::TS)]
@@ -224,11 +233,12 @@ fn row_of(e: &Entry) -> AssistantRow {
 
 /// The connections of the signed-in account, as the window shows them. `refresh` also wakes the loop that answers
 /// assistants, so it lists again at once and the gate holds what the person just changed.
-pub(crate) async fn list(state: &AppState, refresh: bool) -> Result<Vec<AssistantRow>, String> {
+pub(crate) async fn list(state: &AppState, refresh: bool) -> Result<AssistantList, String> {
     if refresh {
         crate::muxbus::assistant_wake::notifier().notify_one();
     }
-    Ok(list_entries(state).await?.iter().map(row_of).collect())
+    let assistants = list_entries(state).await?.iter().map(row_of).collect();
+    Ok(AssistantList { mcp_url: format!("{}/api/assistant/mcp", crate::muxbus::gateway::rest_base_url().trim_end_matches('/')), assistants })
 }
 
 /// The audit line for a change: who, what, which connection and how it went. No content.

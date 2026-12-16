@@ -72,7 +72,7 @@ import type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
 import type { AskSideQuestionResult } from "@/types/rpc/AskSideQuestionResult";
 import type { AssistantActReq } from "@/types/rpc/AssistantActReq";
 import type { AssistantDone } from "@/types/rpc/AssistantDone";
-import type { AssistantRow } from "@/types/rpc/AssistantRow";
+import type { AssistantList } from "@/types/rpc/AssistantList";
 import type { AssistantScopesReq } from "@/types/rpc/AssistantScopesReq";
 import type { AttachmentsCopyToWorkdirResult } from "@/types/rpc/AttachmentsCopyToWorkdirResult";
 import type { AttachmentsInfoResult } from "@/types/rpc/AttachmentsInfoResult";
@@ -2273,11 +2273,7 @@ export const GeneratedApi = {
     return client.rpcCall("listallagentidentities", data ?? {}, opts);
   },
   // command "listassistants"
-  ListAssistantsCommand(
-    client: RpcClient,
-    data?: ListAssistantsReq | null,
-    opts?: RpcOpts
-  ): Promise<Array<AssistantRow>> {
+  ListAssistantsCommand(client: RpcClient, data?: ListAssistantsReq | null, opts?: RpcOpts): Promise<AssistantList> {
     return client.rpcCall("listassistants", data, opts);
   },
   // command "listbackgroundtasks"
