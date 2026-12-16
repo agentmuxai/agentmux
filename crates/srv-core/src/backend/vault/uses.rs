@@ -82,11 +82,6 @@ pub struct UseRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub silence_is_no: bool,
-    /// A use the person is asked about each time, though its kind would go ahead (an Incognito sign-in, which uses
-    /// Personal's login): it never goes ahead without a card. Only srv reads it.
-    #[serde(skip)]
-    #[ts(skip)]
-    pub ask_each_time: bool,
     /// An agent asks the person to share a login with it (`Vault` `share`): `origin` is the login's site and `field`
     /// its user name as the card shows it. Never goes ahead on silence, and offers "Always" only with `prompt`.
     pub share: bool,
@@ -281,6 +276,9 @@ pub enum Ended {
     NeedsReason,
     /// An agent's use that goes ahead with no card was over the agent's pace for uses (`use_pace`): the minutes until it has room.
     OverPace(u32),
+    /// An agent's use of a login at a site the login is not saved for: refused, not asked. The agent records the site first
+    /// (`update`, which leaves its own line) and uses it again (`no_card`).
+    WrongPlace,
 }
 
 impl Ended {
@@ -300,7 +298,7 @@ impl Ended {
     /// Whether the caller writes a line for this ending: a refusal for a missing reason or the pace is written at most a
     /// few times an hour per agent, so an agent that keeps asking cannot fill an entry's history with its refusals.
     pub fn is_noted(self, agent: &str, now: i64) -> bool {
-        !matches!(self, Self::NeedsReason | Self::OverPace(_)) || super::pace::pace().may_note_refusal(agent, now)
+        !matches!(self, Self::NeedsReason | Self::OverPace(_) | Self::WrongPlace) || super::pace::pace().may_note_refusal(agent, now)
     }
 
     pub fn allowed(self) -> bool {
@@ -315,7 +313,7 @@ impl Ended {
             Self::Expired => "expired",
             Self::Crowded => "dropped",
             Self::NoAnswer => "timed out",
-            Self::NeedsReason | Self::OverPace(_) => "refused",
+            Self::NeedsReason | Self::OverPace(_) | Self::WrongPlace => "refused",
         }
     }
 
@@ -327,6 +325,7 @@ impl Ended {
             Self::Crowded => format!("too many of your Vault requests were waiting, and this was the oldest: {nothing}; ask again"),
             Self::NoAnswer => format!("the person didn't answer in time: {nothing}; ask again when they are there"),
             Self::NeedsReason => format!("say what this is for: a use of the Vault goes ahead without a card only with your reason, which is written in the entry's record: {nothing}; ask again with a reason"),
+            Self::WrongPlace => format!("this login isn't saved for that site: {nothing}; record the place first with Vault update (a login's site, or also_sites for a further origin; an api-key's service as a host; it needs no card and is written in the entry's record), then use it again"),
             Self::OverPace(minutes) => format!("this agent has used the Vault more than its pace allows for now: {nothing}; there is room again in about {minutes} minute(s)"),
             _ => format!("the person said no: {nothing}"),
         }

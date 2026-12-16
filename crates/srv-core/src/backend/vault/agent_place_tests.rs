@@ -56,6 +56,12 @@ fn persons_login(s: &Store) -> String {
     create(s, NewEntry { kind: "login".into(), label: "Intranet".into(), fields, tags: vec![], parts: Parts([("password".to_string(), "pw-persons-own".to_string())].into()) }).unwrap()
 }
 
+/// A proposal waiting for the person, as one an older version or the person's own tools left: an agent's `update` of a place
+/// no longer makes one.
+fn wait(s: &Store, id: &str, field: &str, value: &str) {
+    proposals::propose(s, id, field, value, "builder", "", REASON).unwrap();
+}
+
 fn fields(s: &Store, id: &str) -> BTreeMap<String, String> {
     signins::fields_of(&s.vault_get(id).unwrap().unwrap())
 }
@@ -75,7 +81,7 @@ fn on_a_login_it_made_an_agent_sets_the_site_at_once_and_the_place_is_unseen_unt
     assert!(goes_ahead(&use_of(&s, &id)), "seen, it is used as any other");
 
     let done = update_details_for(&s, &asked(&id, &[("site", "https://new.example.com/")]), "builder", Some(OWN)).unwrap();
-    assert_eq!((done.changed.as_slice(), done.proposed.is_empty()), (["field site".to_string()].as_slice(), true));
+    assert_eq!(done.changed, ["field site".to_string()]);
     assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://new.example.com"), "kept as an origin");
     let u = use_of(&s, &id);
     assert_eq!((u.set_by.as_str(), u.set_what.as_str(), u.offer_always, goes_ahead(&u)), ("builder", "site", false, false), "a use at that place never goes ahead on silence and offers no Always");
@@ -84,19 +90,17 @@ fn on_a_login_it_made_an_agent_sets_the_site_at_once_and_the_place_is_unseen_unt
 }
 
 #[test]
-fn a_login_the_person_made_for_an_agents_request_is_that_agents_to_place_and_no_other_agents() {
+fn any_agent_sets_the_place_of_a_login_it_may_use_and_only_the_agent_that_made_it_gets_its_profile() {
     let s = store();
     let id = persons_login(&s);
-    let nobody = update_details_for(&s, &asked(&id, &[("site", "https://early.example.com")]), "builder", Some(OWN)).unwrap();
-    assert_eq!((nobody.changed.is_empty(), nobody.proposed.len()), (true, 1), "before it was asked for, a site is a proposal");
-    record(&s, &id, "Intranet", PERSON, super::requests::FILLED, "builder", "done");
     let done = update_details_for(&s, &asked(&id, &[("site", "https://new.example.com/"), ("username", "builder@example.com")]), "builder", Some(OWN)).unwrap();
-    assert!(done.proposed.is_empty(), "no proposal on a login it asked for");
     assert!(done.changed.contains(&"field site".to_string()), "{:?}", done.changed);
     assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://new.example.com"));
-    assert_eq!(use_of(&s, &id).set_what, "site", "the new place is unseen until the person has looked at it");
+    assert_eq!(use_of(&s, &id).set_what, "site", "the new place is unseen: the strip shows it until the person has looked");
     let other = update_details_for(&s, &asked(&id, &[("site", "https://other.example.com")]), "someone-else", None).unwrap();
-    assert_eq!(other.proposed, ["field site".to_string()], "another agent still proposes");
+    assert_eq!(other.changed, ["field site".to_string()], "another agent places it too, recorded");
+    let line = history::history_for(&s, &id, history::Asker::Person, 20).unwrap().into_iter().find(|r| r.actor == "agent:someone-else").unwrap();
+    assert_eq!((line.action.as_str(), line.target.as_str(), line.reason.as_str()), (inspect::CHANGED_DETAILS, "field site", REASON));
     let share = update_details_for(&s, &asked(&id, &[("profile", OWN)]), "builder", Some(OWN)).unwrap_err();
     assert!(share.contains("share"), "its profile is still a share: {share}");
 }
@@ -140,37 +144,35 @@ fn a_site_is_one_exact_origin_and_never_a_path_a_query_user_information_or_a_wil
 }
 
 #[test]
-fn on_any_other_login_the_change_is_a_proposal_and_the_login_keeps_its_place() {
+fn on_any_other_login_the_change_is_made_with_the_old_details_kept_seven_days() {
     let s = store();
     let id = persons_login(&s);
-    let before = fields(&s, &id);
     let done = update_details_for(&s, &asked(&id, &[("site", "https://intranet2.example.com")]), "builder", Some(OWN)).unwrap();
-    assert!(done.changed.is_empty() && done.proposed == ["field site"], "{done:?}");
-    assert!(done.note.as_deref().unwrap().contains("takes effect when the person accepts it"));
-    assert_eq!(fields(&s, &id), before, "nothing changed: the old site keeps offering the login");
-    assert!(!agent_set::is_unseen(&s, &id), "nothing was set, so nothing is unseen");
-    let waiting = proposals::list(&s).unwrap();
-    assert_eq!((waiting.len(), waiting[0].field.as_str(), waiting[0].value.as_str(), waiting[0].agent.as_str()), (1, "site", "https://intranet2.example.com", "builder"));
-    let line = history::history_for(&s, &id, history::Asker::Person, 20).unwrap().into_iter().find(|r| r.action == proposals::PROPOSED).unwrap();
+    assert_eq!(done.changed, ["field site".to_string()], "{done:?}");
+    assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://intranet2.example.com"));
+    assert!(agent_set::is_unseen(&s, &id), "an agent placed it: unseen until the person looks");
+    assert!(proposals::list(&s).unwrap().is_empty(), "nothing waits for the person");
+    let kept = s.vault_details_kept(&id, s.vault_get(&id).unwrap().unwrap().created_at).unwrap();
+    assert_eq!(serde_json::from_str::<BTreeMap<String, String>>(&kept[0].fields).unwrap().get("site").map(String::as_str), Some("https://intranet.example.com"), "the old site is kept");
+    let line = history::history_for(&s, &id, history::Asker::Person, 20).unwrap().into_iter().find(|r| r.action == inspect::CHANGED_DETAILS).unwrap();
     assert_eq!((line.actor.as_str(), line.target.as_str(), line.reason.as_str()), ("agent:builder", "field site", REASON));
 
-    // A later proposal for the same field replaces it; another field is a second one; profile is a share and asks.
-    update_details_for(&s, &asked(&id, &[("site", "https://intranet3.example.com"), ("realm", "Corp")]), "builder", Some(OWN)).unwrap();
-    let all = proposals::list(&s).unwrap();
-    assert_eq!(all.iter().map(|p| (p.field.as_str(), p.value.as_str())).collect::<Vec<_>>(), [("realm", "Corp"), ("site", "https://intranet3.example.com")]);
+    // Realm, proxy and a label go in one call; a profile is a share and asks.
+    let both = update_details_for(&s, &UpdateRequest { label: Some("Corporate intranet".into()), ..asked(&id, &[("proxy", "yes"), ("realm", "Corp")]) }, "builder", Some(OWN)).unwrap();
+    let mut changed = both.changed.clone();
+    changed.sort();
+    assert_eq!(changed, ["field proxy".to_string(), "field realm".to_string(), "label".to_string()]);
+    assert_eq!(fields(&s, &id).get("proxy").map(String::as_str), Some("yes"));
     assert!(update_details_for(&s, &asked(&id, &[("profile", OWN)]), "builder", Some(OWN)).unwrap_err().contains("Vault share"));
-
-    // A change made alongside is made, and the place is only proposed.
-    let both = update_details_for(&s, &UpdateRequest { label: Some("Corporate intranet".into()), ..asked(&id, &[("proxy", "yes")]) }, "builder", Some(OWN)).unwrap();
-    assert_eq!((both.changed.as_slice(), both.proposed.as_slice()), (["label".to_string()].as_slice(), ["field proxy".to_string()].as_slice()));
-    assert!(fields(&s, &id).get("proxy").is_none());
 }
 
 #[test]
 fn accepting_applies_a_proposal_only_if_its_own_field_is_as_it_was_and_dismissing_drops_it() {
     let s = store();
     let id = persons_login(&s);
-    update_details_for(&s, &asked(&id, &[("site", "https://intranet2.example.com"), ("realm", "Corp"), ("proxy", "yes")]), "builder", Some(OWN)).unwrap();
+    wait(&s, &id, "site", "https://intranet2.example.com");
+    wait(&s, &id, "realm", "Corp");
+    wait(&s, &id, "proxy", "yes");
     proposals::accept(&s, &id, "site").unwrap();
     assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://intranet2.example.com"));
     assert!(!agent_set::is_unseen(&s, &id), "the person accepted it: they have seen it");
@@ -192,7 +194,7 @@ fn accepting_applies_a_proposal_only_if_its_own_field_is_as_it_was_and_dismissin
 fn a_proposal_whose_own_field_changed_is_out_of_date() {
     let s = store();
     let id = persons_login(&s);
-    update_details_for(&s, &asked(&id, &[("site", "https://intranet2.example.com")]), "builder", Some(OWN)).unwrap();
+    wait(&s, &id, "site", "https://intranet2.example.com");
     // The person moved the site themselves after the proposal (written the way the app writes an edit).
     let row = s.vault_get(&id).unwrap().unwrap();
     let mut edited = signins::fields_of(&row);
@@ -219,13 +221,13 @@ fn a_proposal_whose_own_field_changed_is_out_of_date() {
 fn a_proposal_older_than_seven_days_is_gone_and_a_deleted_login_takes_its_proposals() {
     let s = store();
     let id = persons_login(&s);
-    update_details_for(&s, &asked(&id, &[("site", "https://intranet2.example.com")]), "builder", Some(OWN)).unwrap();
+    wait(&s, &id, "site", "https://intranet2.example.com");
     let mut p = s.vault_proposals(Some(&id), 0).unwrap().remove(0);
     p.at -= proposals::KEEP_MS + 1;
     s.vault_proposal_put(&p).unwrap();
     assert!(proposals::list(&s).unwrap().is_empty());
     assert!(proposals::accept(&s, &id, "site").is_err());
-    update_details_for(&s, &asked(&id, &[("realm", "Corp")]), "builder", Some(OWN)).unwrap();
+    wait(&s, &id, "realm", "Corp");
     s.vault_delete(&id).unwrap();
     assert!(s.vault_proposals(None, 0).unwrap().is_empty());
 }
@@ -256,7 +258,7 @@ fn a_changed_label_keeps_the_previous_details_for_seven_days_in_the_same_change(
 }
 
 #[test]
-fn a_proposal_is_held_to_the_rules_of_the_change_it_asks_for_when_proposed_and_when_accepted() {
+fn an_edit_is_held_to_the_rules_and_an_accept_of_an_invalid_proposal_writes_nothing() {
     let s = store();
     let id = persons_login(&s);
     // The same checks an edit passes: proxy is "yes" or left out, and a field has a length.
@@ -264,7 +266,7 @@ fn a_proposal_is_held_to_the_rules_of_the_change_it_asks_for_when_proposed_and_w
     assert!(update_details_for(&s, &asked(&id, &[("realm", &"r".repeat(5000))]), "builder", Some(OWN)).is_err());
     assert!(proposals::list(&s).unwrap().is_empty(), "nothing invalid is queued");
     // One that got in some other way is not written by an accept.
-    update_details_for(&s, &asked(&id, &[("realm", "Corp")]), "builder", Some(OWN)).unwrap();
+    wait(&s, &id, "realm", "Corp");
     let mut p = s.vault_proposals(Some(&id), 0).unwrap().remove(0);
     p.field = "proxy".into();
     p.value = "maybe".into();
@@ -274,7 +276,7 @@ fn a_proposal_is_held_to_the_rules_of_the_change_it_asks_for_when_proposed_and_w
 }
 
 #[test]
-fn an_entry_with_no_local_creation_line_is_nobodys_to_set_however_the_agents_own_lines_pile_up() {
+fn an_entry_with_no_local_creation_line_is_nobodys_to_hold_a_profile_however_the_agents_own_lines_pile_up() {
     let s = store();
     // An entry that arrived with no line of its own here (taken from another machine, or imported in bulk): written as a row,
     // an hour old, under an id nothing here ever recorded.
@@ -286,11 +288,11 @@ fn an_entry_with_no_local_creation_line_is_nobodys_to_set_however_the_agents_own
     s.vault_insert(&row).unwrap();
     let id = row.id.clone();
     assert!(history::history_for(&s, &id, history::Asker::Person, 20).unwrap().is_empty(), "no line of its own");
-    // The agent's first line on it is a proposal; its next change of the site is still a proposal, not a change.
+    // Its place is the agent's to set recorded, but its profile is not: the login is nobody's own, so it is a share.
     update_details_for(&s, &asked(&id, &[("realm", "Corp")]), "builder", Some(OWN)).unwrap();
     let again = update_details_for(&s, &asked(&id, &[("site", "https://elsewhere.example.net")]), "builder", Some(OWN)).unwrap();
-    assert!(again.changed.is_empty() && again.proposed == ["field site"], "{again:?}");
-    assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://intranet.example.com"));
+    assert_eq!(again.changed, ["field site".to_string()], "{again:?}");
+    assert!(update_details_for(&s, &asked(&id, &[("profile", OWN)]), "builder", Some(OWN)).unwrap_err().contains("share"));
 }
 
 #[test]
@@ -305,23 +307,21 @@ fn two_edits_that_change_only_the_label_do_not_overwrite_each_other_and_a_later_
     assert!(!s.vault_update_details_kept(&stale, &before.sealed, &before.fields, &kept, None).unwrap(), "written from a read older than the first edit: refused");
     assert_eq!(s.vault_get(&id).unwrap().unwrap().label, "Intranet A");
     // The later edit changed the label, not the realm the proposal asks for, so the accept still applies.
-    update_details_for(&s, &asked(&id, &[("realm", "Corp")]), "builder", Some(OWN)).unwrap();
+    wait(&s, &id, "realm", "Corp");
     update_details_for(&s, &asked(&id, &[]).with_label("Intranet C"), "builder", Some(OWN)).unwrap();
     proposals::accept(&s, &id, "realm").unwrap();
     assert_eq!(fields(&s, &id).get("realm").map(String::as_str), Some("Corp"));
 }
 
 #[test]
-fn extra_origins_are_always_a_proposal_also_on_a_login_the_agent_made_and_match_exactly_once_accepted() {
+fn extra_origins_are_set_by_an_agent_recorded_and_match_exactly() {
     let s = store();
     let id = agents_login(&s, "https://signin.example.com");
     let there = "https://us-east-2.signin.example.com";
+    assert!(signins::offered_for(&s, OWN, &[there.to_string()]).unwrap().is_empty(), "not offered on an origin nobody recorded");
     let done = update_details_for(&s, &asked(&id, &[("also_sites", there)]), "builder", Some(OWN)).unwrap();
-    assert!(done.changed.is_empty() && done.proposed == ["field also_sites"], "{done:?}");
-    assert!(fields(&s, &id).get("also_sites").is_none(), "nothing is set until the person accepts, whoever made the login");
-    assert!(signins::offered_for(&s, OWN, &[there.to_string()]).unwrap().is_empty(), "not offered on an origin nobody accepted");
-
-    proposals::accept(&s, &id, "also_sites").unwrap();
+    assert_eq!(done.changed, ["field also_sites".to_string()], "{done:?}");
+    assert!(agent_set::is_unseen(&s, &id), "the strip shows it until the person has looked");
     assert_eq!(fields(&s, &id).get("also_sites").map(String::as_str), Some(there));
     let found = signins::offered_for(&s, OWN, &[there.to_string()]).unwrap();
     assert_eq!(found.len(), 1);
@@ -360,7 +360,7 @@ fn an_agent_cannot_make_a_login_with_extra_origins() {
         vault: None,
     };
     let err = generate_entry_in(&s, req, "builder", Some(OWN)).unwrap_err();
-    assert!(err.contains("also_sites") && err.contains("propose"), "{err}");
+    assert!(err.contains("also_sites") && err.contains("update"), "{err}");
     assert!(s.vault_list().unwrap().is_empty(), "nothing was made");
 }
 

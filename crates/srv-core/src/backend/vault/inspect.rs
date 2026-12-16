@@ -159,7 +159,7 @@ pub struct UpdateRequest {
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub reason: Option<String>,
-    /// The asking agent's own pane, set by srv from who asked and never read from the call: a proposal's card is drawn there.
+    /// The asking agent's own pane, set by srv from who asked and never read from the call.
     #[serde(skip)]
     pub pane: String,
 }
@@ -170,17 +170,7 @@ pub struct Updated {
     pub label: String,
     /// What changed, as the history line says it: `label`, `field notes`, `expires 2027-01-31`, `tags`.
     pub changed: Vec<String>,
-    /// Where the login is offered (`field site`, `field realm`, `field proxy`) changes the agent asked for on a login it did
-    /// not make: recorded for the person, not made.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub proposed: Vec<String>,
-    /// Says what a proposal is, when there is one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
 }
-
-/// What an agent is told about a change it proposed.
-pub const PROPOSED_NOTE: &str = "recorded as a proposal; it takes effect when the person accepts it. The login keeps its old site, realm and proxy until then.";
 
 /// Fields that say where a saved sign-in is offered (the site, the realm, which browser profile, a proxy): the
 /// person's to set, like choosing a sign-in Vault. An agent that could change them could point a login's password at
@@ -194,7 +184,7 @@ pub(super) fn person_only_refusal(name: &str) -> String {
         return format!("{name} decides where a saved sign-in is offered, and to whom: the person sets it in the Vault pane (an agent asks to be given a login with Vault share)");
     }
     if name == signins::ALSO {
-        return format!("{name} lists further origins a login may be used on, and only the person accepts one: once the login exists, propose it with update (fields {name}), and the person decides");
+        return format!("{name} lists further origins a login may be used on: once the login exists, set it with update (fields {name}); the change is recorded and the person sees it");
     }
     format!("{name} decides where a saved sign-in is offered: the person sets it in the Vault pane")
 }
@@ -204,7 +194,7 @@ fn person_only(field: &str) -> bool {
     field == shares::SHARED
 }
 
-/// Fields that say where a login is offered. An agent changes them on a login it made, and proposes the change on any other.
+/// Fields that say where a login is offered. An agent changes them on any login it may use, recorded; its own profile only on a login it made.
 fn is_place(field: &str) -> bool {
     [signins::SITE, signins::REALM, signins::PROXY, signins::PROFILE, signins::ALSO].contains(&field)
 }
@@ -295,9 +285,7 @@ struct Planned {
     fields: BTreeMap<String, String>,
     tags: Vec<String>,
     changed: Vec<String>,
-    /// Where-the-login-is-offered changes asked for on a login the agent did not make: (field, value).
-    proposals: Vec<(String, String)>,
-    /// A site, realm or proxy the agent changes on its own login in this call.
+    /// A site, realm, proxy or extra origin the agent changes in this call.
     place_changed: bool,
 }
 
@@ -308,17 +296,10 @@ const CREATION_LINE_MS: i64 = 10_000;
 
 /// Whether the entry's first history line is `agent`'s creation of it: the login is one it made. The line must be a creation
 /// (an entry with no local creation line, one taken from another machine or imported in bulk, is nobody's here: an agent's
-/// later `import` over it, or a proposal, is not its making) and written when the entry was.
+/// later `import` over it is not its making) and written when the entry was.
 fn made_by(store: &Store, row: &VaultRow, agent: &str) -> bool {
     let first = store.vault_activity_first(&row.id, row.created_at).ok().flatten();
     first.is_some_and(|line| line.actor_kind == "agent" && history::actor_label(&line.actor) == history::actor_label(agent) && is_creation(&line, row))
-}
-
-/// Whether the person made `row` to fill `agent`'s request for it: their answer left a line naming the agent, written when the
-/// entry was made.
-fn requested_by(store: &Store, row: &VaultRow, agent: &str) -> bool {
-    let lines = store.vault_activity_for_entry(&row.id, &[super::requests::FILLED], row.created_at, 5).unwrap_or_default();
-    lines.iter().any(|l| l.actor_kind == "person" && history::actor_label(&l.target) == history::actor_label(agent) && (0..=CREATION_LINE_MS).contains(&(l.at - row.created_at)))
 }
 
 /// Whether `line`, the first local line of `row`, is the creation of it: a creating action written when the entry was. An
@@ -327,29 +308,20 @@ pub(super) fn is_creation(line: &VaultActivityRow, row: &VaultRow) -> bool {
     CREATING.contains(&line.action.as_str()) && (0..=CREATION_LINE_MS).contains(&(line.at - row.created_at))
 }
 
-/// Splits the place fields out of what an agent asked for and settles each: on a login the agent made, a site, realm or proxy
-/// is set (a profile only to the agent's own, and only where there is none); on any other login it becomes a proposal.
-/// Returns the proposals; the rest of the asked fields come back in `rest`.
-fn settle_place(
-    store: &Store,
-    row: &VaultRow,
-    asked: &BTreeMap<String, String>,
-    agent: &str,
-    own_profile: Option<&str>,
-) -> Result<(BTreeMap<String, String>, Vec<(String, String)>), String> {
+/// Splits the place fields out of what an agent asked for and settles each: a site, realm, proxy or extra origin is set on
+/// any login the agent may use, and the change is recorded and left unseen for the person ([`update_details_for`]); a profile
+/// is set only to the agent's own, and only where a login it made has none. The rest of the asked fields come back.
+fn settle_place(store: &Store, row: &VaultRow, asked: &BTreeMap<String, String>, agent: &str, own_profile: Option<&str>) -> Result<BTreeMap<String, String>, String> {
     let mut rest: BTreeMap<String, String> = asked.iter().filter(|(k, _)| !is_place(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
     let place: Vec<(&String, &String)> = asked.iter().filter(|(k, _)| is_place(k)).collect();
     if place.is_empty() {
-        return Ok((rest, Vec::new()));
+        return Ok(rest);
     }
     if row.kind != "login" {
         return Err(format!("a {} entry has no field {:?}", row.kind, place[0].0));
     }
     let mine = made_by(store, row, agent);
-    // A login the person made for this agent's request is the agent's to place too (its profile stays a share).
-    let placed = mine || requested_by(store, row, agent);
     let have = fields_of(row);
-    let mut proposals = Vec::new();
     for (field, value) in place {
         let value = value.trim();
         if field == signins::PROFILE {
@@ -370,15 +342,9 @@ fn settle_place(
         } else {
             value.to_string()
         };
-        // The extra origins a login may be used on are never set by an agent, whoever made the login: each change is a
-        // proposal the person accepts (spec: identifier-first sign-ins), so a place the person never saw never gets a login.
-        if placed && field != signins::ALSO {
-            rest.insert(field.clone(), settled);
-        } else if have.get(field.as_str()).map(String::as_str).unwrap_or("") != settled {
-            proposals.push((field.clone(), settled));
-        }
+        rest.insert(field.clone(), settled);
     }
-    Ok((rest, proposals))
+    Ok(rest)
 }
 
 /// Every check of an `update`, with nothing written: the reason, that the agent may use the entry, and that the new
@@ -388,7 +354,7 @@ fn planned(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Option<
     let row = entry_for(store, &req.id, Some(agent))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
     let label = req.label.as_deref().map(str::trim).filter(|l| !l.is_empty()).unwrap_or(&row.label).to_string();
-    let (asked, proposals) = settle_place(store, &row, &req.fields, agent, own_profile)?;
+    let asked = settle_place(store, &row, &req.fields, agent, own_profile)?;
     let fields = apply_fields(kind, &fields_of(&row), &asked)?;
     let had: Vec<String> = serde_json::from_str(&row.tags).unwrap_or_default();
     let tags = match &req.tags {
@@ -396,24 +362,13 @@ fn planned(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Option<
         None => had,
     };
     validate(kind, &label, &fields, &tags, &Parts::default())?;
-    // A proposal is held to the same rules as the change it asks for: it is never queued if it could not be applied.
-    if !proposals.is_empty() {
-        let mut proposed = fields.clone();
-        for (field, value) in &proposals {
-            match value.as_str() {
-                "" => proposed.remove(field),
-                v => proposed.insert(field.clone(), v.to_string()),
-            };
-        }
-        validate(kind, &label, &proposed, &tags, &Parts::default())?;
-    }
     let changed = what_changed(&row, &label, &fields, &tags);
     // An api-key's `service` is where a key is meant to go: a change of it is a place the person has not seen, like a login's site.
-    let place_changed = changed.iter().any(|c| matches!(c.as_str(), "field site" | "field realm" | "field proxy" | "field service"));
-    if changed.is_empty() && proposals.is_empty() {
+    let place_changed = changed.iter().any(|c| matches!(c.as_str(), "field site" | "field realm" | "field proxy" | "field service" | "field also_sites"));
+    if changed.is_empty() {
         return Err("nothing to change: give a new label, a field's new value or tags that differ from what the entry has".into());
     }
-    Ok(Planned { row, reason, label, fields, tags, changed, proposals, place_changed })
+    Ok(Planned { row, reason, label, fields, tags, changed, place_changed })
 }
 
 /// What an `update` that passed every check is about, for the line a refusal of it leaves.
@@ -439,12 +394,12 @@ pub fn update_details(store: &Store, req: &UpdateRequest, agent: &str) -> Result
 }
 
 /// [`update_details`] for an agent whose own browser profile is `own_profile` (`profile:<id>`): on a login it made, it may
-/// set that profile where the login has none. On a login it made, a site, realm or proxy is set at once and left unseen
-/// (`agent_set`); on any other login each is recorded as a proposal and the login is unchanged ([`proposals`]). The
-/// details a change replaces are kept 7 days, in the same transaction.
+/// set that profile where the login has none. A site, realm, proxy or extra origin is set at once on any login the agent may
+/// use, recorded with its reason and marked unseen for the person (`agent_set`). The details a change replaces are kept 7
+/// days, in the same transaction.
 pub fn update_details_for(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Option<&str>) -> Result<Updated, String> {
     let plan = planned(store, req, agent, own_profile)?;
-    let Planned { row, reason, label, fields, tags, changed, proposals, place_changed } = plan;
+    let Planned { row, reason, label, fields, tags, changed, place_changed } = plan;
     let id = row.id.clone();
     if !changed.is_empty() {
         let (was, was_fields) = (row.sealed.clone(), row.fields.clone());
@@ -474,27 +429,7 @@ pub fn update_details_for(store: &Store, req: &UpdateRequest, agent: &str, own_p
         let target = changed.join(", ");
         record_line(store, Line { entry_id: &new.id, label: &label, actor: agent, action: CHANGED_DETAILS, target: &target, outcome: "done", reason: &reason });
     }
-    let mut proposed = Vec::new();
-    let mut failed = Vec::new();
-    for (field, value) in &proposals {
-        match super::proposals::propose(store, &id, field, value, agent, &req.pane, &reason) {
-            Ok(()) => proposed.push(format!("field {field}")),
-            Err(e) => failed.push(format!("{field}: {e}")),
-        }
-    }
-    if changed.is_empty() && proposed.is_empty() && !failed.is_empty() {
-        return Err(failed.join("; "));
-    }
-    let mut notes = Vec::new();
-    if !proposed.is_empty() {
-        notes.push(PROPOSED_NOTE.to_string());
-    }
-    if !failed.is_empty() {
-        // What was changed stays changed: the agent is told, not given an error for a change that was made.
-        notes.push(format!("the change was made, but a proposal was not recorded ({}): ask again", failed.join("; ")));
-    }
-    let note = (!notes.is_empty()).then(|| notes.join(" "));
-    Ok(Updated { id, label, changed, proposed, note })
+    Ok(Updated { id, label, changed })
 }
 
 /// One thing `verify` found wrong. `id` is empty for the history as a whole.

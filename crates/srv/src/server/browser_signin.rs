@@ -310,8 +310,6 @@ fn use_request(agent: &str, agent_pane: String, c: &Chosen, incognito: bool, age
         kind: "login".to_string(),
         signin: true,
         shared: c.shared,
-        // An Incognito tab uses Personal's login, which is asked each time.
-        ask_each_time: incognito,
         requested_ms: agentmux_common::time::now_ms_u64(),
         ..Default::default()
     }

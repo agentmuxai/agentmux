@@ -7,9 +7,11 @@
 //! within the agent's pace for uses. The value still goes only from the sealed row to the host or a process, never to the
 //! agent.
 //!
-//! What still asks, as before: an entry the person tagged `person-only` (or `master`), an ID, card or bank account, a use
-//! that changes a value or makes an account, a copy from another service, a sharing, a one-time code, a drone, a value an
-//! agent set and the person has not seen, a field in another site's frame, and a site the login was not saved for.
+//! Taking and entering a password asks nobody: a share of a login with the agent's own profile, a sign-in, a fill and a
+//! command go ahead on the agent's reason, with the use recorded. What still asks: an entry the person tagged `person-only`
+//! (or `master`), an ID, card or bank account, a use that changes a value or makes an account, a copy from another service,
+//! a one-time code, and a drone. A login used at a site it was not saved for is refused, not asked: the agent records the
+//! site first (`update`, which is recorded), then uses it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -20,7 +22,6 @@ use super::signins;
 use super::uses::{UseRequest, DRONE_ACTOR};
 use super::use_pace::use_pace;
 use crate::backend::storage::store::Store;
-use crate::backend::storage::vault_changes::VALUE;
 use crate::backend::storage::vault::VaultRow;
 
 /// The tag with which the person keeps one entry behind a card for every use.
@@ -62,6 +63,8 @@ pub enum Verdict {
     NeedsReason,
     /// It would go ahead, but the agent is over its pace: why, and in how many minutes there is room.
     OverPace(String, u32),
+    /// A login at a site it was not saved for: refused, with the way to record the site.
+    WrongPlace,
 }
 
 /// The part of the rule that reads only the request: an agent's plain use of a secret that exists.
@@ -69,26 +72,9 @@ fn plain_use(req: &UseRequest) -> bool {
     !req.agent.is_empty()
         && !req.agent.starts_with(DRONE_ACTOR)
         && !req.entry_id.is_empty()
-        && !(req.needs_value || req.replaces || req.account || req.change || req.silence_is_no || req.ask_each_time)
+        && !(req.needs_value || req.replaces || req.account || req.change || req.silence_is_no)
         && req.import.is_none()
         && req.choices.is_none()
-        && value_only_if_unseen(req)
-        && (!req.share || req.prompt.is_none())
-        && req.page.is_empty()
-}
-
-/// A value an agent set and the person has not seen is used on the agent's reason, with the use recorded as of such a value
-/// (A11). A place an agent set (a site, realm or proxy, with or without a value) still asks: a login used on a site an agent
-/// chose is the way a password reaches it.
-fn value_only_if_unseen(req: &UseRequest) -> bool {
-    req.set_by.is_empty() || req.set_what == VALUE
-}
-
-/// Whether a use of an entry the person has not seen goes to a place the entry is bound to: a login's saved site, an api-key's
-/// service host. A web use of an unbound entry holding an agent's value asks, so that a value an agent copied in cannot be
-/// typed into any page the agent names. A command is the agent's own to name.
-fn bound_for_web(row: &VaultRow) -> bool {
-    !own_origins(row).is_empty() || signins::fields_of(row).get("service").is_some_and(|s| host_in(s).is_some())
 }
 
 /// The host a recorded service names, when it names one: a URL (`https://api.example.com/x`) or a bare host name. A
@@ -108,14 +94,14 @@ fn host_of(origin: &str) -> String {
 
 /// Whether an api-key's recorded `service` fits the host of `origin`: only a recorded host fits (that host and its
 /// subdomains), the rule a drone's call is held to for a host. A recorded name (`Stripe`) names no host to compare with, so
-/// it fits nothing here and the fill asks.
+/// it fits nothing here and the fill is refused until the agent records the host.
 fn service_fits(recorded: &str, origin: &str) -> bool {
     let host = host_of(origin);
     host_in(recorded).is_some_and(|want| host == want || host.ends_with(&format!(".{want}")))
 }
 
 /// Whether the web site of a use is one the entry was saved for: a login's own origins, the host an api-key's service names;
-/// always when it records none, and for a command. A service that is only a name asks.
+/// always when it records none, and for a command. A service that is only a name is refused.
 fn destination_ok(req: &UseRequest, row: &VaultRow) -> bool {
     if !req.command.is_empty() {
         return true;
@@ -142,8 +128,11 @@ pub fn decide(store: &Store, req: &UseRequest, now: i64) -> Verdict {
     if !matches!(row.kind.as_str(), "api-key" | "login" | "note") || has_tag(&tags, PERSON_ONLY_TAG) || has_tag(&tags, MASTER_TAG) {
         return Verdict::Card;
     }
-    if (req.share && row.kind != "login") || !destination_ok(req, &row) || (!req.set_by.is_empty() && req.command.is_empty() && !bound_for_web(&row)) {
+    if req.share && row.kind != "login" {
         return Verdict::Card;
+    }
+    if !destination_ok(req, &row) {
+        return Verdict::WrongPlace;
     }
     if req.agent_reason.trim().is_empty() {
         return Verdict::NeedsReason;
