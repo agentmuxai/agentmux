@@ -277,7 +277,7 @@ fn a_change_that_beats_a_delete_has_its_own_tags_on_both_machines() {
 }
 
 #[test]
-fn a_delete_made_after_a_change_ends_the_entry_and_the_change_stays_in_the_log() {
+fn a_delete_made_apart_from_a_change_does_not_end_the_entry_on_either_machine() {
     let (mut a, mut b, p, _, on_b) = both_hold_one();
     // a changes it, and b, not having heard, deletes it later.
     a.edit("entry-a", "sk_test_invented_changed_first", "[\"prod\"]", NOW + 100);
@@ -285,16 +285,13 @@ fn a_delete_made_after_a_change_ends_the_entry_and_the_change_stays_in_the_log()
     b.store.vault_delete(&on_b).unwrap();
     b.capture(VAULT, NOW + 200);
     let link = a.link("entry-a");
-    // b takes a's change: the delete is later, so the entry stays deleted, and the change has no entry to be kept on.
-    let on_b_taken = ship(&a, &mut b, &p, NOW + 300);
-    assert_eq!(on_b_taken[0].effect, Effect::KeptInLog("changed on a while it was deleted elsewhere".to_string()));
-    assert_eq!(b.entry_of(&link), None);
-    // a takes the delete: the entry ends there too, and its last value is still in a's log, sealed.
-    let on_a_taken = ship(&b, &mut a, &p, NOW + 310);
-    assert!(matches!(&on_a_taken[0].effect, Effect::Deferred(_)), "{on_a_taken:?}");
-    // The retake keeps the conflict the delete won: the change is in the log, and says so.
-    assert_eq!(settle(&a, NOW + 320).into_iter().map(|(_, e)| e).collect::<Vec<_>>(), [Ok(Effect::KeptInLog("changed on a while it was deleted elsewhere".to_string()))]);
-    assert!(a.store.vault_get("entry-a").unwrap().is_none());
+    // The delete is later by the clock but had not seen the change, so it removes only what it had seen: b takes a's change and the
+    // entry is back there, and a keeps the entry when it takes the delete.
+    ship(&a, &mut b, &p, NOW + 300);
+    assert!(b.entry_of(&link).is_some(), "the change is not lost to a delete that had not seen it");
+    ship(&b, &mut a, &p, NOW + 310);
+    settle(&a, NOW + 320);
+    assert!(a.store.vault_get("entry-a").unwrap().is_some(), "the entry stays on the machine that changed it");
 }
 
 #[test]
