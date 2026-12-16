@@ -56,9 +56,10 @@ export interface GuideShown {
 }
 
 /**
- * A spot's width is this share of the hovered pane (its width, or its height over the picture's proportions,
- * whichever is smaller), so the guides grow with the pane they are over: a large pane has large guides and a
- * small one has small ones. Three across, the compass is then about half of the pane's width and less of its
+ * A spot's width is this share of the hovered pane: its height where the pane is taller than wide, else its width
+ * or its height over the picture's proportions, whichever is smaller. The guides grow with the pane they are over:
+ * a large pane has large guides and a small one has small ones, and a tall thin pane is not given small ones for
+ * its thin side (the spots are then as wide as fit across it). Three across, the compass is then about half of the pane's width and less of its
  * height, which leaves the panes under it, as the live reflow moves them, in view. A small pane keeps the size every
  * pane had before ([`SPOT_W_BASE`]), as far as it fits in it, so its guides are never smaller than they were.
  */
@@ -161,8 +162,11 @@ export function guideSpots(rect: Dimensions, targetId: string, options: DropOpti
     const ratio = Math.min(1, Math.max(0.5, bounds.height / bounds.width));
     const sized = (acrossX: number, acrossY: number): [number, number] => {
         const fit = Math.min(fitOf(rect.width, acrossX, 1), fitOf(rect.height, acrossY, ratio));
-        // As wide as the pane's size asks, and no wider than the spots standing side by side fit in it.
-        const wanted = Math.min(SPOT_W_MAX, Math.max(SPOT_W_BASE, SPOT_SHARE * Math.min(rect.width, rect.height / ratio)));
+        // As wide as the pane's size asks, and no wider than the spots standing side by side fit in it. A tall pane
+        // is as large as its height says, however thin (its width only limits how many spots stand across it); a
+        // wide pane is as large as the height its spots stand in.
+        const size = rect.height > rect.width ? rect.height : Math.min(rect.width, rect.height / ratio);
+        const wanted = Math.min(SPOT_W_MAX, Math.max(SPOT_W_BASE, SPOT_SHARE * size));
         const w = Math.round(Math.max(SPOT_W_MIN, Math.min(wanted, fit)));
         return [w, Math.round(w * ratio)];
     };

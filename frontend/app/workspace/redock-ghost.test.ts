@@ -19,6 +19,8 @@ const host = vi.hoisted(() => ({
     pill: undefined as undefined | { armed?: { targetId: string; direction: number } },
     // Whether the layout takes the pointer as a place zone (it is placing after `begin`), or as a join.
     placeZone: true,
+    // Whether the layout shows its drop guides (the spots), whatever spot the pointer is on.
+    guide: undefined as unknown,
     calls: [] as string[],
 }));
 vi.mock("@/store/global", () => ({
@@ -49,6 +51,7 @@ const model = {
 };
 vi.mock("@/layout/index", () => ({ getLayoutModelForStaticTab: () => model }));
 vi.mock("@/layout/lib/pillDragState", () => ({ pillDragIn: () => host.pill }));
+vi.mock("@/layout/lib/dropGuides", () => ({ guideIn: () => host.guide }));
 vi.mock("@/layout/lib/pillPlacement", () => ({
     beginPillPlacement: (_model: unknown, id: string) => {
         host.calls.push(`begin ${id}`);
@@ -97,6 +100,7 @@ beforeEach(async () => {
     host.opacity = [];
     host.calls = [];
     host.pill = undefined;
+    host.guide = undefined;
     host.placeZone = true;
 });
 afterEach(() => {
@@ -167,6 +171,28 @@ describe("redock, shown by the layout's landing guides", () => {
         host.pill = { armed: undefined }; // off every guide, over a body
         await hover(140, 220);
         expect(host.opacity).toEqual([["float-1", "main", true], ["float-1", "main", false]]);
+    });
+
+    it("makes the floater see-through while the guides are up and the pointer is off every spot, and opaque when they go", async () => {
+        await hover(); // over a spot
+        host.pill = { armed: undefined }; // off the spots, over the body
+        host.guide = { targetId: "n1" }; // but the guides are still shown, for the pointer to find a spot
+        await hover(140, 220);
+        expect(host.stored.at(-1)).toEqual(["main", null, null]); // no drop is held
+        expect(host.opacity).toEqual([["float-1", "main", true]]); // and the floater stays see-through: no change was sent
+        host.guide = undefined; // the guides are down
+        await hover(160, 230);
+        expect(host.opacity.at(-1)).toEqual(["float-1", "main", false]);
+    });
+
+    it("makes the floater see-through when the guides come up before any spot is under the pointer", async () => {
+        host.placeZone = false;
+        await hover(); // not a place zone yet: nothing shown
+        host.placeZone = true;
+        host.pill = { armed: undefined };
+        host.guide = { targetId: "n1" };
+        await hover(130, 215);
+        expect(host.opacity).toEqual([["float-1", "main", true]]);
     });
 
     it("makes the floater see-through over a header, so the flash shows, and opaque when it leaves", async () => {
