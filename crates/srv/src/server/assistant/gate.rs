@@ -81,6 +81,14 @@ pub(crate) async fn run(state: &AppState, entry: &Entry, tool: &str, args: &Valu
     if !entry.active() {
         return Answer::refused("this connection is not active");
     }
+    if entry.public_only() && !super::public_mark::is_marked(&entry.id) {
+        // Enforced here, not advised: what it reads goes to a vendor whose data terms nobody has read, so it sees nothing until
+        // the person has said the board holds public work only.
+        return Answer::refused(format!(
+            "{} may work on public work only, and its board has not been marked as holding that. Nothing was shown. The person marks it in Connectors, Assistants, once every task on the board is fine to be public.",
+            entry.name.trim()
+        ));
+    }
     match tool {
         "Tasks" => tasks(state, entry, args).await,
         other => Answer::refused(format!("no tool named {}", other.chars().take(40).collect::<String>())),

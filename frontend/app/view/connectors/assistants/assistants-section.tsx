@@ -43,6 +43,24 @@ function ScopeSwitches(props: { row: AssistantRow; m: AssistantsModel }): JSX.El
     );
 }
 
+/** A public-only assistant (Grok, Meta Muse) sees nothing until the person says its board holds public work only. */
+function PublicMark(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
+    return (
+        <div class="assistants-public">
+            <Field label={t("connectors.assistants.public.label")} description={t("connectors.assistants.public.tip", { name: props.row.name })} layout="compact">
+                <Switch
+                    checked={props.row.public}
+                    disabled={props.m.busy() === props.row.id}
+                    onChange={(on) => void props.m.setPublic(props.row.id, on)}
+                />
+            </Field>
+            <Show when={!props.row.public}>
+                <p class="assistants-note">{t("connectors.assistants.public.closed", { name: props.row.name })}</p>
+            </Show>
+        </div>
+    );
+}
+
 function Wanted(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
     const allow = () => {
         const all = props.row.wanted.reduce((now, id) => scopesWith(now, id, true), props.row.scopes);
@@ -90,6 +108,9 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
                 <span class="assistants-meta">{used()}</span>
             </div>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
+            <Show when={props.row.public_only}>
+                <PublicMark row={props.row} m={props.m} />
+            </Show>
             <Show when={props.row.wanted.length > 0}>
                 <Wanted row={props.row} m={props.m} />
             </Show>

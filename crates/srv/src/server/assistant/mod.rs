@@ -16,6 +16,7 @@
 mod entry;
 mod gate;
 mod manage;
+mod public_mark;
 mod pull;
 mod write;
 #[cfg(test)]

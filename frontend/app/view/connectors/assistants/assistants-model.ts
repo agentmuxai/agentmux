@@ -71,6 +71,8 @@ export interface AssistantsModel {
     revoke: (id: string) => Promise<boolean>;
     dismiss: (id: string) => Promise<boolean>;
     setScopes: (id: string, scopes: string[]) => Promise<boolean>;
+    /** Marks the board of a public-only assistant as holding public work only (the person's), or takes the mark away. */
+    setPublic: (id: string, on: boolean) => Promise<boolean>;
 }
 
 /**
@@ -128,6 +130,7 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
         resume: act("resume"),
         revoke: act("revoke"),
         dismiss: act("dismiss"),
+        setPublic: (id, on) => act(on ? "public" : "private")(id),
         setScopes: (id, scopes) => change(id, () => RpcApi.AssistantScopesCommand(TabRpcClient, { id, scopes })),
     };
 }

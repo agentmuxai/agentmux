@@ -51,6 +51,10 @@ pub struct AssistantRow {
     pub board: String,
     // The scopes an agent asked for on the person's behalf and that wait for the person's answer.
     pub wanted: Vec<String>,
+    // Its vendor may see public work only (Grok, Meta Muse).
+    pub public_only: bool,
+    // The person marked its board as holding public work only; a public-only assistant sees nothing before that.
+    pub public: bool,
 }
 
 // What the Assistants section shows: where an assistant connects to, and the ones that have.
@@ -252,6 +256,8 @@ fn row_of(e: &Entry) -> AssistantRow {
         last_used_at: e.last_used_at,
         board: e.board_slug(),
         wanted: wanted_of(&e.id),
+        public_only: e.public_only(),
+        public: super::public_mark::is_marked(&e.id),
     }
 }
 
@@ -289,16 +295,23 @@ pub(crate) async fn act(state: &AppState, who: &Who, id: &str, action: &str) -> 
             let ended = post_cloud(state, id, "revoke", json!({})).await;
             if ended.is_ok() {
                 forget_wanted(id);
+                let _ = super::public_mark::set_marked(id, false);
                 give_back_tasks(state, &entry, who);
             }
             ended
         }
+        "public" | "private" if !entry.public_only() => Err("BAD_REQUEST: that assistant is not limited to public work".to_string()),
+        // Marking the board public lets a public-only vendor read it: the person's consent, as widening scopes is.
+        "public" if who.is_person() => super::public_mark::set_marked(id, true).map_err(|e| format!("FAILED: {e}")),
+        "public" => Err("FORBIDDEN: marking a board as holding public work lets a public-only assistant read it, which is the person's call. Ask them to do it in Connectors, Assistants".to_string()),
+        // Taking the mark away makes it see less: anyone may.
+        "private" => super::public_mark::set_marked(id, false).map_err(|e| format!("FAILED: {e}")),
         "dismiss" if who.is_person() => {
             forget_wanted(id);
             Ok(())
         }
         "dismiss" => Err("FORBIDDEN: only the person puts away a request for more scopes".to_string()),
-        _ => Err("BAD_REQUEST: the action is pause, resume, revoke or dismiss".to_string()),
+        _ => Err("BAD_REQUEST: the action is pause, resume, revoke, dismiss, public or private".to_string()),
     };
     audit(state, who, id, action, &outcome);
     outcome.map(|()| AssistantDone { by: who.label().to_string() })
@@ -523,6 +536,33 @@ mod tests {
         ask_scopes(&state, &agent(), id, &s(&["status"])).await.unwrap();
         act(&state, &person(), id, "dismiss").await.unwrap();
         assert!(wanted_of(id).is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_the_person_marks_a_public_only_board_and_anyone_takes_the_mark_away() {
+        let state = crate::server::tests::test_state();
+        let mut grok = connection(&["tasks"]);
+        grok.vendor = "grok".into();
+        grok.id = "conn_PublicTest1".into();
+        with_cloud(vec![grok, connection(&["tasks"])]);
+        let id = "conn_PublicTest1";
+        assert!(list(&state, false).await.unwrap().assistants.iter().any(|r| r.id == id && r.public_only && !r.public));
+        // An agent cannot widen what the vendor sees, and nothing is marked.
+        let why = act(&state, &agent(), id, "public").await.unwrap_err();
+        assert!(why.starts_with("FORBIDDEN") && why.contains("Connectors, Assistants"), "{why}");
+        assert!(!super::super::public_mark::is_marked(id));
+        // The person does, and the row says so.
+        assert_eq!(act(&state, &person(), id, "public").await.unwrap().by, "operator");
+        assert!(list(&state, false).await.unwrap().assistants.iter().any(|r| r.id == id && r.public));
+        // An agent may take it away (the vendor sees less), recorded as itself.
+        assert_eq!(act(&state, &agent(), id, "private").await.unwrap().by, "agent:loap");
+        assert!(!super::super::public_mark::is_marked(id));
+        // An assistant that is not limited has nothing to mark.
+        assert!(act(&state, &person(), "conn_ManageTest1", "public").await.unwrap_err().starts_with("BAD_REQUEST"));
+        // Ending the connection ends the mark.
+        act(&state, &person(), id, "public").await.unwrap();
+        act(&state, &person(), id, "revoke").await.unwrap();
+        assert!(!super::super::public_mark::is_marked(id));
     }
 
     #[tokio::test]
