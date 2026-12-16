@@ -77,7 +77,7 @@ export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
                         >
                             <TextInput
                                 variant="plain"
-                                class="in-app-login-url-input"
+                                class="in-app-login-key-input"
                                 type="password"
                                 autocomplete="off"
                                 spellcheck={false}
