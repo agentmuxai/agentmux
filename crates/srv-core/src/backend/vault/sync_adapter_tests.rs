@@ -137,18 +137,18 @@ fn a_fast_clock_wins_the_choice_but_the_other_change_is_kept() {
 }
 
 #[test]
-fn a_delete_and_an_edit_made_apart_end_as_the_later_of_the_two_with_the_other_kept() {
+fn an_edit_made_apart_from_a_later_delete_stays_current_on_both_machines_whichever_hears_first() {
     let (mut a, mut b) = (machine("a", 1), machine("b", 2));
     let all = pins(&[&a, &b]);
     a.write("entry-1", "base", NOW);
     b.pull(&a, &all, NOW + 1);
     b.write("entry-1", "edited", NOW + 50);
     a.delete("entry-1", NOW + 100);
-    // The delete is the later of the two: whichever side hears first, both end with the entry deleted, and the edit is a
-    // version each still holds.
+    // The delete is later by the clock, but it had not seen the edit, so it removes only what it had seen: whichever side hears
+    // first, both end with the edit current, and the delete is a version each still holds.
     assert_eq!(a.pull(&b, &all, NOW + 200), [Outcome::Conflict]);
     assert_eq!(b.pull(&a, &all, NOW + 200), [Outcome::Conflict]);
-    assert_eq!((a.state("entry-1"), b.state("entry-1")), (None, None));
+    assert_eq!((a.state("entry-1").as_deref(), b.state("entry-1").as_deref()), (Some("edited"), Some("edited")));
     assert_eq!((a.versions("entry-1"), b.versions("entry-1")), (3, 3));
 }
 
@@ -167,7 +167,7 @@ fn an_edit_later_than_a_delete_made_apart_from_it_ends_current_on_both_machines(
 }
 
 #[test]
-fn two_deletes_and_an_edit_between_them_end_deleted_whatever_order_a_machine_hears_them_in() {
+fn two_deletes_and_an_edit_made_apart_from_both_end_with_the_edit_whatever_order_a_machine_hears_them_in() {
     let (mut a, mut x, mut y, mut c) = (machine("a", 1), machine("x", 2), machine("y", 3), machine("c", 4));
     let (mut m, mut n) = (machine("m", 5), machine("n", 6));
     let all = pins(&[&a, &x, &y, &c, &m, &n]);
@@ -185,7 +185,7 @@ fn two_deletes_and_an_edit_between_them_end_deleted_whatever_order_a_machine_hea
             peer.pull(from, &all, NOW + 200);
         }
     }
-    assert_eq!((m.state("entry-1"), n.state("entry-1")), (None, None), "the later delete is current on both");
+    assert_eq!((m.state("entry-1").as_deref(), n.state("entry-1").as_deref()), (Some("edited"), Some("edited")), "neither delete had seen the edit");
     assert_eq!((m.versions("entry-1"), n.versions("entry-1")), (4, 4));
 }
 

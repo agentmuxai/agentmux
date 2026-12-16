@@ -15,7 +15,7 @@ fn tags(t: &[&str]) -> Vec<String> {
 }
 
 fn held(versions: &[Version], t: &[&str]) -> Held {
-    Held { versions: versions.to_vec(), deleted: false, pending_rotation: false, tags: tags(t) }
+    Held { versions: versions.to_vec(), deleted: false, deleted_base: None, pending_rotation: false, tags: tags(t) }
 }
 
 fn change(version: Version, base: Option<Version>, t: Option<&[&str]>) -> Change {
@@ -52,7 +52,7 @@ fn two_machines_that_made_the_same_record_apart_keep_both_and_the_later_is_curre
 fn a_record_sent_before_the_ones_it_came_after_does_not_bring_a_deleted_entry_back() {
     // This machine was sent a delete before the entry it deleted. When the entry's earlier versions arrive they are
     // not known to be ancestors, and the entry stays deleted, with each kept as a version.
-    let gone = Held { versions: vec![v(300, 0, "a"), v(200, 0, "z")], deleted: true, pending_rotation: false, tags: vec![] };
+    let gone = Held { versions: vec![v(300, 0, "a"), v(200, 0, "z")], deleted: true, deleted_base: Some(v(200, 0, "z")), pending_rotation: false, tags: vec![] };
     for late in [change(v(100, 0, "z"), None, Some(&["prod"])), change(v(150, 0, "z"), Some(v(100, 0, "z")), Some(&["prod"]))] {
         let Decision::Conflict { current, kept, .. } = merge(Some(&gone), &late) else { panic!("expected the entry to stay deleted") };
         assert_eq!((current, kept), (Side::Local, Kept::ChangedWhileDeleted { machine: "z".into() }));
@@ -148,45 +148,51 @@ fn a_delete_waits_while_the_entry_is_being_rotated() {
 
 #[test]
 fn a_later_edit_that_beats_a_held_delete_brings_its_own_tags_and_an_older_one_leaves_the_delete_as_it_was() {
-    let gone = |own: &[&str]| Held { versions: vec![v(200, 0, "a"), v(50, 0, "a")], deleted: true, pending_rotation: false, tags: tags(own) };
+    let gone = |own: &[&str]| Held { versions: vec![v(200, 0, "a"), v(50, 0, "a")], deleted: true, deleted_base: Some(v(50, 0, "a")), pending_rotation: false, tags: tags(own) };
     // The edit is later: it is the current value, and its tags are the value's, as they are on the machine that kept it.
     let Decision::Conflict { current, tags: got, .. } = merge(Some(&gone(&[])), &change(v(300, 0, "b"), Some(v(50, 0, "a")), Some(&["prod", "billing"]))) else { panic!("expected a conflict") };
     assert_eq!((current, got), (Side::Incoming, tags(&["prod", "billing"])));
     // A delete that still has tags of its own: the edit's come first, then the delete's that it lacks.
     let Decision::Conflict { tags: got, .. } = merge(Some(&gone(&["prod", "old"])), &change(v(300, 0, "b"), Some(v(50, 0, "a")), Some(&["prod", "billing"]))) else { panic!("expected a conflict") };
     assert_eq!(got, tags(&["prod", "billing", "old"]));
-    // The edit is older: the delete stays current and keeps what it had.
-    let Decision::Conflict { current, tags: got, .. } = merge(Some(&gone(&["old"])), &change(v(100, 0, "b"), Some(v(50, 0, "a")), Some(&["prod"]))) else { panic!("expected a conflict") };
+    // The edit is older than what the delete had seen (a late ancestor): the delete stays current and keeps what it had.
+    let Decision::Conflict { current, tags: got, .. } = merge(Some(&gone(&["old"])), &change(v(30, 0, "b"), None, Some(&["prod"]))) else { panic!("expected a conflict") };
     assert_eq!((current, got), (Side::Local, tags(&["old"])));
 }
 
 #[test]
-fn a_delete_and_a_change_made_apart_end_as_the_later_of_the_two_with_the_other_kept() {
-    let h = held(&[v(100, 0, "a")], &["prod"]);
-    assert_eq!(merge(Some(&h), &change(v(200, 0, "b"), Some(v(100, 0, "a")), None)), Decision::Applied, "a delete of what we hold");
-    // A delete made from version 50, when we have already edited it to 100: the entry ends deleted on every machine, and
-    // the edit is kept as a version the person can restore.
-    let edited = held(&[v(100, 0, "a"), v(50, 0, "a")], &["prod"]);
-    let Decision::Conflict { current, kept, .. } = merge(Some(&edited), &change(v(200, 0, "b"), Some(v(50, 0, "a")), None)) else { panic!("expected a conflict") };
-    assert_eq!((current, kept.clone()), (Side::Incoming, Kept::ChangedWhileDeleted { machine: "a".into() }));
+fn a_change_made_apart_from_a_delete_wins_over_it_whichever_arrives_first_and_a_delete_that_saw_the_value_removes_it() {
+    let (first, edit, removal) = (v(50, 0, "a"), v(100, 0, "a"), v(200, 0, "b"));
+    // A delete of what we hold applies.
+    let live = held(&[edit.clone()], &["prod"]);
+    assert_eq!(merge(Some(&live), &change(removal.clone(), Some(edit.clone()), None)), Decision::Applied, "a delete of what we hold");
+    // A delete made from the first version, when we have already edited it: the edit was not seen by the delete, so the entry stays, with the delete kept.
+    let edited = held(&[edit.clone(), first.clone()], &["prod"]);
+    let Decision::Conflict { current, kept, .. } = merge(Some(&edited), &change(removal.clone(), Some(first.clone()), None)) else { panic!("expected a conflict") };
+    assert_eq!((current, kept.clone()), (Side::Local, Kept::Deleted { machine: "b".into() }));
+    assert_eq!(kept.label(), "deleted on b while it was changed elsewhere");
+    // The other machine holds the delete when the edit arrives: the same answer, whichever arrived first.
+    let gone = Held { versions: vec![removal.clone(), first.clone()], deleted: true, deleted_base: Some(first.clone()), pending_rotation: false, tags: vec![] };
+    let Decision::Conflict { current, kept, .. } = merge(Some(&gone), &change(edit.clone(), Some(first.clone()), Some(&["prod"]))) else { panic!("expected a conflict") };
+    assert_eq!((current, kept), (Side::Incoming, Kept::Deleted { machine: "b".into() }));
+    // A delete that had seen something newer than we hold removes it, and the value we hold is the one kept; the same on the machine that
+    // holds the delete when the older value arrives.
+    let newer = v(250, 0, "c");
+    let Decision::Conflict { current, kept, .. } = merge(Some(&edited), &change(v(300, 0, "b"), Some(newer.clone()), None)) else { panic!("expected a conflict") };
+    assert_eq!((current, kept), (Side::Incoming, Kept::ChangedWhileDeleted { machine: "a".into() }));
+    let saw = Held { versions: vec![v(300, 0, "b")], deleted: true, deleted_base: Some(newer), pending_rotation: false, tags: vec![] };
+    let Decision::Conflict { current, kept, .. } = merge(Some(&saw), &change(edit.clone(), Some(first), Some(&["prod"]))) else { panic!("expected a conflict") };
+    assert_eq!((current, kept.clone()), (Side::Local, Kept::ChangedWhileDeleted { machine: "a".into() }));
     assert_eq!(kept.label(), "changed on a while it was deleted elsewhere");
-
-    // The other way round: we deleted, and an edit made without seeing the delete arrives: it stays deleted.
-    let gone = Held { versions: vec![v(200, 0, "a"), v(50, 0, "a")], deleted: true, pending_rotation: false, tags: vec![] };
-    let Decision::Conflict { current, kept, .. } = merge(Some(&gone), &change(v(100, 0, "b"), Some(v(50, 0, "a")), Some(&["prod"]))) else { panic!("expected a conflict") };
-    assert_eq!((current, kept), (Side::Local, Kept::ChangedWhileDeleted { machine: "b".into() }));
-    // A change made apart from the delete that is the later one wins, and the delete is the one kept.
-    let Decision::Conflict { current, kept, .. } = merge(Some(&gone), &change(v(300, 0, "b"), Some(v(50, 0, "a")), Some(&["prod"]))) else { panic!("expected a conflict") };
-    assert_eq!((current, kept.clone()), (Side::Incoming, Kept::Deleted { machine: "a".into() }));
-    assert_eq!(kept.label(), "deleted on a while it was changed elsewhere");
-    // The deleted version itself, and an earlier second delete, change nothing.
-    assert_eq!(merge(Some(&gone), &change(v(50, 0, "a"), None, Some(&["prod"]))), Decision::KeptLocal);
+    // A delete that claims to follow what we hold but is not later than it (an old one replayed with a false base) removes nothing.
+    let held_now = held(&[v(300, 0, "a")], &["prod"]);
+    let Decision::Conflict { current, .. } = merge(Some(&held_now), &change(v(150, 0, "b"), Some(v(300, 0, "a")), None)) else { panic!("expected a conflict") };
+    assert_eq!(current, Side::Local);
+    // Two deletes: the later is current, and an earlier second delete changes nothing.
     assert_eq!(merge(Some(&gone), &change(v(150, 0, "c"), Some(v(50, 0, "a")), None)), Decision::KeptLocal);
-    // A later second delete takes the place of the one held, which is kept, so a change between the two is compared with the
-    // same delete on every machine.
     let Decision::Conflict { current, kept, .. } = merge(Some(&gone), &change(v(210, 0, "c"), Some(v(50, 0, "a")), None)) else { panic!("expected a conflict") };
-    assert_eq!((current, kept.clone()), (Side::Incoming, Kept::DeletedAlso { machine: "a".into() }));
-    assert_eq!(kept.label(), "deleted on a as well");
+    assert_eq!((current, kept.clone()), (Side::Incoming, Kept::DeletedAlso { machine: "b".into() }));
+    assert_eq!(kept.label(), "deleted on b as well");
 }
 
 #[test]
@@ -207,7 +213,7 @@ fn tags_are_a_union_that_keeps_the_first_side_first() {
 fn a_restore_and_its_later_edit_that_arrive_out_of_order_end_with_the_edit_current() {
     // The entry was deleted (version 300), restored by z (400, on top of the delete) and edited again (500, on top of the
     // restore). This machine is sent the edit before the restore.
-    let gone = Held { versions: vec![v(300, 0, "m")], deleted: true, pending_rotation: false, tags: vec![] };
+    let gone = Held { versions: vec![v(300, 0, "m")], deleted: true, deleted_base: Some(v(250, 0, "m")), pending_rotation: false, tags: vec![] };
     let edit = change(v(500, 0, "a"), Some(v(400, 0, "z")), Some(&["prod"]));
     let Decision::Conflict { current, kept, .. } = merge(Some(&gone), &edit) else { panic!("expected a conflict") };
     assert_eq!((current, kept), (Side::Incoming, Kept::Deleted { machine: "m".into() }), "the edit is the latest, so it is current");
