@@ -348,3 +348,77 @@ async fn a_public_only_assistant_sees_nothing_until_the_person_marks_its_board()
     ensure_board(&state, &open).unwrap();
     assert!(!run(&state, &open, "Tasks", &list).await.is_error);
 }
+
+// ── Memory and Presence ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn memory_is_read_only_scoped_and_refuses_any_other_memory() {
+    let state = test_state();
+    let none = entry(&["tasks"], "active");
+    for scope in ["personal", "brief"] {
+        let r = run(&state, &none, "Memory", &json!({ "action": "read", "scope": scope })).await;
+        assert!(r.is_error && r.text.contains("scope memory:"), "{scope}: {}", r.text);
+    }
+    let own = entry(&["memory:own", "memory:brief"], "active");
+    for args in [
+        json!({ "action": "write", "scope": "personal" }),
+        json!({ "action": "read", "scope": "global" }),
+        json!({ "action": "read", "scope": "personal", "path": "../x" }),
+        json!({ "action": "read", "scope": "brief", "path": "x" }),
+        json!({ "action": "read", "scope": "personal", "agent": "someone" }),
+        json!("read"),
+    ] {
+        assert!(run(&state, &own, "Memory", &args).await.is_error, "{args}");
+    }
+    // The own folder of a connection that has none yet is an empty list, not an error.
+    let listed = run(&state, &own, "Memory", &json!({ "action": "read", "scope": "personal" })).await;
+    assert!(!listed.is_error && listed.text.contains("\"notes\""), "{}", listed.text);
+    // The brief is not set up in a test computer: said plainly, nothing invented.
+    let brief = run(&state, &own, "Memory", &json!({ "action": "read", "scope": "brief" })).await;
+    assert!(brief.is_error && brief.text.contains("not set up"), "{}", brief.text);
+}
+
+#[tokio::test]
+async fn presence_sets_one_status_line_with_the_status_scope_only() {
+    let state = test_state();
+    let mut e = entry(&["status"], "active");
+    e.id = "conn_PresenceT1234".into();
+    let set = |line: &str, st: Option<&str>| {
+        let mut a = json!({ "action": "status", "line": line });
+        if let Some(st) = st {
+            a["state"] = json!(st);
+        }
+        a
+    };
+    assert!(!run(&state, &e, "Presence", &set("Reading task 12", Some("working"))).await.is_error);
+    assert!(!run(&state, &e, "Presence", &set("Done: task 12", None)).await.is_error, "the state defaults to working");
+    for bad in [set("", None), set("a\nb", None), set("ok", Some("sleeping")), json!({ "action": "status", "line": "ok", "extra": 1 }), json!({ "action": "clear" })] {
+        assert!(run(&state, &e, "Presence", &bad).await.is_error, "{bad}");
+    }
+    let other = entry(&["tasks"], "active");
+    assert!(run(&state, &other, "Presence", &set("Reading", None)).await.is_error, "without the status scope it is refused");
+}
+
+#[tokio::test]
+async fn a_public_only_assistant_reads_no_memory_but_the_brief_even_when_marked() {
+    let state = test_state();
+    let mut e = entry(&["memory:own", "memory:brief"], "active");
+    e.vendor = "muse".into();
+    e.name = "Meta Muse".into();
+    e.id = "conn_MemoryPub5555".into();
+    super::public_mark::set_marked(&e.id, true).unwrap();
+    let own = run(&state, &e, "Memory", &json!({ "action": "read", "scope": "personal" })).await;
+    assert!(own.is_error && own.text.contains("no memory but the brief"), "{}", own.text);
+    // The brief is the one memory it may read; in a test computer it is not set up, which is a different refusal.
+    let brief = run(&state, &e, "Memory", &json!({ "action": "read", "scope": "brief" })).await;
+    assert!(brief.is_error && brief.text.contains("not set up"), "{}", brief.text);
+    super::public_mark::set_marked(&e.id, false).unwrap();
+}
+
+#[test]
+fn the_first_task_reads_as_plain_sentences() {
+    let (title, text) = super::gate::first_task(&entry(&["tasks"], "active"));
+    assert_eq!(title, "Start here: how this board works");
+    assert!(!text.contains("  "), "no run of spaces: {text}");
+    assert!(text.contains("Claude may work from") && text.ends_with("once you have read it."));
+}
