@@ -73,10 +73,13 @@ function getMemos(): { theme: () => string; opacity: () => number } {
         // A resolution that is neither the choice, what it replaced, nor one of our own writes in flight means another
         // writer, or a settings change, changed the theme after a choice that did not land: drop the stale choice so
         // that theme is shown. Our own (possibly older) write's echo is not someone else's choice.
+        let lastResolved: string | undefined;
         createEffect(() => {
-            const choice = themeChoice();
-            if (!choice) return;
             const resolved = themeFor(muxWindow()?.meta, settingsAtom());
+            const changed = resolved !== lastResolved;
+            lastResolved = resolved;
+            const choice = themeChoice();
+            if (!choice || !changed) return;
             if (resolved === choice || resolved === choiceBaseTheme) return;
             if (resolved === writingTheme || resolved === queuedWrite?.theme) return;
             choiceBaseTheme = undefined;
