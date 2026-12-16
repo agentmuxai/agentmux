@@ -304,6 +304,40 @@ describe("applyTheme (phase A and phase B)", () => {
         expect(calls).toEqual(["omarchy-nord", "omarchy-white"]);
         expect(document.documentElement.getAttribute("data-theme")).toBe("omarchy-white");
     });
+
+    it("an unrelated window update that still carries the older theme does not drop a newer choice", async () => {
+        let releaseB!: () => void;
+        let releaseC!: () => void;
+        const bDone = new Promise<void>((resolve) => (releaseB = resolve));
+        const cDone = new Promise<void>((resolve) => (releaseC = resolve));
+        const calls: string[] = [];
+        update.mockImplementation(async (_ref: string, meta: Record<string, unknown>) => {
+            const theme = meta["window:theme"] as string;
+            calls.push(theme);
+            if (theme === "omarchy-nord") await bDone;
+            if (theme === "omarchy-white") await cDone;
+            identity.__setMuxWindow({ meta: { "window:theme": theme } });
+        });
+        identity.__setMuxWindow({ meta: { "window:theme": "omarchy-anduril-bluechip" } });
+
+        applyTheme("omarchy-nord"); // B
+        await paint();
+        applyTheme("omarchy-white"); // C, before B's echo arrives
+        await paint();
+        expect(calls).toEqual(["omarchy-nord"]);
+
+        releaseB(); // B echoes; C's write starts and waits for its answer
+        await tick();
+        expect(calls).toEqual(["omarchy-nord", "omarchy-white"]);
+
+        // An opacity commit (or any other window-object update) still carrying B arrives while C is saving.
+        identity.__setMuxWindow({ meta: { "window:theme": "omarchy-nord", "window:opacity": 0.6 } });
+        expect(currentWindowTheme()).toBe("omarchy-white");
+
+        releaseC();
+        await tick();
+        expect(currentWindowTheme()).toBe("omarchy-white");
+    });
 });
 
 describe("syncWindowTheme (a change that was not the logo menu)", () => {
