@@ -1426,7 +1426,10 @@
         flex: 1 1 12rem;
     }
 
+    // The actions may be narrower than their buttons side by side, so the second drops to its own row.
     .ui-notice-actions {
+        flex: 0 1 auto;
         flex-wrap: wrap;
+        max-width: 100%;
     }
 }
