@@ -270,23 +270,43 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     // fallback for a build that has no shared one.
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
     let _import = IMPORT_LOCK.lock().await;
+    // The import runs off the async runtime on its own copy of the path: `data_dir` stays for the
+    // dreaming refresh after it (below), which runs in this handler under DREAMING_LOCK.
+    let import_dir = data_dir.clone();
     let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         let plan_id = if body.plan_id.trim().is_empty() {
-            plan::last_plan_id(&data_dir).ok_or("there is no dry run to import; run one first")?
+            plan::last_plan_id(&import_dir).ok_or("there is no dry run to import; run one first")?
         } else {
             body.plan_id.trim().to_string()
         };
-        let inventory = plan::read(&data_dir, &plan_id).ok_or("the plan could not be read")?;
-        let report = ingest::run(&fs, &inventory, &data_dir)?;
-        plan::write_ingest_report(&data_dir, &plan_id, &report)
+        let inventory = plan::read(&import_dir, &plan_id).ok_or("the plan could not be read")?;
+        let report = ingest::run(&fs, &inventory, &import_dir)?;
+        plan::write_ingest_report(&import_dir, &plan_id, &report)
             .map_err(|e| format!("the import report could not be written: {e}"))?;
-        let _ = manifest::refresh(&data_dir, &plan_id, agentmux_common::time::now_ms());
-        let _ = vault_store::sync_plan(&data_dir, &plan_id);
+        let _ = manifest::refresh(&import_dir, &plan_id, agentmux_common::time::now_ms());
+        let _ = vault_store::sync_plan(&import_dir, &plan_id);
         Ok(json!({ "ok": true, "planId": plan_id, "report": report }))
     })
     .await;
     match joined {
-        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Ok(value)) => {
+            // Agents created before this import have dreaming jobs built against the old checkpoint: rebuild
+            // the record so they pick up the newly imported sessions and their estimate without a reload. The
+            // import itself already succeeded, so a failed refresh is warned about, not reported as its failure.
+            if let Some(plan_id) = value.get("planId").and_then(Value::as_str) {
+                let ready_live = matches!(plan::read_ready(&data_dir, plan_id), Ok(Some(ready)) if ready.undone_ms.is_none());
+                if ready_live {
+                    // Under DREAMING_LOCK, like every other ensure_dreaming caller: the rebuild reads the
+                    // existing record and overwrites it, so it must not race a queued or decided pass writing
+                    // the same record. (IMPORT_LOCK is already held; no DREAMING_LOCK holder takes it.)
+                    let _dreaming = DREAMING_LOCK.lock().await;
+                    if let Err(e) = ensure_dreaming(&state, &data_dir, plan_id).await {
+                        tracing::warn!(plan = plan_id, error = %e, "move-in: the dreaming record was not refreshed after the import");
+                    }
+                }
+            }
+            Json(value).into_response()
+        }
         Ok(Err(e)) => fail(StatusCode::BAD_REQUEST, &e),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the import failed: {e}")),
     }
@@ -606,8 +626,8 @@ fn job_block_reason(state: &AppState, job: &dream::Job) -> Option<String> {
     if job.sessions.is_empty() {
         return Some("none of this agent's sessions are in the import yet".to_string());
     }
-    let id = job.dream_id.as_ref()?;
-    let dream = state.id_store.dream_get(id).ok().flatten()?;
+    let id = job.latest_dream_id()?;
+    let dream = state.id_store.dream_get(&id).ok().flatten()?;
     match dream.state.as_str() {
         dstate::QUEUED | dstate::RUNNING | dstate::CHECKING => Some(format!("a pass is already {}", dream.state)),
         dstate::READY => Some("this pass is waiting for review; apply or reject it first".to_string()),
@@ -636,7 +656,9 @@ fn dream_detail(state: &AppState, dream: &Dream) -> (Vec<Value>, Value) {
 
 /// One job with its latest pass, as the panel reads it.
 fn job_json(state: &AppState, job: &dream::Job, consent_model: bool) -> Value {
-    let dream = job.dream_id.as_ref().and_then(|id| state.id_store.dream_get(id).ok().flatten());
+    // The panel decides about the latest pass; earlier passes stay recorded on the job for undo (#50157).
+    let latest = job.latest_dream_id();
+    let dream = latest.as_ref().and_then(|id| state.id_store.dream_get(id).ok().flatten());
     let status = dream.as_ref().map(|d| d.state.as_str()).unwrap_or("idle");
     let block = job_block_reason(state, job);
     let no_consent = !consent_model && !job.private && !job.sessions.is_empty();
@@ -656,7 +678,7 @@ fn job_json(state: &AppState, job: &dream::Job, consent_model: bool) -> Value {
         "sessions": job.sessions.len(),
         "missingSessions": job.missing_sessions,
         "estimate": job.estimate,
-        "dreamId": job.dream_id,
+        "dreamId": latest,
         "state": status,
         "holdReason": dream.as_ref().map(|d| d.hold_reason.clone()).unwrap_or_default(),
         "error": dream.as_ref().map(|d| d.error.clone()).unwrap_or_default(),
@@ -772,7 +794,7 @@ pub(crate) async fn handle_dream(state: State<AppState>, Json(body): Json<DreamB
         ) {
             Ok(id) => {
                 started.push(json!({ "proposedId": job.proposed_id, "name": job.agent_name, "dreamId": id }));
-                job.dream_id = Some(id);
+                job.record_pass(id);
                 job.updated_ms = now;
                 touched = true;
             }
@@ -799,6 +821,25 @@ pub(crate) async fn handle_dream(state: State<AppState>, Json(body): Json<DreamB
     Json(json!({ "ok": true, "planId": plan_id, "started": started, "skipped": skipped, "dreaming": dreaming })).into_response()
 }
 
+/// The changed files when an apply or revert ran stale, or none when it ran to completion.
+fn ran_stale(ran: super::app_api::dream_exec::Ran) -> Option<Vec<String>> {
+    match ran {
+        super::app_api::dream_exec::Ran::Done { .. } => None,
+        super::app_api::dream_exec::Ran::Stale(files) => Some(files),
+    }
+}
+
+/// The answer for a stale decision: not ok, the changed files named in the message a person reads and
+/// as structured `stale` files for a caller that wants them. The pass keeps its state, so the same
+/// action stays available once the person has resolved the changed files.
+fn stale_answer(files: &[String]) -> Value {
+    json!({
+        "ok": false,
+        "error": format!("files changed since the pass read them: {}", files.join(", ")),
+        "stale": files,
+    })
+}
+
 fn dream_belongs(dream: &Dream, plan_id: &str, proposed_id: &str) -> bool {
     serde_json::from_str::<dream::Scope>(&dream.scope)
         .is_ok_and(|scope| scope.plan_id == plan_id && scope.proposed_id == proposed_id)
@@ -822,7 +863,7 @@ pub(crate) async fn handle_dream_action(state: State<AppState>, Json(body): Json
     let Some(job) = dreaming.jobs.iter().find(|job| job.proposed_id == wanted) else {
         return fail(StatusCode::BAD_REQUEST, &format!("no proposed agent {wanted} for this plan"));
     };
-    let Some(dream_id) = job.dream_id.clone() else {
+    let Some(dream_id) = job.latest_dream_id() else {
         return fail(StatusCode::BAD_REQUEST, "there is no pass to decide about");
     };
     let dream = match state.id_store.dream_get(&dream_id) {
@@ -834,14 +875,25 @@ pub(crate) async fn handle_dream_action(state: State<AppState>, Json(body): Json
         return fail(StatusCode::BAD_REQUEST, "that pass is not this move-in's");
     }
     let now = agentmux_common::time::now_ms();
-    let decided = match body.action.trim() {
-        "apply" => super::app_api::dream_exec::dream_apply_impl(&state, &dream_id, "person", now).map(|_| ()),
-        "reject" => super::app_api::dream_exec::dream_reject_impl(&state, &dream_id, "person", now),
-        "revert" => super::app_api::dream_exec::dream_revert_impl(&state, &dream_id, "person", now).map(|_| ()),
+    // A stale apply/revert changed nothing and left the pass where it was: report it as unsuccessful,
+    // naming the changed files, instead of answering ok for a decision that did not happen.
+    let stale = match body.action.trim() {
+        "apply" => match super::app_api::dream_exec::dream_apply_impl(&state, &dream_id, "person", now) {
+            Ok(ran) => ran_stale(ran),
+            Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+        },
+        "reject" => match super::app_api::dream_exec::dream_reject_impl(&state, &dream_id, "person", now) {
+            Ok(()) => None,
+            Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+        },
+        "revert" => match super::app_api::dream_exec::dream_revert_impl(&state, &dream_id, "person", now) {
+            Ok(ran) => ran_stale(ran),
+            Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
+        },
         other => return fail(StatusCode::BAD_REQUEST, &format!("unknown action {other:?}; apply, reject or revert")),
     };
-    if let Err(e) = decided {
-        return fail(StatusCode::BAD_REQUEST, &e);
+    if let Some(files) = stale {
+        return (StatusCode::BAD_REQUEST, Json(stale_answer(&files))).into_response();
     }
     let consent_model = plan::read(&data_dir, &plan_id).map(|inv| inv.consent.model).unwrap_or(false);
     let settings = dream_run::settings(&state);
@@ -1108,5 +1160,89 @@ mod tests {
         let saved = plan::read_domains(&data_dir, plan_id).unwrap().expect("the map was written");
         let domain = saved.domains.iter().find(|domain| domain.id == domain_id).expect("the renamed domain is gone");
         assert_eq!(domain.name, "Edited", "a concurrent first build overwrote the edit");
+    }
+
+    #[test]
+    fn a_done_decision_is_not_stale() {
+        use crate::server::app_api::dream_exec::Ran;
+        assert_eq!(ran_stale(Ran::Done { steps: 2 }), None);
+    }
+
+    #[test]
+    fn a_stale_decision_answers_not_ok_and_names_the_files() {
+        use crate::server::app_api::dream_exec::Ran;
+        let files = ran_stale(Ran::Stale(vec!["a.md".to_string(), "b.md".to_string()])).expect("a stale pass reports its files");
+        let answer = stale_answer(&files);
+        assert_eq!(answer["ok"], json!(false));
+        assert_eq!(answer["error"], json!("files changed since the pass read them: a.md, b.md"));
+        assert_eq!(answer["stale"], json!(["a.md", "b.md"]));
+    }
+
+    /// Agents created before an import keep dreaming jobs built against the old checkpoint until the panel
+    /// reloads: the import itself rebuilds the record, so the job finds its sessions and can run.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_import_after_create_refreshes_the_dreaming_jobs() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let state = crate::server::tests::test_state();
+        let data_dir = get_mux_data_dir();
+        let plan_id = "p-import-refresh";
+        // One real Claude Code session file, as a dry run would have inventoried it.
+        let home = tempfile::tempdir().unwrap();
+        let projects = home.path().join(".claude").join("projects").join("-work-site");
+        std::fs::create_dir_all(&projects).unwrap();
+        let line = r#"{"type":"user","sessionId":"s1","cwd":"/work/site","timestamp":"2026-12-01T10:00:00.000Z","uuid":"a","message":{"role":"user","content":"hello"}}"#;
+        let source = projects.join("s1.jsonl");
+        std::fs::write(&source, format!("{line}\n")).unwrap();
+        let mut inv = inventory(plan_id);
+        inv.consent.model = true;
+        inv.sessions[0].path = source.to_string_lossy().into_owned();
+        plan::write(&data_dir, &inv).unwrap();
+        let ready = create::ReadyState {
+            version: create::READY_VERSION,
+            plan_id: plan_id.to_string(),
+            created_ms: 1,
+            undone_ms: None,
+            agents: vec![create::CreatedAgent {
+                proposed_id: "a-1".into(),
+                domain_id: "d-1".into(),
+                domain_name: "Site".into(),
+                definition_id: "def-1".into(),
+                slug: "webby".into(),
+                name: "Webby".into(),
+                provider: "claude_code".into(),
+                workspace: "/w/site".into(),
+                workspace_created: false,
+                instance_stub_id: None,
+                sessions: vec![domains::SessionRef {
+                    tool: "claude_code".into(),
+                    session_id: "s1".into(),
+                    path: source.to_string_lossy().into_owned(),
+                    cwd: Some("/work/site".into()),
+                    started_ms: Some(10),
+                    ended_ms: Some(20),
+                    messages: 1,
+                }],
+                created_ms: 1,
+            }],
+        };
+        plan::write_ready(&data_dir, &ready).unwrap();
+
+        // Before the import the job has no sessions in the store and Dream now is held.
+        let before = ok_json(handle_dreams(State(state.clone()), Json(DreamsBody { plan_id: plan_id.into() })).await, "dreams before").await;
+        let job = &before["dreaming"]["jobs"][0];
+        assert_eq!(job["estimate"]["sessionsFound"], json!(0));
+        assert_eq!(job["canRun"], json!(false));
+
+        // The import rebuilds the dreaming record itself.
+        let imported = ok_json(handle_ingest(State(state.clone()), Json(IngestBody { plan_id: plan_id.into() })).await, "import").await;
+        assert_eq!(imported["ok"], json!(true));
+        let record = plan::read_dreaming(&data_dir, plan_id).unwrap().expect("the dreaming record was written");
+        assert_eq!(record.jobs[0].estimate.sessions_found, 1, "the job picked up the imported session");
+
+        let after = ok_json(handle_dreams(State(state.clone()), Json(DreamsBody { plan_id: plan_id.into() })).await, "dreams after").await;
+        let job = &after["dreaming"]["jobs"][0];
+        assert_eq!(job["estimate"]["sessionsFound"], json!(1));
+        assert_eq!(job["canRun"], json!(true));
     }
 }

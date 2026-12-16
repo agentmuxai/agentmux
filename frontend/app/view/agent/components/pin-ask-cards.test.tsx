@@ -163,3 +163,15 @@ describe("agents' asks to change a pin", () => {
         expect(cardOf()?.summary).toBe("Fenn: forget opaz");
     });
 });
+
+describe("the class of a pin ask", () => {
+    it("is a Confirm card, because a pin decides which key may speak under a name", async () => {
+        onEvent!({ asks: [MOVE] });
+        await Promise.resolve();
+        renderCard();
+        const card = screen.getByTestId("pin-ask-card");
+        expect(card.getAttribute("data-prompt-class")).toBe("confirm");
+        expect(card.querySelector(".prompt-frame__label")?.textContent).toBe("Confirm");
+        expect(screen.getByTestId("pin-ask-allow").className).toContain("ui-tone-danger");
+    });
+});

@@ -21,6 +21,7 @@ import { openAgentInActiveTab, startAgent } from "@/app/store/agent-runtime-live
 import { revealBlock } from "@/app/util/reveal-block";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { ByKey } from "./atlas-by-key";
+import { ByKeyOf } from "@/app/util/by-key";
 import { ShareFaces } from "../people/share/share-faces";
 import { SwarmFilterBar } from "../swarm/swarm-filter-bar";
 import { AtlasAgentIcon } from "./atlas-agent-icon";
@@ -31,7 +32,7 @@ import { ExtraCard, ExtraNodes } from "./atlas-extras";
 import { AtlasFleetBar } from "./atlas-fleet-bar";
 import { flowEndResolver, labelKeepOut } from "./atlas-flow";
 import { AtlasFlowLayer } from "./atlas-flow-layer";
-import type { AtlasAgent, AtlasRegion, AtlasState } from "./atlas-graph";
+import type { AtlasAgent, AtlasEdge, AtlasRegion, AtlasState } from "./atlas-graph";
 import { AtlasLegend, HostLabel, hostAttrs, machineDetail, onHost, ringVars } from "./atlas-host-mark";
 import { hostStyles, ringsDrawn, type HostStyle } from "./atlas-hosts";
 import { fitScale, layoutAtlas, layoutBySeat, NODE_H, NODE_W, type AtlasLayout, type NodeHeights } from "./atlas-layout";
@@ -255,6 +256,10 @@ function Card(props: {
     );
 }
 
+/** A reports-to line is its two ends (an agent has one lead, so one line from it to each). */
+const edgeKey = (e: AtlasEdge): string => `${e.from}>${e.to}`;
+const sameEdge = (a: AtlasEdge, b: AtlasEdge): boolean => a.kind === b.kind;
+
 const NO_NODE_HEIGHTS: NodeHeights = new Map();
 
 /** The paths of the reports-to lines, for a task's number to keep clear of. */
@@ -302,21 +307,23 @@ function AtlasMap(props: {
             }}
         >
             <svg class="atlas-edges" width={props.layout.width} height={props.layout.height} aria-hidden="true">
-                <For each={props.data.graph().edges}>
+                {/* By the line's ends, not by the edge object: the graph is made again on each change and its edges are new
+                    objects, which <For> takes for new lines and made again, a few hundred DOM changes a second on a busy map. */}
+                <ByKeyOf each={props.data.graph().edges} keyOf={edgeKey} same={sameEdge}>
                     {(edge) => {
-                        const from = () => props.layout.nodes.get(edge.from);
-                        const to = () => props.layout.nodes.get(edge.to);
+                        const from = () => props.layout.nodes.get(edge().from);
+                        const to = () => props.layout.nodes.get(edge().to);
                         return (
                             <Show when={from() && to()}>
                                 <path
                                     class="atlas-edge"
-                                    classList={{ "atlas-edge--spawned": edge.kind === "spawned" }}
-                                    d={edgePath(from()!, to()!, props.layout.wrapped.get(edge.to) === edge.from, props.layout.gaps)}
+                                    classList={{ "atlas-edge--spawned": edge().kind === "spawned" }}
+                                    d={edgePath(from()!, to()!, props.layout.wrapped.get(edge().to) === edge().from, props.layout.gaps)}
                                 />
                             </Show>
                         );
                     }}
-                </For>
+                </ByKeyOf>
             </svg>
             <AtlasFlowLayer
                 flows={props.data.flows()}

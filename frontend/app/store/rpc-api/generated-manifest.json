@@ -1305,6 +1305,10 @@
             "method": "DreamsMetricsCommand"
         },
         {
+            "command": "agent:memory:history_layer",
+            "method": "HistoryLayerCommand"
+        },
+        {
             "command": "agent:memory:dream_get",
             "method": "DreamGetCommand"
         },
@@ -1942,6 +1946,10 @@
         {
             "command": "tower.sample",
             "method": "TowerSampleCommand"
+        },
+        {
+            "command": "turn.gate.answer",
+            "method": "TurnGateAnswerCommand"
         },
         {
             "command": "unlinkagentidentity",

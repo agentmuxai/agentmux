@@ -6,6 +6,7 @@
 // srv is asked once and each agent's event is followed once.
 
 import { t } from "@/app/i18n/i18n";
+import { deleteLayoutModelForTab } from "@/layout/index";
 import { isUnplacedShow, isWorkspaceClosedFailure, revealFailureText, slowShowText } from "@/app/selection/reveal-failure";
 import { isFailure } from "@/app/selection/selection-machine";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
@@ -102,14 +103,24 @@ export async function openAgentInActiveTab(
 
 /** Open an agent in a tab of its own: a tab per agent, the agent starting in it. My Agents and the Swarm use
  *  `openAgentInActiveTab`; this is for a caller arranging several agents (Move in's ready step), where each one
- *  gets the tab the spec asks for. Resolves to why srv refused, as `openAgentInActiveTab` does. */
+ *  gets the tab the spec asks for. Resolves to why srv refused, as `openAgentInActiveTab` does.
+ *
+ *  An agent that already has a pane — shown in a tab or parked (`block_id` on its runtime row) — takes the
+ *  existing-pane path instead: srv would reuse that pane for the open either way, and a tab created first
+ *  would be left empty, one per repeated Open (#50143). A failed open likewise closes the tab it made, so no
+ *  empty tab is left behind. */
 export async function openAgentInNewTab(agent: Pick<AgentRuntime, "agent_id" | "name">): Promise<string | undefined> {
     const ws = workspace();
     if (!ws) return t("agentRuntime.noWindow");
+    const existingBlockId = sharedAgentRuntime()
+        .rows()
+        .find((r) => r.agent_id === agent.agent_id)?.block_id;
+    if (existingBlockId) return openAgentInActiveTab(agent);
     noteOpenedByPerson(agent.agent_id);
     const stopStartingNotice = noteStarting(agent.name, agent.agent_id);
+    let tabId: string | undefined;
     try {
-        const tabId = await WorkspaceService.CreateTab(ws.oid, agent.name, false, false);
+        tabId = await WorkspaceService.CreateTab(ws.oid, agent.name, false, false);
         // Show the new tab before the open: a layout update for a tab whose model is not mounted yet is missed,
         // which would leave the agent's pane created on the server and invisible here (see editor-open.ts).
         await setActiveTab(tabId);
@@ -118,6 +129,16 @@ export async function openAgentInNewTab(agent: Pick<AgentRuntime, "agent_id" | "
     } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         console.warn(`[agent-runtime] opening ${agent.name} in a new tab failed`, e);
+        if (tabId) {
+            // The tab we made holds nothing: close it (the tab bar's own close path) rather than leave an
+            // empty tab per failed Open. Best effort — the refusal above is what the caller shows.
+            try {
+                await WorkspaceService.CloseTab(ws.oid, tabId);
+                deleteLayoutModelForTab(tabId);
+            } catch {
+                // Nothing more to do: an empty tab remains, but the open's reason still reaches the caller.
+            }
+        }
         return message;
     } finally {
         stopStartingNotice();

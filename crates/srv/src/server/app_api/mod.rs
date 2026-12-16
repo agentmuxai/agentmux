@@ -129,6 +129,7 @@ pub(crate) mod dream_exec;
 pub(crate) mod dream_metrics;
 pub(crate) mod dream_target;
 pub(crate) mod dream_undo;
+pub(crate) mod dream_history;
 pub(crate) mod dream_run;
 pub(crate) mod dream_triggers;
 pub(crate) mod person_activity;

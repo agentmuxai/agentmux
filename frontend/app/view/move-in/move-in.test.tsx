@@ -101,6 +101,19 @@ const TEAM = {
 
 const TEAM_WITHOUT_SITE = { ok: true, planId: "1-2", team: { ...TEAM.team, agents: [{ ...TEAM.team.agents[0], included: false }] } };
 
+/** Two approved agents (Webby made, Finny failed in the ready-step test below). */
+const TEAM_TWO = {
+    ok: true,
+    planId: "1-2",
+    team: {
+        ...TEAM.team,
+        agents: [
+            ...TEAM.team.agents,
+            { ...TEAM.team.agents[0], id: "a-2", name: "Finny", names: ["Finny", "Fern"], workspace: "/work/other" },
+        ],
+    },
+};
+
 /** One agent the ready step made. */
 const READY_AGENT = {
     proposedId: "a-1",
@@ -183,8 +196,9 @@ describe("MoveInView dry run", () => {
         const scss = fs.readFileSync(path.resolve(__dirname, "move-in.scss"), "utf8");
         expect(scss).toContain("zoom: var(--pane-zoom, 1);");
         expect(scss).toContain("flex: 1 1 auto;");
-        expect(scss).toContain("white-space: nowrap;");
-        // Only the value cells are nowrap; the tool cell may wrap and the table scrolls inside its panel.
+        // No rule keeps a value on one line: the inventory value cells wrap at their spaces (#50137) and the
+        // domain/team flags wrap onto their own lines (#50115), so nothing's min-content holds the pane open.
+        expect(scss).not.toContain("white-space: nowrap;");
         expect(scss).toContain("white-space: normal;");
         expect(scss).toContain("overflow-x: auto;");
         // A failed agent's reason and an undo note carry long folder paths: they wrap inside the panel.
@@ -325,7 +339,7 @@ describe("MoveInView dry run", () => {
         await settle();
         await settle();
         expect((container.querySelector(".move-in-domain-name") as HTMLInputElement).value).toBe("Site");
-        expect(getByText("1 sessions · 1 folders · 1970-01-01 to 1970-01-01")).toBeTruthy();
+        expect(getByText("1 session · 1 folder · 1970-01-01 to 1970-01-01")).toBeTruthy();
         const include = container.querySelector(".move-in-domain-flag input") as HTMLInputElement;
         expect(include.checked).toBe(true);
         fireEvent.click(include);
@@ -356,7 +370,8 @@ describe("MoveInView dry run", () => {
         await settle();
         expect((container.querySelector(".move-in-agent-name") as HTMLInputElement).value).toBe("Webby");
         expect(container.textContent).toContain("1 of 1 chosen");
-        expect(container.textContent).toContain("2 sessions · 1 corrections");
+        expect(container.textContent).toContain("2 sessions · 1 correction");
+        expect(container.textContent).toContain("1 instruction from repeated corrections");
         expect(container.textContent).toContain("always use pnpm for installs");
         expect(container.textContent).toContain("/work/site");
         const include = container.querySelector(".move-in-agent-flag input") as HTMLInputElement;
@@ -368,6 +383,190 @@ describe("MoveInView dry run", () => {
         expect(sent?.edit?.value).toBe(false);
         expect(container.querySelector(".move-in-agent-skipped")).not.toBeNull();
         expect(container.textContent).toContain("0 of 1 chosen");
+    });
+
+    // #50118: saving one row must not recreate the others — a name typed (but not yet saved) in a second row,
+    // and that row's focus, survive the first row's edit response.
+    it("keeps a second row's unsaved name and focus when another row saves", async () => {
+        const domain = (id: string, name: string) => ({
+            id,
+            name,
+            key: `/w/${name.toLowerCase()}`,
+            folders: [`/w/${name.toLowerCase()}`],
+            sessions: [
+                { tool: "claude_code", sessionId: `s-${id}`, path: "/p", cwd: "/w/site", startedMs: 1, endedMs: 2, messages: 3 },
+            ],
+            firstMs: 1,
+            lastMs: 2,
+            confidence: "clear",
+            private: false,
+            skipped: false,
+        });
+        const domains = { version: 1, planId: "1-2", updatedMs: 1, domains: [domain("d-1", "Site"), domain("d-2", "Blog")] };
+        const edited = { ...domains, domains: [domain("d-1", "Shop"), domain("d-2", "Blog")] };
+        let answerEdit!: (body: unknown) => void;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            if (u.endsWith("/api/v1/move-in/domains/edit")) {
+                return new Promise((resolve) => {
+                    answerEdit = (body) => resolve({ ok: true, json: () => Promise.resolve(body) });
+                });
+            }
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/domains")
+                    ? { ok: true, domains }
+                    : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByText, getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByText("Group my work"));
+        await settle();
+        await settle();
+        const inputs = [...container.querySelectorAll<HTMLInputElement>(".move-in-domain-name")];
+        expect(inputs.map((i) => i.value)).toEqual(["Site", "Blog"]);
+        // Type (unsaved) in the second row and keep focus there; then rename the first row and save it.
+        inputs[1].focus();
+        fireEvent.input(inputs[1], { target: { value: "Blog draft" } });
+        await settle();
+        fireEvent.input(inputs[0], { target: { value: "Shop" } });
+        fireEvent.keyDown(inputs[0], { key: "Enter" });
+        await settle();
+        answerEdit({ ok: true, domains: edited });
+        await settle();
+        await settle();
+        const after = [...container.querySelectorAll<HTMLInputElement>(".move-in-domain-name")];
+        expect(after[0].value).toBe("Shop");
+        expect(after[1].value).toBe("Blog draft");
+        expect(document.activeElement).toBe(after[1]);
+    });
+
+    // #50119: a grouping still in flight when the person starts over ("Run again") must not restore the old
+    // plan's map when its response lands — the new plan would show old sessions and hide its grouping button.
+    it("drops a grouping response that lands after a reset", async () => {
+        status = { ok: true, inventory: null };
+        const grouped = {
+            version: 1,
+            planId: "1-2",
+            updatedMs: 1,
+            domains: [
+                {
+                    id: "d-1",
+                    name: "Site",
+                    key: "/w/site",
+                    folders: ["/w/site"],
+                    sessions: [
+                        { tool: "claude_code", sessionId: "s1", path: "/p", cwd: "/w/site", startedMs: 1, endedMs: 2, messages: 3 },
+                    ],
+                    firstMs: 1,
+                    lastMs: 2,
+                    confidence: "clear",
+                    private: false,
+                    skipped: false,
+                },
+            ],
+        };
+        let answerGrouping!: (body: unknown) => void;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            if (u.endsWith("/api/v1/move-in/domains")) {
+                return new Promise((resolve) => {
+                    answerGrouping = (body) => resolve({ ok: true, json: () => Promise.resolve(body) });
+                });
+            }
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByText("Group my work"));
+        await settle();
+        // Start over and finish a new dry run while the grouping is still in flight (the new run resets the
+        // map too), then let the old plan's response land last.
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        answerGrouping({ ok: true, domains: grouped });
+        await settle();
+        await settle();
+        expect(container.querySelector(".move-in-domain-name")).toBeNull();
+        expect(getByText("Group my work")).toBeTruthy();
+    });
+
+    it("shows a team failure in the team section, not only at the top of the pane", async () => {
+        status = { ok: true, inventory: INVENTORY, domains: null, team: null };
+        const grouped = {
+            version: 1,
+            planId: "1-2",
+            updatedMs: 1,
+            domains: [
+                {
+                    id: "d-1",
+                    name: "Site",
+                    key: "/w/site",
+                    folders: ["/w/site"],
+                    sessions: [
+                        { tool: "claude_code", sessionId: "s1", path: "/p", cwd: "/w/site", startedMs: 1, endedMs: 2, messages: 3 },
+                    ],
+                    firstMs: 1,
+                    lastMs: 2,
+                    confidence: "clear",
+                    private: false,
+                    skipped: false,
+                },
+            ],
+        };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? { ok: false, error: "group your work into domains first" }
+                    : u.endsWith("/api/v1/move-in/domains")
+                      ? { ok: true, domains: grouped }
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        const inline = container.querySelector(".move-in-team .move-in-error");
+        expect(inline?.textContent).toContain("group your work into domains first");
+        expect(container.querySelector(".move-in > .move-in-error")).toBeNull();
+        // Grouping fixes the cause, so the stale team failure clears with it — no second Propose needed.
+        fireEvent.click(getByText("Group my work"));
+        await settle();
+        await settle();
+        expect(container.querySelector(".move-in-team .move-in-error")).toBeNull();
+        // A reset and a fresh run start a new plan: the old plan's failure must not reappear in its section.
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        expect(container.querySelector(".move-in-team .move-in-error")).toBeNull();
     });
 
     it("makes the approved agents, opens one in a tab of its own, and undoes what it made", async () => {
@@ -406,11 +605,13 @@ describe("MoveInView dry run", () => {
         fireEvent.click(getByRole("button", { name: "Propose my team" }));
         await settle();
         await settle();
-        fireEvent.click(getByRole("button", { name: "Create 1 agents" }));
+        fireEvent.click(getByRole("button", { name: "Create 1 agent" }));
         await settle();
         await settle();
         expect(sent?.planId).toBe("1-2");
-        expect(getByText("1 agents made")).toBeTruthy();
+        expect(getByText("1 agent made")).toBeTruthy();
+        // Everything approved is made, so Create rests disabled at zero remaining.
+        expect((getByRole("button", { name: "Create 0 agents" }) as HTMLButtonElement).disabled).toBe(true);
         fireEvent.click(getByRole("button", { name: "Open" }));
         await settle();
         expect(vi.mocked(openAgentInNewTab)).toHaveBeenCalledWith({ agent_id: "def-1", name: "Webby" });
@@ -439,7 +640,7 @@ describe("MoveInView dry run", () => {
                 : u.endsWith("/api/v1/move-in/inventory")
                   ? DRY_RUN
                   : u.endsWith("/api/v1/move-in/team")
-                    ? TEAM
+                    ? TEAM_TWO
                     : u.endsWith("/api/v1/move-in/create")
                       ? created
                       : status;
@@ -454,11 +655,13 @@ describe("MoveInView dry run", () => {
         fireEvent.click(getByRole("button", { name: "Propose my team" }));
         await settle();
         await settle();
-        fireEvent.click(getByRole("button", { name: "Create 1 agents" }));
+        fireEvent.click(getByRole("button", { name: "Create 2 agents" }));
         await settle();
         await settle();
         expect(getByText("Finny: another agent is already called Finny")).toBeTruthy();
-        expect(getByText("1 agents made")).toBeTruthy();
+        expect(getByText("1 agent made")).toBeTruthy();
+        // Finny failed and is not in the ready record, so one remains and Create stays enabled for a retry.
+        expect((getByRole("button", { name: "Create 1 agent" }) as HTMLButtonElement).disabled).toBe(false);
     });
 
     it("shows the dreaming estimate and starts a memory pass for the agent", async () => {
@@ -534,6 +737,67 @@ describe("MoveInView dry run", () => {
         expect(sent?.proposedId).toBe("a-1");
         expect(sent?.planId).toBe("1-2");
         expect(container.textContent).toContain("queued");
+    });
+
+    it("refreshes the dreaming jobs after an import that follows creating the agents", async () => {
+        const staleJob = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 1,
+            missingSessions: 1,
+            estimate: { sessions: 1, sessionsFound: 0, messages: 0, trustedBytes: 0, tokens: 0, passes: 0, costLowUsd: null, costHighUsd: null },
+            dreamId: null,
+            state: "idle",
+            holdReason: "",
+            error: "",
+            model: "",
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: null,
+            capsHit: [],
+            ops: [],
+            checks: {},
+            reason: "none of this agent's sessions are in the import yet",
+            canRun: false,
+            canApply: false,
+            canRevert: false,
+        };
+        const freshJob = {
+            ...staleJob,
+            missingSessions: 0,
+            estimate: { sessions: 1, sessionsFound: 1, messages: 1, trustedBytes: 100, tokens: 50, passes: 1, costLowUsd: null, costHighUsd: null },
+            reason: null,
+            canRun: true,
+        };
+        const dreaming = (job: typeof staleJob) => ({ version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "claude-sonnet-5-5", priced: false }, jobs: [job] });
+        const ingest = { ok: true, planId: "1-2", report: { planId: "1-2", imported: 1, skipped: 0, appended: 0, failed: [], withheld: [], bytes: 10 } };
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming: dreaming(staleJob) };
+        // The server's dreaming record is stale until the import runs, then fresh: /dreams mirrors that.
+        let imported = false;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming: dreaming(imported ? freshJob : staleJob) }
+                : u.endsWith("/api/v1/move-in/ingest")
+                  ? ((imported = true), ingest)
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("none of this agent's sessions are in the import yet");
+        expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(getByRole("button", { name: "Import these sessions" }));
+        await settle();
+        await settle();
+        await settle();
+        expect(container.textContent).not.toContain("none of this agent's sessions are in the import yet");
+        expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(false);
     });
 
     it("applies and undoes a memory pass from the dreaming panel", async () => {
@@ -619,6 +883,55 @@ describe("MoveInView dry run", () => {
         await settle();
         expect(action?.action).toBe("revert");
         expect(container.textContent).toContain("undone");
+    });
+
+    it("shows the changed files when applying a pass reports stale, and keeps the action available", async () => {
+        const job = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 2,
+            missingSessions: 0,
+            estimate: { sessions: 2, sessionsFound: 2, messages: 8, trustedBytes: 12000, tokens: 4000, passes: 1, costLowUsd: null, costHighUsd: null },
+            dreamId: "d-9",
+            state: "ready",
+            holdReason: "",
+            error: "",
+            model: "claude-sonnet-5-5",
+            inputTokens: 100,
+            outputTokens: 20,
+            costUsd: null,
+            capsHit: [],
+            ops: [{ op: "add", file: "notes.md", reason: "a standing preference", flags: [], applied: false }],
+            checks: { approved: 1, refused: 0, unchecked: 0 },
+            reason: null,
+            canRun: false,
+            canApply: true,
+            canRevert: false,
+        };
+        const dreaming = { version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "claude-sonnet-5-5", priced: false }, jobs: [job] };
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming }
+                : u.endsWith("/api/v1/move-in/dream/action")
+                  ? { ok: false, error: "files changed since the pass read them: notes.md", stale: ["notes.md"] }
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Apply pass" }));
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("files changed since the pass read them: notes.md");
+        // Nothing was applied, so the same action is still offered for the retry.
+        expect(getByRole("button", { name: "Apply pass" })).toBeTruthy();
     });
 
     it("registers as a native pane tab with its label and icon", () => {

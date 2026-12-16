@@ -90,6 +90,7 @@ pub fn register_agent_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     crate::sagas::sensitive_window::register(engine, state);
     crate::sagas::agent_notice::register(engine, state);
     crate::sagas::pane_confirm::register(engine);
+    crate::sagas::turn_gate_answer::register(engine);
     crate::server::browser_sessions::register(engine, state);
     crate::sagas::deeplink_open::register(engine);
     crate::sagas::capture_mask::register(engine);

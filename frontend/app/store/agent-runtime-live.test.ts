@@ -16,6 +16,7 @@ const removeNotificationById = vi.fn();
 vi.mock("@/app/store/global", () => ({
     pushNotification: (...a: unknown[]) => pushNotification(...a),
     removeNotificationById: (...a: unknown[]) => removeNotificationById(...a),
+    workspace: () => ({ oid: "ws-1" }),
     atoms: { activeTabId: () => "active" },
     MOS: {
         makeORef: (_t: string, id: string) => id,
@@ -66,7 +67,28 @@ const createBlock = vi.fn(async (_def: unknown) => {
 });
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: (def: unknown) => createBlock(def) }));
 
-import { openAgentInActiveTab, sharedAgentRuntime, STARTING_NOTICE_AFTER_MS } from "./agent-runtime-live";
+const createTab = vi.fn(async (_ws: string, _name: string, _activate: boolean, _pinned: boolean) => {
+    order.push("createtab");
+    return "new-tab";
+});
+const closeTab = vi.fn(async (_ws: string, tabId: string) => {
+    order.push(`closetab:${tabId}`);
+});
+vi.mock("@/app/store/services", () => ({
+    WorkspaceService: {
+        CreateTab: (ws: string, name: string, activate: boolean, pinned: boolean) => createTab(ws, name, activate, pinned),
+        CloseTab: (ws: string, tabId: string) => closeTab(ws, tabId),
+    },
+}));
+vi.mock("@/app/store/tab-actions", () => ({
+    setActiveTab: async (tabId: string) => {
+        order.push(`tab:${tabId}`);
+    },
+}));
+const deleteLayoutModel = vi.fn((tabId: string) => order.push(`dellayout:${tabId}`));
+vi.mock("@/layout/index", () => ({ deleteLayoutModelForTab: (tabId: string) => deleteLayoutModel(tabId) }));
+
+import { openAgentInActiveTab, openAgentInNewTab, sharedAgentRuntime, STARTING_NOTICE_AFTER_MS } from "./agent-runtime-live";
 
 const row = (over: Partial<(typeof runtimeRows)[number]> = {}) => ({
     agent_id: "a1",
@@ -278,5 +300,51 @@ describe("openAgentInActiveTab", () => {
         await openAgentInActiveTab({ agent_id: "a1", name: "Ada" });
         expect(reveal).not.toHaveBeenCalled();
         expect(order).toEqual(["note:a1", "rpc:active"]);
+    });
+});
+
+describe("openAgentInNewTab", () => {
+    beforeEach(() => {
+        order.length = 0;
+        createTab.mockClear();
+        closeTab.mockClear();
+        deleteLayoutModel.mockClear();
+        runtimeRows = [];
+        blockMeta = undefined;
+        openResult = async () => ({ block_id: "b1" });
+    });
+
+    // #50143: srv reuses an existing pane for the open, so creating a tab first left it empty — one empty
+    // tab per repeated Open from Move in. An agent with a pane takes the existing-pane path instead.
+    it("creates no tab when the agent already has a pane, and opens that pane instead", async () => {
+        runtimeRows = [row({ block_id: "blk-1" })];
+        blockMeta = {};
+        await sharedAgentRuntime().load();
+        const why = await openAgentInNewTab({ agent_id: "a1", name: "Ada" });
+        expect(why).toBeUndefined();
+        expect(createTab).not.toHaveBeenCalled();
+        expect(order).toEqual(["note:a1", "rpc:active"]);
+    });
+
+    it("closes the tab it made when the open fails, so no empty tab is left behind", async () => {
+        runtimeRows = [row()];
+        await sharedAgentRuntime().load();
+        openResult = async () => {
+            throw new Error("CLI_NOT_AVAILABLE");
+        };
+        const why = await openAgentInNewTab({ agent_id: "a1", name: "Ada" });
+        expect(why).toBe("CLI_NOT_AVAILABLE");
+        expect(closeTab).toHaveBeenCalledWith("ws-1", "new-tab");
+        expect(deleteLayoutModel).toHaveBeenCalledWith("new-tab");
+        expect(order).toEqual(["note:a1", "createtab", "tab:new-tab", "rpc:new-tab", "closetab:new-tab", "dellayout:new-tab"]);
+    });
+
+    it("opens in the new tab and keeps it when the open succeeds", async () => {
+        runtimeRows = [row()];
+        await sharedAgentRuntime().load();
+        const why = await openAgentInNewTab({ agent_id: "a1", name: "Ada" });
+        expect(why).toBeUndefined();
+        expect(closeTab).not.toHaveBeenCalled();
+        expect(order).toEqual(["note:a1", "createtab", "tab:new-tab", "rpc:new-tab"]);
     });
 });

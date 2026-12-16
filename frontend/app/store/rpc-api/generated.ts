@@ -255,6 +255,7 @@ import type { CommandGlobalMemoryRevertData } from "@/types/rpc/CommandGlobalMem
 import type { CommandGlobalMemorySectionsData } from "@/types/rpc/CommandGlobalMemorySectionsData";
 import type { CommandGlobalMemorySetReachData } from "@/types/rpc/CommandGlobalMemorySetReachData";
 import type { CommandHideNamedAgentData } from "@/types/rpc/CommandHideNamedAgentData";
+import type { CommandHistoryLayerData } from "@/types/rpc/CommandHistoryLayerData";
 import type { CommandImportAgentDefinitionsData } from "@/types/rpc/CommandImportAgentDefinitionsData";
 import type { CommandImportAgentFromClawData } from "@/types/rpc/CommandImportAgentFromClawData";
 import type { CommandInputDraftData } from "@/types/rpc/CommandInputDraftData";
@@ -357,6 +358,7 @@ import type { CommandSkillUpsertData } from "@/types/rpc/CommandSkillUpsertData"
 import type { CommandSubprocessSpawnData } from "@/types/rpc/CommandSubprocessSpawnData";
 import type { CommandSupervisorSetModeData } from "@/types/rpc/CommandSupervisorSetModeData";
 import type { CommandToolDecisionData } from "@/types/rpc/CommandToolDecisionData";
+import type { CommandTurnGateAnswerData } from "@/types/rpc/CommandTurnGateAnswerData";
 import type { CommandUndoAgentEndpointData } from "@/types/rpc/CommandUndoAgentEndpointData";
 import type { CommandUnlinkAgentIdentityData } from "@/types/rpc/CommandUnlinkAgentIdentityData";
 import type { CommandUpdateAgentDefinitionData } from "@/types/rpc/CommandUpdateAgentDefinitionData";
@@ -719,6 +721,7 @@ import type { TowerPeerInfo } from "@/types/rpc/TowerPeerInfo";
 import type { TowerPeersResult } from "@/types/rpc/TowerPeersResult";
 import type { TowerSampleReq } from "@/types/rpc/TowerSampleReq";
 import type { TowerSnapshot } from "@/types/rpc/TowerSnapshot";
+import type { TurnGateAnswerResult } from "@/types/rpc/TurnGateAnswerResult";
 import type { UndoAgentEndpointResult } from "@/types/rpc/UndoAgentEndpointResult";
 import type { UninstallReq } from "@/types/rpc/UninstallReq";
 import type { UninstallResult } from "@/types/rpc/UninstallResult";
@@ -2522,6 +2525,10 @@ export const GeneratedApi = {
   DreamsMetricsCommand(client: RpcClient, data: CommandDreamsMetricsData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
     return client.rpcCall("agent:memory:dreams_metrics", data, opts);
   },
+  // command "agent:memory:history_layer"
+  HistoryLayerCommand(client: RpcClient, data: CommandHistoryLayerData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
+    return client.rpcCall("agent:memory:history_layer", data, opts);
+  },
   // command "agent:memory:dream_get"
   DreamGetCommand(client: RpcClient, data: CommandDreamGetData, opts?: RpcOpts): Promise<DreamGetResult> {
     return client.rpcCall("agent:memory:dream_get", data, opts);
@@ -3402,6 +3409,14 @@ export const GeneratedApi = {
   // command "tower.sample"
   TowerSampleCommand(client: RpcClient, data: TowerSampleReq, opts?: RpcOpts): Promise<TowerSnapshot> {
     return client.rpcCall("tower.sample", data, opts);
+  },
+  // command "turn.gate.answer"
+  TurnGateAnswerCommand(
+    client: RpcClient,
+    data: CommandTurnGateAnswerData,
+    opts?: RpcOpts
+  ): Promise<TurnGateAnswerResult> {
+    return client.rpcCall("turn.gate.answer", data, opts);
   },
   // command "unlinkagentidentity"
   UnlinkAgentIdentityCommand(

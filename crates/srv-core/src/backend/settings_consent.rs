@@ -22,6 +22,7 @@ pub const PERSON_ONLY: &[&str] = &[
     "network:remote_ops",
     "jekt:tokenless_sends",
     "jekt:require_sealed",
+    "turn_gate",
     "term:localshellpath",
     "term:localshellopts",
     "cmd:env",
@@ -116,6 +117,16 @@ mod tests {
         let write = json!({"jekt:tokenless_sends": true});
         let error = refuse_unless_person(&agent, write.as_object().unwrap()).unwrap_err();
         assert!(error.contains("jekt:tokenless_sends"), "{error}");
+        assert!(refuse_unless_person(&RpcContext::operator_for_tests(), write.as_object().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn the_turn_gate_setting_is_the_persons_to_change() {
+        // An agent that a message needing the person marked must not turn the gate off, or down to counting only.
+        let agent = RpcContext { agent_id: "korp".into(), operator_proven: true, ..Default::default() };
+        let write = json!({"turn_gate": "off"});
+        let error = refuse_unless_person(&agent, write.as_object().unwrap()).unwrap_err();
+        assert!(error.contains("turn_gate"), "{error}");
         assert!(refuse_unless_person(&RpcContext::operator_for_tests(), write.as_object().unwrap()).is_ok());
     }
 

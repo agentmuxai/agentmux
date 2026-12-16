@@ -7,6 +7,8 @@ import { For, Show, type Accessor, type JSX } from "solid-js";
 import { usePaneOverlay } from "@/app/platform/pane-overlay";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
 import { Button, Tag, TextInput } from "@/app/element/ui";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 import { t } from "@/app/i18n/i18n";
 import type { AskUserQuestionItem, AskUserQuestionOption, AskUserQuestionRequest } from "../../../agent-model/types";
 import { recommendedOptions } from "./question-panel-model";
@@ -36,7 +38,6 @@ function QuestionHeader(props: QuestionViewProps): JSX.Element {
     const s = props.s;
     return (
         <div class="agent-question-panel-header">
-            <span class="agent-question-panel-icon" aria-hidden="true">❓</span>
             <span class="agent-question-panel-title">{t("questionPanel.asking")}</span>
             <Show when={s.queueDepth() > 1}>
                 <span class="agent-question-panel-queue">{t("questionPanel.more", { n: s.queueDepth() - 1 })}</span>
@@ -131,7 +132,7 @@ function QuestionActions(props: QuestionViewProps): JSX.Element {
                 {t("questionPanel.acceptRecommended")}
             </Button>
             <Button
-                tone="attention"
+                tone="accent"
                 class="agent-question-panel-btn agent-question-panel-btn--submit"
                 disabled={!a.allAnswered()}
                 onClick={() => a.submit()}
@@ -151,6 +152,7 @@ export function QuestionPanelBody(props: QuestionViewProps & { r: AskUserQuestio
             <div
                 ref={(el) => (s.rootEl = el)}
                 class="agent-question-panel"
+                data-prompt-class={promptClassOf("agent.question")}
                 data-toast-avoid
                 data-operator-only=""
                 data-operator-answers=""
@@ -160,6 +162,7 @@ export function QuestionPanelBody(props: QuestionViewProps & { r: AskUserQuestio
                 onPointerEnter={activity.onPointerEnter}
                 onPointerMove={activity.onPointerMove}
             >
+                <PromptHeader class={promptClassOf("agent.question")} />
                 <QuestionHeader {...props} />
 
                 {/* Scrollable middle region — header (above) and actions

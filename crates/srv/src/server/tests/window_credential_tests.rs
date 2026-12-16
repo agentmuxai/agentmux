@@ -71,6 +71,39 @@ async fn the_service_route_takes_the_window_credential_and_the_instance_key() {
     assert_eq!(status_of("POST", "/agentmux/service", "not-a-key", CALL).await, StatusCode::UNAUTHORIZED);
 }
 
+async fn answer_of(key: &str, body: &str) -> serde_json::Value {
+    let req = Request::builder()
+        .uri("/agentmux/service")
+        .method("POST")
+        .header("X-AuthKey", key)
+        .header("Content-Type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let resp = build_router(test_state()).oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap()
+}
+
+const HOST_SECRET: &str = "test-host-reg-secret";
+
+#[tokio::test]
+async fn the_host_secret_opens_the_service_route_for_the_methods_the_host_calls_and_no_other() {
+    assert_eq!(answer_of(HOST_SECRET, CALL).await["success"], true, "a method the host calls");
+    let unlisted = r#"{"service":"window","method":"AMethodNoListNames","args":[]}"#;
+    let other = answer_of(HOST_SECRET, unlisted).await;
+    assert_ne!(other["success"], true);
+    assert!(other["error"].as_str().unwrap_or("").starts_with("FORBIDDEN"), "{other}");
+    // The window's own credential is not refused it (the method is simply unknown), so the refusal is the host's alone.
+    let window = answer_of(window_key(), unlisted).await;
+    assert!(!window["error"].as_str().unwrap_or("").starts_with("FORBIDDEN"), "{window}");
+}
+
+#[tokio::test]
+async fn the_host_secret_opens_no_other_route() {
+    assert_eq!(status_of("GET", "/agentmux/discovery", HOST_SECRET, "").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(status_of("GET", "/ws", HOST_SECRET, "").await, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn the_window_credential_opens_no_other_route() {
     assert_eq!(status_of("GET", "/agentmux/discovery", "test-secret-key", "").await, StatusCode::OK);

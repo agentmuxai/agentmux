@@ -1,5 +1,54 @@
 # AgentMux Version History
 
+## 0.60.81 — 2026-12-15
+
+- Sign-in polish: the sign-in notice no longer names a Log in button, a DeepSeek Harness agent's model chip shows the model and not its JSON pair, and the sign-in link box scrolls so Cancel stays in view in a narrow pane
+- Dreams: a daily snapshot of what each agent's memory holds and what its Dreams did, and the agent:memory:dreams_metrics command that reads it
+- fix(srv): track stalled writes on every WebSocket send path
+- Opening a pane that is slow to show no longer fails with "the tab did not show it in time": the request keeps waiting and says what it waits for
+- Handing a pane to another window waits for its answer as long as that window is open, and names it when the window closes, instead of giving up after 2 s
+- Find in an agent pane: the current match is a strong amber highlight on the matched text only, other matches a light wash, the row is no longer tinted, a brief ring marks the jump (not with reduced motion), a match in a shut tool opens it, and the bar says when a match cannot be shown
+- A compaction before a model switch is waited for however long it takes, and ends only when it reports, ends without finishing, or never starts
+- srv: the stall watch starts three probes (file, stderr, blocking pool) at a stall and logs how long each took
+- A streamed browser pane keeps asking for a slow-starting browser instead of giving up after six minutes; the server's own error still ends a failed start
+- Memory has a Metrics section: what each agent's memory holds, how much repeats, and what its Dreams passes did, over 7, 30 or 90 days
+- docs: add reviewer-only project context
+- docs: point contributors at the reviewer-only project context
+- Deleting an agent pauses its scheduled jobs; a leader can pause or delete the jobs of agents it leads, and anyone can stop a job whose agents are all deleted
+- A job run's cost no longer includes the history of a session the agent resumed
+- srv: the history layer's store (topics, versioned entries, undo) and the check that an entry's link and quote are real; no visible change
+- srv: the history dream's chunker: cuts a session by time range under the input cap, newest sessions first, within a night's budget; no visible change
+- fix(mcp): clamp Terminal waits for clients with short tool-call timeouts
+- srv: the history dream's prompt and answer check (every entry's link and quote verified before it is kept); no visible change
+- srv: a history dream chunk is run and its kept entries recorded in the layer under the pass (no model call of its own, no visible change)
+- A stalled frontend's renderer is only terminated when its process is a Chromium renderer, never another process that shares its process number
+- The app's own channels (the socket and the service route) take only the window's credential, the host's registration secret and the launcher's client credential; the key an agent's tools carry no longer opens them
+- The first-run introduction now opens with 'Here are a few ways to get the most out of me:'
+- The composer shows the account address for Muse, Copilot and Grok sign-ins, and says Muse account (email unknown) when there is none
+- fix(move-in): a stale memory revert keeps the undo retryable instead of marking the plan undone
+- Muse Code agents now start with AgentMux's tools working: the agentmux MCP server is given the agent's address and key
+- fix(move-in): count partly_applied memory passes as ran and keep ran/waiting disjoint in the summary
+- A Muse Code pane on Windows now says when the agent's shell can't run because its sandbox needs a one-time setup
+- The Editor's Markdown preview has find: Ctrl+F opens the agent pane's find bar over it, the current match is highlighted and scrolled to, with a count
+- Move in: keep the inventory table inside its panel at narrow widths and high zoom so the pane never scrolls sideways
+- A Muse Code agent's row now shows the model Muse actually runs, not the one its definition asked for
+- fix(move-in): plural counts and remaining-aware Create in the ready panel, error tone for failures
+- srv: a history pass reads an agent's ended sessions newest first under a budget and records each chunk it read (no model call of its own, no visible change)
+- Creating a Muse Code agent now says what Muse's sandbox needs on this computer and whether it needs administrator rights, with a button on Windows that runs the one-time setup
+- On Windows the Muse Code notice says when the sandbox is already set up, and can check again after the setup
+- The agent pane's sign-in, usage-limit and error banner reads as one block with the actions on one row at every pane width
+- The Muse Code sandbox note also shows on the install step, before Muse is installed
+- fix(move-in): report a stale apply or revert as unsuccessful, naming the changed files
+- A parked agent keeps its place in the layout through a restart, so a reopened window shows it
+- feat(google): Gmail for early users on a Google client of its own, with a plain warning before Google's screen
+- Browser requests are cards coloured by type (Blocked, Confirm, Allow, Your turn, Question, Notice), and a hand-off's Done asks "Did you finish?" when nothing in the page has changed
+- Supervisor: a turn that was not judged says why (the judge's failure, the stopped agent), a stuck flag no longer measures against a usual turn under a minute, and a continue for a stopped agent says its agent had stopped
+- Move in Open: reuse the agent's existing pane instead of creating an empty tab, and close the new tab when the open fails
+- srv: history dreaming (off by default, setting dreams:history): a night's pass reads an agent's finished conversations, secrets removed, through AgentMux's private cloud route and records what they show in the history layer
+- An agent that a message AgentMux could not prove reached is marked, and in shadow mode (the default) the dangerous calls it would be refused are counted; nothing is refused until the setting turn_gate is enforce
+- fix(move-in): include the SQLite WAL sidecar in the ongoing source stamp
+- A slow saga or harness switch finishes instead of being cancelled by a clock
+
 ## 0.60.80 — 2026-12-15
 
 - Status bar: a dreams item shows the dreams that run and the agents counting down to retirement

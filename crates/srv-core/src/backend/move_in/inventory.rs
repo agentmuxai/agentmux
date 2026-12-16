@@ -178,7 +178,9 @@ pub fn scan(request: &Request) -> Inventory {
 }
 
 /// A cheap read-only stamp of every source file the request would read: path, size and modified time. The
-/// ongoing watcher skips a scan when the stamp is unchanged.
+/// ongoing watcher skips a scan when the stamp is unchanged. A SQLite store in WAL mode (Cursor, OpenCode)
+/// can change only its `-wal` sidecar while the database file's size and time stand still, so a present
+/// sidecar contributes its own stamp beside its database; a missing one contributes nothing.
 pub fn source_stamp(request: &Request) -> String {
     let wanted: Vec<Tool> = if request.tools.is_empty() { Tool::ALL.to_vec() } else { request.tools.clone() };
     let stores = stores::discover(&request.home);
@@ -193,19 +195,27 @@ pub fn source_stamp(request: &Request) -> String {
             if excluded(&source, &request.exclusions) {
                 continue;
             }
-            let meta = std::fs::metadata(&source).ok();
-            let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-            let mtime = meta
-                .as_ref()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
-            parts.push(format!("{}:{len}:{mtime}", source.to_string_lossy()));
+            parts.push(file_stamp(&source).unwrap_or_else(|| format!("{}:0:0", source.to_string_lossy())));
+            let wal = PathBuf::from(format!("{}-wal", source.to_string_lossy()));
+            if let Some(stamp) = file_stamp(&wal) {
+                parts.push(stamp);
+            }
         }
     }
     parts.sort();
     parts.join("|")
+}
+
+/// One file's stamp part: its path, size and modified time in milliseconds, or nothing when it cannot be read.
+fn file_stamp(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    Some(format!("{}:{}:{mtime}", path.to_string_lossy(), meta.len()))
 }
 
 /// One tool's part of a scan: its rows, the reasons it could not read some sources, and its panel line.
@@ -215,7 +225,8 @@ struct ToolScan {
     problems: Vec<Problem>,
 }
 
-/// Scan one tool's store: every session file it has, parsed, hashed, and deduplicated against `seen`.
+/// Scan one tool's store: every session file it has, parsed and hashed, then the keeper pass and the
+/// content dedupe against the shared `seen`, in that order (see below).
 fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen: &mut HashMap<String, String>) -> ToolScan {
     let mut rows: Vec<SessionRow> = Vec::new();
     let mut problems: Vec<Problem> = Vec::new();
@@ -243,7 +254,10 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
             continue;
         }
         let warnings = parsers::parse_into(tool, &source, &mut |session| {
-            rows.push(session_row(tool, &source, &session, seen));
+            if let Some(problem) = over_cap_problem(tool, &source, &session) {
+                problems.push(problem);
+            }
+            rows.push(session_row(tool, &source, &session));
         });
         match warnings {
             Ok(warnings) => {
@@ -272,8 +286,11 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
 
     // Cursor keeps one chat in two of its stores with different text (composer and search index), so the
     // content hash cannot see the pair. Every other tool's duplicates are caught by the hash, and two
-    // versions whose content differs are two versions the import keeps (§7.2).
+    // versions whose content differs are two versions the import keeps (§7.2). The keeper pass runs first:
+    // deduping by content first would record a hash against an index copy the keeper then drops, and the
+    // content only that copy carried would have no surviving row left to be imported from.
     dedupe_same_session(tool, &mut rows);
+    dedupe_by_content(&mut rows, seen);
     let paths = store
         .map(|s| s.paths.clone())
         .unwrap_or_default()
@@ -302,6 +319,21 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
         projects: projects.keys().cloned().collect(),
     };
     ToolScan { line, rows, problems }
+}
+
+/// A session longer than the per-session cap is read only partly: its row stays parsed (the kept prefix is
+/// real) but the loss is listed, never a silent full success (#50069).
+fn over_cap_problem(tool: Tool, source: &Path, session: &Session) -> Option<Problem> {
+    (session.dropped_messages > 0).then(|| Problem {
+        tool: tool.id().to_string(),
+        path: source.to_string_lossy().into_owned(),
+        reason: format!(
+            "only the first {} of {} messages could be read; the rest were dropped at the per-session cap",
+            session.messages.len(),
+            session.messages.len() + session.dropped_messages
+        ),
+        report: None,
+    })
 }
 
 /// The same conversation can live in two of Cursor's stores: a chat in its composer database and again in
@@ -333,13 +365,27 @@ fn dedupe_same_session(tool: Tool, rows: &mut [SessionRow]) {
     }
 }
 
-/// A parsed session's row: its hash decides whether it is the first copy or a duplicate.
-fn session_row(tool: Tool, source: &Path, session: &Session, seen: &mut HashMap<String, String>) -> SessionRow {
+/// Content dedupe over the rows that survive the keeper pass, in scan order: the first copy of each content
+/// hash stays parsed and later copies are skipped as duplicates of it. `seen` is shared across tools, as
+/// the scan order is, so a hash is only ever recorded against a surviving row.
+fn dedupe_by_content(rows: &mut [SessionRow], seen: &mut HashMap<String, String>) {
+    for r in rows.iter_mut() {
+        if r.state != RowState::Parsed {
+            continue;
+        }
+        let Some(hash) = r.content_hash.clone() else { continue };
+        let path = r.path.clone();
+        if let Some(first) = seen.insert(hash, path) {
+            r.state = RowState::Skipped;
+            r.reason = Some(format!("duplicate of {first}"));
+        }
+    }
+}
+
+/// A parsed session's row, carrying its content hash for the dedupe pass in `scan_tool`.
+fn session_row(tool: Tool, source: &Path, session: &Session) -> SessionRow {
     let hash = session.content_hash();
-    let duplicate_of = seen.insert(hash.clone(), session.path.clone());
-    let state = if duplicate_of.is_some() { RowState::Skipped } else { RowState::Parsed };
-    let reason = duplicate_of.map(|p| format!("duplicate of {p}"));
-    let mut drawn = row(tool, source, session.bytes, state, Some(hash), reason.as_deref());
+    let mut drawn = row(tool, source, session.bytes, RowState::Parsed, Some(hash), None);
     let (started, ended) = session.date_range();
     drawn.session_id = session.session_id.clone();
     drawn.cwd = session.cwd.clone();
@@ -545,6 +591,34 @@ mod tests {
         assert_eq!(report.error, None);
     }
 
+    // #50069: a session longer than the per-session cap keeps its parsed prefix row but is listed as not
+    // fully read — never reported as a silent, complete parse.
+    #[test]
+    fn a_session_over_the_message_cap_is_listed_as_partly_read() {
+        use crate::backend::move_in::session::MAX_SESSION_MESSAGES;
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join(".claude").join("projects").join("-work-site");
+        std::fs::create_dir_all(&projects).unwrap();
+        let line = r#"{"type":"user","sessionId":"s1","cwd":"/work/site","timestamp":"2026-12-01T10:00:00.000Z","message":{"role":"user","content":"hello"}}"#;
+        let mut text = String::with_capacity((line.len() + 1) * (MAX_SESSION_MESSAGES + 3));
+        for _ in 0..MAX_SESSION_MESSAGES + 3 {
+            text.push_str(line);
+            text.push('\n');
+        }
+        std::fs::write(projects.join("s1.jsonl"), text).unwrap();
+        let inv = scan(&request(dir.path(), 1));
+        assert_eq!(inv.sessions.len(), 1);
+        assert_eq!(inv.sessions[0].state, RowState::Parsed, "the kept prefix is a real parsed row");
+        assert_eq!(inv.sessions[0].messages, MAX_SESSION_MESSAGES);
+        assert_eq!(inv.summary.failed, 0);
+        assert_eq!(inv.problems.len(), 1, "the dropped tail is listed, not silent: {:?}", inv.problems);
+        assert!(
+            inv.problems[0].reason.contains(&format!("of {} messages", MAX_SESSION_MESSAGES + 3)),
+            "{}",
+            inv.problems[0].reason
+        );
+    }
+
     #[test]
     fn an_empty_store_gives_an_empty_inventory_not_an_error() {
         let dir = tempfile::tempdir().unwrap();
@@ -632,6 +706,30 @@ mod tests {
     }
 
     #[test]
+    fn the_keeper_pass_runs_before_content_dedupe_so_no_content_is_lost() {
+        // Index copies A and B carry the same content (hash H) under different session ids; the composer
+        // copy of A carries different text (hash J). Deduping by content first would skip B as a duplicate
+        // of index A, then the keeper would drop index A for the composer — and H would have no parsed copy
+        // left. With the keeper first, B is the surviving copy of H.
+        let mut rows = vec![
+            row(Tool::Cursor, Path::new("/h/conversation-search.db"), 10, RowState::Parsed, Some("H".into()), None),
+            row(Tool::Cursor, Path::new("/h/conversation-search.db"), 10, RowState::Parsed, Some("H".into()), None),
+            row(Tool::Cursor, Path::new("/h/state.vscdb"), 10, RowState::Parsed, Some("J".into()), None),
+        ];
+        rows[0].session_id = "a".into();
+        rows[1].session_id = "b".into();
+        rows[2].session_id = "a".into();
+        let mut seen: HashMap<String, String> = HashMap::new();
+        dedupe_same_session(Tool::Cursor, &mut rows);
+        dedupe_by_content(&mut rows, &mut seen);
+        assert_eq!(rows[0].state, RowState::Skipped, "the index copy of a is dropped for the composer");
+        assert_eq!(rows[1].state, RowState::Parsed, "the other copy of H survives and is imported");
+        assert_eq!(rows[2].state, RowState::Parsed, "the composer copy of a is kept");
+        assert_eq!(seen.get("H").map(String::as_str), Some("/h/conversation-search.db"));
+        assert_eq!(seen.get("J").map(String::as_str), Some("/h/state.vscdb"));
+    }
+
+    #[test]
     fn two_versions_of_one_conversation_elsewhere_are_both_kept() {
         // Export snapshots can carry the same conversation id with different content: that is a newer
         // version of the conversation, which the import keeps, not Cursor's duplicated chat.
@@ -693,4 +791,31 @@ mod tests {
     }
 
     const AIDER: &str = "# aider chat started at 2026-05-20 10:00:00\n\n#### add a test\n\n> Tokens: 1k sent\n\n#### now the fix\n";
+
+    #[test]
+    fn the_stamp_changes_when_only_the_wal_sidecar_changes() {
+        // A Cursor store is a SQLite database in globalStorage; in WAL mode new messages can land only in
+        // its `-wal` sidecar, so the ongoing watcher must see the stamp move (and must not require one).
+        let dir = tempfile::tempdir().unwrap();
+        let storage = dir.path().join(".config").join("Cursor").join("User").join("globalStorage");
+        std::fs::create_dir_all(&storage).unwrap();
+        let db = storage.join("state.vscdb");
+        std::fs::write(&db, b"main database").unwrap();
+        let mut req = request(dir.path(), 1);
+        req.tools = vec![Tool::Cursor];
+
+        let before = source_stamp(&req);
+        assert!(before.contains("state.vscdb"), "{before}");
+        assert_eq!(source_stamp(&req), before, "no sidecar, no change: the stamp is stable");
+
+        let wal = storage.join("state.vscdb-wal");
+        std::fs::write(&wal, b"new messages").unwrap();
+        let with_wal = source_stamp(&req);
+        assert_ne!(with_wal, before, "an appearing sidecar changes the stamp");
+        assert!(with_wal.contains("state.vscdb-wal"), "{with_wal}");
+
+        std::fs::write(&wal, b"new messages, and more").unwrap();
+        assert_ne!(source_stamp(&req), with_wal, "a changed sidecar changes the stamp while the database stands still");
+        assert_eq!(std::fs::read(&db).unwrap(), b"main database", "the test never touched the database file");
+    }
 }

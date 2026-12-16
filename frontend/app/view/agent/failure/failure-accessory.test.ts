@@ -88,7 +88,7 @@ describe("failureToRow", () => {
         login?.onClick();
         expect(on._calls.loginAgain).toBe(1);
 
-        const terminal = action(row, "Login via terminal");
+        const terminal = action(row, "Sign in with terminal");
         expect(terminal).toBeTruthy();
         expect(terminal?.primary).toBeFalsy();
         terminal?.onClick();
@@ -349,7 +349,7 @@ describe("auth row: pre-launch vs post-turn (PLAN_LOGIN_CTA_SURFACE_CONSOLIDATIO
         const labels = (turnAttempted: boolean) =>
             failureToRow(authFailure(), mkView({ turnAttempted }), mkActions())
                 .actions.map((a) => a.label);
-        expect(labels(false)).toContain("Login via terminal");
+        expect(labels(false)).toContain("Sign in with terminal");
         expect(labels(false)).toContain("Connectors → Accounts");
         expect(labels(true)).toEqual(
             labels(false).map((l) => (l === "Log in" ? "Login Again" : l)),

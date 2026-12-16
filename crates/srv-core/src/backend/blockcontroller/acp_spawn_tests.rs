@@ -129,6 +129,22 @@ async fn a_switch_is_sent_as_plain_text_and_ends_when_the_harness_answers() {
     assert!(c.inner.lock().unwrap().option_switches.is_empty(), "nothing is left waiting");
 }
 
+/// A harness that takes longer than 15 s is waited for: the switch ends with its answer, not with a clock.
+#[tokio::test(start_paused = true)]
+async fn a_slow_harness_still_answers_the_switch() {
+    let (c, r, mut rx) = grok_session();
+    let answered = grok_rows()[2].replace("\"id\":4", "\"id\":99");
+    let switch = c.switch_harness_option("model", "grok-4.6");
+    let harness = async {
+        let sent: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(70)).await;
+        r.handle_line(answered.replace("\"id\":99", &format!("\"id\":{}", sent["id"])));
+    };
+    let (result, ()) = tokio::join!(switch, harness);
+    assert_eq!(result, Ok(()));
+    assert!(c.inner.lock().unwrap().option_switches.is_empty(), "nothing is left waiting");
+}
+
 #[tokio::test]
 async fn the_harness_refusing_a_switch_gives_its_reason() {
     let (c, r, mut rx) = grok_session();

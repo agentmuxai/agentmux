@@ -18,6 +18,7 @@ use super::dream_prompt::{tokens_at, Caps};
 use super::dream_proposal::{label, MIN_QUOTE_CHARS};
 use super::dream_record::RecordLine;
 use crate::backend::storage::history_layer::Topic;
+use agentmux_common::redact::redact_secrets;
 
 /// The most entries one chunk's answer may carry.
 pub const MAX_ENTRIES: usize = 12;
@@ -123,7 +124,10 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     if let Some(bad) = input.lines.iter().find(|l| l.label != label::PERSON && l.label != label::AGENT) {
         return Err(Refused::UntrustedLine(bad.label.to_string()));
     }
-    let lines: Vec<&RecordLine> = input.lines.iter().filter(|l| !l.text.trim().is_empty()).collect();
+    // Everything sent is scrubbed of secrets first (SPEC_DREAMS_V2 §4.5). `carried` holds the scrubbed text, so an entry's
+    // quote is checked against what the model saw and no secret reaches the layer.
+    let scrubbed: Vec<RecordLine> = input.lines.iter().map(|l| RecordLine { text: redact_secrets(&l.text), ..l.clone() }).collect();
+    let lines: Vec<&RecordLine> = scrubbed.iter().filter(|l| !l.text.trim().is_empty()).collect();
     if lines.is_empty() {
         return Err(Refused::Nothing);
     }

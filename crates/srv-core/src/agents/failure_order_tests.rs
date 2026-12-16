@@ -294,3 +294,12 @@ fn a_real_rejection_beside_a_copilot_feature_refusal_is_still_a_sign_in_failure(
     let said = "Error: 403 \"unauthorized: not authorized to use this Copilot feature\"\n401 Unauthorized";
     assert_eq!(class_of(said), FailureClass::Auth);
 }
+
+/// Vertex's 429 comes as a warning reply from agy or as an error: busy, and the same call goes through a little later.
+#[test]
+fn vertexs_resource_exhausted_is_a_rate_limit_a_retry_can_clear() {
+    for text in ["\u{26a0} Resource exhausted. Please try again later", "429 RESOURCE_EXHAUSTED: Resource exhausted. Please try again later"] {
+        let f = classify(None, None, text, None);
+        assert_eq!((f.code, f.retryable), (FailureClass::RateLimited, true), "{text}");
+    }
+}

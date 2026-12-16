@@ -97,6 +97,26 @@ impl ServiceResponse {
     }
 }
 
+/// The credential the host shows srv's service route: its registration secret, once it holds one (the launcher gives it at start).
+/// srv admits the instance key on that route for almost nothing (`SPEC_WINDOW_OWN_CREDENTIAL_2026_11_25.md`, G5), so every service
+/// call of the host goes through [`host_credential`].
+static HOST_CREDENTIAL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Keep the registration secret to show the service route with.
+pub(crate) fn hold_host_credential(secret: &str) {
+    *HOST_CREDENTIAL.lock().unwrap_or_else(|e| e.into_inner()) = secret.to_string();
+}
+
+/// What the host shows the service route: the registration secret it holds, else `fallback` (the instance key, for a host started
+/// with no registration secret of its own).
+pub(crate) fn host_credential(fallback: &str) -> String {
+    credential_or(&HOST_CREDENTIAL.lock().unwrap_or_else(|e| e.into_inner()), fallback)
+}
+
+fn credential_or(held: &str, fallback: &str) -> String {
+    if held.is_empty() { fallback } else { held }.to_string()
+}
+
 /// Build the `/agentmux/service` request body. `uicontext` is always
 /// `null` from the host — it has no UI context of its own to attach.
 pub(crate) fn service_body(service: &str, method: &str, args: serde_json::Value) -> String {
@@ -130,7 +150,7 @@ pub(crate) fn service_call(
          Connection: close\r\n\
          \r\n\
          {}",
-        auth_key,
+        host_credential(auth_key),
         body.len(),
         body
     );
@@ -164,6 +184,12 @@ mod tests {
         assert_eq!(v["method"], "GetWindow");
         assert_eq!(v["args"], serde_json::json!(["w1"]));
         assert!(v["uicontext"].is_null());
+    }
+
+    #[test]
+    fn the_host_shows_the_service_route_its_registration_secret_and_the_key_only_when_it_has_none() {
+        assert_eq!(credential_or("registration-secret", "instance-key"), "registration-secret");
+        assert_eq!(credential_or("", "instance-key"), "instance-key");
     }
 
     #[test]

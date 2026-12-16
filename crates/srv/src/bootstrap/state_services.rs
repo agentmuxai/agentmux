@@ -20,6 +20,8 @@ pub fn install_state_hooks(state: &AppState) {
     // window that connects: a Headless host with no browser open has no connection, and approving an upgrade there was refused
     // with "can't be run from here yet". (Each connection registers them again; the first registration stays.)
     crate::sagas::sensitive_runners::register_all();
+    // The agents a message that needs the person marked stay marked across a restart (`turn_gate`).
+    crate::server::turn_gate_layer::start(state);
     // Sends and lookups to another machine on the LAN are checked against this machine's own records before they leave.
     crate::server::lan_gate::start(state);
     // What waits for a peer of a shared conversation is tried again while the peer does not answer.
@@ -218,6 +220,7 @@ fn spawn_spend_services(state: &AppState) {
     backend::model_gateway::spend::attach(Arc::clone(&state.mstore));
     crate::server::spend_watch::start(state.clone());
     crate::server::move_in_watch::start(state.clone());
+    crate::server::assistant::start(state.clone());
 }
 
 /// Background-task rows end when their command exits, whose process is gone, or that nothing has reported on for a day

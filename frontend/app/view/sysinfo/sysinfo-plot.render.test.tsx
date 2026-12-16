@@ -300,6 +300,25 @@ describe("SingleLinePlot text zoom and placement", () => {
         expect(chartEl.style.getPropertyValue("--sysinfo-ylabel-w")).toBe("29px");
     });
 
+    it("keeps its y label elements from one draw to the next and writes only what changed", async () => {
+        const { container } = mountWith(1);
+        await vi.advanceTimersByTimeAsync(200);
+        const { opts } = made.charts[0];
+        opts.axes[1].values(null, [0, 50, 100]);
+        opts.hooks.draw[0](drawnPlot([]));
+        const first = [...container.querySelectorAll(".sysinfo-chart-ylabel")] as HTMLElement[];
+        const axis = container.querySelector(".sysinfo-chart-yaxis") as HTMLElement;
+        const changes: MutationRecord[] = [];
+        const watch = new MutationObserver((records) => changes.push(...records));
+        watch.observe(axis, { childList: true, subtree: true, attributes: true, characterData: true });
+        // A sample that moves nothing: the same elements, and no DOM change at all.
+        opts.hooks.draw[0](drawnPlot([]));
+        await Promise.resolve();
+        expect([...container.querySelectorAll(".sysinfo-chart-ylabel")]).toEqual(first);
+        expect(watch.takeRecords().concat(changes)).toHaveLength(0);
+        watch.disconnect();
+    });
+
     it("draws neither labels nor fade where a neighbour has them", async () => {
         const { container } = mountWith(1, { yLabels: false });
         await vi.advanceTimersByTimeAsync(200);

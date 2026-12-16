@@ -89,6 +89,10 @@ impl AcpStdoutReader {
         }
         let reply = if state.turn_over || state.turn_ended_by_error { std::mem::take(&mut self.watch.lock().unwrap().reply) } else { String::new() };
         if state.turn_ended_by_error {
+            // Only an error that answers a prompt: a refused handshake (`initialize`, `session/new`) is no turn to send again.
+            if state.turn_over && json.get("error").is_some_and(super::busy::busy_error) && self.answer_busy(&json.to_string()) {
+                return;
+            }
             if let Some(failure) = json.get("error").and_then(quota_failure).map(|f| self.named_for_account(f)) {
                 crate::backend::blockcontroller::persistent::surface_failure(
                     block_id,
@@ -103,6 +107,10 @@ impl AcpStdoutReader {
         // A cancelled or failed turn says nothing about the balance.
         let stop = json.pointer("/result/stopReason").and_then(Value::as_str);
         if state.turn_over && stop.is_some_and(|s| s != "cancelled" && s != "error") {
+            // The provider said it is busy (Vertex's 429): the turn is sent again after a wait, not taken for done.
+            if self.pane_provider().as_deref() == Some("agy") && super::busy::busy_reply(&reply) && self.answer_busy(&reply) {
+                return;
+            }
             // An answered turn whose whole answer is the gateway's refusal did not work: it shows as that, not as an agent at ease.
             if let Some(failure) = reply_failure(&reply).or_else(|| self.warned_limit(&reply)) {
                 crate::backend::blockcontroller::persistent::surface_failure(
@@ -115,6 +123,7 @@ impl AcpStdoutReader {
                 return;
             }
             crate::backend::blockcontroller::core::persist_last_failure(block_id, None, &self.mstore_clone, &self.event_bus_clone);
+            self.watch.lock().unwrap().busy_attempts = 0;
             if let Some(mstore) = &self.mstore_clone {
                 crate::backend::route_credits::turn_succeeded(mstore, self.broker_clone.as_ref(), block_id);
             }

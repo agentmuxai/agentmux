@@ -102,14 +102,25 @@ pub enum Action {
     Done(String),
     /// The agent has done its part and waits on something outside it (what, in the string): send nothing.
     Wait(String),
-    /// The judge gave no usable verdict: send nothing, notify as usual.
-    NoVerdict,
+    /// The judge gave no usable verdict: send nothing, notify as usual. The string says why when it is known (empty: it is
+    /// not, and the decision says only that the turn was not judged).
+    NoVerdict(String),
+}
+
+impl Action {
+    /// This action, when it is "no verdict", with the reason the judge gave none.
+    pub fn explained(self, why: String) -> Action {
+        match self {
+            Action::NoVerdict(_) => Action::NoVerdict(why),
+            other => other,
+        }
+    }
 }
 
 /// The action for a verdict, after the limits (spec §3.4). `None` is no verdict.
 pub fn decide(state: &SupervisorState, mode: SupervisorMode, verdict: Option<(Verdict, &str)>, facts: &TurnFacts) -> Action {
     let Some((verdict, reason)) = verdict else {
-        return Action::NoVerdict;
+        return Action::NoVerdict(String::new());
     };
     match verdict {
         Verdict::Done => Action::Done(reason.to_string()),
@@ -120,6 +131,15 @@ pub fn decide(state: &SupervisorState, mode: SupervisorMode, verdict: Option<(Ve
             Some(why) => Action::Pause(why),
             None => Action::Continue { n: state.continuations + 1, reason: reason.to_string() },
         },
+    }
+}
+
+/// What a decision without a verdict says: the turn was not judged, and why when it is known.
+pub fn no_verdict_reason(why: &str) -> String {
+    if why.is_empty() {
+        "Couldn't judge this turn, so it stopped as usual.".to_string()
+    } else {
+        format!("Couldn't judge this turn, so it stopped as usual: {why}")
     }
 }
 
@@ -220,11 +240,7 @@ pub fn apply(state: &mut SupervisorState, action: &Action, verdict: Option<Verdi
         Action::Pause(why) => (SupervisorStatus::Paused, A::Paused, why.clone()),
         Action::Done(why) => (SupervisorStatus::Done, A::Done, why.clone()),
         Action::Wait(what) => (SupervisorStatus::Waiting, A::Waited, format!("Waiting: {what}")),
-        Action::NoVerdict => (
-            SupervisorStatus::Watching,
-            A::NoVerdict,
-            "Couldn't judge this turn, so it stopped as usual.".to_string(),
-        ),
+        Action::NoVerdict(why) => (SupervisorStatus::Watching, A::NoVerdict, no_verdict_reason(why)),
     };
     state.last_reply = facts.reply.clone();
     state.status = status;

@@ -280,6 +280,8 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15`](SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md) | SPEC: Connect an assistant: one remote MCP endpoint and one flow for any assistant a person uses (Claude Duet first), with Kanban tasks and dream passes | active | 2026-12-15 |  |
+| [`SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15`](SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md) | Spec: prompt cards coloured by type, so what the person must do is clear at a glance | active | 2026-12-15 |  |
 | [`SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14`](SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14.md) | SPEC: Connector OAuth tokens are sealed at rest with the Vault key | active | 2026-12-14 |  |
 | [`SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14`](SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14.md) | SPEC: The headless Vault key is protected by the machine where it can be | active | 2026-12-14 |  |
 | [`SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14`](SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md) | Pollination: knowledge moves from the agent that picked it up to the specialist who owns it, and a lost agent is pollinated, then retired | active | 2026-12-14 |  |
@@ -340,6 +342,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27`](SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md) | Dreams: AgentMux organizes agents' memory in the background, and the Memory tab records every pass | active | 2026-11-27 |  |
 | [`SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27`](SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md) | Minimize, maximize and close: one control path that paints first, with guards | active | 2026-11-27 |  |
 | [`SPEC_BACK_FORWARD_FOLLOW_THE_WHOLE_TRAIL_2026_11_26`](SPEC_BACK_FORWARD_FOLLOW_THE_WHOLE_TRAIL_2026_11_26.md) | Back and Forward follow the whole trail: pane selections and link-driven moves, one history per window | active | 2026-11-26 |  |
+| [`SPEC_SENSITIVE_JEKT_TURN_GATE_2026_11_26`](SPEC_SENSITIVE_JEKT_TURN_GATE_2026_11_26.md) | Spec: a turn marked by a message that needs the person cannot make dangerous calls until the person confirms | active | 2026-11-26 |  |
 | [`SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25`](SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25.md) | Spec: tear-off, the host arms the pane's picture at the press (#48707) | active | 2026-11-25 |  |
 | [`SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25`](SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25.md) | Spec: An agent adds or edits a Vault entry without asking the person; the history line is the record | active | 2026-11-25 |  |
 | [`SPEC_WINDOW_OWN_CREDENTIAL_2026_11_25`](SPEC_WINDOW_OWN_CREDENTIAL_2026_11_25.md) | Spec: the window's channel has its own credential | active | 2026-11-25 |  |

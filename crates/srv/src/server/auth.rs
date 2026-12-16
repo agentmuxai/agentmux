@@ -115,13 +115,19 @@ pub(super) async fn auth_middleware(
 
     match auth_key {
         Some(key) if secret_eq(key.as_bytes(), state.auth_key.as_bytes()) => {
+            // The app's own socket is not the instance key's (`channel_policy`).
+            if let Some(refusal) = socket_refusal(&req) {
+                return refusal;
+            }
             // Identity M4a: `caller_middleware` derives a `Caller` only for a
             // request marked as full-key authenticated — never by default.
             req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
+            // The service route decides what the instance key reaches, per method (`channel_policy`).
+            req.extensions_mut().insert(super::window_credential::Credential::Instance);
             next.run(req).await
         }
-        Some(key) => match super::window_credential::admits(&key, req.uri().path()) {
-            // The app's own credentials (migration step 1): admitted on their one route as the instance key is.
+        Some(key) => match admit_app_credential(&state, &key, req.uri().path()) {
+            // The app's own credentials: each is admitted on the route it is for.
             Some(credential) => {
                 req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
                 req.extensions_mut().insert(credential);
@@ -131,6 +137,30 @@ pub(super) async fn auth_middleware(
         },
         None => unauthorized(),
     }
+}
+
+/// A refusal of the instance key on the app's own socket, or `None` when it is admitted there (`channel_policy`).
+fn socket_refusal(req: &Request<Body>) -> Option<Response> {
+    if req.uri().path() != "/ws" {
+        return None;
+    }
+    let carries_host_proof = req.headers().contains_key(super::external_host::CONN_HEADER);
+    if super::channel_policy::socket_admits_instance_key(super::dispatch_guard::current_mode(), carries_host_proof) {
+        return None;
+    }
+    super::channel_policy::record_refusal("instance-key", "/ws", "upgrade");
+    Some((StatusCode::FORBIDDEN, Json(json!({"error": super::channel_policy::SOCKET_REFUSED}))).into_response())
+}
+
+/// The app's own credentials other than the instance key: the window's and the launcher's ([`super::window_credential::admits`]), and
+/// the host's registration secret on the service route.
+fn admit_app_credential(state: &AppState, presented: &str, path: &str) -> Option<super::window_credential::Credential> {
+    if let Some(credential) = super::window_credential::admits(presented, path) {
+        return Some(credential);
+    }
+    let known = state.host_reg_secret.as_deref().filter(|known| !known.is_empty())?;
+    (path == super::window_credential::SERVICE_ROUTE && secret_eq(presented.as_bytes(), known.as_bytes()))
+        .then_some(super::window_credential::Credential::Host)
 }
 
 /// A credential that is not the instance key: a container agent's grant or a host agent's, else refused.

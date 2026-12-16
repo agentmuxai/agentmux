@@ -7,6 +7,7 @@ import { Button } from "@/element/button";
 import { TextInput } from "@/app/element/ui";
 import { Markdown } from "@/element/markdown";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/element/modal";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
 import type { ModalCloseProps } from "@/app/store/modalmodel";
 import * as keyutil from "@/util/keyutil";
 import { fireAndForget } from "@/util/util";
@@ -167,7 +168,7 @@ const UserInputModal = (props: UserInputProps) => {
             onClose={() => sendErrResponse(s)}
             size="md"
         >
-            <ModalHeader title={t("userInput.title", { title: props.title, seconds: s.countdown() })} />
+            <ModalHeader title={t("userInput.title", { title: props.title, seconds: s.countdown() })} promptClass={promptClassOf("input.countdown")} />
             <ModalBody>
                 <div class="userinput-body">
                     <QueryText s={s} />

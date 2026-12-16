@@ -1213,6 +1213,15 @@
     }
   },
   {
+    "event": "turn:gate",
+    "payloadTs": {
+      "imports": [
+        "TurnGateView"
+      ],
+      "name": "TurnGateView"
+    }
+  },
+  {
     "event": "userattention",
     "payloadTs": {
       "imports": [

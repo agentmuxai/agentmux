@@ -1,0 +1,247 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// HistoryLayerManager: Memory → History (docs/specs/SPEC_DREAMS_V2_AUTONOMOUS_PASSES_AND_HISTORY_2026_12_09.md §5.7): what the
+// history dream understood of one agent's finished conversations, as its topics, its entries (each with the words it stands
+// on and where they were said) and the passes that wrote them. It is read only; it is also where the person is asked, once,
+// whether conversations may be read at all (they go to a model, so it is off until they say yes). Opening it calls no model.
+// reactive-coverage: one-shot the layer changes at most once a night, so the view reads it when it opens, when the agent changes
+// and on Refresh
+
+import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { Button, ConfirmPanel, EmptyState, Notice, PaneBody, PaneScroll, Pill, SectionHeader, Select } from "@/app/element/ui";
+import { formatLocale, t } from "@/app/i18n/i18n";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import { useAgentDefinitions } from "@/app/view/agent/components/agent-definition-hooks";
+import { countText } from "./dream-metrics-model";
+import { errorText } from "./dreams-model";
+import { blockerOf, entriesOf, kindLabelKey, parseLayer, rangeText, topicName, type HistoryAnswer, type HistoryEntry, type HistoryPass } from "./history-layer-model";
+import "./history-layer-manager.scss";
+
+const topicClass = (active: boolean): string => (active ? "history-topic is-active" : "history-topic");
+
+const when = (ms: number): string => (ms > 0 ? new Date(ms).toLocaleString(formatLocale()) : "");
+
+/** The first characters of a session's id: enough to tell sessions apart in a line. */
+const shortSession = (id: string): string => id.slice(0, 8);
+
+function EntryLine(props: { entry: HistoryEntry; topic: string }): JSX.Element {
+    const e = () => props.entry;
+    return (
+        <li class="history-entry">
+            <div class="history-entry-head">
+                <Pill>{t(kindLabelKey(e().kind))}</Pill>
+                <Show when={props.topic}>
+                    <span class="history-entry-topic">{props.topic}</span>
+                </Show>
+                <span class="history-entry-when">{when(e().created_at_ms)}</span>
+            </div>
+            <p class="history-entry-text">{e().text}</p>
+            <blockquote class="history-quote">{e().quote}</blockquote>
+            <span class="history-link">{t("memory.history.link", { range: rangeText(e()), session: shortSession(e().session_id) })}</span>
+        </li>
+    );
+}
+
+function PassLine(props: { pass: HistoryPass }): JSX.Element {
+    const p = () => props.pass;
+    return (
+        <li class="history-pass">
+            <span class="history-pass-when">{when(p().at_ms)}</span>
+            <span>{t("memory.history.pass.line", { done: p().done, chunks: p().chunks, entries: p().entries, dropped: p().dropped })}</span>
+            <Show when={p().failed > 0}>
+                <Pill tone="error">{t("memory.history.pass.failed", { count: p().failed })}</Pill>
+            </Show>
+            <Show when={p().held > 0}>
+                <Pill tone="warn">{t("memory.history.pass.held", { count: p().held })}</Pill>
+            </Show>
+            <span class="history-pass-tokens">{t("memory.dreams.tokens", { input: countText(p().input_tokens), output: countText(p().output_tokens) })}</span>
+        </li>
+    );
+}
+
+/**
+ * The one place the person is asked whether conversations may be read: the app's own in-pane confirm panel (never a window),
+ * with the answer to "what does yes do" under the question. "Not now" puts it away until the person asks for it again.
+ */
+function Ask(props: { answer: HistoryAnswer; failed: string | null; later: boolean; onTurnOn: () => Promise<void>; onLater: (later: boolean) => void }): JSX.Element {
+    const blocker = () => blockerOf(props.answer);
+    return (
+        <Show
+            when={blocker()}
+            fallback={
+                <Show
+                    when={!props.later}
+                    fallback={
+                        <Button density="compact" onClick={() => props.onLater(false)}>
+                            {t("memory.history.off.reopen")}
+                        </Button>
+                    }
+                >
+                    <ConfirmPanel
+                        title={t("memory.history.off.title")}
+                        confirmLabel={t("memory.history.off.turnOn")}
+                        cancelLabel={t("memory.history.off.later")}
+                        onConfirm={props.onTurnOn}
+                        onCancel={() => props.onLater(true)}
+                    >
+                        {t("memory.history.off.text")}
+                        <Show when={props.failed}>
+                            <span class="history-failed">{t("memory.history.off.failed", { error: props.failed })}</span>
+                        </Show>
+                    </ConfirmPanel>
+                </Show>
+            }
+        >
+            <Notice tone="warning" title={t("memory.history.blocked.title")}>
+                {t(blocker() === "dreams" ? "memory.history.blocked.dreams" : "memory.history.blocked.route")}
+            </Notice>
+        </Show>
+    );
+}
+
+/** What the layer holds: the topic index beside the entries, and the passes under them. */
+function Layer(props: { answer: HistoryAnswer; shown: HistoryEntry[]; topic: string | null; quiet: boolean; onTopic: (id: string | null) => void }): JSX.Element {
+    const a = () => props.answer;
+    return (
+        <>
+            <Show when={props.quiet && a().entries.length === 0 && a().history_on}>
+                <EmptyState icon="comments">{t("memory.history.empty")}</EmptyState>
+            </Show>
+            <Show when={a().entries.length > 0}>
+                <div class="history-layout">
+                    <ul class="history-topics" aria-label={t("memory.history.topics")}>
+                        <li>
+                            <Button variant="row" class={topicClass(props.topic === null)} onClick={() => props.onTopic(null)}>
+                                {t("memory.history.allTopics")}
+                            </Button>
+                        </li>
+                        <For each={a().topics}>
+                            {(tp) => (
+                                <li>
+                                    <Button variant="row" class={topicClass(props.topic === tp.id)} title={tp.description} onClick={() => props.onTopic(tp.id)}>
+                                        <span class="history-topic-name">{tp.name}</span>
+                                        <span class="history-topic-count">{tp.entries}</span>
+                                    </Button>
+                                </li>
+                            )}
+                        </For>
+                    </ul>
+                    <ul class="history-entries">
+                        <For each={props.shown}>{(e) => <EntryLine entry={e} topic={topicName(a(), e.topic_id)} />}</For>
+                    </ul>
+                </div>
+            </Show>
+            <Show when={a().passes.length > 0}>
+                <h3 class="history-heading">{t("memory.history.passes")}</h3>
+                <ul class="history-passes">
+                    <For each={a().passes}>{(p) => <PassLine pass={p} />}</For>
+                </ul>
+            </Show>
+        </>
+    );
+}
+
+export function HistoryLayerManager(): JSX.Element {
+    const [agents] = useAgentDefinitions();
+    const mine = createMemo(() =>
+        agents()
+            .filter((a) => a.is_seeded === 0)
+            .map((a) => ({ id: a.id, name: a.name || a.slug || a.id }))
+            .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+    );
+    const [agentId, setAgentId] = createSignal("");
+    const [answer, setAnswer] = createSignal<HistoryAnswer | null>(null);
+    const [loading, setLoading] = createSignal(false);
+    const [error, setError] = createSignal<string | null>(null);
+    const [topic, setTopic] = createSignal<string | null>(null);
+    const [later, setLater] = createSignal(false);
+    const [turnFailed, setTurnFailed] = createSignal<string | null>(null);
+    // Only the newest request's answer is kept: an agent changed twice quickly must not end on the first one's.
+    let latest = 0;
+
+    const load = (id: string): Promise<void> => {
+        const mine = ++latest;
+        setLoading(true);
+        setError(null);
+        return RpcApi.HistoryLayerCommand(TabRpcClient, { agent_id: id })
+            .then(
+                (r) => {
+                    if (mine === latest) setAnswer(parseLayer(r.answer));
+                },
+                (e) => {
+                    if (mine === latest) setError(errorText(e));
+                }
+            )
+            .finally(() => {
+                if (mine === latest) setLoading(false);
+            });
+    };
+
+    // The first agent is shown until the person picks another.
+    createEffect(() => {
+        if (!agentId() && mine().length > 0) setAgentId(mine()[0].id);
+    });
+    createEffect(() => {
+        const id = agentId();
+        if (!id) return;
+        setTopic(null);
+        void load(id);
+    });
+
+    const turnOn = async (): Promise<void> => {
+        setTurnFailed(null);
+        try {
+            await RpcApi.SetConfigCommand(TabRpcClient, { "dreams:history": true });
+            await load(agentId());
+        } catch (e) {
+            setTurnFailed(errorText(e));
+        }
+    };
+
+    const shown = createMemo(() => {
+        const a = answer();
+        return a ? entriesOf(a, topic()) : [];
+    });
+
+    return (
+        <PaneBody class="history-manager">
+            <SectionHeader class="history-header" title={t("memory.history.title")} count={answer()?.entries_total}>
+                <Show when={mine().length > 0}>
+                    <Select
+                        density="compact"
+                        ariaLabel={t("memory.history.agent")}
+                        value={agentId()}
+                        options={mine().map((a) => ({ value: a.id, label: a.name }))}
+                        onChange={setAgentId}
+                    />
+                </Show>
+                <Button density="compact" busy={loading()} disabled={!agentId()} title={t("memory.history.refreshTip")} onClick={() => load(agentId())}>
+                    {t("memory.history.refresh")}
+                </Button>
+            </SectionHeader>
+            <p class="history-explainer">{t("memory.history.explainer")}</p>
+            <Show when={error()}>
+                <Notice tone="danger">{t("memory.history.loadError", { error: error() })}</Notice>
+            </Show>
+            <Show when={answer()}>
+                {(a) => (
+                    <Show when={!a().history_on || blockerOf(a())}>
+                        <Ask answer={a()} failed={turnFailed()} later={later()} onTurnOn={turnOn} onLater={setLater} />
+                    </Show>
+                )}
+            </Show>
+            <PaneScroll>
+                <Show when={mine().length === 0}>
+                    <EmptyState icon="comments">{t("memory.history.noAgents")}</EmptyState>
+                </Show>
+                <Show when={answer()}>
+                    {(a) => <Layer answer={a()} shown={shown()} topic={topic()} quiet={!loading() && !error()} onTopic={setTopic} />}
+                </Show>
+            </PaneScroll>
+        </PaneBody>
+    );
+}
+
+HistoryLayerManager.displayName = "HistoryLayerManager";

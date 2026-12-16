@@ -8,7 +8,7 @@
 //! used most, and instructions only from corrections that recur across sessions. A private domain never gets a
 //! cloud model suggestion. Nothing is created here: the panel approves agents one at a time.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -95,19 +95,37 @@ pub struct ProposedAgent {
 }
 
 /// Propose an agent for every domain that is not skipped. `texts` holds the messages of the sessions already
-/// read, by session id; a session not there simply contributes no correction.
+/// read, by session id; a session not there simply contributes no correction. A domain folder that is not a
+/// usable directory on this host is not proposed as the workspace (see [`propose_with`]).
 pub fn propose(
     state: &DomainState,
     workspace_root: &str,
     taken: &[String],
     texts: &BTreeMap<String, Vec<Message>>,
 ) -> Vec<ProposedAgent> {
+    propose_with(state, workspace_root, taken, texts, &is_existing_dir)
+}
+
+/// [`propose`] with the folder-existence check supplied. Production passes the filesystem check (the
+/// proposal is made on the host that will run the agent, so a folder from another machine or since deleted
+/// is honestly `workspaceExists: false` with the fallback workspace); tests pass a predicate, so existing
+/// and missing folders need no real directories.
+pub fn propose_with<F>(
+    state: &DomainState,
+    workspace_root: &str,
+    taken: &[String],
+    texts: &BTreeMap<String, Vec<Message>>,
+    exists: &F,
+) -> Vec<ProposedAgent>
+where
+    F: Fn(&str) -> bool,
+{
     let mut used_names: Vec<String> = taken.iter().map(|n| n.to_lowercase()).collect();
     state
         .domains
         .iter()
         .filter(|domain| !domain.skipped)
-        .map(|domain| proposed(domain, workspace_root, &mut used_names, texts))
+        .map(|domain| proposed(domain, workspace_root, &mut used_names, texts, exists))
         .collect()
 }
 
@@ -211,14 +229,20 @@ pub fn texts_for(domains: &DomainState) -> BTreeMap<String, Vec<Message>> {
     texts
 }
 
-fn proposed(domain: &Domain, workspace_root: &str, used_names: &mut Vec<String>, texts: &BTreeMap<String, Vec<Message>>) -> ProposedAgent {
+fn proposed(
+    domain: &Domain,
+    workspace_root: &str,
+    used_names: &mut Vec<String>,
+    texts: &BTreeMap<String, Vec<Message>>,
+    exists: &dyn Fn(&str) -> bool,
+) -> ProposedAgent {
     let taken = std::mem::take(used_names);
     let names = suggestions(domain, &taken);
     *used_names = taken;
     used_names.extend(names.iter().map(|n| n.to_lowercase()));
     let name = names.first().cloned().unwrap_or_default();
     let general = domain.id == "general" || domain.key == "general";
-    let folder = is_folder(&domain.key);
+    let folder = exists(&domain.key);
     let (tool, model) = dominant_tool(domain);
     let pairs: Vec<(String, &[Message])> = domain
         .sessions
@@ -246,8 +270,17 @@ fn proposed(domain: &Domain, workspace_root: &str, used_names: &mut Vec<String>,
     }
 }
 
-/// Two or three names not already taken by an agent, picked by the domain so the proposal is stable.
+/// How far the numbered fallback searches before guaranteeing uniqueness with a hash suffix instead (#50129).
+const MAX_NUMBERED: u32 = 999;
+
+/// Two or three names not already taken by an agent, picked by the domain so the proposal is stable. Every name
+/// offered is checked against `taken` (which `propose` extends with each earlier domain's names, so domains
+/// sharing a key cannot be handed the same fallback) and against the names already in this list.
 fn suggestions(domain: &Domain, taken: &[String]) -> Vec<String> {
+    let taken: HashSet<String> = taken.iter().map(|t| t.to_lowercase()).collect();
+    let free = |name: &str, out: &[String]| {
+        !taken.contains(&name.to_lowercase()) && !out.iter().any(|n| n.eq_ignore_ascii_case(name))
+    };
     let start = seed(&domain.key) as usize % NAMES.len();
     let mut out = Vec::new();
     for step in 0..NAMES.len() {
@@ -255,16 +288,37 @@ fn suggestions(domain: &Domain, taken: &[String]) -> Vec<String> {
             break;
         }
         let name = NAMES[(start + step) % NAMES.len()].to_string();
-        let lower = name.to_lowercase();
-        if taken.iter().any(|t| t.to_lowercase() == lower) || out.contains(&name) {
-            continue;
+        if free(&name, &out) {
+            out.push(name);
         }
-        out.push(name);
     }
-    // Every suggestion taken (a large fleet): number them rather than propose nothing.
+    // Every base name taken (a large fleet): search numbered variants of each base name, in the same rotated
+    // order, until three unused ones are found — never emitting a name already taken (#50129).
     if out.is_empty() {
-        for number in 2..=4 {
-            out.push(format!("{}{number}", &NAMES[start]));
+        'search: for step in 0..NAMES.len() {
+            for number in 2..=MAX_NUMBERED {
+                if out.len() == MAX_NAMES {
+                    break 'search;
+                }
+                let name = format!("{}{number}", NAMES[(start + step) % NAMES.len()]);
+                if free(&name, &out) {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    // The bounded search found nothing (every variant taken too): a hash-suffixed name, still checked, so the
+    // proposal never repeats a name. The counter only ever rises past taken collisions, which a hash makes
+    // vanishingly unlikely to repeat.
+    if out.is_empty() {
+        let base = NAMES[start];
+        let mut number = 2;
+        while out.len() < MAX_NAMES {
+            let name = format!("{base}{number}-{}", short_hash(&domain.id));
+            if free(&name, &out) {
+                out.push(name);
+            }
+            number += 1;
         }
     }
     out
@@ -341,8 +395,12 @@ fn normalise(line: &str) -> String {
     line.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn is_folder(key: &str) -> bool {
-    key.starts_with('/') || key.as_bytes().get(1) == Some(&b':')
+/// Whether `key` names a folder this host can use as the workspace: it must look like a path and actually
+/// be a directory here. A historical working directory from another machine, or one since deleted, fails
+/// the second half even though its spelling is fine — its agent then falls back to a fresh folder under
+/// the workspace root, with the domain's own key kept as evidence in the domain record.
+fn is_existing_dir(key: &str) -> bool {
+    (key.starts_with('/') || key.as_bytes().get(1) == Some(&b':')) && std::fs::metadata(key).is_ok_and(|m| m.is_dir())
 }
 
 fn slug(name: &str) -> String {
@@ -418,7 +476,7 @@ mod tests {
             domain("general", "general", "General", vec![session("codex", "s2", None)]),
             Domain { skipped: true, ..domain("d-2", "/w/api", "Api", vec![session("codex", "s3", Some("/w/api"))]) },
         ]);
-        let proposal = propose(&state, "/home/u", &[], &BTreeMap::new());
+        let proposal = propose_with(&state, "/home/u", &[], &BTreeMap::new(), &|key: &str| key == "/w/site");
         assert_eq!(proposal.len(), 2, "the skipped domain is not proposed");
         let site = proposal.iter().find(|a| a.domain_id == "d-1").unwrap();
         assert!(site.included && site.workspace_exists);
@@ -428,6 +486,24 @@ mod tests {
         assert!(!general.included, "the general agent starts unchecked");
         assert_eq!(general.workspace, "/home/u/moved-in/general");
         assert!(!general.workspace_exists);
+    }
+
+    #[test]
+    fn a_missing_domain_folder_falls_back_to_a_fresh_workspace() {
+        // The folder's spelling is a path, but no such directory is usable on this host (deleted, or from
+        // another machine): the proposal must not claim it exists, and falls back under the root instead.
+        let state = state(vec![domain("d-1", "/gone/old-site", "Old Site", vec![session("claude_code", "s1", Some("/gone/old-site"))])]);
+        let missing = propose_with(&state, "/home/u", &[], &BTreeMap::new(), &|_| false);
+        assert!(!missing[0].workspace_exists);
+        assert_eq!(missing[0].workspace, "/home/u/moved-in/old-site");
+        let present = propose_with(&state, "/home/u", &[], &BTreeMap::new(), &|_| true);
+        assert!(present[0].workspace_exists);
+        assert_eq!(present[0].workspace, "/gone/old-site");
+        // The real check agrees with the disk.
+        let dir = tempfile::tempdir().unwrap();
+        assert!(is_existing_dir(&dir.path().to_string_lossy()));
+        assert!(!is_existing_dir(&dir.path().join("nope").to_string_lossy()));
+        assert!(!is_existing_dir("general"), "a non-path key is never a workspace folder");
     }
 
     #[test]
@@ -446,6 +522,43 @@ mod tests {
         assert_eq!(names.len(), MAX_NAMES);
         assert!(names.iter().all(|n| !taken.contains(n)), "{names:?}");
         assert_eq!(propose(&state, "/home/u", &taken, &BTreeMap::new())[0].names, names, "the same plan gives the same names");
+    }
+
+    // #50129: with every base name (and the first numbered variants) taken, the fallback keeps searching
+    // numbered variants — checking the caller's list and the names reserved by earlier domains sharing the
+    // "added" key — and still never repeats a name.
+    #[test]
+    fn fallback_names_never_repeat_taken_or_reserved_names() {
+        let added = |id: &str| domain(id, "added", "Added", vec![session("claude_code", "s1", Some("/w/site"))]);
+        let assert_all_unique_and_free = |proposal: &[ProposedAgent], taken: &[String]| {
+            let mut seen = HashSet::new();
+            for agent in proposal {
+                assert_eq!(agent.names.len(), MAX_NAMES);
+                for name in &agent.names {
+                    assert!(seen.insert(name.to_lowercase()), "duplicate suggestion {name}");
+                    assert!(
+                        !taken.iter().any(|t| t.eq_ignore_ascii_case(name)),
+                        "suggested taken name {name}"
+                    );
+                }
+            }
+        };
+        let start = NAMES[seed("added") as usize % NAMES.len()];
+        let mut taken: Vec<String> = NAMES.iter().map(|n| n.to_string()).collect();
+        taken.push(format!("{start}2"));
+        taken.push(format!("{start}3"));
+        let proposal = propose(&state(vec![added("d-1"), added("d-2")]), "/home/u", &taken, &BTreeMap::new());
+        assert_all_unique_and_free(&proposal, &taken);
+
+        // Every numbered variant taken as well: the hash fallback still yields unique, untaken names.
+        let mut taken_all = taken.clone();
+        for base in NAMES {
+            for number in 2..=MAX_NUMBERED {
+                taken_all.push(format!("{base}{number}"));
+            }
+        }
+        let proposal = propose(&state(vec![added("d-1"), added("d-2")]), "/home/u", &taken_all, &BTreeMap::new());
+        assert_all_unique_and_free(&proposal, &taken_all);
     }
 
     #[test]

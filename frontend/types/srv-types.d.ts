@@ -1244,6 +1244,8 @@ declare global {
         /** Dreams (background memory organizing): on only when the person turns it on. Default off. */
         "agents:retire:auto"?: boolean;
         "dreams:enabled"?: boolean;
+        /** Also read finished conversations into the history layer, on the private cloud route only. Default off. */
+        "dreams:history"?: boolean;
         /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */

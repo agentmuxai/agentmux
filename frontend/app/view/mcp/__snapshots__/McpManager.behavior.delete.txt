@@ -226,7 +226,11 @@
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel " data-size="sm">
-        <header class="modal-panel-header">
+        <header class="modal-panel-header" data-prompt-class="confirm">
+          <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+            <i aria-hidden="true" class="fa-solid fa-shield-halved">
+            <span class="prompt-frame__label">
+              "Confirm"
           <h2 class="modal-panel-title">
             "Delete Ableton Live?"
         <div class="modal-panel-body ">
@@ -489,7 +493,11 @@
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel " data-size="sm">
-        <header class="modal-panel-header">
+        <header class="modal-panel-header" data-prompt-class="confirm">
+          <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+            <i aria-hidden="true" class="fa-solid fa-shield-halved">
+            <span class="prompt-frame__label">
+              "Confirm"
           <h2 class="modal-panel-title">
             "Delete Ableton Live?"
         <div class="modal-panel-body ">
@@ -975,7 +983,11 @@
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel " data-size="sm">
-        <header class="modal-panel-header">
+        <header class="modal-panel-header" data-prompt-class="confirm">
+          <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+            <i aria-hidden="true" class="fa-solid fa-shield-halved">
+            <span class="prompt-frame__label">
+              "Confirm"
           <h2 class="modal-panel-title">
             "Delete git?"
         <div class="modal-panel-body ">

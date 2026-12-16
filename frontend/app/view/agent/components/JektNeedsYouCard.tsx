@@ -11,6 +11,8 @@
  */
 
 import { Show, type JSX } from "solid-js";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 
 import type { JektMessageNode } from "@/app/agent-model/node-types";
 import { Button } from "@/app/element/ui";
@@ -33,7 +35,8 @@ export interface JektNeedsYouProps {
 export function JektNeedsYouCard(props: JektNeedsYouProps & PaneRequestProps): JSX.Element {
     const sender = () => props.jekt.from;
     return (
-        <section class="jekt-needs-you-card" aria-label={t("jektNeedsYou.label", { sender: sender() })}>
+        <section class="jekt-needs-you-card" data-prompt-class={promptClassOf("jekt.needs-you")} aria-label={t("jektNeedsYou.label", { sender: sender() })}>
+            <PromptHeader class={promptClassOf("jekt.needs-you")} />
             <h3 class="jekt-needs-you-title">{t("jektNeedsYou.title", { sender: sender() })}</h3>
             <div class="jekt-needs-you-body">
                 <p class="jekt-needs-you-trust" data-trust={trustState(props.jekt.trust, props.jekt.sig)}>
@@ -55,7 +58,7 @@ export function JektNeedsYouCard(props: JektNeedsYouProps & PaneRequestProps): J
                 >
                     {t("jektNeedsYou.dismiss")}
                 </Button>
-                <Button tone="attention" onClick={() => props.onShow(props.jekt.id)}>
+                <Button tone="accent" onClick={() => props.onShow(props.jekt.id)}>
                     {t("jektNeedsYou.show")}
                 </Button>
             </div>

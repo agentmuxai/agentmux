@@ -269,6 +269,8 @@ export const WpsEvent = {
     AgentNotice: "agent:notice",
     /** A question srv asks the person in a pane, as a modal over that pane, and its end (crates/srv/src/sagas/pane_confirm.rs). */
     PaneConfirm: "pane:confirm",
+    /** An agent that needs the person and the calls of it that wait for an answer, and its end (crates/srv-core/src/backend/turn_gate_panel.rs). */
+    TurnGate: "turn:gate",
     /** An agent's deep-link open, handed to the window that carries it out; it answers with deeplink.open.done (crates/srv/src/sagas/deeplink_open.rs). */
     DeepLinkOpen: "deeplink:open",
     /** A window capture asks for the rectangles of this window's private and secret panes; it answers with capture.mask.report (crates/srv/src/sagas/capture_mask.rs). */

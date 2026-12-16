@@ -127,6 +127,10 @@ fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mst
     if let Some((used, window)) = fx.usage {
         cr::observe_acp(block_id, used, window);
     }
+    // The model Muse Code actually runs, which the agent's row shows instead of the definition's request.
+    if let Some(model) = &fx.model {
+        cr::observe_acp_model(block_id, model);
+    }
     let note = |text: String| crate::backend::reactive::held_notes::hold(block_id, cr::COMPACTION_NOTE_KEY, &text);
     match &fx.compaction {
         Some((id, CompactAnswer::Accepted)) => {
