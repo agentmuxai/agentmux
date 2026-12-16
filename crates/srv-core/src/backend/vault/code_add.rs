@@ -91,6 +91,9 @@ pub struct Ask {
     pub place: Vec<Place>,
     /// Add a key although the same key is on another login.
     pub duplicate: bool,
+    /// The origin of the page the key was read from (a key an agent captured off a page): the login that takes it must be
+    /// saved for that very site, as for every use of a login.
+    pub page: Option<String>,
 }
 
 /// What happened to one account. Never a key.
@@ -190,6 +193,20 @@ pub fn run(store: &Store, found: Option<Vec<Parsed>>, ask: &Ask, spend: Spend) -
     out.items = items;
     out.token = keep(token, &ask.agent, left);
     Ok(out)
+}
+
+/// The one account in what a page showed (a bare key, or the link a QR code held): a key that makes codes, or why not.
+pub fn one_account(text: &str) -> Result<Parsed, String> {
+    let mut found = code_import::parse_texts(&[text])?;
+    if found.len() != 1 {
+        return Err("that holds more than one account: give the picture of one".to_string());
+    }
+    let account = found.remove(0);
+    if account.skipped.is_empty() {
+        Ok(account)
+    } else {
+        Err(account.skipped)
+    }
 }
 
 /// The accounts to place: those of the file (the ones that can't be added are listed at once), or those a token holds.
@@ -307,6 +324,11 @@ fn attach(store: &Store, ask: &Ask, reason: &str, w: &Waiting, id: &str, (logins
     }
     if no_card::holds_back_row(&row) {
         return Err("this login is flagged person-only or master: its one-time code key is the person's to add, in the Vault pane".to_string());
+    }
+    if let Some(page) = ask.page.as_deref() {
+        if !login_tags::own_origins(&row).iter().any(|o| signins::same_site(page, o)) {
+            return Err(format!("this login is not saved for {page}, the site the key is on: a key goes only to a login of its own site (record the site with Vault update first)"));
+        }
     }
     let new = totp::Totp::parse(&w.link)?;
     let key = seal::key(false)?;

@@ -266,3 +266,37 @@ fn a_code_only_login_is_not_a_problem_for_verify_and_a_replaced_key_is_kept_as_t
     let kept = s.vault_versions(&made, created).unwrap();
     assert!(kept.iter().any(|v| v.replaced_by.contains("builder")), "{:?}", kept.iter().map(|v| &v.replaced_by).collect::<Vec<_>>());
 }
+
+#[test]
+fn a_key_read_off_a_page_goes_only_to_a_login_saved_for_that_very_site() {
+    let s = store();
+    let github = login(&s, "GitHub", &[], "https://github.com", "alex@example.com");
+    let other = login(&s, "Other", &[], "https://other.example.org", "alex@example.com");
+    let mut a = ask();
+    a.entry = Some(other.clone());
+    a.page = Some("https://github.com".into());
+    let out = run_free(&s, Some(vec![one_account(SEED_A).unwrap()]), &a).unwrap();
+    assert_eq!(out.items[0].outcome, "refused");
+    assert!(out.items[0].why.contains("not saved for https://github.com"), "{}", out.items[0].why);
+    assert!(!code_import::has_code(&s.vault_get(&other).unwrap().unwrap()), "nothing was added to the wrong login");
+    a.entry = Some(github.clone());
+    let out = run_free(&s, Some(vec![one_account(SEED_A).unwrap()]), &a).unwrap();
+    assert_eq!((out.items[0].outcome, out.items[0].entry.as_str()), ("added", github.as_str()));
+    let line = lines(&s, &github).into_iter().find(|l| l.action == code_import::ADDED).expect("a history line");
+    assert!(line.actor.contains("builder") && line.actor_kind == "agent");
+    assert!(!text_of(&out).contains(SEED_A));
+    a.page = Some("https://github.com.evil.example".into());
+    let out = run_free(&s, Some(vec![one_account(SEED_B).unwrap()]), &a).unwrap();
+    assert_eq!(out.items[0].outcome, "refused", "a look-alike site is another site");
+}
+
+#[test]
+fn one_account_takes_a_bare_key_or_one_link_and_never_says_what_it_read() {
+    assert!(one_account(SEED_A).is_ok());
+    assert!(one_account("otpauth://totp/Example:me?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Example").is_ok());
+    let two = one_account(&format!("otpauth://totp/A:a?secret={SEED_A} otpauth://totp/B:b?secret={SEED_B}")).unwrap_err();
+    assert!(two.contains("more than one") && !two.contains(SEED_A), "{two}");
+    let bad = one_account("hello, world!").unwrap_err();
+    assert!(!bad.contains("hello"), "{bad}");
+    assert!(one_account("otpauth://hotp/A:a?secret=GEZDGNBVGY3TQOJQ&counter=1").is_err(), "a counter-based code is not added");
+}
