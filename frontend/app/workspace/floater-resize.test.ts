@@ -21,6 +21,8 @@ import {
     FLOATER_TOP_RESIZE_BORDER,
     floaterEdgeDirection,
     isFloaterBandControl,
+    floaterEdgeDirectionOver,
+    FLOATER_CORNER_OVER_CONTROL,
 } from "./floater-resize";
 
 const W = 800;
@@ -108,5 +110,26 @@ describe("the floater resize band", () => {
         const el = (id: string) => document.getElementById(id);
         for (const id of ["places", "label", "tool", "foot"]) expect(isFloaterBandControl(el(id))).toBe(false);
         expect(isFloaterBandControl(el("close"))).toBe(true);
+    });
+    it("lets a top corner's square win over a header control, and nothing else", () => {
+        const w = 600, h = 400;
+        const c = FLOATER_CORNER_OVER_CONTROL;
+        // The very corner of the window starts a resize even with Close under it.
+        expect(floaterEdgeDirectionOver(w - 6, 3, w, h, true)).toBe(FLOATER_EDGE_TOP_RIGHT);
+        expect(floaterEdgeDirectionOver(w - c, c, w, h, true)).toBe(FLOATER_EDGE_TOP_RIGHT);
+        expect(floaterEdgeDirectionOver(c, c, w, h, true)).toBe(FLOATER_EDGE_TOP_LEFT);
+        // One px past the square, a control is a click on the control.
+        expect(floaterEdgeDirectionOver(w - c - 1, 3, w, h, true)).toBe(FLOATER_EDGE_NONE);
+        expect(floaterEdgeDirectionOver(w - 6, c + 1, w, h, true)).toBe(FLOATER_EDGE_NONE);
+        // Not at a top corner, a control keeps its whole target: the sides and the bottom corners.
+        expect(floaterEdgeDirectionOver(w - 2, h / 2, w, h, true)).toBe(FLOATER_EDGE_NONE);
+        expect(floaterEdgeDirectionOver(w - 2, h - 2, w, h, true)).toBe(FLOATER_EDGE_NONE);
+    });
+
+    it("is floaterEdgeDirection where no control is under the point", () => {
+        const w = 600, h = 400;
+        for (const [x, y] of [[w - 6, 3], [w - 30, 3], [2, h / 2], [w / 2, h - 2], [w / 2, h / 2]]) {
+            expect(floaterEdgeDirectionOver(x, y, w, h, false)).toBe(floaterEdgeDirection(x, y, w, h));
+        }
     });
 });

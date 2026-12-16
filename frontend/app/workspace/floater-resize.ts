@@ -112,6 +112,21 @@ export function floaterEdgeDirection(x: number, y: number, width: number, height
 export const FLOATER_BAND_CONTROL_SELECTOR =
     '[data-role="block-header"] button, [data-role="block-header"] [role="button"]';
 
+/** The square at each top corner of the window, in CSS px, where the band wins even over a header control: a press
+ *  at the very corner of a window must start a resize, as it does at the corner of any window, and the Close button
+ *  reaches into it (its glyph is centred, so the target it gives up is a few px at its outer corner). */
+export const FLOATER_CORNER_OVER_CONTROL = 8;
+
+/** The resize band for a press or hover at (`x`, `y`) in a `width` × `height` window, when `overControl` says a header
+ *  control is under it: none, unless the point is in a top corner's `FLOATER_CORNER_OVER_CONTROL` square. */
+export function floaterEdgeDirectionOver(x: number, y: number, width: number, height: number, overControl: boolean): number {
+    if (overControl) {
+        const inCornerSquare = y <= FLOATER_CORNER_OVER_CONTROL && (x <= FLOATER_CORNER_OVER_CONTROL || x >= width - FLOATER_CORNER_OVER_CONTROL);
+        if (!inCornerSquare) return FLOATER_EDGE_NONE;
+    }
+    return floaterEdgeDirection(x, y, width, height);
+}
+
 /** Whether `target` is, or is inside, a header control that wins over the band. */
 export function isFloaterBandControl(target: EventTarget | null): boolean {
     return target instanceof Element && target.closest(FLOATER_BAND_CONTROL_SELECTOR) !== null;

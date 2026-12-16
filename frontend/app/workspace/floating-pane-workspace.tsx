@@ -41,7 +41,7 @@
 import { t } from "@/app/i18n/i18n";
 import { isLinux, isMacOS, isWindows } from "@/util/platformutil";
 import { isNativeWayland } from "@/app/host/window-system";
-import { FLOATER_EDGE_NONE, FLOATER_RESIZE_CURSORS, floaterEdgeDirection, isFloaterBandControl } from "@/app/workspace/floater-resize";
+import { FLOATER_RESIZE_CURSORS, floaterEdgeDirectionOver, isFloaterBandControl } from "@/app/workspace/floater-resize";
 import { ErrorBoundary } from "@/app/element/errorboundary";
 import { CenteredDiv } from "@/app/element/quickelems";
 import { ModalsRenderer } from "@/app/modals/modalsrenderer";
@@ -221,9 +221,7 @@ const EDGE_RESIZE_MIN_H = 140;
 // depths, its corners and the cursor for each direction are in
 // floater-resize.ts.
 const edgeDirection = (e: PointerEvent): number =>
-    isFloaterBandControl(e.target)
-        ? FLOATER_EDGE_NONE
-        : floaterEdgeDirection(e.clientX, e.clientY, window.innerWidth, window.innerHeight);
+    floaterEdgeDirectionOver(e.clientX, e.clientY, window.innerWidth, window.innerHeight, isFloaterBandControl(e.target));
 // The resize cursor. The band is invisible, so the cursor is the only sign it is there.
 //
 // Hovering the band sets it on the one element under the pointer (inline, `!important`, so the
