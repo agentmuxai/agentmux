@@ -21,7 +21,7 @@
 //! view of its overlay, a remote mount, or a tool that could not be run. It is
 //! never turned into a guess.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The state of the disk encryption that would protect a provider's sign-in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,26 +67,53 @@ pub fn for_path(path: &Path) -> DiskEncryption {
     }
 }
 
+/// One answer for several places: they are normally on one volume but need not be (an isolated home override, a
+/// profile on another volume), so every one is asked and the answers are combined by [`combine`].
+pub fn for_paths(paths: &[PathBuf]) -> DiskEncryption {
+    // FileVault is whole-disk: one read answers for every path.
+    #[cfg(target_os = "macos")]
+    {
+        return paths.first().map_or(DiskEncryption::Unknown, |path| for_path(path));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        combine(paths.iter().map(|path| for_path(path)))
+    }
+}
+
+/// What several answers mean together: off when any place is off, else unknown when any is unknown (or there is
+/// no place to ask about), else on. A volume that is encrypted does not make up for one that is not.
+pub fn combine(answers: impl IntoIterator<Item = DiskEncryption>) -> DiskEncryption {
+    let mut combined = None;
+    for answer in answers {
+        combined = Some(match (combined, answer) {
+            (Some(DiskEncryption::Off), _) | (_, DiskEncryption::Off) => DiskEncryption::Off,
+            (Some(DiskEncryption::Unknown), _) | (_, DiskEncryption::Unknown) => DiskEncryption::Unknown,
+            _ => DiskEncryption::On,
+        });
+    }
+    combined.unwrap_or(DiskEncryption::Unknown)
+}
+
 /// How long one answer is reused: `App` health is asked on a timer, by every window and by
 /// stewards, and the disk's encryption does not change between two of those.
 const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// `(path asked about, when, the answer)`.
-static CACHE: std::sync::Mutex<Option<(String, std::time::Instant, DiskEncryption)>> = std::sync::Mutex::new(None);
+/// `(places asked about, when, the answer)`.
+static CACHE: std::sync::Mutex<Option<(Vec<PathBuf>, std::time::Instant, DiskEncryption)>> = std::sync::Mutex::new(None);
 
-/// [`for_path`], kept for [`CACHE_TTL`] so the health report does not start a probe on every call.
-pub fn for_path_cached(path: &Path) -> DiskEncryption {
-    let key = path.to_string_lossy().into_owned();
+/// [`for_paths`], kept for [`CACHE_TTL`] so the health report does not start a probe on every call.
+pub fn for_paths_cached(paths: &[PathBuf]) -> DiskEncryption {
     if let Ok(cache) = CACHE.lock() {
         if let Some((asked, at, answer)) = &*cache {
-            if asked == &key && at.elapsed() < CACHE_TTL {
+            if asked.as_slice() == paths && at.elapsed() < CACHE_TTL {
                 return *answer;
             }
         }
     }
-    let answer = for_path(path);
+    let answer = for_paths(paths);
     if let Ok(mut cache) = CACHE.lock() {
-        *cache = Some((key, std::time::Instant::now(), answer));
+        *cache = Some((paths.to_vec(), std::time::Instant::now(), answer));
     }
     answer
 }
@@ -507,10 +534,23 @@ mod tests {
 
     #[test]
     fn a_cached_answer_is_the_probe_answer_and_is_reused() {
-        let path = std::env::temp_dir();
-        assert_eq!(for_path_cached(&path), for_path(&path));
+        let paths = [std::env::temp_dir()];
+        assert_eq!(for_paths_cached(&paths), for_paths(&paths));
         // A second call does not probe again; whatever it answers is the same word.
-        assert_eq!(for_path_cached(&path), for_path_cached(&path));
+        assert_eq!(for_paths_cached(&paths), for_paths_cached(&paths));
+    }
+
+    #[test]
+    fn several_places_are_combined_by_the_worst_answer() {
+        use DiskEncryption::{Off, On, Unknown};
+        assert_eq!(combine([On, On]), On, "all on");
+        assert_eq!(combine([On, Off]), Off, "one off");
+        assert_eq!(combine([Off, On]), Off, "order does not matter");
+        assert_eq!(combine([On, Unknown]), Unknown, "one unknown, none off");
+        assert_eq!(combine([Unknown, On, Off]), Off, "an off outranks an unknown");
+        assert_eq!(combine([Off, Unknown]), Off);
+        assert_eq!(combine([On]), On);
+        assert_eq!(combine([]), Unknown, "nothing to ask about is not on");
     }
 
     #[test]
