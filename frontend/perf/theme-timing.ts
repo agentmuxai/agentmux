@@ -113,12 +113,42 @@ function stopWatching(run: ClickRun): void {
     run.giveUp = undefined;
 }
 
-/** The forced style/layout the browser reported for the frames from the press to the paint, in ms. */
+/** How much of [start, end] falls inside [from, to]; 0 when they do not overlap. */
+function overlap(start: number, end: number, from: number, to: number): number {
+    return Math.max(0, Math.min(end, to) - Math.max(start, from));
+}
+
+/**
+ * The forced style/layout the browser reported for the frames overlapping the press-to-paint interval, in ms.
+ * A frame that began before the press (a long animation frame already running when the click landed) still
+ * counts, but only its script work inside [pressedAt, painted]: the script timings clip each script's forced
+ * layout to its share inside the interval (a script with no start time falls back to the frame's overlap).
+ */
 function forcedLayoutOf(run: ClickRun): number {
+    const from = run.pressedAt;
+    const to = run.painted;
     let forced = 0;
     for (const f of run.frames) {
-        if (f.startTime < run.pressedAt || f.startTime > run.painted) continue;
-        for (const s of f.scripts ?? []) forced += s.forcedStyleAndLayoutDuration ?? 0;
+        const frameStart = f.startTime;
+        const frameEnd = frameStart + f.duration;
+        const frameInside = overlap(frameStart, frameEnd, from, to);
+        if (frameInside <= 0) continue;
+        const frameAllInside = frameStart >= from && frameEnd <= to;
+        for (const s of f.scripts ?? []) {
+            const amount = s.forcedStyleAndLayoutDuration ?? 0;
+            if (amount <= 0) continue;
+            if (frameAllInside) {
+                forced += amount;
+                continue;
+            }
+            const scriptStart = s.startTime ?? frameStart;
+            const scriptEnd = s.startTime == null ? frameEnd : Math.min(frameEnd, scriptStart + s.duration);
+            const scriptInside = overlap(scriptStart, scriptEnd, from, to);
+            if (scriptInside <= 0) continue;
+            const scriptSpan = scriptEnd - scriptStart;
+            const share = scriptSpan > 0 ? scriptInside / scriptSpan : frameInside / Math.max(f.duration, 1);
+            forced += amount * Math.min(1, share);
+        }
     }
     return forced;
 }
