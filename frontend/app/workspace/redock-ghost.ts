@@ -113,9 +113,7 @@ export function installFloatingRedockHoverListener(): void {
                 const armedDrop = pill.armed;
                 const leaf = armedDrop && model.leafs().find((l) => l.id === armedDrop.targetId);
                 const blockId = leaf?.data?.blockId;
-                // Over a guide the floater turns see-through so the guide shows. So does it while the guides are up and
-                // the pointer is still looking for a spot: opaque, the floater hides the spots it is to be aimed at.
-                // Off the guides altogether it stays as it is.
+                // See-through over a guide, and while the guides are up for the pointer to find a spot; else opaque.
                 if (armedDrop && blockId) {
                     store(blockId, armedDrop.direction);
                     fade(payload.source_label ?? null);
