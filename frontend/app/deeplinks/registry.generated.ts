@@ -259,7 +259,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 "mcp",
                 "servers",
                 "remotes",
-                "ssh"
+                "ssh",
+                "assistants",
+                "claude",
+                "chatgpt"
             ],
             group: "views",
             places: [
@@ -281,6 +284,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                 {
                                     id: "remotes",
                                     labelKey: "deeplinks.places.connectors.remotes"
+                                },
+                                {
+                                    id: "assistants",
+                                    labelKey: "deeplinks.places.connectors.assistants"
                                 }
                             ]
                         }

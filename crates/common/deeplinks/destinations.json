@@ -128,7 +128,7 @@
             "agent": "yes",
             "surfaces": ["desktop", "web"],
             "command": "app:connectors",
-            "keywords": ["accounts", "sign in", "login", "mcp", "servers", "remotes", "ssh"],
+            "keywords": ["accounts", "sign in", "login", "mcp", "servers", "remotes", "ssh", "assistants", "claude", "chatgpt"],
             "group": "views",
             "places": [
                 {
@@ -140,7 +140,8 @@
                             "values": [
                                 { "id": "accounts", "label": "deeplinks.places.connectors.accounts" },
                                 { "id": "mcp", "label": "deeplinks.places.connectors.mcp" },
-                                { "id": "remotes", "label": "deeplinks.places.connectors.remotes" }
+                                { "id": "remotes", "label": "deeplinks.places.connectors.remotes" },
+                                { "id": "assistants", "label": "deeplinks.places.connectors.assistants" }
                             ]
                         }
                     ],

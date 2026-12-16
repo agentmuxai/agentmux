@@ -18,7 +18,7 @@ export const MEMORY_SECTION_KEY = sectionKeyOf(MEMORY_VIEW);
 /** Block meta key for the agent Memory → Personal has open (an agent definition id). */
 export const MEMORY_AGENT_KEY = "memory:agent";
 
-export type ConnectorsSection = "accounts" | "mcp" | "remotes";
+export type ConnectorsSection = "accounts" | "mcp" | "remotes" | "assistants";
 export type MemorySection = "global" | "personal" | "dreams" | "history" | "metrics" | "skills";
 
 /** Connectors' sections, as its manifest declares them; the instance adds each one's component. */
@@ -28,6 +28,7 @@ export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
         { id: "accounts", get label() { return t("deeplinks.places.connectors.accounts"); }, icon: "key", get tooltip() { return t("sections.connectors.accountsTip"); } },
         { id: "mcp", get label() { return t("deeplinks.places.connectors.mcp"); }, icon: "plug" },
         { id: "remotes", get label() { return t("deeplinks.places.connectors.remotes"); }, icon: "server", get tooltip() { return t("sections.connectors.remotesTip"); } },
+        { id: "assistants", get label() { return t("deeplinks.places.connectors.assistants"); }, icon: "robot", get tooltip() { return t("sections.connectors.assistantsTip"); } },
     ],
 };
 

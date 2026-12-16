@@ -1,0 +1,84 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// Connectors, Assistants: one bordered row per connected assistant, square corners, theme tokens only
+// (SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md L1, L2, L6).
+
+.assistants {
+    .assistants-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .assistants-row {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        min-width: 0;
+        padding: var(--space-2);
+        border: 1px solid var(--border-color);
+    }
+
+    .assistants-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+        min-width: 0;
+    }
+
+    .assistants-name {
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+
+    .assistants-meta,
+    .assistants-board,
+    .assistants-note {
+        color: var(--secondary-text-color);
+    }
+
+    .assistants-meta {
+        margin-inline-start: auto;
+    }
+
+    .assistants-note {
+        margin: 0;
+    }
+
+    .assistants-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+    }
+
+    .assistants-scopes {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        padding-block: var(--space-1);
+        border-top: 1px solid var(--border-color);
+    }
+
+    .assistants-address {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+        margin-top: var(--space-3);
+    }
+
+    .assistants-address-label {
+        color: var(--secondary-text-color);
+    }
+
+    .assistants-address-url {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        user-select: all;
+    }
+}

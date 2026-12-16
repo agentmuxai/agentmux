@@ -1030,7 +1030,7 @@ declare global {
         "subagent:session"?: string;
         // Selected section of a sectioned pane, meta-backed so it survives a
         // block remount and names the pane (section-pane.tsx).
-        "connectors:section"?: "accounts" | "mcp" | "remotes";
+        "connectors:section"?: "accounts" | "mcp" | "remotes" | "assistants";
         /** The block id of the pane that was split to open this Shortcuts pane: its Terminal and Files tiles start where that pane was. */
         "shortcuts:from"?: string;
         "memory:section"?: "global" | "personal" | "skills" | "bundles";

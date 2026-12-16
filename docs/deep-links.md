@@ -45,7 +45,7 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://connectors` | Connectors |
-| `agentmux://connectors/<section>#<id>` | `accounts` (Accounts), `mcp` (MCP servers), `remotes` (Remotes) |
+| `agentmux://connectors/<section>#<id>` | `accounts` (Accounts), `mcp` (MCP servers), `remotes` (Remotes), `assistants` (Assistants) |
 
 ## Mind (`memory`)
 
