@@ -422,6 +422,18 @@ type Store = crate::backend::storage::store::Store;
 /// What an operation answers: the data, and whether it changed what the panes show.
 type OpResult = Result<(Value, bool), String>;
 
+/// One part's value for Reveal and Copy, after the host's pass. The part `code` is a login's one-time code of this moment, with
+/// the seconds left in its step, never the key.
+fn op_reveal(store: &Store, body: &Value) -> Result<(Value, bool), String> {
+    let (id, part, action) = (text_arg(body, "id"), text_arg(body, "part"), text_arg(body, "action"));
+    if part == vault::CODE_PART {
+        let (code, left) = vault::reveal_code(store, &id, &action)?;
+        return Ok((json!({ "value": code.as_str(), "left_secs": left }), true));
+    }
+    let value = vault::reveal(store, &id, &part, &action)?;
+    Ok((json!({ "value": value.as_str() }), true))
+}
+
 /// A string field of an operation's body, empty when it is not there.
 fn text_arg(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
@@ -439,15 +451,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         }
         // One part's value, for Reveal and Copy. The host asks only after
         // the OS has confirmed the person.
-        "reveal" => {
-            // The person's one-time code of a login: the code of this moment, and how long it has left.
-            if text_arg(&body, "part") == vault::CODE_PART {
-                let (code, left) = vault::reveal_code(store, &text_arg(&body, "id"), &text_arg(&body, "action"))?;
-                return Ok((json!({ "value": code.as_str(), "left_secs": left }), true));
-            }
-            let value = vault::reveal(store, &text_arg(&body, "id"), &text_arg(&body, "part"), &text_arg(&body, "action"))?;
-            Ok((json!({ "value": value.as_str() }), true))
-        }
+        "reveal" => op_reveal(store, &body),
         // A pass: the person has just confirmed it is them, for this entry, part and use. Spent by the
         // `reveal` (or the unencrypted export) that follows, once, within 30 seconds.
         "pass" => {
