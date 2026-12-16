@@ -74,8 +74,8 @@ async fn a_lessons_dream_whose_messages_cannot_be_read_is_held_with_the_reason_a
     assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, dstate::HELD);
 }
 
-#[test]
-fn a_scope_that_is_not_a_lessons_scope_is_refused_with_why() {
+#[tokio::test]
+async fn a_scope_that_is_not_a_lessons_scope_is_refused_with_why() {
     let (_tmp, state) = seeded();
     let mut d = Dream::queued("l1", memory_kind::PERSONAL, AGENT, trigger::LESSONS, NOW);
     d.scope = "{".to_string();
