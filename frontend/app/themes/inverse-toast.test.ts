@@ -149,6 +149,7 @@ describe("the toast stylesheet uses the pair", () => {
         expect(scss).toContain("--ui-line-danger: color-mix(in srgb, var(--inverse-error-color) 60%, transparent)");
         expect(scss).toContain("--border-color: color-mix(in srgb, var(--inverse-text-color) 35%, transparent)");
         expect(stack).toContain("--border-color: color-mix(in srgb, var(--inverse-text-color) 35%, transparent)");
+        expect(stack).toContain("--accent-line: color-mix(in srgb, var(--inverse-accent-color) 55%, transparent)");
     });
 
     it("keeps the line buttons' tint off the inverted surface", () => {
