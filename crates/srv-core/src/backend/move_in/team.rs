@@ -8,7 +8,7 @@
 //! used most, and instructions only from corrections that recur across sessions. A private domain never gets a
 //! cloud model suggestion. Nothing is created here: the panel approves agents one at a time.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -246,8 +246,17 @@ fn proposed(domain: &Domain, workspace_root: &str, used_names: &mut Vec<String>,
     }
 }
 
-/// Two or three names not already taken by an agent, picked by the domain so the proposal is stable.
+/// How far the numbered fallback searches before guaranteeing uniqueness with a hash suffix instead (#50129).
+const MAX_NUMBERED: u32 = 999;
+
+/// Two or three names not already taken by an agent, picked by the domain so the proposal is stable. Every name
+/// offered is checked against `taken` (which `propose` extends with each earlier domain's names, so domains
+/// sharing a key cannot be handed the same fallback) and against the names already in this list.
 fn suggestions(domain: &Domain, taken: &[String]) -> Vec<String> {
+    let taken: HashSet<String> = taken.iter().map(|t| t.to_lowercase()).collect();
+    let free = |name: &str, out: &[String]| {
+        !taken.contains(&name.to_lowercase()) && !out.iter().any(|n| n.eq_ignore_ascii_case(name))
+    };
     let start = seed(&domain.key) as usize % NAMES.len();
     let mut out = Vec::new();
     for step in 0..NAMES.len() {
@@ -255,16 +264,37 @@ fn suggestions(domain: &Domain, taken: &[String]) -> Vec<String> {
             break;
         }
         let name = NAMES[(start + step) % NAMES.len()].to_string();
-        let lower = name.to_lowercase();
-        if taken.iter().any(|t| t.to_lowercase() == lower) || out.contains(&name) {
-            continue;
+        if free(&name, &out) {
+            out.push(name);
         }
-        out.push(name);
     }
-    // Every suggestion taken (a large fleet): number them rather than propose nothing.
+    // Every base name taken (a large fleet): search numbered variants of each base name, in the same rotated
+    // order, until three unused ones are found — never emitting a name already taken (#50129).
     if out.is_empty() {
-        for number in 2..=4 {
-            out.push(format!("{}{number}", &NAMES[start]));
+        'search: for step in 0..NAMES.len() {
+            for number in 2..=MAX_NUMBERED {
+                if out.len() == MAX_NAMES {
+                    break 'search;
+                }
+                let name = format!("{}{number}", NAMES[(start + step) % NAMES.len()]);
+                if free(&name, &out) {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    // The bounded search found nothing (every variant taken too): a hash-suffixed name, still checked, so the
+    // proposal never repeats a name. The counter only ever rises past taken collisions, which a hash makes
+    // vanishingly unlikely to repeat.
+    if out.is_empty() {
+        let base = NAMES[start];
+        let mut number = 2;
+        while out.len() < MAX_NAMES {
+            let name = format!("{base}{number}-{}", short_hash(&domain.id));
+            if free(&name, &out) {
+                out.push(name);
+            }
+            number += 1;
         }
     }
     out
@@ -446,6 +476,43 @@ mod tests {
         assert_eq!(names.len(), MAX_NAMES);
         assert!(names.iter().all(|n| !taken.contains(n)), "{names:?}");
         assert_eq!(propose(&state, "/home/u", &taken, &BTreeMap::new())[0].names, names, "the same plan gives the same names");
+    }
+
+    // #50129: with every base name (and the first numbered variants) taken, the fallback keeps searching
+    // numbered variants — checking the caller's list and the names reserved by earlier domains sharing the
+    // "added" key — and still never repeats a name.
+    #[test]
+    fn fallback_names_never_repeat_taken_or_reserved_names() {
+        let added = |id: &str| domain(id, "added", "Added", vec![session("claude_code", "s1", Some("/w/site"))]);
+        let assert_all_unique_and_free = |proposal: &[ProposedAgent], taken: &[String]| {
+            let mut seen = HashSet::new();
+            for agent in proposal {
+                assert_eq!(agent.names.len(), MAX_NAMES);
+                for name in &agent.names {
+                    assert!(seen.insert(name.to_lowercase()), "duplicate suggestion {name}");
+                    assert!(
+                        !taken.iter().any(|t| t.eq_ignore_ascii_case(name)),
+                        "suggested taken name {name}"
+                    );
+                }
+            }
+        };
+        let start = NAMES[seed("added") as usize % NAMES.len()];
+        let mut taken: Vec<String> = NAMES.iter().map(|n| n.to_string()).collect();
+        taken.push(format!("{start}2"));
+        taken.push(format!("{start}3"));
+        let proposal = propose(&state(vec![added("d-1"), added("d-2")]), "/home/u", &taken, &BTreeMap::new());
+        assert_all_unique_and_free(&proposal, &taken);
+
+        // Every numbered variant taken as well: the hash fallback still yields unique, untaken names.
+        let mut taken_all = taken.clone();
+        for base in NAMES {
+            for number in 2..=MAX_NUMBERED {
+                taken_all.push(format!("{base}{number}"));
+            }
+        }
+        let proposal = propose(&state(vec![added("d-1"), added("d-2")]), "/home/u", &taken_all, &BTreeMap::new());
+        assert_all_unique_and_free(&proposal, &taken_all);
     }
 
     #[test]
