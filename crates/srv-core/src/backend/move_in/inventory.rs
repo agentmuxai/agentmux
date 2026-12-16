@@ -254,19 +254,8 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
             continue;
         }
         let warnings = parsers::parse_into(tool, &source, &mut |session| {
-            // A session longer than the per-session cap is read only partly: its row stays parsed (the kept
-            // prefix is real) but the loss is listed, never a silent full success (#50069).
-            if session.dropped_messages > 0 {
-                problems.push(Problem {
-                    tool: tool.id().to_string(),
-                    path: source.to_string_lossy().into_owned(),
-                    reason: format!(
-                        "only the first {} of {} messages could be read; the rest were dropped at the per-session cap",
-                        session.messages.len(),
-                        session.messages.len() + session.dropped_messages
-                    ),
-                    report: None,
-                });
+            if let Some(problem) = over_cap_problem(tool, &source, &session) {
+                problems.push(problem);
             }
             rows.push(session_row(tool, &source, &session));
         });
@@ -330,6 +319,21 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
         projects: projects.keys().cloned().collect(),
     };
     ToolScan { line, rows, problems }
+}
+
+/// A session longer than the per-session cap is read only partly: its row stays parsed (the kept prefix is
+/// real) but the loss is listed, never a silent full success (#50069).
+fn over_cap_problem(tool: Tool, source: &Path, session: &Session) -> Option<Problem> {
+    (session.dropped_messages > 0).then(|| Problem {
+        tool: tool.id().to_string(),
+        path: source.to_string_lossy().into_owned(),
+        reason: format!(
+            "only the first {} of {} messages could be read; the rest were dropped at the per-session cap",
+            session.messages.len(),
+            session.messages.len() + session.dropped_messages
+        ),
+        report: None,
+    })
 }
 
 /// The same conversation can live in two of Cursor's stores: a chat in its composer database and again in
