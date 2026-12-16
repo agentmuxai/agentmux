@@ -51,6 +51,21 @@ describe("longRunningToolRows", () => {
         expect(longRunningToolRows("b1", START + TOOL_PROMOTION_MS - 1)).toEqual([]);
     });
 
+    it("hands back the same answer until the document changes or a call crosses the threshold", () => {
+        paneWith("b1", [bash()]);
+        const early = longRunningToolRows("b1", START + 1_000);
+        expect(early).toEqual([]);
+        // Asked again a second later (the row's tick): the answer is kept, not worked out again.
+        expect(longRunningToolRows("b1", START + 2_000)).toBe(early);
+        // The call crosses the threshold: the answer is worked out again, and now has the row.
+        const late = longRunningToolRows("b1", START + TOOL_PROMOTION_MS);
+        expect(late.map((r) => r.id)).toEqual(["t1"]);
+        expect(longRunningToolRows("b1", START + TOOL_PROMOTION_MS + 1_000)).toBe(late);
+        // The document changes: a new answer.
+        dispatch("b1", { type: "StreamFlush", newNodes: [bash({ id: "t2", timestamp: START - TOOL_PROMOTION_MS })], updatedNodes: [] }, "system");
+        expect(longRunningToolRows("b1", START + TOOL_PROMOTION_MS + 2_000).map((r) => r.id).sort()).toEqual(["t1", "t2"]);
+    });
+
     it("includes one past the threshold", () => {
         paneWith("b1", [bash()]);
         const rows = longRunningToolRows("b1", START + TOOL_PROMOTION_MS);
