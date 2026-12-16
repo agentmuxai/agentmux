@@ -94,12 +94,11 @@ pub(crate) fn health_report(state: &AppState, messaging: &MessagingHealth) -> Va
         .as_ref()
         .and_then(|paths| agentmux_common::disk_space::volume_free_total_bytes(&paths.data_dir))
         .map(|(free, total)| json!({ "free_bytes": free, "total_bytes": total }));
-    // Whether the disk holding this data is encrypted at rest: what protects the provider
-    // CLIs' own sign-ins (they live under the data root). A read, no elevation, no prompt;
-    // `unknown` is reported as such, never guessed.
+    // Whether the disk holding the provider sign-ins is encrypted at rest. A read, no elevation, no
+    // prompt; `unknown` is reported as such, never guessed.
     let disk_encryption = paths
         .as_ref()
-        .map(|paths| crate::backend::disk_encryption::for_path(&paths.data_dir))
+        .map(|paths| crate::backend::disk_encryption::for_paths(&credential_locations(paths)))
         .unwrap_or(crate::backend::disk_encryption::DiskEncryption::Unknown);
     let agents = agents_by_state(&state.fleet_feed.snapshot().agent_status);
     if let Value::Object(map) = &mut report {
@@ -134,13 +133,20 @@ pub(crate) async fn handle_health(axum::extract::State(state): axum::extract::St
     axum::Json(health_report(&state, &messaging))
 }
 
-/// Whether the volume holding this machine's AgentMux data is encrypted at rest, with no
+/// Whether the volumes holding this machine's provider sign-ins are encrypted at rest, with no
 /// elevation and no prompt. Read by `app.health`, and on its own by the notices a person sees
 /// (`GET /api/v1/app/disk-encryption`), so neither has to build the whole health report.
 pub(crate) fn disk_encryption_state() -> crate::backend::disk_encryption::DiskEncryption {
     agentmux_common::data_paths::DataPaths::from_env()
-        .map(|paths| crate::backend::disk_encryption::for_path_cached(&paths.data_dir))
+        .map(|paths| crate::backend::disk_encryption::for_paths_cached(&credential_locations(&paths)))
         .unwrap_or(crate::backend::disk_encryption::DiskEncryption::Unknown)
+}
+
+/// Where the sign-ins are kept: the providers' own folders and the identities' folder. They are normally on
+/// the same volume as the data directory, but an isolated home override or a profile on another volume can
+/// put them elsewhere, so they are asked about themselves.
+fn credential_locations(paths: &agentmux_common::data_paths::DataPaths) -> Vec<std::path::PathBuf> {
+    vec![paths.providers_dir(), paths.identities_dir()]
 }
 
 /// `GET /api/v1/app/disk-encryption`: `{ "state": "on" | "off" | "unknown", "platform": the server's OS }`.
