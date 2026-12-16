@@ -317,7 +317,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="OpenRouter models" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="OpenRouter models" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -338,7 +338,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Anthropic API key models" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Anthropic API key models" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
@@ -359,7 +359,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Bedrock models" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Bedrock models" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -380,7 +380,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Your own model server" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Your own model server" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -400,7 +400,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Claude" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Claude" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
@@ -420,7 +420,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Codex" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Codex" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
@@ -440,7 +440,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Gemini" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Gemini" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -460,7 +460,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Antigravity" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Antigravity" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -480,7 +480,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Grok" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Grok" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -500,7 +500,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Muse" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Muse" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -521,7 +521,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="DeepSeek Harness" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="DeepSeek Harness" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -541,7 +541,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Copilot" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Copilot" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -561,7 +561,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Pi" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Pi" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -581,7 +581,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="OpenCode" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="OpenCode" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -601,7 +601,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Hermes" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Hermes" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1082,7 +1082,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="OpenRouter models" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="OpenRouter models" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1103,7 +1103,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Anthropic API key models" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Anthropic API key models" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
@@ -1124,7 +1124,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Bedrock models" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Bedrock models" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1145,7 +1145,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Your own model server" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Your own model server" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1165,7 +1165,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Claude" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Claude" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
@@ -1185,7 +1185,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Codex" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Codex" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
@@ -1205,7 +1205,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Gemini" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Gemini" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1225,7 +1225,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Antigravity" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Antigravity" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1245,7 +1245,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Grok" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Grok" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1265,7 +1265,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Muse" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Muse" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1286,7 +1286,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="DeepSeek Harness" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="DeepSeek Harness" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1306,7 +1306,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Copilot" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Copilot" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1326,7 +1326,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Pi" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Pi" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1346,7 +1346,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="OpenCode" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="OpenCode" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -1366,7 +1366,7 @@
                   <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
-              <div role="radiogroup" class="ui-segmented" aria-label="Hermes" aria-describedby="ui-field-desc-cl-N">
+              <div role="radiogroup" class="ui-segmented privacy-level" aria-label="Hermes" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
                   "Limited"
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
