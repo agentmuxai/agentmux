@@ -107,17 +107,14 @@ pub(crate) async fn handle_github_token(
     let Some(uid) = caller.as_ref().and_then(|Extension(c)| c.uid()).map(str::to_string) else {
         return refuse(StatusCode::UNAUTHORIZED, "no agent token: GitHub tokens are for an agent's own commands".to_string());
     };
-    let mstore = state.mstore.clone();
-    let lookup = uid.clone();
+    let (mstore, lookup) = (state.mstore.clone(), uid.clone());
     let read = move || agent_and_level(&mstore, &lookup);
     let (slug, in_container, limited) = match tokio::task::spawn_blocking(read).await {
         Ok(Ok(Some((def, limited)))) => { let in_container = def.runtime().is_container(); (def.slug, in_container, limited) }
         Ok(Ok(None)) => return refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine".to_string()),
         _ => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "couldn't read the agent".to_string()),
     };
-    if let Some(refused) = refuse_limited(&state, &slug, limited, &req).await {
-        return refused;
-    }
+    if let Some(refused) = refuse_limited(&state, &slug, limited, &req).await { return refused; }
     // The person's GitHub account: who the agent works for, and whether this agent may change CI workflows.
     let accounts = state.id_store.clone();
     let account = tokio::task::spawn_blocking(move || {
