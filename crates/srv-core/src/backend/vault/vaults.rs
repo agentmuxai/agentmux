@@ -57,6 +57,30 @@ pub struct VaultSharing {
     pub role: String,
     // The machine a replica came from, as the person knows it; empty for an origin.
     pub from: String,
+    // The machines that asked to join it and wait for a person here to allow them.
+    pub joins: Vec<JoinAsk>,
+}
+
+/// A machine that asked to join a shared Vault and waits for a person on a machine that holds it.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct JoinAsk {
+    // Its install id.
+    pub machine: String,
+    // What it calls itself (its own word, cleaned of control characters).
+    pub name: String,
+}
+
+/// The joins waiting for a person, by the collection they ask to join.
+fn join_asks(store: &Store) -> Vec<(String, JoinAsk)> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    let now = agentmux_common::time::now_ms();
+    let waiting = crate::backend::user_sync::chain_store::load_pending(&conn).unwrap_or_default();
+    waiting
+        .into_iter()
+        .filter(|p| now - p.asked_at < crate::backend::user_sync::ops::PENDING_TTL_MS)
+        .map(|p| (p.collection, JoinAsk { machine: p.subject.id, name: super::sharing::clean_label(&p.subject.sealed_label) }))
+        .collect()
 }
 
 pub fn agents_of(row: &VaultInfoRow) -> VaultAgents {
@@ -134,13 +158,19 @@ pub fn resolve(store: &Store, which: &str, agent: Option<Option<&str>>) -> Resul
 pub fn list(store: &Store) -> Result<Vec<VaultInfo>, String> {
     let entries = store.vault_list().map_err(|e| e.to_string())?;
     let shared = super::sharing::list_if_any(store)?;
+    let asks = if shared.is_empty() { Vec::new() } else { join_asks(store) };
     let rows = store.vaults().map_err(|e| e.to_string())?;
     // A Vault whose name another machine's Vault of the same name came with ("Work (from maple-laptop)") says which it is.
     let came_from_elsewhere = |name: &str| rows.iter().any(|o| o.name.starts_with(&format!("{name} (from ")) && shared.iter().any(|s| s.vault_id == o.id && s.role == super::sharing::Role::Replica));
     Ok(rows
         .iter()
         .map(|v| {
-            let sharing = shared.iter().find(|s| s.vault_id == v.id).map(|s| VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone() });
+            let sharing = shared.iter().find(|s| s.vault_id == v.id).map(|s| VaultSharing {
+                tier: "lan".into(),
+                role: s.role.text().into(),
+                from: s.from_label.clone(),
+                joins: asks.iter().filter(|(c, _)| *c == s.collection).map(|(_, a)| a.clone()).collect(),
+            });
             let label = if sharing.as_ref().is_none_or(|s| s.role == "origin") && came_from_elsewhere(&v.name) { format!("{} (this machine)", v.name) } else { v.name.clone() };
             VaultInfo { entries: entries.iter().filter(|e| e.vault_id == v.id).count() as u32, agents: agents_of(v), id: v.id.clone(), name: v.name.clone(), label, sharing }
         })

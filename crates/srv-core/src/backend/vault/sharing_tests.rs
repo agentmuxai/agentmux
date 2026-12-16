@@ -18,7 +18,7 @@ use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::lock::{self, LEASE_MS};
 use crate::backend::user_sync::log::{self, Signer};
-use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
+use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq, Trust};
 use crate::backend::user_sync::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::within::{within_keyed, Identity};
 use crate::backend::vault::seal::{self, Parts};
@@ -50,7 +50,7 @@ fn machine(seed: u8) -> Machine {
 
 impl Machine {
     /// One step of the layer on this machine, the other side being proven (or not) to be the person's own.
-    fn step<R>(&self, proven: bool, f: impl FnOnce(&mut Ctx) -> R) -> R {
+    fn step<R>(&self, proven: impl Into<Trust>, f: impl FnOnce(&mut Ctx) -> R) -> R {
         let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
         within_keyed(&self.store, &me, proven, NOW, Some(seal::test_key()), f).unwrap()
     }
@@ -423,4 +423,31 @@ fn a_pass_writes_a_vaults_changes_into_its_log_only_after_a_round_has_finished_f
     a.step(false, |ctx| log::hold(ctx.conn, &collection, NOW, 1).unwrap());
     assert_eq!(a.pass_in(NOW + 2, &verified).captured.written, 0);
     assert_eq!(a.records(&collection), 1);
+}
+
+#[test]
+fn a_machine_the_account_lists_but_that_was_not_paired_is_offered_the_vault_and_waits_for_one_yes_to_join() {
+    let (a, b) = (machine(1), machine(2));
+    shared_work_on_a(&a);
+    let offer = a.step(Trust::Account, |ctx| offers(ctx, &b.id)).unwrap().remove(0);
+    let me = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
+    let req = JoinReq { collection: offer.collection.clone(), subject: me };
+    assert_eq!(a.step(Trust::Account, |ctx| ops::join(ctx, &b.id, &req)).unwrap(), Joined::Pending, "no key goes before a person says yes");
+    a.step(Trust::Account, |ctx| ops::approve(ctx, &offer.collection, &b.id)).unwrap();
+    assert!(matches!(a.step(Trust::Account, |ctx| ops::join(ctx, &b.id, &req)).unwrap(), Joined::Added { .. }));
+}
+
+#[test]
+fn a_machine_that_joins_a_shared_vault_is_a_line_in_the_history_of_every_member_and_the_ones_there_before_are_not() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW + 1);
+    b_joins(&a, &b, "maple-laptop");
+    a.pass(NOW + 2);
+    b.pass(NOW + 3);
+    let lines = |m: &Machine| m.step(false, |ctx| sharing::joined_lines(ctx.conn, &collection)).unwrap();
+    let on_a = lines(&a);
+    assert_eq!(on_a.iter().map(|l| l.machine.as_str()).collect::<Vec<_>>(), [b.id.as_str()], "a saw b join");
+    assert_eq!(on_a[0].seen_ms, NOW + 2);
+    assert!(lines(&b).is_empty(), "b found a there when it first looked");
 }

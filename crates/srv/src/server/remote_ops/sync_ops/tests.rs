@@ -448,3 +448,11 @@ async fn a_vault_collection_is_told_locked_not_not_member_before_the_vault_key_i
     let wan = other.mstore.wan_identity().unwrap();
     assert_eq!(with_ctx(&other.id_store, &wan, false, |ctx| closed_to_vaults(ctx, VaultGate { on: true, unlocked: false }, C)).unwrap(), Ok(()));
 }
+
+#[test]
+fn a_pairing_and_the_account_are_told_apart_and_a_pin_is_neither() {
+    assert_eq!(trust_of(&Ok(Path::Paired)), Trust::Paired);
+    assert_eq!(trust_of(&Ok(Path::AccountDirectory)), Trust::Account);
+    assert_eq!(trust_of(&Ok(Path::PinnedInstance)), Trust::Unproven);
+    assert_eq!(trust_of(&Err("the install is not pinned here".to_string())), Trust::Unproven);
+}
