@@ -16,7 +16,7 @@ fn caller(uid: &str) -> Caller {
 }
 
 fn marked(block: &str) {
-    turn_gate::mark(block, "the-origin", "network-claimed", "m-1", now_ms());
+    turn_gate::mark(block, "the-origin", "network-claimed", "m-1", agentmux_common::time::now_ms_u64());
 }
 
 #[tokio::test]

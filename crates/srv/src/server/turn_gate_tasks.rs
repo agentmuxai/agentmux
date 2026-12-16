@@ -9,10 +9,6 @@ use super::caller::Caller;
 use super::AppState;
 use crate::backend::turn_gate_send;
 
-fn now_ms() -> u64 {
-    agentmux_common::time::now_ms_u64()
-}
-
 /// The block of the agent a caller's token names, and its name.
 fn agent_of(state: &AppState, uid: &str) -> Option<(String, String)> {
     let block = super::availability_view::block_of_uid(state.reactive_handler, uid)?;
@@ -37,7 +33,7 @@ impl TaskFiler {
     /// The task `task_id` was filed or assigned by this agent: when it needs the person, whoever the task reaches does too.
     pub(super) fn remember(&self, task_id: &str) {
         if let Some((block, name)) = &self.0 {
-            turn_gate_send::note_task(task_id, block, name, now_ms());
+            turn_gate_send::note_task(task_id, block, name, agentmux_common::time::now_ms_u64());
         }
     }
 
@@ -77,13 +73,13 @@ pub(super) fn started(state: &AppState, task_id: &str, who: &Who, block_id: &str
         return;
     }
     let by = who.agent(state);
-    turn_gate_send::task_reached(task_id, block_id, by.as_ref().map(|(block, _)| block.as_str()), who.name, now_ms());
+    turn_gate_send::task_reached(task_id, block_id, by.as_ref().map(|(block, _)| block.as_str()), who.name, agentmux_common::time::now_ms_u64());
 }
 
 /// The agent a caller's token names claimed the task `task_id`, and its text came back as the answer.
 pub(super) fn claimed(state: &AppState, caller: Option<&Caller>, task_id: &str) {
     if let Some((block, _)) = caller.and_then(Caller::uid).and_then(|uid| agent_of(state, uid)) {
-        turn_gate_send::task_reached(task_id, &block, None, "", now_ms());
+        turn_gate_send::task_reached(task_id, &block, None, "", agentmux_common::time::now_ms_u64());
     }
 }
 
