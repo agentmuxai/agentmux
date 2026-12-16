@@ -37,6 +37,9 @@ const BROADCAST_SHAPED: usize = 4;
 const CARRY_LIMIT: usize = 10;
 /// Agents remembered as having messaged a marked agent.
 const MAX_HEARD: usize = 64;
+/// Tasks remembered as filed by a marked agent, and for how long.
+const MAX_TASKS: usize = 4096;
+const TASK_KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// How far up the seats a lead is looked for.
 const MAX_LEADS: usize = 8;
 
@@ -64,6 +67,14 @@ struct State {
     heard: HashMap<String, Vec<String>>,
     /// Per marked agent: its sends in the last minute.
     sent: HashMap<String, VecDeque<Sent>>,
+    /// Tasks a marked agent filed or assigned: the root of its mark and its name, by task.
+    tasks: HashMap<String, FiledTask>,
+}
+
+struct FiledTask {
+    root: String,
+    from: String,
+    at_ms: u64,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -119,6 +130,28 @@ pub fn row_of(block_id: &str, facts: &Facts<'_>, now_ms: u64) -> Option<&'static
             Some(ROW_FIRST_CONTACT)
         }
     })
+}
+
+/// The marked agent whose block is `filer` filed or assigned the task `task_id`: whoever it reaches is marked with the filer's root.
+pub fn note_task(task_id: &str, filer: &str, from: &str, at_ms: u64) {
+    let Some(root) = turn_gate::root_of(filer) else { return };
+    with_state(|s| {
+        s.tasks.retain(|_, t| at_ms.saturating_sub(t.at_ms) < TASK_KEEP_MS);
+        if s.tasks.len() < MAX_TASKS {
+            s.tasks.insert(task_id.to_string(), FiledTask { root, from: from.to_string(), at_ms });
+        }
+    });
+}
+
+/// The text of the task `task_id` reached the agent in `block_id` (it was started on it, or it claimed it). When a marked agent filed or
+/// assigned it, or `by_block` is the marked agent that started it, the agent is marked with the same root.
+pub fn task_reached(task_id: &str, block_id: &str, by_block: Option<&str>, by_name: &str, at_ms: u64) {
+    let filed = with_state(|s| s.tasks.get(task_id).map(|t| (t.root.clone(), t.from.clone())));
+    let started = by_block.and_then(turn_gate::root_of).map(|root| (root, by_name.to_string()));
+    let Some((root, from)) = started.or(filed) else { return };
+    // A root the person has since answered carries nothing.
+    let Some(trust) = turn_gate::mark_of(&root).map(|m| m.trust) else { return };
+    turn_gate::mark_carried(block_id, &from, &trust, task_id, at_ms, &root);
 }
 
 /// Whether `target` (as the sender wrote it, and as the agent it names here, when it names one) is the lead of the agent `sender_uid`, or a lead

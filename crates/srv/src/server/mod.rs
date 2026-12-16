@@ -156,6 +156,7 @@ mod ws_register;
 mod window_credential;
 mod channel_policy;
 pub(crate) mod turn_gate_layer;
+pub(crate) mod turn_gate_tasks;
 mod cli_version;
 mod ws_resync;
 mod drone_agent;
