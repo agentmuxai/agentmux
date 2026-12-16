@@ -46,7 +46,7 @@ pub(super) const SCHEMA: &str = "
         changed_at   INTEGER NOT NULL
     );
     -- The machines this machine has seen in a shared Vault: the ones there when it first looked ('baseline'), and the ones that joined
-    -- after, with when it saw them (the history shows "machine X joined").
+    -- after, with when it saw them (the history shows 'machine X joined').
     CREATE TABLE IF NOT EXISTS db_vault_sync_members (
         collection TEXT NOT NULL,
         machine    TEXT NOT NULL,

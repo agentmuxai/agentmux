@@ -133,7 +133,7 @@ function ArrivalCard(props: { vault: VaultInfo }): JSX.Element {
     );
 }
 
-/** A machine that asks to join a Vault that is shared: it is listed in the person's account but was not paired with this computer, so
+/** A machine that asks to join a Vault that is shared: it is a machine of the person's (listed in the account, or paired) that has not been let in, so
  *  it waits for one yes on a machine that holds the Vault before it is given anything. "Not now" hides the ask here; it lapses by itself. */
 function JoinCard(props: { vault: VaultInfo; ask: JoinAsk }): JSX.Element {
     const [hidden, setHidden] = createSignal(false);

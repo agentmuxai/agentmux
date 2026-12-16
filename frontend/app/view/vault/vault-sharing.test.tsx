@@ -153,7 +153,7 @@ describe("a machine that asks to join a shared Vault", () => {
         setVaults([asked]);
         render(() => <VaultJoinCards />);
         expect(screen.getByText("studio-pc (3fa91c27) asks to join Work")).toBeTruthy();
-        expect(screen.getByText(/not paired with this computer/)).toBeTruthy();
+        expect(screen.getByText(/It is a machine of yours/)).toBeTruthy();
         expect(allowJoin).not.toHaveBeenCalled();
         fireEvent.click(screen.getByRole("button", { name: "Allow" }));
         await waitFor(() => expect(allowJoin).toHaveBeenCalledWith("vault-w", "3fa91c27d0aa"));

@@ -245,7 +245,8 @@ fn a_machine_that_is_not_proven_to_be_the_persons_own_is_offered_nothing_and_doe
     assert!(a.step(false, |ctx| offers(ctx, &b.id)).unwrap().is_empty(), "it is not told a Vault exists");
     let me = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
     let joined = a.step(false, |ctx| ops::join(ctx, &b.id, &JoinReq { collection: collection.clone(), subject: me })).unwrap();
-    assert_eq!(joined, Joined::Pending, "it waits for a person");
+    assert_eq!(joined, Err(ops::OpError::NotMember), "it is answered as a stranger is, and no person is asked about it");
+    assert!(a.step(false, |ctx| ctx.pending.is_empty()));
     assert!(list(&b.store.conn().lock().unwrap()).unwrap().is_empty());
 }
 

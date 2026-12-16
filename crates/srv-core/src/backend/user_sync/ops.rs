@@ -672,6 +672,11 @@ pub fn join(ctx: &mut Ctx, caller: &str, req: &JoinReq) -> Result<Joined, OpErro
     let proof_enough = ctx.proof.auto_proven(caller) && (!PAIRED_ONLY_KINDS.contains(&kind.as_str()) || ctx.proof.paired(caller));
     let at_once = state.policy == Policy::AutoProven && AUTO_JOIN_KINDS.contains(&kind.as_str()) && proof_enough;
     if !already && !at_once {
+        // A Vault holds secrets: a machine that is not proven to be the person's own is not queued for a person to be asked about; it is
+        // answered as a stranger is.
+        if PAIRED_ONLY_KINDS.contains(&kind.as_str()) && !ctx.proof.auto_proven(caller) {
+            return Err(OpError::NotMember);
+        }
         return wait_for_person(ctx, &req.collection, &req.subject);
     }
     let keys = keys_or_refuse(ctx, &req.collection, &req.subject)?;

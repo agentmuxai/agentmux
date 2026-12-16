@@ -3408,7 +3408,7 @@
     "vault.sharing.arrivedTitle": "{{name}} arrived from {{machine}}",
     "vault.sharing.arrivedBody": "Agents on this computer cannot use it until you allow them.",
     "vault.sharing.joinTitle": "{{machine}} asks to join {{name}}",
-    "vault.sharing.joinBody": "Your account lists it, but it was not paired with this computer. Allow it only if it is yours: every value in {{name}} will be shown to it, and agents there cannot use it until you allow them on each.",
+    "vault.sharing.joinBody": "It is a machine of yours: your account lists it, or it was paired with this computer. Allow it only if you know it: every value in {{name}} will be shown to it, and agents there cannot use it until you allow them on each.",
     "vault.sharing.joinAllow": "Allow",
     "vault.sharing.joinNotNow": "Not now",
     "vault.sharing.joinUnnamed": "A machine",

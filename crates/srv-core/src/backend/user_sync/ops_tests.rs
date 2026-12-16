@@ -761,3 +761,18 @@ fn a_machine_paired_as_the_persons_own_joins_a_vault_at_once_and_a_waiting_one_a
     assert!(matches!(ops::join(&mut a.ctx(), &c.id, &req(&c)).unwrap(), Joined::Added { .. }), "after the person's yes");
     assert!(a.pending.is_empty());
 }
+
+#[test]
+fn a_machine_that_is_not_proven_at_all_is_not_queued_for_a_vault_but_is_for_a_board() {
+    let (mut a, b) = (node(1), node(2));
+    a.proven = false;
+    let req = JoinReq { collection: C.to_string(), subject: b.subject.clone() };
+    a.found(C, "vault", Policy::AutoProven);
+    assert_eq!(ops::join(&mut a.ctx(), &b.id, &req), Err(OpError::NotMember), "answered as a stranger is");
+    assert!(a.pending.is_empty(), "no person is asked about it");
+    let (mut k, o) = (node(3), node(4));
+    k.proven = false;
+    k.found(C, "kanban", Policy::AutoProven);
+    let req = JoinReq { collection: C.to_string(), subject: o.subject.clone() };
+    assert_eq!(ops::join(&mut k.ctx(), &o.id, &req), Ok(Joined::Pending));
+}
