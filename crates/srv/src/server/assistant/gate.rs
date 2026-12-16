@@ -68,7 +68,7 @@ pub(crate) async fn run(state: &AppState, entry: &Entry, tool: &str, args: &Valu
 }
 
 async fn tasks(state: &AppState, entry: &Entry, args: &Value) -> Answer {
-    if !entry.holds("tasks") {
+    if !(entry.holds("tasks") || entry.holds("tasks:write")) {
         return Answer::refused("this connection was not given the Kanban");
     }
     let Some(args) = args.as_object() else { return Answer::refused("arguments must be an object") };
@@ -79,6 +79,11 @@ async fn tasks(state: &AppState, entry: &Entry, args: &Value) -> Answer {
     match args.get("action").and_then(Value::as_str) {
         Some("list") => list(state, entry, args.get("state").and_then(Value::as_str).unwrap_or("")),
         Some("get") => get(state, entry, args.get("id").and_then(Value::as_str).unwrap_or("")),
+        Some("claim" | "update" | "complete" | "release" | "ask") if !entry.holds("tasks:write") => {
+            // A connection that was not given the right to change tasks (a read-only one, or one made before the right
+            // existed) never gains it by a call: the person adds it by connecting again.
+            Answer::refused("this connection may read tasks but was not given permission to change them")
+        }
         Some("claim") => write::claim(state, entry, id_of(args)),
         Some("update") => write::update(state, entry, id_of(args), args),
         Some("complete") => write::complete(state, entry, id_of(args), args).await,
@@ -89,11 +94,11 @@ async fn tasks(state: &AppState, entry: &Entry, args: &Value) -> Answer {
     }
 }
 
-/// A state the assistant may filter by, as the Kanban names it.
 fn id_of(args: &serde_json::Map<String, Value>) -> &str {
     args.get("id").and_then(Value::as_str).unwrap_or("")
 }
 
+/// A state the assistant may filter by, as the Kanban names it.
 fn state_filter(asked: &str) -> Option<&'static str> {
     match asked {
         "" => Some(""),
