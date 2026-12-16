@@ -26,6 +26,7 @@ use futures_util::StreamExt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::backend::blockcontroller::get_block_controller_status;
 use crate::backend::fs_ops::git::{parse_porcelain_v2, safe_git_line, safe_status_porcelain, safe_toplevel};
 use crate::backend::rpc_types::FsGitState;
 use crate::backend::storage::store::Store;
@@ -194,7 +195,11 @@ pub async fn run_git_refresh_loop(mstore: Arc<Store>) {
             let home = dirs::home_dir();
             agents
                 .iter()
-                .filter_map(|a| super::folder_of(&store, home.as_deref(), a).map(|d| (a.block_id.clone(), d)))
+                .filter_map(|a| {
+                    let dir = super::folder_of(&store, home.as_deref(), a)?;
+                    let busy = get_block_controller_status(&a.block_id).is_some_and(|s| s.turn_active);
+                    probe_allowed(&dir, busy).then(|| (a.block_id.clone(), dir))
+                })
                 .collect::<Vec<_>>()
         })
         .await
@@ -205,6 +210,23 @@ pub async fn run_git_refresh_loop(mstore: Arc<Store>) {
         let now = agentmux_common::time::now_ms_u64();
         refresh_once(cache(), folders, now, PROBE_TIMEOUT, |dir| async move { probe(&dir, now).await }).await;
     }
+}
+
+/// Whether the background loop may run git in `dir` now. In a folder macOS guards with a privacy
+/// prompt (Desktop, Documents, Downloads, iCloud Drive, a volume) it waits until the agent is in a
+/// turn: the agent's own work is then in that folder anyway, and an idle agent resumed at launch
+/// must not make macOS ask the person about a folder they haven't used in this session. Facts taken
+/// during a turn stay in the cache after it ends.
+pub fn probe_allowed(dir: &str, agent_busy: bool) -> bool {
+    probe_allowed_in(dir, agent_busy, agentmux_common::macos_protected::protected_place)
+}
+
+fn probe_allowed_in(
+    dir: &str,
+    agent_busy: bool,
+    protected: impl Fn(&std::path::Path) -> Option<agentmux_common::macos_protected::ProtectedPlace>,
+) -> bool {
+    agent_busy || protected(std::path::Path::new(dir)).is_none()
 }
 
 /// A branch name taken from a command, safe to hand git: no option, range or
@@ -329,6 +351,22 @@ pub async fn landed_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_idle_agent_in_a_macos_protected_folder_is_not_probed_but_a_busy_one_is() {
+        use agentmux_common::macos_protected::protected_place_in;
+        let home = std::path::Path::new("/Users/me");
+        let on_macos = |p: &std::path::Path| protected_place_in(p, home);
+        assert!(!probe_allowed_in("/Users/me/Documents/repo", false, on_macos));
+        assert!(probe_allowed_in("/Users/me/Documents/repo", true, on_macos));
+        assert!(probe_allowed_in("/Users/me/code/repo", false, on_macos));
+        assert!(probe_allowed_in("/Users/me/.agentmux/agents/a", false, on_macos));
+    }
+
+    #[test]
+    fn off_macos_every_folder_is_probed() {
+        assert!(probe_allowed_in("/Users/me/Documents/repo", false, |_| None));
+    }
 
     fn git(dir: &std::path::Path, args: &[&str]) {
         use agentmux_common::win32::NoWindow;

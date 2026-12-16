@@ -43,6 +43,8 @@ import { makeORef } from "@/app/store/mos";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { fireAndForget } from "@/util/util";
+import { isMacOS } from "@/util/platformutil";
+import { loadConsentedFolders, macProtectedFolder, rememberConsentedFolder, type MacProtectedFolder } from "@/util/mac-protected-folders";
 import { createEffect, createMemo, createRoot, createSignal, type Accessor } from "solid-js";
 import { FileTreeModel } from "./file-tree-model";
 import { registerFileDropTarget } from "@/app/drag/file-drop";
@@ -164,6 +166,9 @@ export class EditorViewModel {
     readOnlyAtom: Accessor<boolean>;
     errorAtom: Accessor<string | null>;
     loadingAtom: Accessor<boolean>;
+    /** The macOS-protected folder (its name) holding the active tab's file, while that tab waits for the
+     *  person to let AgentMux read it; `null` otherwise. See `openGatedTab`. */
+    gatedPlaceAtom: Accessor<string | null>;
 
     /** Content of the active tab. Sourced from the view-local Map; signals
      *  re-evaluation when the active tab changes OR when its content
@@ -231,6 +236,11 @@ export class EditorViewModel {
     /** Tabs that started loading via openFile — used so concurrent dispatches
      *  for the same path don't double-fetch. */
     private _loadingPaths = new Set<string>();
+    /** Restored tabs left unread because their file is in a folder macOS asks the person about
+     *  (Desktop, Documents, Downloads, iCloud Drive, a volume): tab id to that folder. Reading one at
+     *  launch would raise the system prompt with no word from the person. */
+    private _gatedByTab = createSignal<Record<string, MacProtectedFolder>>({});
+    private _homeFolderCache: Promise<string | null> | null = null;
     private _disposeFileDrop: () => void = () => {};
 
     /** Slice event subscribers wired from the view (for snapshot/restore of
@@ -302,7 +312,10 @@ export class EditorViewModel {
             // A tab shown for the first time since a restart, or reopened,
             // reads its file now (one being opened is already reading).
             if (events.some((e) => e.type === "TabActivated" || e.type === "TabOpened" || e.type === "TabsRestored")) {
-                queueMicrotask(() => this._ensureActiveLoaded());
+                // A tab that only came back with the block (nobody activated or opened it just now) is the
+                // one a macOS prompt could surprise the person with.
+                const restoredOnly = !events.some((e) => e.type === "TabActivated" || e.type === "TabOpened");
+                queueMicrotask(() => this._ensureActiveLoaded(restoredOnly));
             }
             for (const ev of events) {
                 if (ev.type === "TabClosed") {
@@ -451,9 +464,13 @@ export class EditorViewModel {
         this.loadingAtom = useBlockAtom(blockId, "editor-tabs-loading", () =>
             createMemo<boolean>(() => {
                 const tab = this.activeTabAtom();
-                return tab != null && !tab.contentLoaded && tab.loadError == null;
+                return tab != null && !tab.contentLoaded && tab.loadError == null && this._gatedByTab[0]()[tab.id] == null;
             }),
         );
+        this.gatedPlaceAtom = () => {
+            const tab = this.activeTabAtom();
+            return tab ? this._gatedByTab[0]()[tab.id]?.label ?? null : null;
+        };
 
         this.contentAtom = useBlockAtom(blockId, "editor-tabs-content", () =>
             createMemo<string>(() => {
@@ -911,18 +928,59 @@ export class EditorViewModel {
     }
 
     /** Read the active tab's file if it hasn't been (a tab restored from
-     *  the block, or reopened). */
-    private _ensureActiveLoaded(): void {
+     *  the block, or reopened). On macOS a tab restored with the block whose file is in a protected
+     *  folder is not read until the person says so (`openGatedTab`): reading it would make macOS ask
+     *  for access to that folder at launch. */
+    private _ensureActiveLoaded(restoredOnly = false): void {
         const tab = snapshot(this.blockId)?.tabs.find((t) => t.id === snapshot(this.blockId)?.activeTabId);
         if (!tab || tab.contentLoaded || tab.loadError != null) return;
+        if (this._gatedByTab[0]()[tab.id] != null) return;
         const canonical = canonicalizePath(tab.filePath);
         if (this._loadingPaths.has(canonical)) return;
         this._loadingPaths.add(canonical);
-        void this._loadFileIntoTab(tab.id, tab.filePath)
-            .then((hash) => {
+        void (async () => {
+            try {
+                const gate = restoredOnly ? await this._unconsentedProtectedFolder(tab.filePath) : null;
+                if (gate) {
+                    this._gatedByTab[1]((m) => ({ ...m, [tab.id]: gate }));
+                    return;
+                }
+                const hash = await this._loadFileIntoTab(tab.id, tab.filePath);
                 if (hash !== null) this._syncWatch(tab.id, canonical);
-            })
-            .finally(() => this._loadingPaths.delete(canonical));
+            } finally {
+                this._loadingPaths.delete(canonical);
+            }
+        })();
+    }
+
+    /** The home folder, asked once of the host (names only: it reads nothing). */
+    private _homeFolder(): Promise<string | null> {
+        this._homeFolderCache ??= (async () => {
+            try {
+                return (await RpcApi.FsPlacesCommand(TabRpcClient, {})).home || null;
+            } catch {
+                return null;
+            }
+        })();
+        return this._homeFolderCache;
+    }
+
+    /** The protected macOS folder `filePath` is in, if the person hasn't let AgentMux into it in this release. */
+    private async _unconsentedProtectedFolder(filePath: string): Promise<MacProtectedFolder | null> {
+        if (!isMacOS()) return null;
+        const home = await this._homeFolder();
+        const hit = home ? macProtectedFolder(filePath, home) : null;
+        return hit && !loadConsentedFolders().has(hit.root) ? hit : null;
+    }
+
+    /** The notice's Open button: the person lets AgentMux read the gated tab's folder. */
+    openGatedTab(): void {
+        const tab = this.activeTabAtom();
+        const gate = tab ? this._gatedByTab[0]()[tab.id] : null;
+        if (!tab || !gate) return;
+        rememberConsentedFolder(gate.root);
+        this._gatedByTab[1]((m) => Object.fromEntries(Object.entries(m).filter(([id]) => id !== tab.id)));
+        this._ensureActiveLoaded(false);
     }
 
     reopenLastClosed(): void {

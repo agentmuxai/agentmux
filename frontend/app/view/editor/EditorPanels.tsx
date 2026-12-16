@@ -62,6 +62,23 @@ export function EditorErrorPanel(props: { model: EditorViewModel }): JSX.Element
     );
 }
 
+/** A tab restored with the pane whose file is in a folder macOS asks the person about: reading it now would
+ *  raise the system prompt with no word from them, so the pane says so and waits for Open. */
+export function EditorProtectedNotice(props: { model: EditorViewModel }): JSX.Element {
+    const model = props.model;
+    return (
+        <div class="editor-error-panel editor-protected-notice" role="status">
+            <div class="editor-error-panel-path">{model.filePathAtom()}</div>
+            <div class="editor-error-panel-message editor-protected-notice-message">
+                {t("editorPanels.protectedFolder", { place: model.gatedPlaceAtom() ?? "" })}
+            </div>
+            <Button class="editor-error-panel-close" onClick={() => model.openGatedTab()}>
+                {t("editorPanels.openProtectedFolder", { place: model.gatedPlaceAtom() ?? "" })}
+            </Button>
+        </div>
+    );
+}
+
 /** The language server's binary isn't on PATH: how to install it. Or the folder is a container agent's:
  *  that no server runs on the host for it. Dismissable per session. */
 export function EditorLspBanner(props: {

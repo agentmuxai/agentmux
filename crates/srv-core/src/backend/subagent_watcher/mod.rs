@@ -86,7 +86,7 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
 use super::eventbus::EventBus;
-use parse::{derive_session_id, nearest_existing_ancestor};
+use parse::{derive_session_id, nearest_existing_ancestor, safe_to_create_and_watch};
 use types::{DispatchState, PendingDispatchActivity, SessionWatch, WatchedAgent};
 
 /// Flush cadence for buffered dispatch activity (SPEC §9.5 — 250ms-1s was
@@ -497,14 +497,19 @@ impl SubagentWatcher {
                     );
                     dir
                 }
-                None => {
-                    tracing::warn!(
-                        agent = %agent_id,
-                        config_dir = %config_dir.display(),
-                        "no existing ancestor found for config dir — cannot watch for subagents"
-                    );
-                    return None;
-                }
+                None => match config_dir.parent().filter(|p| safe_to_create_and_watch(p)) {
+                    // Nothing safe exists above it (a Mac with no `~/.config` yet): make the folder
+                    // the config dir will sit in, rather than watch home and everything in it.
+                    Some(parent) if std::fs::create_dir_all(parent).is_ok() => parent.to_path_buf(),
+                    _ => {
+                        tracing::warn!(
+                            agent = %agent_id,
+                            config_dir = %config_dir.display(),
+                            "no existing ancestor found for config dir — cannot watch for subagents"
+                        );
+                        return None;
+                    }
+                },
             }
         };
 

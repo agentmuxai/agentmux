@@ -1072,9 +1072,30 @@ fn nearest_existing_ancestor_never_walks_above_the_home_directory() {
         .join("amx-never-created-1")
         .join("amx-never-created-2")
         .join("amx-never-created-3");
-    // `home` itself exists, so the walk finds it — proving the floor is
-    // inclusive of home, not exclusive.
-    assert_eq!(nearest_existing_ancestor(&missing), Some(home));
+    // `home` itself exists, but it is no place for a recursive watch: it holds Desktop, Documents and
+    // Downloads, which macOS asks the person about. The walk gives up there.
+    assert_eq!(nearest_existing_ancestor(&missing), None);
+}
+
+#[test]
+fn nearest_existing_ancestor_stops_short_of_a_folder_macos_protects() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let home = dirs::home_dir().expect("test requires a resolvable home dir");
+    let missing = home.join("Documents").join("amx-never-created-1").join("amx-never-created-2");
+    assert_eq!(nearest_existing_ancestor(&missing), None);
+}
+
+#[test]
+fn only_a_folder_below_home_and_outside_the_protected_ones_may_be_created_and_watched() {
+    let home = dirs::home_dir().expect("test requires a resolvable home dir");
+    assert!(safe_to_create_and_watch(&home.join(".config")));
+    assert!(!safe_to_create_and_watch(&home));
+    assert!(!safe_to_create_and_watch(Path::new("/")));
+    if cfg!(target_os = "macos") {
+        assert!(!safe_to_create_and_watch(&home.join("Documents").join("x")));
+    }
 }
 
 /// Regression test for the observed bug: an agent without an explicit
