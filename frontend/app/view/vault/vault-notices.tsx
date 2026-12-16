@@ -39,7 +39,7 @@ export function VaultNotices(): JSX.Element {
             <section class="vault-changes" data-tone="info" aria-label={t("vault.notices.label")}>
                 <div class="vault-changes__bar" role="status">
                     <span class="vault-changes__group" data-tone="needs">
-                        <span class="vault-changes__count">{list().length}</span> {list().length === 1 ? t("vault.notices.one") : t("vault.notices.many")}
+                        <span class="vault-changes__count">{list().length}</span> {list().length === 1 ? t("vault.notices.countOne") : t("vault.notices.countMany")}
                     </span>
                     <Button density="compact" pressed={open()} aria-expanded={open()} onClick={() => setOpen(!open())}>
                         {t("vault.notices.review")}
