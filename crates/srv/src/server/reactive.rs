@@ -584,6 +584,10 @@ async fn admit(
     if let Some(refused) = super::jekt_ack::refuse_empty_reply(state, auth_via, req) {
         return Err(refused);
     }
+    // Two agents messaging each other without end (`backend::exchange_limit`): the message past the limit is refused.
+    if let Some(refused) = super::jekt_exchange::refuse_runaway_exchange(state, auth_via, req) {
+        return Err(refused);
+    }
     crate::backend::reactive::sent_audit::record(req);
     // An agent here out of quota or signed out would lose it in a failed turn, and a Claude
     // session gone cold should not be woken by a routine one: hold it, or refuse it where it

@@ -101,6 +101,8 @@ pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError
     super::dream_snapshots::apply_schema(conn)?;
     // And the layer a history dream writes of what it understood, kept apart from the record it read.
     super::history_layer::apply_schema(conn)?;
+    // And the offers between agents (Pollination), which are rows here and never files in a memory.
+    super::pollination_offers::apply_schema(conn)?;
     super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 

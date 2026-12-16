@@ -51,6 +51,7 @@ compile_error!("the `test-release-source` feature is for test builds only; a rel
 pub mod test_release_source;
 pub mod server_kind;
 pub mod log_retention;
+pub mod macos_protected;
 pub mod muxbus_reconnect;
 pub mod incidents;
 pub mod login_pty;

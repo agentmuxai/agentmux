@@ -830,6 +830,14 @@
     // reads the recipient's whole context.
     // "message:refuse_bare_acks": true,
 
+    // The most messages that ask for an answer two agents may send each other in the window,
+    // with no person's message, Kanban action or leader's message in between; the next one is
+    // refused and both leaders are told. 0 turns the limit off.
+    // "message:exchange_limit_max": 12,
+
+    // The window, in minutes, for message:exchange_limit_max.
+    // "message:exchange_limit_window_minutes": 15,
+
     // Closing an agent's pane no longer stops the agent: it keeps running and can still be
     // messaged, until the idle and cap limits below stop it. Off by false, "false", "off",
     // "no", "0" or 0.
@@ -940,6 +948,144 @@
     // Dollars a day. A value of 0, "none", "unlimited" or "off" is no cap; a negative or
     // non-numeric value is ignored and the default applies.
     // "model:spend_cap_usd:bedrock": 500,
+
+    // How far the OpenRouter model route (it passes a request on to the model's host) is
+    // trusted with your material: private keeps the material on an account or machine you own;
+    // trusted is a vendor you chose to give your work to; limited is a provider you trust less,
+    // and its agents get only the Global Memory entries marked for limited providers. An agent
+    // takes the lower of its provider's and its route's level, and a change applies at the
+    // agent's next start. This narrows what AgentMux puts in an agent's context; it is not a
+    // sandbox and does not stop an agent reading files in its working folder.
+    // "model:privacy:openrouter": "limited",
+
+    // How far the Anthropic API-key model route is trusted with your material: private keeps
+    // the material on an account or machine you own; trusted is a vendor you chose to give your
+    // work to; limited is a provider you trust less, and its agents get only the Global Memory
+    // entries marked for limited providers. An agent takes the lower of its provider's and its
+    // route's level, and a change applies at the agent's next start. This narrows what AgentMux
+    // puts in an agent's context; it is not a sandbox and does not stop an agent reading files
+    // in its working folder.
+    // "model:privacy:anthropic": "trusted",
+
+    // How far the Bedrock model route (your own cloud account) is trusted with your material:
+    // private keeps the material on an account or machine you own; trusted is a vendor you
+    // chose to give your work to; limited is a provider you trust less, and its agents get only
+    // the Global Memory entries marked for limited providers. An agent takes the lower of its
+    // provider's and its route's level, and a change applies at the agent's next start. This
+    // narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop
+    // an agent reading files in its working folder.
+    // "model:privacy:bedrock": "private",
+
+    // How far the own-endpoint model route (a model server you run) is trusted with your
+    // material: private keeps the material on an account or machine you own; trusted is a
+    // vendor you chose to give your work to; limited is a provider you trust less, and its
+    // agents get only the Global Memory entries marked for limited providers. An agent takes
+    // the lower of its provider's and its route's level, and a change applies at the agent's
+    // next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox
+    // and does not stop an agent reading files in its working folder.
+    // "model:privacy:own": "private",
+
+    // How far the Claude harness is trusted with your material: private keeps the material on
+    // an account or machine you own; trusted is a vendor you chose to give your work to;
+    // limited is a provider you trust less, and its agents get only the Global Memory entries
+    // marked for limited providers. An agent takes the lower of its provider's and its route's
+    // level, and a change applies at the agent's next start. This narrows what AgentMux puts in
+    // an agent's context; it is not a sandbox and does not stop an agent reading files in its
+    // working folder.
+    // "provider:privacy:claude": "trusted",
+
+    // How far the Codex harness is trusted with your material: private keeps the material on an
+    // account or machine you own; trusted is a vendor you chose to give your work to; limited
+    // is a provider you trust less, and its agents get only the Global Memory entries marked
+    // for limited providers. An agent takes the lower of its provider's and its route's level,
+    // and a change applies at the agent's next start. This narrows what AgentMux puts in an
+    // agent's context; it is not a sandbox and does not stop an agent reading files in its
+    // working folder.
+    // "provider:privacy:codex": "trusted",
+
+    // How far the Gemini harness is trusted with your material: private keeps the material on
+    // an account or machine you own; trusted is a vendor you chose to give your work to;
+    // limited is a provider you trust less, and its agents get only the Global Memory entries
+    // marked for limited providers. An agent takes the lower of its provider's and its route's
+    // level, and a change applies at the agent's next start. This narrows what AgentMux puts in
+    // an agent's context; it is not a sandbox and does not stop an agent reading files in its
+    // working folder.
+    // "provider:privacy:gemini": "limited",
+
+    // How far the Antigravity harness is trusted with your material: private keeps the material
+    // on an account or machine you own; trusted is a vendor you chose to give your work to;
+    // limited is a provider you trust less, and its agents get only the Global Memory entries
+    // marked for limited providers. An agent takes the lower of its provider's and its route's
+    // level, and a change applies at the agent's next start. This narrows what AgentMux puts in
+    // an agent's context; it is not a sandbox and does not stop an agent reading files in its
+    // working folder.
+    // "provider:privacy:agy": "limited",
+
+    // How far the Grok harness is trusted with your material: private keeps the material on an
+    // account or machine you own; trusted is a vendor you chose to give your work to; limited
+    // is a provider you trust less, and its agents get only the Global Memory entries marked
+    // for limited providers. An agent takes the lower of its provider's and its route's level,
+    // and a change applies at the agent's next start. This narrows what AgentMux puts in an
+    // agent's context; it is not a sandbox and does not stop an agent reading files in its
+    // working folder.
+    // "provider:privacy:grok": "limited",
+
+    // How far the Muse harness is trusted with your material: private keeps the material on an
+    // account or machine you own; trusted is a vendor you chose to give your work to; limited
+    // is a provider you trust less, and its agents get only the Global Memory entries marked
+    // for limited providers. An agent takes the lower of its provider's and its route's level,
+    // and a change applies at the agent's next start. This narrows what AgentMux puts in an
+    // agent's context; it is not a sandbox and does not stop an agent reading files in its
+    // working folder.
+    // "provider:privacy:muse": "limited",
+
+    // How far the DeepSeek Harness is trusted with your material: private keeps the material on
+    // an account or machine you own; trusted is a vendor you chose to give your work to;
+    // limited is a provider you trust less, and its agents get only the Global Memory entries
+    // marked for limited providers. An agent takes the lower of its provider's and its route's
+    // level, and a change applies at the agent's next start. This narrows what AgentMux puts in
+    // an agent's context; it is not a sandbox and does not stop an agent reading files in its
+    // working folder.
+    // "provider:privacy:dsh": "limited",
+
+    // How far the Copilot harness is trusted with your material: private keeps the material on
+    // an account or machine you own; trusted is a vendor you chose to give your work to;
+    // limited is a provider you trust less, and its agents get only the Global Memory entries
+    // marked for limited providers. An agent takes the lower of its provider's and its route's
+    // level, and a change applies at the agent's next start. This narrows what AgentMux puts in
+    // an agent's context; it is not a sandbox and does not stop an agent reading files in its
+    // working folder.
+    // "provider:privacy:copilot": "limited",
+
+    // How far the Pi harness is trusted with your material when it runs without a model route
+    // (on a route it takes the route's level unless you set one here): private keeps the
+    // material on an account or machine you own; trusted is a vendor you chose to give your
+    // work to; limited is a provider you trust less, and its agents get only the Global Memory
+    // entries marked for limited providers. An agent takes the lower of its provider's and its
+    // route's level, and a change applies at the agent's next start. This narrows what AgentMux
+    // puts in an agent's context; it is not a sandbox and does not stop an agent reading files
+    // in its working folder.
+    // "provider:privacy:pi": "limited",
+
+    // How far the OpenCode harness is trusted with your material when it runs without a model
+    // route (on a route it takes the route's level unless you set one here): private keeps the
+    // material on an account or machine you own; trusted is a vendor you chose to give your
+    // work to; limited is a provider you trust less, and its agents get only the Global Memory
+    // entries marked for limited providers. An agent takes the lower of its provider's and its
+    // route's level, and a change applies at the agent's next start. This narrows what AgentMux
+    // puts in an agent's context; it is not a sandbox and does not stop an agent reading files
+    // in its working folder.
+    // "provider:privacy:opencode": "limited",
+
+    // How far the Hermes harness is trusted with your material when it runs without a model
+    // route (on a route it takes the route's level unless you set one here): private keeps the
+    // material on an account or machine you own; trusted is a vendor you chose to give your
+    // work to; limited is a provider you trust less, and its agents get only the Global Memory
+    // entries marked for limited providers. An agent takes the lower of its provider's and its
+    // route's level, and a change applies at the agent's next start. This narrows what AgentMux
+    // puts in an agent's context; it is not a sandbox and does not stop an agent reading files
+    // in its working folder.
+    // "provider:privacy:hermes": "limited",
 
     // The AWS region the Bedrock model route sends its requests to, such as us-east-1 or
     // eu-west-1. A value that is not a region's name is ignored and the default applies. It

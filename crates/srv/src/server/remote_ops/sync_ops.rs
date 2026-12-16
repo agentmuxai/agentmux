@@ -25,7 +25,7 @@ use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_adapter::VaultSource;
 use crate::backend::vault::sync_capture;
-use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
+use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq, Trust};
 use crate::backend::user_sync::within::{within, Identity};
 use crate::server::reactive::lan_continuity::{instance_trust, Path};
 
@@ -34,7 +34,16 @@ use crate::server::reactive::lan_continuity::{instance_trust, Path};
 /// a while, proves nothing about who owns the machine, so it never counts, for any kind of collection
 /// (docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md section 2.1).
 pub(super) fn proves_the_person(trust: &Result<Path, String>) -> bool {
-    matches!(trust, Ok(Path::AccountDirectory | Path::Paired))
+    trust_of(trust).proves()
+}
+
+/// How the caller was proven: by the account's directory, by a pairing as the person's own machine, or not at all.
+pub(super) fn trust_of(trust: &Result<Path, String>) -> Trust {
+    match trust {
+        Ok(Path::Paired) => Trust::Paired,
+        Ok(Path::AccountDirectory) => Trust::Account,
+        _ => Trust::Unproven,
+    }
 }
 
 
@@ -104,7 +113,7 @@ fn failed(what: impl std::fmt::Display) -> RemoteRefusal {
 /// Everything an op needs from this machine, then `f`: this install's identity, the computer's lock, the chains read
 /// back from the store and the caller's proof. The store stays locked for as long as `f` runs and no longer, so `f`
 /// never waits on another machine (that one may be asking this one for the same store).
-pub(crate) fn with_ctx<R>(store: &Store, wan: &WanIdentityStore, proven: bool, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, RemoteRefusal> {
+pub(crate) fn with_ctx<R>(store: &Store, wan: &WanIdentityStore, proven: impl Into<Trust>, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, RemoteRefusal> {
     let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(failed)?;
     let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
     within(store, &id, proven, agentmux_common::time::now_ms(), f).map_err(failed)
@@ -114,7 +123,7 @@ fn exec<Req, Ans>(
     store: &Store,
     wan: &WanIdentityStore,
     machine: &str,
-    proven: bool,
+    proven: Trust,
     req: Req,
     run: impl FnOnce(&mut Ctx, &str, Req) -> Result<Ans, OpError>,
 ) -> Result<Ans, RemoteRefusal> {
@@ -151,13 +160,13 @@ fn store_for(stores: &[Arc<Store>], collection: Option<&str>) -> Arc<Store> {
 
 /// What every op reads before it runs: a caller with a certificate, the request, this machine's identity, whether the caller is
 /// proven to be the person's own machine, and the caller's id.
-async fn prelude<Req: DeserializeOwned>(state: &AppState, caller: &RemoteCaller, op: &'static str, params: Value) -> Result<(Req, Arc<WanIdentityStore>, bool, String), RemoteRefusal> {
+async fn prelude<Req: DeserializeOwned>(state: &AppState, caller: &RemoteCaller, op: &'static str, params: Value) -> Result<(Req, Arc<WanIdentityStore>, Trust, String), RemoteRefusal> {
     if caller.instance_id.is_empty() {
         return Err(RemoteRefusal::new("needs_certificate", format!("{op} is answered only for an install that showed a certificate")));
     }
     let req: Req = parse(op, params)?;
     let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| failed("this install has no identity yet"))?;
-    let proven = proves_the_person(&instance_trust(state, &caller.instance_id).await);
+    let proven = trust_of(&instance_trust(state, &caller.instance_id).await);
     Ok((req, wan, proven, caller.instance_id.clone()))
 }
 
@@ -241,7 +250,7 @@ pub(super) async fn offers(state: &AppState, caller: &RemoteCaller, params: Valu
         return serde_json::to_value(OffersAns { offers: Vec::new() }).map_err(failed);
     }
     // A machine that knocks has a Vault to offer: this one asks it for the list at once, if it is proven to be the person's own.
-    if req.knock && proven {
+    if req.knock && proven.proves() {
         super::sync_loop::knock(&machine);
     }
     let stores = stores(state);
@@ -294,11 +303,16 @@ pub(super) async fn members(state: &AppState, caller: &RemoteCaller, params: Val
 
 pub(super) async fn join(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let gate = vault_gate(state);
-    run(state, caller, "sync.join", params, move |ctx, who, req: JoinReq| -> Result<Joined, OpError> {
+    let answer = run(state, caller, "sync.join", params, move |ctx, who, req: JoinReq| -> Result<Joined, OpError> {
         closed_to_vaults(ctx, gate, &req.collection)?;
         ops::join(ctx, who, &req)
     })
-    .await
+    .await;
+    // A join that waits for a person is shown to the person on the Vault's own pane now.
+    if answer.as_ref().is_ok_and(|v| v.as_str() == Some("Pending")) {
+        crate::server::vault_handlers::publish_change(&state.broker);
+    }
+    answer
 }
 
 pub(super) async fn keys(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {

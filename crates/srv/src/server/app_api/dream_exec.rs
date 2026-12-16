@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde_json::json;
 
-use super::dream_target::{MemoryTarget, Target};
+use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_revert, Change, Expect, Plan, Step};
 use crate::backend::storage::dreams::{memory_kind, state as dstate, verdict, Dream, DreamOp};
@@ -62,8 +62,8 @@ pub(super) fn load(state: &AppState, dream_id: &str, label: &str) -> Result<(Dre
         .dream_get(dream_id)
         .map_err(|e| format!("{label}: store: {e}"))?
         .ok_or_else(|| format!("{label}: dream {dream_id} not found"))?;
-    if dream.memory_kind != memory_kind::PERSONAL {
-        return Err(format!("{label}: only a personal memory's dream can be run from here"));
+    if !matches!(dream.memory_kind.as_str(), memory_kind::PERSONAL | memory_kind::GLOBAL) {
+        return Err(format!("{label}: only a dream of a personal memory or of Global Memory can be run from here"));
     }
     let ops = state.id_store.dream_ops(dream_id).map_err(|e| format!("{label}: store: {e}"))?;
     Ok((dream, ops))
@@ -180,7 +180,7 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
     if dream.state != from {
         return Err(format!("{L}: the dream is {}, not {from}", dream.state));
     }
-    let target = MemoryTarget::of(state, &dream, L)?;
+    let target = target_of(state, &dream, L)?;
     // An operation a check refused is recorded and never applied by a pass.
     let checks = state.id_store.dream_checks(dream_id).map_err(|e| format!("{L}: store: {e}"))?;
     let is_refused = |op_id: &str| checks.iter().any(|c| c.op_id == op_id && c.outcome == verdict::REFUSED);
@@ -190,7 +190,7 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
     if todo.is_empty() && !ops.is_empty() && ops.iter().all(|o| o.applied_version_id.is_empty()) {
         return Err(format!("{L}: no operation of this dream may be applied"));
     }
-    let heads = read_heads(&target, &todo).map_err(|e| format!("{L}: {e}"))?;
+    let heads = read_heads(&*target, &todo).map_err(|e| format!("{L}: {e}"))?;
     let steps = match plan_apply(&todo, &|f| heads.get(f).cloned().flatten()) {
         Plan::Ready(s) => s,
         Plan::Stale(files) => {
@@ -206,12 +206,12 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
     // From here files may change: an error is no longer "nothing happened".
     *wrote = n > 0;
     let result = run_steps(
-        &target,
+        &*target,
         &steps,
         "dream",
         &|op_id| json!({ "dream_id": dream.id, "op_id": op_id }).to_string(),
         |op_id| match todo.iter().find(|o| o.id == op_id) {
-            Some(o) => state.id_store.dream_op_set_applied(op_id, &note_for(&target, o)).map(|_| ()).map_err(|e| format!("store: {e}")),
+            Some(o) => state.id_store.dream_op_set_applied(op_id, &note_for(&*target, o)).map(|_| ()).map_err(|e| format!("store: {e}")),
             None => Ok(()),
         },
     );
@@ -219,7 +219,7 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
     result.map_err(|e| format!("{L}: stopped part way ({e}); apply again to finish"))?;
     // An operation whose steps were all done already (by the run that stopped) has none left to run: note it now.
     for o in &todo {
-        state.id_store.dream_op_set_applied(&o.id, &note_for(&target, o)).map_err(|e| format!("{L}: store: {e}"))?;
+        state.id_store.dream_op_set_applied(&o.id, &note_for(&*target, o)).map_err(|e| format!("{L}: store: {e}"))?;
     }
     let to = if ops.iter().any(|o| is_refused(&o.id)) { dstate::PARTLY } else { dstate::APPLIED };
     move_to(state, &dream, from, to, decided_by, now_ms, L)?;
@@ -266,16 +266,16 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
     if !dstate::is_applied(&dream.state) {
         return Err(format!("{L}: the dream is {}, not applied", dream.state));
     }
-    let target = MemoryTarget::of(state, &dream, L)?;
+    let target = target_of(state, &dream, L)?;
     let standing = standing(state, dream_id, &ops, L)?;
-    let heads = read_heads(&target, &standing).map_err(|e| format!("{L}: {e}"))?;
+    let heads = read_heads(&*target, &standing).map_err(|e| format!("{L}: {e}"))?;
     let steps = match plan_revert(&standing, &|f| heads.get(f).cloned().flatten()) {
         Plan::Ready(s) => s,
         Plan::Stale(files) => return Ok(Ran::Stale(files)),
         Plan::Malformed(why) => return Err(format!("{L}: {why}")),
     };
     let n = steps.len();
-    let result = run_steps(&target, &steps, "revert", &|_| json!({ "reverted_dream": dream.id }).to_string(), |_| Ok(()));
+    let result = run_steps(&*target, &steps, "revert", &|_| json!({ "reverted_dream": dream.id }).to_string(), |_| Ok(()));
     target.publish();
     result.map_err(|e| format!("{L}: stopped part way ({e}); revert again to finish"))?;
     for o in &standing {

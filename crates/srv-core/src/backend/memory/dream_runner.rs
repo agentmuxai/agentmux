@@ -243,6 +243,7 @@ where
         max_file_bytes: pass.max_file_bytes,
         max_ops: pass.caps.max_ops,
         lessons: pass.lessons,
+        global: pass.memory_kind == crate::backend::storage::dreams::memory_kind::GLOBAL,
     };
     let checked = dream_proposal::validate(&answer.text, pass.dream_id, &ctx)
         .and_then(|outcome| dream_invariants::apply_rules(outcome, &built.included, &omitted));

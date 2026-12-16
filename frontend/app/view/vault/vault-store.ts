@@ -662,6 +662,9 @@ export const updateVault = (id: string, name: string, agents: VaultAgents) => ca
 export const shareLan = (id: string) => call<unknown>("share_lan", { id });
 /** Stops this machine taking part in a shared Vault: a Vault that arrived loses its copy here, one made here stays. */
 export const stopSync = (id: string) => call<unknown>("stop_sync", { id });
+
+/** The person allows a machine that asked to join the shared Vault `id`. */
+export const allowJoin = (id: string, machine: string) => call<unknown>("sync_join_allow", { id, machine });
 /** What removing a machine from a shared Vault did: the machine's name, the key epoch the Vault is at, and the entries it could read. */
 export type MachineRemoved = { machine: string; epoch: number; held: { id: string; label: string }[] };
 /** Takes another machine out of a shared Vault: a new key it is never given. It keeps what it already has. */

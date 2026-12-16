@@ -13,6 +13,7 @@ import { Button, CloseButton, SegmentedControl } from "@/app/element/ui";
 import { redactSecrets } from "@/app/errors/redact";
 import { t } from "@/app/i18n/i18n";
 import { keyLabel } from "@/app/keybindings";
+import { gatedPlaceOf } from "./editor-protected-gate";
 import type { EditorMode, EditorViewModel } from "./editor-model";
 import type { PreviewFind } from "./editor-preview-find";
 import { previewMedia } from "./editor-preview-media";
@@ -57,6 +58,23 @@ export function EditorErrorPanel(props: { model: EditorViewModel }): JSX.Element
                 }}
             >
                 {t("editorPanels.closeTab")}
+            </Button>
+        </div>
+    );
+}
+
+/** A tab restored with the pane whose file is in a folder macOS asks the person about: reading it now would
+ *  raise the system prompt with no word from them, so the pane says so and waits for Open. */
+export function EditorProtectedNotice(props: { model: EditorViewModel }): JSX.Element {
+    const model = props.model;
+    return (
+        <div class="editor-error-panel editor-protected-notice" role="status">
+            <div class="editor-error-panel-path">{model.filePathAtom()}</div>
+            <div class="editor-error-panel-message editor-protected-notice-message">
+                {t("editorPanels.protectedFolder", { place: gatedPlaceOf(model) ?? "" })}
+            </div>
+            <Button class="editor-error-panel-close" onClick={() => model.gate.release(model.activeIdAtom() ?? "")}>
+                {t("editorPanels.openProtectedFolder", { place: gatedPlaceOf(model) ?? "" })}
             </Button>
         </div>
     );

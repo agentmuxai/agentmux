@@ -45,6 +45,8 @@ pub const PENDING_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 /// Kinds of collection whose joins may go ahead without a person confirming, when the caller is proven (the account, or a
 /// pairing as the person's own machine: never a pin's age).
 pub const AUTO_JOIN_KINDS: [&str; 2] = ["kanban", "vault"];
+/// The kinds that hold secrets: a machine proven only by the account's directory waits for a person on a member, as any other join does.
+pub const PAIRED_ONLY_KINDS: [&str; 1] = ["vault"];
 
 /// The most bytes of JSON params a sync op takes: a batch at its largest as base64, its headers, and what is around
 /// them. A record too large for a push is pulled by the peer instead (an answer is not held to this).
@@ -101,6 +103,35 @@ pub struct Me<'a> {
 /// install, or it was paired as the person's own machine (never a pin's age). The transport supplies it.
 pub trait Proof {
     fn auto_proven(&self, machine: &str) -> bool;
+    /// Whether the machine was paired as the person's own (not only listed in the account's directory).
+    fn paired(&self, machine: &str) -> bool;
+}
+
+/// What the transport proved of the machine on the other side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trust {
+    Unproven,
+    /// The account's directory lists its install.
+    Account,
+    /// It was paired as the person's own machine.
+    Paired,
+}
+
+impl Trust {
+    /// Whether it is proven to be the person's own at all.
+    pub fn proves(self) -> bool {
+        self != Trust::Unproven
+    }
+}
+
+impl From<bool> for Trust {
+    fn from(proven: bool) -> Trust {
+        if proven {
+            Trust::Paired
+        } else {
+            Trust::Unproven
+        }
+    }
 }
 
 /// Seals the collection's keys to a new member's box key: one sealed key for each epoch the member needs.
@@ -685,8 +716,14 @@ pub fn join(ctx: &mut Ctx, caller: &str, req: &JoinReq) -> Result<Joined, OpErro
     }
     let kind = kind_of(ctx.conn, &req.collection)?;
     let already = state.members.get(caller) == Some(&req.subject);
-    let at_once = state.policy == Policy::AutoProven && AUTO_JOIN_KINDS.contains(&kind.as_str()) && ctx.proof.auto_proven(caller);
+    let proof_enough = ctx.proof.auto_proven(caller) && (!PAIRED_ONLY_KINDS.contains(&kind.as_str()) || ctx.proof.paired(caller));
+    let at_once = state.policy == Policy::AutoProven && AUTO_JOIN_KINDS.contains(&kind.as_str()) && proof_enough;
     if !already && !at_once {
+        // A Vault holds secrets: a machine that is not proven to be the person's own is not queued for a person to be asked about; it is
+        // answered as a stranger is.
+        if PAIRED_ONLY_KINDS.contains(&kind.as_str()) && !ctx.proof.auto_proven(caller) {
+            return Err(OpError::NotMember);
+        }
         return wait_for_person(ctx, &req.collection, &req.subject);
     }
     let keys = keys_or_refuse(ctx, &req.collection, &req.subject)?;

@@ -441,25 +441,42 @@ pub(super) fn file_mtime(path: &Path) -> std::time::SystemTime {
 /// can actually be watched right now (a later-created descendant is still
 /// picked up, since the watch is recursive).
 ///
-/// Never walks above the user's home directory. Without a floor, a fresh
-/// environment where even `~/.config` doesn't exist yet (ephemeral
-/// dev/CI/container — this project's own docs describe several such setups)
-/// would walk all the way to `$HOME` or further, and
-/// `watcher.watch(&watched_dir, RecursiveMode::Recursive)` performs a
-/// synchronous, blocking directory walk of whatever it's handed — recursing
-/// the entire home directory (or beyond) from inside the async
-/// `handle_reactive_register` request handler risks a long stall and, on
-/// Linux, exhausting the OS-wide inotify watch-count limit. Returns `None`
-/// (giving up on watching rather than risking an unbounded walk) if `path`
-/// isn't under the home directory at all, or if no existing ancestor is
-/// found within that bound.
+/// Never walks up to the user's home directory, let alone above it. A
+/// recursive watch of home covers every folder in it, and on macOS watching
+/// Desktop, Documents or Downloads makes the system ask the person for access
+/// to it (and watching a recursive tree walks it synchronously from inside
+/// the async `handle_reactive_register` request handler: a long stall, and on
+/// Linux an exhausted inotify watch-count limit). So the closest existing
+/// ancestor must lie strictly below home and outside the folders macOS
+/// protects. Returns `None` (giving up on watching rather than risking that)
+/// if `path` isn't under the home directory, or if no such ancestor exists.
 pub(super) fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
     let floor = dirs::home_dir()?;
+    // Judged before `exists()` runs, so a protected folder is never even stat'ed.
     path.ancestors()
         .skip(1)
-        .take_while(|p| p.starts_with(&floor))
+        .take_while(|p| {
+            p.starts_with(&floor) && *p != floor.as_path() && agentmux_common::macos_protected::protected_place(p).is_none()
+        })
         .find(|p| p.exists())
         .map(|p| p.to_path_buf())
+}
+
+/// The folder to watch while `config_dir` doesn't exist yet: its nearest existing ancestor that is
+/// safe to watch recursively, else (nothing safe exists above it: a Mac with no `~/.config` yet) the
+/// folder it will sit in, made now, rather than home and everything in it.
+pub(super) fn watch_dir_for_missing(config_dir: &Path) -> Option<PathBuf> {
+    nearest_existing_ancestor(config_dir).or_else(|| {
+        let parent = config_dir.parent().filter(|p| safe_to_create_and_watch(p))?;
+        std::fs::create_dir_all(parent).ok().map(|_| parent.to_path_buf())
+    })
+}
+
+/// Whether `dir` may be created and then watched recursively: strictly inside the user's home, and
+/// not one of the folders macOS asks the person about.
+pub(super) fn safe_to_create_and_watch(dir: &Path) -> bool {
+    dirs::home_dir().is_some_and(|home| dir.starts_with(&home) && dir != home.as_path())
+        && agentmux_common::macos_protected::protected_place(dir).is_none()
 }
 
 /// Extract the workflow id from a path under `.../subagents/workflows/<id>/...`.

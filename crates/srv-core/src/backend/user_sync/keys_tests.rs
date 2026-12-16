@@ -26,6 +26,9 @@ impl Proof for Yes {
     fn auto_proven(&self, _: &str) -> bool {
         true
     }
+    fn paired(&self, _: &str) -> bool {
+        true
+    }
 }
 
 /// A delivery that cannot make a key.
