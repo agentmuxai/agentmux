@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-//! `sync.hello`, `sync.pull`, `sync.push`, `sync.members`, `sync.join` and `sync.keys`: the transport's thin handlers over the sync layer's op
+//! `sync.hello`, `sync.offers`, `sync.pull`, `sync.push`, `sync.members`, `sync.join` and `sync.keys`: the transport's thin handlers over the sync layer's op
 //! bodies (`backend::user_sync::ops`, SPEC_USER_DATA_SYNC_LAYER). Each is a write op, so the transport has already
 //! required a certificate from an install this machine trusts. The caller the layer sees is that install's id: the
 //! member of a collection is the install that holds this computer's sync lock, so a request is answered only while this
@@ -20,14 +20,12 @@ use super::{AppState, RemoteCaller, RemoteRefusal, RemoteResult};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::adapter::AdapterSource;
-use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::kanban::KanbanAdapter;
+use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_adapter::VaultSource;
 use crate::backend::vault::sync_capture;
-use crate::backend::user_sync::lock::{self, Lock, LEASE_MS};
-use crate::backend::user_sync::keys::{SqlKeys, StoreKeys};
-use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, Me, MembersAns, MembersReq, OpError, Proof, PullAns, PullReq, PushAns, PushReq};
-use crate::backend::user_sync::{chain_store, log};
+use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
+use crate::backend::user_sync::within::{within, Identity};
 use crate::server::reactive::lan_continuity::{instance_trust, Path};
 
 /// Whether the install that vouches for a caller is the person's own by a proof that names the person: the signed-in
@@ -38,14 +36,7 @@ pub(super) fn proves_the_person(trust: &Result<Path, String>) -> bool {
     matches!(trust, Ok(Path::AccountDirectory | Path::Paired))
 }
 
-/// What the transport proved about the caller, as the layer's join check needs it.
-struct LanProof(bool);
 
-impl Proof for LanProof {
-    fn auto_proven(&self, _machine: &str) -> bool {
-        self.0
-    }
-}
 
 #[derive(Deserialize)]
 struct HelloReq {
@@ -80,35 +71,10 @@ fn failed(what: impl std::fmt::Display) -> RemoteRefusal {
 /// Everything an op needs from this machine, then `f`: this install's identity, the computer's lock, the chains read
 /// back from the store and the caller's proof. The store stays locked for as long as `f` runs and no longer, so `f`
 /// never waits on another machine (that one may be asking this one for the same store).
-pub(super) fn with_ctx<R>(store: &Store, wan: &WanIdentityStore, proven: bool, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, RemoteRefusal> {
+pub(crate) fn with_ctx<R>(store: &Store, wan: &WanIdentityStore, proven: bool, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, RemoteRefusal> {
     let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(failed)?;
-    let now = agentmux_common::time::now_ms();
-    let conn = store.conn().lock().map_err(|_| failed("the store is busy"))?;
-    log::init(&conn).map_err(failed)?;
-    let active = matches!(lock::acquire(&conn, &me.instance_id, now, LEASE_MS).map_err(failed)?, Lock::Held { .. });
-    let mut chains = chain_store::load_all(&conn).map_err(|e| failed(format!("a stored membership chain is not sound: {e:?}")))?;
-    let mut clock = Clock::new(&me.instance_id);
-    let mut pending = chain_store::load_pending(&conn).map_err(|e| failed(format!("the waiting joins are not readable: {e:?}")))?;
-    let keystore = SqlKeys(&conn);
-    let keys = StoreKeys { store: &keystore, wan_public: me.public_key, wan_seed: me.private_key };
-    let proof = LanProof(proven);
-    let answer = {
-        let mut ctx = Ctx {
-            conn: &conn,
-            chains: &mut chains,
-            clock: &mut clock,
-            pending: &mut pending,
-            me: Me { id: &me.instance_id, private: &me.private_key },
-            proof: &proof,
-            keys: &keys,
-            now_ms: now,
-            chain_cap: ops::MAX_ENTRIES,
-            active,
-        };
-        f(&mut ctx)
-    };
-    chain_store::save_pending(&conn, &pending).map_err(failed)?;
-    Ok(answer)
+    let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+    within(store, &id, proven, agentmux_common::time::now_ms(), f).map_err(failed)
 }
 
 fn exec<Req, Ans>(
@@ -209,6 +175,42 @@ pub(super) async fn hello(state: &AppState, caller: &RemoteCaller, params: Value
     })
     .await
     .map_err(|e| failed(format!("sync.hello did not finish: {e}")))??;
+    serde_json::to_value(answer).map_err(failed)
+}
+
+#[derive(Deserialize, Default)]
+struct OffersReq {
+    /// The asker has just turned a Vault on and says so, so that this machine looks now.
+    #[serde(default)]
+    knock: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct OffersAns {
+    pub(super) offers: Vec<Offer>,
+}
+
+/// `sync.offers`: the Vaults this machine would take the caller into at once, named, from every store that can hold one. The
+/// caller is answered only if it is proven to be the person's own machine; to any other the list is empty.
+pub(super) async fn offers(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
+    let (req, wan, proven, machine) = prelude::<OffersReq>(state, caller, "sync.offers", params).await?;
+    // A machine that knocks has a Vault to offer: this one asks it for the list at once, if it is proven to be the person's own.
+    if req.knock && proven {
+        super::sync_loop::knock(&machine);
+    }
+    let stores = stores(state);
+    let answer = tokio::task::spawn_blocking(move || -> Result<OffersAns, RemoteRefusal> {
+        let mut offers = Vec::new();
+        for (at, store) in stores.iter().enumerate() {
+            if at > 0 && !has_sync_tables(store) {
+                continue;
+            }
+            offers.extend(exec(store, &wan, &machine, proven, (), |ctx, who, ()| sharing::offers(ctx, who))?);
+        }
+        Ok(OffersAns { offers })
+    })
+    .await
+    .map_err(|e| failed(format!("sync.offers did not finish: {e}")))??;
     serde_json::to_value(answer).map_err(failed)
 }
 

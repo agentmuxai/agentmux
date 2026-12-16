@@ -73,3 +73,11 @@ fn a_peer_answer_is_read_as_what_it_says_a_refusal_with_its_code_or_a_machine_th
     let odd: Result<Vec<u32>, CallError> = answer_of(RemoteOpResult::done(json!({"nope": 1})));
     assert!(matches!(odd, Err(CallError::Refused(code)) if code.starts_with("bad_answer")));
 }
+
+#[test]
+fn a_machine_that_knocked_is_asked_once_and_a_machine_that_did_not_is_not() {
+    knock("m-knocked-test");
+    assert!(knocked("m-knocked-test"));
+    assert!(!knocked("m-knocked-test"), "the knock is taken when it is read");
+    assert!(!knocked("m-never-knocked-test"));
+}
