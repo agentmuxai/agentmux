@@ -84,8 +84,10 @@ fn members(store: &Store, me: &Identity, now_ms: i64) -> Result<Vec<Member>, Str
 }
 
 /// Runs a pass. `key` is this machine's own Vault key, which opens the entries' values; `profiles` names the person's browser
-/// profiles here. An error is the first one met, and what was done before it stays done.
-pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms: i64) -> Result<Pass, String> {
+/// profiles here. `after_round` says that a round has run since the last pass of its kind: only then are the records the store
+/// could not take yet taken again, so a delete that waits one round (in case its entry moved to another Vault, whose record comes
+/// in a round) has had one. An error is the first one met, and what was done before it stays done.
+pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms: i64, after_round: bool) -> Result<Pass, String> {
     let shared = members(store, me, now_ms)?;
     let mut pass = Pass { vaults: shared.len(), ..Pass::default() };
     if shared.is_empty() {
@@ -118,8 +120,9 @@ pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now
     for m in &shared {
         let taker = Taker { machine: me.instance_id, store, ring: &m.ring, key, profiles };
         let collection = &m.sharing.collection;
-        let mut results = taker.take_arrived(collection, now_ms)?;
-        results.extend(taker.retake(collection, now_ms)?);
+        // The ones waiting from an earlier pass first: a record this pass defers waits for the next.
+        let mut results = if after_round { taker.retake(collection, now_ms)? } else { Vec::new() };
+        results.extend(taker.take_arrived(collection, now_ms)?);
         for (_, result) in results {
             match result {
                 Ok(Effect::Wrote { .. } | Effect::Deleted { .. } | Effect::Line { .. } | Effect::Granted { .. } | Effect::Revoked { .. }) => pass.taken += 1,

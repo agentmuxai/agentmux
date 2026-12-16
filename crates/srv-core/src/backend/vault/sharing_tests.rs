@@ -91,7 +91,7 @@ impl Machine {
     /// One pass of the Vault's side of sync: what changed here into the log, and what the rounds brought into the Vault.
     fn pass(&self, at: i64) -> Pass {
         let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
-        sync_pass::run(&self.store, &me, &seal::test_key(), &Known(&[]), at).unwrap()
+        sync_pass::run(&self.store, &me, &seal::test_key(), &Known(&[]), at, true).unwrap()
     }
 
     /// The label of the entry the Vault `vault` holds as `link`, if it is there.
