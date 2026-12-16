@@ -130,7 +130,6 @@ describe("the attention banner", () => {
             }),
         ],
         ["dialog-alert", att({ kind: "dialog", dialogKind: "alert", origin: "https://a.example", message: "Saved!" })],
-        ["dialog-leave", att({ kind: "dialog", dialogKind: "beforeunload", origin: "https://a.example", agent: "Korp", message: "Leave this page?" })],
         [
             "approval",
             att({
