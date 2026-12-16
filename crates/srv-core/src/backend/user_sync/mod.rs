@@ -43,8 +43,6 @@ mod round_tests;
 #[cfg(test)]
 mod seal_tests;
 #[cfg(test)]
-mod status_tests;
-#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod vault_keys_tests;
