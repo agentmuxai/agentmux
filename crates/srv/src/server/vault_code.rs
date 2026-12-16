@@ -33,10 +33,13 @@ const READ_CAP: Duration = Duration::from_secs(15);
 /// How long a kept file is remembered for its token (the token itself is kept 15 minutes).
 const FILE_KEPT_MS: i64 = 20 * 60 * 1000;
 
-/// The file whose accounts a token holds, so the call that places the last of them can delete it: token -> (when, path).
-static FILES: LazyLock<Mutex<HashMap<String, (i64, PathBuf)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// What is remembered of a file whose accounts a token holds, so the call that places the last of them can delete it: when,
+/// the path, and whether an account of the file was refused or a duplicate (it still needs the file, whatever the token does).
+type Kept = (i64, PathBuf, bool);
 
-fn files() -> MutexGuard<'static, HashMap<String, (i64, PathBuf)>> {
+static FILES: LazyLock<Mutex<HashMap<String, Kept>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn files() -> MutexGuard<'static, HashMap<String, Kept>> {
     FILES.lock().unwrap_or_else(|p| p.into_inner())
 }
 
@@ -162,26 +165,33 @@ async fn add(state: &AppState, agent: &str, pane: &str, file: Option<String>, bo
         publish(state);
     }
     // A call that places accounts a token holds deletes the file those accounts came from, when it places the last of them.
-    let path = path.or_else(|| token_in.as_ref().and_then(|t| files().get(t).map(|(_, p)| p.clone())));
-    let deleted = match path.clone().filter(|_| outcome.file_is_spent()) {
+    let (path, needed_before) = match path {
+        Some(path) => (Some(path), false),
+        None => match token_in.as_ref().and_then(|t| files().get(t).map(|(_, p, needed)| (p.clone(), *needed))) {
+            Some((path, needed)) => (Some(path), needed),
+            None => (None, false),
+        },
+    };
+    let needed = needed_before || outcome.items.iter().any(|i| matches!(i.outcome, "refused" | "duplicate"));
+    let deleted = match path.clone().filter(|_| outcome.file_is_spent() && !needed_before) {
         Some(path) => tokio::task::spawn_blocking(move || std::fs::remove_file(path).is_ok()).await.unwrap_or(false),
         None => false,
     };
-    remember_file(token_in.as_deref(), outcome.token.as_deref(), path.as_ref().filter(|_| !deleted));
+    remember_file(token_in.as_deref(), outcome.token.as_deref(), path.as_ref().filter(|_| !deleted), needed);
     let note = hold_sites(state, agent, uid.as_deref().unwrap_or_default(), &outcome, &reason, own_profile).await;
     Ok(Json(answer(&outcome, path.is_some(), deleted, note)).into_response())
 }
 
 /// Keeps the path of a file whose accounts still wait under `now_token`, and forgets the one a spent token had.
-fn remember_file(spent_token: Option<&str>, now_token: Option<&str>, path: Option<&PathBuf>) {
+fn remember_file(spent_token: Option<&str>, now_token: Option<&str>, path: Option<&PathBuf>, needed: bool) {
     let at = agentmux_common::time::now_ms();
     let mut kept = files();
-    kept.retain(|_, (when, _)| at - *when < FILE_KEPT_MS);
+    kept.retain(|_, (when, _, _)| at - *when < FILE_KEPT_MS);
     if let Some(old) = spent_token.filter(|t| Some(*t) != now_token) {
         kept.remove(old);
     }
     if let (Some(token), Some(path)) = (now_token, path) {
-        kept.insert(token.to_string(), (at, path.clone()));
+        kept.insert(token.to_string(), (at, path.clone(), needed));
     }
 }
 
