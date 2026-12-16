@@ -125,7 +125,12 @@ fn destination_ok(req: &UseRequest, row: &VaultRow) -> bool {
 /// goes ahead on silence either.
 pub fn holds_back(store: &Store, entry_id: &str) -> bool {
     let Ok(Some(row)) = store.vault_get(entry_id) else { return false };
-    let tags = tags_of(&row);
+    holds_back_row(&row)
+}
+
+/// [`holds_back`] for an entry already read.
+pub fn holds_back_row(row: &VaultRow) -> bool {
+    let tags = tags_of(row);
     has_tag(&tags, PERSON_ONLY_TAG) || has_tag(&tags, MASTER_TAG)
 }
 

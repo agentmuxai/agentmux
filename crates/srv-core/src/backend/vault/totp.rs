@@ -30,6 +30,9 @@ pub struct Totp {
     period: u64,
 }
 
+/// Why a Steam-style key is not taken: its codes are five letters from a different alphabet, which this does not make.
+pub const STEAM: &str = "Steam-style codes are not supported";
+
 const DEFAULT_DIGITS: u32 = 6;
 const DEFAULT_PERIOD: u64 = 30;
 const MAX_PERIOD: u64 = 300;
@@ -83,9 +86,13 @@ impl Totp {
     pub fn parse(part: &str) -> Result<Totp, String> {
         let part = part.trim();
         let Some(rest) = part.strip_prefix("otpauth://") else {
+            if part.to_ascii_lowercase().starts_with("steam://") {
+                return Err(STEAM.to_string());
+            }
             return Ok(Totp { secret: base32(part)?, algo: Algo::Sha1, digits: DEFAULT_DIGITS, period: DEFAULT_PERIOD });
         };
-        let (kind, after) = rest.split_once('/').unwrap_or((rest, ""));
+        // The kind ends at the first `/` or `?` (some exports write `otpauth://totp?secret=...` with no label).
+        let (kind, after) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
         if !kind.eq_ignore_ascii_case("totp") {
             return Err("the totp part is an otpauth link that is not for time-based codes".to_string());
         }
@@ -96,6 +103,7 @@ impl Totp {
             let value = unescaped(value);
             match key.to_ascii_lowercase().as_str() {
                 "secret" => secret = Some(value),
+                "encoder" if !value.is_empty() => return Err(STEAM.to_string()),
                 "algorithm" => {
                     algo = match value.to_ascii_uppercase().as_str() {
                         "SHA1" => Algo::Sha1,
@@ -145,6 +153,11 @@ impl Totp {
         let bin = (u32::from(chunk[0] & 0x7f) << 24) | (u32::from(chunk[1]) << 16) | (u32::from(chunk[2]) << 8) | u32::from(chunk[3]);
         let code = bin % 10u32.pow(self.digits);
         Ok(Zeroizing::new(format!("{code:0width$}", width = self.digits as usize)))
+    }
+
+    /// Whether `other` makes the same codes: the same seed, hash, digits and period.
+    pub fn same_key(&self, other: &Totp) -> bool {
+        self.secret.as_slice() == other.secret.as_slice() && self.algo == other.algo && self.digits == other.digits && self.period == other.period
     }
 
     /// The length of a time step, in seconds.

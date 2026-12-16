@@ -556,6 +556,12 @@ pub struct KeysReq {
 pub struct KeysAns {
     /// The keys the caller lacks, each sealed to the caller's box key as the chain lists it, for its epoch only.
     pub keys: Vec<(u32, String)>,
+    /// The member that delivers them.
+    #[serde(default)]
+    pub signer: String,
+    /// That member's signature over each key, in the same order (`keys::sign_delivery`): a key nobody signed is not taken.
+    #[serde(default)]
+    pub sigs: Vec<String>,
 }
 
 /// `sync.keys`: the collection's keys a current member lacks (it learned of a removal, or lost one), sealed to it. A
@@ -566,8 +572,49 @@ pub fn keys(ctx: &Ctx, caller: &str, req: &KeysReq) -> Result<KeysAns, OpError> 
         return Err(OpError::TooBig);
     }
     let to = state.members.get(caller).ok_or(OpError::NotMember)?;
-    let keys = ctx.keys.keys_for(&req.collection, to).into_iter().filter(|(epoch, _)| *epoch <= state.epoch && !req.have.contains(epoch)).collect();
-    Ok(KeysAns { keys })
+    let keys: Vec<(u32, String)> = ctx.keys.keys_for(&req.collection, to).into_iter().filter(|(epoch, _)| *epoch <= state.epoch && !req.have.contains(epoch)).collect();
+    let sigs: Vec<String> = keys.iter().filter_map(|(epoch, sealed)| super::keys::sign_delivery(ctx.me.private, &req.collection, *epoch, sealed, caller)).collect();
+    if sigs.len() != keys.len() {
+        return Err(OpError::NoKey);
+    }
+    Ok(KeysAns { keys, signer: ctx.me.id.to_string(), sigs })
+}
+
+/// Whether a delivered key opens what this machine holds at its epoch: a record written at that epoch is opened with it, and a key that
+/// does not is not the epoch's key. With nothing held at the epoch there is nothing to prove it with, and the signature stands alone.
+fn opens_what_is_held(ctx: &Ctx, collection: &str, epoch: u32, sealed: &str) -> bool {
+    let public = ed25519_dalek::SigningKey::from_bytes(ctx.me.private).verifying_key().to_bytes();
+    let Some(key) = super::keys::open_sealed(sealed, &public, ctx.me.private, collection, epoch) else { return false };
+    match log::held_at(ctx.conn, collection, epoch) {
+        Ok(None) => true,
+        Ok(Some(rec)) => {
+            let mut ring = KeyRing::new();
+            ring.insert(epoch, key);
+            seal::open(&ring, &rec.header, &rec.body).is_ok()
+        }
+        Err(_) => false,
+    }
+}
+
+/// Takes the keys a member delivered in answer to a `sync.keys` ask, and keeps the ones that stand: signed for this machine by a machine
+/// the chain lists as a member now, for an epoch the chain has reached, and (when this machine holds a record at that epoch) opening it.
+/// How many were kept.
+pub fn accept_keys(ctx: &Ctx, collection: &str, ans: &KeysAns) -> usize {
+    let Some(state) = ctx.chains.get(collection).and_then(|c| c.state(collection).ok()) else { return 0 };
+    let Some(from) = state.members.get(&ans.signer).filter(|m| m.kind == Kind::Machine) else { return 0 };
+    if ans.sigs.len() != ans.keys.len() {
+        return 0;
+    }
+    let standing: Vec<(u32, String)> = ans
+        .keys
+        .iter()
+        .zip(&ans.sigs)
+        .filter(|((epoch, sealed), sig)| {
+            *epoch <= state.epoch && super::keys::verify_delivery(from, collection, *epoch, sealed, ctx.me.id, sig) && opens_what_is_held(ctx, collection, *epoch, sealed)
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    ctx.keys.take(collection, &standing)
 }
 
 /// Whether this machine may seal a new record for the collection. Not while a removal at the chain's head is
@@ -670,7 +717,9 @@ pub fn join(ctx: &mut Ctx, caller: &str, req: &JoinReq) -> Result<Joined, OpErro
     let kind = kind_of(ctx.conn, &req.collection)?;
     let already = state.members.get(caller) == Some(&req.subject);
     let proof_enough = ctx.proof.auto_proven(caller) && (!PAIRED_ONLY_KINDS.contains(&kind.as_str()) || ctx.proof.paired(caller));
-    let at_once = state.policy == Policy::AutoProven && AUTO_JOIN_KINDS.contains(&kind.as_str()) && proof_enough;
+    // A machine that was removed does not come back because it is still proven the person's own: a person says yes again.
+    let removed_before = matches!(standing(ctx, &req.collection, caller), Standing::Former);
+    let at_once = !removed_before && state.policy == Policy::AutoProven && AUTO_JOIN_KINDS.contains(&kind.as_str()) && proof_enough;
     if !already && !at_once {
         // A Vault holds secrets: a machine that is not proven to be the person's own is not queued for a person to be asked about; it is
         // answered as a stranger is.

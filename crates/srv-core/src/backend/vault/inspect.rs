@@ -30,7 +30,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 pub type KeyResult = Result<seal::Key, String>;
 
 /// Every entry in a Vault `agent` may use (`None`: one that isn't proven, which sees the Vaults open to every agent).
-fn usable(store: &Store, agent: Option<&str>) -> Result<Vec<VaultRow>, String> {
+pub(super) fn usable(store: &Store, agent: Option<&str>) -> Result<Vec<VaultRow>, String> {
     let vaults = store.vaults().map_err(|e| e.to_string())?;
     let rows = store.vault_list().map_err(|e| e.to_string())?;
     Ok(rows.into_iter().filter(|r| vaults.iter().find(|v| v.id == r.vault_id).is_none_or(|v| vaults::may_use(v, agent))).collect())
@@ -559,7 +559,9 @@ fn sealed_problems(row: &VaultRow, kind: &kinds::Kind, key: &KeyResult) -> Optio
         return Some("its sealed value doesn't open with this computer's Vault key (it was sealed by another key, or it is damaged)".to_string());
     };
     let main = kind.parts[0];
-    let missing = !parts.get(main).is_some_and(|v| !v.is_empty());
+    // A login that holds only a one-time code key (made by `add_code`, its password to come) is not missing its password.
+    let code_only = kind.name == "login" && parts.get("totp").is_some_and(|v| !v.is_empty());
+    let missing = !parts.get(main).is_some_and(|v| !v.is_empty()) && !code_only;
     let extra: Vec<String> = parts.0.keys().filter(|p| !kind.parts.contains(&p.as_str())).cloned().collect();
     parts.0.values_mut().for_each(|v| v.zeroize());
     // A link is the one entry with no value: having one is what is wrong with it.

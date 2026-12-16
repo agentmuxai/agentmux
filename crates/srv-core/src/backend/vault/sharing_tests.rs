@@ -543,3 +543,12 @@ fn a_change_to_a_shared_vault_is_always_saved_in_the_vault_and_only_its_capture_
     assert_eq!(a.pass_in(NOW + 1, &clean).captured.written, 1);
     assert_eq!(a.records(&collection), 1);
 }
+
+#[test]
+fn a_vault_name_and_a_machine_label_another_machine_sent_arrive_without_direction_marks_or_control_characters() {
+    let (a, b) = (machine(1), machine(2));
+    a.add_vault(WORK, "Wo\u{202E}rk\u{0007}\u{200B}");
+    a.share(WORK, "maple-laptop");
+    let arrival = b_joins(&a, &b, "maple\u{202E}-lap\u{2066}top\u{FEFF}");
+    assert_eq!(arrival.name, "Work (from maple-laptop)");
+}
