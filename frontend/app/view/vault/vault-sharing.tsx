@@ -66,7 +66,7 @@ export function VaultSharingSection(props: { vaultId: string }): JSX.Element {
     return (
         <Show when={live(props.vaultId)}>
             {(vault) => (
-                <section class="vault-sharing" aria-label={t("vault.sharing.switch")}>
+                <section class={vault().sharing?.role === "replica" ? "vault-sharing vault-sharing--replica" : "vault-sharing"} aria-label={t("vault.sharing.switch")}>
                     <Show
                         when={vault().sharing?.role === "replica"}
                         fallback={
