@@ -753,6 +753,9 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         const report = await settling(setIngesting, setError, () => importPlan(s.inventory()?.planId ?? ""));
         if (report) setReport(report);
         void summary.refreshSummary();
+        // An import after agents were created changes what their dreaming jobs can read: rebuild the jobs
+        // so the panel picks the newly imported sessions up without a reload.
+        if (ready.state() && !ready.state()?.undoneMs) void dreaming.ensure();
     };
     const reset = () => {
         setInventory(null);
