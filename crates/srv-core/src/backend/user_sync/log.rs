@@ -333,7 +333,7 @@ pub(super) fn have(conn: &Connection, collection: &str, origin: &str) -> rusqlit
 const HOLD_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_hold (collection TEXT PRIMARY KEY, since_ms INTEGER NOT NULL, need INTEGER NOT NULL DEFAULT 0)";
 /// What a peer showed it holds of this machine's own records when it held more than this machine did: kept apart from the hold's own number,
 /// which a mark kept outside the database raises too, so the two can be told apart.
-const PEER_HOLD_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_hold_peer (collection TEXT PRIMARY KEY, need INTEGER NOT NULL)";
+const PEER_HOLD_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_hold_peer (collection TEXT PRIMARY KEY, need INTEGER NOT NULL, who TEXT NOT NULL DEFAULT '')";
 const FORK_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_fork (
         collection TEXT NOT NULL, origin TEXT NOT NULL, seq INTEGER NOT NULL, held_sig TEXT NOT NULL, got_sig TEXT NOT NULL, seen_ms INTEGER NOT NULL,
         PRIMARY KEY (collection, origin, seq, got_sig)
@@ -345,7 +345,7 @@ fn table_made(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
 
 /// How many of this machine's own records the peers are known to hold, if its writes to `collection` are held (see
 /// [`Refused::Held`]). A database that never held any has no table for it; any other error is the caller's, not "not held".
-fn held_until(conn: &Connection, collection: &str) -> rusqlite::Result<Option<u64>> {
+pub fn held_until(conn: &Connection, collection: &str) -> rusqlite::Result<Option<u64>> {
     if !table_made(conn, "db_sync_hold")? {
         return Ok(None);
     }
@@ -365,8 +365,41 @@ pub fn peer_need(conn: &Connection, collection: &str) -> rusqlite::Result<Option
     Ok(conn.query_row("SELECT need FROM db_sync_hold_peer WHERE collection = ?1", params![collection], |r| r.get::<_, i64>(0)).optional()?.map(|n| n as u64))
 }
 
+/// The machine that showed the number [`peer_need`] gives, as the loop knew it by when the round ended; empty before then.
+pub fn peer_who(conn: &Connection, collection: &str) -> rusqlite::Result<String> {
+    if !table_made(conn, "db_sync_hold_peer")? || !has_column(conn, "db_sync_hold_peer", "who")? {
+        return Ok(String::new());
+    }
+    Ok(conn.query_row("SELECT who FROM db_sync_hold_peer WHERE collection = ?1", params![collection], |r| r.get::<_, String>(0)).optional()?.unwrap_or_default())
+}
+
+/// Names the machine that showed it holds more of this machine's own records than this machine does, for the line the pane says it with.
+pub fn note_peer_who(conn: &Connection, collection: &str, machine: &str) -> rusqlite::Result<()> {
+    if !table_made(conn, "db_sync_hold_peer")? {
+        return Ok(());
+    }
+    add_who_column(conn)?;
+    conn.execute("UPDATE db_sync_hold_peer SET who = ?2 WHERE collection = ?1", params![collection, machine])?;
+    Ok(())
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = stmt.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(names.iter().any(|n| n == column))
+}
+
+/// A table made before the machine was named gets its column.
+fn add_who_column(conn: &Connection) -> rusqlite::Result<()> {
+    if !has_column(conn, "db_sync_hold_peer", "who")? {
+        conn.execute("ALTER TABLE db_sync_hold_peer ADD COLUMN who TEXT NOT NULL DEFAULT ''", [])?;
+    }
+    Ok(())
+}
+
 fn note_peer_need(conn: &Connection, collection: &str, need: u64) -> rusqlite::Result<()> {
     conn.execute(PEER_HOLD_TABLE, [])?;
+    add_who_column(conn)?;
     conn.execute(
         "INSERT INTO db_sync_hold_peer (collection, need) VALUES (?1, ?2) ON CONFLICT (collection) DO UPDATE SET need = MAX(need, excluded.need)",
         params![collection, need as i64],

@@ -13,8 +13,11 @@ import { t } from "@/app/i18n/i18n";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import type { JoinAsk } from "@/types/rpc/JoinAsk";
 import type { MachineLine } from "@/types/rpc/MachineLine";
+import type { HistoryLine } from "@/types/rpc/HistoryLine";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
+import type { VaultSharing } from "@/types/rpc/VaultSharing";
 import { createAsyncAction } from "./vault-action";
+import { formatWhen } from "./vault-format";
 import { allowJoin, removeMachine, shareLan, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
 
 /** The name a Vault arrived under on the other machine: "Work" for "Work (from maple-laptop)". */
@@ -141,6 +144,56 @@ function RemovedNotice(props: { vault: VaultInfo; done: MachineRemoved; onDone: 
     );
 }
 
+/** How this computer stands with the others, from the last rounds: in sync, behind, or the others not reached. */
+function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
+    return (
+        <Show when={props.sharing.sync}>
+            {(line) => (
+                <p class="vault-sync-line warden-manager-dim" data-state={line().state}>
+                    <Show when={line().state === "in_sync"}>{t("vault.sharing.syncInSync", { when: formatWhen(line().at) })}</Show>
+                    <Show when={line().state === "behind"}>{t("vault.sharing.syncBehind", { count: line().behind })}</Show>
+                    <Show when={line().state === "unreachable"}>{t("vault.sharing.syncUnreachable", { when: formatWhen(line().at) })}</Show>
+                </p>
+            )}
+        </Show>
+    );
+}
+
+/** This computer's changes to the Vault wait for records of its own that another computer still holds: how many, who shows them, and the way
+ *  out, which is the removal from another computer that is already there. */
+function HeldNotice(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.Element {
+    return (
+        <Show when={props.sharing.held}>
+            {(held) => (
+                <Notice tone="warning" class="vault-arrival-card" title={t("vault.sharing.heldTitle", { name: arrivedName(props.vault.name) })}>
+                    {t("vault.sharing.heldBody", { count: held().missing, name: arrivedName(props.vault.name) })}
+                    <Show when={held().by}>{" " + t("vault.sharing.heldBy", { machine: held().by })}</Show>
+                    <p>{t("vault.sharing.heldWayOut", { name: arrivedName(props.vault.name) })}</p>
+                </Notice>
+            )}
+        </Show>
+    );
+}
+
+const SHOWN_HISTORY = 10;
+
+const historyText = (l: HistoryLine): string => {
+    const machine = l.machine || t("vault.sharing.machineUnnamed");
+    return l.kind === "removed" ? t("vault.sharing.historyRemoved", { machine, by: l.by || t("vault.sharing.machineUnnamed") }) : t("vault.sharing.historyJoined", { machine, when: formatWhen(l.at) });
+};
+
+/** Which machines joined and which were removed, the latest last. */
+function MachineHistory(props: { vault: VaultInfo; lines: HistoryLine[] }): JSX.Element {
+    return (
+        <Show when={props.lines.length > 0}>
+            <p class="warden-manager-dim">{t("vault.sharing.history", { name: arrivedName(props.vault.name) })}</p>
+            <ul class="vault-machine-history">
+                <For each={props.lines.slice(-SHOWN_HISTORY)}>{(l) => <li data-kind={l.kind}>{historyText(l)}</li>}</For>
+            </ul>
+        </Show>
+    );
+}
+
 /** In a shared Vault's form: the machines in it, each with Remove (never this machine: that is Stop syncing), what the last removal let
  *  that machine read, and the line a machine that was removed reads. */
 function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
@@ -152,6 +205,10 @@ function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
                     <Show when={sharing().removed}>
                         <p class="warden-manager-dim">{t("vault.sharing.removedHere", { name: arrivedName(props.vault.name) })}</p>
                     </Show>
+                    <Show when={!sharing().removed}>
+                        <SyncLine sharing={sharing()} />
+                        <HeldNotice vault={props.vault} sharing={sharing()} />
+                    </Show>
                     <Show when={!sharing().removed && sharing().machines.length > 1}>
                         <p class="warden-manager-dim">{t("vault.sharing.machines", { name: arrivedName(props.vault.name) })}</p>
                         <ul class="vault-machine-list">
@@ -159,6 +216,7 @@ function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
                         </ul>
                     </Show>
                     <Show when={done()}>{(d) => <RemovedNotice vault={props.vault} done={d()} onDone={() => setDone(null)} />}</Show>
+                    <MachineHistory vault={props.vault} lines={sharing().history ?? []} />
                 </div>
             )}
         </Show>
@@ -183,7 +241,7 @@ export function VaultSharingSection(props: { vaultId: string }): JSX.Element {
                     <Show
                         when={vault().sharing?.role === "replica"}
                         fallback={
-                            <Field label={t("vault.sharing.switch")} layout="compact" description={vault().sharing ? t("vault.sharing.originLine") : t("vault.sharing.switchHelp")}>
+                            <Field label={t("vault.sharing.switch")} layout="inline" description={vault().sharing ? t("vault.sharing.originLine") : t("vault.sharing.switchHelp")}>
                                 <Switch checked={vault().sharing !== null} onChange={(on) => setAsking(on ? "share" : "stopOwn")} />
                             </Field>
                         }

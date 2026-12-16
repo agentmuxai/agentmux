@@ -20,6 +20,7 @@ use crate::backend::user_sync::lock::{self, LEASE_MS};
 use crate::backend::user_sync::log::{self, Signer};
 use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq, Trust};
 use crate::backend::user_sync::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
+use crate::backend::user_sync::status;
 use crate::backend::user_sync::within::{within_keyed, Identity};
 use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_adapter::VaultSource;
@@ -573,4 +574,45 @@ fn a_vault_arrives_only_with_keys_the_offering_machine_signed_for_this_machine()
     assert!(matches!(arrive_with(other_keys, sigs.clone()), Err(ShareError::Unsigned)), "a key that is not the one that was signed");
     assert!(matches!(arrive_with(Vec::new(), Vec::new()), Err(ShareError::Unsigned)), "no key at all");
     assert!(arrive_with(keys, sigs).is_ok(), "nothing was kept by the refusals, and the signed keys are taken");
+}
+
+#[test]
+fn the_pane_reads_the_machines_that_were_removed_how_this_machine_stands_and_what_it_waits_for() {
+    let (a, b, c, collection, _, _) = three_in_work();
+    let listed = |m: &Machine| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == WORK).unwrap().sharing.unwrap();
+    let before = listed(&a);
+    assert!(before.sync.is_none() && before.held.is_none(), "nothing is said before a round, and nothing is held");
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &c.id, NOW + 5).unwrap();
+    let after = listed(&a);
+    let name_of = |id: &str| after.machines.iter().find(|m| m.id == id).map(|m| m.name.clone()).unwrap();
+    let removed: Vec<_> = after.history.clone().unwrap_or_default().into_iter().filter(|l| l.kind == "removed").collect();
+    assert_eq!(removed.len(), 1, "the removal is in the history");
+    assert_eq!((removed[0].by.as_str(), removed[0].at), (name_of(&a.id).as_str(), 0), "named by who made it, and not dated");
+    assert!(!removed[0].machine.is_empty() && removed[0].machine != removed[0].by, "and it names the machine removed");
+
+    let now = agentmux_common::time::now_ms();
+    status::note(&collection, &b.id, now, &Ended::Synced, 4);
+    let line = listed(&a).sync.unwrap();
+    assert_eq!((line.state.as_str(), line.behind), ("behind", 4));
+    status::note(&collection, &b.id, now, &Ended::Synced, 0);
+    assert_eq!(listed(&a).sync.unwrap().state, "in_sync");
+    status::note(&collection, &b.id, now, &Ended::Unreachable("no route".into()), 0);
+    assert_eq!(listed(&a).sync.unwrap().state, "unreachable");
+    status::forget(&collection);
+    assert!(listed(&a).sync.is_none());
+
+    // b shows it holds more of a's own records than a does: the pane says how many a is missing and which machine shows them.
+    let mine = {
+        let conn = a.store.conn().lock().unwrap();
+        let mine = log::vector(&conn, &collection).unwrap().get(&a.id).copied().unwrap_or(0);
+        let theirs = std::collections::BTreeMap::from([(a.id.clone(), mine + 9)]);
+        assert!(log::settle_hold(&conn, &collection, &a.id, &theirs, NOW).unwrap());
+        log::note_peer_who(&conn, &collection, &b.id).unwrap();
+        mine
+    };
+    let held = listed(&a).held.expect("held");
+    assert_eq!((held.missing, held.by.as_str()), (9, name_of(&b.id).as_str()), "mine was {mine}");
+    a.store.conn().lock().unwrap().execute("DELETE FROM db_sync_hold", []).unwrap();
+    a.store.conn().lock().unwrap().execute("DELETE FROM db_sync_hold_peer", []).unwrap();
+    assert!(listed(&a).held.is_none(), "let go: nothing is said");
 }
