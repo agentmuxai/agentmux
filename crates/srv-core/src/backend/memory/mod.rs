@@ -38,6 +38,7 @@ pub mod native_drift;
 pub mod native_files;
 pub mod native_retention;
 pub mod pollination_match;
+pub mod pollination_receive;
 pub mod reconcile;
 pub mod record;
 pub mod release;
