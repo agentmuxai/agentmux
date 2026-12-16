@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde_json::json;
 
+use super::dream_offers;
 use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_revert, Change, Expect, Plan, Step};
@@ -221,6 +222,9 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
     for o in &todo {
         state.id_store.dream_op_set_applied(&o.id, &note_for(&*target, o)).map_err(|e| format!("{L}: store: {e}"))?;
     }
+    // Every operation a check did not refuse is applied now, so the offers they carry out are accepted or merged.
+    let done: Vec<DreamOp> = ops.iter().filter(|o| !is_refused(&o.id)).cloned().collect();
+    dream_offers::applied(state, dream_id, &done, now_ms);
     let to = if ops.iter().any(|o| is_refused(&o.id)) { dstate::PARTLY } else { dstate::APPLIED };
     move_to(state, &dream, from, to, decided_by, now_ms, L)?;
     Ok(Ran::Done { steps: n })
@@ -281,6 +285,7 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
     for o in &standing {
         state.id_store.dream_op_set_undone(&o.id, &dream.id, decided_by, false, now_ms).map_err(|e| format!("{L}: store: {e}"))?;
     }
+    dream_offers::undone(state, dream_id, &standing, now_ms);
     move_to(state, &dream, &dream.state, dstate::REVERTED, decided_by, now_ms, L)?;
     Ok(Ran::Done { steps: n })
 }

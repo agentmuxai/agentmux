@@ -17,6 +17,7 @@
 use serde_json::json;
 
 use super::dream_exec::{decision_lock, guard, load, move_to, note_for, read_heads, run_steps, standing, Ran};
+use super::dream_offers;
 use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_restore, plan_revert, Plan};
@@ -57,6 +58,7 @@ pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, 
     target.publish();
     result.map_err(|e| format!("{label}: stopped part way ({e}); try again to finish"))?;
     state.id_store.dream_op_set_undone(&one[0].id, &dream.id, by, restore, now_ms).map_err(|e| format!("{label}: store: {e}"))?;
+    dream_offers::undone(state, dream_id, &one, now_ms);
     if standing.len() == 1 {
         move_to(state, &dream, &dream.state, dstate::REVERTED, by, now_ms, label)?;
     }
@@ -98,6 +100,7 @@ pub(crate) fn dream_apply_op_impl(state: &AppState, dream_id: &str, op_id: &str,
     // An operation whose steps were all done already has none left to run: note it now.
     state.id_store.dream_op_set_applied(&one[0].id, &note_for(&*target, &one[0])).map_err(|e| format!("{L}: store: {e}"))?;
     let _ = state.id_store.dream_note(&dream.id, &format!("{} applied anyway by {by}", one[0].filename));
+    dream_offers::applied(state, dream_id, &one, now_ms);
     // A dream with one operation applied by hand is partly applied, so that operation can be undone like any other.
     if dream.state == dstate::REFUSED || dream.state == dstate::READY {
         move_to(state, &dream, &dream.state, dstate::PARTLY, by, now_ms, L)?;

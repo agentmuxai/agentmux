@@ -662,6 +662,13 @@
     // applied. Empty: none.
     // "dreams:reviewfirst": [],
 
+    // Let agents offer a note to the agent whose area it matches, and let that agent keep,
+    // merge or decline it in its next Dreams pass. A kept note is written by AgentMux under a
+    // line saying which agent reported it and that this agent has not checked it, and it is
+    // never passed on again. Nothing is deleted from the agent that offered it. Needs Dreams
+    // on. Off by default.
+    // "pollination:enabled": false,
+
     // Let Dreams turn what the history layer found into lessons for an agent's memory notes: a
     // nightly pass reads the few messages the history entries stand on and proposes a note only
     // for something that recurred, a mistake not to repeat or a standing preference you stated.

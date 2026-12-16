@@ -126,6 +126,7 @@ mod identity;
 pub(crate) mod bundle;
 mod memory;
 pub(crate) mod dream_exec;
+pub(crate) mod dream_offers;
 pub(crate) mod dream_metrics;
 pub(crate) mod dream_target;
 pub(crate) mod dream_undo;

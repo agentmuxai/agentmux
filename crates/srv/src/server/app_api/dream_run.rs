@@ -21,6 +21,7 @@ use crate::backend::memory::dream_budget;
 use crate::backend::memory::dream_model::{self, Route, DEFAULT_MODEL};
 use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::dream_proposal::{MemoryFile, Source};
+use crate::backend::memory::pollination_receive::Offered;
 use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
 use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, End, ModelAnswer, Pass};
 use crate::backend::memory::dream_schedule::{hold, pick, verdict, Candidate, Signals, Verdict};
@@ -42,6 +43,8 @@ pub(crate) const SETTING_ROUTE: &str = "dreams:route";
 /// pass of one of them runs both checks and then waits for the person, whatever `dreams:mode` says; it can only make a pass
 /// stricter, never apply one that the mode would hold.
 pub(crate) const SETTING_REVIEW_FIRST: &str = "dreams:reviewfirst";
+/// Whether agents' passes are given the offers other agents made them (Pollination), and may keep, merge or decline them.
+pub(crate) const SETTING_POLLINATION: &str = "pollination:enabled";
 
 /// The checker's model: a model of the Bedrock route from another maker than the proposer's.
 pub(crate) const SETTING_CHECK_MODEL: &str = "dreams:checkmodel";
@@ -93,6 +96,8 @@ pub(crate) struct Settings {
     pub check_model: String,
     /// The memories on review first (`SETTING_REVIEW_FIRST`).
     pub review_first: Vec<String>,
+    /// Pollination is on (`SETTING_POLLINATION`).
+    pub pollination: bool,
     /// What is true of the machine now (set by the loop each round, never a setting): the person using it, the load.
     pub live: Live,
 }
@@ -115,6 +120,7 @@ impl Default for Settings {
             via: Via::Cli,
             check_model: BEDROCK_CHECKER.to_string(),
             review_first: Vec::new(),
+            pollination: false,
             live: Live::default(),
         }
     }
@@ -149,6 +155,7 @@ pub(crate) fn settings_from_extra_with(extra: &std::collections::HashMap<String,
             .and_then(|v| v.as_array())
             .map(|ids| ids.iter().filter_map(|v| v.as_str()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect())
             .unwrap_or_default(),
+        pollination: extra.get(SETTING_POLLINATION).and_then(|v| v.as_bool()).unwrap_or(d.pollination),
         live: Live::default(),
     }
 }
@@ -456,6 +463,9 @@ where
         // Only a call on the agent's own sign-in needs the account: the private route uses the route's key.
         DreamAccount::Unresolved(why) => (None, (via == Via::Cli).then_some(why)),
     };
+    let received = super::dream_offers::open_for(state, settings, dream, lessons, now_ms);
+    let offers: Vec<Offered<'_>> = received.iter().map(|r| r.as_offered()).collect();
+    let today = super::dream_offers::today(now_ms);
     let pass = Pass {
         dream_id: &dream.id,
         memory_kind: &dream.memory_kind,
@@ -469,8 +479,8 @@ where
         },
         max_file_bytes: crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize,
         lessons,
-        offers: &[],
-        today: "",
+        offers: &offers,
+        today: &today,
     };
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let agent = dream.agent_id.clone();
