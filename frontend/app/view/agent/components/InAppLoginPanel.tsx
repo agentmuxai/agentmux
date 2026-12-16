@@ -58,7 +58,7 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
                 login runs in the separately-opened terminal instead. */}
             <Show
                 when={
-                    p.phase === "starting" || p.phase === "waiting-authorize"
+                    !p.subject?.keyOnly && (p.phase === "starting" || p.phase === "waiting-authorize")
                         ? p.authUrl
                         : undefined
                 }

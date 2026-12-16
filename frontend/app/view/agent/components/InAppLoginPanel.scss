@@ -186,6 +186,11 @@
         min-width: 0;
     }
 
+    // The Field's compact box starts one step below its own top; Save starts level with the box, not the Field.
+    > button {
+        margin-top: var(--space-1);
+    }
+
     button {
         white-space: normal;
         overflow-wrap: anywhere;

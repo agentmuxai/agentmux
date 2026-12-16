@@ -289,8 +289,9 @@ export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
     const keyEntry = createLoginKeyEntry(subject, () => props.blockId, () => props.agentName, () => props.onKeyChosen?.());
     return (
         <>
-            <Show when={props.authUrl?.()}>
-                {(url) => (
+            {/* A provider with only a key (OpenRouter) has no sign-in link to wait for: its key box is the panel. */}
+            <Show when={props.authUrl?.() || subject()?.keyOnly}>
+                {() => (
                     // AgentQuestionPanel-style card chrome (border/bg/shadow) —
                     // InAppLoginPanel itself ships with none, since its other
                     // caller (ProviderLoginPanel, in Connectors)
@@ -302,8 +303,8 @@ export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
                         <InAppLoginPanel
                             providerId={props.authProviderId ?? ""}
                             providerLabel={PROVIDERS[props.authProviderId ?? ""]?.displayName ?? props.authProviderId ?? "provider"}
-                            authUrl={url()}
-                            phase={toInAppLoginPhase(url(), props.launchPhase?.() ?? null)}
+                            authUrl={props.authUrl?.() || undefined}
+                            phase={toInAppLoginPhase(props.authUrl?.() || null, props.launchPhase?.() ?? null)}
                             pasteCode={PROVIDERS[props.authProviderId ?? ""]?.pasteLoginCode !== false}
                             onCancel={() => props.onCancelLogin?.()}
                             onUseTerminal={() => props.onUseTerminal?.()}
