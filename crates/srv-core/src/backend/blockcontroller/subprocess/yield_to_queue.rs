@@ -56,10 +56,10 @@ const GONE_WAITS: GoneWaits = GoneWaits {
 };
 
 /// What the controller tells the model when it ended its background command to deliver a message.
-const NOTE: &str = "Your last reply ended while a command you sent to the background was still running. AgentMux ended it so that this message could reach you; start it again if you still need it.";
+const NOTE: &str = "Your last reply ended while a command you sent to the background was still running. AgentMux ended your turn so that this message could reach you. The command may still be running, but nothing reads its output any more, and it may have been stopped: run it again with its output sent to a file if you still need its result.";
 
 /// What the controller tells the model when it ended a turn that sat in a long command so that an urgent message could reach it.
-const URGENT_NOTE: &str = "Your turn had written nothing for a while, waiting in a command or a watch, and an urgent message was waiting for you. AgentMux ended the turn so that this message could reach you; start the command again if you still need it.";
+const URGENT_NOTE: &str = "Your turn had written nothing for a while, waiting in a command or a watch, and an urgent message was waiting for you. AgentMux ended the turn so that this message could reach you. The command may still be running, but nothing reads its output any more, and it may have been stopped: run it again with its output sent to a file if you still need its result.";
 
 /// Where the running container turn is, for [`watch`].
 pub(super) struct Pass {
