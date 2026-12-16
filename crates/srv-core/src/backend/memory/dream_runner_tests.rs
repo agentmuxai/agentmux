@@ -36,6 +36,8 @@ fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protec
         caps: Caps::default(),
         max_file_bytes: 10_000,
         lessons: false,
+        offers: &[],
+        today: "2026-12-16",
     }
 }
 
@@ -249,7 +251,7 @@ fn with_an_omitted_file() -> (Vec<MemoryFile>, Caps) {
     let mut fs = files();
     fs.push(MemoryFile { name: "notes.md".into(), hash: "h9".into(), text: "a long note. ".repeat(400) });
     let small = dream_prompt::build(
-        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[], lessons: false },
+        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[], lessons: false, offers: &[] },
         &Caps::default(),
     )
     .unwrap();
@@ -578,4 +580,124 @@ async fn a_pass_for_review_leaves_a_flagged_operation_to_the_person_unchecked() 
     let c = &s.dream_checks("d1").unwrap()[0];
     assert_eq!(c.outcome, "unchecked", "a person may apply it; a refusal would stop anyone from applying it");
     assert!(c.why.contains("only a person applies it"), "{c:?}");
+}
+
+mod offers {
+    use super::*;
+    use crate::backend::memory::pollination_match::Kind;
+    use crate::backend::storage::pollination_offers::{intent, kind, state as ostate, NewOffer, Placed};
+
+    const OFFERED_NOTE: &str = "---\nname: cache cleanup\ndescription: how the build cache is cleaned\nmetadata:\n  type: project\n---\nClean the cache with the sweep script each week.\n";
+
+    fn offer(s: &Store) -> String {
+        let n = NewOffer {
+            source_agent: "src",
+            receiver_agent: "agent-a",
+            source_note: "cache.md",
+            source_version: "v1",
+            text: OFFERED_NOTE,
+            kind: kind::FACT,
+            intent: intent::SHARE,
+            reason: "it fits the receiver's area",
+            source_dream_id: "sp1",
+            source_op_id: "",
+            now_ms: NOW,
+        };
+        match s.offer_place(&n).unwrap() {
+            Placed::Placed(o) => o.id,
+            Placed::Refused(why) => panic!("refused: {why}"),
+        }
+    }
+
+    fn offered<'a>(id: &'a str) -> Offered<'a> {
+        Offered { id, source_name: "Builder", source_note: "cache.md", kind: Kind::Fact, text: OFFERED_NOTE, why: "it fits the receiver's area" }
+    }
+
+    fn says(offers: serde_json::Value) -> ModelAnswer {
+        ModelAnswer { text: json!({ "ops": [], "offers": offers }).to_string(), ..answer(json!([])) }
+    }
+
+    #[tokio::test]
+    async fn the_prompt_carries_an_offer_as_data_with_who_sent_it_and_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let id = offer(&s);
+        let (fs, os) = (files(), [offered(&id)]);
+        let seen = std::sync::Mutex::new(String::new());
+        let p = Pass { offers: &os, today: "2026-12-16", ..pass("d1", &fs, &[], &[]) };
+        run(&s, &p, NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(answer(json!([]))) }
+        })
+        .await
+        .unwrap();
+        let p = seen.lock().unwrap();
+        assert!(p.contains(&format!("OFFER id={id} from=Builder kind=fact note=cache.md why=it fits the receiver's area")), "{p}");
+        assert!(p.contains("Clean the cache with the sweep script each week."));
+        assert!(p.contains("Some blocks are OFFER blocks"));
+    }
+
+    #[tokio::test]
+    async fn a_pass_with_no_offers_is_told_nothing_about_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let fs = files();
+        let seen = std::sync::Mutex::new(String::new());
+        run(&s, &pass("d1", &fs, &[], &[]), NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(answer(json!([]))) }
+        })
+        .await
+        .unwrap();
+        assert!(!seen.lock().unwrap().contains("OFFER"));
+    }
+
+    #[tokio::test]
+    async fn a_keep_is_recorded_as_an_add_tied_to_its_offer_which_stays_open_until_it_is_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let id = offer(&s);
+        let (fs, os) = (files(), [offered(&id)]);
+        let p = Pass { offers: &os, today: "2026-12-16", ..pass("d1", &fs, &[], &[]) };
+        let keep = json!([{ "offer": id, "decision": "keep", "file": "cache-cleanup.md", "reason": "about our cache" }]);
+        let end = run(&s, &p, NOW, |_| async { Ok(says(keep)) }).await.unwrap();
+        assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+        let ops = s.dream_ops("d1").unwrap();
+        assert_eq!((ops[0].op.as_str(), ops[0].filename.as_str()), ("add", "cache-cleanup.md"));
+        assert!(ops[0].new_text.contains("Reported by Builder on 2026-12-16 (offer "), "{}", ops[0].new_text);
+        assert!(ops[0].new_text.contains("Clean the cache with the sweep script each week."));
+        let tied = s.offer_of_op("d1", &ops[0].id).unwrap().unwrap();
+        assert_eq!((tied.id.as_str(), tied.state.as_str()), (id.as_str(), ostate::OFFERED));
+    }
+
+    #[tokio::test]
+    async fn a_decline_ends_the_offer_with_the_reason_and_changes_no_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let id = offer(&s);
+        let (fs, os) = (files(), [offered(&id)]);
+        let p = Pass { offers: &os, today: "2026-12-16", ..pass("d1", &fs, &[], &[]) };
+        let no = json!([{ "offer": id, "decision": "decline", "reason": "not my area" }]);
+        let end = run(&s, &p, NOW, |_| async { Ok(says(no)) }).await.unwrap();
+        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        let got = s.offer_get(&id).unwrap().unwrap();
+        assert_eq!((got.state.as_str(), got.outcome_reason.as_str(), got.receiver_dream_id.as_str()), (ostate::DECLINED, "not my area", "d1"));
+    }
+
+    #[tokio::test]
+    async fn a_decision_about_an_offer_the_prompt_did_not_carry_is_not_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let id = offer(&s);
+        let fs = files();
+        // The pass was given no offers, so a decline of one it was never shown changes nothing.
+        let no = json!([{ "offer": id, "decision": "decline", "reason": "guess" }]);
+        run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(says(no)) }).await.unwrap();
+        assert_eq!(s.offer_get(&id).unwrap().unwrap().state, ostate::OFFERED);
+    }
 }

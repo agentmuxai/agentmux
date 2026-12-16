@@ -357,6 +357,29 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// Tie an open offer to the receiver's pass and the operation that will carry out its keep or merge; the offer stays open until
+    /// that operation is applied. `false` when the offer is not open any more.
+    pub fn offer_link(&self, id: &str, receiver_dream_id: &str, receiver_op_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_pollination_offers SET receiver_dream_id = ?2, receiver_op_id = ?3 WHERE id = ?1 AND state = ?4",
+            params![id, receiver_dream_id, receiver_op_id, state::OFFERED],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The offer a receiver's operation carries out, if any (apply and undo move it).
+    pub fn offer_of_op(&self, receiver_dream_id: &str, receiver_op_id: &str) -> Result<Option<Offer>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                &format!("SELECT {COLS} FROM db_pollination_offers WHERE receiver_dream_id = ?1 AND receiver_op_id = ?2"),
+                params![receiver_dream_id, receiver_op_id],
+                from_row,
+            )
+            .optional()?)
+    }
+
     /// Mark the open offers nobody decided in time as expired; how many.
     pub fn offers_expire(&self, now_ms: i64) -> Result<usize, StoreError> {
         let conn = self.conn.lock().unwrap();

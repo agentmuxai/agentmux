@@ -14,9 +14,10 @@
 //! - **No fact leaves its source before a receiver holds it** (§6.1): a note handed over may be dropped by its source only when a
 //!   receiver's note still contains the offered text.
 
+use super::dream_proposal::{check_built, risk_flags, valid_name, Context, Decision};
 use super::native_files::parse_frontmatter_type;
 use super::pollination_match::{classify, front, Kind, Verdict};
-use super::dream_proposal::risk_flags;
+use crate::backend::storage::dreams::{op, DreamOp};
 
 /// The longest description a pointer carries, in characters.
 pub const MAX_POINTER_CHARS: usize = 300;
@@ -34,6 +35,8 @@ pub struct Offered<'a> {
     pub kind: Kind,
     /// The source note's whole text for a fact, its one-line description for a pointer.
     pub text: &'a str,
+    /// The source's claim of why it is offered, shown to the receiver as the source's.
+    pub why: &'a str,
 }
 
 /// One line of a label: spaces collapsed, no line break, cut at a fixed length.
@@ -193,6 +196,137 @@ pub fn may_drop(offers: &[HandOver<'_>]) -> Result<(), &'static str> {
     } else {
         Err("this note was offered to be handed over and no agent holds it yet")
     }
+}
+
+/// What a receiver's pass is told the offer says, and what a decision about it may cite: the text srv would write under the
+/// origin line.
+pub fn source_text(o: &Offered<'_>) -> String {
+    received_body(o)
+}
+
+/// The quote a decision cites from the offer as its evidence: the start of its text (srv chooses it, so the model's wording is
+/// never what is checked).
+fn quote_of(o: &Offered<'_>) -> String {
+    received_body(o).trim().chars().take(200).collect()
+}
+
+/// The most offers a receiver's pass is given and may decide.
+pub const MAX_OFFERS_PER_PASS: usize = 8;
+const MAX_REASON_CHARS: usize = 300;
+
+/// What a receiver does with an offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verb {
+    Keep,
+    Merge,
+    Decline,
+}
+
+/// An offer the receiver's pass decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settled {
+    pub offer_id: String,
+    pub verb: Verb,
+    /// The operation that carries a keep or a merge out; none for a decline (which changes no note).
+    pub op_id: Option<String>,
+    /// For a decline, why (the source's next pass is told); for a keep or merge, the receiver's own line.
+    pub reason: String,
+}
+
+/// What the receiver's answer about its offers came to.
+#[derive(Debug, Default)]
+pub struct Settlement {
+    /// The add or rewrite operations srv built, to go through the same checks and the same review as any other.
+    pub ops: Vec<DreamOp>,
+    pub settled: Vec<Settled>,
+    /// A decision that could not stand, by offer id, and why. The offer stays open for a later pass.
+    pub dropped: Vec<(String, String)>,
+}
+
+fn one_line(s: &str, max: usize) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
+}
+
+/// Hold a receiver's decisions to the rules and build the operations that carry them out. The model chose only the verb, a name
+/// and a reason: the text is srv's (`received_note`, `merged_note`), and each operation passes the same per-operation checks as
+/// one the model wrote, with a quote of the offer as its evidence. An offer that fails the second look (`recheck`) is declined with
+/// the reason, so its source is told. `first_index` numbers the operations after the ones already kept; `touched` is every name
+/// they used.
+pub fn settle(
+    decisions: &[Decision],
+    offers: &[Offered<'_>],
+    today: &str,
+    dream_id: &str,
+    first_index: usize,
+    touched: &[String],
+    ctx: &Context<'_>,
+) -> Settlement {
+    let mut out = Settlement::default();
+    let mut used: Vec<String> = touched.to_vec();
+    let mut seen: Vec<&str> = Vec::new();
+    for d in decisions.iter().take(MAX_OFFERS_PER_PASS) {
+        let Some(offer) = offers.iter().find(|o| o.id == d.offer) else {
+            out.dropped.push((d.offer.clone(), "there is no such offer in this pass".into()));
+            continue;
+        };
+        if seen.contains(&offer.id) {
+            out.dropped.push((d.offer.clone(), "the offer is decided twice".into()));
+            continue;
+        }
+        let reason = one_line(&d.reason, MAX_REASON_CHARS);
+        let verb = match d.decision.as_str() {
+            "keep" => Verb::Keep,
+            "merge" => Verb::Merge,
+            "decline" => Verb::Decline,
+            _ => {
+                out.dropped.push((d.offer.clone(), "a decision is keep, merge or decline".into()));
+                continue;
+            }
+        };
+        seen.push(offer.id);
+        if verb == Verb::Decline {
+            let why = if reason.is_empty() { "no reason given".to_string() } else { reason };
+            out.settled.push(Settled { offer_id: offer.id.to_string(), verb, op_id: None, reason: why });
+            continue;
+        }
+        if let Err(why) = recheck(offer) {
+            out.settled.push(Settled { offer_id: offer.id.to_string(), verb: Verb::Decline, op_id: None, reason: format!("not kept: {why}") });
+            continue;
+        }
+        let file = d.file.trim();
+        let built = if verb == Verb::Keep {
+            if !valid_name(file) {
+                out.dropped.push((d.offer.clone(), "a kept note needs a plain note name ending in .md".into()));
+                seen.pop();
+                continue;
+            }
+            received_note(offer, file, today).map(|text| (op::ADD, text))
+        } else {
+            match ctx.files.iter().find(|f| f.name == file) {
+                Some(f) => merged_note(&f.text, offer, today).map(|text| (op::REWRITE, text)),
+                None => Err("the note to merge into does not exist"),
+            }
+        };
+        let why_line = format!("Offered by {}: {}", label(offer.source_name), if reason.is_empty() { "kept without a reason".to_string() } else { reason.clone() });
+        let checked = match built {
+            Ok((kind, text)) => check_built(kind, file, text, &why_line, offer.id, &quote_of(offer), ctx, &used),
+            Err(why) => Err(why.to_string()),
+        };
+        match checked {
+            Ok(mut o) => {
+                o.id = format!("{dream_id}-op{}", first_index + out.ops.len());
+                o.dream_id = dream_id.to_string();
+                used.push(file.to_string());
+                out.settled.push(Settled { offer_id: offer.id.to_string(), verb, op_id: Some(o.id.clone()), reason });
+                out.ops.push(o);
+            }
+            Err(why) => {
+                seen.pop();
+                out.dropped.push((d.offer.clone(), why));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
