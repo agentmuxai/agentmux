@@ -341,7 +341,7 @@ fn walk(
         // The reference goes into the table only once its line is known to
         // fit: a line cut by the cap would hand out a reference the agent
         // never sees.
-        let r = (!frame_blocked && (takes_ref(role, backend, facts) || (backend.is_some() && masks_shown_once(node, role, name, in_zone))))
+        let r = (!frame_blocked && (takes_ref(role, backend, facts) || (backend.is_some() && (masks_shown_once(node, role, name, in_zone) || super::picture_refs::is_code_picture(role, name)))))
             .then(|| next_ref(out, ref_prefix, frame));
         let hide_selection = choice_is_secret(by_id, facts, node);
         let line = line_for(node, role, name, backend, facts, r.as_deref(), frame, frames, in_zone, hide_selection);
@@ -727,7 +727,7 @@ pub fn find(nodes: &[Value], facts: &HashMap<i64, DomFacts>, q: &ElementQuery, r
         if found.total > MAX_FIND_MATCHES {
             continue;
         }
-        let r = (takes_ref(role, backend, facts) || (backend.is_some() && masks_shown_once(node, role, name, in_zone)))
+        let r = (takes_ref(role, backend, facts) || (backend.is_some() && (masks_shown_once(node, role, name, in_zone) || super::picture_refs::is_code_picture(role, name) || super::picture_refs::asked_for(role, q.role().as_deref()))))
             .then(|| format!("{ref_prefix}e{}", found.refs.len() + 1));
         let mut line = line_for(node, role, name, backend, facts, r.as_deref(), 0, &[], in_zone, choice_is_secret(&by_id, facts, node));
         if let Some((in_role, in_name)) = context {

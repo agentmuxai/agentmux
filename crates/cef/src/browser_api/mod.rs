@@ -38,6 +38,7 @@ pub mod capture_download;
 mod capture_copy;
 mod capture_near;
 mod capture_qr;
+mod picture_refs;
 pub mod cdp;
 pub mod chooser_files;
 pub mod click_delivery;

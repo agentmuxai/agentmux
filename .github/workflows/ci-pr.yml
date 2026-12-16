@@ -639,11 +639,12 @@ jobs:
 
   # macOS compile check, non-blocking for now (PLAN_MACOS_COMPILE_GATE_2026_10_09.md
   # phase 1): `cargo check --tests` on the same CEF-free crates as the `rust`
-  # job, so a macOS-only compile break shows before the next nightly. It runs in
-  # the merge queue only, once per entry, and no longer on every push to a pull request:
-  # the organisation has a small number of macOS runners at once, 2026-12-16 a release's macOS
-  # build waited more than an hour behind these checks, and a pull request's pushes started one
-  # each (about 20 agents, several pushes per pull request). A release build needs the same runners. `continue-on-error`, and deliberately not in `CI required`'s
+  # job, so a macOS-only compile break shows before the next nightly. It runs on a push to main
+  # only, not on a pull request and not in the merge queue: the organisation has a small number of macOS
+  # runners at once (about four), and a release's macOS jobs wait behind whatever else is queued for them.
+  # 2026-12-16 a release's macOS build waited more than an hour behind these checks, first one per push to a
+  # pull request, then (after the check moved to the queue) one per queue entry, ten of them queued at once. A push
+  # to main shares one concurrency group (one run going, one waiting), so this takes at most one runner. `continue-on-error`, and deliberately not in `CI required`'s
   # `needs`, until phase 2's measurements say it is fast and reliable enough to
   # gate merges; then `macos-latest` moves into the `rust` matrix instead.
   rust-macos:
@@ -653,7 +654,7 @@ jobs:
     # blocks nothing, so it starts once `docs` and `frontend` (about 5 minutes) have not failed, and a push
     # that replaces this commit before then cancels the run without a Windows or macOS minute spent. A gate
     # that was skipped (a PR with no frontend change skips `frontend`) does not stop it: only a failed one does.
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue == 'true' && needs.docs.result != 'failure' && needs.frontend.result != 'failure' }}
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && github.event_name == 'push' && needs.docs.result != 'failure' && needs.frontend.result != 'failure' }}
     runs-on: macos-latest
     continue-on-error: true
     # The same check took 3.5 minutes on one runner and 32 to 35 minutes on another (6 of 8 recorded runs on 2026-12-09, one cut
