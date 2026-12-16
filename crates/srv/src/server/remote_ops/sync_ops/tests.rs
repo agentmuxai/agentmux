@@ -351,8 +351,8 @@ fn the_question_of_what_a_machine_offers_leaves_no_audit_row_and_the_ops_it_lead
     }
 }
 
-#[test]
-fn vault_sync_is_off_unless_the_person_turns_it_on() {
+#[tokio::test]
+async fn vault_sync_is_off_unless_the_person_turns_it_on() {
     assert!(!vault_sync_on(&test_state()), "absent means off");
     let state = test_state();
     set_vault_sync(&state, true);
