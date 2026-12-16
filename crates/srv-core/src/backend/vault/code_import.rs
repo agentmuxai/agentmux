@@ -74,6 +74,13 @@ pub struct Parsed {
     pub(super) skipped: String,
 }
 
+/// Never prints the key: a debug line or a failed assertion shows the names and the reason only.
+impl std::fmt::Debug for Parsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parsed").field("issuer", &self.issuer).field("account", &self.account).field("skipped", &self.skipped).finish_non_exhaustive()
+    }
+}
+
 impl Parsed {
     /// An account whose key can't be used: listed with its reason, never kept.
     pub(super) fn skipped(issuer: &str, account: &str, why: &str) -> Parsed {
