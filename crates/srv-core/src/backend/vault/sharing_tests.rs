@@ -307,7 +307,8 @@ fn what_a_pass_writes_and_a_round_brings_reaches_the_vault_on_the_other_machine_
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
     assert_eq!(b.label_in(&arrival.vault_id, &record), None, "a round writes the log, not the Vault");
     let taken = b.pass(NOW + 1);
-    assert_eq!(taken.taken, 1);
+    let noted: i64 = b.store.conn().lock().unwrap().query_row("SELECT COUNT(*) FROM db_sync_vault_arrived", [], |r| r.get(0)).unwrap();
+    assert_eq!(taken.taken, 1, "the pass over b: {taken:?}, records noted as arrived: {noted}");
     assert_eq!(b.label_in(&arrival.vault_id, &record).as_deref(), Some("Invoice provider key"));
     assert!(!b.pass(NOW + 2).changed(), "what was taken is not written back as a change made here, and is not taken twice");
 
