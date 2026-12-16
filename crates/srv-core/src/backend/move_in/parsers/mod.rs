@@ -488,19 +488,68 @@ pub(crate) fn open_sqlite(path: &Path) -> Result<Sqlite, String> {
     use rusqlite::OpenFlags;
     let dir = tempfile::tempdir().map_err(|e| format!("could not make a copy to read: {e}"))?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("store.db");
-    for suffix in ["", "-wal", "-shm"] {
-        let from = PathBuf::from(format!("{}{suffix}", path.to_string_lossy()));
-        if from.is_file() {
-            let to = dir.path().join(format!("{name}{suffix}"));
-            std::fs::copy(&from, &to).map_err(|e| format!("could not copy the database to read it: {e}"))?;
-        }
-    }
+    copy_sqlite_snapshot(path, dir.path())?;
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = rusqlite::Connection::open_with_flags(dir.path().join(name), flags)
         .map_err(|e| format!("the database copy could not be opened: {e}"))?;
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
         .map_err(|e| format!("the database copy could not be read: {e}"))?;
     Ok(Sqlite { conn, _copy: Some(dir) })
+}
+
+/// How many times [`copy_sqlite_snapshot`] copies before it reports the store kept changing (#50069).
+const SQLITE_COPY_ATTEMPTS: usize = 3;
+
+/// A cheap stamp of a database and its WAL sidecar: size and modified time of each. A WAL checkpoint by the
+/// owning app changes at least one of them; the `-shm` index is not stamped (it moves on ordinary reads too).
+fn sqlite_stamp(path: &Path) -> String {
+    let mut parts = Vec::with_capacity(2);
+    for suffix in ["", "-wal"] {
+        let candidate = PathBuf::from(format!("{}{suffix}", path.to_string_lossy()));
+        match std::fs::metadata(&candidate) {
+            Ok(meta) => {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                parts.push(format!("{suffix}:{}:{mtime}", meta.len()));
+            }
+            Err(_) => parts.push(format!("{suffix}:missing")),
+        }
+    }
+    parts.join("|")
+}
+
+/// Copy a database and its sidecars into `dir` as one consistent snapshot. Copying the files one at a time
+/// while the owning app checkpoints its WAL between copies would mix two generations: the copy opens fine
+/// but silently omits committed rows. So each attempt stamps the database and WAL before and after copying
+/// and only a copy whose stamps stood still is kept; a store that keeps changing is reported rather than
+/// read partly (#50069).
+fn copy_sqlite_snapshot(path: &Path, dir: &Path) -> Result<(), String> {
+    copy_sqlite_snapshot_with(path, dir, SQLITE_COPY_ATTEMPTS, &sqlite_stamp)
+}
+
+fn copy_sqlite_snapshot_with<F: Fn(&Path) -> String>(path: &Path, dir: &Path, attempts: usize, stamp: &F) -> Result<(), String> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("store.db");
+    for _ in 0..attempts {
+        let before = stamp(path);
+        for suffix in ["", "-wal", "-shm"] {
+            let from = PathBuf::from(format!("{}{suffix}", path.to_string_lossy()));
+            if from.is_file() {
+                let to = dir.join(format!("{name}{suffix}"));
+                std::fs::copy(&from, &to).map_err(|e| format!("could not copy the database to read it: {e}"))?;
+            }
+        }
+        if stamp(path) == before {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "the database kept changing while it was copied after {attempts} tries; {} was not read, so its counts would be incomplete",
+        path.display()
+    ))
 }
 
 /// Whether a database has a table (a store whose schema changed says so instead of being guessed at).
@@ -524,6 +573,7 @@ pub(crate) fn blank(tool: Tool, path: &Path, session_id: String) -> Session {
         ended_ms: None,
         messages: Vec::new(),
         bytes: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        dropped_messages: 0,
     }
 }
 
@@ -537,6 +587,9 @@ pub(crate) fn push(session: &mut Session, role: Role, text: String, tool: Option
         session.ended_ms = Some(session.ended_ms.map_or(t, |s| s.max(t)));
     }
     if session.messages.len() >= MAX_SESSION_MESSAGES {
+        // Counted, never silent: the inventory reports a session that lost messages past the cap as not
+        // fully read, and the dropped count is part of its hash (#50069).
+        session.dropped_messages += 1;
         return;
     }
     session.messages.push(Message { role, text, tool, at_ms });
@@ -643,6 +696,59 @@ mod tests {
         let stats = for_each_line(std::io::Cursor::new(bytes), &mut |_| seen += 1).unwrap();
         assert_eq!((stats.parsed, stats.skipped, seen), (2, 1, 2));
         assert_eq!(stats.offsets, vec![8], "the offset of the skipped line in the stream");
+    }
+
+    // #50069: past the cap, messages are counted as dropped — never a silent full parse — and the count is
+    // part of the hash, so two sessions sharing the kept prefix but differing beyond it do not dedupe alike.
+    #[test]
+    fn messages_past_the_cap_are_counted_as_dropped_not_lost_silently() {
+        let mut session = blank(Tool::ClaudeCode, Path::new("s1.jsonl"), "s1".into());
+        for _ in 0..MAX_SESSION_MESSAGES + 5 {
+            push(&mut session, Role::User, "x".to_string(), None, None);
+        }
+        assert_eq!(session.messages.len(), MAX_SESSION_MESSAGES);
+        assert_eq!(session.dropped_messages, 5);
+        let mut longer = session.clone();
+        push(&mut longer, Role::User, "x".to_string(), None, None);
+        assert_ne!(session.content_hash(), longer.content_hash(), "different dropped counts hash differently");
+    }
+
+    // #50069: a store that changes between the before/after stamps is re-copied; one that never stands still
+    // is reported instead of being read as a mixed-generation copy.
+    #[test]
+    fn a_changing_sqlite_store_is_recopied_until_it_stands_still_or_reported() {
+        use std::cell::Cell;
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("store.db");
+        std::fs::write(&db, b"db").unwrap();
+        std::fs::write(PathBuf::from(format!("{}-wal", db.to_string_lossy())), b"wal").unwrap();
+        let out = dir.path().join("copy");
+        std::fs::create_dir(&out).unwrap();
+
+        // Changes during the first copy, still during the second's start, then stable.
+        let stamps = ["s1", "s2", "s3", "s3"];
+        let calls = Cell::new(0);
+        let stamp = |_: &Path| {
+            let index = calls.get().min(stamps.len() - 1);
+            calls.set(calls.get() + 1);
+            stamps[index].to_string()
+        };
+        copy_sqlite_snapshot_with(&db, &out, 3, &stamp).unwrap();
+        assert_eq!(std::fs::read(out.join("store.db")).unwrap(), b"db");
+        assert_eq!(std::fs::read(out.join("store.db-wal")).unwrap(), b"wal");
+
+        // Never stands still: reported, with the reason the caller lists as a problem.
+        let calls = Cell::new(0);
+        let stamp = |_: &Path| {
+            let value = calls.get();
+            calls.set(value + 1);
+            value.to_string()
+        };
+        let err = copy_sqlite_snapshot_with(&db, &out, 3, &stamp).unwrap_err();
+        assert!(err.contains("kept changing"), "{err}");
+
+        // The real stamp of a quiet store copies on the first attempt.
+        copy_sqlite_snapshot(&db, &out).unwrap();
     }
 
     #[test]

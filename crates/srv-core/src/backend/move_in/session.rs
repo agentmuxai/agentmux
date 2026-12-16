@@ -61,6 +61,11 @@ pub struct Session {
     pub ended_ms: Option<i64>,
     pub messages: Vec<Message>,
     pub bytes: u64,
+    /// Messages past [`MAX_SESSION_MESSAGES`] that the parser dropped rather than kept. Non-zero means this
+    /// session was read only partly: its hash and counts cover the kept prefix only, and the inventory lists
+    /// it as not fully read instead of a silent full parse (#50069).
+    #[serde(default)]
+    pub dropped_messages: usize,
 }
 
 /// The most messages one session may contribute to its hash and its counts. A runaway session (a loop
@@ -85,6 +90,9 @@ impl Session {
             h.update((m.text.len() as u64).to_le_bytes());
             h.update(m.text.as_bytes());
         }
+        // How much was dropped past the cap is part of what was read: two sessions sharing a kept prefix but
+        // differing beyond it must not hash alike and dedupe into one (#50069).
+        h.update((self.dropped_messages as u64).to_le_bytes());
         format!("{:x}", h.finalize())
     }
 
@@ -116,6 +124,7 @@ mod tests {
             ended_ms: None,
             messages,
             bytes: 10,
+            dropped_messages: 0,
         }
     }
 
