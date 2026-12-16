@@ -354,6 +354,11 @@ pub fn is_held(conn: &Connection, collection: &str) -> rusqlite::Result<bool> {
     Ok(held_until(conn, collection)?.is_some())
 }
 
+/// How many of this machine's own records the hold on `collection` waits for, if its writes are held.
+pub fn held_need(conn: &Connection, collection: &str) -> rusqlite::Result<Option<u64>> {
+    held_until(conn, collection)
+}
+
 /// Holds this machine's own writes to `collection` until it holds `need` of its own records (the most any peer is known to hold).
 pub fn hold(conn: &Connection, collection: &str, now_ms: i64, need: u64) -> rusqlite::Result<()> {
     conn.execute(HOLD_TABLE, [])?;

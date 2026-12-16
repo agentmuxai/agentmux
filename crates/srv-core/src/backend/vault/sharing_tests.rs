@@ -525,3 +525,21 @@ fn a_removal_names_another_machine_in_the_vault_and_is_made_by_one_that_still_is
     let gone = listed(&c, &on_c);
     assert!(gone.removed, "it reads removed");
 }
+
+#[test]
+fn a_change_to_a_shared_vault_is_always_saved_in_the_vault_and_only_its_capture_into_the_log_waits() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    a.add_entry("entry-1", "key", WORK);
+    let collection = a.share(WORK, "a-host");
+    let mut edited = a.store.vault_get("entry-1").unwrap().unwrap();
+    edited.label = "key (changed)".into();
+    a.store.vault_update(&edited).unwrap();
+    let none = std::collections::BTreeSet::new();
+    assert_eq!(a.pass_in(NOW, &none).captured.written, 0, "no member has been heard and nothing says the log is clean: the capture waits");
+    assert_eq!(a.store.vault_get("entry-1").unwrap().unwrap().label, "key (changed)", "but the change is saved in the Vault");
+    // The collection is found clean (the log holds what the machine kept): the change is written with no round.
+    let clean: std::collections::BTreeSet<String> = [collection.clone()].into();
+    assert_eq!(a.pass_in(NOW + 1, &clean).captured.written, 1);
+    assert_eq!(a.records(&collection), 1);
+}
