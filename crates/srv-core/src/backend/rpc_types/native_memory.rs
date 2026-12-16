@@ -340,4 +340,9 @@ pub struct LaunchCost {
     /// Every part's tokens, summed.
     #[ts(type = "number")]
     pub total_tokens_est: u64,
+    /// For an agent on a limited provider or route: the Global Memory entries it was not given because they are not
+    /// marked for limited providers (`kind` `withheld`, `via` `not_marked_for_limited`). Not in `parts` or the total.
+    /// Empty for any other agent.
+    #[serde(default)]
+    pub withheld: Vec<LaunchCostPart>,
 }
