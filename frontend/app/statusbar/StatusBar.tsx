@@ -19,6 +19,7 @@ import { ViewingStatus } from "./ViewingStatus";
 import { InstancePanel } from "./InstancePanel";
 import { SummaryStatus } from "./SummaryStatus";
 import { LastSoundStatus } from "./LastSoundStatus";
+import { WaitingLedStatus } from "./WaitingLedStatus";
 import { WorkspaceStopStatus } from "./WorkspaceStopStatus";
 import { useSummary } from "./use-summary";
 import { sharedUiBusyAlert } from "./ui-busy";
@@ -144,6 +145,8 @@ function registerBuiltinStatusBarItems(): void {
         ["system-stats", "left", () => <SystemStats />],
         ["gpu", "left", () => <GpuStatus />],
         ["last-sound", "right", () => <LastSoundStatus />],
+        // The LED of the waiting chime: no drop tier, so a narrow bar keeps it while it shows (it shows only while something waits).
+        ["waiting-led", "right", () => <WaitingLedStatus />],
         ["summary", "right", () => <SummaryStatus />],
         ["chat", "right", () => <ChatStatus />],
         ["dreams", "right", () => <DreamsStatus />],
