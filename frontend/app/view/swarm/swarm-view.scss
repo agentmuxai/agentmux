@@ -581,8 +581,9 @@
     min-width: 0;
 }
 
-// The spend chip's line under the card's summary: it wraps with the card, whatever the width.
-.spend-chip-line {
+// The spend and privacy chips' lines under the card's summary: they wrap with the card, whatever the width.
+.spend-chip-line,
+.privacy-chip-line {
     display: flex;
     flex-wrap: wrap;
     padding: 0 6px 2px 22px;
