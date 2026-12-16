@@ -61,7 +61,7 @@ export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
         >
             <div class="in-app-login-key">
                 <Show when={props.savedKeyName}>
-                    <Button className="grey solid" disabled={busy()} onClick={() => void run(props.onUseSaved)}>
+                    <Button className="grey solid" disabled={busy()} onClick={() => run(props.onUseSaved)}>
                         {t("login.keyUseSaved", { service: service() })}
                     </Button>
                 </Show>
@@ -96,7 +96,7 @@ export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
                         <Button
                             className="grey solid"
                             disabled={busy() || !value().trim()}
-                            onClick={() => void run(() => props.onSave(value()))}
+                            onClick={() => run(() => props.onSave(value()))}
                         >
                             {busy() ? "…" : t("login.keySave")}
                         </Button>

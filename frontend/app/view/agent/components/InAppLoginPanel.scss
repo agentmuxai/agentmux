@@ -156,7 +156,7 @@
 // The harness that runs the sign-in: secondary detail under the provider's name.
 .in-app-login-via {
     color: var(--secondary-text-color);
-    font-size: var(--text-xs, var(--text-sm));
+    font-size: var(--text-xs);
 }
 
 // An API key in place of the browser sign-in: the box with Save beside it, wrapping under it when the pane is narrow.
