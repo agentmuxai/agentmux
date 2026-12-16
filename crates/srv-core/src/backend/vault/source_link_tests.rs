@@ -368,7 +368,7 @@ async fn a_check_whose_link_changed_while_it_was_read_says_nothing_about_the_new
 fn an_agent_changes_where_the_machine_copy_is_with_no_card_and_the_history_line_is_the_record() {
     let s = store();
     let id = key_entry(&s, &[("service", "Example")]);
-    inspect::update_details(&s, &asked(&id, &[("service", "Example DB")]), "builder").unwrap();
+    inspect::update_details(&s, &asked(&id, &[("notes", "the staging copy")]), "builder").unwrap();
 
     let done = inspect::update_details(&s, &asked(&id, &aws()), "builder").unwrap();
     assert!(done.changed.contains(&"field source_location".to_string()), "{:?}", done.changed);
