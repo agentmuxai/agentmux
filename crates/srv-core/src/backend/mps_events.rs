@@ -230,6 +230,8 @@ events! {
     AgentNotice: crate::backend::prompt_events::EVENT_AGENT_NOTICE => crate::backend::prompt_events::NoticeView,
     /// A question srv asks the person in a pane, as a modal over that pane, and its end (`sagas::pane_confirm`).
     PaneConfirm: crate::backend::prompt_events::EVENT_PANE_CONFIRM => crate::backend::prompt_events::PaneConfirmView,
+    /// An agent that needs the person (a message AgentMux could not prove reached it) and the calls of it that wait for an answer, and its end (`turn_gate_panel`).
+    TurnGate: crate::backend::turn_gate_panel::EVENT_TURN_GATE => crate::backend::turn_gate_panel::TurnGateView,
     /// The agents the person said "Always" to, after a change (`backend::agent_grants`).
     AgentGrants: crate::backend::prompt_events::EVENT_AGENT_GRANTS => crate::backend::prompt_events::GrantsEvent,
     /// Who is one of your people, or what is shared with them, changed (`server::people`).

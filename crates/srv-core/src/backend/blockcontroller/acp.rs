@@ -229,6 +229,8 @@ struct AcpInner {
     kill_tx: Option<tokio::sync::oneshot::Sender<bool>>,
     /// First user prompt, deferred until session/create completes.
     pending_prompt: Option<String>,
+    /// The text of the last prompt sent (not `/compact`): what srv sends again when the provider says it is busy (`acp_busy`).
+    last_prompt: Option<String>,
     /// A first prompt held for the person to accept the hosted model the harness runs instead of the local one asked
     /// for: `flush_pending_prompt` sends nothing while it is set (#49491).
     pending_model_choice: Option<PendingModelChoice>,
@@ -310,6 +312,14 @@ impl AcpInner {
         }
         self.queue(message.to_string());
         true
+    }
+
+    /// [`Self::joined_with_queue`] for a prompt about to be sent: the text is kept as the last prompt, for the turn to be sent
+    /// again when the provider says it is busy (`acp_busy`).
+    fn joined_to_send(&mut self, message: String) -> String {
+        let text = self.joined_with_queue(message);
+        self.last_prompt = Some(text.clone());
+        text
     }
 
     /// The queue, if any, followed by `message`, taken as one text.
@@ -396,6 +406,7 @@ impl AcpController {
                 stdin_tx: None,
                 kill_tx: None,
                 pending_prompt: None,
+                last_prompt: None,
                 pending_model_choice: None,
                 announced_commands: None,
                 init_request_id: None,
@@ -630,7 +641,7 @@ impl AcpController {
                         // What waited for a turn that has since ended goes ahead of this message, in the one prompt:
                         // sent apart, the queued text would be a second prompt while this one is in flight.
                         // `/compact` goes alone, as a command: what waited goes after it, at the turn's end.
-                        let message = if is_compact_command(&message) { self.carries_compaction(prompt_id); message } else { inner.joined_with_queue(message) };
+                        let message = if is_compact_command(&message) { inner.last_prompt = None; self.carries_compaction(prompt_id); message } else { inner.joined_to_send(message) };
                         (sid, prompt_id, message)
                     }
                     None if inner.session_failed => {
@@ -1020,7 +1031,9 @@ impl Controller for AcpController {
     }
 
     fn cancel_turn(&self) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap();
+        // A stopped turn is not sent again after a busy wait (`acp_busy`).
+        inner.last_prompt = None;
         let (Some(tx), Some(session_id)) = (inner.stdin_tx.as_ref(), inner.session_id.as_ref()) else {
             return Err("the harness has no open session to cancel".to_string());
         };

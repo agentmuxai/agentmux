@@ -64,10 +64,10 @@
     }
 }
 
-// In a card that pads its own content (`--prompt-pad`, set by the `attention-card` mixin), the header runs to the card's
-// edges instead of sitting inside the padding.
+// In a card that pads its own content (`--prompt-pad`, set by the `attention-card` mixin; `--prompt-pad-y` when the top
+// padding differs), the header runs to the card's edges instead of sitting inside the padding.
 [data-prompt-class] > .prompt-frame__head {
-    margin: calc(var(--prompt-pad, 0px) * -1) calc(var(--prompt-pad, 0px) * -1) 0;
+    margin: calc(var(--prompt-pad-y, var(--prompt-pad, 0px)) * -1) calc(var(--prompt-pad, 0px) * -1) 0;
 }
 
 // A one-line card (a notice that goes by) carries its class as an icon and a word at the start of the line, not as a

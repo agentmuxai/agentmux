@@ -17,6 +17,20 @@ import { SectionHeader } from "./SectionHeader";
 afterEach(cleanup);
 
 describe("Notice", () => {
+    it("shows its tone as a prompt class: Blocked for a warning or an error, Notice for information and success", () => {
+        const { container } = render(() => (
+            <>
+                <Notice tone="danger">It broke</Notice>
+                <Notice tone="warning">Careful</Notice>
+                <Notice>Plain</Notice>
+                <Notice tone="success">Done</Notice>
+            </>
+        ));
+        const boxes = [...container.querySelectorAll(".ui-notice")];
+        expect(boxes.map((b) => b.getAttribute("data-prompt-class"))).toEqual(["blocked", "blocked", "notice", "notice"]);
+        expect(boxes.map((b) => b.querySelector(".prompt-frame__label")?.textContent)).toEqual(["Blocked", "Blocked", "Notice", "Notice"]);
+    });
+
     it("announces a danger notice as an alert and the other tones as a status", () => {
         const { container } = render(() => (
             <>
@@ -34,15 +48,15 @@ describe("Notice", () => {
         ]);
     });
 
-    it("shows a title above the text and an icon that is hidden from assistive tech", () => {
+    it("shows a title above the text, and the class icon is hidden from assistive tech", () => {
         const { container } = render(() => (
-            <Notice tone="success" title="Saved" icon="check">
+            <Notice tone="success" title="Saved">
                 Nothing else to do.
             </Notice>
         ));
         expect(container.querySelector(".ui-notice-title")?.textContent).toBe("Saved");
         expect(container.querySelector(".ui-notice-body")?.textContent).toBe("SavedNothing else to do.");
-        expect(container.querySelector("i.fa-check")?.getAttribute("aria-hidden")).toBe("true");
+        expect(container.querySelector(".prompt-frame__head > i.fa-circle-check")?.getAttribute("aria-hidden")).toBe("true");
     });
 
     it("has no actions row unless it has actions or a dismiss", () => {

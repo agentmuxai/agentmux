@@ -403,7 +403,7 @@ RemoteSshLocateCommand {"connection":"db1"}
       <span>
         "Where tmux is on this host"
       <input placeholder="Search the login shell's PATH" type="text" class="ui-input" value="">
-notice: Edit in ssh config failed: your ssh config doesn't define db1Dismiss
+notice: BlockedEdit in ssh config failed: your ssh config doesn't define db1Dismiss
 RemotesListCommand
 -- press Disconnect
 ConnDisconnectCommand "db1" {"timeout":5000}

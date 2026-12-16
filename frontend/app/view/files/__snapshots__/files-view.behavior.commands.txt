@@ -31,7 +31,7 @@ openInEditor(/home/a/b.txt)
 files:openInNewTab -> true
 files:rename -> true
 files:deletePermanently -> true
-dialog: Delete 2 items permanently?This can't be undone: it skips the Trash. Folders are deleted with everything in them.CancelDelete permanently
+dialog: ConfirmDelete 2 items permanently?This can't be undone: it skips the Trash. Folders are deleted with everything in them.CancelDelete permanently
 model.deletePermanently(["<src>","<b.txt>"])
 model.setSelection({"names":[]})
 files:deletePermanently -> true

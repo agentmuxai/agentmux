@@ -203,6 +203,7 @@ vi.mock("@/app/block/upgrade-requests", () => h.stub("startUpgradeRequests"));
 vi.mock("@/app/block/desktop-requests", () => h.stub("startDesktopRequests"));
 vi.mock("@/app/block/agent-notices", () => h.stub("startAgentNotices"));
 vi.mock("@/app/block/pane-confirms", () => h.stub("startPaneConfirms"));
+vi.mock("@/app/block/turn-gate-cards", () => h.stub("startTurnGateCards"));
 vi.mock("@/app/deeplinks/agent-open-bridge", () => h.stub("startDeepLinkOpens"));
 vi.mock("@/app/capture/capture-mask-bridge", () => h.stub("startCaptureMasks"));
 vi.mock("@/app/view/agent/components/vault-request-card/vault-request-cards", () => h.stub("startVaultRequestCards"));

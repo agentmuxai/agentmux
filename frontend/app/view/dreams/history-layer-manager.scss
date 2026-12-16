@@ -1,0 +1,145 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// Memory → History: the topic index on the left, the entries beside it, the passes under them. The topic column keeps its
+// width and the entries take the rest; a narrow pane puts the topics above the entries.
+
+.history-manager {
+    min-height: 0;
+    // The same inset as the Dreams section's content.
+    padding-inline: var(--space-3);
+}
+
+// The header wraps in a narrow or zoomed pane, and a long agent name does not make the picker wider than the pane.
+.history-header {
+    flex-wrap: wrap;
+
+    select {
+        max-width: min(16rem, 100%);
+    }
+
+    button {
+        flex: none;
+    }
+}
+
+.history-explainer {
+    margin: 0;
+    padding-block: var(--space-1);
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+.history-failed {
+    display: block;
+    margin-top: var(--space-1);
+    color: var(--error-text-color);
+}
+
+.history-layout {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    align-items: flex-start;
+}
+
+// Twelve rem when there is room, and narrower rather than past the pane's edge when there is not (at 200% zoom a pane of 378 px
+// is under twelve rem).
+.history-topics {
+    flex: 0 1 12rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.history-entries {
+    flex: 1 1 18rem;
+    min-width: 0;
+}
+
+.history-topics,
+.history-entries,
+.history-passes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.history-topic {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    width: 100%;
+    text-align: start;
+
+    &.is-active {
+        background: var(--panel-bg-color);
+        font-weight: 600;
+    }
+}
+
+// A long name, a path or a link with no break points wraps instead of widening its column or the pane.
+.history-topic-name,
+.history-entry-topic,
+.history-entry-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.history-topic-count {
+    flex: none;
+    color: var(--secondary-text-color);
+}
+
+.history-entry {
+    padding: var(--space-2) var(--space-1-5);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.history-entry-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+}
+
+.history-entry-topic {
+    font-weight: 600;
+}
+
+.history-entry-when,
+.history-link,
+.history-pass-when,
+.history-pass-tokens {
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+.history-entry-text {
+    margin: var(--space-1) 0;
+}
+
+// What was said, word for word: set apart from the entry's own words so the two are never mistaken for each other.
+.history-quote {
+    margin: 0 0 var(--space-1);
+    padding-inline-start: var(--space-2);
+    border-inline-start: 2px solid var(--border-color);
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+}
+
+.history-heading {
+    margin: var(--space-3) 0 var(--space-1);
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.history-pass {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-1-5);
+    border-bottom: 1px solid var(--border-color);
+}

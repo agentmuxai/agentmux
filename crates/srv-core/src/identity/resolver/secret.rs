@@ -100,8 +100,7 @@ pub fn resolve_account_secret(
         return token;
     }
     if matches!(account.secret_ref, SecretRef::Vault { .. }) {
-        return crate::backend::vault::account_key::read(identity_store, &account.id, &account.secret_ref)
-            .map(|key| crate::identity::oauth_tokens::bearer_value(key.to_string())).map_err(ResolverError::VaultError);
+        return read_vault_key(account, identity_store);
     }
     // An api-key account whose key is still in the OS secret store: the read below already happens
     // for every launch, and the first one that succeeds moves the key into the Vault (see
@@ -112,9 +111,28 @@ pub fn resolve_account_secret(
         if let Ok(key) = &stored {
             move_keychain_key_to_the_vault(account, key, id_store, identity_store);
         }
+        if stored.is_err() {
+            // The caller may hold a row read just before another launch moved the key into the Vault: the OS
+            // entry is gone then, and the row now points at the Vault. Read the row again before failing.
+            if let Ok(Some(current)) = id_store.identity_get(&account.id) {
+                if matches!(current.secret_ref, SecretRef::Vault { .. }) {
+                    return read_vault_key(&current, identity_store);
+                }
+            }
+        }
         return stored.map(crate::identity::oauth_tokens::bearer_value);
     }
     resolve_stored(&account.secret_ref).map(crate::identity::oauth_tokens::bearer_value)
+}
+
+/// An account key kept in the Vault, as the credential to use.
+fn read_vault_key(
+    account: &crate::backend::storage::store::IdentityAccount,
+    identity_store: &std::sync::Arc<Store>,
+) -> Result<String, ResolverError> {
+    crate::backend::vault::account_key::read(identity_store, &account.id, &account.secret_ref)
+        .map(|key| crate::identity::oauth_tokens::bearer_value(key.to_string()))
+        .map_err(ResolverError::VaultError)
 }
 
 /// The accounts being moved right now, so two launches that start together make one Vault entry.
@@ -322,6 +340,48 @@ mod tests {
         assert!(crate::identity::secret_store::get_optional("acct-legacy").unwrap().is_none(), "the OS entry is gone");
         assert_eq!(resolve_account_secret(&moved, &store, &store).unwrap(), "sk-legacy", "it reads from the Vault now");
         assert!(!serde_json::to_string(&moved).unwrap().contains("sk-legacy"), "the row still holds no key");
+    }
+
+    /// A caller that read the account row just before another launch moved its key still holds the OS-store
+    /// reference. The OS entry is gone by then, so the read of it fails; the row is read again and the key comes
+    /// from the Vault, not as an error.
+    #[test]
+    fn a_stale_account_row_still_resolves_after_the_key_moved() {
+        test_file_store();
+        crate::backend::vault::seal::use_test_key();
+        crate::identity::secret_store::put("acct-stale", "sk-stale").unwrap();
+
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().unwrap();
+        let account = an_account(
+            "acct-stale",
+            "api_key",
+            SecretRef::Keychain { service: "agentmux".into(), account: "acct:acct-stale".into() },
+        );
+        store.identity_upsert(&account).unwrap();
+
+        // Another launch moves the key; this caller's snapshot of the row is from before.
+        assert_eq!(resolve_account_secret(&account, &store, &store).unwrap(), "sk-stale");
+        let moved = store.identity_get("acct-stale").unwrap().unwrap();
+        assert!(matches!(moved.secret_ref, SecretRef::Vault { .. }), "the key moved");
+        assert!(crate::identity::secret_store::get_optional("acct-stale").unwrap().is_none(), "the OS entry is gone");
+
+        assert_eq!(resolve_account_secret(&account, &store, &store).unwrap(), "sk-stale", "the old snapshot resolves");
+    }
+
+    /// With no key anywhere, the stale read still fails: the second read does not make one up.
+    #[test]
+    fn a_missing_key_with_a_row_still_in_the_os_store_is_still_an_error() {
+        test_file_store();
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().unwrap();
+        let account = an_account(
+            "acct-absent",
+            "api_key",
+            SecretRef::Keychain { service: "agentmux".into(), account: "acct:acct-absent".into() },
+        );
+        store.identity_upsert(&account).unwrap();
+        assert!(resolve_account_secret(&account, &store, &store).is_err());
     }
 
     /// An OAuth account's OS-store entry is its token blob, not an api key: it is not this migration's.

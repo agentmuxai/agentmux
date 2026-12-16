@@ -270,3 +270,15 @@ describe("AgentDecisionPanel behavior", () => {
         await snapshot("ids");
     });
 });
+
+describe("AgentDecisionPanel prompt class", () => {
+    const cls = () => panel().dataset.promptClass;
+    it("is Allow for a permission gate and Confirm for a high-risk one, with the class header first", () => {
+        const { setPending } = mount([node("a", { risk: "low" })]);
+        expect(cls()).toBe("allow");
+        expect(panel().querySelector(".prompt-frame__head")).not.toBeNull();
+        setPending([node("b", { risk: "high" })]);
+        expect(cls()).toBe("confirm");
+        expect(panel().querySelector(".agent-decision-panel-icon")).toBeNull();
+    });
+});

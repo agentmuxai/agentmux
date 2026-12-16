@@ -18,13 +18,15 @@ use serde::{Deserialize, Serialize};
 
 use super::blockcontroller::health::TurnOrigin;
 use super::message_origin::MessageOrigin;
+pub use super::turn_gate_rows::{BODY_ROWS, REMOTE_READS, ROWS};
+use super::turn_gate_rows::{REMOTE_OP_ROUTE, REMOTE_OP_ROW};
 
 /// The setting that says whether the gate counts, refuses or does nothing.
 pub const SETTING: &str = "turn_gate";
 
 /// What a refused call is told: it needs the person, and where the person answers.
 pub const NEEDS_PERSON: &str =
-    "needs_person: a message AgentMux could not prove reached this agent, so this call waits for the person. Carry on with other work, and tell the person here, in this pane, what you were asked to do";
+    "needs_person: a message AgentMux could not prove reached this agent, so this call waits for the person, who is asked in this agent's pane. Carry on with other work, tell the person here what you were asked to do, and try the call again once they have answered";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateMode {
@@ -137,6 +139,7 @@ pub fn mark(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms: u64) {
         snapshot.write();
     }
     tracing::info!(block_id, from, trust, "[gate] agent marked: a message that needs the person reached it");
+    super::turn_gate_panel::announce(block_id);
 }
 
 /// The mark on the agent in `block_id`, if it has one.
@@ -149,6 +152,10 @@ pub fn clear(block_id: &str) -> bool {
     let (was, snapshot) = with_marks(|marks| marks.clear(block_id));
     if let Some(snapshot) = snapshot {
         snapshot.write();
+    }
+    if was {
+        // Its panel and the Allows it was given go with the mark.
+        super::turn_gate_panel::forget(block_id);
     }
     was
 }
@@ -168,50 +175,6 @@ pub enum Row {
     Free,
 }
 
-/// The gated calls: method, route (a `:name` matches one segment), and the tool and action it is. A route that is on no row is free.
-pub const ROWS: &[(&str, &str, &str)] = &[
-    ("POST", "/api/v1/agent/spawn", "Agents.spawn"),
-    ("POST", "/api/v1/agent/spawn_many", "Agents.spawn"),
-    ("POST", "/api/v1/agent/create", "Agents.create"),
-    ("POST", "/api/v1/agent/import", "Agents.import"),
-    ("POST", "/api/v1/agent/stop", "Agents.stop"),
-    ("POST", "/api/v1/agent/delete", "Agents.delete"),
-    ("POST", "/api/v1/agent/update", "Agents.update"),
-    ("POST", "/api/v1/agent/env", "Agents.env_set"),
-    ("POST", "/api/v1/agent/rotate-token", "Agents.rotate_token"),
-    ("POST", "/api/v1/agent/migrate-ids", "Agents.migrate_ids"),
-    ("POST", "/api/v1/agent/bring_back", "Agents.bring_back"),
-    ("POST", "/api/v1/agent/move", "Agents.move"),
-    ("POST", "/api/v1/agent/retire", "Agents.retire"),
-    ("POST", "/agentmux/agent/stop", "Stop.agents"),
-    ("POST", "/api/v1/fleet/bulk-stop", "Stop.agents"),
-    ("POST", "/agentmux/agent/broadcast", "Message.broadcast"),
-    ("POST", "/agentmux/agent/broadcast/confirm", "Message.broadcast"),
-    ("POST", "/api/bus/broadcast", "Message.broadcast"),
-    ("POST", "/api/v1/bulletin", "Message.bulletin"),
-    ("POST", "/api/v1/quota-mode", "Message.quota_mode"),
-    ("POST", "/api/v1/agent/globalmemory/write", "Memory.write"),
-    ("POST", "/api/v1/agent/globalmemory/remove", "Memory.remove"),
-    ("POST", "/api/v1/agent/globalmemory/revert", "Memory.revert"),
-    ("POST", "/api/v1/agent/identity/switch", "Identity.switch"),
-    ("POST", "/api/v1/agent/self/upgrade", "App.upgrade"),
-    ("POST", "/api/v1/google/connect", "Google.connect"),
-    ("POST", "/api/v1/google/grant", "Google.grant"),
-    ("POST", "/api/v1/google/disconnect", "Google.disconnect"),
-    ("POST", "/agentmux/jobs", "Schedule.create"),
-    ("PATCH", "/agentmux/jobs/:id", "Schedule.update"),
-    ("DELETE", "/agentmux/jobs/:id", "Schedule.delete"),
-    ("POST", "/agentmux/jobs/:id/run", "Schedule.run_now"),
-    ("POST", "/agentmux/cron", "Schedule.create"),
-    ("DELETE", "/agentmux/cron/:id", "Schedule.delete"),
-    ("POST", "/agentmux/cron/:id/run", "Schedule.run_now"),
-    ("POST", "/api/v1/shell/create", "Terminal.open"),
-    ("POST", "/api/v1/shell/input", "Terminal.type"),
-    ("POST", "/api/v1/ptyshell/create", "Terminal.open"),
-    ("POST", "/api/v1/ptyshell/input", "Terminal.type"),
-    ("POST", "/api/v1/widgets/install", "Widget.install"),
-];
-
 fn matches(pattern: &str, path: &str) -> bool {
     let mut want = pattern.split('/');
     let mut have = path.split('/');
@@ -225,11 +188,39 @@ fn matches(pattern: &str, path: &str) -> bool {
     }
 }
 
-/// The row a call is: gated, with the tool and action it is, or free.
+/// The row a call is by its route alone: gated, with the tool and action it is, or free.
 pub fn classify(method: &str, path: &str) -> Row {
     ROWS.iter()
         .find(|(m, pattern, _)| *m == method && matches(pattern, path))
         .map_or(Row::Free, |(_, _, label)| Row::Gated(label))
+}
+
+/// Whether a route serves calls that only their body tells apart, so a marked agent's call to it is read before it is decided.
+pub fn needs_body(method: &str, path: &str) -> bool {
+    BODY_ROWS.iter().any(|(m, route, ..)| *m == method && *route == path) || (method == "POST" && path == REMOTE_OP_ROUTE)
+}
+
+/// The row a call is: its route's, else the one its body says.
+pub fn classify_call(method: &str, path: &str, body: &[u8]) -> Row {
+    if let Row::Gated(label) = classify(method, path) {
+        return Row::Gated(label);
+    }
+    if !needs_body(method, path) {
+        return Row::Free;
+    }
+    let json = serde_json::from_slice::<serde_json::Value>(body).ok();
+    let field = |name: &str| json.as_ref().and_then(|v| v.get(name)).and_then(serde_json::Value::as_str);
+    if method == "POST" && path == REMOTE_OP_ROUTE {
+        return if field("op").is_some_and(|op| REMOTE_READS.contains(&op)) { Row::Free } else { Row::Gated(REMOTE_OP_ROW) };
+    }
+    BODY_ROWS
+        .iter()
+        .filter(|(m, route, ..)| *m == method && *route == path)
+        .find(|(_, _, name, value, _)| match field(name) {
+            Some(seen) => *value == "*" || seen == *value,
+            None => *value == "*",
+        })
+        .map_or(Row::Free, |(.., label)| Row::Gated(label))
 }
 
 /// What the gate decided for one call of a marked or unmarked agent.
@@ -241,12 +232,12 @@ pub enum Verdict {
     Refuse { row: &'static str, mark: Mark, enforced: bool },
 }
 
-/// What the gate does with `method` `path` called by the agent in `block_id`.
-pub fn check(mode: GateMode, block_id: &str, method: &str, path: &str) -> Verdict {
+/// What the gate does with `method` `path` and `body`, called by the agent in `block_id`.
+pub fn check(mode: GateMode, block_id: &str, method: &str, path: &str, body: &[u8]) -> Verdict {
     if mode == GateMode::Off {
         return Verdict::Allow;
     }
-    let Row::Gated(row) = classify(method, path) else { return Verdict::Allow };
+    let Row::Gated(row) = classify_call(method, path, body) else { return Verdict::Allow };
     match mark_of(block_id) {
         Some(mark) => Verdict::Refuse { row, mark, enforced: mode == GateMode::Enforce },
         None => Verdict::Allow,

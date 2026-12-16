@@ -6,6 +6,8 @@ import { createSignal, createUniqueId, onMount, Show, type JSX } from "solid-js"
 
 import { useMotion } from "@/app/motion/solid";
 import { Button } from "./Button";
+import { type PromptClass, promptTone } from "./prompt-class";
+import { PromptHeader } from "./PromptFrame";
 import "./confirm-panel.scss";
 
 export interface ConfirmPanelProps {
@@ -16,8 +18,10 @@ export interface ConfirmPanelProps {
     cancelLabel: string;
     /** A third answer between Cancel and the confirm (a tmux tab: hide it and leave the window running). */
     alternate?: { label: string; onClick: () => void | Promise<void> };
-    /** The confirm is a deletion: the danger line tone. */
+    /** The confirm is a deletion: the Confirm class (red), and the danger tone on the confirming button. */
     destructive?: boolean;
+    /** The class of the panel when it is neither (default: Confirm when `destructive`, otherwise Allow). */
+    promptClass?: PromptClass;
     /** What the question tells the person: shown between the title and the buttons. */
     children?: JSX.Element;
     /** Runs when the person confirms; the buttons wait (the confirm shows busy) until it settles. */
@@ -36,6 +40,7 @@ export interface ConfirmPanelProps {
  */
 export function ConfirmPanel(props: ConfirmPanelProps): JSX.Element {
     const titleId = createUniqueId();
+    const cls = (): PromptClass => props.promptClass ?? (props.destructive ? "confirm" : "allow");
     const [pending, setPending] = createSignal(false);
     const motion = useMotion();
     let root: HTMLDivElement | undefined;
@@ -60,6 +65,7 @@ export function ConfirmPanel(props: ConfirmPanelProps): JSX.Element {
         <div
             ref={root}
             class={clsx("ui-confirm-panel", props.destructive && "ui-confirm-panel--destructive", props.class)}
+            data-prompt-class={cls()}
             role="group"
             aria-labelledby={titleId}
             tabIndex={-1}
@@ -71,6 +77,7 @@ export function ConfirmPanel(props: ConfirmPanelProps): JSX.Element {
                 cancel();
             }}
         >
+            <PromptHeader class={cls()} />
             <div class="ui-confirm-panel__title" id={titleId}>
                 {props.title}
             </div>
@@ -88,7 +95,7 @@ export function ConfirmPanel(props: ConfirmPanelProps): JSX.Element {
                         </Button>
                     )}
                 </Show>
-                <Button tone={props.destructive ? "danger" : "accent"} busy={pending()} onClick={() => void confirm()}>
+                <Button tone={promptTone(cls())} busy={pending()} onClick={() => void confirm()}>
                     {props.confirmLabel}
                 </Button>
             </div>

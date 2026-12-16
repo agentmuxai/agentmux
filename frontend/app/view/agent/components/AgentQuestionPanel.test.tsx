@@ -715,3 +715,14 @@ describe("AgentQuestionPanel timeout runs regardless of visibility", () => {
         expect(onAnswer.mock.calls[0][0].autoTimeoutMs).toBe(30_000);
     });
 });
+
+describe("AgentQuestionPanel prompt class", () => {
+    it("is the Question class: a class header first, and no magenta title or glyph of its own", () => {
+        const [pending] = createSignal<ToolNode[]>([singleSelectQuestion()]);
+        render(() => <AgentQuestionPanel pending={pending} onAnswer={vi.fn()} onCancel={vi.fn()} />);
+        const panel = document.querySelector(".agent-question-panel") as HTMLElement;
+        expect(panel.dataset.promptClass).toBe("question");
+        expect(panel.firstElementChild?.classList.contains("prompt-frame__head")).toBe(true);
+        expect(panel.querySelector(".agent-question-panel-icon")).toBeNull();
+    });
+});

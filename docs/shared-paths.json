@@ -186,7 +186,8 @@
         "crates/srv-core/src/identity/auth_dirs.rs",
         "crates/srv/src/server/providers_handlers.rs",
         "crates/srv-core/src/backend/providers.rs",
-        "crates/srv-core/src/backend/codex_models.rs"
+        "crates/srv-core/src/backend/codex_models.rs",
+        "crates/srv/src/server/remote_ops/app_ops.rs"
       ]
     },
     {

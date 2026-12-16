@@ -117,6 +117,7 @@ import type { SubagentUpdatedEvent } from "@/types/rpc/SubagentUpdatedEvent";
 import type { TaskFlowEvent } from "@/types/rpc/TaskFlowEvent";
 import type { TimeSeriesData } from "@/types/rpc/TimeSeriesData";
 import type { ToolChunk } from "@/types/rpc/ToolChunk";
+import type { TurnGateView } from "@/types/rpc/TurnGateView";
 import type { UpgradeRequestsEvent } from "@/types/rpc/UpgradeRequestsEvent";
 import type { UserAttentionEvent } from "@/types/rpc/UserAttentionEvent";
 import type { VaultEvent } from "@/types/rpc/VaultEvent";
@@ -261,6 +262,7 @@ export type MuxEventPayloads = {
   sysinfo: TimeSeriesData;
   "task-flow": TaskFlowEvent;
   tool_chunk: ToolChunk;
+  "turn:gate": TurnGateView;
   userattention: UserAttentionEvent;
   vault: VaultEvent;
   "viewer:paired": ViewerPairedEvent;
@@ -417,6 +419,7 @@ export const TYPED_MUX_EVENTS = [
   "sysinfo",
   "task-flow",
   "tool_chunk",
+  "turn:gate",
   "userattention",
   "vault",
   "viewer:paired",
