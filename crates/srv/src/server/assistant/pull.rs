@@ -59,6 +59,7 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
     if listed_at.map_or(true, |t| t.elapsed() >= LIST_EVERY) {
         let Some(body) = get_text(state, &format!("{base}/api/assistant/v1/connections"), &token).await else { return };
         *entries = parse_list(&body);
+        super::roster::remember(entries);
         *listed_at = Some(Instant::now());
         for entry in entries.iter().filter(|e| e.active()) {
             match ensure_board(state, entry) {

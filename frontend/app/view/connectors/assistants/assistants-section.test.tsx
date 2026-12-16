@@ -29,6 +29,8 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     last_used_at: null,
     board: "assistant-ef123456",
     wanted: [],
+    public_only: false,
+    public: false,
     ...over,
 });
 const answer = (rows: AssistantRow[]): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows });
@@ -117,6 +119,26 @@ describe("the section", () => {
         const panel = await screen.findByRole("group", { name: "End the connection to Claude?" });
         fireEvent.click(Array.from(panel.querySelectorAll("button")).find((b) => b.textContent === "End connection")!);
         await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "revoke" }));
+    });
+
+    it("shows a public-only assistant that sees nothing until the person marks its board, and marks it on their word", async () => {
+        list.mockResolvedValue(answer([row({ name: "Grok", vendor: "grok", public_only: true, public: false })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Grok sees no task until you turn this on.")).toBeTruthy();
+        fireEvent.click(await screen.findByRole("switch", { name: "Its board holds public work only" }));
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "public" }));
+        // Marked: the switch is on and the note is gone; turning it off sends private.
+        list.mockResolvedValue(answer([row({ name: "Grok", vendor: "grok", public_only: true, public: true })]));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        await waitFor(() => expect(screen.queryByText("Grok sees no task until you turn this on.")).toBeNull());
+        fireEvent.click(screen.getByRole("switch", { name: "Its board holds public work only" }));
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "private" }));
+    });
+
+    it("shows no public-only switch for an assistant that is not limited", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        await screen.findByText("Claude");
+        expect(screen.queryByRole("switch", { name: "Its board holds public work only" })).toBeNull();
     });
 
     it("sets the scopes from the switches, and the last one cannot be switched off", async () => {

@@ -142,11 +142,21 @@ pub fn validate_agent_id(agent_id: &str) -> bool {
     agentmux_common::slug::is_agent_id(agent_id)
 }
 
+/// The prefix of an outside assistant's address in Agents list (`assistant:<connection>`, SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md
+/// D1). The colon is not a character of an agent id, so no agent has this id; and no name written this way is turned into
+/// one that looks like it (`assistant-<connection>`), so no local agent can be reached, or made, by an assistant's address.
+pub const ASSISTANT_ADDRESS_PREFIX: &str = "assistant:";
+
+/// Whether a name is written as an outside assistant's address.
+pub fn is_assistant_address(name: &str) -> bool {
+    name.trim().to_ascii_lowercase().starts_with(ASSISTANT_ADDRESS_PREFIX)
+}
+
 /// The route name of a name arriving at the registry (a registration, an
-/// unregistration, a message's target), `None` for a blank one. A fork's
+/// unregistration, a message's target), `None` for a blank one or an assistant's address. A fork's
 /// display name "Loap #3" is "Loap-3" (REPORT_FORK_AGENT_ISOLATION_2026_10_12.md F3).
 pub fn route_name(name: &str) -> Option<String> {
-    (!name.trim().is_empty()).then(|| agentmux_common::slug::agent_route_name(name))
+    (!name.trim().is_empty() && !is_assistant_address(name)).then(|| agentmux_common::slug::agent_route_name(name))
 }
 
 /// The id a name registers under: its route name, when that is a valid id.

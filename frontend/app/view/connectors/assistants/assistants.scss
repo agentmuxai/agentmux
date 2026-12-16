@@ -56,6 +56,12 @@
         gap: var(--space-2);
     }
 
+    .assistants-public {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
+    }
+
     .assistants-scopes {
         display: flex;
         flex-direction: column;
