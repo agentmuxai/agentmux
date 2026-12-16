@@ -165,7 +165,7 @@ function HeldNotice(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.Ele
     return (
         <Show when={props.sharing.held}>
             {(held) => (
-                <Notice class="vault-arrival-card" title={t("vault.sharing.heldTitle", { name: arrivedName(props.vault.name) })}>
+                <Notice tone="warning" class="vault-arrival-card" title={t("vault.sharing.heldTitle", { name: arrivedName(props.vault.name) })}>
                     {t("vault.sharing.heldBody", { count: held().missing, name: arrivedName(props.vault.name) })}
                     <Show when={held().by}>{" " + t("vault.sharing.heldBy", { machine: held().by })}</Show>
                     <p>{t("vault.sharing.heldWayOut", { name: arrivedName(props.vault.name) })}</p>
