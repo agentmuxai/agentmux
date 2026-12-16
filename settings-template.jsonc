@@ -949,6 +949,11 @@
     // non-numeric value is ignored and the default applies.
     // "model:spend_cap_usd:bedrock": 500,
 
+    // The ids of the Global Memory entries you marked to share with limited providers: an agent
+    // on a limited route or harness gets these and the entries AgentMux ships, and no other
+    // entry. Set it with the switch on each entry in Global Memory.
+    // "memory:share_with_limited": [],
+
     // How far the OpenRouter model route (it passes a request on to the model's host) is
     // trusted with your material: private keeps the material on an account or machine you own;
     // trusted is a vendor you chose to give your work to; limited is a provider you trust less,
