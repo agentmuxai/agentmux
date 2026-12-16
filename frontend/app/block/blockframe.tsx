@@ -54,7 +54,8 @@ import { sectionPinMenuItems } from "@/app/window/section-pins";
 import { applyColorToAllPanes, setPaneColor } from "./pane-color-menu";
 import { blockRoleColor, isLightThemeActive, widgetColorView, type PaneIdentityOptions } from "./pane-identity";
 import { isLightTheme } from "@/app/menu/base-menus";
-import { useSurfaceTheme } from "@/app/store/surface-theme";
+import { usePaneSurfaceVisibility, useSurfaceTheme } from "@/app/store/surface-theme";
+import { currentWindowTheme } from "@/app/store/window-appearance";
 import { tabSample } from "@/app/theme/paint";
 import { currentTabInk } from "@/app/tab/tab-ink";
 import { PALETTE, slotOf, type PaletteSlot } from "@/app/theme/palette";
@@ -745,7 +746,11 @@ function BlockFrame_Header(
     // that region — see block.scss .block-frame-default-header--has-summary.
     const hasSummary = createMemo(() => props.error != null || splitHeaderElems().inline.length > 0);
     const headerBackdrop = useResolvedBackdrop(() => (supportsBackdrop(blockData()?.meta?.view) ? { backdrop: blockData()?.meta?.backdrop, bg: blockData()?.meta?.bg } : {}));
-    const headerStyle = createMemo<JSX.CSSProperties>(() => (headerBackdrop() ? BACKDROP_HEADER_STYLE : plainHeaderStyle(blockData()?.meta, props.headerBgOverride, isLightTheme(props.surfaceTheme()))));
+    // Header colours are inline styles painted by CSS: a visible header follows the click's chosen theme in the same
+    // frame (its view icon inherits them), while a hidden pane's header waits for its show (spec §4.5).
+    const surfaceVisibility = usePaneSurfaceVisibility();
+    const headerTheme = createMemo(() => (surfaceVisibility() === "active" ? currentWindowTheme() : props.surfaceTheme()));
+    const headerStyle = createMemo<JSX.CSSProperties>(() => (headerBackdrop() ? BACKDROP_HEADER_STYLE : plainHeaderStyle(blockData()?.meta, props.headerBgOverride, isLightTheme(headerTheme()))));
 
     return (
         <div

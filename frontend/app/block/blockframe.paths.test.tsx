@@ -24,7 +24,8 @@ const h = vi.hoisted(() => ({
     }[],
     badgeProps: [] as { target: () => Element | undefined; blockId: string }[],
     conn: {} as Record<string, unknown>,
-    theme: "dark" as string,
+    currentTheme: "dark" as string,
+    settledTheme: "dark" as string,
     pinned: [] as string[],
 }));
 
@@ -44,8 +45,8 @@ vi.mock("@/app/store/conn-status", async (orig) => ({
 }));
 vi.mock("@/app/store/window-appearance", async (orig) => ({
     ...(await orig<Record<string, unknown>>()),
-    currentWindowTheme: () => h.theme,
-    settledWindowTheme: () => h.theme,
+    currentWindowTheme: () => h.currentTheme,
+    settledWindowTheme: () => h.settledTheme,
 }));
 // The tack is Windows-only (floating-ontop.tsx); the header's choice to draw it is what is read here.
 vi.mock("./floating-ontop", async (orig) => ({
@@ -199,7 +200,8 @@ beforeEach(() => {
     h.modalProps.length = 0;
     h.badgeProps.length = 0;
     h.conn = {};
-    h.theme = "dark";
+    h.currentTheme = "dark";
+    h.settledTheme = "dark";
     h.pinned = [];
 });
 afterEach(() => {
@@ -439,13 +441,23 @@ describe("the colours", () => {
             computeBlockIdentityColor(meta, false)
         );
         cleanup();
-        h.theme = "omarchy-white";
+        h.currentTheme = "omarchy-white";
+        h.settledTheme = "omarchy-white";
         const lightPane = setup({ meta: hue });
         expect(style(lightPane.view.container).getPropertyValue("--block-agent-color")).toBe(light);
         expect(computeBlockIdentityColor(meta, true)).not.toBe(computeBlockIdentityColor(meta, false));
         expect(style(lightPane.view.container).getPropertyValue("--block-identity-color")).toBe(
             computeBlockIdentityColor(meta, true)
         );
+    });
+
+    it("a header follows the click's chosen theme before it settles, so its view icon recolours in the first frame", () => {
+        h.currentTheme = "omarchy-white";
+        h.settledTheme = "omarchy-anduril-bluechip";
+        const t = setup({ noHeader: false, meta: { view: "term" } });
+        const header = q(t.view.container, ".block-frame-default-header") as HTMLElement;
+        expect(q(header, ".block-frame-view-icon")).not.toBeNull();
+        expect(header.getAttribute("style") ?? "").toContain("block-bg-solid-color");
     });
 });
 
