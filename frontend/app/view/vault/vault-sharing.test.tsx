@@ -14,6 +14,11 @@ import type { VaultInfo } from "@/types/rpc/VaultInfo";
 const [vaults, setVaults] = createSignal<VaultInfo[]>([]);
 const shareLan = vi.fn<(id: string) => Promise<unknown>>();
 const stopSync = vi.fn<(id: string) => Promise<unknown>>();
+const [sharingSetting, setSharingSetting] = createSignal<boolean | undefined>(true);
+vi.mock("@/app/store/global", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/app/store/global")>()),
+    getSettingsKeyAtom: (key: string) => () => (key === "network:vault_sync" ? sharingSetting() : undefined),
+}));
 const updateVault = vi.fn<(id: string, name: string, agents: unknown) => Promise<unknown>>();
 vi.mock("./vault-store", () => ({
     vaultList: () => vaults(),
@@ -38,6 +43,7 @@ const arrived: VaultInfo = {
 beforeEach(() => {
     for (const f of [shareLan, stopSync, updateVault]) f.mockReset().mockResolvedValue({});
     setVaults([]);
+    setSharingSetting(true);
 });
 afterEach(cleanup);
 
@@ -45,6 +51,28 @@ describe("a Vault's name where it came from", () => {
     it("is the name it had there", () => {
         expect(arrivedName("Work (from gamerlove)")).toBe("Work");
         expect(arrivedName("Work")).toBe("Work");
+    });
+});
+
+describe("the switch while Vault sharing is off in the settings", () => {
+    it("is not shown for a Vault that is not shared, whether the setting is off or absent", () => {
+        setVaults([here]);
+        for (const off of [false, undefined]) {
+            setSharingSetting(off);
+            const { unmount } = render(() => <VaultSharingSection vaultId="vault-w" />);
+            expect(screen.queryByRole("switch")).toBeNull();
+            unmount();
+        }
+    });
+
+    it("is still shown for a Vault that is already shared, so it can be stopped", () => {
+        setVaults([shared, arrived]);
+        setSharingSetting(undefined);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true");
+        cleanup();
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        expect(screen.getByRole("button", { name: "Stop syncing on this computer" })).toBeTruthy();
     });
 });
 

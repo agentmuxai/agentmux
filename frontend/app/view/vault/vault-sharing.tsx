@@ -10,6 +10,7 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button, ConfirmPanel, Field, Notice, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { getSettingsKeyAtom } from "@/app/store/global";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import { createAsyncAction } from "./vault-action";
 import { shareLan, stopSync, updateVault, vaultList } from "./vault-store";
@@ -60,11 +61,19 @@ function SharingQuestion(props: { vault: VaultInfo; asking: Exclude<Asking, null
     );
 }
 
-/** In a Vault's own form: whether it is shared with the person's other machines, and turning that on or off. */
+/** Whether the person has turned Vault sharing on in the settings (`network:vault_sync`): until then no Vault gets a switch. */
+const sharingOn = () => getSettingsKeyAtom("network:vault_sync")() === true;
+
+/** In a Vault's own form: whether it is shared with the person's other machines, and turning that on or off. Not shown while Vault
+ *  sharing is off, except for a Vault that is already shared, which can still be stopped. */
 export function VaultSharingSection(props: { vaultId: string }): JSX.Element {
     const [asking, setAsking] = createSignal<Asking>(null);
+    const shown = () => {
+        const v = live(props.vaultId);
+        return v && (sharingOn() || v.sharing) ? v : undefined;
+    };
     return (
-        <Show when={live(props.vaultId)}>
+        <Show when={shown()}>
             {(vault) => (
                 <section class={vault().sharing?.role === "replica" ? "vault-sharing vault-sharing--replica" : "vault-sharing"} aria-label={t("vault.sharing.switch")}>
                     <Show
