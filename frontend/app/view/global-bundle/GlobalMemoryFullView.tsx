@@ -30,7 +30,7 @@ import {
     type GlobalMemoryReach,
 } from "./global-bundle-model";
 import { keyLabel } from "@/app/keybindings";
-import { Button, SegmentedControl, TextInput } from "@/app/element/ui";
+import { Button, SegmentedControl, Switch, TextInput } from "@/app/element/ui";
 import { focusOnOpen } from "@/util/focusutil";
 import { tip } from "@/app/element/tip";
 
@@ -171,6 +171,22 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
                                     onChange={(next) => void model.setReach(id, next)}
                                 />
                             )}
+                        </Show>
+                        <Show when={!isSystem()}>
+                            <span class="memory-editor-share" title={t("globalMemory.full.shareTip")}>
+                                <Switch
+                                    density="compact"
+                                    ariaLabel={t("globalMemory.full.shareAria")}
+                                    checked={model.sharedIdsAtom().has(id)}
+                                    onChange={(on) => void model.setShared(id, on)}
+                                />
+                                <span>
+                                    {t("globalMemory.full.share", {
+                                        shared: model.ordinarySectionsAtom().filter((s) => model.sharedIdsAtom().has(s.id)).length,
+                                        total: model.ordinarySectionsAtom().length,
+                                    })}
+                                </span>
+                            </span>
                         </Show>
                         <span class="memory-editor-actions-spacer" />
                         <Button
