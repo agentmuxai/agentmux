@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Memory pane's manifest. Its sections and their code load with the
+// The Mind pane's manifest (its view id stays "memory"). Its sections and their code load with the
 // first Memory pane (memory-instance.tsx).
 
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";

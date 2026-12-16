@@ -1152,7 +1152,7 @@ impl PlanBuilder<'_> {
                 if let Some(s) = section {
                     meta.insert(format!("{pane}:section"), Value::String(s.to_string()));
                 }
-                self.summary.push(if pane == "connectors" { "Connectors" } else { "Memory" }.to_string());
+                self.summary.push(if pane == "connectors" { "Connectors" } else { "Mind" }.to_string());
             }
             // Warden's sections that are panes of their own now are read through
             // `warden_section_pane`; a file's `vault/<sub>` section keeps its sub.

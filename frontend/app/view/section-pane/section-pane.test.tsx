@@ -174,12 +174,12 @@ describe("Connectors → Remotes", () => {
     });
 });
 
-describe("Memory pane", () => {
+describe("Mind pane (view id memory)", () => {
     it("has the sections Global, Personal, Dreams, History, Metrics and Skills, on Global by default (the instruction sets live in Settings)", () => {
         const { container, title } = mount(memoryPaneTab);
         expect(tabLabels(container)).toEqual(["Global", "Personal", "Dreams", "History", "Metrics", "Skills"]);
         expect(visiblePane(container)).toBe("global-bundle-manager");
-        expect(title()).toBe("Memory · Global");
+        expect(title()).toBe("Mind · Global");
     });
 
     it.each([
