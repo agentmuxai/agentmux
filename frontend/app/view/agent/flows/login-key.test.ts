@@ -40,8 +40,13 @@ describe("saveKey", () => {
     });
 
     it("asks nothing of the provider for an empty box", async () => {
-        expect((await saveKey("agent-1", "Pepz", "openai", "  ")).error).not.toBeNull();
+        expect((await saveKey("agent-1", "Pepz", "openai", "  ")).error).toBe("Enter the key first.");
         expect(rpc.AccountKeyVerifyCommand).not.toHaveBeenCalled();
+    });
+
+    it("says in words that the provider refused a key it gave no reason for", async () => {
+        rpc.AccountKeyVerifyCommand.mockResolvedValue({ valid: false });
+        expect(await saveKey("agent-1", "Pepz", "openai", SECRET)).toEqual({ error: "OpenAI did not accept this key." });
     });
 
     it("reports a failed call as an error", async () => {

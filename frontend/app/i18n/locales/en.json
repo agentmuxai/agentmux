@@ -277,6 +277,8 @@
     "login.keyField": "{{service}} API key",
     "login.keyHelp": "Checked with {{service}}, then kept in your Vault. It never goes into the chat.",
     "login.keySave": "Save",
+    "login.keyEmpty": "Enter the key first.",
+    "login.keyRefused": "{{service}} did not accept this key.",
     "login.keyBack": "Back to the browser sign-in",
     "login.keyUseSaved": "Use the saved {{service}} key",
     "login.keyService.anthropic": "Anthropic",

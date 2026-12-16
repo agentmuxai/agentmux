@@ -13,6 +13,7 @@ import { Field } from "@/app/element/ui/Field";
 import { TextInput } from "@/app/element/ui/inputs";
 import { t } from "@/app/i18n/i18n";
 import { createSignal, Show, type JSX } from "solid-js";
+import { keyServiceLabel } from "../flows/login-key-label";
 import type { LoginSubject } from "../flows/login-subject";
 
 export interface LoginKeyEntryProps {
@@ -23,12 +24,6 @@ export interface LoginKeyEntryProps {
     onSave: (key: string) => Promise<string | null>;
     /** Uses the saved key; resolves with the error to show, or null. */
     onUseSaved: () => Promise<string | null>;
-}
-
-/** The service's name as a person says it: "OpenAI", "Anthropic". */
-export function keyServiceLabel(service: string): string {
-    const known = t(`login.keyService.${service}`);
-    return known.startsWith("login.keyService.") ? service : known;
 }
 
 export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
@@ -98,7 +93,7 @@ export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
                             disabled={busy() || !value().trim()}
                             onClick={() => run(() => props.onSave(value()))}
                         >
-                            {busy() ? "…" : t("login.keySave")}
+                            {t("login.keySave")}
                         </Button>
                     </div>
                     <Button className="grey" onClick={() => setOpen(false)}>

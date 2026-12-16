@@ -8,6 +8,8 @@
  * only ever in the box and in that one call: it is never logged, put in a notice or kept after the call.
  */
 
+import { t } from "@/app/i18n/i18n";
+import { keyServiceLabel } from "./login-key-label";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
@@ -40,7 +42,7 @@ export interface SaveKeyResult {
 /** Checks `key` with the provider, seals it in the Vault as an account named for the agent, and links it to the agent. */
 export async function saveKey(agentId: string, agentName: string, service: string, key: string): Promise<SaveKeyResult> {
     const value = key.trim();
-    if (!value) return { error: "empty" };
+    if (!value) return { error: t("login.keyEmpty") };
     try {
         const res = await RpcApi.AccountKeyVerifyCommand(TabRpcClient, {
             provider: service,
@@ -49,7 +51,7 @@ export async function saveKey(agentId: string, agentName: string, service: strin
             apiKey: value,
             validate: true,
         });
-        if (!res.valid || !res.accountId) return { error: res.error ?? "invalid" };
+        if (!res.valid || !res.accountId) return { error: res.error ?? t("login.keyRefused", { service: keyServiceLabel(service) }) };
         await useSavedKey(agentId, service, res.accountId);
         return { error: null };
     } catch (err) {

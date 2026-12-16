@@ -179,6 +179,12 @@ export interface UseAgentControllerStatus {
      * alone would no-op — it guards on the same in-flight flag).
      */
     useTerminalInstead: () => Promise<void>;
+    /**
+     * An API key was saved or chosen for this agent in the login panel: ends the in-app login in flight, waits for it
+     * to tear down (starting the launch flow at once would clear its cancel and leave it polling), then starts the
+     * agent, which takes the key from the account now linked to it.
+     */
+    startAfterKey: () => Promise<void>;
     cancelLogin: () => void;
     /**
      * True once `cancelLogin()` has fired for the CURRENTLY in-flight login
@@ -686,6 +692,20 @@ async function useTerminalInstead(c: ControllerCtx) {
     await loginViaTerminal(c, { retryAfterLogin: intent });
 }
 
+async function startAfterKey(c: ControllerCtx) {
+    cancelLogin(c);
+    const deadline = Date.now() + 20_000;
+    while (c.store.snapshot().recoveryFlows > 0 && Date.now() < deadline) {
+        await sleep(200);
+    }
+    if (c.store.snapshot().recoveryFlows > 0) {
+        setAuthNotice(c, "The browser sign-in is taking longer than expected to stop. Try again in a moment.");
+        return;
+    }
+    setAuthNotice(c, null);
+    await startLaunchFlow(c);
+}
+
 async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
     const { opts } = c;
     const prov = opts.provider();
@@ -807,6 +827,7 @@ export function useAgentControllerStatus(
         relogin: (reloginOpts) => relogin(c, reloginOpts),
         loginViaTerminal: (terminalOpts) => loginViaTerminal(c, terminalOpts),
         useTerminalInstead: () => useTerminalInstead(c),
+        startAfterKey: () => startAfterKey(c),
         notifyControllerHealthy: (provesAuth) => notifyControllerHealthy(c, provesAuth),
         forceControllerRefresh: (context) => forceControllerRefresh(c, context),
         cancelLogin: () => cancelLogin(c),
