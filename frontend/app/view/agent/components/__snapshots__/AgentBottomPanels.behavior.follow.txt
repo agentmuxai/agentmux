@@ -1,7 +1,7 @@
 -- everything pending
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=AgentAuthPanel data-props={"authNotice":"\"Signed out\"","authProviderId":"\"claude\"","authUrl":"\"https://example.com/login\"","launchPhase":"\"login\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onUseTerminal":"<fn>"}>
+  <div data-stand=AgentAuthPanel data-props={"agentName":"\"Seven\"","authNotice":"\"Signed out\"","authProviderId":"\"claude\"","authUrl":"\"https://example.com/login\"","blockId":"\"blk-1\"","launchPhase":"\"login\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
     <span data-cb=onDismissAuthNotice>
       "onDismissAuthNotice"
     <span data-cb=onCancelLogin>
@@ -39,7 +39,7 @@
 -- cleared
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=AgentAuthPanel data-props={"authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","launchPhase":"\"login\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onUseTerminal":"<fn>"}>
+  <div data-stand=AgentAuthPanel data-props={"agentName":"\"Seven\"","authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"login\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
     <span data-cb=onDismissAuthNotice>
       "onDismissAuthNotice"
     <span data-cb=onCancelLogin>

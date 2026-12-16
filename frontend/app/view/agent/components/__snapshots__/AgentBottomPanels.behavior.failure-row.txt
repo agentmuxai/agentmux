@@ -1,7 +1,7 @@
 -- without stderr
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=AgentAuthPanel data-props={"authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onUseTerminal":"<fn>"}>
+  <div data-stand=AgentAuthPanel data-props={"agentName":"\"Seven\"","authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
     <span data-cb=onDismissAuthNotice>
       "onDismissAuthNotice"
     <span data-cb=onCancelLogin>
@@ -43,7 +43,7 @@
 -- with stderr
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=AgentAuthPanel data-props={"authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onUseTerminal":"<fn>"}>
+  <div data-stand=AgentAuthPanel data-props={"agentName":"\"Seven\"","authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
     <span data-cb=onDismissAuthNotice>
       "onDismissAuthNotice"
     <span data-cb=onCancelLogin>
@@ -87,7 +87,7 @@
 -- gone
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=AgentAuthPanel data-props={"authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onUseTerminal":"<fn>"}>
+  <div data-stand=AgentAuthPanel data-props={"agentName":"\"Seven\"","authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
     <span data-cb=onDismissAuthNotice>
       "onDismissAuthNotice"
     <span data-cb=onCancelLogin>
