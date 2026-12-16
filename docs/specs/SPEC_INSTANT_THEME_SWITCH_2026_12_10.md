@@ -123,14 +123,33 @@ One accessor serves all four: `themeForSurface(visibility)` returns the settled 
 
 The generation counter is the whole mechanism: the last click's phase A has already written the attributes, so the last theme is what is on screen; every queued phase B and idle step for an earlier generation returns at its first check. The menu stays open and its checkmark follows `themeChoice`, so clicking through 24 themes costs 24 attribute writes, one settle, one write and one idle run — never 24 of anything.
 
-### 4.8 When the root restyle alone is over budget: scope the first frame
+### 4.8 One style recalc per change (scoped first frame revisited)
 
-The browser's restyle of `<html>`'s inherited custom properties is not free, and with `window:keepinactivetabslaidout` it includes every tab's laid-out subtree. If the measured first frame (§6) is over 50 ms with no JS in it, the second lever is required:
+The scoped first frame (PR #10018) wrote the theme attributes on the on-screen elements in phase A and hoisted
+them to `<html>` in phase B. That made the displayed DOM restyle twice: the second lab's trace (§10) showed a
+136 ms `UpdateLayoutTree` after the click's scoped write, a painted frame at ~+155 ms, and then a second
+`UpdateLayoutTree` (~145 ms) inside the phase-B after-paint callback when the theme moved to `<html>`.
 
-- Phase A writes the theme attributes on the window's chrome roots and the displayed tab's container — the window header (`window-header.tsx`), the displayed tab element (`workspace.tsx`, the `tabEls` container), `<StatusBar />`'s element, the overlay root the open menu and modals draw in — and not on `<html>`.
-- Phase B starts by hoisting the attributes to `<html>` and removing them from the scoped elements, so hidden tabs restyle once, after the response. The displayed tab and chrome restyle a second time to the same colours (no visible change).
-- Correctness details that the build must cover: `:root:not([data-theme])` and `:root[data-skin]` (`theme.scss`, `themes/omarchy/_skin.scss`) keep applying at the root while the scoped element carries the theme (its own rule wins for its subtree); the open menu, any portal, and `ModalsRenderer` are inside the scoped set; a window tab shown between phase A and the hoist already carries the scoped attribute, so it is themed before it paints.
-- This is the only design that keeps N laid-out tabs off the click's frame. It is a second step, not the first, because it adds a second restyle and the `:root`-qualified selector cases above.
+The attributes are now written once, on `<html>`, in phase A's task (the click), and phase B changes no theme
+attribute: the browser coalesces the single attribute swap into one style recalc before the first themed frame.
+All laid-out tabs restyle in that one recalc rather than the displayed tab restyling in phase A and the whole
+document again in phase B; with N tabs the styled elements are displayed once + hidden once (vs displayed twice
++ hidden once), and window tabs shown mid-click are already themed. The `data-theme-scope` markers stay for the
+layout and mounted overlays but carry no theme attributes of their own.
+
+Heavy canvas work that is not needed for the visible settle — the uPlot Sysinfo chart rebuild (43 ms in the
+trace) — runs at idle time (`frontend/perf/idle.ts`: `requestIdleCallback` with a 200 ms timeout, falling back to
+a task), not inside `markWindowThemeSettled`. Other non-visible work in the settle callback (the persistence
+write, widget theme messages) was already after the frame or a task.
+
+What drives the remaining first-recalc cost: the theme variables are CSS custom properties declared on the root —
+478 on `:root` (`theme.scss`), 88 per palette on `[data-theme="…"]` (`themes/omarchy/_generated.scss`) and the
+shape tokens on `:root[data-skin="omarchy"]` (`_skin.scss`). No universal selector is involved; the whole
+displayed subtree recalculates because custom properties inherit, so changing `data-theme` changes an inherited
+computed value on every descendant even where a rule uses none of them. Scoping the tokens to only the elements
+that use them would mean replacing inherited custom properties with per-theme selector rules on each consuming
+property across component SCSS (or per-pane theme scopes, which still restyle every visible pane); that is not a
+local change and is left as its own follow-up.
 
 ### 4.9 Edge cases
 
