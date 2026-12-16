@@ -119,6 +119,9 @@ struct JudgeNote {
     next: String,
     tokens_in: u64,
     tokens_out: u64,
+    /// Whose sign-in ran a CLI judge (`JudgeTarget::account`), and how long the judgement took, for the srv log.
+    account: String,
+    ms: u64,
 }
 
 /// A decision's outcome as the decision log words it.
@@ -367,12 +370,25 @@ impl Supervisor {
             outcome: outcome_of(d.action).to_string(),
             verdict: d.verdict.map(|v| verdict_word(v).to_string()).unwrap_or_default(),
             reason: d.reason.clone(),
-            next_step: note.next,
-            runner: note.runner,
-            model: note.model,
+            next_step: note.next.clone(),
+            runner: note.runner.clone(),
+            model: note.model.clone(),
             tokens_in: note.tokens_in as i64,
             tokens_out: note.tokens_out as i64,
         };
+        // One line a decision, so a read of the log answers "is the Supervisor working" without the database.
+        tracing::info!(
+            target: "supervisor",
+            agent = %row.agent_id,
+            outcome = %row.outcome,
+            verdict = %row.verdict,
+            reason = %row.reason,
+            runner = %row.runner,
+            model = %row.model,
+            account = %note.account,
+            ms = note.ms,
+            "supervisor: decided"
+        );
         if let Err(e) = self.mstore.supervisor_log_add(&row) {
             tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not write its decision log");
         }
@@ -414,7 +430,8 @@ impl Supervisor {
     }
 
     /// Ask the judge about the turn, with one more try for a call that failed or timed out (a busy shared login) while the
-    /// turn is still the latest and the agent still idle. The verdict (`None` when it gave none) and the generation it was
+    /// turn is still the latest and the agent still idle. A pane judged on its own sign-in is tried again on another Claude
+    /// agent's: a call that failed there would fail again. The verdict (`None` when it gave none) and the generation it was
     /// reached at; `None` outright when a newer request took the pane over.
     async fn run_judge(
         &self,
@@ -423,13 +440,23 @@ impl Supervisor {
         turn: &judge::Turn<'_>,
         target: &JudgeTarget,
     ) -> Option<(Option<Judgement>, String, u64)> {
+        let started = std::time::Instant::now();
         let mut generation = generation;
+        let mut used = target;
+        let retry_target;
         let mut outcome = judge::judge(&self.mstore, block_id, generation, turn, target).await;
         if matches!(outcome, judge::Outcome::Failed(_)) && settings::enabled() && self.is_current(block_id, generation) && !turn_active(block_id) {
             generation = self.next_generation(block_id);
-            outcome = judge::judge(&self.mstore, block_id, generation, turn, target).await;
+            if let Some(block) = self.block(block_id) {
+                if let Some(other) = super::runner::retry_target(&self.mstore, &block, target).await {
+                    retry_target = other;
+                    used = &retry_target;
+                }
+            }
+            outcome = judge::judge(&self.mstore, block_id, generation, turn, used).await;
         }
-        Some(match self.note_judgement(block_id, outcome, target)? {
+        let ms = started.elapsed().as_millis() as u64;
+        Some(match self.note_judgement(block_id, outcome, used, ms)? {
             Ok(j) => (Some(j), String::new(), generation),
             Err(why) => (None, why, generation),
         })
@@ -437,16 +464,17 @@ impl Supervisor {
 
     /// What a judgement came to as a verdict (the reason there is none, when it gave none), after keeping what ran it for
     /// the decision log, also when it gave none; `None` outright when a newer request took the pane over.
-    fn note_judgement(&self, block_id: &str, outcome: judge::Outcome, target: &JudgeTarget) -> Option<Result<Judgement, String>> {
+    fn note_judgement(&self, block_id: &str, outcome: judge::Outcome, target: &JudgeTarget, ms: u64) -> Option<Result<Judgement, String>> {
         let judged = match outcome {
             judge::Outcome::Superseded => return None,
             judge::Outcome::Failed(why) | judge::Outcome::NoVerdict(why) => Err(why),
             judge::Outcome::Judged(j) => Ok(j),
         };
+        let account = target.account.clone();
         let note = match &judged {
-            Ok(j) => JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out },
+            Ok(j) => JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out, account, ms },
             // Who was asked, so a run of no-verdict rows says which judge it was that did not answer.
-            Err(_) => JudgeNote { runner: target.runner.to_string(), model: target.model.clone(), ..JudgeNote::default() },
+            Err(_) => JudgeNote { runner: target.runner.to_string(), model: target.model.clone(), account, ms, ..JudgeNote::default() },
         };
         self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), note);
         Some(judged)

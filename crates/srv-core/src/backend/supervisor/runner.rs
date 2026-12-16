@@ -36,7 +36,13 @@ pub struct JudgeTarget {
     pub ask: Ask,
     pub runner: &'static str,
     pub model: String,
+    /// Whose sign-in a CLI judge runs on, for the logs: [`OWN_SIGN_IN`], or the donor agent's id. Empty for a model
+    /// route or a local model.
+    pub account: String,
 }
+
+/// [`JudgeTarget::account`] for a Claude pane judged on its own sign-in.
+pub const OWN_SIGN_IN: &str = "its own sign-in";
 
 /// The runner to judge `block`'s turn with, as `supervisor:judge` says; `None` when there is none: the Supervisor then has
 /// no judge and does nothing.
@@ -58,26 +64,55 @@ pub async fn target_for(mstore: &Store, block: &Block) -> Option<JudgeTarget> {
     }
 }
 
-/// Claude's small model through the CLI: the pane's own when it is a Claude agent, else a signed-in Claude agent's on this
-/// computer.
+/// Claude's small model through the CLI: the pane's own when it is a Claude agent whose account can run, else a signed-in
+/// Claude agent's on this computer.
 async fn claude_target(mstore: &Store, block: &Block) -> Option<JudgeTarget> {
     let own = obj::meta_get_string(&block.meta, "agentProvider", "") == "claude";
-    let cli = if own {
-        CliTarget::from_meta(&block.meta)?
-    } else {
-        let blocks = mstore.get_all::<Block>().ok()?;
-        let now_ms = agentmux_common::time::now_ms_u64();
-        let donor = pick_donor(blocks.iter().map(|b| (b.oid.as_str(), &b.meta)), |id| {
-            crate::backend::agent_state::unavailable_of_block(mstore, None, id, now_ms).is_some()
-        })?;
-        let mut target = CliTarget::from_meta(donor)?;
-        // The CLI the host would launch, when it is known; the donor's own path otherwise.
-        if let Some(path) = crate::ambient::cli_locator::locate("claude").await {
-            target.cli_path = path;
-        }
-        target
-    };
-    Some(JudgeTarget { ask: Ask::Cli(cli), runner: CLAUDE_HAIKU, model: crate::ambient::cli::AMBIENT_MODEL.to_string() })
+    if own && !own_account_unavailable(mstore, block) {
+        let cli = CliTarget::from_meta(&block.meta)?;
+        return Some(cli_target(cli, OWN_SIGN_IN.to_string()));
+    }
+    // A pane pointed at a model server or a model route of its own is never judged on a Claude sign-in instead (its
+    // conversation was kept off Anthropic on purpose): its own target stands, and its call says why it cannot run.
+    if own && crate::ambient::cli::recovery_skips(&block.meta) {
+        return Some(cli_target(CliTarget::from_meta(&block.meta)?, OWN_SIGN_IN.to_string()));
+    }
+    donor_target(mstore, Some(&block.oid)).await
+}
+
+/// Whether the pane's own Claude account is out of quota or signed out, so a call on it would only be refused.
+fn own_account_unavailable(mstore: &Store, block: &Block) -> bool {
+    crate::backend::agent_state::unavailable_of_block(mstore, None, &block.oid, agentmux_common::time::now_ms_u64()).is_some()
+}
+
+fn cli_target(cli: CliTarget, account: String) -> JudgeTarget {
+    JudgeTarget { ask: Ask::Cli(cli), runner: CLAUDE_HAIKU, model: crate::ambient::cli::AMBIENT_MODEL.to_string(), account }
+}
+
+/// Another signed-in Claude agent's sign-in on this computer (never `exclude`'s own pane), when there is one.
+async fn donor_target(mstore: &Store, exclude: Option<&str>) -> Option<JudgeTarget> {
+    let blocks = mstore.get_all::<Block>().ok()?;
+    let now_ms = agentmux_common::time::now_ms_u64();
+    let donor = pick_donor(blocks.iter().map(|b| (b.oid.as_str(), &b.meta)), |id| {
+        exclude == Some(id) || crate::backend::agent_state::unavailable_of_block(mstore, None, id, now_ms).is_some()
+    })?;
+    let mut target = CliTarget::from_meta(donor)?;
+    // The CLI the host would launch, when it is known; the donor's own path otherwise.
+    if let Some(path) = crate::ambient::cli_locator::locate("claude").await {
+        target.cli_path = path;
+    }
+    let who = obj::meta_get_string(donor, "agentId", "");
+    Some(cli_target(target, if who.is_empty() { "a donor agent".to_string() } else { who }))
+}
+
+/// Where the second try of a judgement goes when the first, on the pane's own sign-in, failed: a donor's, since a failure
+/// on an account that looks fine (a stale saved environment, a refused token) will fail again. `None` when the first try was
+/// not on the pane's own sign-in, or there is no other.
+pub async fn retry_target(mstore: &Store, block: &Block, failed: &JudgeTarget) -> Option<JudgeTarget> {
+    if !matches!(failed.ask, Ask::Cli(_)) || failed.account != OWN_SIGN_IN || crate::ambient::cli::recovery_skips(&block.meta) {
+        return None;
+    }
+    donor_target(mstore, Some(&block.oid)).await
 }
 
 /// The route model the settings name, when the route can be asked it now.
@@ -91,7 +126,7 @@ fn route_target_with(chosen: &JudgeSettings, ready: impl Fn(&str, &str) -> bool)
     if route.is_empty() || model.is_empty() || !ready(route, model) {
         return None;
     }
-    Some(JudgeTarget { ask: Ask::Route { route: route.to_string(), model: model.to_string() }, runner: ROUTE_MODEL, model: format!("{route}/{model}") })
+    Some(JudgeTarget { ask: Ask::Route { route: route.to_string(), model: model.to_string() }, runner: ROUTE_MODEL, model: format!("{route}/{model}"), account: String::new() })
 }
 
 /// The model server the settings name, else (not under `auto`, which uses only one the person named) the first model found
@@ -111,7 +146,7 @@ fn local_target_with(chosen: &JudgeSettings, found: &[LocalModel], own: &[String
         let pick = found.iter().find(|m| chosen.model.is_empty() || m.id == chosen.model)?;
         (pick.base_url.clone(), pick.id.clone())
     };
-    Some(JudgeTarget { ask: Ask::Local { base, model: model.clone() }, runner: LOCAL_MODEL, model })
+    Some(JudgeTarget { ask: Ask::Local { base, model: model.clone() }, runner: LOCAL_MODEL, model, account: String::new() })
 }
 
 /// The Claude agent whose sign-in a judgement of another harness's agent runs on: a native Claude agent on its own
@@ -161,6 +196,44 @@ mod tests {
         assert_eq!(obj::meta_get_string(donor, "cmd", ""), "claude-a", "the first eligible by pane id");
         assert!(pick_donor(blocks.iter().copied(), |_| true).is_none(), "none can run");
         assert!(pick_donor([("p2", &codex)].into_iter(), |_| false).is_none(), "no Claude agent");
+    }
+
+    fn pane(store: &Store, id: &str, agent: &str, cmd: &str) -> Block {
+        let mut m = meta("claude", cmd);
+        m.insert("agentId".into(), json!(agent));
+        let mut block = Block { oid: id.to_string(), meta: m, ..Default::default() };
+        store.insert(&mut block).unwrap();
+        block
+    }
+
+    /// A call on the pane's own sign-in that failed is tried again on another Claude agent's, never on the pane's own.
+    #[tokio::test]
+    async fn a_failed_own_sign_in_is_retried_on_another_agents() {
+        let store = Store::open_in_memory().unwrap();
+        let own = pane(&store, "p-own", "loap", "claude-own");
+        let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
+        let failed = cli_target(CliTarget::from_meta(&own.meta).unwrap(), OWN_SIGN_IN.to_string());
+        let retry = retry_target(&store, &own, &failed).await.expect("another Claude agent can judge");
+        assert_eq!(retry.account, "loap-3");
+        assert!(matches!(retry.ask, Ask::Cli(_)));
+    }
+
+    #[tokio::test]
+    async fn a_retry_goes_elsewhere_only_from_a_pane_judged_on_its_own_sign_in() {
+        let store = Store::open_in_memory().unwrap();
+        let own = pane(&store, "p-own", "loap", "claude-own");
+        let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
+        // Already on a donor: the same one is asked again.
+        let on_donor = cli_target(CliTarget::from_meta(&own.meta).unwrap(), "loap-3".to_string());
+        assert!(retry_target(&store, &own, &on_donor).await.is_none());
+        // A route model or a local model is asked again as it was.
+        let route = route_target_with(&settings(JudgeChoice::Route, "openrouter", "small", ""), |_, _| true).unwrap();
+        assert!(retry_target(&store, &own, &route).await.is_none());
+        // No other Claude agent: nothing to retry on.
+        let alone_store = Store::open_in_memory().unwrap();
+        let alone = pane(&alone_store, "p-alone", "loap", "claude-own");
+        let failed = cli_target(CliTarget::from_meta(&alone.meta).unwrap(), OWN_SIGN_IN.to_string());
+        assert!(retry_target(&alone_store, &alone, &failed).await.is_none(), "the pane's own account is never the second try");
     }
 
     fn settings(choice: JudgeChoice, route: &str, model: &str, local: &str) -> JudgeSettings {
