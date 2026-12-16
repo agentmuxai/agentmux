@@ -4,6 +4,8 @@
 
 export const DefaultTermTheme = "default-dark";
 import { detectAgentFromEnv } from "@/app/block/autotitle";
+import { DEFAULT_THEME_ID } from "@/app/menu/base-menus";
+import { themeTokens } from "@/app/themes/theme-tokens";
 
 // Last-resort palette for when `document`/CSS custom properties aren't
 // available at all (e.g. a non-browser test environment) — see
@@ -99,16 +101,20 @@ function applyTransparencyToColor(color: string, transparency: number): string {
 // srv-types.d.ts) but IS a real xterm.js ITheme option — same tolerant `as
 // unknown as TermThemeType` cast FALLBACK_TERM_THEME above already uses for
 // the same reason, not a typo.
-function tryDeriveTermThemeFromCss(): TermThemeType | null {
-    if (typeof document === "undefined") return null;
+function tryDeriveTermThemeFromCss(themeId?: string): TermThemeType | null {
     // Only runs from computeTheme, invoked on mount and on theme/settings
     // changes (an infrequent, deliberate user action), never per-keystroke.
-    const style = getComputedStyle(document.documentElement); // perf:allow-layout-read — theme switch, not input-handler hot path
-    const v = (name: string) => style.getPropertyValue(name).trim();
+    // The colours come from the generated token table, not a live style read
+    // (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4).
+    const themeName =
+        themeId ??
+        (typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") || undefined : undefined) ??
+        DEFAULT_THEME_ID;
+    const tokens = themeTokens(themeName);
+    const v = (name: string) => (tokens[name] ?? "").trim();
     const background = v("--term-background");
     const foreground = v("--term-foreground");
-    if (!background || !foreground) return null; // theme.scss not loaded / not a real DOM
-    const themeName = document.documentElement.getAttribute("data-theme") || "default";
+    if (!background || !foreground) return null; // no terminal palette for this theme
     return {
         "display:name": `App theme (${themeName})`,
         "display:order": -1,
@@ -142,11 +148,12 @@ function tryDeriveTermThemeFromCss(): TermThemeType | null {
 function computeTheme(
     fullConfig: FullConfigType,
     themeName: string,
-    termTransparency: number
+    termTransparency: number,
+    surfaceTheme?: string
 ): [TermThemeType, string] {
     let theme: TermThemeType = fullConfig?.termthemes?.[themeName];
     if (theme == null) {
-        theme = fullConfig?.termthemes?.[DefaultTermTheme] || tryDeriveTermThemeFromCss() || FALLBACK_TERM_THEME;
+        theme = fullConfig?.termthemes?.[DefaultTermTheme] || tryDeriveTermThemeFromCss(surfaceTheme) || FALLBACK_TERM_THEME;
     }
     const themeCopy = { ...theme };
     if (termTransparency != null && termTransparency > 0) {

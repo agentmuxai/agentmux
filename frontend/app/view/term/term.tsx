@@ -199,7 +199,7 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
         const fullConfig = atoms.fullConfigAtom();
         const termThemeName = model.termThemeNameAtom();
         const termTransparency = model.termTransparencyAtom();
-        const [termTheme] = computeTheme(fullConfig, termThemeName, termTransparency);
+        const [termTheme] = computeTheme(fullConfig, termThemeName, termTransparency, model.surfaceTheme());
         const ts = termSettings();
         const termWrap = new TermWrap(
             blockId,

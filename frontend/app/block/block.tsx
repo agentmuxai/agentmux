@@ -21,6 +21,7 @@ import {
     type PaneTabManifest,
 } from "@/app/store/pane-tab-registry";
 import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import { PaneSurfaceVisibilityProvider } from "@/app/store/surface-theme";
 import { getApi } from "@/util/app-api";
 import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { registerPaneMounted } from "@/app/store/pane-content-holds";
@@ -797,7 +798,7 @@ function Block(props: BlockProps): JSX.Element {
     // graph, which may be half-flushed.
     const viewTypeStr = createMemo(() => blockData()?.meta?.view);
     return (
-        <>
+        <PaneSurfaceVisibilityScope blockId={props.nodeModel.blockId}>
             <Show when={ready()}>
                 <BlockErrorBoundary
                     blockId={props.nodeModel.blockId}
@@ -826,8 +827,14 @@ function Block(props: BlockProps): JSX.Element {
                 render as the real content appearing), so the cover never sits
                 in normal flow alongside that content, even for one frame. */}
             <PaneLoadingCover phase={coverPhase} overlay={ready} />
-        </>
+        </PaneSurfaceVisibilityScope>
     );
+}
+
+/** Provides a pane's own visibility to its JS theme consumers (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.5). */
+function PaneSurfaceVisibilityScope(props: { blockId: string; children: JSX.Element }): JSX.Element {
+    const visibility = usePaneTabVisibility(props.blockId);
+    return <PaneSurfaceVisibilityProvider value={visibility}>{props.children}</PaneSurfaceVisibilityProvider>;
 }
 
 export { Block };

@@ -15,7 +15,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, u
 import { throttle } from "throttle-debounce";
 import uPlot from "uplot";
 
-import { settledWindowTheme } from "@/app/store/window-appearance";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
 
 import "uplot/dist/uPlot.min.css";
 import "./sysinfo-plot.scss";
@@ -383,6 +383,8 @@ function watchSize(c: ChartState) {
 
 function drawOnChange(c: ChartState) {
     const { props, bare, zoom } = c;
+    // The pane's gated theme: a hidden chart is not rebuilt on the settle and is rebuilt when shown (§4.5).
+    const surfaceTheme = useSurfaceTheme();
     // A new chart when what it draws changes (series, colors, axes, or the
     // theme, whose colors the canvas resolved when it was built), or when it
     // has none yet; otherwise only a new size, or new data. A getter that reads a
@@ -400,7 +402,7 @@ function drawOnChange(c: ChartState) {
                 () => props.timeAxis,
                 () => props.yLabels,
                 zoom,
-                settledWindowTheme,
+                surfaceTheme,
             ],
             (deps) => {
                 const before = drawn;

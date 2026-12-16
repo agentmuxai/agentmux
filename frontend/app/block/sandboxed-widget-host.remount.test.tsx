@@ -8,8 +8,11 @@
  * is stopped (#48688).
  */
 import { cleanup, render } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
+import { markWindowThemeSettled } from "@/app/store/window-appearance";
+import { themeTokens } from "@/app/themes/theme-tokens";
 
 vi.mock("@/app/backdrop/scope", () => ({ getPaneScope: () => () => undefined }));
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlockSplitHorizontally: async () => {}, createBlockSplitVertically: async () => {} }));
@@ -37,7 +40,10 @@ const ctx = {
     visibility: () => "active",
 } as never;
 
-afterEach(() => cleanup());
+afterEach(() => {
+    cleanup();
+    markWindowThemeSettled("omarchy-anduril-bluechip");
+});
 
 /** The frame in the container, with what the host posts to it (the connect message) recorded. */
 function frameOf(container: HTMLElement): { el: HTMLIFrameElement; posts: unknown[] } {
@@ -145,6 +151,52 @@ describe("a sandboxed widget pane that mounts again", () => {
         b.el.dispatchEvent(new Event("load"));
         expect(second.container.querySelector(".sandboxed-widget-failure")?.textContent).toContain("left its page");
         expect(connects(b.posts)).toBe(1);
+        inst.dispose?.();
+    });
+});
+
+describe("a sandboxed widget's theme follows its pane's visibility", () => {
+    const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+
+    it("is not sent the theme while hidden, and is sent the current one when shown", async () => {
+        markWindowThemeSettled("omarchy-anduril-bluechip");
+        const [visibility, setVisibility] = createSignal<"active" | "dormant">("dormant");
+        const localCtx = { ...(ctx as Record<string, unknown>), visibility } as never;
+        const inst = makeSandboxedPaneManifest(pkg, pane).create(localCtx);
+        const { container } = render(() => <>{inst.component({ ctx: localCtx })}</>);
+        const el = container.querySelector("iframe") as HTMLIFrameElement;
+        let widgetPort: MessagePort | undefined;
+        vi.spyOn(el.contentWindow!, "postMessage").mockImplementation(((_m: unknown, _target: unknown, transfer?: unknown) => {
+            if (Array.isArray(transfer) && transfer[0] instanceof MessagePort) widgetPort = transfer[0] as MessagePort;
+        }) as never);
+        const received: any[] = [];
+        el.dispatchEvent(new Event("load"));
+        expect(widgetPort).toBeDefined();
+        widgetPort!.onmessage = (ev) => received.push(ev.data);
+        widgetPort!.start();
+        widgetPort!.postMessage({ jsonrpc: "2.0", id: 1, method: "hello", params: { protocol: 1 } });
+        await wait();
+        expect(received.some((m) => m.id === 1)).toBe(true);
+        const themes = () => received.filter((m) => m.method === "theme");
+        expect(themes()).toEqual([]);
+
+        // The theme settles while the pane is hidden: the widget is not sent it.
+        markWindowThemeSettled("omarchy-white");
+        await wait();
+        expect(themes()).toEqual([]);
+
+        // Shown: the widget gets the current theme (light), from the table.
+        setVisibility("active");
+        await wait();
+        expect(themes().length).toBe(1);
+        expect(themes()[0].params.vars["--am-fg"]).toBe(themeTokens("omarchy-white")["--main-text-color"]);
+        expect(themes()[0].params.mode).toBe("light");
+
+        // Visible again: the next settle is sent.
+        markWindowThemeSettled("omarchy-nord");
+        await wait();
+        expect(themes().length).toBe(2);
+        expect(themes()[1].params.mode).toBe("dark");
         inst.dispose?.();
     });
 });

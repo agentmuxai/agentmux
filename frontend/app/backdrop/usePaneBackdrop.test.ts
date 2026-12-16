@@ -8,7 +8,7 @@ import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { markWindowThemeSettled } from "../store/window-appearance";
-import { ANSI_TOKENS, resetThemeAnsi } from "./ansi";
+import { resetThemeAnsi } from "./ansi";
 import { getPaneScope } from "./scope";
 import { usePaneBackdrop } from "./usePaneBackdrop";
 
@@ -143,17 +143,14 @@ describe("usePaneBackdrop", () => {
 });
 
 describe("usePaneBackdrop and the theme's terminal palette", () => {
-    const root = document.documentElement;
     const tick = () => new Promise((r) => setTimeout(r, 0));
     afterEach(() => {
-        for (const t of ANSI_TOKENS) root.style.removeProperty(t);
-        root.removeAttribute("data-theme");
-        markWindowThemeSettled("test-reset");
+        markWindowThemeSettled("omarchy-anduril-bluechip");
         resetThemeAnsi();
     });
 
     it("sets the palette tone-moved on a pane with a backdrop, and sets none on a pane with none", () => {
-        root.style.setProperty("--term-green", "#4e9a06");
+        markWindowThemeSettled("omarchy-anduril-bluechip");
         mount("hb-ansi", () => ({ backdrop: teal }));
         expect(getPaneScope("hb-ansi")()?.["--term-green"]).toMatch(/^#[0-9a-f]{6}$/);
         mount("hb-ansi-none", () => ({}));
@@ -161,18 +158,18 @@ describe("usePaneBackdrop and the theme's terminal palette", () => {
     });
 
     it("reads the palette for no pane that has no backdrop", () => {
+        markWindowThemeSettled("omarchy-anduril-bluechip");
         const spy = vi.spyOn(window, "getComputedStyle");
         mount("hb-ansi-quiet", () => ({}));
         expect(spy).not.toHaveBeenCalled();
         spy.mockRestore();
     });
 
-    it("sets them again when the theme changes, from the new theme's palette", async () => {
-        root.style.setProperty("--term-green", "#4e9a06");
+    it("sets them again when the theme changes, from the new theme's palette, with no computed-style read", async () => {
+        markWindowThemeSettled("omarchy-anduril-bluechip");
         mount("hb-ansi-theme", () => ({ backdrop: teal }));
         const first = getPaneScope("hb-ansi-theme")()?.["--term-green"];
-        root.style.setProperty("--term-green", "#a6e3a1");
-        markWindowThemeSettled("catppuccin");
+        markWindowThemeSettled("omarchy-white");
         await tick();
         const second = getPaneScope("hb-ansi-theme")()?.["--term-green"];
         expect(second).toMatch(/^#[0-9a-f]{6}$/);

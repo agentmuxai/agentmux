@@ -13,7 +13,7 @@
 import type { JSX } from "solid-js";
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 
-import { settledWindowTheme } from "@/app/store/window-appearance";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
 import { t } from "@/app/i18n/i18n";
 
 import { resolveCssColor, xWindowSecs } from "./sysinfo-chart";
@@ -39,6 +39,8 @@ type CoreHeatmapProps = {
 };
 
 export function CoreHeatmap(props: CoreHeatmapProps): JSX.Element {
+    // The pane's gated theme: a hidden heatmap is not redrawn on the settle and is redrawn when shown (§4.5).
+    const surfaceTheme = useSurfaceTheme();
     let host!: HTMLDivElement;
     let canvas!: HTMLCanvasElement;
     let tip!: HTMLDivElement;
@@ -57,7 +59,7 @@ export function CoreHeatmap(props: CoreHeatmapProps): JSX.Element {
 
     createEffect(() => {
         // Drawn again on a theme change too, even while paused: the color is read from it.
-        settledWindowTheme();
+        surfaceTheme();
         const { width, height } = size();
         const rows = props.plotData ?? [];
         const grid = coreGrid(rows, props.cores);
