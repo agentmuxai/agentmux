@@ -168,6 +168,7 @@ function fakeModel(init: Record<string, any> = {}) {
     const model = {
         systemSectionsAtom: system,
         ordinarySectionsAtom: ordinary,
+        sharedIdsAtom: () => new Set<string>(),
         tokensByIdAtom: tokens,
         largestFirstAtom: largest,
         deliveredAtom: delivered,
