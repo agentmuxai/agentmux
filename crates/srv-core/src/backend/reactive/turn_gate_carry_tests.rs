@@ -54,7 +54,7 @@ fn said_marked(sent: &Arc<Mutex<Vec<String>>>) -> bool {
 #[tokio::test]
 async fn a_message_of_work_from_a_marked_agent_marks_its_recipient_with_the_same_root_and_says_who_sent_it() {
     let (mut h, sent) = world(&["carry-a", "carry-b", "carry-c"]);
-    turn_gate::mark("carry-a", "the-origin", "network-claimed", "m-0", 1);
+    turn_gate::mark("carry-a", "the-origin", "network-claimed", "m-0", agentmux_common::time::now_ms_u64());
     from_to(&mut h, "carry-a", "carry-b", None, None);
     assert_eq!(turn_gate::mark_of("carry-b").expect("the recipient is marked").root, "carry-a");
     assert!(said_marked(&sent), "the marker says its sender needs the person");
@@ -68,7 +68,7 @@ async fn a_message_of_work_from_a_marked_agent_marks_its_recipient_with_the_same
 #[tokio::test]
 async fn a_report_a_reply_and_a_message_from_an_agent_that_is_not_marked_carry_nothing() {
     let (mut h, sent) = world(&["carry-d", "carry-e", "carry-f", "carry-g", "carry-h"]);
-    turn_gate::mark("carry-d", "the-origin", "network-claimed", "m-1", 1);
+    turn_gate::mark("carry-d", "the-origin", "network-claimed", "m-1", agentmux_common::time::now_ms_u64());
     let status = MessageTerms { kind: Some("status".to_string()), ..Default::default() };
     from_to(&mut h, "carry-d", "carry-e", Some(status), None);
     assert!(turn_gate::mark_of("carry-e").is_none(), "a status report");
@@ -84,7 +84,7 @@ async fn a_report_a_reply_and_a_message_from_an_agent_that_is_not_marked_carry_n
 #[tokio::test]
 async fn a_marked_recipient_may_answer_the_agent_that_wrote_to_it_and_its_own_mark_is_kept() {
     let (mut h, _sent) = world(&["carry-i", "carry-j"]);
-    turn_gate::mark("carry-j", "its-own-origin", "unverified", "m-2", 1);
+    turn_gate::mark("carry-j", "its-own-origin", "unverified", "m-2", agentmux_common::time::now_ms_u64());
     from_to(&mut h, "carry-i", "carry-j", None, None);
     let kept = turn_gate::mark_of("carry-j").unwrap();
     assert_eq!((kept.from.as_str(), kept.root.as_str()), ("its-own-origin", ""), "it was marked by a message of its own");
