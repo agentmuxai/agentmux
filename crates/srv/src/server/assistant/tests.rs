@@ -4,7 +4,7 @@
 use serde_json::json;
 
 use super::entry::{parse_list, Entry};
-use super::gate::{ensure_board, run, UNTRUSTED_NOTE};
+use super::gate::{ensure_board, run, seed_first_task, UNTRUSTED_NOTE};
 use crate::server::tests::test_state;
 
 fn entry(scopes: &[&str], status: &str) -> Entry {
@@ -87,6 +87,20 @@ async fn the_board_is_made_once_and_an_empty_one_lists_with_the_untrusted_note()
     assert!(answer.text.starts_with(UNTRUSTED_NOTE));
     assert!(answer.text.contains("\"count\":0"));
     assert!(answer.text.contains("assistant-ef123456"));
+}
+
+#[tokio::test]
+async fn a_new_board_says_what_it_is_in_its_first_task_and_only_once() {
+    let state = test_state();
+    let e = entry(&["tasks"], "active");
+    assert!(ensure_board(&state, &e).unwrap(), "the first call makes the board");
+    seed_first_task(&state, &e).expect("seeded");
+    assert!(!ensure_board(&state, &e).unwrap(), "a second call finds it");
+    let answer = run(&state, &e, "Tasks", &json!({ "action": "list" })).await;
+    assert!(answer.text.contains("\"count\":1"), "{}", answer.text);
+    assert!(answer.text.contains("Start here: how this board works") && answer.text.contains("may work from"), "{}", answer.text);
+    // It names the connection, and it is a task the assistant can read like any other.
+    assert!(answer.text.contains(&e.name));
 }
 
 #[tokio::test]

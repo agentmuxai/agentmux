@@ -45,15 +45,35 @@ impl Answer {
     }
 }
 
-/// Makes the connection's board if there is none yet. Idempotent.
-pub(crate) fn ensure_board(state: &AppState, entry: &Entry) -> Result<(), String> {
+/// Makes the connection's board if there is none yet; true when this call made it. Idempotent.
+pub(crate) fn ensure_board(state: &AppState, entry: &Entry) -> Result<bool, String> {
     let slug = entry.board_slug();
     let now = agentmux_common::time::now_ms();
     if state.work_store.work_board_resolve(Some(&slug), now).is_ok() {
-        return Ok(());
+        return Ok(false);
     }
     let edit = BoardEdit { name: Some(entry.board_name()), slug: Some(slug), ..Default::default() };
-    state.work_store.work_board_create(&edit, &entry.actor(), now).map(|_| ()).map_err(|e| format!("could not make the board: {e}"))
+    state.work_store.work_board_create(&edit, &entry.actor(), now).map(|_| true).map_err(|e| format!("could not make the board: {e}"))
+}
+
+/// The first task of a new board: it says what the board is, so the person who opens it and the assistant that lists it both
+/// learn how it works from the board itself.
+pub(crate) fn first_task(entry: &Entry) -> (String, String) {
+    let name = entry.name.trim();
+    (
+        "Start here: how this board works".to_string(),
+        format!(
+            "This board is the one {name} may work from. Move a task here to give it to {name}; {name} sees only the tasks on this board, and what it writes is marked as from it.              You can pause it, take away what it may do or end the connection in Connectors, Assistants. Mark this task done once you have read it."
+        ),
+    )
+}
+
+/// Puts the first task on the connection's board. Called once, when the board has just been made.
+pub(crate) fn seed_first_task(state: &AppState, entry: &Entry) -> Result<(), String> {
+    let now = agentmux_common::time::now_ms();
+    let board = state.work_store.work_board_resolve(Some(&entry.board_slug()), now).map_err(|e| format!("could not read the board: {e}"))?;
+    let (title, payload) = first_task(entry);
+    crate::server::work_queue::enqueue_seeded(state, &board, &title, &payload, "", "", "", now).map(|_| ())
 }
 
 /// Runs one call. `tool` and `args` are the assistant's, unchecked.

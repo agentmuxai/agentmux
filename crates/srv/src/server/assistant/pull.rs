@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::entry::{parse_list, Entry};
-use super::gate::{ensure_board, run, Answer};
+use super::gate::{ensure_board, run, seed_first_task, Answer};
 use crate::server::AppState;
 
 /// The audit entry's action for a call an assistant made.
@@ -61,8 +61,14 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
         *entries = parse_list(&body);
         *listed_at = Some(Instant::now());
         for entry in entries.iter().filter(|e| e.active()) {
-            if let Err(why) = ensure_board(state, entry) {
-                tracing::warn!(connection = %entry.id, error = %why, "assistant: a connection's board could not be made");
+            match ensure_board(state, entry) {
+                Ok(true) => {
+                    if let Err(why) = seed_first_task(state, entry) {
+                        tracing::warn!(connection = %entry.id, error = %why, "assistant: a new board's first task could not be made");
+                    }
+                }
+                Ok(false) => {}
+                Err(why) => tracing::warn!(connection = %entry.id, error = %why, "assistant: a connection's board could not be made"),
             }
         }
     }
