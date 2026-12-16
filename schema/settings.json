@@ -2196,6 +2196,20 @@
           "x-section": "Agents",
           "x-unread": "read by the Global Memory filter through a constant, and written by the switch on each Global Memory entry"
         },
+        "privacy:private_task_kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "vault",
+            "signin",
+            "jekt-trust"
+          ],
+          "description": "The task kinds you treat as private. When a task of one of these kinds is filed for an agent on a limited provider or route, the one who filed it gets a notice that the provider receives what the agent reads for it. The task is filed either way, and its text is not scanned. An empty list turns this notice off.",
+          "x-section": "Agents",
+          "x-unread": "read by the task notice through a constant, not by the literal key"
+        },
         "model:privacy:openrouter": {
           "type": "string",
           "enum": [

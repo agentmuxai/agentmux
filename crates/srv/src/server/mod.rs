@@ -104,6 +104,7 @@ pub(crate) mod agent_memory_limit;
 pub(crate) mod agent_wanted_running;
 pub(crate) mod restart_resume;
 pub(crate) mod availability_view;
+mod privacy_notice;
 /// What each agent runs on and is doing now, for `Agents list`, `Agents status` and the Swarm.
 pub(crate) mod live_facts;
 pub(crate) mod agent_runtime;

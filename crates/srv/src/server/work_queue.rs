@@ -178,6 +178,8 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
         Some(actor) => super::work_tasks::remote_card(actor, filing),
         None => super::work_tasks::prepare_card(&state, caller, &item.created_by, filing).await,
     };
+    // A task for a limited agent that names a private repository, or is of a kind the person treats as private.
+    let privacy = super::privacy_notice::enqueue_notice(&state, &target.0, &target.1, &item.kind, &card.repo).await;
     let Some(first) = first else {
         return match enqueue_one(&state, &item, &after, &card) {
             Ok(num) => {
@@ -186,14 +188,15 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
                 publish_changed(&state);
                 let note = super::availability_view::enqueue_note(&state, &target.0, &target.1).await;
                 let body = json!({ "id": item.id, "num": num, "ref": num.map(|n| board.task_ref(n)), "board": board.slug });
-                (StatusCode::OK, Json(super::availability_view::with_note(body, note)))
+                let body = super::availability_view::with_note(body, note);
+                (StatusCode::OK, Json(super::availability_view::with_note(body, privacy)))
             }
             Err(e) => e,
         };
     };
     let (status, answer) = file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await;
     filer.remember_filed(&answer);
-    (status, answer)
+    (status, Json(super::availability_view::with_note(answer.0, privacy)))
 }
 
 /// Why a request can't be filed on any board, if so: a missing title, a payload that is no prompt, or
