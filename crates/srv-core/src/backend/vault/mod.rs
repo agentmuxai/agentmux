@@ -723,6 +723,10 @@ pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &s
     let _writing = write_lock();
     let row = store.vault_get(&change.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", change.id))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
+    // A passkey's key is the browser's: whoever acts here, an agent never sets or clears it.
+    if row.kind == passkeys::KIND && actor != PERSON && (!change.parts.0.is_empty() || !change.clear.is_empty()) {
+        return Err(format!("{} is a passkey: its key is fixed when the browser makes it", row.label));
+    }
     drop_empty(&mut change.parts);
     let mut fields = trimmed(std::mem::take(&mut change.fields));
     signins::normalize_site(kind.name, &mut fields);

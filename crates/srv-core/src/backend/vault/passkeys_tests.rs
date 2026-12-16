@@ -237,3 +237,25 @@ fn a_use_is_recorded_without_the_key_or_the_ids() {
     assert!(text.contains(USED) && text.contains(ORIGIN), "{text}");
     assert!(!text.contains(KEY) && !text.contains("Y3JlZC1pZA=="));
 }
+
+#[test]
+fn no_agent_replaces_or_clears_a_passkeys_key_by_any_door() {
+    let s = store();
+    let id = add(&s, "personal", &[]);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let refused = super::super::linked::takes_no_value(&row, "capture into a new entry").expect("a passkey takes no value from an agent");
+    assert!(refused.contains("fixed when the browser makes it"), "{refused}");
+    let change = |parts: &[(&str, &str)], clear: &[&str]| super::super::EntryChange {
+        id: id.clone(),
+        label: row.label.clone(),
+        fields: fields_of(&row),
+        tags: vec![],
+        parts: Parts(parts.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()),
+        clear: clear.iter().map(|c| c.to_string()).collect(),
+    };
+    let set = super::super::update_as(&s, change(&[(KEY, "bm90IGEga2V5")], &[]), "agent-x", "replacing it", None).err().unwrap_or_default();
+    assert!(set.contains("fixed when the browser makes it"), "{set}");
+    let cleared = super::super::update_as(&s, change(&[], &[KEY]), "agent-x", "clearing it", None).err().unwrap_or_default();
+    assert!(cleared.contains("fixed when the browser makes it"), "{cleared}");
+    assert_eq!(load(&s, &id).unwrap().body["privateKey"], KEY, "the key is as it was");
+}
