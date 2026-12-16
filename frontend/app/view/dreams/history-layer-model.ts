@@ -59,7 +59,7 @@ export interface HistoryAnswer {
 export const KINDS: { id: string; labelKey: string }[] = [
     { id: "decision", labelKey: "memory.history.kind.decision" },
     { id: "outcome", labelKey: "memory.history.kind.outcome" },
-    { id: "open_question", labelKey: "memory.history.kind.open_question" },
+    { id: "open_question", labelKey: "memory.history.kind.openQuestion" },
     { id: "fact", labelKey: "memory.history.kind.fact" },
 ];
 

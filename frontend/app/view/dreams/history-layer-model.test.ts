@@ -67,7 +67,7 @@ describe("entries and links", () => {
     });
 
     it("names each kind, and a kind it does not know as other", () => {
-        expect(kindLabelKey("open_question")).toBe("memory.history.kind.open_question");
+        expect(kindLabelKey("open_question")).toBe("memory.history.kind.openQuestion");
         expect(kindLabelKey("surprise")).toBe("memory.history.kind.other");
     });
 });

@@ -7663,7 +7663,7 @@
     "memory.history.link": "Messages {{range}} of conversation {{session}}",
     "memory.history.kind.decision": "Decision",
     "memory.history.kind.outcome": "Outcome",
-    "memory.history.kind.open_question": "Open question",
+    "memory.history.kind.openQuestion": "Open question",
     "memory.history.kind.fact": "Fact",
     "memory.history.kind.other": "Other",
     "memory.history.pass.line": "{{done}} of {{chunks}} parts read, {{entries}} entries kept, {{dropped}} dropped",
