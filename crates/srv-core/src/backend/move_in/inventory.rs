@@ -225,7 +225,8 @@ struct ToolScan {
     problems: Vec<Problem>,
 }
 
-/// Scan one tool's store: every session file it has, parsed, hashed, and deduplicated against `seen`.
+/// Scan one tool's store: every session file it has, parsed and hashed, then the keeper pass and the
+/// content dedupe against the shared `seen`, in that order (see below).
 fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen: &mut HashMap<String, String>) -> ToolScan {
     let mut rows: Vec<SessionRow> = Vec::new();
     let mut problems: Vec<Problem> = Vec::new();
@@ -253,7 +254,7 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
             continue;
         }
         let warnings = parsers::parse_into(tool, &source, &mut |session| {
-            rows.push(session_row(tool, &source, &session, seen));
+            rows.push(session_row(tool, &source, &session));
         });
         match warnings {
             Ok(warnings) => {
@@ -282,8 +283,11 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
 
     // Cursor keeps one chat in two of its stores with different text (composer and search index), so the
     // content hash cannot see the pair. Every other tool's duplicates are caught by the hash, and two
-    // versions whose content differs are two versions the import keeps (§7.2).
+    // versions whose content differs are two versions the import keeps (§7.2). The keeper pass runs first:
+    // deduping by content first would record a hash against an index copy the keeper then drops, and the
+    // content only that copy carried would have no surviving row left to be imported from.
     dedupe_same_session(tool, &mut rows);
+    dedupe_by_content(&mut rows, seen);
     let paths = store
         .map(|s| s.paths.clone())
         .unwrap_or_default()
@@ -343,13 +347,27 @@ fn dedupe_same_session(tool: Tool, rows: &mut [SessionRow]) {
     }
 }
 
-/// A parsed session's row: its hash decides whether it is the first copy or a duplicate.
-fn session_row(tool: Tool, source: &Path, session: &Session, seen: &mut HashMap<String, String>) -> SessionRow {
+/// Content dedupe over the rows that survive the keeper pass, in scan order: the first copy of each content
+/// hash stays parsed and later copies are skipped as duplicates of it. `seen` is shared across tools, as
+/// the scan order is, so a hash is only ever recorded against a surviving row.
+fn dedupe_by_content(rows: &mut [SessionRow], seen: &mut HashMap<String, String>) {
+    for r in rows.iter_mut() {
+        if r.state != RowState::Parsed {
+            continue;
+        }
+        let Some(hash) = r.content_hash.clone() else { continue };
+        let path = r.path.clone();
+        if let Some(first) = seen.insert(hash, path) {
+            r.state = RowState::Skipped;
+            r.reason = Some(format!("duplicate of {first}"));
+        }
+    }
+}
+
+/// A parsed session's row, carrying its content hash for the dedupe pass in `scan_tool`.
+fn session_row(tool: Tool, source: &Path, session: &Session) -> SessionRow {
     let hash = session.content_hash();
-    let duplicate_of = seen.insert(hash.clone(), session.path.clone());
-    let state = if duplicate_of.is_some() { RowState::Skipped } else { RowState::Parsed };
-    let reason = duplicate_of.map(|p| format!("duplicate of {p}"));
-    let mut drawn = row(tool, source, session.bytes, state, Some(hash), reason.as_deref());
+    let mut drawn = row(tool, source, session.bytes, RowState::Parsed, Some(hash), None);
     let (started, ended) = session.date_range();
     drawn.session_id = session.session_id.clone();
     drawn.cwd = session.cwd.clone();
@@ -639,6 +657,30 @@ mod tests {
         rows[1].session_id = "c2".into();
         dedupe_same_session(Tool::Cursor, &mut rows);
         assert!(rows.iter().all(|r| r.state == RowState::Parsed));
+    }
+
+    #[test]
+    fn the_keeper_pass_runs_before_content_dedupe_so_no_content_is_lost() {
+        // Index copies A and B carry the same content (hash H) under different session ids; the composer
+        // copy of A carries different text (hash J). Deduping by content first would skip B as a duplicate
+        // of index A, then the keeper would drop index A for the composer — and H would have no parsed copy
+        // left. With the keeper first, B is the surviving copy of H.
+        let mut rows = vec![
+            row(Tool::Cursor, Path::new("/h/conversation-search.db"), 10, RowState::Parsed, Some("H".into()), None),
+            row(Tool::Cursor, Path::new("/h/conversation-search.db"), 10, RowState::Parsed, Some("H".into()), None),
+            row(Tool::Cursor, Path::new("/h/state.vscdb"), 10, RowState::Parsed, Some("J".into()), None),
+        ];
+        rows[0].session_id = "a".into();
+        rows[1].session_id = "b".into();
+        rows[2].session_id = "a".into();
+        let mut seen: HashMap<String, String> = HashMap::new();
+        dedupe_same_session(Tool::Cursor, &mut rows);
+        dedupe_by_content(&mut rows, &mut seen);
+        assert_eq!(rows[0].state, RowState::Skipped, "the index copy of a is dropped for the composer");
+        assert_eq!(rows[1].state, RowState::Parsed, "the other copy of H survives and is imported");
+        assert_eq!(rows[2].state, RowState::Parsed, "the composer copy of a is kept");
+        assert_eq!(seen.get("H").map(String::as_str), Some("/h/conversation-search.db"));
+        assert_eq!(seen.get("J").map(String::as_str), Some("/h/state.vscdb"));
     }
 
     #[test]
