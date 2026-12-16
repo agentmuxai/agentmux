@@ -104,4 +104,14 @@
     .assistants-connect-steps {
         margin: 0;
     }
+
+    // A notice in a narrow pane (the connect card's, an assistant's request for more): its text keeps a readable width and
+    // the buttons drop under it, instead of the text taking what the buttons leave.
+    .ui-notice {
+        flex-wrap: wrap;
+    }
+
+    .ui-notice-body {
+        flex: 1 1 14rem;
+    }
 }
