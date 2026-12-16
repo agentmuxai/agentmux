@@ -31,6 +31,7 @@ pub mod jekt_held;
 pub mod agent_retirements;
 pub mod dream_snapshots;
 pub mod history_layer;
+pub mod pollination_offers;
 pub mod dreams;
 pub mod dreams_spend;
 pub mod job_cloud;
