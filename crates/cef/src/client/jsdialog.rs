@@ -1,14 +1,15 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A page's own dialogs (alert, confirm, prompt, "Leave site?") in a browser
+//! A page's own dialogs (alert, confirm, prompt) in a browser
 //! pane an agent drives (docs/specs/SPEC_BROWSER_PANE_NATIVE_DIALOGS_2026_10_17.md
 //! §4.1). Without a handler CEF draws its own modal, which CDP can't see or
 //! answer, so every later action on the pane waits behind it. Here the host
 //! takes the dialog, parks CEF's callback and asks srv, which answers at once
 //! by policy or asks the person in the pane and answers later
 //! (`/agentmux/browser/dialog_answer`). Panes no agent drives, and panes
-//! handed to the person, keep CEF's own dialog.
+//! handed to the person, keep CEF's own dialog. A page's "Leave site?" is not
+//! one of these: it is answered Leave in every pane, never shown.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
@@ -237,27 +238,24 @@ wrap_jsdialog_handler! {
         fn on_before_unload_dialog(
             &self,
             browser: Option<&mut Browser>,
-            message_text: Option<&CefString>,
+            _message_text: Option<&CefString>,
             _is_reload: ::std::os::raw::c_int,
             callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
             let (Some(browser), Some(callback)) = (browser, callback) else { return 0 };
-            // A pane being closed, or AgentMux quitting: the close is decided, so the
-            // page's "Leave site?" is answered Leave, never shown (browser_pane/leaving.rs).
+            // A page's "Leave site?" never waits for a person, in any pane: it is answered
+            // Leave at once (navigating, reloading or closing go ahead). An agent that drives
+            // the pane hears of it in its next tool answer.
+            let origin = crate::browser_pane::leaving::origin_for_log(&crate::browser_pane::callbacks::main_frame_url(browser));
             if let Some((pane, closed_by)) =
                 crate::browser_pane::leaving::leave_answer(browser.identifier(), self.state.is_quitting())
             {
-                let origin = crate::browser_pane::leaving::origin_for_log(
-                    &crate::browser_pane::callbacks::main_frame_url(browser),
-                );
                 tracing::info!(pane = %pane, origin = %origin, closed_by, "browser pane: the page's \"Leave site?\" was answered Leave: it is being closed");
-                callback.cont(1, None);
-                return 1;
+            } else if let Some((_pane, target)) = driven(&self.state, browser) {
+                tracing::info!(target = %target, origin = %origin, "browser pane: the page's \"Leave site?\" was answered Leave");
+                notify(&self.state, serde_json::json!({ "target": target, "kind": "beforeunload", "origin": origin, "left": true }));
             }
-            let Some((_pane, target)) = driven(&self.state, browser) else { return 0 };
-            let message = message_text.map(|s| s.to_string()).unwrap_or_default();
-            let origin = crate::browser_pane::callbacks::main_frame_url(browser);
-            park(&self.state, &target, "beforeunload", &message, &origin, callback);
+            callback.cont(1, None);
             1
         }
 

@@ -28,11 +28,6 @@ describe("attentionLook", () => {
 
     it("answers a page's dialog in the browser's own words", () => {
         expect(attentionLook(a({ kind: "dialog", dialogKind: "confirm" }))).toMatchObject({ yes: "OK", no: "Cancel" });
-        expect(attentionLook(a({ kind: "dialog", dialogKind: "beforeunload" }))).toMatchObject({
-            yes: "Leave",
-            no: "Stay",
-            answer: "approve",
-        });
     });
 
     it("shows the address a navigation question is about", () => {
@@ -53,7 +48,6 @@ describe("attentionLook", () => {
         expect(cls({ kind: "take" })).toBe("allow");
         expect(cls({ kind: "navigation" })).toBe("allow");
         expect(cls({ kind: "dialog", dialogKind: "alert" })).toBe("allow");
-        expect(cls({ kind: "dialog", dialogKind: "beforeunload" })).toBe("allow");
         expect(cls({ kind: "bypass" })).toBe("confirm");
         expect(cls({ kind: "line" })).toBe("confirm");
         expect(cls({ kind: "approval" })).toBe("confirm");

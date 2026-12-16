@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Closing a PANE that still has busy agents, or a page that would ask "Leave site?", asks inside that pane
+ * Closing a PANE that still has busy agents asks inside that pane
  * only (docs/specs/SPEC_PANE_MODALS_NOT_WINDOW_MODALS_2026_11_02.md row 10, widened by the operator on
  * 2026-11-07: a modal's reach matches the scope of its issue). The question sits in the layer of the pane being
  * closed, every other pane and the tab stay live, and each way out answers the close.
@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModalLayer } from "@/app/element/ModalLayer";
 import { __resetPaneRequests } from "@/app/store/pane-requests";
 import { PaneRequestModals } from "@/app/view/agent/pane-requests/PaneRequestDock";
-import { askInPane, CloseBusyConfirm, LeaveSiteConfirm } from "./pane-close-confirms";
+import { askInPane, CloseBusyConfirm } from "./pane-close-confirms";
 
 vi.mock("@/app/notification/waiting-for-you", () => ({ startWaitingForYou: () => {}, endWaitingForYou: () => {} }));
 // The panes that exist, by id: a test deletes one by setting it to undefined.
@@ -35,7 +35,6 @@ vi.mock("@/layout/lib/layoutModelHooks", () => ({
 }));
 
 const busy = [{ blockId: "a-2", name: "Korp", turnActive: true, processCount: 2 }];
-const leaving = [{ blockId: "w", site: "portal.example.com" }];
 
 /** Two panes and a tab bar button, each pane with the block frame's modal host. */
 function Window(props: { shown: string[] }) {
@@ -85,17 +84,6 @@ describe("closing a pane asks in that pane only", () => {
         const escaped = askInPane("t1", "a-2", "close-busy", ["a-2"], CloseBusyConfirm, { busy });
         fireEvent.keyDown(document.querySelector(".modal-panel")!, { key: "Escape" });
         await expect(escaped).resolves.toBe(false);
-    });
-
-    it("a page that would ask to leave: names the site; Keep open keeps, Close anyway closes", async () => {
-        render(() => <Window shown={["w"]} />);
-        const kept = askInPane("t1", "w", "close-leave", ["w"], LeaveSiteConfirm, { leaving });
-        expect(screen.getByText("portal.example.com may have unsaved changes.")).toBeTruthy();
-        fireEvent.click(screen.getByText("Keep open"));
-        await expect(kept).resolves.toBe(false);
-        const closed = askInPane("t1", "w", "close-leave", ["w"], LeaveSiteConfirm, { leaving });
-        fireEvent.click(screen.getByText("Close anyway"));
-        await expect(closed).resolves.toBe(true);
     });
 
     it("a second close of the same pane shares the first question's answer", async () => {

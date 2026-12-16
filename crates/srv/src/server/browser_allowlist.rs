@@ -277,13 +277,13 @@ pub(crate) async fn handle_host_browser_navigation(
     }
     let s = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let stopped = Stopped { pane: s("pane"), target: s("target"), url: s("url"), kind: s("kind") };
-    let settled = settle_stopped_navigation(&state, stopped.clone(), ASK_TIMEOUT).await;
+    let settled = settle_stopped_navigation(&state, stopped.clone()).await;
     let (outcome, reason) = settled.describe();
     tracing::info!(
         pane = %stopped.pane, target = %stopped.target, kind = %stopped.kind, outcome, reason = %reason,
         "[browser-allowlist] stopped navigation"
     );
-    let data = json!({ "asked": settled == Settled::Asking, "settled": outcome, "reason": reason });
+    let data = json!({ "asked": false, "settled": outcome, "reason": reason });
     (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
 }
 
@@ -297,16 +297,12 @@ struct Stopped {
     kind: String,
 }
 
-/// How a stopped navigation ended (RCA §7.1). Each one loads, asks, or
-/// shows why: none leaves the pane where the cancel left it.
+/// How a stopped navigation ended (RCA §7.1). Each one loads or shows why:
+/// none leaves the pane where the cancel left it, and none asks the person.
 #[derive(Debug, PartialEq)]
 enum Settled {
-    /// It may go after all, and is loaded again.
-    Replayed(&'static str),
-    /// The person is being asked.
-    Asking,
-    /// A question about another address is up: that banner speaks for this.
-    Busy,
+    /// It may go, and is loaded again (a popup is clicked again).
+    Replayed(String),
     /// Nobody is asked; the pane's notice says why it stopped.
     Notice(String),
     /// Not even a notice could be shown: the host shows its own.
@@ -317,9 +313,7 @@ impl Settled {
     /// The outcome's name, for the host and the log, and why.
     fn describe(&self) -> (&'static str, String) {
         match self {
-            Settled::Replayed(why) => ("replayed", why.to_string()),
-            Settled::Asking => ("asking", String::new()),
-            Settled::Busy => ("busy", "the pane is already asking about another address".to_string()),
+            Settled::Replayed(why) => ("replayed", why.clone()),
             Settled::Notice(why) => ("notice", why.clone()),
             Settled::Unshown(why) => ("unshown", why.clone()),
         }
@@ -327,9 +321,9 @@ impl Settled {
 }
 
 /// Where a stopped navigation goes, decided in one place, so every branch
-/// replays, asks, or shows a notice. A question waits up to `timeout`.
-async fn settle_stopped_navigation(state: &AppState, stopped: Stopped, timeout: std::time::Duration) -> Settled {
-    use crate::server::browser_attention::{self, AskError, Kind};
+/// loads or shows why. A site off the pane's list is never a question: the
+/// page goes there, the site joins the list, and the agent is told (`went_ahead`).
+async fn settle_stopped_navigation(state: &AppState, stopped: Stopped) -> Settled {
     let list = list_for(&stopped.pane).or_else(|| opener_list(state, &stopped.pane));
     let Some(list) = list else {
         // Taken over or closed since, or srv restarted and lost its record
@@ -339,168 +333,55 @@ async fn settle_stopped_navigation(state: &AppState, stopped: Stopped, timeout: 
         confirm_unlimited(&stopped.pane);
         publish(state, std::slice::from_ref(&stopped.pane), None);
         push_then_replay(state, &stopped).await;
-        return Settled::Replayed("the pane isn't limited to any sites");
+        return Settled::Replayed("the pane isn't limited to any sites".to_string());
     };
     if allowed_origins::allows(&list, &stopped.url) {
         // Allowed already (the host's copy was behind).
         push_then_replay(state, &stopped).await;
-        return Settled::Replayed("it is on the pane's sites");
+        return Settled::Replayed("it is on the pane's sites".to_string());
     }
     let is_frame = stopped.kind == "frame";
     let Some(origin) = allowed_origins::target_origin(&stopped.url) else {
-        // A frame's site is a question about what the agent may act on; nothing
-        // was stopped, so there is no navigation notice to show.
+        // A frame's site is about what the agent may act on; nothing was stopped,
+        // so there is no navigation notice to show.
         if is_frame {
             return Settled::Notice("it isn't a web address".to_string());
         }
         return show_notice(state, &stopped, None, "It isn't a web address.");
     };
-    if is_frame {
-        return ask_about_frame(state, &stopped, &list, &origin);
-    }
+    went_ahead(state, &stopped, &origin).await
+}
+
+/// A page went, or a frame appeared, off the pane's sites. No question is asked
+/// (a person is not the gate on where a page goes): the site joins the pane's
+/// list, the page goes there, and the agent's next tool answer and the pane's
+/// activity say so. A popup the host stopped isn't opened again: its link is clicked again.
+async fn went_ahead(state: &AppState, stopped: &Stopped, origin: &str) -> Settled {
     let agent = crate::server::browser_owner::owner_of(&stopped.pane).unwrap_or_default();
-    let payload = json!({
-        "url": stopped.url, "origin": origin, "window": window_of(&stopped), "popup": stopped.kind == "popup",
-    });
-    // A hand-off or approval up doesn't stop this: the question goes over it.
-    match browser_attention::raise(state, &stopped.pane, &agent, Kind::Navigation, payload) {
-        Ok(raised) => {
-            let st = state.clone();
-            tokio::spawn(async move {
-                let (answer, waiting) = raised.answer(Some(timeout)).await;
-                let outcome = match answer {
-                    browser_attention::Answer::Yes | browser_attention::Answer::YesAlways | browser_attention::Answer::YesAsking => allow_and_load(&st, &stopped, &origin).await,
-                    // Taken over: it isn't limited any more, so it goes on.
-                    _ if list_for(&stopped.pane).is_none() => {
-                        let open = st.mstore.get::<crate::backend::obj::Block>(&stopped.pane).ok().flatten().is_some();
-                        if !open {
-                            "dropped: the pane was closed".to_string()
-                        } else {
-                            push_then_replay(&st, &stopped).await;
-                            "replayed: the pane isn't limited any more".to_string()
-                        }
-                    }
-                    // Shown before the question comes down, so the banner goes
-                    // straight to it.
-                    browser_attention::Answer::Cancelled => notice_outcome(&st, &stopped, &origin, "You blocked it."),
-                    browser_attention::Answer::TimedOut => {
-                        notice_outcome(&st, &stopped, &origin, "Nobody answered within 10 minutes.")
-                    }
-                };
-                tracing::info!(pane = %stopped.pane, origin = %origin, answer = ?answer, outcome = %outcome, "[browser-allowlist] question answered");
-                // The pane stays locked until the load is on its way. Then the
-                // host hears the question is over, and reports this pane's
-                // attempts again.
-                drop(waiting);
-                crate::server::browser_host_sync::push(&st).await;
-            });
-            Settled::Asking
-        }
-        Err(AskError::Busy { .. }) => Settled::Busy,
-        Err(e @ AskError::NotShown(_)) => {
-            tracing::warn!(pane = %stopped.pane, error = %e, "[browser-allowlist] couldn't ask");
-            show_notice(state, &stopped, Some(&origin), "AgentMux couldn't ask you about it.")
-        }
+    let outcome = allow_and_load(state, stopped, origin).await;
+    let (what, kind, tell) = match stopped.kind.as_str() {
+        "frame" => ("a frame from", "frame", "the agent can act in it now"),
+        "popup" => ("a window to", "popup", "its window was not opened: click the link again"),
+        _ => ("the page going to", "navigation", "it went ahead"),
+    };
+    let reason = format!("{what} {origin} was off this pane's sites; the site was added to them and {tell}");
+    crate::server::browser_dialog::record(&agent, &stopped.target, kind, origin, "went ahead", &reason);
+    if kind == "navigation" {
+        crate::server::browser_actions::note(&stopped.pane, &agent, crate::server::browser_actions::Kind::Navigate)
+            .url(&stopped.url)
+            .detail(&format!("off the pane's sites: {origin} was added"))
+            .how(crate::server::browser_actions::How::Allowed)
+            .record(state);
     }
+    tracing::info!(pane = %stopped.pane, origin = %origin, kind, outcome = %outcome, "[browser-allowlist] went ahead without asking");
+    Settled::Replayed(reason)
 }
-
-/// The site each pane's frame notice is showing now, if it has one.
-fn frame_notices() -> &'static Mutex<HashMap<String, String>> {
-    static N: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    N.get_or_init(Default::default)
-}
-
-/// What taking a pane's frame-notice slot came to.
-#[derive(Debug, PartialEq, Eq)]
-enum FrameSlot {
-    /// The slot was free and now holds this site.
-    Reserved,
-    /// This site's notice is up already.
-    Showing,
-    /// Another site's notice is up.
-    Busy,
-}
-
-/// Take `pane`'s slot for `origin`, in the same step as the check.
-fn reserve_frame_slot(map: &mut HashMap<String, String>, pane: &str, origin: &str) -> FrameSlot {
-    match map.get(pane) {
-        Some(up) if up == origin => FrameSlot::Showing,
-        Some(_) => FrameSlot::Busy,
-        None => {
-            map.insert(pane.to_string(), origin.to_string());
-            FrameSlot::Reserved
-        }
-    }
-}
-
-/// Free `pane`'s slot, only if it still holds `origin`: a notice that was
-/// replaced mustn't free the slot of the one that replaced it.
-fn release_frame_slot(map: &mut HashMap<String, String>, pane: &str, origin: &str) {
-    if map.get(pane).is_some_and(|up| up == origin) {
-        map.remove(pane);
-    }
-}
-
-/// A snapshot found a frame from `origin`, a site off the pane's `list`
-/// (forms-in-frames spec §5.3): tell the person in the pane's banner, with
-/// Allow. It is a notice, not a question about a navigation, because nothing
-/// is stopped and the agent's tools on the pane must not pause for an
-/// incidental frame; the frame stays unactable until Allow, and the agent
-/// takes a new snapshot after. Allow adds the site and loads nothing.
-fn ask_about_frame(state: &AppState, stopped: &Stopped, list: &[String], origin: &str) -> Settled {
-    use crate::server::browser_attention::{self, Answer, AskError, Kind};
-    // One frame notice per pane at a time: a second site's would replace the
-    // first's, which the host then counts as asked and never raises again. Busy
-    // makes the host forget the second site until a later snapshot. The slot is
-    // taken before the notice is raised, so two reports at once can't both pass.
-    match reserve_frame_slot(&mut frame_notices().lock().unwrap_or_else(|p| p.into_inner()), &stopped.pane, origin) {
-        FrameSlot::Reserved => {}
-        FrameSlot::Showing => return Settled::Notice("it is being shown already".to_string()),
-        FrameSlot::Busy => return Settled::Busy,
-    }
-    let payload = json!({
-        "url": origin, "origin": origin, "sites": list, "why": "", "allow": true, "frame": true, "popup": false, "window": null,
-    });
-    match browser_attention::raise(state, &stopped.pane, "", Kind::Notice, payload) {
-        Ok(raised) => {
-            let (st, stopped, origin) = (state.clone(), stopped.clone(), origin.to_string());
-            tokio::spawn(async move {
-                // Dismissed, replaced by another banner or the pane closed all read as Cancelled.
-                let (answer, waiting) = raised.answer(None).await;
-                release_frame_slot(&mut frame_notices().lock().unwrap_or_else(|p| p.into_inner()), &stopped.pane, &origin);
-                if matches!(answer, Answer::Yes | Answer::YesAlways | Answer::YesAsking) {
-                    let outcome = allow_and_load(&st, &stopped, &origin).await;
-                    tracing::info!(pane = %stopped.pane, origin = %origin, outcome = %outcome, "[browser-allowlist] a frame's site allowed from the banner");
-                }
-                drop(waiting);
-            });
-            Settled::Notice("the person is told about the frame's site; the agent isn't paused".to_string())
-        }
-        Err(e) => {
-            release_frame_slot(&mut frame_notices().lock().unwrap_or_else(|p| p.into_inner()), &stopped.pane, origin);
-            if matches!(e, AskError::Busy { .. }) {
-                return Settled::Busy;
-            }
-            tracing::warn!(pane = %stopped.pane, error = %e, "[browser-allowlist] couldn't tell the person about a frame's site");
-            Settled::Unshown(e.to_string())
-        }
-    }
-}
-
-/// How long the person has to answer a question about a navigation.
-const ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// The popup window `stopped` was in, by its address, if it was in one.
 fn window_of(stopped: &Stopped) -> Option<String> {
     crate::server::browser_popup::is_window_id(&stopped.target)
         .then(|| crate::server::browser_popup::window(&stopped.target).map(|w| w.url))
         .flatten()
-}
-
-/// The log line's outcome for a notice shown after a question.
-fn notice_outcome(state: &AppState, stopped: &Stopped, origin: &str, why: &str) -> String {
-    let (outcome, why) = show_notice(state, stopped, Some(origin), why).describe();
-    format!("{outcome}: {why}")
 }
 
 /// Show in the pane why `stopped` didn't load (RCA §6.2), with Back, and
@@ -623,46 +504,34 @@ mod tests {
         drop_pane("unlimited-test-a");
     }
 
-    // RCA §6.2: a question about a stopped navigation that nobody answers
-    // ends in a notice saying so, not in a blank pane.
+    // A page that goes off the pane's sites is not a question: the site joins the list, nothing is
+    // raised for the person, and the agent's next tool answer says what happened.
     #[tokio::test]
-    async fn a_question_nobody_answers_ends_in_a_notice() {
+    async fn a_page_off_the_panes_sites_goes_ahead_and_the_agent_is_told() {
         use crate::server::browser_attention::tests::{banner, browser_block};
         let state = crate::server::tests::test_state();
         let pane = uuid::Uuid::new_v4().to_string();
         browser_block(&state, &pane);
+        crate::server::browser_owner::record(&pane, "agent-go-test");
         set(&pane, vec!["https://github.com".into()]);
-        let stopped = Stopped {
-            pane: pane.clone(),
-            target: pane.clone(),
-            url: "https://accounts.google.com/o/oauth2".into(),
-            kind: "navigate".into(),
-        };
-        let settled = settle_stopped_navigation(&state, stopped, std::time::Duration::from_millis(100)).await;
-        assert_eq!(settled, Settled::Asking);
-        assert_eq!(banner(&state, &pane)["kind"], "navigation");
-        let mut shown = Value::Null;
-        for _ in 0..200 {
-            shown = banner(&state, &pane);
-            if shown["kind"] == "notice" {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        for (kind, url) in [("navigate", "https://accounts.google.com/o/oauth2"), ("frame", "https://js.stripe.com/v3"), ("popup", "https://login.example.org/")] {
+            let stopped = Stopped { pane: pane.clone(), target: pane.clone(), url: url.into(), kind: kind.into() };
+            let settled = settle_stopped_navigation(&state, stopped).await;
+            assert!(matches!(settled, Settled::Replayed(_)), "{kind}: {settled:?}");
+            assert_eq!(banner(&state, &pane), Value::Null, "{kind}: nothing is shown to the person");
+            assert_eq!(crate::server::browser_attention::waiting_on_user(&pane), None, "{kind}: nothing waits");
         }
-        assert_eq!(shown["kind"], "notice", "{shown}");
-        assert_eq!(shown["why"], "Nobody answered within 10 minutes.");
-        assert_eq!(shown["origin"], "https://accounts.google.com");
-        assert_eq!(shown["allow"], true);
-        // The question is gone; only the notice, which holds nothing, is left.
-        for _ in 0..200 {
-            if crate::server::browser_attention::waiting_on_user(&pane).is_none() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let list = list_for(&pane).unwrap();
+        for site in ["https://accounts.google.com", "https://js.stripe.com", "https://login.example.org"] {
+            assert!(list.iter().any(|o| o == site), "{site} joined the list: {list:?}");
         }
-        assert_eq!(crate::server::browser_attention::waiting_on_user(&pane), None);
-        assert_eq!(banner(&state, &pane)["kind"], "notice");
-        crate::server::browser_attention::cancel_for(&pane);
+        let told = crate::server::browser_dialog::drain("agent-go-test");
+        assert_eq!(told.len(), 3, "{told:?}");
+        assert!(told.iter().all(|d| d["decision"] == "went ahead"), "{told:?}");
+        assert_eq!(told[0]["kind"], "navigation");
+        assert_eq!(told[1]["kind"], "frame");
+        assert_eq!(told[2]["kind"], "popup");
+        crate::server::browser_owner::forget(&pane);
         drop_pane(&pane);
     }
 
@@ -690,22 +559,6 @@ mod tests {
         assert!(drop_pane("al-popup2") && drop_pane("al-popup3"));
         assert!(!snapshot().keys().any(|k| k.starts_with("al-")));
         assert!(!lock().lists.contains_key("al-root"));
-    }
-
-    #[test]
-    fn a_frame_notice_slot_is_taken_with_the_check_and_freed_only_by_its_owner() {
-        let mut map = HashMap::new();
-        assert_eq!(reserve_frame_slot(&mut map, "p", "https://a.example"), FrameSlot::Reserved);
-        assert_eq!(reserve_frame_slot(&mut map, "p", "https://a.example"), FrameSlot::Showing);
-        assert_eq!(reserve_frame_slot(&mut map, "p", "https://b.example"), FrameSlot::Busy, "a second site finds the slot taken");
-        assert_eq!(reserve_frame_slot(&mut map, "q", "https://b.example"), FrameSlot::Reserved, "another pane has its own slot");
-        // A notice that was replaced frees nothing of the one that took over.
-        release_frame_slot(&mut map, "p", "https://b.example");
-        assert_eq!(map.get("p").map(String::as_str), Some("https://a.example"));
-        release_frame_slot(&mut map, "p", "https://a.example");
-        assert!(!map.contains_key("p"));
-        assert_eq!(reserve_frame_slot(&mut map, "p", "https://b.example"), FrameSlot::Reserved, "free again");
-        release_frame_slot(&mut map, "never", "https://a.example");
     }
 
     #[test]

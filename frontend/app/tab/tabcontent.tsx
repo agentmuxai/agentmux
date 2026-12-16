@@ -20,7 +20,7 @@ import { createBlock } from "@/store/block-layout-actions";
 import * as services from "@/store/services";
 import * as MOS from "@/store/mos";
 import { buildPaneWidgetMenuItems } from "@/app/window/action-widgets-config";
-import { askInPane, CloseBusyConfirm, LeaveSiteConfirm } from "@/app/tab/pane-close-confirms";
+import { askInPane, CloseBusyConfirm } from "@/app/tab/pane-close-confirms";
 import {
     busyMembers,
     closesWithShutdownLog,
@@ -31,13 +31,7 @@ import {
 import { closeWithShutdownLog, isClosingWithLog } from "@/app/view/agent/shutdown/close-with-log";
 import { agentsKeepRunning, noteKeepsRunning, parkedAgentOf } from "@/app/view/agent/shutdown/keeps-running";
 import { takeHolderMoved } from "@/app/view/agent/failure/moved-holder";
-import {
-    describeLeave,
-    leavePrompts,
-    notePersonClose,
-    siteOf,
-    type LeaveProbe,
-} from "@/app/view/browser/leave-prompt";
+import { notePersonClose } from "@/app/view/browser/leave-prompt";
 import { pushFlashError } from "@/app/store/flash-notifications";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -94,14 +88,6 @@ function isBrowserBlock(blockId: string): boolean {
     return resolveEffectiveViewType(typeof view === "string" ? view : "") === "browser";
 }
 
-/** Whether a browser pane's page would ask "Leave site?" (`leave-prompt.ts`). */
-const leaveProbe: LeaveProbe = {
-    isBrowser: isBrowserBlock,
-    asks: async (blockId) => (await getApi().browserPanes.hibernationCheck?.(blockId))?.leave_prompt === true,
-    site: (blockId) =>
-        siteOf(MOS.getObjectValue<MuxObj>(MOS.makeORef("block", blockId))?.meta?.["url"] as string | undefined),
-};
-
 // Every block in the closed leaf, not just the visible one — closing a
 // pane that holds several tabs used to leave every background tab's
 // agent running with no pane. `closeBlockInStack` passes `{ blockId }`
@@ -138,8 +124,8 @@ async function onNodeDelete(data: TabLayoutData) {
 // While agents keep running (the default) a close only takes the pane away: srv parks the
 // agent, so there is no busy prompt and no shutdown log, just a note that it runs on.
 //
-// Only what can be answered is asked: an agent for a turn in progress, a browser for "Leave
-// site?". Every other pane has nothing to ask, so its close makes no srv call and the pane
+// Only what can be answered is asked: an agent for a turn in progress. A browser pane is never
+// asked "Leave site?": its close goes ahead. Every other pane has nothing to ask, so its close makes no srv call and the pane
 // leaves in the same frame (SPEC_PANE_CLOSING_INDICATOR_AND_FASTER_CLOSE_2026_10_28.md §3).
 // `hooks.asking` marks a person's answer being awaited, when the prompt is the indicator.
 async function beforeNodeDelete(
@@ -159,14 +145,6 @@ async function beforeNodeDelete(
         const answer = askInPane(props.tabId, blockIds[0], "close-busy", busy.map((m) => m.blockId), CloseBusyConfirm, { busy });
         if (!(await (hooks ? hooks.asking(answer) : answer))) {
             notKept(busy.map(describeBusyMember).join("; "));
-            return false;
-        }
-    }
-    const leaving = await leavePrompts(blockIds, leaveProbe);
-    if (leaving.length > 0) {
-        const answer = askInPane(props.tabId, blockIds[0], "close-leave", leaving.map((l) => l.blockId), LeaveSiteConfirm, { leaving });
-        if (!(await (hooks ? hooks.asking(answer) : answer))) {
-            notKept(describeLeave(leaving));
             return false;
         }
     }
