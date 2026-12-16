@@ -14,6 +14,8 @@ fn entry(scopes: &[&str], status: &str) -> Entry {
         vendor: "claude".into(),
         scopes: scopes.iter().map(|s| s.to_string()).collect(),
         status: status.into(),
+        created_at: 0,
+        last_used_at: None,
     }
 }
 
@@ -267,4 +269,43 @@ async fn a_task_waiting_for_an_answer_still_counts_as_held_and_can_only_be_noted
         assert!(a.is_error && a.text.contains("waiting for the person's answer"), "{args}: {}", a.text);
     }
     assert!(!run(&state, &e, "Tasks", &json!({ "action": "update", "id": ids[0], "note": "still here" })).await.is_error);
+}
+
+#[test]
+fn a_call_carries_the_scopes_cloud_holds_now() {
+    let call = json!({ "id": "c1", "connection": { "id": "conn_AbCdEf123456", "scopes": ["tasks"] }, "tool": "Tasks", "arguments": {} });
+    let e = entry(&["tasks", "tasks:write"], "active").with_scopes_of(&call);
+    assert!(e.holds("tasks") && !e.holds("tasks:write"));
+    // A call that carries none leaves the list's.
+    let bare = entry(&["tasks", "tasks:write"], "active").with_scopes_of(&json!({ "id": "c2" }));
+    assert!(bare.holds("tasks:write"));
+}
+
+#[tokio::test]
+async fn revoking_gives_back_what_the_assistant_held_and_only_that() {
+    let state = test_state();
+    let e = entry(&["tasks", "tasks:write"], "active");
+    let mine = file_task(&state, &e, "Mine one");
+    let asked = file_task(&state, &e, "Mine two");
+    let other = other_entry();
+    let theirs = file_task(&state, &other, "Theirs");
+    for (who, n) in [(&e, &mine), (&e, &asked), (&other, &theirs)] {
+        assert!(!run(&state, who, "Tasks", &json!({ "action": "claim", "id": n })).await.is_error);
+    }
+    // One of them waits for the person's answer.
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "ask", "id": asked, "question": "which?" })).await.is_error);
+
+    super::manage::give_back_tasks(&state, &e, &super::manage::Who::Person("operator".into()));
+
+    let listed = |who: &Entry, st: &str| {
+        let args = json!({ "action": "list", "state": st });
+        let who = who.clone();
+        let state = &state;
+        async move { run(state, &who, "Tasks", &args).await.text }
+    };
+    assert!(listed(&e, "open").await.contains("\"count\":2"));
+    assert!(listed(&e, "claimed").await.contains("\"count\":0"));
+    assert!(listed(&e, "blocked").await.contains("\"count\":0"));
+    // Another connection's task is not touched.
+    assert!(listed(&other, "claimed").await.contains("\"count\":1"));
 }
