@@ -124,7 +124,7 @@ pub fn note_text(new: &[Flag]) -> Option<String> {
 }
 
 /// The stewards running here, as a note is addressed to them (uid, else id), each once.
-pub(crate) fn steward_targets(mstore: &crate::backend::storage::store::Store) -> Vec<String> {
+pub fn steward_targets(mstore: &crate::backend::storage::store::Store) -> Vec<String> {
     let defs = mstore.agent_def_list().unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     for rec in crate::backend::reactive::get_global_handler().list_agents() {
