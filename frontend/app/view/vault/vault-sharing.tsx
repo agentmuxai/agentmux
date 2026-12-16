@@ -96,6 +96,7 @@ function ArrivalCard(props: { vault: VaultInfo }): JSX.Element {
     return (
         <>
             <Notice
+                class="vault-arrival-card"
                 title={t("vault.sharing.arrivedTitle", { name: arrivedName(props.vault.name), machine: props.vault.sharing?.from ?? "" })}
                 actions={
                     <>
