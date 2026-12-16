@@ -9656,6 +9656,25 @@
     }
   },
   {
+    "command": "turn.gate.answer",
+    "request": "agentmux_srv::sagas::turn_gate_answer::CommandTurnGateAnswerData",
+    "requestName": "CommandTurnGateAnswerData",
+    "requestTs": {
+      "imports": [
+        "CommandTurnGateAnswerData"
+      ],
+      "name": "CommandTurnGateAnswerData"
+    },
+    "response": "agentmux_srv::sagas::turn_gate_answer::TurnGateAnswerResult",
+    "responseName": "TurnGateAnswerResult",
+    "responseTs": {
+      "imports": [
+        "TurnGateAnswerResult"
+      ],
+      "name": "TurnGateAnswerResult"
+    }
+  },
+  {
     "command": "undoagentendpoint",
     "request": "agentmux_srv_core::backend::rpc_types::agent::CommandUndoAgentEndpointData",
     "requestName": "CommandUndoAgentEndpointData",

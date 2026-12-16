@@ -50,13 +50,13 @@ fn every_row_is_a_route_that_classifies_as_itself_and_no_row_repeats() {
 
 #[test]
 fn an_agent_that_is_not_marked_is_never_refused() {
-    assert_eq!(check(GateMode::Enforce, "gate-test-unmarked", "POST", "/api/v1/agent/delete"), Verdict::Allow);
+    assert_eq!(check(GateMode::Enforce, "gate-test-unmarked", "POST", "/api/v1/agent/delete", b""), Verdict::Allow);
 }
 
 #[test]
 fn a_marked_agent_is_refused_a_gated_call_and_not_a_free_one() {
     proven_not("gate-test-marked");
-    match check(GateMode::Enforce, "gate-test-marked", "POST", "/api/v1/agent/delete") {
+    match check(GateMode::Enforce, "gate-test-marked", "POST", "/api/v1/agent/delete", b"") {
         Verdict::Refuse { row, mark, enforced } => {
             assert_eq!(row, "Agents.delete");
             assert_eq!(mark.trust, "network-claimed");
@@ -64,15 +64,15 @@ fn a_marked_agent_is_refused_a_gated_call_and_not_a_free_one() {
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(check(GateMode::Enforce, "gate-test-marked", "POST", "/agentmux/reactive/inject"), Verdict::Allow);
-    assert_eq!(check(GateMode::Enforce, "gate-test-marked", "GET", "/api/v1/agent/memory/read"), Verdict::Allow);
+    assert_eq!(check(GateMode::Enforce, "gate-test-marked", "POST", "/agentmux/reactive/inject", b""), Verdict::Allow);
+    assert_eq!(check(GateMode::Enforce, "gate-test-marked", "GET", "/api/v1/agent/memory/read", b""), Verdict::Allow);
 }
 
 #[test]
 fn in_shadow_the_refusal_is_a_count_and_off_does_nothing() {
     proven_not("gate-test-shadow");
-    assert!(matches!(check(GateMode::Shadow, "gate-test-shadow", "POST", "/api/v1/agent/delete"), Verdict::Refuse { enforced: false, .. }));
-    assert_eq!(check(GateMode::Off, "gate-test-shadow", "POST", "/api/v1/agent/delete"), Verdict::Allow);
+    assert!(matches!(check(GateMode::Shadow, "gate-test-shadow", "POST", "/api/v1/agent/delete", b""), Verdict::Refuse { enforced: false, .. }));
+    assert_eq!(check(GateMode::Off, "gate-test-shadow", "POST", "/api/v1/agent/delete", b""), Verdict::Allow);
 }
 
 #[test]
@@ -130,4 +130,51 @@ fn a_mark_nobody_lifted_is_dropped_after_a_month() {
     marks.set("new", at(KEEP_MS + 5));
     assert!(!marks.held.contains_key("old"));
     assert!(marks.held.contains_key("recent") && marks.held.contains_key("new"));
+}
+
+#[test]
+fn a_route_that_serves_several_actions_is_told_by_its_body() {
+    let call = |path: &str, body: &str| classify_call("POST", path, body.as_bytes());
+    assert_eq!(call("/agentmux/work/act", r#"{"action":"reassign","id":"1"}"#), Row::Gated("Tasks.reassign"));
+    assert_eq!(call("/agentmux/work/act", r#"{"action":"release"}"#), Row::Gated("Tasks.take_back"));
+    assert_eq!(call("/agentmux/work/act", r#"{"action":"update"}"#), Row::Free, "an action that is the agent's own");
+    assert_eq!(call("/agentmux/work/act", "not json"), Row::Free);
+    assert_eq!(call("/agentmux/work/boards", r#"{"action":"delete"}"#), Row::Gated("Tasks.board_delete"));
+    assert_eq!(call("/api/v1/google/gmail", r#"{"action":"trash_thread"}"#), Row::Gated("Gmail.trash_thread"));
+    assert_eq!(call("/api/v1/google/gmail", r#"{"action":"search_threads"}"#), Row::Free, "a read");
+    assert_eq!(call("/api/v1/agent/skill", r#"{"action":"bind"}"#), Row::Gated("Skills.bind"));
+    assert_eq!(call("/api/v1/agent/skill", r#"{"action":"list"}"#), Row::Free);
+    assert_eq!(call("/api/v1/agent/move-in", r#"{"action":"undo"}"#), Row::Gated("MoveIn.undo"));
+    assert_eq!(call("/api/v1/agent/supervisor", r#"{"action":"status"}"#), Row::Free);
+    assert_eq!(call("/api/v1/agent/supervisor", r#"{"action":"set_mode"}"#), Row::Gated("Supervisor.set_mode"));
+}
+
+#[test]
+fn a_grant_with_the_level_off_is_an_ungrant_and_any_other_is_a_grant() {
+    let call = |body: &str| classify_call("POST", "/api/v1/google/grant", body.as_bytes());
+    assert_eq!(call(r#"{"level":"off"}"#), Row::Gated("Google.ungrant"));
+    assert_eq!(call(r#"{"level":"read"}"#), Row::Gated("Google.grant"));
+    assert_eq!(call(r#"{}"#), Row::Gated("Google.grant"));
+    assert_eq!(call("garbage"), Row::Gated("Google.grant"), "a body that cannot be read is not a way past");
+}
+
+#[test]
+fn a_remote_operation_is_gated_unless_it_only_reads() {
+    let call = |body: &str| classify_call("POST", "/api/v1/agent/remote/op", body.as_bytes());
+    assert_eq!(call(r#"{"op":"app.version"}"#), Row::Free);
+    assert_eq!(call(r#"{"op":"agents.stop"}"#), Row::Gated("Remote.op"));
+    assert_eq!(call(r#"{"op":"something.new"}"#), Row::Gated("Remote.op"), "an operation nobody listed is not a read");
+    assert_eq!(call(r#"{}"#), Row::Gated("Remote.op"));
+    assert_eq!(call("garbage"), Row::Gated("Remote.op"));
+}
+
+#[test]
+fn a_marked_agents_body_row_is_refused_and_an_unmarked_one_is_not() {
+    proven_not("gate-test-body");
+    let act = br#"{"action":"cancel","id":"7"}"#;
+    assert!(matches!(check(GateMode::Enforce, "gate-test-body", "POST", "/agentmux/work/act", act), Verdict::Refuse { row: "Tasks.cancel", .. }));
+    assert_eq!(check(GateMode::Enforce, "gate-test-body", "POST", "/agentmux/work/act", br#"{"action":"update"}"#), Verdict::Allow);
+    assert_eq!(check(GateMode::Enforce, "gate-test-unmarked-body", "POST", "/agentmux/work/act", act), Verdict::Allow);
+    assert!(needs_body("POST", "/agentmux/work/act") && needs_body("POST", "/api/v1/agent/remote/op"));
+    assert!(!needs_body("POST", "/api/v1/agent/delete"));
 }

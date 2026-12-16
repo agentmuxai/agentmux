@@ -42,13 +42,13 @@ One table in `backend/turn_gate.rs`, one row per MuxAPI tool and action, each `g
 |---|---|
 | Vault | `share`, `show`, `rotate`, `update`, `import`, `import_batch` |
 | Identity | `aws_grant`, `switch`, `signin` |
-| Google | `connect`, `grant`, `ungrant`, `disconnect`, `call` |
-| Tasks | `accept`, `send_back`, `cancel`, `take_back`, `reassign`, `reopen`, `retry`, `start`, `move`, `answer`, `edit` on another agent's task, `board_edit`, `board_delete` |
+| Google | `connect`, `grant`, `ungrant`, `disconnect` (`call` is the Calendar, Drive and Gmail tools' own request, so what is dangerous in it is gated as Gmail) |
+| Tasks | `accept`, `send_back`, `cancel`, `take_back`, `reassign`, `reopen`, `retry`, `start`, `move`, `answer`, `edit`, `board_edit`, `board_delete` |
 | Stop | `agents`, `pane` |
 | App | `upgrade`, `history_reclaim` |
-| Agents | `delete`, `set_seat`, `env_set`, `update`, `update_container`, `set_container_limits`, `rotate_token`, `migrate_ids`, `stop`, `spawn`, `create`, `import`, `bring_back`, `move`, `ask_go_ahead`, `ask_pin_change` |
+| Agents | `delete`, `set_seat`, `env_set`, `update`, `update_container`, `set_container_limits`, `rotate_token`, `migrate_ids`, `stop`, `spawn`, `create`, `import`, `bring_back`, `move`, `ask_go_ahead`, `ask_pin_change`, `retire`, `retire_keep`, `retire_now`, `retire_restore` |
 | Memory | `write`, `remove`, `revert` on the global scope |
-| Schedule | `create`, `run_now`, `delete` |
+| Schedule | `create`, `run_now`, `delete`, `pause`, `resume` |
 | Terminal | `open`, `run`, `type`, on this computer or on another host (`read`, `wait`, `close` and `connections` stay free) |
 | Any tool | an action with `host` (a remote operation) that is not a read |
 | Drone | `fire`, `run`, `create`, `update`, `delete`, `resume`, `replay` |
@@ -58,7 +58,10 @@ One table in `backend/turn_gate.rs`, one row per MuxAPI tool and action, each `g
 | Skills | `upsert`, `delete`, `bind`, `unbind` |
 | Gmail | `send_draft`, `trash_thread` |
 | Sensitive | `approve` (a marked agent that is the super agent cannot approve a request), `deny` is free |
-| Message | `broadcast`, `bulletin`, `quota_mode`, and `send` or `post` that carries `files` |
+| Message | `broadcast`, `bulletin`, `quota_mode`, and `send` or `post` that carries `files` (the upload of the files is the call that is refused) |
+| Supervisor | `set_mode`, `mute`, `limits` |
+| MoveIn | `run`, `undo` |
+| RegisterDevServer | the one call |
 
 **Free:** every read (`list`, `get`, `read`, `status`, `history`, `diff`, `search_history`, `transcript`), `Message` `send` and `post` without `files` (so a marked agent can answer the sender and ask the person), `Presence`, `Pane`, `Notify`, `Zoom`, `Calendar` and `Drive` reads, `Gmail` reads and `create_draft`, `Browser` use other than the three above, `Tasks` on its own item (`claim`, `heartbeat`, `update`, `ask`, `submit`, `complete`, `release`), `Memory` personal, and `Stop self`.
 

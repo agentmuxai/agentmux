@@ -505,6 +505,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "tower.pair",
     "tower.peers",
     "tower.sample",
+    "turn.gate.answer",
     "undoagentendpoint",
     "unlinkagentidentity",
     "unwatcheditorfile",
