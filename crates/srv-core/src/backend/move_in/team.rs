@@ -95,19 +95,37 @@ pub struct ProposedAgent {
 }
 
 /// Propose an agent for every domain that is not skipped. `texts` holds the messages of the sessions already
-/// read, by session id; a session not there simply contributes no correction.
+/// read, by session id; a session not there simply contributes no correction. A domain folder that is not a
+/// usable directory on this host is not proposed as the workspace (see [`propose_with`]).
 pub fn propose(
     state: &DomainState,
     workspace_root: &str,
     taken: &[String],
     texts: &BTreeMap<String, Vec<Message>>,
 ) -> Vec<ProposedAgent> {
+    propose_with(state, workspace_root, taken, texts, &is_existing_dir)
+}
+
+/// [`propose`] with the folder-existence check supplied. Production passes the filesystem check (the
+/// proposal is made on the host that will run the agent, so a folder from another machine or since deleted
+/// is honestly `workspaceExists: false` with the fallback workspace); tests pass a predicate, so existing
+/// and missing folders need no real directories.
+pub fn propose_with<F>(
+    state: &DomainState,
+    workspace_root: &str,
+    taken: &[String],
+    texts: &BTreeMap<String, Vec<Message>>,
+    exists: &F,
+) -> Vec<ProposedAgent>
+where
+    F: Fn(&str) -> bool,
+{
     let mut used_names: Vec<String> = taken.iter().map(|n| n.to_lowercase()).collect();
     state
         .domains
         .iter()
         .filter(|domain| !domain.skipped)
-        .map(|domain| proposed(domain, workspace_root, &mut used_names, texts))
+        .map(|domain| proposed(domain, workspace_root, &mut used_names, texts, exists))
         .collect()
 }
 
@@ -211,14 +229,20 @@ pub fn texts_for(domains: &DomainState) -> BTreeMap<String, Vec<Message>> {
     texts
 }
 
-fn proposed(domain: &Domain, workspace_root: &str, used_names: &mut Vec<String>, texts: &BTreeMap<String, Vec<Message>>) -> ProposedAgent {
+fn proposed(
+    domain: &Domain,
+    workspace_root: &str,
+    used_names: &mut Vec<String>,
+    texts: &BTreeMap<String, Vec<Message>>,
+    exists: &dyn Fn(&str) -> bool,
+) -> ProposedAgent {
     let taken = std::mem::take(used_names);
     let names = suggestions(domain, &taken);
     *used_names = taken;
     used_names.extend(names.iter().map(|n| n.to_lowercase()));
     let name = names.first().cloned().unwrap_or_default();
     let general = domain.id == "general" || domain.key == "general";
-    let folder = is_folder(&domain.key);
+    let folder = exists(&domain.key);
     let (tool, model) = dominant_tool(domain);
     let pairs: Vec<(String, &[Message])> = domain
         .sessions
@@ -371,8 +395,12 @@ fn normalise(line: &str) -> String {
     line.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn is_folder(key: &str) -> bool {
-    key.starts_with('/') || key.as_bytes().get(1) == Some(&b':')
+/// Whether `key` names a folder this host can use as the workspace: it must look like a path and actually
+/// be a directory here. A historical working directory from another machine, or one since deleted, fails
+/// the second half even though its spelling is fine — its agent then falls back to a fresh folder under
+/// the workspace root, with the domain's own key kept as evidence in the domain record.
+fn is_existing_dir(key: &str) -> bool {
+    (key.starts_with('/') || key.as_bytes().get(1) == Some(&b':')) && std::fs::metadata(key).is_ok_and(|m| m.is_dir())
 }
 
 fn slug(name: &str) -> String {
@@ -448,7 +476,7 @@ mod tests {
             domain("general", "general", "General", vec![session("codex", "s2", None)]),
             Domain { skipped: true, ..domain("d-2", "/w/api", "Api", vec![session("codex", "s3", Some("/w/api"))]) },
         ]);
-        let proposal = propose(&state, "/home/u", &[], &BTreeMap::new());
+        let proposal = propose_with(&state, "/home/u", &[], &BTreeMap::new(), &|key: &str| key == "/w/site");
         assert_eq!(proposal.len(), 2, "the skipped domain is not proposed");
         let site = proposal.iter().find(|a| a.domain_id == "d-1").unwrap();
         assert!(site.included && site.workspace_exists);
@@ -458,6 +486,24 @@ mod tests {
         assert!(!general.included, "the general agent starts unchecked");
         assert_eq!(general.workspace, "/home/u/moved-in/general");
         assert!(!general.workspace_exists);
+    }
+
+    #[test]
+    fn a_missing_domain_folder_falls_back_to_a_fresh_workspace() {
+        // The folder's spelling is a path, but no such directory is usable on this host (deleted, or from
+        // another machine): the proposal must not claim it exists, and falls back under the root instead.
+        let state = state(vec![domain("d-1", "/gone/old-site", "Old Site", vec![session("claude_code", "s1", Some("/gone/old-site"))])]);
+        let missing = propose_with(&state, "/home/u", &[], &BTreeMap::new(), &|_| false);
+        assert!(!missing[0].workspace_exists);
+        assert_eq!(missing[0].workspace, "/home/u/moved-in/old-site");
+        let present = propose_with(&state, "/home/u", &[], &BTreeMap::new(), &|_| true);
+        assert!(present[0].workspace_exists);
+        assert_eq!(present[0].workspace, "/gone/old-site");
+        // The real check agrees with the disk.
+        let dir = tempfile::tempdir().unwrap();
+        assert!(is_existing_dir(&dir.path().to_string_lossy()));
+        assert!(!is_existing_dir(&dir.path().join("nope").to_string_lossy()));
+        assert!(!is_existing_dir("general"), "a non-path key is never a workspace folder");
     }
 
     #[test]
