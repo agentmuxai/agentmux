@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-use super::no_card::{decide, Verdict, PERSON_ONLY_TAG};
+use super::no_card::{decide, holds_back, Verdict, PERSON_ONLY_TAG};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::uses::UseRequest;
@@ -214,9 +214,19 @@ fn a_place_an_agent_set_and_an_incognito_sign_in_no_longer_ask_and_a_frame_is_he
 }
 
 #[test]
-fn the_one_time_code_step_of_a_sign_in_always_asks() {
+fn the_one_time_code_step_of_a_sign_in_goes_ahead_on_a_reason_unless_the_login_is_held_back() {
     let s = store();
     let id = entry(&s, "login", &[], &[("site", SITE), ("username", "tester")]);
-    let code = UseRequest { silence_is_no: true, signin: true, kind: "login".into(), ..fill_use("nc-code-a", &id, SITE) };
-    assert_eq!(decide(&s, &code, NOW), Verdict::Card);
+    // The step as `Browser signin` with `part: "totp"` asks it: a login, a sign-in at its own site.
+    let code = UseRequest { signin: true, kind: "login".into(), ..fill_use("nc-code-a", &id, SITE) };
+    assert_eq!(decide(&s, &code, NOW), Verdict::Go, "on the agent's reason, with no card");
+    assert_eq!(decide(&s, &UseRequest { agent_reason: String::new(), ..code.clone() }, NOW), Verdict::NeedsReason, "a reason is required");
+    let elsewhere = UseRequest { origin: "https://other.example.org".into(), ..code.clone() };
+    assert_eq!(decide(&s, &elsewhere, NOW), Verdict::WrongPlace, "only at the site the login is saved for");
+    for tag in [PERSON_ONLY_TAG, "master"] {
+        let held = entry(&s, "login", &[tag], &[("site", SITE), ("username", "tester")]);
+        assert!(holds_back(&s, &held) && !holds_back(&s, &id), "{tag}");
+        let asked = UseRequest { silence_is_no: true, signin: true, kind: "login".into(), ..fill_use("nc-code-b", &held, SITE) };
+        assert_eq!(decide(&s, &asked, NOW), Verdict::Card, "{tag}: still asks, and silence is a no");
+    }
 }

@@ -1017,6 +1017,23 @@
     user-select: text;
 }
 
+// A code's seconds left reads as one phrase, whatever the pane's width.
+.vault-reveal-part [role="timer"] {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+// A one-time code is six to eight digits: it stays whole, and the pane's width goes to the rest.
+.vault-reveal-part[data-part="code"] .vault-reveal-value {
+    flex: 1 0 auto;
+    overflow-wrap: normal;
+    white-space: nowrap;
+}
+
+.vault-reveal-part[data-part="code"] .vault-reveal-label {
+    flex: 0 1 6em;
+}
+
 // Holds a use prompt's body and answers for its activity handlers, and is no
 // box of its own, so the modal lays them out as before. So is the group of
 // yeses, which only a card lays out (vault-request-card.scss).

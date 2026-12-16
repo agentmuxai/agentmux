@@ -23,6 +23,7 @@ pub mod card;
 pub mod card_fill;
 pub mod card_target;
 pub mod code_import;
+pub mod code_pace;
 pub mod expiry;
 pub mod files;
 pub mod generate;
@@ -228,6 +229,10 @@ pub struct VaultAgentEntry {
     /// A login the person shared with this agent's own browser profile (never with whom else, A8).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shared_with_you: bool,
+    /// A login that holds a one-time code key, so `Browser signin` with `part: "totp"` and a command's `<id>.totp` can make
+    /// its codes. Only that: the key is never shown. Absent when the login has none, or the Vault key can't be read now.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_code: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -805,6 +810,37 @@ pub fn reveal(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroi
     Ok(value)
 }
 
+/// The name the person's "Show code" and "Copy code" give the one-time code a login's key makes: a part of the use, not of the
+/// entry, so the same confirmation and pass as Reveal and Copy apply to it and the key itself is never what is given.
+pub const CODE_PART: &str = "code";
+
+/// The one-time code the login `id` makes now, for the person who just confirmed it is them (`pass`, for the part [`CODE_PART`]),
+/// and the seconds left in its step. Never reaches an agent: only the host's reveal and copy ask for it.
+pub fn reveal_code(store: &Store, id: &str, action: &str) -> Result<(zeroize::Zeroizing<String>, u64), String> {
+    if action != "revealed" && action != "copied" {
+        return Err(format!("unknown use {action:?}"));
+    }
+    let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
+    if row.kind != "login" || linked::is_backed_row(&row) {
+        return Err(format!("{} holds no one-time code key", row.label));
+    }
+    if !pass::spend(id, CODE_PART, action) {
+        let refused = if action == "copied" { "refused a copy" } else { "refused a reveal" };
+        record(store, &row.id, &row.label, PERSON, refused, CODE_PART, "refused");
+        return Err("the person hasn't confirmed it is them for this".to_string());
+    }
+    let key = seal::key(false)?;
+    let parts = seal::open(&key, &row.id, &row.sealed)?;
+    let seed = totp::Totp::parse(parts.get("totp").ok_or_else(|| format!("{} holds no one-time code key", row.label))?)?;
+    let now = now_ms() as u64 / 1000;
+    let code = seed.code_at(now)?;
+    if action == "revealed" {
+        store.vault_touch(&row.id, now_ms()).map_err(|e| e.to_string())?;
+        record(store, &row.id, &row.label, PERSON, action, CODE_PART, "done");
+    }
+    Ok((code, seed.seconds_left(now)))
+}
+
 /// For tests of other behaviour: `reveal` after the person's confirmation, as the host makes it.
 #[cfg(test)]
 pub(crate) fn reveal_confirmed(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroize::Zeroizing<String>, String> {
@@ -819,7 +855,7 @@ pub(crate) fn reveal_confirmed(store: &Store, id: &str, part: &str, action: &str
 /// only says it didn't happen.
 pub fn record_copy(store: &Store, id: &str, part: &str, done: bool) -> Result<(), String> {
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
-    if !kinds::kind(&row.kind).is_some_and(|k| k.parts.contains(&part)) {
+    if !kinds::kind(&row.kind).is_some_and(|k| k.parts.contains(&part) || (row.kind == "login" && part == CODE_PART)) {
         return Err(format!("{} has no part {part:?}", row.label));
     }
     if done {
@@ -957,9 +993,22 @@ fn backed_part(row: &VaultRow, part: &str) -> Result<zeroize::Zeroizing<String>,
     backed::value_of(row)
 }
 
+/// Whether `part` of a `kind` entry is a one-time code key, which makes codes and is never handed out as it is.
+pub fn is_code_part(kind: &str, part: &str) -> bool {
+    kind == "login" && part == "totp"
+}
+
 /// A part's value for a command: the current value, or the version `t` names
 /// (`id@previous`, a rotation's `id@pending`). Never returned to an agent.
 pub fn value_for_command(store: &Store, t: &FillTarget) -> Result<zeroize::Zeroizing<String>, String> {
+    // A login's `totp` part is a key: a command is given the code it makes now, never the key.
+    if is_code_part(t.kind, t.part) {
+        if t.version.is_some() {
+            return Err("a command is given the current one-time code, not an earlier key".to_string());
+        }
+        let key = value_for_fill(store, &t.id, t.created_at, t.part)?;
+        return totp::code_for_command(&key);
+    }
     let Some(which) = t.version else { return value_for_fill(store, &t.id, t.created_at, t.part) };
     let row = store.vault_get(&t.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", t.id))?;
     if row.created_at != t.created_at {
@@ -1076,6 +1125,8 @@ pub fn list_for_agent_as(store: &Store, agent: Option<&str>, uid: Option<&str>) 
     let vaults = store.vaults().map_err(|e| e.to_string())?;
     let rows = store.vault_list().map_err(|e| e.to_string())?;
     let mut links = link_ids(store, &rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>())?;
+    // Read once, and only if there is a login to ask about: a list of anything else never touches the key.
+    let key = rows.iter().any(|r| r.kind == "login").then(|| seal::key(false).ok()).flatten();
     Ok(rows
         .into_iter()
         .filter_map(|r| {
@@ -1089,7 +1140,8 @@ pub fn list_for_agent_as(store: &Store, agent: Option<&str>, uid: Option<&str>) 
             let source = source_link::for_agent(store, &r);
             let shared_with_you = uid.is_some_and(|u| shares::names(&signins::fields_of(&r), u));
             let link_id = links.remove(&r.id).unwrap_or_default();
-            Some(VaultAgentEntry { id: r.id, link_id, label: r.label, kind: r.kind, section, vault, expires, source, shared_with_you })
+            let has_code = r.kind == "login" && key.as_ref().and_then(|k| seal::open(k, &r.id, &r.sealed).ok()).is_some_and(|p| p.get("totp").is_some_and(|t| !t.trim().is_empty()));
+            Some(VaultAgentEntry { id: r.id, link_id, label: r.label, kind: r.kind, section, vault, expires, source, shared_with_you, has_code })
         })
         .collect())
 }

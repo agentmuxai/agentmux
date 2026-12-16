@@ -302,6 +302,18 @@ export async function revealVaultPart(id: string, part: string, label: string): 
     return res.value;
 }
 
+/** The part name the person's Show code and Copy code use: the one-time code a login's key makes now, not the key. */
+export const CODE_PART = "code";
+
+/** The login's one-time code of this moment and the seconds left in its step, after the person is confirmed. */
+export async function revealVaultCode(id: string, label: string): Promise<{ value: string; left: number | null }> {
+    const relay = getApi()?.approvals?.vaultReveal;
+    if (!relay) throw new Error("Show code needs the AgentMux desktop app.");
+    const res = (await relay({ id, part: CODE_PART, label })) as { value?: string; left_secs?: number };
+    if (typeof res?.value !== "string") throw new Error("AgentMux sent no code.");
+    return { value: res.value, left: typeof res.left_secs === "number" ? res.left_secs : null };
+}
+
 /** Copies one part's value on the host, which clears it later; the value never
  *  reaches this page. Answers how many seconds until it clears. */
 export async function copyVaultPart(id: string, part: string, label: string): Promise<number> {

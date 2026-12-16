@@ -21,7 +21,7 @@ import { EXPIRING_SOON_DAYS, expiryOf, formatWhen } from "./vault-format";
 import { CARD_BRANDS } from "./vault-card";
 import { kindsIn, SECTION_LABELS, vaultKind } from "./vault-kinds";
 import { kindIcon } from "./vault-kind-style";
-import { StatusPills } from "./vault-status-pills";
+import { CodeMark, StatusPills } from "./vault-status-pills";
 import { createDetailsCard, DetailsButton, DetailsPanel, newPanelId, type DetailsCard } from "./vault-details-card";
 import { entrySubtitle } from "./vault-subtitle";
 import { copyCheck, machineCopy, MachineCopyLine } from "./vault-source";
@@ -344,6 +344,7 @@ function EntryRow(props: { entry: VaultEntryInfo; s: EntriesState; containWithin
                     {entrySubtitle(e, entryDetails(e))}
                 </div>
                 <StatusPills entry={e} />
+                <CodeMark entry={e} />
                 <LinkedBadges entry={e} />
             </td>
             <EntryValue entry={e} />
