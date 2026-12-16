@@ -228,6 +228,41 @@ pub fn hello(ctx: &Ctx, caller: &str, collections: &[String]) -> Result<Vec<Held
     Ok(out)
 }
 
+/// A collection this machine would take the caller into at once, were it to ask.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offered {
+    pub collection: String,
+    pub kind: String,
+}
+
+/// `sync.offers`: the collections of a kind that joins without a person, which this machine is a member of, and the caller
+/// is not. Only for a caller that is proven to be the person's own machine: to any other, the answer is empty, as if there
+/// were none. A machine that was a member and was removed is not offered the collection again.
+pub fn offers(ctx: &Ctx, caller: &str) -> Result<Vec<Offered>, OpError> {
+    gate(ctx)?;
+    if !ctx.proof.auto_proven(caller) {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for (collection, chain) in ctx.chains.iter() {
+        let Ok(state) = chain.state(collection) else { continue };
+        if state.policy != Policy::AutoProven || !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
+            continue;
+        }
+        if !matches!(standing(ctx, collection, caller), Standing::Stranger) {
+            continue;
+        }
+        let kind = kind_of(ctx.conn, collection)?;
+        if AUTO_JOIN_KINDS.contains(&kind.as_str()) {
+            out.push(Offered { collection: collection.clone(), kind });
+        }
+        if out.len() >= MAX_NAMES {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullReq {
     pub collection: String,
@@ -671,7 +706,8 @@ pub fn found(conn: &Connection, chains: &mut BTreeMap<String, Chain>, keys: &dyn
     log::ensure_collection(conn, collection, kind, now_ms)?;
     let first = Entry::sign(private, collection, 1, None, Change::Found { member: me.clone(), policy }, &me.id).ok_or(OpError::Bad)?;
     let chain = Chain::from_entries(collection, vec![first]).map_err(|_| OpError::Bad)?;
-    chain_store::save(conn, collection, &chain)?;
+    // A savepoint, not a transaction of its own: a caller may keep the collection and what goes with it as one change.
+    atomically(conn, |c| Ok(chain_store::save_in(c, collection, &chain)?))?;
     chains.insert(collection.to_string(), chain);
     Ok(())
 }

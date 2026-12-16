@@ -143,7 +143,7 @@ fn audit(state: &AppState, who: &str, op: &str, proof: &str, result: &RemoteOpRe
     let ok = matches!(result.status, OpStatus::Done | OpStatus::Queued | OpStatus::PendingVeto);
     // A read of the Audit is no row in it, whatever the answer: the Audit asks again every few seconds while it is
     // shown, and a row (a refusal for a computer that does not share, say) would make it ask again at once.
-    if op == crate::backend::audit_query::peers::QUERY_OP {
+    if super::leaves_no_audit_row(op) {
         return;
     }
     let note = result.refused_reason.clone().or_else(|| result.result.get("error").and_then(|e| e.as_str()).map(str::to_string));

@@ -19,6 +19,7 @@ pub mod ops;
 pub mod record;
 pub mod round;
 pub mod seal;
+pub mod within;
 
 #[cfg(test)]
 mod kanban_tests;
