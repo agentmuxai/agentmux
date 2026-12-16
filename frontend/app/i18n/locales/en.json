@@ -7797,6 +7797,8 @@
     "launchCost.share": "Share",
     "launchCost.room": "{{tokens}} left before auto-compaction, at launch, on {{model}}.",
     "launchCost.itsModel": "its model",
+    "launchCost.withheld.one": "This agent is on a provider or route you trust less (limited). {{count}} Global Memory entry is not marked for limited providers, so it does not get it:",
+    "launchCost.withheld.other": "This agent is on a provider or route you trust less (limited). {{count}} Global Memory entries are not marked for limited providers, so it does not get them:",
     "browserNav.back": "Back",
     "browserNav.forward": "Forward",
     "browserNav.home": "Home: {{url}}",

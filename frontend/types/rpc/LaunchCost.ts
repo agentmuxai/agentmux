@@ -18,4 +18,10 @@ delivered_by_file: boolean, parts: Array<LaunchCostPart>,
 /**
  * Every part's tokens, summed.
  */
-total_tokens_est: number, };
+total_tokens_est: number, 
+/**
+ * For an agent on a limited provider or route: the Global Memory entries it was not given because they are not
+ * marked for limited providers (`kind` `withheld`, `via` `not_marked_for_limited`). Not in `parts` or the total.
+ * Empty for any other agent.
+ */
+withheld: Array<LaunchCostPart>, };
