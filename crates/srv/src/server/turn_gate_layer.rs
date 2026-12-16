@@ -15,8 +15,9 @@ use axum::response::{IntoResponse, Response};
 
 use super::caller::Caller;
 use super::AppState;
+use crate::backend::reactive::types::InjectionRequest;
 use crate::backend::turn_gate::{self, GateMode, Row, Verdict};
-use crate::backend::turn_gate_panel;
+use crate::backend::{turn_gate_panel, turn_gate_send};
 
 /// How much of a gated call's body is read to show it to the person: a call with more is refused as too large to be shown.
 const MAX_BODY: usize = 1024 * 1024;
@@ -124,6 +125,45 @@ pub(crate) async fn handle_check(State(state): State<AppState>, caller: Option<a
     axum::Json(body).into_response()
 }
 
+/// Whether `target` is the sender's lead, or the lead of its lead, up the seats.
+fn is_lead_of(state: &AppState, sender_uid: &str, target: &str) -> bool {
+    let target_uid = super::reactive::defined_here(&state.mstore, target).map(|(uid, _)| uid);
+    turn_gate_send::leads_include(sender_uid, target, target_uid.as_deref(), |id| crate::backend::agent_seat::effective_seat_by_id(&state.mstore, id).and_then(|seat| seat.lead))
+}
+
+/// A message of a marked agent that the gate holds (`enforce`) or counts (`shadow`), asked where the signed send is accepted, the one place
+/// that knows the sender's token: the answer to give instead of sending it, or none when it goes. A message to its lead, to the front door
+/// or to an agent that has messaged it goes; so does anything the person allowed once.
+pub(super) fn hold_send(state: &AppState, caller_uid: &str, req: &InjectionRequest) -> Option<serde_json::Value> {
+    hold_send_in(mode(state), state, caller_uid, req)
+}
+
+/// [`hold_send`] in `mode`.
+fn hold_send_in(mode: GateMode, state: &AppState, caller_uid: &str, req: &InjectionRequest) -> Option<serde_json::Value> {
+    if mode == GateMode::Off || caller_uid.is_empty() || req.forward_hops > 0 {
+        return None;
+    }
+    let block_id = super::availability_view::block_of_uid(state.reactive_handler, caller_uid)?;
+    let mark = turn_gate::mark_of(&block_id)?;
+    let files: Vec<&str> = req.files.iter().flatten().map(|f| f.name.as_str()).collect();
+    let facts = turn_gate_send::Facts { target: &req.target_agent, files: !files.is_empty(), carries_work: turn_gate_send::carries_work(req), is_lead: is_lead_of(state, caller_uid, &req.target_agent) };
+    let now = agentmux_common::time::now_ms_u64();
+    let row = turn_gate_send::row_of(&block_id, &facts, now)?;
+    turn_gate::note_refusal(row, &mark, mode == GateMode::Enforce);
+    if mode != GateMode::Enforce {
+        return None;
+    }
+    // What the person allows is this send: the same words to the same agent with the same files.
+    let call = serde_json::json!({ "target": req.target_agent, "message": req.message, "files": files });
+    let digest = turn_gate_panel::call_digest("POST", turn_gate_send::SEND_ROUTE, call.to_string().as_bytes());
+    if turn_gate_panel::take_grant(&block_id, &digest, now) {
+        return None;
+    }
+    let shown = format!("send to {} with {} file(s)", req.target_agent, files.len());
+    turn_gate_panel::refused(&block_id, row, &turn_gate_panel::clean_words(&shown), &digest);
+    Some(serde_json::json!({ "success": false, "refused": true, "needs_person": true, "error": turn_gate::NEEDS_PERSON, "request_id": req.request_id.clone().unwrap_or_default() }))
+}
+
 /// Whether no row can fit a call of this route, whatever its body says.
 fn classify_is_free(method: &str, path: &str) -> bool {
     turn_gate::classify(method, path) == Row::Free && !turn_gate::needs_body(method, path)
@@ -132,3 +172,7 @@ fn classify_is_free(method: &str, path: &str) -> bool {
 #[cfg(test)]
 #[path = "tests/turn_gate_layer_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/turn_gate_send_hold_tests.rs"]
+mod send_tests;
