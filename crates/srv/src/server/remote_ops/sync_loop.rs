@@ -30,7 +30,7 @@ use crate::backend::user_sync::members::Kind;
 use crate::backend::user_sync::rewind::Marks;
 use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
-use crate::backend::user_sync::{chain_store, log};
+use crate::backend::user_sync::{chain_store, log, status};
 use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_capture;
@@ -277,6 +277,10 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
         match done {
             Some(r) => {
                 report(target, &r);
+                status::note(&target.collection, &target.machine, agentmux_common::time::now_ms(), &r.ended, r.behind);
+                if r.rewound {
+                    name_the_machine_that_holds_more(&store, target);
+                }
                 if matches!(r.ended, Ended::Synced) {
                     contacted.insert((target.collection.clone(), target.machine.clone()));
                 }
@@ -358,6 +362,14 @@ async fn join_offered(state: &AppState, store: &Arc<Store>, wan: &Arc<WanIdentit
         Ok(Ok(Ok(_))) => tracing::info!(vault = %vault, peer = %peer.host, "sync: a Vault from another machine arrived, with no agent allowed"),
         Ok(Ok(Err(e))) => tracing::warn!(vault = %vault, peer = %peer.host, error = %e, "sync: a Vault from another machine did not arrive"),
         _ => {}
+    }
+}
+
+/// Notes which machine showed that it holds more of this machine's own records than this machine does, for the pane to name.
+fn name_the_machine_that_holds_more(store: &Store, target: &Target) {
+    let Ok(conn) = store.conn().lock() else { return };
+    if let Err(e) = log::note_peer_who(&conn, &target.collection, &target.machine) {
+        tracing::debug!(error = %e, "sync: could not note which machine holds more of this machine's records");
     }
 }
 

@@ -22,6 +22,7 @@ pub mod record;
 pub mod rewind;
 pub mod round;
 pub mod seal;
+pub mod status;
 pub mod vault_keys;
 pub mod within;
 
@@ -41,6 +42,8 @@ mod rewind_tests;
 mod round_tests;
 #[cfg(test)]
 mod seal_tests;
+#[cfg(test)]
+mod status_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
