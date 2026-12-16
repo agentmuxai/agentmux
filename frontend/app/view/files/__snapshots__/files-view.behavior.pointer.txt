@@ -8,7 +8,7 @@ contextmenu notPrevented=false selection={"names":["run.exe"],"focus":"run.exe",
 menu: ["Open","Open in Editor","Open with default app","Open Containing Folder","Cut","Copy","Copy path","Rename","Move to Trash","Delete permanently…"]
 openFolderInNewTab(["b1","/home/a/src",null])
 model.setStatus({"text":"Copied 2 paths","tone":"info"}, 2500)
-dialog: Delete "b.txt" permanently?This can't be undone: it skips the Trash.CancelDelete permanently
+dialog: ConfirmDelete "b.txt" permanently?This can't be undone: it skips the Trash.CancelDelete permanently
 empty list asks: false
 openInEditor(/home/a/a.md)
 clipboard: ["/home/a/b.txt\n/home/a/a.md","/home/a/b.txt"]

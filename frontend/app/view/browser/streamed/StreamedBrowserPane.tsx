@@ -150,7 +150,7 @@ export function StreamedBrowserPane(props: { model: BrowserViewModel }): JSX.Ele
                 {/* After the status, so a terminal error stays readable. Over the page, not above it: showing or dismissing it must not resize the page. */}
                 <Show when={pane.error()}>
                     <div class="streamed-notice">
-                        <Notice tone="warning" icon="triangle-exclamation" onDismiss={pane.dismissError}>
+                        <Notice tone="warning" onDismiss={pane.dismissError}>
                             {pane.error()}
                         </Notice>
                     </div>
@@ -158,7 +158,7 @@ export function StreamedBrowserPane(props: { model: BrowserViewModel }): JSX.Ele
                 {/* What the server did on the person's behalf (closed a window a page opened, dismissed a message box): which site, and what. */}
                 <Show when={!pane.error() && pane.notice()}>
                     <div class="streamed-notice">
-                        <Notice tone="accent" icon="circle-info" onDismiss={pane.dismissNotice}>
+                        <Notice tone="accent" onDismiss={pane.dismissNotice}>
                             {pane.notice()}
                         </Notice>
                     </div>

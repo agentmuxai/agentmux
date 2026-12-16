@@ -7,6 +7,7 @@ import { Component, JSX, Show, createSignal } from "solid-js";
 import { Modal, type ModalScope } from "./modal";
 import { Button } from "./ui";
 import { ModalBody, ModalFooter, ModalHeader } from "./modal-parts";
+import { type PromptClass, promptTone } from "./ui/prompt-class";
 
 // ── ConfirmModal preset ──────────────────────────────────────────────────────
 // Common "title + body + Cancel / Confirm" pattern. `destructive` makes
@@ -29,9 +30,13 @@ export interface ConfirmModalProps {
     cancelLabel?: string;              // default "Cancel"
     /** Destructive confirmation — red line button + initial focus on Cancel. */
     destructive?: boolean;
-    /** An agent waits on this answer: the filled attention button (ignored
-     *  when `destructive`). */
+    /**
+     * An agent waits on this answer. The button's tone is the class's (magenta is the Your turn class's alone), so this
+     * no longer changes how it looks; the class does.
+     */
     attention?: boolean;
+    /** The class of the question (default: Confirm when `destructive`, otherwise Allow): the header's label, icon and colour, and the button's tone. */
+    promptClass?: PromptClass;
     /** The answer is the person's own: agents' UI tool can't read or press it (see `Modal`). */
     operatorOnly?: boolean;
     onConfirm: () => void | Promise<void>;
@@ -40,6 +45,7 @@ export interface ConfirmModalProps {
 
 export const ConfirmModal: Component<ConfirmModalProps> = (props) => {
     const [pending, setPending] = createSignal(false);
+    const cls = (): PromptClass => props.promptClass ?? (props.destructive ? "confirm" : "allow");
     let cancelBtnRef: HTMLButtonElement | undefined;
 
     const handleConfirm = async () => {
@@ -63,7 +69,7 @@ export const ConfirmModal: Component<ConfirmModalProps> = (props) => {
             size="sm"
             initialFocus={() => (props.destructive ? (cancelBtnRef ?? null) : null)}
         >
-            <ModalHeader title={props.title} description={props.description} />
+            <ModalHeader title={props.title} description={props.description} promptClass={cls()} />
             <Show when={props.children}>
                 <ModalBody>{props.children}</ModalBody>
             </Show>
@@ -77,7 +83,7 @@ export const ConfirmModal: Component<ConfirmModalProps> = (props) => {
                     {props.cancelLabel ?? t("confirmModal.cancel")}
                 </Button>
                 <Button
-                    tone={props.destructive ? "danger" : props.attention ? "attention" : "accent"}
+                    tone={promptTone(cls())}
                     busy={pending()}
                     onClick={() => void handleConfirm()}
                 >
