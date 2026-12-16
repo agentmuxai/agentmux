@@ -45,7 +45,6 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { fireAndForget } from "@/util/util";
 import { ProtectedFolderGate } from "./editor-protected-gate";
 import { createEffect, createMemo, createRoot, createSignal, type Accessor } from "solid-js";
-import { themeForSurface } from "@/app/store/surface-theme";
 import { FileTreeModel } from "./file-tree-model";
 import { registerFileDropTarget } from "@/app/drag/file-drop";
 import { notifyDrop } from "@/app/drag/file-drop-actions";
@@ -222,8 +221,6 @@ export class EditorViewModel {
 
     /** The block's meta — the host context's, reactive. */
     meta: Accessor<MetaType | undefined>;
-    /** The pane's gated theme: follows the settled theme while on screen, held while hidden (spec §4.5). */
-    surfaceTheme: Accessor<string>;
     private ctx: PaneTabHostContext;
     zoomAtom!: Accessor<number>;
     /** The file tree's own zoom (`editor:tree_zoom`); the document's is `zoomAtom`. */
@@ -288,7 +285,6 @@ export class EditorViewModel {
         this.blockId = blockId;
 
         this.meta = ctx.meta;
-        this.surfaceTheme = themeForSurface(ctx.visibility);
 
         // Register this pane's slot in the slice.
         registerEditorPane(blockId);
