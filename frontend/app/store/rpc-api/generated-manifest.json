@@ -313,6 +313,14 @@
             "method": "AskSideQuestionCommand"
         },
         {
+            "command": "assistantact",
+            "method": "AssistantActCommand"
+        },
+        {
+            "command": "assistantscopes",
+            "method": "AssistantScopesCommand"
+        },
+        {
             "command": "attachments.cancel",
             "method": "AttachmentsCancelCommand"
         },
@@ -1078,6 +1086,10 @@
             "command": "listallagentidentities",
             "method": "ListAllAgentIdentitiesCommand",
             "send": "data ?? {}"
+        },
+        {
+            "command": "listassistants",
+            "method": "ListAssistantsCommand"
         },
         {
             "command": "listbackgroundtasks",
