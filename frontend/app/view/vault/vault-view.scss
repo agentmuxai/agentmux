@@ -1017,6 +1017,12 @@
     user-select: text;
 }
 
+// A code's seconds left reads as one phrase, whatever the pane's width.
+.vault-reveal-part [role="timer"] {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 // Holds a use prompt's body and answers for its activity handlers, and is no
 // box of its own, so the modal lays them out as before. So is the group of
 // yeses, which only a card lays out (vault-request-card.scss).
