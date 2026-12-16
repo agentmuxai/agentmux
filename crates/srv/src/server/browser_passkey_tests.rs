@@ -91,7 +91,7 @@ fn login_at(s: &Setup, site: &str, tags: &[&str]) -> String {
         label: "Intranet sign-in".into(),
         fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
         tags: tags.iter().map(|t| t.to_string()).collect(),
-        parts: vault::Parts([("password".to_string(), "correct horse".to_string())].into()),
+        parts: vault::seal::Parts([("password".to_string(), "correct horse".to_string())].into()),
     };
     vault::create(&s.state.identity_store, entry).unwrap()
 }
