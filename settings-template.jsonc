@@ -830,6 +830,14 @@
     // reads the recipient's whole context.
     // "message:refuse_bare_acks": true,
 
+    // The most messages that ask for an answer two agents may send each other in the window,
+    // with no person's message, Kanban action or leader's message in between; the next one is
+    // refused and both leaders are told. 0 turns the limit off.
+    // "message:exchange_limit_max": 12,
+
+    // The window, in minutes, for message:exchange_limit_max.
+    // "message:exchange_limit_window_minutes": 15,
+
     // Closing an agent's pane no longer stops the agent: it keeps running and can still be
     // messaged, until the idle and cap limits below stop it. Off by false, "false", "off",
     // "no", "0" or 0.

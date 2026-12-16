@@ -330,6 +330,7 @@ pub mod drone_approval;
 pub mod drone_wait;
 /// Replies that say nothing are not sent (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md).
 pub mod ack_policy;
+pub mod exchange_limit;
 pub mod jekt_seal;
 pub mod jekt_card;
 pub mod jekt_receipts;
