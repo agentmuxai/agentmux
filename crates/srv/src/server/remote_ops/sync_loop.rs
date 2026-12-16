@@ -265,7 +265,6 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
 
 /// Tells each machine on the LAN that is proven to be the person's own that this machine has a Vault to offer, so that it asks
 /// now (`sync.offers` with a knock; nothing is in the answer that it did not already give).
-#[allow(dead_code)]
 pub(crate) async fn knock_peers(state: &AppState) {
     let Some(slug) = fleet_sync::signer(state) else { return };
     for peer in seen_on_lan(state) {
