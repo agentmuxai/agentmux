@@ -291,28 +291,23 @@ export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
         <>
             {/* A provider with only a key (OpenRouter) has no sign-in link to wait for: its key box is the panel. */}
             <Show when={props.authUrl?.() || subject()?.keyOnly}>
-                {() => (
-                    // AgentQuestionPanel-style card chrome (border/bg/shadow) —
-                    // InAppLoginPanel itself ships with none, since its other
-                    // caller (ProviderLoginPanel, in Connectors)
-                    // already provides its own box. This is the one context
-                    // that renders it bare in normal document flow, so it
-                    // needs its own card here to read as a distinct prompt
-                    // instead of loose, unbordered text.
-                    <div class="agent-auth-panel-card">
-                        <InAppLoginPanel
-                            providerId={props.authProviderId ?? ""}
-                            providerLabel={PROVIDERS[props.authProviderId ?? ""]?.displayName ?? props.authProviderId ?? "provider"}
-                            authUrl={props.authUrl?.() || undefined}
-                            phase={toInAppLoginPhase(props.authUrl?.() || null, props.launchPhase?.() ?? null)}
-                            pasteCode={PROVIDERS[props.authProviderId ?? ""]?.pasteLoginCode !== false}
-                            onCancel={() => props.onCancelLogin?.()}
-                            onUseTerminal={() => props.onUseTerminal?.()}
-                            subject={subject() ?? undefined}
-                            keyEntry={keyEntry()}
-                        />
-                    </div>
-                )}
+                {/* AgentQuestionPanel-style card chrome (border/bg/shadow) — InAppLoginPanel itself ships with none, since its other
+                    caller (ProviderLoginPanel, in Connectors) already provides its own box. This is the one context that renders it
+                    bare in normal document flow, so it needs its own card here to read as a distinct prompt instead of loose,
+                    unbordered text. */}
+                <div class="agent-auth-panel-card">
+                    <InAppLoginPanel
+                        providerId={props.authProviderId ?? ""}
+                        providerLabel={PROVIDERS[props.authProviderId ?? ""]?.displayName ?? props.authProviderId ?? "provider"}
+                        authUrl={props.authUrl?.() || undefined}
+                        phase={toInAppLoginPhase(props.authUrl?.() || null, props.launchPhase?.() ?? null)}
+                        pasteCode={PROVIDERS[props.authProviderId ?? ""]?.pasteLoginCode !== false}
+                        onCancel={() => props.onCancelLogin?.()}
+                        onUseTerminal={() => props.onUseTerminal?.()}
+                        subject={subject() ?? undefined}
+                        keyEntry={keyEntry()}
+                    />
+                </div>
             </Show>
             <Show when={props.authNotice?.()}>
                 {(notice) => (
