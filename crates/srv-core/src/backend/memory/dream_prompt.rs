@@ -248,6 +248,64 @@ fn session_block(mark: &str, by: &str, name: &str, text: &str) -> String {
     format!("\n{mark} SESSION id={name} by={by}\n{text}\n{mark} END\n")
 }
 
+/// The offers that fit in `budget`, in the order given; each takes what its block costs. One that does not fit is named in
+/// `caps_hit` and stays open for a later pass.
+fn carry_offers<'a, 'o>(
+    offers: &'a [Offered<'o>],
+    mark: &str,
+    budget: &mut u64,
+    tk: &dyn Fn(&str) -> u64,
+    caps_hit: &mut Vec<String>,
+) -> Vec<&'a Offered<'o>> {
+    let mut carried = Vec::new();
+    for o in offers {
+        let cost = tk(&offer_block(mark, o));
+        if cost <= *budget {
+            *budget -= cost;
+            carried.push(o);
+        } else {
+            caps_hit.push(format!("offer omitted: {}", o.id));
+        }
+    }
+    carried
+}
+
+/// Sessions: the most recent text wins, so walk from the newest and keep what fits in `budget`, whole parts only, with the
+/// newest part cut at its start when it alone is too long. Returns what was kept, oldest first, and what it cost.
+fn carry_sessions(sessions: &[Source], mark: &str, budget: u64, bytes_per_token_tenths: u64, caps_hit: &mut Vec<String>) -> (Vec<Source>, u64) {
+    let tk = |text: &str| tokens_at(text, bytes_per_token_tenths);
+    let mut kept: Vec<Source> = Vec::new();
+    let mut used = 0u64;
+    for s in sessions.iter().rev() {
+        let text = s.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let left = budget.saturating_sub(used);
+        // What the block's own lines cost, counted with the text so the cap holds for the whole prompt.
+        let wrapper = tk(&session_block(mark, s.label, &s.name, ""));
+        if left <= wrapper {
+            caps_hit.push(format!("session omitted: {}", s.name));
+            continue;
+        }
+        if tk(text) + wrapper <= left {
+            used += tk(text) + wrapper;
+            kept.push(Source { label: s.label, name: s.name.clone(), text: text.to_string() });
+        } else {
+            // The newest end of the text, from a character boundary.
+            let fits = ((left - wrapper) * bytes_per_token_tenths / 10) as usize;
+            let from = text.len().saturating_sub(fits);
+            let from = (from..text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
+            let cut = text[from..].trim_start().to_string();
+            used += tk(&cut) + wrapper;
+            caps_hit.push(format!("session cut: {} (oldest part left out)", s.name));
+            kept.push(Source { label: s.label, name: s.name.clone(), text: cut });
+        }
+    }
+    kept.reverse();
+    (kept, used)
+}
+
 /// Assemble the prompt, within `caps`.
 pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     for s in input.sessions {
@@ -279,16 +337,7 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
 
     // The offers come before the rest: they are few and short (an offer is at most 2,000 characters), and what is decided about
     // one is the reason the pass runs. An offer that does not fit is named and stays open for a later pass.
-    let mut carried_offers: Vec<&Offered<'_>> = Vec::new();
-    for o in input.offers {
-        let cost = tk(&offer_block(&mark, o));
-        if cost <= budget {
-            budget -= cost;
-            carried_offers.push(o);
-        } else {
-            caps_hit.push(format!("offer omitted: {}", o.id));
-        }
-    }
+    let carried_offers = carry_offers(input.offers, &mark, &mut budget, &tk, &mut caps_hit);
 
     // The files, pinned ones first: the index, then every other index and conflict copy. What a merge is about is never
     // left out for being old (the first real test lost the one file the index said to merge to the cap). The rest follow
@@ -304,37 +353,7 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     // Session text yields to the pinned files: it takes its share, but never what they need.
     let session_budget = (budget * caps.session_share_pct.min(100) / 100).min(budget.saturating_sub(pin_cost));
 
-    // Sessions: the most recent text wins, so walk from the newest and keep what fits, whole parts only, with the
-    // newest part cut at its start when it alone is too long.
-    let mut kept: Vec<Source> = Vec::new();
-    let mut used = 0u64;
-    for s in input.sessions.iter().rev() {
-        let text = s.text.trim();
-        if text.is_empty() {
-            continue;
-        }
-        let left = session_budget.saturating_sub(used);
-        // What the block's own lines cost, counted with the text so the cap holds for the whole prompt.
-        let wrapper = tk(&session_block(&mark, s.label, &s.name, ""));
-        if left <= wrapper {
-            caps_hit.push(format!("session omitted: {}", s.name));
-            continue;
-        }
-        if tk(text) + wrapper <= left {
-            used += tk(text) + wrapper;
-            kept.push(Source { label: s.label, name: s.name.clone(), text: text.to_string() });
-        } else {
-            // The newest end of the text, from a character boundary.
-            let fits = ((left - wrapper) * caps.bytes_per_token_tenths / 10) as usize;
-            let from = text.len().saturating_sub(fits);
-            let from = (from..text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
-            let cut = text[from..].trim_start().to_string();
-            used += tk(&cut) + wrapper;
-            caps_hit.push(format!("session cut: {} (oldest part left out)", s.name));
-            kept.push(Source { label: s.label, name: s.name.clone(), text: cut });
-        }
-    }
-    kept.reverse();
+    let (kept, used) = carry_sessions(input.sessions, &mark, session_budget, caps.bytes_per_token_tenths, &mut caps_hit);
 
     // Files, in the order above, while the budget holds. A file that does not fit is named, and a later, smaller one may
     // still fit.
