@@ -1,0 +1,91 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// An agent that needs the person, as a card in its pane: the question card's chrome, so the kinds of request above the
+// composer read as one set (docs/specs/SPEC_SENSITIVE_JEKT_TURN_GATE_2026_11_26.md §5).
+
+@use "../styles/attention-card" as *;
+
+.turn-gate-card {
+    @include attention-card;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    min-height: 0;
+    container-type: inline-size;
+}
+
+.turn-gate-title {
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.turn-gate-body {
+    min-height: 0;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+
+    p {
+        margin: 0 0 var(--space-2);
+    }
+}
+
+.turn-gate-from {
+    color: var(--warning-text-color);
+}
+
+.turn-gate-calls {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.turn-gate-call {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+}
+
+.turn-gate-times {
+    color: var(--secondary-text-color);
+}
+
+.turn-gate-summary {
+    flex: 1 1 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+}
+
+.turn-gate-call-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    flex: 1 1 100%;
+}
+
+.turn-gate-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-shrink: 0;
+}
+
+.turn-gate-clear-help {
+    flex: 1 1 12em;
+    margin: 0;
+    color: var(--secondary-text-color);
+}

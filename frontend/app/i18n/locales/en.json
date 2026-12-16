@@ -8910,5 +8910,19 @@
     "moveIn.ongoing.stop": "Turn off",
     "moveIn.ongoing.error": "The last check failed: {{error}}",
     "moveIn.ongoing.lastRun": "Last check imported {{imported}} sessions ({{failed}} failed).",
-    "moveIn.ongoing.store": "Keep importing {{store}}"
+    "moveIn.ongoing.store": "Keep importing {{store}}",
+    "turnGate.label": "An agent that needs you",
+    "turnGate.title": "This agent is paused until you answer",
+    "turnGate.from": "A message AgentMux could not prove reached this agent: from {{from}}, trust: {{trust}}. Until you answer here, its dangerous calls wait for you.",
+    "turnGate.nothingYet": "Nothing has been refused yet.",
+    "turnGate.waiting": "Calls waiting for you:",
+    "turnGate.times.one": "asked once",
+    "turnGate.times.other": "asked {{count}} times",
+    "turnGate.allow": "Allow this call",
+    "turnGate.deny": "Don't allow",
+    "turnGate.clear": "Clear the mark",
+    "turnGate.clearHelp": "Clear the mark lets this agent go on with every call. Read what marked it first.",
+    "turnGate.summary": "Agent needs you",
+    "turnGate.notification": "An agent that a message AgentMux could not prove reached is waiting for you",
+    "turnGate.what": "needs you before it goes on"
 }

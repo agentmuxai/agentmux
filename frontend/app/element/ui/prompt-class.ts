@@ -74,6 +74,8 @@ export const PROMPT_CARDS = {
     // The model server changed (an Undo for a while): it happened, and the person is told.
     "agent.endpoint-notice": "notice",
     "agent.shutdown": "confirm",
+    // An agent that a message AgentMux could not prove reached, paused until the person answers (its dangerous calls wait).
+    "agent.turn-gate": "confirm",
     "app.upgrade": "confirm",
     "desktop.request": "confirm",
     "widget.install": "allow",
