@@ -85,3 +85,11 @@ fn a_command_gets_a_code_that_is_not_the_seed() {
     assert!(code.len() == 6 && code.chars().all(|c| c.is_ascii_digit()), "{code:?}");
     assert!(code_for_command("not base32 !").is_err());
 }
+
+#[test]
+fn a_link_with_no_label_is_read_and_a_steam_key_is_refused_with_its_reason() {
+    assert!(Totp::parse("otpauth://totp?secret=JBSWY3DP&digits=6").is_ok(), "some exports write a link with no label");
+    for steam in ["steam://JBSWY3DPEHPK3PXP", "otpauth://totp/Steam:me?secret=JBSWY3DPEHPK3PXP&encoder=steam"] {
+        assert_eq!(Totp::parse(steam).err().as_deref(), Some(STEAM), "{steam}");
+    }
+}
