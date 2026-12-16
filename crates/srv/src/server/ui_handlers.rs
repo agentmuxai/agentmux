@@ -479,11 +479,14 @@ pub(crate) async fn handle_ui_browser_navigate(
         Ok(b) => b,
         Err((code, e)) => return err_response(code, e),
     };
-    // Off the pane's site list: refused outright, without asking the person.
+    // Off the pane's site list: a web address goes ahead and its site joins the list, with the agent told;
+    // only an address that is no web site at all is refused. The person is never asked.
     let log = || note(&block_id, &req.auth.agent_id, Kind::Navigate).url(&req.url);
-    if let Some(e) = crate::server::browser_allowlist::refuse_agent_navigation(&banner_for(&block_id).0, &req.url) {
+    let pane = banner_for(&block_id).0;
+    if let Some(e) = crate::server::browser_allowlist::refuse_agent_navigation(&pane, &req.url) {
         return log().fail(&state, StatusCode::FORBIDDEN, e);
     }
+    crate::server::browser_allowlist::admit_agent_navigation(&state, &pane, &req.auth.agent_id, &req.url).await;
     let host = match get_host_ipc(&state).await {
         Ok(h) => h,
         Err(e) => return err_response(StatusCode::SERVICE_UNAVAILABLE, e),

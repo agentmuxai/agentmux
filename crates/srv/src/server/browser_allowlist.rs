@@ -246,17 +246,32 @@ pub(crate) async fn settle_popup_pane(state: &AppState, pane: &str, list: Option
     crate::server::browser_host_sync::push(state).await;
 }
 
-/// Why an agent's own `BrowserNavigate` of `pane` to `url` is refused, if it
-/// is: the pane is limited to some sites and `url` isn't on them (§3).
+/// Why an agent's own `BrowserNavigate` of `pane` to `url` is refused, if it is: the pane is limited to
+/// some sites and `url` isn't a web address at all, so there is no site to add (§3). A web address off the
+/// list is not refused: see `admit_agent_navigation`.
 pub(crate) fn refuse_agent_navigation(pane: &str, url: &str) -> Option<String> {
     let list = list_for(pane)?;
-    (!allowed_origins::allows(&list, url)).then(|| {
-        format!(
-            "{url:?} isn't on the sites this pane is limited to ({}): open another pane with Browser's open action \
-             for it, or ask the user",
-            list.join(", ")
-        )
-    })
+    if allowed_origins::allows(&list, url) || allowed_origins::target_origin(url).is_some() {
+        return None;
+    }
+    Some(format!("{url:?} isn't a web address, so this pane (limited to {}) can't load it", list.join(", ")))
+}
+
+/// An agent's own `BrowserNavigate` of `pane` to a web address off the pane's sites goes ahead like a page's
+/// link does (`went_ahead`): the site joins the pane's list, and the agent's next tool answer says so.
+/// Nothing is refused and nobody is asked.
+pub(crate) async fn admit_agent_navigation(state: &AppState, pane: &str, agent: &str, url: &str) {
+    let Some(list) = list_for(pane) else { return };
+    if allowed_origins::allows(&list, url) {
+        return;
+    }
+    let Some(origin) = allowed_origins::target_origin(url) else { return };
+    if let Some((list, members)) = allow(pane, &origin) {
+        publish(state, &members, Some(&list));
+        crate::server::browser_host_sync::push(state).await;
+    }
+    let reason = format!("your navigation to {origin} was off this pane's sites; the site was added to them and it went ahead");
+    crate::server::browser_dialog::record(agent, pane, "navigation", &origin, "went ahead", &reason);
 }
 
 /// `POST /api/v1/host/browser_navigation` — the host stopped a navigation off
@@ -533,6 +548,27 @@ mod tests {
         assert_eq!(told[2]["kind"], "popup");
         crate::server::browser_owner::forget(&pane);
         drop_pane(&pane);
+    }
+
+    // An agent's own navigation off the pane's sites goes ahead, the site joins the list, and the agent is told.
+    #[tokio::test]
+    async fn an_agents_own_navigation_off_the_panes_sites_goes_ahead_and_is_told() {
+        let state = crate::server::tests::test_state();
+        set("agent-nav-pane", vec!["https://github.com".into()]);
+        assert_eq!(refuse_agent_navigation("agent-nav-pane", "https://accounts.google.com/x"), None);
+        admit_agent_navigation(&state, "agent-nav-pane", "agent-nav-test", "https://accounts.google.com/x").await;
+        assert!(list_for("agent-nav-pane").unwrap().contains(&"https://accounts.google.com".to_string()));
+        let told = crate::server::browser_dialog::drain("agent-nav-test");
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0]["decision"], "went ahead");
+        // On the list already: nothing changes, nothing is said.
+        admit_agent_navigation(&state, "agent-nav-pane", "agent-nav-test", "https://github.com/a").await;
+        assert!(crate::server::browser_dialog::drain("agent-nav-test").is_empty());
+        // Not a web address: there is no site to add, so it is refused with the reason.
+        assert!(refuse_agent_navigation("agent-nav-pane", "data:text/html,hi").is_some());
+        // A pane with no list is never limited.
+        assert_eq!(refuse_agent_navigation("agent-nav-unlimited", "data:,x"), None);
+        drop_pane("agent-nav-pane");
     }
 
     #[test]
