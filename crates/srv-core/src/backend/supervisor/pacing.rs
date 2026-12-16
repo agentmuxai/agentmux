@@ -38,6 +38,17 @@ impl Budget {
         Ok(self.next)
     }
 
+    /// The milliseconds until a slot is free under `cap` (`cap` 0 is no cap), or `None` when one is free now.
+    pub fn wait_for_room(&self, now_ms: u64, cap: u32) -> Option<u64> {
+        let live: Vec<u64> = self.sent.iter().map(|(_, t)| *t).filter(|t| now_ms.saturating_sub(*t) < HOUR_MS).collect();
+        if cap == 0 || live.len() < cap as usize {
+            return None;
+        }
+        // The slot that frees first is the oldest one.
+        let oldest = live.iter().copied().min().unwrap_or(now_ms);
+        Some((oldest + HOUR_MS).saturating_sub(now_ms))
+    }
+
     /// How many continuations went in the hour before `now_ms`.
     pub fn sent_in_hour(&self, now_ms: u64) -> usize {
         self.sent.iter().filter(|(_, t)| now_ms.saturating_sub(*t) < HOUR_MS).count()
@@ -52,15 +63,21 @@ impl Budget {
     }
 }
 
+/// The start of the sentence a pane shows while the fleet budget stops it (`budget_reached`).
+pub const BUDGET_REACHED: &str = "Fleet budget reached:";
+
 /// The sentence a pane shows when the fleet budget stops its judgement or continuation: what was spent in the
 /// last hour (judge calls and continuations), the cap, and when there is room again.
 pub fn budget_reached(sent: usize, cap: u32, wait_ms: u64) -> String {
     let minutes = wait_ms.div_ceil(60_000).max(1);
     let noun = if sent == 1 { "judge call or continuation" } else { "judge calls and continuations" };
     format!(
-        "Fleet budget reached: {sent} {noun} in the last hour (the cap is {cap}). It can go on again in about {minutes} min."
+        "{BUDGET_REACHED} {sent} {noun} in the last hour (the cap is {cap}). It can go on again in about {minutes} min."
     )
 }
+
+/// How long after the budget frees a paused turn is judged again, so the freed slot is surely there.
+pub const BUDGET_RETRY_MARGIN_MS: u64 = 2_000;
 
 /// The longest the wait before a continuation grows to, in seconds (a cooldown set higher is left as it is).
 pub const BACKOFF_MAX_SECS: u32 = 600;
@@ -205,6 +222,19 @@ mod tests {
             b.spend(t, 10).unwrap();
         }
         assert!(b.spend(10, 3).is_err());
+    }
+
+    #[test]
+    fn a_paused_turn_waits_for_the_oldest_slot_to_free() {
+        let mut budget = Budget::default();
+        assert_eq!(budget.wait_for_room(0, 2), None, "room now");
+        budget.spend(1_000, 2).unwrap();
+        assert_eq!(budget.wait_for_room(1_500, 2), None, "one of two used");
+        budget.spend(5_000, 2).unwrap();
+        assert_eq!(budget.wait_for_room(6_000, 2), Some(HOUR_MS - 5_000), "the oldest was at 1 s");
+        assert_eq!(budget.wait_for_room(6_000, 0), None, "no cap");
+        assert_eq!(budget.wait_for_room(1_000 + HOUR_MS, 2), None, "the oldest has aged out");
+        assert!(budget_reached(2, 2, 3_000).starts_with(BUDGET_REACHED), "the sentence a retry looks for");
     }
 
     #[test]

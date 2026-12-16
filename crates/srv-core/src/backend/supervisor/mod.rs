@@ -20,6 +20,7 @@
 pub mod caps;
 pub mod control;
 pub mod judge;
+mod lead_note;
 pub mod message;
 pub mod pacing;
 pub mod policy;
