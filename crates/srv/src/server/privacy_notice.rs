@@ -40,7 +40,7 @@ fn is_repo_key(repo: &str) -> bool {
 
 /// Whether `repo` is a public GitHub repository. Anything else (a private one, one that does not exist, a name that is
 /// no repository, a lookup that failed) counts as private: the notice errs toward telling.
-async fn is_public(state: &AppState, repo: &str) -> bool {
+pub(crate) async fn is_public(state: &AppState, repo: &str) -> bool {
     if !is_repo_key(repo) {
         return false;
     }
@@ -64,6 +64,15 @@ async fn is_public(state: &AppState, repo: &str) -> bool {
         cache.insert(key, (public, Instant::now()));
     }
     public
+}
+
+/// What a limited agent is told when it asks AgentMux for a GitHub credential for a repository that is not public: why,
+/// and how to change it (spec section 6, the one exact refusal).
+pub(crate) fn refusal(owner: &str, repo: &str) -> String {
+    format!(
+        "This agent is on a provider or route you trust less (limited), and {owner}/{repo} is not public, so AgentMux does not give it a GitHub credential for it. \
+         To allow it, set the level of the agent's provider or route higher in Settings, Advanced, Privacy level."
+    )
 }
 
 /// The kinds the person treats as private, lower-cased.
@@ -150,6 +159,12 @@ mod tests {
         assert_eq!(kind.len(), 1);
         assert!(kind[0].contains("\"vault\""), "{kind:?}");
         assert_eq!(sentences("Dee", "vault", "acme/app", true, &kinds).len(), 2);
+    }
+
+    #[test]
+    fn the_refusal_names_the_repository_and_the_setting_to_change() {
+        let text = refusal("acme", "app");
+        assert!(text.contains("acme/app") && text.contains("Privacy level") && text.contains("limited"), "{text}");
     }
 
     #[test]
