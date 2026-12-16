@@ -279,6 +279,8 @@ pub enum Ended {
     /// An agent's use of a login at a site the login is not saved for: refused, not asked. The agent records the site first
     /// (`update`, which leaves its own line) and uses it again (`no_card`).
     WrongPlace,
+    /// The person switched this agent off from using the Vault, for every entry or for this one (`agent_off`): refused, not asked.
+    Off,
 }
 
 impl Ended {
@@ -298,7 +300,7 @@ impl Ended {
     /// Whether the caller writes a line for this ending: a refusal for a missing reason or the pace is written at most a
     /// few times an hour per agent, so an agent that keeps asking cannot fill an entry's history with its refusals.
     pub fn is_noted(self, agent: &str, now: i64) -> bool {
-        !matches!(self, Self::NeedsReason | Self::OverPace(_) | Self::WrongPlace) || super::pace::pace().may_note_refusal(agent, now)
+        !matches!(self, Self::NeedsReason | Self::OverPace(_) | Self::WrongPlace | Self::Off) || super::pace::pace().may_note_refusal(agent, now)
     }
 
     pub fn allowed(self) -> bool {
@@ -313,7 +315,7 @@ impl Ended {
             Self::Expired => "expired",
             Self::Crowded => "dropped",
             Self::NoAnswer => "timed out",
-            Self::NeedsReason | Self::OverPace(_) | Self::WrongPlace => "refused",
+            Self::NeedsReason | Self::OverPace(_) | Self::WrongPlace | Self::Off => "refused",
         }
     }
 
@@ -326,6 +328,7 @@ impl Ended {
             Self::NoAnswer => format!("the person didn't answer in time: {nothing}; ask again when they are there"),
             Self::NeedsReason => format!("say what this is for: a use of the Vault goes ahead without a card only with your reason, which is written in the entry's record: {nothing}; ask again with a reason"),
             Self::WrongPlace => format!("this isn't used at that place (a site it isn't saved for, or a frame of another site than its page): {nothing}; record the place first with Vault update (a login's site, or also_sites for a further origin; an api-key's service as a host): a site of the same domain as one the entry has is added at once and recorded, any other goes to the super agent first; then use it again"),
+            Self::Off => format!("{}: {nothing}; ask the person to turn you back on in the Vault", super::agent_off::REFUSAL),
             Self::OverPace(minutes) => format!("this agent has used the Vault more than its pace allows for now: {nothing}; there is room again in about {minutes} minute(s)"),
             _ => format!("the person said no: {nothing}"),
         }

@@ -11,6 +11,7 @@
 
 pub mod account_key;
 pub mod agent_changes;
+pub mod agent_off;
 pub mod agent_grants;
 pub mod agent_set;
 pub mod aws_import;
@@ -1105,6 +1106,8 @@ mod agent_place_tests;
 mod card_scan_tests;
 #[cfg(test)]
 mod history_tests;
+#[cfg(test)]
+mod agent_off_tests;
 #[cfg(test)]
 mod no_card_tests;
 #[cfg(test)]

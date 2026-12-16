@@ -739,3 +739,24 @@ async fn an_import_with_a_bad_column_mapping_or_a_key_file_that_is_not_base64_is
     assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.to_string().contains("wasn't passed on intact"), "{body}");
 }
+
+// The person's switch for an agent is the window's: the host's token reaches it, the agent route and a guess do not, and
+// the list shows an agent turned off even with no line of its own.
+#[tokio::test]
+async fn the_switch_that_turns_an_agent_off_is_the_hosts_and_the_list_shows_it() {
+    let app = app().await;
+    let off = json!({ "op": "agent_use_off", "agent": "switch-a" });
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[], off.clone())).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = send(&app, post("/api/v1/vault", &[], off.clone())).await;
+    assert_ne!(s, StatusCode::OK, "the agent route does not reach the switch: {body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], off)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let (_, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "agent_use_list" }))).await;
+    let listed = body["data"]["agents"].as_array().cloned().unwrap_or_default();
+    assert!(listed.iter().any(|a| a["agent"] == "switch-a" && a["off"] == true), "{body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "agent_use_on", "agent": "switch-a" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let (_, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "agent_use_list" }))).await;
+    assert!(!body["data"]["agents"].as_array().cloned().unwrap_or_default().iter().any(|a| a["agent"] == "switch-a"), "{body}");
+}

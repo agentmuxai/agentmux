@@ -66,6 +66,8 @@ pub enum Verdict {
     OverPace(String, u32),
     /// A login at a site it was not saved for: refused, with the way to record the site.
     WrongPlace,
+    /// The person switched this agent off, for every entry or for this one: refused, whatever the entry.
+    Off,
 }
 
 /// The part of the rule that reads only the request: an agent's plain use of a secret that exists.
@@ -121,6 +123,9 @@ fn destination_ok(req: &UseRequest, row: &VaultRow) -> bool {
 
 /// Decides `req` (a use an agent asks for) at `now` (ms). Counts it against the agent's pace when it goes ahead.
 pub fn decide(store: &Store, req: &UseRequest, now: i64) -> Verdict {
+    if super::agent_off::refuses(store, req) {
+        return Verdict::Off;
+    }
     if std::env::var_os(ASK_EVERY_USE_ENV).is_some() || off_in_this_build() || !plain_use(req) {
         return Verdict::Card;
     }

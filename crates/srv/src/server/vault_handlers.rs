@@ -466,6 +466,16 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "hold_use" => hold_use(&body),
         "grants" => op_grants(store),
         "revoke_grant" => op_revoke_grant(store, &body),
+        // The agents that have used the Vault lately, and the person's switch for each (the window's, never an agent's).
+        "agent_use_list" => Ok((json!({ "agents": vault::agent_off::list(store, agentmux_common::time::now_ms()) }), false)),
+        "agent_use_off" => {
+            vault::agent_off::turn_off(store, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"), agentmux_common::time::now_ms())?;
+            Ok((json!({}), true))
+        }
+        "agent_use_on" => {
+            vault::agent_off::turn_on(store, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"))?;
+            Ok((json!({}), true))
+        }
         "on_screen" => op_on_screen(store, &body),
         "activity" => {
             let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(200);
