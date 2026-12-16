@@ -246,7 +246,7 @@ pub fn make(store: &Store, plan: &Plan, agent: &str) -> Result<Imported, String>
     let entry = NewEntry { kind: kind.to_string(), label: label.clone(), fields: fields.clone(), tags: Vec::new(), parts: Parts::default() };
     let (id, label) = insert_unrecorded(store, entry, vault_id)?;
     note(store, plan, &id, &label, agent, "done");
-    Ok(Imported { id, label, vault: plan.vault_name.clone() })
+    Ok(Imported { id, label, vault: plan.vault_name.clone(), held: Vec::new() })
 }
 
 /// What a check found at one of a linked entry's other places.
