@@ -23,12 +23,15 @@ const TABLES: [(&str, &str); 10] = [
 
 /// Removes everything of `collection` the layer holds on this machine. A table that was never made holds nothing.
 pub fn forget_collection(conn: &Connection, collection: &str) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    for (table, column) in TABLES {
-        let made = tx.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", params![table], |_| Ok(())).is_ok();
-        if made {
-            tx.execute(&format!("DELETE FROM {table} WHERE {column} = ?1"), params![collection])?;
+    // What is deleted is overwritten, so a key or a record does not stay on a free page.
+    super::vault_keys::overwriting(conn, || {
+        let tx = conn.unchecked_transaction()?;
+        for (table, column) in TABLES {
+            let made = tx.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", params![table], |_| Ok(())).is_ok();
+            if made {
+                tx.execute(&format!("DELETE FROM {table} WHERE {column} = ?1"), params![collection])?;
+            }
         }
-    }
-    tx.commit()
+        tx.commit()
+    })
 }

@@ -26,8 +26,9 @@ fn with_identity() -> AppState {
     let wan = std::sync::Arc::new(wan_identity::WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
     wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
     state.mstore.set_wan_identity(wan);
-    // These tests are about the ops; Vault sync is on in them unless a test turns it off.
+    // These tests are about the ops; Vault sync is on in them unless a test turns it off, and the Vault key has been read.
     set_vault_sync(&state, true);
+    crate::backend::vault::seal::use_test_key();
     state
 }
 
@@ -428,4 +429,22 @@ async fn while_vault_sync_is_off_no_path_makes_a_collection_a_key_or_a_log_row_f
     for table in ["db_sync_collections", "db_sync_keys", "db_sync_log", "db_vault_sharing"] {
         assert_eq!(sync_rows(&state, table), 0, "{table}");
     }
+}
+
+#[tokio::test]
+async fn a_vault_collection_is_told_locked_not_not_member_before_the_vault_key_is_read() {
+    let state = with_identity();
+    let p = peer();
+    collection_with_peer(&state, "vault", &p);
+    let wan = state.mstore.wan_identity().unwrap();
+    let ask = |on, unlocked| with_ctx(&state.id_store, &wan, false, |ctx| closed_to_vaults(ctx, VaultGate { on, unlocked }, C)).unwrap();
+    assert_eq!(ask(true, false), Err(OpError::Locked), "the caller is asked to come back, and learns nothing about membership");
+    assert_eq!(ask(true, true), Ok(()));
+    assert_eq!(ask(false, true), Err(OpError::NotMember), "off is answered as a collection this machine does not hold");
+    assert_eq!(ask(false, false), Err(OpError::NotMember));
+    // Another kind of collection does not need the Vault key.
+    let other = with_identity();
+    collection_with_peer(&other, "kanban", &p);
+    let wan = other.mstore.wan_identity().unwrap();
+    assert_eq!(with_ctx(&other.id_store, &wan, false, |ctx| closed_to_vaults(ctx, VaultGate { on: true, unlocked: false }, C)).unwrap(), Ok(()));
 }

@@ -20,6 +20,7 @@ pub mod ops;
 pub mod record;
 pub mod round;
 pub mod seal;
+pub mod vault_keys;
 pub mod within;
 
 #[cfg(test)]
@@ -38,3 +39,5 @@ mod round_tests;
 mod seal_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vault_keys_tests;

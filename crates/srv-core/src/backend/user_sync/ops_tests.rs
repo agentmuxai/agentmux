@@ -703,7 +703,7 @@ fn every_request_and_answer_survives_json_and_a_record_still_verifies_after_it()
 
 #[test]
 fn a_refusal_carries_a_code_of_its_own_and_a_batch_at_its_largest_fits_the_wire_limit() {
-    let all = [OpError::NotActive, OpError::NotMember, OpError::TooBig, OpError::Bad, OpError::NoKey, OpError::Db("x".into())];
+    let all = [OpError::NotActive, OpError::NotMember, OpError::Locked, OpError::TooBig, OpError::Bad, OpError::NoKey, OpError::Db("x".into())];
     let mut codes: Vec<&str> = all.iter().map(|e| e.code()).collect();
     codes.sort();
     codes.dedup();

@@ -496,3 +496,10 @@ fn a_chain_over_the_cap_comes_over_in_batches_both_ways() {
         assert_eq!(a.chains[C].entries, b.chains[C].entries, "long_asks {long_asks}");
     }
 }
+
+#[test]
+fn a_peer_that_says_it_is_locked_is_asked_again_later_and_is_not_read_as_having_removed_this_machine() {
+    use super::round::{stop, CallError};
+    assert_eq!(stop(CallError::Refused("locked".into())), Ended::PeerIdle);
+    assert_eq!(stop(CallError::Refused("not_member".into())), Ended::NotAMemberThere);
+}

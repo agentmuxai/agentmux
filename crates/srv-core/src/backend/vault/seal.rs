@@ -229,6 +229,34 @@ pub fn seal(key: &Key, entry_id: &str, parts: &Parts) -> Result<Vec<u8>, String>
     Ok(out)
 }
 
+/// Seals `plain` under the Vault key for `context` (what it belongs to: a sync collection's key and its epoch). The same cipher
+/// and layout as an entry's value, with associated data of its own, so a sealed value of one kind never opens as the other.
+pub fn seal_bytes(key: &Key, context: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
+    let mut nonce = [0u8; NONCE_LEN];
+    SystemRandom::new().fill(&mut nonce).map_err(|_| "the system's random source failed".to_string())?;
+    let mut buf = Zeroizing::new(plain.to_vec());
+    aead_key(key)
+        .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(format!("agentmux-vault-bytes-v1:{context}").into_bytes()), &mut *buf)
+        .map_err(|_| "sealing failed".to_string())?;
+    let mut out = Vec::with_capacity(1 + NONCE_LEN + buf.len());
+    out.push(FORMAT_V1);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&buf);
+    Ok(out)
+}
+
+/// Opens what [`seal_bytes`] sealed for `context`; fails on any change to it, on another context and on another Vault key.
+pub fn open_bytes(key: &Key, context: &str, sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    if sealed.len() < 1 + NONCE_LEN || sealed[0] != FORMAT_V1 {
+        return None;
+    }
+    let nonce = Nonce::try_assume_unique_for_key(&sealed[1..1 + NONCE_LEN]).ok()?;
+    let mut buf = Zeroizing::new(sealed[1 + NONCE_LEN..].to_vec());
+    let plain_len = aead_key(key).open_in_place(nonce, Aad::from(format!("agentmux-vault-bytes-v1:{context}").into_bytes()), &mut *buf).ok()?.len();
+    buf.truncate(plain_len);
+    Some(buf)
+}
+
 /// Opens what [`seal`] sealed for `entry_id`. Fails on any change to it,
 /// and on a value sealed for another entry.
 pub fn open(key: &Key, entry_id: &str, sealed: &[u8]) -> Result<Parts, String> {
