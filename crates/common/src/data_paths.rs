@@ -487,7 +487,13 @@ impl DataPaths {
     /// input. Retro:
     /// `docs/retro/retro-provider-auth-isolation-regression-2026-06-05.md`.
     pub fn provider_auth_dir(&self, auth_dir_name: &str) -> PathBuf {
-        self.shared_dir.join("providers").join(auth_dir_name)
+        self.providers_dir().join(auth_dir_name)
+    }
+
+    /// `~/.agentmux/shared/providers/` — the folder every provider's default config + auth dir hangs off
+    /// (`provider_auth_dir`).
+    pub fn providers_dir(&self) -> PathBuf {
+        self.shared_dir.join("providers")
     }
 
     /// `instance_dir/wan-identity/` — the channel-wide WAN identity store
