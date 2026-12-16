@@ -96,6 +96,9 @@ export function useFailureHandling(p: {
         spendStopped: spend.stopped,
         verdict: () => failureUI.verdict(),
         retryLastTurn,
+        // Retry now on a tracked network failure goes through the same guarded recovery as the
+        // failure row's Retry (offline/failed-turn.ts), not a bare re-send.
+        recovery: offline.recovery,
         onStop: commands.stopAgent,
         log,
     });
