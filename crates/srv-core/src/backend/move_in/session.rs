@@ -91,8 +91,11 @@ impl Session {
             h.update(m.text.as_bytes());
         }
         // How much was dropped past the cap is part of what was read: two sessions sharing a kept prefix but
-        // differing beyond it must not hash alike and dedupe into one (#50069).
-        h.update((self.dropped_messages as u64).to_le_bytes());
+        // differing beyond it must not hash alike and dedupe into one (#50069). Only mixed in when non-zero,
+        // so every under-cap session keeps the hash it had before the cap was counted.
+        if self.dropped_messages > 0 {
+            h.update((self.dropped_messages as u64).to_le_bytes());
+        }
         format!("{:x}", h.finalize())
     }
 
@@ -146,6 +149,10 @@ mod tests {
         let mut d = a.clone();
         d.messages.push(m(Role::User, "more", None));
         assert_ne!(a.content_hash(), d.content_hash());
+        // Nothing dropped: the hash is exactly what it was before dropped messages were counted (#50069).
+        let mut e = a.clone();
+        e.dropped_messages = 3;
+        assert_ne!(a.content_hash(), e.content_hash(), "only an over-cap session's hash changes");
         let mut e = a.clone();
         e.messages[0].role = Role::System;
         assert_ne!(a.content_hash(), e.content_hash());

@@ -537,9 +537,14 @@ fn copy_sqlite_snapshot_with<F: Fn(&Path) -> String>(path: &Path, dir: &Path, at
         let before = stamp(path);
         for suffix in ["", "-wal", "-shm"] {
             let from = PathBuf::from(format!("{}{suffix}", path.to_string_lossy()));
+            let to = dir.join(format!("{name}{suffix}"));
             if from.is_file() {
-                let to = dir.join(format!("{name}{suffix}"));
                 std::fs::copy(&from, &to).map_err(|e| format!("could not copy the database to read it: {e}"))?;
+            } else {
+                // A sidecar copied by an earlier attempt must not survive into this one: if the owning app
+                // checkpointed and removed its WAL between attempts, replaying the stale frames over the
+                // newer database would mix generations again.
+                let _ = std::fs::remove_file(&to);
             }
         }
         if stamp(path) == before {
@@ -749,6 +754,22 @@ mod tests {
 
         // The real stamp of a quiet store copies on the first attempt.
         copy_sqlite_snapshot(&db, &out).unwrap();
+
+        // A WAL that vanishes between attempts (the owner checkpointed) must not leave its stale copy behind
+        // to be replayed over the newer database.
+        let wal = PathBuf::from(format!("{}-wal", db.to_string_lossy()));
+        let stamps = ["s1", "s2", "s3", "s3"];
+        let calls = Cell::new(0);
+        let stamp = |_: &Path| {
+            let index = calls.get().min(stamps.len() - 1);
+            calls.set(calls.get() + 1);
+            if index == 1 {
+                let _ = std::fs::remove_file(&wal);
+            }
+            stamps[index].to_string()
+        };
+        copy_sqlite_snapshot_with(&db, &out, 3, &stamp).unwrap();
+        assert!(!out.join("store.db-wal").exists(), "the stale WAL copy must not survive the retry");
     }
 
     #[test]
