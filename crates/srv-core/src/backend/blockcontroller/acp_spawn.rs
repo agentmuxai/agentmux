@@ -43,6 +43,8 @@ struct Brakes {
     /// What the agent has said so far this turn, kept only while it is short (`acp_quota`): a harness that shows the gateway's
     /// refusal as its reply ends the turn as an answered one, and the reply is all there is to tell it by.
     reply: String,
+    /// How many times this turn was sent again because the provider said it was busy (`acp_busy`); 0 once a turn works.
+    busy_attempts: usize,
 }
 
 /// What one line of output turned out to be, for how it is written to the pane.
@@ -1107,6 +1109,7 @@ fn flush_held_prompt(
     sid: &str,
 ) {
     let Some(prompt) = inner.pending_prompt.take() else { return };
+    inner.last_prompt = Some(prompt.clone());
     let id = next_id.fetch_add(1, Ordering::Relaxed);
     outstanding_ids.lock().unwrap().insert(id);
     // Mark the turn active and publish, as send_input does: without it, a prompt flushed here before the controller
@@ -1270,6 +1273,9 @@ fn model_fallback_warning(choice: &serde_json::Value, options: &harness_options:
 
 #[path = "acp_quota.rs"]
 mod quota;
+
+#[path = "acp_busy.rs"]
+mod busy;
 
 #[path = "acp_dsh_key.rs"]
 mod dsh_key_note;

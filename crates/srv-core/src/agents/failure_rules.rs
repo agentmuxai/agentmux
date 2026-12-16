@@ -98,6 +98,9 @@ fn rate_limited(ev: &Evidence<'_>) -> Option<AgentFailure> {
         || ev.hay.contains("rate limit exceeded")
         || ev.hay.contains("too many requests")
         || ev.hay.contains("rate_limit")
+        // Vertex's 429 ("Resource exhausted. Please try again later"): busy, and the same call goes through a little later.
+        || ev.hay.contains("resource exhausted")
+        || ev.hay.contains("resource_exhausted")
         || mentions_http_status(&ev.hay, "429")
     {
         return Some(ev.failure(
