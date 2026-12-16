@@ -1905,6 +1905,44 @@
     }
   },
   {
+    "command": "assistantact",
+    "request": "agentmux_srv::server::assistant::manage::AssistantActReq",
+    "requestName": "AssistantActReq",
+    "requestTs": {
+      "imports": [
+        "AssistantActReq"
+      ],
+      "name": "AssistantActReq"
+    },
+    "response": "agentmux_srv::server::assistant::manage::AssistantDone",
+    "responseName": "AssistantDone",
+    "responseTs": {
+      "imports": [
+        "AssistantDone"
+      ],
+      "name": "AssistantDone"
+    }
+  },
+  {
+    "command": "assistantscopes",
+    "request": "agentmux_srv::server::assistant::manage::AssistantScopesReq",
+    "requestName": "AssistantScopesReq",
+    "requestTs": {
+      "imports": [
+        "AssistantScopesReq"
+      ],
+      "name": "AssistantScopesReq"
+    },
+    "response": "agentmux_srv::server::assistant::manage::AssistantDone",
+    "responseName": "AssistantDone",
+    "responseTs": {
+      "imports": [
+        "AssistantDone"
+      ],
+      "name": "AssistantDone"
+    }
+  },
+  {
     "command": "attachments.cancel",
     "request": "agentmux_srv_core::backend::rpc_types::attachments::CommandAttachmentsCancelData",
     "requestName": "CommandAttachmentsCancelData",
@@ -6423,6 +6461,25 @@
         "AgentIdentityLink"
       ],
       "name": "Array<AgentIdentityLink>"
+    }
+  },
+  {
+    "command": "listassistants",
+    "request": "core::option::Option<agentmux_srv::server::assistant::manage::ListAssistantsReq>",
+    "requestName": "core::option::Option<agentmux_srv::server::assistant::manage::ListAssistantsReq>",
+    "requestTs": {
+      "imports": [
+        "ListAssistantsReq"
+      ],
+      "name": "ListAssistantsReq | null"
+    },
+    "response": "agentmux_srv::server::assistant::manage::AssistantList",
+    "responseName": "AssistantList",
+    "responseTs": {
+      "imports": [
+        "AssistantList"
+      ],
+      "name": "AssistantList"
     }
   },
   {

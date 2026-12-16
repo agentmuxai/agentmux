@@ -15,9 +15,11 @@
 
 mod entry;
 mod gate;
-mod write;
+mod manage;
 mod pull;
+mod write;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use manage::register;
 pub(crate) use pull::start;

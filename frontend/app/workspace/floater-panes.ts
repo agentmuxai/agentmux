@@ -61,6 +61,12 @@ export function floaterPaneBlockId(tabId: string): string | undefined {
     return MOS.getMuxObjectAtom<Tab>(MOS.makeORef("tab", tabId))()?.blockids?.[0];
 }
 
+/** The views the blocks of a floater's tab show now (a non-reactive read, for a drag's handlers). */
+export function floaterViews(tabId: string): (string | undefined)[] {
+    const blockIds = MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId))?.blockids ?? [];
+    return blockIds.map((id) => MOS.getObjectValue<Block>(MOS.makeORef("block", id))?.meta?.view);
+}
+
 /** `RedockFloatingPane` for one floater pane: all of its tabs go, in order. A
  *  one-tab pane makes exactly the call it always did. `toOrigin` (the Redock button) asks srv to put the
  *  pane back where it was torn from, with `target` as the fallback. */

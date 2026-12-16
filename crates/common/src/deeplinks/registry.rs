@@ -108,7 +108,7 @@ const VIEWS: &[View] = &[
             Place {
                 id: "section",
                 label_key: None,
-                segments: &[Segment::Var(Var { name: "section", kind: Kind::Enum, values: &[EnumValue { id: "accounts", label_key: "deeplinks.places.connectors.accounts" }, EnumValue { id: "mcp", label_key: "deeplinks.places.connectors.mcp" }, EnumValue { id: "remotes", label_key: "deeplinks.places.connectors.remotes" }], min: None, max: None, agent_own: false })],
+                segments: &[Segment::Var(Var { name: "section", kind: Kind::Enum, values: &[EnumValue { id: "accounts", label_key: "deeplinks.places.connectors.accounts" }, EnumValue { id: "mcp", label_key: "deeplinks.places.connectors.mcp" }, EnumValue { id: "remotes", label_key: "deeplinks.places.connectors.remotes" }, EnumValue { id: "assistants", label_key: "deeplinks.places.connectors.assistants" }], min: None, max: None, agent_own: false })],
                 sections: true,
                 anchor: Some(Anchor { label_key: "deeplinks.anchors.card" }),
                 params: &[],

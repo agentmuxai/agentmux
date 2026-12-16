@@ -157,6 +157,7 @@ mod window_credential;
 mod channel_policy;
 pub(crate) mod turn_gate_layer;
 mod cli_stub;
+pub(crate) mod turn_gate_tasks;
 mod cli_version;
 mod ws_resync;
 mod drone_agent;
@@ -297,6 +298,7 @@ pub(crate) mod vault_tidy;
 /// The DeepSeek key from a Headless page: the person's own confirmed browser, the one Vault write it may make.
 pub(crate) mod vault_person_key;
 pub(crate) mod prompt_realm;
+pub(crate) mod vault_place_hold;
 pub(crate) mod vault_prompt_share;
 pub(crate) mod vault_rotate;
 mod vault_routes;

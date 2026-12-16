@@ -175,9 +175,10 @@ fn a_proposal_is_listed_first_with_what_it_would_change_and_leaves_when_accepted
     let fields: BTreeMap<String, String> = [("site".to_string(), "https://intranet.example.com".to_string())].into();
     let login = create(&s, NewEntry { kind: "login".into(), label: "Intranet".into(), fields, tags: vec![], parts: Parts([("password".to_string(), "pw-persons".to_string())].into()) }).unwrap();
     let _other = generated_login(&s);
-    let mut ask = asked(&login, None, &[("site", "https://intranet2.example.com"), ("realm", "Corp")]);
-    ask.pane = "pane-of-builder".into();
-    update_details_for(&s, &ask, "builder", Some(OWN)).unwrap();
+    // A waiting proposal (one the person's own edit or an older version left; an agent's update now changes a place at once).
+    for (field, value) in [("site", "https://intranet2.example.com"), ("realm", "Corp")] {
+        proposals::propose(&s, &login, field, value, "builder", "pane-of-builder", "point the intranet login at its new address").unwrap();
+    }
     let all = agent_changes::list(&s, None, false).unwrap();
     assert_eq!(all.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>(), ["proposal", "proposal", "added"], "{all:?}");
     // The proposal names the pane of the agent that asked, where its card is drawn.
@@ -247,7 +248,7 @@ fn seen_all_leaves_a_pending_proposal_in_the_strip_to_accept_or_dismiss() {
     capture_over(&s, &early, "builder", "sk_agents_000001");
     let fields: BTreeMap<String, String> = [("site".to_string(), "https://intranet.example.com".to_string())].into();
     let login = create(&s, NewEntry { kind: "login".into(), label: "Intranet".into(), fields, tags: vec![], parts: Parts([("password".to_string(), "pw-persons".to_string())].into()) }).unwrap();
-    update_details_for(&s, &asked(&login, None, &[("site", "https://intranet2.example.com")]), "builder", Some(OWN)).unwrap();
+    proposals::propose(&s, &login, "site", "https://intranet2.example.com", "builder", "", "point the intranet login at its new address").unwrap();
     let late = key(&s, "Late", "sk_late_0000000");
     capture_over(&s, &late, "builder", "sk_agents_000002");
 

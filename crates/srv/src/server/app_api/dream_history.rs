@@ -196,6 +196,12 @@ pub(crate) async fn tick(state: &AppState, round: &Settings, now_ms: i64) {
             Ok(Run::Ended(end)) => {
                 tracing::info!(agent = %agent.id, ?end, "dream history: pass ended");
                 mark_turn(&agent.id, today.day);
+                // Lessons come after the history pass of the same night (v2 §7.3), when the person turned them on.
+                match super::dream_lessons::queue_after_history(state, &agent.id, now_ms) {
+                    Ok(Some(dream)) => tracing::info!(agent = %agent.id, %dream, "dream lessons: queued"),
+                    Ok(None) => {}
+                    Err(e) => tracing::debug!(agent = %agent.id, "dream lessons: not queued: {e}"),
+                }
                 return;
             }
             // Held or failed: another agent may still have its pass this round, and this one is tried again.

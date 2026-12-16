@@ -119,6 +119,8 @@ function loginPhaseFor(
                 : { kind: "opening-login-terminal" };
         case "fallback":
             return { kind: "opening-login-terminal" };
+        case "awaiting-key":
+            return { kind: "first-login" };
         case "awaiting-completion":
             return { kind: "waiting-for-login-completion", deadlineMs: step.deadlineMs, hint: step.hint };
     }

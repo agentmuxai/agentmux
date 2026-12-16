@@ -11,12 +11,16 @@ pub(crate) struct Entry {
     pub id: String,
     pub name: String,
     #[serde(default)]
-    #[allow(dead_code)]
     pub vendor: String,
     #[serde(default)]
     pub scopes: Vec<String>,
     #[serde(default)]
     pub status: String,
+    /// Seconds since 1970.
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub last_used_at: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,6 +38,15 @@ impl Entry {
     /// Whether the connection may be used now: ended and paused ones are not.
     pub fn active(&self) -> bool {
         self.status == "active"
+    }
+
+    /// The entry with the scopes the call itself carries: Cloud reads them from the connection at each call, so a change
+    /// the person made a few seconds ago is in force here too, not only after the next list.
+    pub fn with_scopes_of(mut self, call: &serde_json::Value) -> Entry {
+        if let Some(scopes) = call.pointer("/connection/scopes").and_then(|v| v.as_array()) {
+            self.scopes = scopes.iter().filter_map(|s| s.as_str().map(str::to_string)).collect();
+        }
+        self
     }
 
     /// Whether the person gave it this scope.

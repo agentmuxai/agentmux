@@ -1097,6 +1097,9 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     super::drone_handlers::register_drone_handlers(engine, &state);
     super::drone_template_handlers::register(engine, &state);
 
+    // Connected assistants: the person's window lists them and pauses, resumes, revokes and sets their scopes.
+    super::assistant::register(engine, &state);
+
     // Pre-launch OAuth handlers (auth.start / poll / submitcallback /
     // cancel — see docs/specs/SPEC_PRE_LAUNCH_OAUTH_FLOW_2026_05_14.md)
     super::identity_handlers::register_identity_handlers(engine, &state);

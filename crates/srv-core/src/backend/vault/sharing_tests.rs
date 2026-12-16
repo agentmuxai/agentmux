@@ -1,0 +1,283 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A Vault shared on the LAN between two in-process installs, each with its own store: turning LAN on makes the collection,
+//! a machine proven to be the person's own is offered it and joins at once, the Vault appears there labelled with the machine
+//! it came from and with no agent allowed, and the records of its entries follow through a real round. A Vault and its
+//! collection have different ids, so two machines can both share Personal. An unproven machine is offered nothing. Every
+//! value is invented.
+
+use std::collections::BTreeMap;
+
+use agentmux_common::jekt_sign::generate_lan_keypair;
+
+use super::*;
+use crate::backend::storage::store::Store;
+use crate::backend::storage::vault::{VaultInfoRow, VaultRow};
+use crate::backend::user_sync::adapter::AdapterSource;
+use crate::backend::user_sync::hlc::Clock;
+use crate::backend::user_sync::lock::{self, LEASE_MS};
+use crate::backend::user_sync::log::{self, Signer};
+use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
+use crate::backend::user_sync::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
+use crate::backend::user_sync::within::{within, Identity};
+use crate::backend::vault::seal::{self, Parts};
+use crate::backend::vault::sync_adapter::VaultSource;
+use crate::backend::vault::sync_record::Known;
+
+const NOW: i64 = 1_800_000_000_000;
+const WORK: &str = "vault-aaaaaaaaaaaa";
+const VALUE: &str = "sk_test_invented_value_0001";
+
+struct Machine {
+    id: String,
+    private: [u8; 32],
+    public: [u8; 32],
+    store: Store,
+}
+
+fn machine(seed: u8) -> Machine {
+    let store = Store::open_in_memory().unwrap();
+    store.apply_identity_schema_for_tests().unwrap();
+    let (_, private) = generate_lan_keypair([seed; 32]);
+    let public = ed25519_dalek::SigningKey::from_bytes(&private).verifying_key().to_bytes();
+    let id = Subject::machine(&private, &[seed.wrapping_add(100); 32], "label").unwrap().id;
+    Machine { id, private, public, store }
+}
+
+impl Machine {
+    /// One step of the layer on this machine, the other side being proven (or not) to be the person's own.
+    fn step<R>(&self, proven: bool, f: impl FnOnce(&mut Ctx) -> R) -> R {
+        let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
+        within(&self.store, &me, proven, NOW, f).unwrap()
+    }
+
+    fn add_vault(&self, id: &str, name: &str) {
+        self.store.vault_add(&VaultInfoRow { id: id.into(), name: name.into(), agents: "all".into(), agent_ids: "[]".into(), position: 1, created_at: 1 }).unwrap();
+    }
+
+    fn add_entry(&self, id: &str, label: &str, vault: &str) {
+        let parts = Parts(BTreeMap::from([("secret".to_string(), VALUE.to_string())]));
+        let row = VaultRow {
+            id: id.into(),
+            kind: "api-key".into(),
+            label: label.into(),
+            fields: "{}".into(),
+            tags: "[]".into(),
+            sealed: seal::seal(&seal::test_key(), id, &parts).unwrap(),
+            created_at: 1,
+            updated_at: 1,
+            last_used_at: 0,
+            vault_id: vault.into(),
+        };
+        self.store.vault_insert(&row).unwrap();
+    }
+
+    /// Turns LAN on for the Vault; the collection's id.
+    fn share(&self, vault: &str, label: &str) -> String {
+        self.step(true, |ctx| turn_on_lan(ctx, vault, label)).unwrap()
+    }
+
+    /// Writes what changed in the Vault into its collection, as the capture does.
+    fn capture(&self, vault: &str, at: i64) -> usize {
+        let collection = collection_of(&self.store, vault);
+        let ring = self.step(false, |ctx| ctx.keys.ring(&collection));
+        let mut clock = Clock::new(&self.id);
+        let mut signer = Signer { machine: &self.id, private: &self.private, clock: &mut clock };
+        sync_capture::capture(&self.store, &mut signer, vault, &ring, &seal::test_key(), &Known(&[]), at).unwrap().written
+    }
+
+    /// How many records of the collection this machine's log holds.
+    fn records(&self, collection: &str) -> usize {
+        log::since(&self.store.conn().lock().unwrap(), collection, &log::Vector::new(), 1000).unwrap().len()
+    }
+}
+
+/// The calls of `asker` to `host`, answered by the real ops of `host`, which proves the asker to be the person's own.
+struct Link<'a> {
+    asker: String,
+    host: &'a Machine,
+}
+
+fn refused(e: OpError) -> CallError {
+    CallError::Refused(e.code().to_string())
+}
+
+impl PeerCalls for Link<'_> {
+    fn hello(&mut self, collections: &[String]) -> Result<Vec<Held>, CallError> {
+        self.host.step(true, |ctx| ops::hello(ctx, &self.asker, collections)).map_err(refused)
+    }
+    fn members(&mut self, req: &MembersReq) -> Result<MembersAns, CallError> {
+        self.host.step(true, |ctx| ops::members(ctx, &self.asker, req)).map_err(refused)
+    }
+    fn keys(&mut self, req: &KeysReq) -> Result<KeysAns, CallError> {
+        self.host.step(true, |ctx| ops::keys(ctx, &self.asker, req)).map_err(refused)
+    }
+    fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
+        self.host.step(true, |ctx| ops::pull(ctx, &self.asker, req)).map_err(refused)
+    }
+    fn push(&mut self, req: &PushReq) -> Result<PushAns, CallError> {
+        let source: &dyn AdapterSource = &VaultSource;
+        self.host
+            .step(true, |ctx| {
+                let conn = ctx.conn;
+                source.using(conn, |adapter| ops::push(ctx, &self.asker, req, adapter))
+            })
+            .map_err(refused)
+    }
+}
+
+/// A machine as the asking side of a round.
+struct Mine<'a>(&'a Machine);
+
+impl Session for Mine<'_> {
+    fn with<R>(&mut self, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
+        let me = Identity { instance_id: &self.0.id, public_key: self.0.public, private_key: self.0.private };
+        within(&self.0.store, &me, false, NOW, f)
+    }
+}
+
+/// `asker` runs one round of `collection` with `host`.
+fn round(asker: &Machine, host: &Machine, collection: &str) -> Round {
+    sync_collection(&mut Mine(asker), &mut Link { asker: asker.id.clone(), host }, collection, &VaultSource)
+}
+
+/// `b` joins a Vault `a` offers, as the loop does: asks what is offered, joins, and takes the chain and the keys.
+fn b_joins(a: &Machine, b: &Machine, a_label: &str) -> Arrival {
+    let offer = a.step(true, |ctx| offers(ctx, &b.id)).unwrap().remove(0);
+    assert!(b.step(false, |ctx| wants(ctx, &offer)));
+    let me = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
+    let joined = a.step(true, |ctx| ops::join(ctx, &b.id, &JoinReq { collection: offer.collection.clone(), subject: me })).unwrap();
+    let Joined::Added { entries, keys } = joined else { panic!("a proven machine joins at once") };
+    b.step(false, |ctx| arrive(ctx, &a.id, a_label, &offer, entries, keys)).unwrap()
+}
+
+fn shared_work_on_a(a: &Machine) -> String {
+    a.add_vault(WORK, "Work");
+    a.add_entry("entry-1", "Invoice provider key", WORK);
+    a.share(WORK, "gamerlove")
+}
+
+#[test]
+fn a_vault_turned_on_for_the_lan_appears_on_the_other_machine_with_no_agent_allowed_and_its_records_follow() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    assert!(collection.starts_with("vsync-") && collection != WORK, "the collection has an id of its own");
+    let here = get(&a.store.conn().lock().unwrap(), WORK).unwrap().unwrap();
+    assert_eq!((here.role, here.collection.as_str()), (Role::Origin, collection.as_str()));
+    assert_eq!(a.capture(WORK, NOW), 1, "the entry is a record of the collection");
+    assert_eq!(a.records(&collection), 1);
+    assert_eq!(a.records(WORK), 0, "nothing is written under the Vault's own id");
+
+    let arrival = b_joins(&a, &b, "gamerlove");
+    assert_eq!((arrival.name.as_str(), arrival.collection.as_str()), ("Work (from gamerlove)", collection.as_str()));
+    assert_ne!(arrival.vault_id, WORK, "the Vault here has an id of its own");
+    let info = b.store.vault_info(&arrival.vault_id).unwrap().expect("the Vault is on b");
+    assert_eq!((info.name.as_str(), info.agents.as_str()), ("Work (from gamerlove)", "none"), "agents on b cannot use it until the person allows them");
+    let there = get(&b.store.conn().lock().unwrap(), &arrival.vault_id).unwrap().unwrap();
+    assert_eq!((there.role, there.collection.as_str(), there.from_machine.as_str(), there.from_label.as_str()), (Role::Replica, collection.as_str(), a.id.as_str(), "gamerlove"));
+
+    // A real round: b asks a for what it lacks.
+    let first = round(&b, &a, &collection);
+    assert!(matches!(first.ended, Ended::Synced), "the round finished");
+    assert!(!first.rewound);
+    assert_eq!(b.records(&collection), 1, "the entry's sealed record reached b");
+
+    // An entry changed on a reaches b the same way, as the next version of the same record.
+    let mut edited = a.store.vault_get("entry-1").unwrap().unwrap();
+    edited.label = "Invoice provider key (live)".into();
+    a.store.vault_update(&edited).unwrap();
+    assert_eq!(a.capture(WORK, NOW + 10), 1);
+    let again = round(&b, &a, &collection);
+    assert!(matches!(again.ended, Ended::Synced) && again.pulled == 1, "the round took the new version");
+    assert_eq!(b.records(&collection), 2, "the new version is kept beside the first");
+}
+
+#[test]
+fn two_machines_that_both_share_personal_hold_two_collections_and_neither_mixes_into_the_other() {
+    let (a, b) = (machine(1), machine(2));
+    a.add_entry("a-entry", "A's key", "personal");
+    b.add_entry("b-entry", "B's key", "personal");
+    let (ca, cb) = (a.share("personal", "gamerlove"), b.share("personal", "b-host"));
+    assert_ne!(ca, cb, "each machine's Personal is a collection of its own");
+    assert_eq!((a.capture("personal", NOW), b.capture("personal", NOW)), (1, 1));
+
+    let on_b = b_joins(&a, &b, "gamerlove");
+    let on_a = b_joins(&b, &a, "b-host");
+    assert_eq!(on_b.name, "Personal (from gamerlove)");
+    assert_eq!(on_a.name, "Personal (from b-host)");
+    assert_ne!((on_b.vault_id.as_str(), on_a.vault_id.as_str()), ("personal", "personal"), "each is a Vault beside the one that is already there");
+
+    assert!(matches!(round(&b, &a, &ca).ended, Ended::Synced));
+    assert!(matches!(round(&a, &b, &cb).ended, Ended::Synced));
+    assert_eq!((b.records(&ca), b.records(&cb)), (1, 1), "b holds a's entry under a's collection and its own under its own");
+    assert_eq!((a.records(&ca), a.records(&cb)), (1, 1));
+    // What came from the other machine is not written back as a version made here.
+    assert_eq!((a.capture("personal", NOW + 10), b.capture("personal", NOW + 10)), (0, 0));
+    assert_eq!(b.records(&cb), 1);
+}
+
+#[test]
+fn a_machine_that_is_not_proven_to_be_the_persons_own_is_offered_nothing_and_does_not_join() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    assert!(a.step(false, |ctx| offers(ctx, &b.id)).unwrap().is_empty(), "it is not told a Vault exists");
+    let me = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
+    let joined = a.step(false, |ctx| ops::join(ctx, &b.id, &JoinReq { collection: collection.clone(), subject: me })).unwrap();
+    assert_eq!(joined, Joined::Pending, "it waits for a person");
+    assert!(list(&b.store.conn().lock().unwrap()).unwrap().is_empty());
+}
+
+#[test]
+fn a_machine_that_is_already_a_member_is_not_offered_the_vault_again() {
+    let (a, b) = (machine(1), machine(2));
+    shared_work_on_a(&a);
+    b_joins(&a, &b, "gamerlove");
+    assert!(a.step(true, |ctx| offers(ctx, &b.id)).unwrap().is_empty());
+}
+
+#[test]
+fn a_vault_is_turned_on_once_and_only_if_it_is_here() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    assert_eq!(a.step(true, |ctx| turn_on_lan(ctx, "vault-bbbbbbbbbbbb", "x")), Err(ShareError::NoSuchVault));
+    assert!(a.step(true, |ctx| turn_on_lan(ctx, WORK, "x")).is_ok());
+    assert_eq!(a.step(true, |ctx| turn_on_lan(ctx, WORK, "x")), Err(ShareError::AlreadyShared));
+}
+
+#[test]
+fn an_install_that_does_not_hold_the_computers_sync_lock_shares_nothing() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    log::init(&a.store.conn().lock().unwrap()).unwrap();
+    lock::acquire(&a.store.conn().lock().unwrap(), "another-install", NOW, LEASE_MS).unwrap();
+    assert_eq!(a.step(true, |ctx| turn_on_lan(ctx, WORK, "x")), Err(ShareError::NotActive));
+    assert!(get(&a.store.conn().lock().unwrap(), WORK).unwrap().is_none(), "no row, no collection");
+}
+
+#[test]
+fn a_vault_this_machine_declined_or_already_has_or_that_is_not_a_vaults_collection_is_not_taken() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    let offer = a.step(true, |ctx| offers(ctx, &b.id)).unwrap().remove(0);
+    assert!(b.step(false, |ctx| wants(ctx, &offer)));
+    crate::backend::user_sync::declined::decline(&b.store.conn().lock().unwrap(), &collection, NOW).unwrap();
+    assert!(!b.step(false, |ctx| wants(ctx, &offer)), "declined: not asked for again");
+    crate::backend::user_sync::declined::clear(&b.store.conn().lock().unwrap(), &collection).unwrap();
+    assert!(b.step(false, |ctx| wants(ctx, &offer)));
+    b_joins(&a, &b, "gamerlove");
+    assert!(!b.step(false, |ctx| wants(ctx, &offer)), "it is a member already");
+    let odd = Offer { collection: "personal".into(), kind: "vault".into(), name: "Personal".into() };
+    assert!(!b.step(false, |ctx| wants(ctx, &odd)), "an offer cannot name a Vault's own id");
+    let kanban = Offer { collection: "vsync-cccccccccccccccccccccccccccccccc".into(), kind: "kanban".into(), name: String::new() };
+    assert!(!b.step(false, |ctx| wants(ctx, &kanban)));
+}
+
+#[test]
+fn two_vaults_named_alike_arrive_under_names_that_say_where_from() {
+    let (a, b) = (machine(1), machine(2));
+    shared_work_on_a(&a);
+    b.add_vault("vault-dddddddddddd", "Work (from gamerlove)");
+    let arrival = b_joins(&a, &b, "gamerlove");
+    assert_eq!(arrival.name, "Work (from gamerlove) 2", "the name is never one another Vault has");
+}

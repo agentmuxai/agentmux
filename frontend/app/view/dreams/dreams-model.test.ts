@@ -51,7 +51,7 @@ describe("the names a dream's record is shown under", () => {
             "held",
             "failed",
         ]);
-        expect(TRIGGERS.map((s) => s.id)).toEqual(["compaction", "idle", "built_up", "nightly", "person"]);
+        expect(TRIGGERS.map((s) => s.id)).toEqual(["compaction", "idle", "built_up", "nightly", "person", "lessons"]);
         expect(OPS.map((s) => s.id)).toEqual(["add", "merge", "rewrite", "remove"]);
     });
 

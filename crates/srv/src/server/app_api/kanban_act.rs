@@ -26,6 +26,11 @@ pub(super) enum TakeBack {
 }
 
 /// How a task is written (`#12`, or `work#12` off the default board).
+/// Who makes the move, as the turn gate's tasks read it.
+fn who_of(actor: &Actor) -> crate::server::turn_gate_tasks::Who<'_> {
+    crate::server::turn_gate_tasks::Who { is_operator: actor.is_operator, uid: &actor.uid, name: &actor.name }
+}
+
 fn task_ref(state: &AppState, id: &str) -> Option<String> {
     crate::server::work_tasks::ref_of(state, id).map(|(r, _)| r)
 }
@@ -170,6 +175,7 @@ impl Act<'_> {
             if !store.work_assign(id, &name, &uid, now).map_err(|e| e.to_string())? {
                 return Err("only a waiting task can be moved to another agent".into());
             }
+            crate::server::turn_gate_tasks::TaskFiler::of_actor(state, &who_of(actor)).remember(id);
             crate::server::task_flow_notes::note(state, id, crate::backend::task_flow::TaskFlowKind::Reassigned, &actor.name, &name);
             let to = if name.is_empty() { "anyone".to_string() } else { name };
             record(state, id, &actor.name, actor.kind(), "assigned", &t.item.state, &t.item.state, &format!("for {to}"));
@@ -225,6 +231,7 @@ impl Act<'_> {
             changed(state);
             return Err(format!("couldn't reach {}: {e}", reg.agent_id));
         }
+        crate::server::turn_gate_tasks::started(state, &t.item.id, &who_of(actor), &reg.block_id);
         record(state, &t.item.id, &actor.name, actor.kind(), "started", &t.item.state, work_state::CLAIMED, &format!("on {}", reg.agent_id));
         crate::server::task_flow_notes::note(state, &t.item.id, crate::backend::task_flow::TaskFlowKind::Started, &actor.name, &reg.agent_id);
         Ok(json!({ "ok": true, "attempt": started.attempts }))

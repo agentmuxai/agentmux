@@ -77,6 +77,8 @@ export interface LoginChoice {
     apiKeyService?: string;
     /** Who this provider signs in through, when only that (GitHub Copilot: "GitHub"): the panel says so and offers no key box. */
     signInOnlyVia?: string;
+    /** The provider has no sign-in, only a key (OpenRouter): picking it opens the panel's key box and runs no login. */
+    keyOnly?: boolean;
 }
 
 export interface ProviderDefinition {

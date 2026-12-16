@@ -329,6 +329,8 @@ impl Taker<'_> {
         let _writing = super::write_lock();
         let h = &rec.header;
         let store = self.store;
+        // What an entry here names is the Vault's id on this machine, which is not always its collection's.
+        let local_vault = super::sharing::vault_of(store, &h.collection);
         let mut ids = vec![h.record.clone()];
         ids.extend(body.link_ids.iter().filter(|i| **i != h.record).cloned());
         let existing = match self.find(&ids)? {
@@ -338,8 +340,9 @@ impl Taker<'_> {
         };
         // The entry is in another Vault here, and that Vault's record of it is live and later than this one: this record is the
         // entry's past (the source Vault's, taken after the destination's), and does not move it back.
-        if let Some(old) = existing.as_ref().filter(|r| r.vault_id != h.collection) {
-            let there = log::current(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), &old.vault_id, &h.record).map_err(|e| e.to_string())?;
+        if let Some(old) = existing.as_ref().filter(|r| r.vault_id != local_vault) {
+            let there_collection = super::sharing::collection_of(store, &old.vault_id);
+            let there = log::current(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), &there_collection, &h.record).map_err(|e| e.to_string())?;
             if there.is_some_and(|t| !t.header.tombstone && t.header.version > h.version) {
                 return Ok(Some(Effect::None));
             }
@@ -371,7 +374,7 @@ impl Taker<'_> {
             return Ok(Some(Effect::Deferred("its id is held by another entry here".to_string())));
         }
         let sealed = seal::seal(self.key, &entry_id, &Parts(body.parts.clone()))?;
-        let mut row = body.into_row(&entry_id, &h.collection, sealed, existing.as_ref(), self.profiles);
+        let mut row = body.into_row(&entry_id, &local_vault, sealed, existing.as_ref(), self.profiles);
         let machine = h.version.machine.as_str();
         // This machine's own larger record is left for the smaller: if what the entry holds here is not what that record
         // says, this machine's value is kept beside it as a version of its own, as for a change made at the same time.
@@ -455,7 +458,7 @@ impl Taker<'_> {
         let Some(id) = self.store.vault_entry_of_link(&h.record).map_err(|e| e.to_string())? else { return Ok(Effect::None) };
         let Some(row) = self.store.vault_get_any(&id).map_err(|e| e.to_string())? else { return Ok(Effect::None) };
         // An entry that moved to another Vault is not deleted by its old Vault's tombstone.
-        if row.vault_id != h.collection {
+        if row.vault_id != super::sharing::vault_of(self.store, &h.collection) {
             return Ok(Effect::None);
         }
         // Nor by the end of a record it is no longer written under (it follows another's, see `write`).

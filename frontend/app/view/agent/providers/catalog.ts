@@ -353,6 +353,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
                 choice("anthropic", t("providerCatalog.piChoice.anthropic"), { apiKeyService: "anthropic" }),
                 choice("openai-codex", t("providerCatalog.piChoice.openaiCodex"), { apiKeyService: "openai" }),
                 choice("github-copilot", t("providerCatalog.piChoice.githubCopilot"), { enterFirst: true, signInOnlyVia: "GitHub" }),
+                choice("openrouter", t("providerCatalog.piChoice.openrouter"), { apiKeyService: "openrouter", keyOnly: true }),
             ];
         },
         get terminalLoginHint() { return t("providerCatalog.piLoginHint"); },

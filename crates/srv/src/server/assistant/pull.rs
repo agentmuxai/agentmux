@@ -78,7 +78,7 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
         let connection_id = call.pointer("/connection/id").and_then(Value::as_str).unwrap_or("");
         let tool = call.get("tool").and_then(Value::as_str).unwrap_or("");
         let args = call.get("arguments").cloned().unwrap_or(Value::Null);
-        let entry = entries.iter().find(|e| e.id == connection_id).cloned();
+        let entry = entries.iter().find(|e| e.id == connection_id).cloned().map(|e| e.with_scopes_of(call));
         let answer = match &entry {
             Some(entry) => run(state, entry, tool, &args).await,
             None => {
@@ -93,7 +93,7 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
 }
 
 /// What the audit keeps of a word the assistant wrote: letters, digits and a few separators, at most 40.
-fn clip(word: &str) -> String {
+pub(super) fn clip(word: &str) -> String {
     word.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')).take(40).collect()
 }
 

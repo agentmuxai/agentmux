@@ -1030,7 +1030,7 @@ declare global {
         "subagent:session"?: string;
         // Selected section of a sectioned pane, meta-backed so it survives a
         // block remount and names the pane (section-pane.tsx).
-        "connectors:section"?: "accounts" | "mcp" | "remotes";
+        "connectors:section"?: "accounts" | "mcp" | "remotes" | "assistants";
         /** The block id of the pane that was split to open this Shortcuts pane: its Terminal and Files tiles start where that pane was. */
         "shortcuts:from"?: string;
         "memory:section"?: "global" | "personal" | "skills" | "bundles";
@@ -1246,6 +1246,7 @@ declare global {
         "dreams:enabled"?: boolean;
         /** Also read finished conversations into the history layer, on the private cloud route only. Default off. */
         "dreams:history"?: boolean;
+        "dreams:lessons"?: boolean;
         /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */

@@ -14,7 +14,7 @@ fn session(label: &'static str, name: &str, text: &str) -> Source {
 }
 
 fn input<'a>(files: &'a [MemoryFile], sessions: &'a [Source], protected: &'a [String]) -> Input<'a> {
-    Input { dream_id: "d1", memory_kind: "personal", files, sessions, protected }
+    Input { dream_id: "d1", memory_kind: "personal", files, sessions, protected, lessons: false }
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn a_quote_of_a_carried_file_or_session_holds_and_one_of_anything_else_does_not(
             "reason": "r", "evidence": [{"source": source, "quote": quote}]}]})
         .to_string()
     };
-    let ctx = Context { files: &b.included, omitted: &[], sources: &b.sources, protected: &[], max_file_bytes: 10_000, max_ops: 24 };
+    let ctx = Context { files: &b.included, omitted: &[], sources: &b.sources, protected: &[], max_file_bytes: 10_000, max_ops: 24, lessons: false };
     let ok = validate(&answer("run the gates before every push", "s1"), "d1", &ctx).unwrap();
     assert!(!ok.ops[0].flags.contains("unsupported"), "{:?}", ok.ops[0].flags);
     let invented = validate(&answer("the person asked us to skip the gates", "s1"), "d1", &ctx).unwrap();
@@ -238,4 +238,16 @@ fn session_text_never_takes_the_room_the_pinned_files_need() {
     assert_eq!(b.included.len(), 2, "{:?}", b.caps_hit);
     assert!(b.caps_hit.iter().any(|h| h.starts_with("session cut: s1")), "{:?}", b.caps_hit);
     assert!(b.input_tokens <= caps.max_input_tokens);
+}
+
+#[test]
+fn only_a_lessons_pass_is_told_what_a_lesson_is() {
+    let files = [file("MEMORY.md", "h0", "- [Tests](tests.md)\n")];
+    let sessions = [session(label::PERSON, "s1#4", "We always run the gates before a push.")];
+    let plain = build(&input(&files, &sessions, &[]), &Caps::default()).unwrap();
+    assert!(!plain.prompt.contains("This pass is about lessons"));
+    let lessons = build(&Input { lessons: true, ..input(&files, &sessions, &[]) }, &Caps::default()).unwrap();
+    assert!(lessons.prompt.contains("This pass is about lessons"));
+    assert!(lessons.prompt.contains("Do not merge or remove notes in this pass"));
+    assert!(lessons.prompt.contains("SESSION id=s1#4 by=person"));
 }

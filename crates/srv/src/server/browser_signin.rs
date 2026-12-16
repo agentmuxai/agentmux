@@ -301,7 +301,7 @@ fn use_request(agent: &str, agent_pane: String, c: &Chosen, incognito: bool, age
         offer_always: !incognito && !c.grant_agent.is_empty(),
         agent_grant: !incognito && !c.grant_agent.is_empty(),
         reason: if incognito {
-            "this is an Incognito tab, which keeps no sign-ins: Personal's is used, and asked for each time".to_string()
+            "this is an Incognito tab, which keeps no sign-ins: Personal's is used, offered no Always, and the use is recorded".to_string()
         } else if c.shared {
             format!("the person shared this login with {agent}; it hasn't signed in with it on this site before")
         } else {
@@ -310,8 +310,6 @@ fn use_request(agent: &str, agent_pane: String, c: &Chosen, incognito: bool, age
         kind: "login".to_string(),
         signin: true,
         shared: c.shared,
-        // An Incognito tab uses Personal's login, which is asked each time.
-        ask_each_time: incognito,
         requested_ms: agentmux_common::time::now_ms_u64(),
         ..Default::default()
     }

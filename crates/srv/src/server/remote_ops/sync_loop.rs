@@ -21,25 +21,46 @@ use serde_json::{json, Value};
 use tokio::runtime::Handle;
 
 use super::op::{OpStatus, RemoteOpResult};
-use super::sync_ops::{self, HelloAns};
+use super::sync_ops::{self, HelloAns, OffersAns};
 use super::{enabled, fleet_sync, send};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::members::Kind;
-use crate::backend::user_sync::ops::{self, Ctx, Held, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
+use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::{chain_store, log};
+use crate::backend::vault::sharing::{self, Offer};
+use crate::server::reactive::lan_continuity::instance_trust;
 use crate::server::AppState;
 
 /// How often this machine checks whether it has something new for its peers.
 const TICK: Duration = Duration::from_secs(15);
 /// A peer is synced again after this long even if nothing here changed, to heal a lost push.
 const RESYNC: Duration = Duration::from_secs(10 * 60);
+/// A machine on the LAN is asked what Vaults it offers when it appears, when it says it has something (`knock`), and
+/// otherwise this often.
+const OFFER_EVERY: Duration = Duration::from_secs(5 * 60);
 /// A peer that failed is left alone this long.
 const RETRY: Duration = Duration::from_secs(5 * 60);
 const REASON: &str = "sync layer";
 
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// The machines that said they offer something: asked at the next look, whenever they were last asked.
+static KNOCKS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// A machine proven to be the person's own says it offers a Vault: it is asked now, not at the next five-minute look.
+pub(super) fn knock(install_id: &str) {
+    if let Ok(mut knocks) = KNOCKS.lock() {
+        if !knocks.iter().any(|k| k == install_id) && knocks.len() < 64 {
+            knocks.push(install_id.to_string());
+        }
+    }
+    WAKE.notify_one();
+}
+
+fn knocked(install_id: &str) -> bool {
+    KNOCKS.lock().map(|mut knocks| knocks.iter().position(|k| k == install_id).map(|at| knocks.remove(at)).is_some()).unwrap_or(false)
+}
 
 /// Wakes the loop now: something here changed a collection, so its peers should hear of it within a second instead of
 /// at the next tick.
@@ -90,6 +111,8 @@ pub(crate) fn install(state: AppState) {
         // What the last round with each peer left behind, one map for each store a collection can live in.
         let stores = sync_ops::stores(&state);
         let mut last: Vec<HashMap<(String, String), Last>> = stores.iter().map(|_| HashMap::new()).collect();
+        // When each machine on the LAN was last asked what Vaults it offers.
+        let mut asked: HashMap<String, Instant> = HashMap::new();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -104,6 +127,7 @@ pub(crate) fn install(state: AppState) {
                         sync_once(&state, store, last).await;
                     }
                 }
+                take_offers(&state, &mut asked).await;
             }
         }
     });
@@ -228,6 +252,71 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
                 last.insert(key, Last { fingerprint: String::new(), at: now, retry_at: Some(now + RETRY) });
             }
         }
+    }
+}
+
+/// Tells each machine on the LAN that is proven to be the person's own that this machine has a Vault to offer, so that it asks
+/// now (`sync.offers` with a knock; nothing is in the answer that it did not already give).
+#[allow(dead_code)]
+pub(crate) async fn knock_peers(state: &AppState) {
+    let Some(slug) = fleet_sync::signer(state) else { return };
+    for peer in seen_on_lan(state) {
+        if peer.install_id.is_empty() || !sync_ops::proves_the_person(&instance_trust(state, &peer.install_id).await) {
+            continue;
+        }
+        // A machine that does not answer asks at its next look.
+        drop(send::call(state, &slug, &peer.host, "sync.offers", json!({ "knock": true }), REASON).await);
+    }
+}
+
+/// Asks each machine on the LAN that is proven to be the person's own which Vaults it offers (`sync.offers`), and joins the
+/// ones this machine takes. A machine that is only on the same network is never asked: it proves nothing.
+async fn take_offers(state: &AppState, asked: &mut HashMap<String, Instant>) {
+    let Some(slug) = fleet_sync::signer(state) else { return };
+    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return };
+    let store = state.identity_store.clone();
+    let now = Instant::now();
+    for peer in seen_on_lan(state) {
+        if peer.install_id.is_empty() {
+            continue;
+        }
+        // A machine that knocked is asked whenever it was last asked; reading the knock takes it.
+        let due = knocked(&peer.install_id) || asked.get(&peer.install_id).is_none_or(|at| now.duration_since(*at) >= OFFER_EVERY);
+        if !due {
+            continue;
+        }
+        asked.insert(peer.install_id.clone(), now);
+        if !sync_ops::proves_the_person(&instance_trust(state, &peer.install_id).await) {
+            continue;
+        }
+        let Ok(OffersAns { offers }) = answer_of::<OffersAns>(send::call(state, &slug, &peer.host, "sync.offers", json!({}), REASON).await) else { continue };
+        for offer in offers {
+            join_offered(state, &store, &wan, &slug, &peer, offer).await;
+        }
+    }
+}
+
+/// Joins one Vault `peer` offers, if this machine takes it: asks to join, and on being added takes the chain and the keys and
+/// makes the Vault here.
+async fn join_offered(state: &AppState, store: &Arc<Store>, wan: &Arc<WanIdentityStore>, slug: &str, peer: &Seen, offer: Offer) {
+    let here = crate::backend::reactive::registry::local_host_label();
+    let subject = {
+        let (store, wan, offer) = (store.clone(), wan.clone(), offer.clone());
+        match tokio::task::spawn_blocking(move || sync_ops::with_ctx(&store, &wan, false, |ctx| sharing::wants(ctx, &offer).then(|| sharing::me(ctx, &here)).flatten())).await {
+            Ok(Ok(Some(subject))) => subject,
+            _ => return,
+        }
+    };
+    let Ok(params) = serde_json::to_value(JoinReq { collection: offer.collection.clone(), subject }) else { return };
+    // A join that waits for a person is left: this machine asks again on the next look.
+    let Ok(Joined::Added { entries, keys }) = answer_of::<Joined>(send::call(state, slug, &peer.host, "sync.join", params, REASON).await) else { return };
+    let (store, wan, from, label) = (store.clone(), wan.clone(), peer.install_id.clone(), peer.host.split('/').next().unwrap_or_default().to_string());
+    let vault = offer.collection.clone();
+    let arrived = tokio::task::spawn_blocking(move || sync_ops::with_ctx(&store, &wan, false, |ctx| sharing::arrive(ctx, &from, &label, &offer, entries, keys))).await;
+    match arrived {
+        Ok(Ok(Ok(_))) => tracing::info!(vault = %vault, peer = %peer.host, "sync: a Vault from another machine arrived, with no agent allowed"),
+        Ok(Ok(Err(e))) => tracing::warn!(vault = %vault, peer = %peer.host, error = %e, "sync: a Vault from another machine did not arrive"),
+        _ => {}
     }
 }
 
