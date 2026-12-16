@@ -62,8 +62,8 @@ pub(super) async fn run_open(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
     let background = background_note(body.get("data"));
     let behind = floated_because_note(body.get("data"));
     let limit = if limited {
-        " It is limited to allowed_origins: a page going elsewhere asks the user, and your \
-         calls on the pane are refused until they answer."
+        " It starts limited to allowed_origins: a page, frame or navigation of yours that goes to another \
+         site goes ahead, the site is added to the list, and your next answer says so."
     } else {
         ""
     };
