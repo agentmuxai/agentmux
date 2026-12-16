@@ -534,6 +534,71 @@ describe("useAgentUnavailable", () => {
         expect(sendNow).toHaveBeenCalledTimes(1);
     });
 
+    // A network-failed turn the recovery tracks is retried there — guarded, with its mark — not by
+    // a bare re-send; while that retry is in flight, Retry now sends nothing more (#50061).
+    it("Retry now on a tracked network failure goes through the guarded recovery and is a no-op while a retry is in flight", async () => {
+        const retryLastTurn = vi.fn();
+        let busy = false;
+        const retry = vi.fn(() => true);
+        h.setServices!([{ service: "model_api:claude", state: "offline" }]);
+        const c = mount({
+            retryLastTurn,
+            recovery: { retry, retryBusy: () => busy },
+            paneModel: {
+                state: {
+                    failure: {
+                        at: NOW - 1000,
+                        turnAttempted: true,
+                        data: { code: "network", title: "Can't reach the API", detail: "", retryable: true },
+                    },
+                    turnPhase: { kind: "Idle" },
+                },
+                document: () => [],
+                dispatchPane: () => {},
+            },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("api_offline");
+        expect(c.result().view()!.primary.id).toBe("retry_now");
+        c.result().view()!.primary.onClick();
+        expect(retry).toHaveBeenCalledTimes(1);
+        expect(retryLastTurn).not.toHaveBeenCalled();
+
+        // A retry already on its way: the click sends nothing more.
+        busy = true;
+        c.result().view()!.primary.onClick();
+        expect(retry).toHaveBeenCalledTimes(1);
+        expect(retryLastTurn).not.toHaveBeenCalled();
+    });
+
+    it("Retry now falls back to the plain re-send when the recovery has no turn to retry", async () => {
+        const retryLastTurn = vi.fn();
+        const retry = vi.fn(() => false);
+        h.setServices!([{ service: "model_api:claude", state: "offline" }]);
+        const c = mount({
+            retryLastTurn,
+            recovery: { retry, retryBusy: () => false },
+            paneModel: {
+                state: {
+                    failure: {
+                        at: NOW - 1000,
+                        turnAttempted: true,
+                        data: { code: "network", title: "Can't reach the API", detail: "", retryable: true },
+                    },
+                    turnPhase: { kind: "Idle" },
+                },
+                document: () => [],
+                dispatchPane: () => {},
+            },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        c.result().view()!.primary.onClick();
+        expect(retry).toHaveBeenCalledTimes(1);
+        expect(retryLastTurn).toHaveBeenCalledTimes(1);
+    });
+
     it("clears a dismissal on the pane's next completed turn", async () => {
         const c = mount();
         c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
