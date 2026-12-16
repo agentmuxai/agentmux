@@ -1164,6 +1164,17 @@
     }
 }
 
+.vault-version.vault-version--conflict > .ui-confirm-panel {
+    flex-basis: 100%;
+    margin-left: 0;
+    margin-top: var(--space-2);
+}
+
+.vault-version-answers {
+    display: flex;
+    gap: var(--space-2);
+}
+
 // Export and import.
 .vault-export-entries {
     display: flex;
@@ -1431,6 +1442,11 @@
     gap: var(--space-2);
 }
 
+.vault-machine-history {
+    margin: 0;
+    padding-left: var(--space-4);
+}
+
 .vault-machine-list {
     display: flex;
     flex-direction: column;
@@ -1451,6 +1467,11 @@
 .vault-machine-name {
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+// A machine's question panel sits a little below its line (the macOS look check).
+.vault-machine > .ui-confirm-panel {
+    margin-top: var(--space-2);
 }
 
 // The refusal under a machine's question has air above and below it (the Linux look check: flush under the panel, and the next line right under it).

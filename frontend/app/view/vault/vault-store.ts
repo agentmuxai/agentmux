@@ -648,7 +648,7 @@ export interface CodeCommitted {
 
 /** The person's own "Add one-time code": what the pane read (links, exports, a pasted key) goes to srv, which keeps the
  *  keys and answers with the accounts they belong to. No agent can reach these. */
-export const inspectCodes = (texts: string[]) => call<CodeFound>("code_inspect", { texts });
+export const inspectCodes = (texts: string[], password?: string) => call<CodeFound>("code_inspect", password ? { texts, password } : { texts });
 export const commitCodes = (token: string, picks: { id: string; entry: string }[]) => call<CodeCommitted>("code_commit", { token, picks });
 export const cancelCodes = (token: string) => call<unknown>("code_cancel", { token }).catch(() => {});
 /** Puts an archived entry back where it was. */
@@ -715,6 +715,8 @@ export const setSigninVault = (profile: string, vaultId: string) => call<unknown
 export const loadVersions = (id: string) => call<{ versions: VaultVersionInfo[] }>("versions", { id }).then((r) => r.versions);
 /** Puts an earlier value back; the current one is kept in its place. */
 export const restoreVersion = (id: string, seq: number) => call<unknown>("restore", { id, seq });
+/** Settles a sync conflict by keeping the entry as it is: the value the conflict kept is let go. */
+export const keepCurrent = (id: string, seq: number) => call<unknown>("keep_current", { id, seq });
 /** The DeepSeek key, typed in a page with no host: the one entry such a page may make (`POST /api/v1/person/vault_key`,
  *  srv's `vault_person_key`). It goes to srv and stays there; it is never returned, logged or put in a transcript. */
 export async function saveDeepSeekKey(key: string, requestId: string): Promise<void> {

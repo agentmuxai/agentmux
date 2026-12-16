@@ -111,7 +111,12 @@ fn pending() -> MutexGuard<'static, HashMap<String, (i64, Vec<Held>)>> {
 /// Reads what the pane sends (the text of QR codes, links or a pasted key), keeps the keys under a token, and says which
 /// accounts it found and which logins fit them.
 pub fn inspect(store: &Store, texts: &[String]) -> Result<Inspected, String> {
-    let parsed = parse_texts(texts)?;
+    inspect_with(store, texts, None)
+}
+
+/// [`inspect`], where the texts may also hold Aegis and 2FAS backups (plain, or protected by `password`).
+pub fn inspect_with(store: &Store, texts: &[String], password: Option<&str>) -> Result<Inspected, String> {
+    let parsed = super::code_files::read_texts(texts, password)?;
     let logins: Vec<VaultRow> = store.vault_list().map_err(|e| e.to_string())?.into_iter().filter(|r| r.kind == "login").collect();
     let (mut accounts, mut held) = (Vec::new(), Vec::new());
     for (n, p) in parsed.into_iter().enumerate() {

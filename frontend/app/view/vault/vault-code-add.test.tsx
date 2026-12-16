@@ -11,7 +11,7 @@ import { setPlatform } from "@/util/platformutil";
 import type { CodeCommitted, CodeFound } from "./vault-store";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 
-const inspectCodes = vi.fn<(texts: string[]) => Promise<CodeFound>>();
+const inspectCodes = vi.fn<(texts: string[], password?: string) => Promise<CodeFound>>();
 const commitCodes = vi.fn<(token: string, picks: { id: string; entry: string }[]) => Promise<CodeCommitted>>();
 const cancelCodes = vi.fn<(token: string) => Promise<unknown>>();
 const readQrCodes = vi.fn<(image: Blob) => Promise<string[]>>();
@@ -21,7 +21,7 @@ const login = (id: string, label: string, username: string, tags: string[] = [],
 
 vi.mock("./vault-store", () => ({
     vaultEntries: () => [login("github", "GitHub", "alex"), login("bank", "Bank", "alex", ["master"]), login("other", "Other", "bo"), login("coded", "Has a code", "cy", [], ["password", "totp"])],
-    inspectCodes: (texts: string[]) => inspectCodes(texts),
+    inspectCodes: (texts: string[], password?: string) => (password === undefined ? inspectCodes(texts) : inspectCodes(texts, password)),
     commitCodes: (token: string, picks: { id: string; entry: string }[]) => commitCodes(token, picks),
     cancelCodes: (token: string) => cancelCodes(token),
 }));
@@ -176,5 +176,64 @@ describe("Add one-time code", () => {
         await waitFor(() => expect(row("a0")).toBeTruthy());
         unmount();
         expect(cancelCodes).toHaveBeenCalledWith("t1");
+    });
+
+    const keyFile = (name: string, text: string, type = "application/json") => {
+        const file = new File([text], name, { type });
+        Object.defineProperty(file, "text", { value: async () => text });
+        return file;
+    };
+    const chooseFile = (file: File) => fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [file] } });
+    const SEALED = '{"version":1,"header":{"slots":[]},"db":"c2VhbGVk"}';
+    const PLAIN_BACKUP = '{"services":[{"name":"Other","secret":"MFRGGZDFMZTWQ2LKNNWG23TPOA","otp":{"account":"me"}}]}';
+
+    it("sends a text file or a plain backup as it is, with no password asked for", async () => {
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        chooseFile(keyFile("backup.json", PLAIN_BACKUP));
+        await waitFor(() => expect(screen.getByText("Read the file backup.json.")).toBeTruthy());
+        expect(screen.queryByLabelText(/Password of the backup/)).toBeNull();
+        press(/Continue/);
+        await waitFor(() => expect(inspectCodes).toHaveBeenCalledWith([PLAIN_BACKUP]));
+    });
+
+    it("asks for the password of a protected backup before anything is sent, sends it once, and keeps none of it", async () => {
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        chooseFile(keyFile("aegis.json", SEALED));
+        await waitFor(() => expect(screen.getByText("aegis.json is protected by a password: type it below.")).toBeTruthy());
+        const continueButton = screen.getByRole("button", { name: /Continue/ }) as HTMLButtonElement;
+        expect(continueButton.disabled).toBe(true);
+        const field = document.querySelector('input[type="password"]') as HTMLInputElement;
+        expect(field).toBeTruthy();
+        fireEvent.input(field, { target: { value: "made up password" } });
+        expect(continueButton.disabled).toBe(false);
+        press(/Continue/);
+        await waitFor(() => expect(inspectCodes).toHaveBeenCalledWith([SEALED], "made up password"));
+        await waitFor(() => expect(row("a0")).toBeTruthy());
+        expect(document.body.textContent).not.toContain("made up password");
+        expect(document.body.textContent).not.toContain("c2VhbGVk");
+    });
+
+    it("keeps what was added when the password is wrong, shows why, and lets the person type it again", async () => {
+        inspectCodes.mockRejectedValueOnce(new Error("that password does not open the backup (or the backup is damaged)"));
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        chooseFile(keyFile("2fas.json", '{"services":[],"servicesEncrypted":"YQ==:Yg==:Yw=="}'));
+        await waitFor(() => expect(document.querySelector('input[type="password"]')).toBeTruthy());
+        fireEvent.input(document.querySelector('input[type="password"]') as HTMLInputElement, { target: { value: "wrong" } });
+        press(/Continue/);
+        await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("does not open the backup"));
+        expect(document.querySelector('input[type="password"]')).toBeTruthy();
+        fireEvent.input(document.querySelector('input[type="password"]') as HTMLInputElement, { target: { value: "right" } });
+        press(/Continue/);
+        await waitFor(() => expect(inspectCodes).toHaveBeenLastCalledWith(['{"services":[],"servicesEncrypted":"YQ==:Yg==:Yw=="}'], "right"));
+    });
+
+    it("refuses a file that is too large without reading it, and ignores a file that is neither text nor a picture", async () => {
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        const big = keyFile("huge.json", "x");
+        Object.defineProperty(big, "size", { value: 300 * 1024 });
+        chooseFile(big);
+        await waitFor(() => expect(screen.getByText("huge.json is too large (at most 256 KB): add the keys in smaller files.")).toBeTruthy());
+        chooseFile(keyFile("movie.mp4", "x", "video/mp4"));
+        expect((screen.getByRole("button", { name: /Continue/ }) as HTMLButtonElement).disabled).toBe(true);
     });
 });

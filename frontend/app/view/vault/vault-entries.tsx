@@ -178,8 +178,8 @@ function PanelFooter(props: { entry: VaultEntryInfo; on: (what: RowAction) => vo
                 {t("vault.entries.history")}
             </Button>
             <Show when={props.entry.versions > 0}>
-                <Button density="compact" icon="rotate-left" onClick={() => props.on("versions")}>
-                    {t("vault.entries.earlier")}
+                <Button density="compact" icon={props.entry.conflicts ? "triangle-exclamation" : "rotate-left"} onClick={() => props.on("versions")}>
+                    {props.entry.conflicts ? t("vault.entries.conflict") : t("vault.entries.earlier")}
                 </Button>
             </Show>
             <Show when={vaultList().length > 1}>

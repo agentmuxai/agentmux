@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::{VaultInfoRow, PERSONAL_VAULT};
 
+use super::sharing_history::{self, HeldLine, HistoryLine, SyncLine};
 use super::{record, PERSON};
 
 const MAX_NAME: usize = 60;
@@ -57,12 +58,24 @@ pub struct VaultSharing {
     pub role: String,
     // The machine a replica came from, as the person knows it; empty for an origin.
     pub from: String,
+    // This machine's writes to the Vault wait for records of its own that another machine still holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub held: Option<HeldLine>,
+    // The machines that joined it and were removed from it, for the history of its machines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub history: Option<Vec<HistoryLine>>,
     // The machines that asked to join it and wait for a person here to allow them.
     pub joins: Vec<JoinAsk>,
     // The machines that are in the Vault now (this one too), for the list the person removes one from.
     pub machines: Vec<MachineLine>,
     // This machine was in the Vault and has been removed from it: it keeps what it had and receives nothing after.
     pub removed: bool,
+    // How this machine stands with the others, from the last rounds; absent when there has been none lately.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sync: Option<SyncLine>,
 }
 
 
@@ -204,9 +217,14 @@ pub fn list_for(store: &Store, me: Option<&str>) -> Result<Vec<VaultInfo>, Strin
 
 fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) -> VaultSharing {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
-    let machines = super::sharing_remove::machines(&conn, &s.collection).into_iter().map(|m| MachineLine { here: me == Some(m.id.as_str()), id: m.id, name: m.name }).collect();
+    let listed = super::sharing_remove::machines(&conn, &s.collection);
+    let names: Vec<(String, String)> = listed.iter().map(|m| (m.id.clone(), m.name.clone())).collect();
+    let machines = listed.into_iter().map(|m| MachineLine { here: me == Some(m.id.as_str()), id: m.id, name: m.name }).collect();
     let removed = me.is_some_and(|me| super::sharing_remove::was_removed(&conn, &s.collection, me));
-    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), joins: Vec::new(), machines, removed }
+    let history = Some(sharing_history::lines(&conn, &s.collection)).filter(|lines| !lines.is_empty());
+    let held = me.and_then(|me| sharing_history::held_line(&conn, &s.collection, me, &names));
+    let sync = sharing_history::sync_line(&s.collection, agentmux_common::time::now_ms());
+    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, history, joins: Vec::new(), machines, removed, sync }
 }
 
 fn clean_name(store: &Store, name: &str, besides: Option<&str>) -> Result<String, String> {

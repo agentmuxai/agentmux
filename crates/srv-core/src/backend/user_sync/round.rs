@@ -17,7 +17,7 @@
 use super::adapter::AdapterSource;
 use super::chain_store;
 use super::floor;
-use super::log::{self, Outcome, Refused, Signer, SyncError};
+use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Change, Entry, Kind, MemberError, Taken};
 use super::ops::{self, Ctx, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 
@@ -94,11 +94,13 @@ pub struct Round {
     pub refused: Vec<String>,
     /// The peer holds more of this machine's own records than this machine does: it looks restored from a backup.
     pub rewound: bool,
+    /// How many changes the peer's last answer showed that this machine had not taken when the round's pulls ended.
+    pub behind: u64,
 }
 
 impl Round {
     fn new() -> Round {
-        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), rewound: false }
+        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), rewound: false, behind: 0 }
     }
 
     fn end(mut self, ended: Ended) -> Round {
@@ -391,6 +393,12 @@ fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
     Ok(())
 }
 
+/// How many changes the peer showed (`theirs`) that this machine does not hold now.
+fn behind_by<S: Session>(s: &mut S, collection: &str, theirs: &Vector) -> Result<u64, Ended> {
+    let mine = lent(s, |ctx| log::vector(ctx.conn, collection))?.map_err(db)?;
+    Ok(theirs.iter().map(|(origin, n)| n.saturating_sub(mine.get(origin).copied().unwrap_or(0))).sum())
+}
+
 /// One round with one peer for one collection.
 pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, source: &dyn AdapterSource) -> Round {
     let mut out = Round::new();
@@ -433,6 +441,7 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         take_keys(s, peer, collection, &mut out)?;
         settle_voids(s, collection, source, &mut out)?;
         pull_all(s, peer, collection, source, &mut out)?;
+        out.behind = behind_by(s, collection, &held.vector)?;
         // What the peer held of this machine's own records is taken now: its writes are let go again when none is left to take.
         settle_hold(s, collection, &held.vector)?;
         // After the pull: what the others wrote to the same record meanwhile is then in its state, and a write this
