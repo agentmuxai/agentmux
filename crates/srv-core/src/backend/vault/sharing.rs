@@ -103,6 +103,8 @@ pub enum ShareError {
     NotActive,
     /// This machine could not make or open the collection's key.
     NoKey,
+    /// The keys it was handed were not signed for it by the machine that offered the Vault.
+    Unsigned,
     /// An offer this machine does not take: a Vault it declined, one it holds, or an id that is not a Vault's.
     NotWanted,
     /// A Vault that is not shared: there is nothing to stop.
@@ -125,6 +127,7 @@ impl std::fmt::Display for ShareError {
             ShareError::AlreadyShared => f.write_str("this Vault is already shared"),
             ShareError::NotActive => f.write_str("another AgentMux on this computer is the one that syncs"),
             ShareError::NoKey => f.write_str("this machine could not make the Vault's key"),
+            ShareError::Unsigned => f.write_str("the Vault's keys were not signed by the machine that offered it"),
             ShareError::NotWanted => f.write_str("this machine does not take that Vault"),
             ShareError::NotShared => f.write_str("this Vault is not shared"),
             ShareError::ThisMachine => f.write_str("this is the machine you are on: use Stop syncing here"),
@@ -368,11 +371,14 @@ fn free_name(conn: &Connection, base: &str) -> rusqlite::Result<String> {
 /// This machine was added to the collection `offer` names, by `from` (the machine that offered it, whose chain this machine
 /// trusts because it proved to be the person's own): takes the chain and the keys, and makes the Vault here, named
 /// "<name> (from <machine>)", with agent access **None**. Nothing is kept unless all of it is.
-pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entries: Vec<Entry>, keys: Vec<(u32, String)>) -> Result<Arrival, ShareError> {
+pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entries: Vec<Entry>, keys: Vec<(u32, String)>, sigs: Vec<String>) -> Result<Arrival, ShareError> {
     if !wants(ctx, offer) {
         return Err(ShareError::NotWanted);
     }
     let chain = ops::take_join(&offer.collection, ctx.me.id, entries, &|m| m == from).map_err(|e| ShareError::Layer(format!("{e:?}")))?;
+    if !ops::join_keys_signed(&chain, &offer.collection, from, ctx.me.id, &keys, &sigs) {
+        return Err(ShareError::Unsigned);
+    }
     if ctx.keys.take(&offer.collection, &keys) == 0 {
         return Err(ShareError::NoKey);
     }
