@@ -23,6 +23,7 @@ use crate::backend::user_sync::round::{sync_collection, CallError, Ended, PeerCa
 use crate::backend::user_sync::within::{within_keyed, Identity};
 use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_adapter::VaultSource;
+use crate::backend::vault::sharing_remove;
 use crate::backend::vault::sharing_stop;
 use crate::backend::vault::sync_pass::{self, Pass};
 use crate::backend::vault::vaults;
@@ -423,4 +424,76 @@ fn a_pass_writes_a_vaults_changes_into_its_log_only_after_a_round_has_finished_f
     a.step(false, |ctx| log::hold(ctx.conn, &collection, NOW, 1).unwrap());
     assert_eq!(a.pass_in(NOW + 2, &verified).captured.written, 0);
     assert_eq!(a.records(&collection), 1);
+}
+
+/// Three machines in one shared Vault: `a` made it, `b` and `c` joined and have taken the entry. The Vault's id on `b` and on `c` comes with them.
+fn three_in_work() -> (Machine, Machine, Machine, String, String, String) {
+    let (a, b, c) = (machine(1), machine(2), machine(3));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let (on_b, on_c) = (b_joins(&a, &b, "maple-laptop").vault_id, b_joins(&a, &c, "maple-laptop").vault_id);
+    for m in [&b, &c] {
+        assert!(matches!(round(m, &a, &collection).ended, Ended::Synced));
+        assert_eq!(m.pass(NOW + 1).taken, 1);
+    }
+    (a, b, c, collection, on_b, on_c)
+}
+
+#[test]
+fn removing_a_machine_starts_a_key_it_is_never_given_and_the_machines_left_go_on_without_it() {
+    let (a, b, c, collection, on_b, _) = three_in_work();
+    let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
+    let ids = |m: &Machine| -> Vec<String> {
+        let mut v: Vec<String> = sharing_remove::machines(&m.store.conn().lock().unwrap(), &collection).into_iter().map(|x| x.id).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(ids(&a).len(), 3);
+    let removed = sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &c.id, NOW + 5).unwrap();
+    assert_eq!((removed.epoch, removed.machine.as_str()), (1, c.id.as_str()), "the Vault is at the next key epoch");
+    assert_eq!(removed.held.iter().map(|h| h.label.as_str()).collect::<Vec<_>>(), ["Invoice provider key"], "what the machine could read");
+    let mut left = vec![a.id.clone(), b.id.clone()];
+    left.sort();
+    assert_eq!(ids(&a), left, "it is out of the list here");
+
+    // A change made after the removal is sealed with the new key: the machines left are given it, and take the change.
+    let mut edited = a.store.vault_get("entry-1").unwrap().unwrap();
+    edited.label = "Invoice provider key (after)".into();
+    a.store.vault_update(&edited).unwrap();
+    assert_eq!(a.pass(NOW + 10).captured.written, 1);
+    let rb = round(&b, &a, &collection);
+    assert!(matches!(rb.ended, Ended::Synced), "{rb:?}");
+    assert_eq!(rb.keys_taken, 1, "b was given the new key");
+    assert_eq!(b.pass(NOW + 11).taken, 1);
+    assert_eq!(b.label_in(&on_b, &record).as_deref(), Some("Invoice provider key (after)"));
+    assert_eq!(ids(&b), left, "and b's list says the same");
+
+    // The machine removed learns that it was, is given no key and nothing after, and keeps what it had.
+    let rc = round(&c, &a, &collection);
+    assert!(matches!(rc.ended, Ended::Removed { .. }), "{rc:?}");
+    assert_eq!(rc.keys_taken, 0);
+    assert!(sharing_remove::was_removed(&c.store.conn().lock().unwrap(), &collection, &c.id));
+    assert_eq!(c.store.vault_list().unwrap().len(), 1, "it keeps the entry it had");
+    assert!(!c.pass(NOW + 12).changed(), "a machine that was removed writes nothing of the Vault into the log");
+}
+
+#[test]
+fn a_removal_names_another_machine_in_the_vault_and_is_made_by_one_that_still_is() {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    let key = seal::test_key();
+    let (ra, rb, rc) = (identity(&a), identity(&b), identity(&c));
+    assert_eq!(sharing_remove::remove_machine(&a.store, &ra, &key, WORK, &a.id, NOW + 1), Err(ShareError::ThisMachine), "this machine is stopped, not removed");
+    assert_eq!(sharing_remove::remove_machine(&a.store, &ra, &key, WORK, "nobody", NOW + 1), Err(ShareError::NoSuchMachine));
+    assert_eq!(sharing_remove::remove_machine(&a.store, &ra, &key, "no-such-vault", &b.id, NOW + 1), Err(ShareError::NotShared));
+    // b removes c; c learns of it and can no longer remove anyone.
+    sharing_remove::remove_machine(&b.store, &rb, &key, &on_b, &c.id, NOW + 2).unwrap();
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Removed { .. }));
+    assert_eq!(sharing_remove::remove_machine(&c.store, &rc, &key, &on_c, &a.id, NOW + 3), Err(ShareError::Removed));
+    // The list says which machine is here, and a machine that was removed says so.
+    let listed = |m: &Machine, vault: &str| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap();
+    let on_a = listed(&a, WORK);
+    assert_eq!(on_a.machines.iter().filter(|m| m.here).map(|m| m.id.clone()).collect::<Vec<_>>(), vec![a.id.clone()], "a is the machine that is here");
+    assert!(!on_a.removed);
+    let gone = listed(&c, &on_c);
+    assert!(gone.removed, "it reads removed");
 }

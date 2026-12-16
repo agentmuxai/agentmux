@@ -1424,6 +1424,45 @@
 
 // A Vault that arrived: the line of where it came from, its explanation, the Stop button and the question that button opens, set
 // apart by a small gap (the macOS look check: no gap between them). The button keeps its own width.
+// The machines in a shared Vault: a line each, the question under the line it is about.
+.vault-machines {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.vault-machine-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.vault-machine-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.vault-machine-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+// The refusal under a machine's question has air above and below it (the Linux look check: flush under the panel, and the next line right under it).
+.vault-machine .warden-manager-error {
+    margin: var(--space-2) 0;
+}
+
+.vault-machine-held {
+    margin: var(--space-1) 0 0;
+    padding-left: var(--space-4);
+}
+
 .vault-sharing--replica {
     display: flex;
     flex-direction: column;
