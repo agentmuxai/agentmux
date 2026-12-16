@@ -74,21 +74,21 @@ fn quoted_spans_are_the_words_inside_quotation_marks_straight_or_curly_within_a_
 
 #[test]
 fn a_rewrite_that_keeps_every_quoted_span_is_allowed() {
-    let old = "The operator said \"no builds on narko, use gamerlove\" on 12-08.\n\nSecond rule \"ask first\".";
-    let new = "Rule one: \"no builds on narko, use gamerlove\" (the operator, 12-08).\n\nSecond rule: \"ask first\".";
+    let old = "The operator said \"no builds on the shared box, use the build server\" on 12-08.\n\nSecond rule \"ask first\".";
+    let new = "Rule one: \"no builds on the shared box, use the build server\" (the operator, 12-08).\n\nSecond rule: \"ask first\".";
     assert!(check_quotes(old, Some(new)).is_ok());
     assert!(check_quotes("no quotes at all", Some("anything else")).is_ok());
 }
 
 #[test]
 fn a_rewrite_that_changes_drops_or_paraphrases_a_quoted_span_is_refused() {
-    let old = "The operator said \"no builds on narko, use gamerlove\".";
-    let changed = check_quotes(old, Some("The operator said \"no builds on narko, use charlie\".")).unwrap_err();
-    assert!(changed.contains("1 quoted span") && changed.contains("no builds on narko, use gamerlove"), "{changed}");
-    assert!(check_quotes(old, Some("The operator said not to build on narko.")).is_err(), "paraphrased");
-    assert!(check_quotes(old, Some("The operator said no builds on narko, use gamerlove.")).is_err(), "kept but no longer quoted");
-    assert!(check_quotes(old, Some("The operator said \"no builds on narko\".")).is_err(), "shortened");
-    assert!(check_quotes(old, Some("The operator said “no builds on narko, use gamerlove”.")).is_ok(), "the same words in curly marks are the same words");
+    let old = "The operator said \"no builds on the shared box, use the build server\".";
+    let changed = check_quotes(old, Some("The operator said \"no builds on the shared box, use the old box\".")).unwrap_err();
+    assert!(changed.contains("1 quoted span") && changed.contains("no builds on the shared box, use the build server"), "{changed}");
+    assert!(check_quotes(old, Some("The operator said not to build on the shared box.")).is_err(), "paraphrased");
+    assert!(check_quotes(old, Some("The operator said no builds on the shared box, use the build server.")).is_err(), "kept but no longer quoted");
+    assert!(check_quotes(old, Some("The operator said \"no builds on the shared box\".")).is_err(), "shortened");
+    assert!(check_quotes(old, Some("The operator said “no builds on the shared box, use the build server”.")).is_ok(), "the same words in curly marks are the same words");
 }
 
 #[test]
@@ -149,9 +149,9 @@ fn a_global_pass_rewrites_and_removes_and_never_adds_or_merges() {
 
 #[test]
 fn a_global_rewrite_that_renames_the_entry_or_changes_a_quote_is_refused() {
-    let base = render("Rules", "The operator said \"no builds on narko\".");
-    assert!(check_op("rewrite", Some(&base), &render("Other title", "The operator said \"no builds on narko\".")).unwrap_err().contains("title"));
+    let base = render("Rules", "The operator said \"no builds on the shared box\".");
+    assert!(check_op("rewrite", Some(&base), &render("Other title", "The operator said \"no builds on the shared box\".")).unwrap_err().contains("title"));
     assert!(check_op("rewrite", Some(&base), &render("Rules", "The operator said \"no builds\".")).unwrap_err().contains("quoted span"));
-    assert!(check_op("rewrite", Some(&base), &render("Rules", "Tidied. The operator said \"no builds on narko\" once.")).is_ok());
+    assert!(check_op("rewrite", Some(&base), &render("Rules", "Tidied. The operator said \"no builds on the shared box\" once.")).is_ok());
     assert!(check_op("remove", Some(&base), "").unwrap_err().contains("quoted span"), "removing drops the quote");
 }

@@ -454,7 +454,7 @@ fn global_entries() -> Vec<MemoryFile> {
     vec![
         f("rules-1.md", "h-rules", "Rules", "Use a nickname for a new agent.
 
-The operator said \"no builds on narko, use gamerlove\".
+The operator said \"no builds on the shared box, use the build server\".
 "),
         f("names-2.md", "h-names", "Names", "Use a nickname for a new agent.
 "),
@@ -472,7 +472,7 @@ fn a_global_pass_keeps_a_rewrite_and_a_removal_that_keep_the_words_and_drops_eve
     let raw = json!({"ops": [
         {"op": "rewrite", "file": "rules-1.md", "new_text": render("Rules", "A nickname for a new agent.
 
-The operator said \"no builds on narko, use gamerlove\".
+The operator said \"no builds on the shared box, use the build server\".
 "), "reason": "shorter", "evidence": ev("rules-1.md")},
         {"op": "remove", "file": "names-2.md", "reason": "the rules entry says it", "evidence": ev("names-2.md")},
     ]})
@@ -483,7 +483,7 @@ The operator said \"no builds on narko, use gamerlove\".
     let bad = json!({"ops": [
         {"op": "add", "file": "new-3.md", "new_text": render("New", "Something every agent reads.
 "), "reason": "new", "evidence": ev("rules-1.md")},
-        {"op": "rewrite", "file": "rules-1.md", "new_text": render("Rules", "The operator said \"no builds on narko\".
+        {"op": "rewrite", "file": "rules-1.md", "new_text": render("Rules", "The operator said \"no builds on the shared box\".
 "), "reason": "changed a quote", "evidence": ev("rules-1.md")},
         {"op": "rewrite", "file": "names-2.md", "new_text": render("Renamed", "A nickname.
 "), "reason": "renamed", "evidence": ev("names-2.md")},
