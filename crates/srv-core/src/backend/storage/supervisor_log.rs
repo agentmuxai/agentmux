@@ -92,6 +92,67 @@ pub struct SupervisorLogRow {
     pub tokens_out: i64,
 }
 
+/// How many decisions of one kind an agent has: a judged verdict, or no verdict (`outcome` `no_verdict`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogCount {
+    pub agent_id: String,
+    pub outcome: String,
+    pub verdict: String,
+    pub n: u32,
+}
+
+/// What the Supervisor judged about one agent over a window: the verdicts it gave and the turns it could not judge.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentHealth {
+    pub agent_id: String,
+    pub continued: u32,
+    pub waiting: u32,
+    pub done: u32,
+    pub needs_user: u32,
+    pub blocked: u32,
+    pub no_verdict: u32,
+}
+
+impl AgentHealth {
+    /// Turns the judge was asked about: a verdict, or none.
+    pub fn judged(&self) -> u32 {
+        self.continued + self.waiting + self.done + self.needs_user + self.blocked + self.no_verdict
+    }
+
+    /// The share of those that came out with no verdict (0 when none was asked).
+    pub fn no_verdict_rate(&self) -> f64 {
+        match self.judged() {
+            0 => 0.0,
+            n => f64::from(self.no_verdict) / f64::from(n),
+        }
+    }
+
+    fn add(&mut self, count: &LogCount) {
+        let slot = match (count.outcome.as_str(), count.verdict.as_str()) {
+            ("no_verdict", _) => &mut self.no_verdict,
+            (_, "continue") => &mut self.continued,
+            (_, "waiting") => &mut self.waiting,
+            (_, "done") => &mut self.done,
+            (_, "needs_user") => &mut self.needs_user,
+            (_, "blocked") => &mut self.blocked,
+            // A mode change, a Stop, a pause at a cap: not a judgement.
+            _ => return,
+        };
+        *slot += count.n;
+    }
+}
+
+/// The counts folded into one [`AgentHealth`] per agent, the agent with the most turns not judged first.
+pub fn health_of(counts: &[LogCount]) -> Vec<AgentHealth> {
+    let mut by_agent: std::collections::BTreeMap<&str, AgentHealth> = std::collections::BTreeMap::new();
+    for count in counts {
+        by_agent.entry(count.agent_id.as_str()).or_insert_with(|| AgentHealth { agent_id: count.agent_id.clone(), ..Default::default() }).add(count);
+    }
+    let mut out: Vec<AgentHealth> = by_agent.into_values().filter(|h| h.judged() > 0).collect();
+    out.sort_by(|a, b| b.no_verdict.cmp(&a.no_verdict).then_with(|| a.agent_id.cmp(&b.agent_id)));
+    out
+}
+
 const COLS: &str = "id, at_ms, agent_id, block_id, turn_id, mode, outcome, verdict, reason, next_step, runner, model, tokens_in, tokens_out";
 
 fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<SupervisorLogRow> {
@@ -172,6 +233,19 @@ impl Store {
         Ok(JudgeDay { agent: agent.max(0) as u32, fleet: fleet.max(0) as u32 })
     }
 
+    /// How many decisions of each kind each agent has had at or after `since_ms`.
+    pub fn supervisor_log_counts(&self, since_ms: i64) -> Result<Vec<LogCount>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        let mut stmt = conn.prepare(
+            "SELECT agent_id, outcome, verdict, COUNT(*) FROM db_supervisor_log WHERE at_ms >= ?1 GROUP BY agent_id, outcome, verdict",
+        )?;
+        let rows = stmt.query_map(params![since_ms], |r| {
+            Ok(LogCount { agent_id: r.get(0)?, outcome: r.get(1)?, verdict: r.get(2)?, n: r.get::<_, i64>(3)?.max(0) as u32 })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// The decisions about `agent_id` (every agent's when `None`) at or after `since_ms`, newest first, at most `limit`.
     pub fn supervisor_log_list(&self, agent_id: Option<&str>, since_ms: i64, limit: usize) -> Result<Vec<SupervisorLogRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
@@ -214,6 +288,49 @@ mod tests {
             tokens_out: 90,
             ..Default::default()
         }
+    }
+
+    fn decided(agent: &str, at_ms: i64, outcome: &str, verdict: &str) -> SupervisorLogRow {
+        SupervisorLogRow { outcome: outcome.to_string(), verdict: verdict.to_string(), ..row(agent, at_ms, outcome) }
+    }
+
+    #[test]
+    fn the_counts_are_per_agent_and_kind_and_only_from_the_window() {
+        let s = Store::open_in_memory().unwrap();
+        for (agent, at, outcome, verdict) in [
+            ("a", 100, "sent", "continue"),
+            ("a", 2_000, "sent", "continue"),
+            ("a", 2_100, "waited", "waiting"),
+            ("a", 2_200, "no_verdict", ""),
+            ("b", 2_300, "done", "done"),
+            ("b", 2_400, "mode_set", ""),
+        ] {
+            s.supervisor_log_add(&decided(agent, at, outcome, verdict)).unwrap();
+        }
+        let counts = s.supervisor_log_counts(1_000).unwrap();
+        let find = |agent: &str, outcome: &str| counts.iter().find(|c| c.agent_id == agent && c.outcome == outcome).map(|c| c.n);
+        assert_eq!(find("a", "sent"), Some(1), "the one before the window is not counted");
+        assert_eq!(find("a", "no_verdict"), Some(1));
+        assert_eq!(find("b", "done"), Some(1));
+    }
+
+    #[test]
+    fn health_counts_verdicts_and_the_share_with_none_and_ignores_what_was_not_a_judgement() {
+        let count = |agent: &str, outcome: &str, verdict: &str, n: u32| LogCount { agent_id: agent.into(), outcome: outcome.into(), verdict: verdict.into(), n };
+        let health = health_of(&[
+            count("a", "sent", "continue", 6),
+            count("a", "waited", "waiting", 2),
+            count("a", "no_verdict", "", 2),
+            count("b", "no_verdict", "", 5),
+            count("b", "done", "done", 1),
+            count("c", "mode_set", "", 3),
+            count("c", "stopped", "", 1),
+        ]);
+        assert_eq!(health.iter().map(|h| h.agent_id.as_str()).collect::<Vec<_>>(), ["b", "a"], "most unjudged first; c judged nothing");
+        let a = health.iter().find(|h| h.agent_id == "a").unwrap();
+        assert_eq!((a.continued, a.waiting, a.no_verdict, a.judged()), (6, 2, 2, 10));
+        assert!((a.no_verdict_rate() - 0.2).abs() < 1e-9);
+        assert_eq!(AgentHealth::default().no_verdict_rate(), 0.0, "nothing asked is not a failure");
     }
 
     #[test]

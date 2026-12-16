@@ -25,7 +25,10 @@ use crate::server::agent_runtime::AgentRuntime;
 use crate::server::caller::Caller;
 use crate::server::state::AppState;
 
-const ACTIONS: &str = "status, set_mode, decisions, mute, limits";
+const ACTIONS: &str = "status, set_mode, decisions, mute, limits, health";
+/// The window `health` counts over, and the share of turns with no verdict a normal day stays under.
+const HEALTH_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+const HEALTH_TARGET_RATE: f64 = 0.05;
 /// The most decisions one call returns, and the number it returns when none is asked for.
 const DECISIONS_MAX: usize = 200;
 const DECISIONS_DEFAULT: usize = 50;
@@ -138,6 +141,51 @@ fn decisions(state: &AppState, target: &AgentRuntime, body: &Value) -> Result<Va
     Ok(json!({ "agent": target.name, "agent_id": target.agent_id, "count": rows.len(), "decisions": rows }))
 }
 
+/// `health`: over the last 24 hours, for the agents the caller leads (and itself), how many turns the Supervisor judged
+/// continue, waiting, done, needs_user or blocked, and how many it could not judge, with the share of those with no verdict.
+fn health(state: &AppState, actor: &Actor) -> Result<Value, Refusal> {
+    use crate::backend::storage::supervisor_log::{health_of, AgentHealth};
+    let since = (agentmux_common::time::now_ms_u64() as i64).saturating_sub(HEALTH_WINDOW_MS);
+    let counts = state
+        .mstore
+        .supervisor_log_counts(since)
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Supervisor health: {e}")))?;
+    let mine: Vec<AgentHealth> = health_of(&counts)
+        .into_iter()
+        .filter(|h| h.agent_id == actor.uid() || quiet_watch::leads(&state.mstore, actor.uid(), &h.agent_id))
+        .collect();
+    let total = mine.iter().fold(AgentHealth::default(), |mut all, h| {
+        all.continued += h.continued;
+        all.waiting += h.waiting;
+        all.done += h.done;
+        all.needs_user += h.needs_user;
+        all.blocked += h.blocked;
+        all.no_verdict += h.no_verdict;
+        all
+    });
+    let row = |name: &str, h: &AgentHealth| {
+        json!({
+            "agent": name, "judged": h.judged(), "continue": h.continued, "waiting": h.waiting, "done": h.done,
+            "needs_user": h.needs_user, "blocked": h.blocked, "no_verdict": h.no_verdict,
+            "no_verdict_rate": (h.no_verdict_rate() * 1000.0).round() / 1000.0,
+        })
+    };
+    let agents: Vec<Value> = mine
+        .iter()
+        .map(|h| {
+            let name = state.mstore.agent_def_get(&h.agent_id).ok().flatten().map(|d| d.name).filter(|n| !n.is_empty()).unwrap_or_else(|| h.agent_id.clone());
+            row(&name, h)
+        })
+        .collect();
+    Ok(json!({
+        "window_hours": HEALTH_WINDOW_MS / 3_600_000,
+        "target_no_verdict_rate": HEALTH_TARGET_RATE,
+        "healthy": total.no_verdict_rate() < HEALTH_TARGET_RATE,
+        "fleet": row("all", &total),
+        "agents": agents,
+    }))
+}
+
 /// `mute`: no judging and no nudging for 1 to 240 minutes; 0 lifts it.
 fn mute(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: Rank, body: &Value) -> Result<Value, Refusal> {
     let minutes = body.get("minutes").and_then(Value::as_u64).ok_or_else(|| refuse(StatusCode::BAD_REQUEST, "INVALID_ARG: minutes is required, 1 to 240 (0 lifts a mute)"))?;
@@ -186,6 +234,9 @@ async fn run(state: &AppState, caller: Option<&Caller>, body: Value) -> Result<V
     }
     if !ACTIONS.split(", ").any(|a| a == action) {
         return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: unknown action {action:?}; use {ACTIONS}")));
+    }
+    if action == "health" {
+        return health(state, &actor);
     }
     let named = Some(text(&body, "agent")).filter(|n| !n.is_empty()).map_or_else(|| actor.uid().to_string(), str::to_string);
     let blocking = state.clone();
