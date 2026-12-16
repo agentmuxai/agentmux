@@ -6,7 +6,7 @@
 // row. A confirm to end a connection is a panel under the row, not a modal. Switching a scope on is the person's consent,
 // so it is made here, by the person's click; an agent that wants more can only ask, and the ask waits on the row.
 
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
 import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, StatusDot, Switch } from "@/app/element/ui";
@@ -14,6 +14,7 @@ import { t } from "@/app/i18n/i18n";
 import "@/app/view/identity/identity-view.scss";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
 import { ageOf, ASSISTANT_SCOPES, createAssistantsModel, scopeLabel, scopesWith, type AssistantsModel } from "./assistants-model";
+import { Address, ConnectCard } from "./assistants-connect";
 import "./assistants.scss";
 
 /** The scopes a connection holds that this build can switch, never fewer than one stays on. */
@@ -134,37 +135,30 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
     );
 }
 
-/** Where to connect: the address the assistant's own settings take, with a button to copy it. */
-function Address(props: { url: string }): JSX.Element {
-    const [copied, setCopied] = createSignal(false);
-    const copy = async () => {
-        try {
-            await navigator.clipboard.writeText(props.url);
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 2000);
-        } catch {
-            // The address stays on screen to be selected by hand.
-        }
-    };
-    return (
-        <div class="assistants-address">
-            <span class="assistants-address-label">{t("connectors.assistants.address.label")}</span>
-            <code class="assistants-address-url">{props.url}</code>
-            <Button density="compact" icon={copied() ? "check" : "copy"} onClick={() => copy()}>
-                {copied() ? t("connectors.assistants.address.copied") : t("connectors.assistants.address.copy")}
-            </Button>
-        </div>
-    );
-}
-
 export function AssistantsSection(props: { visible: () => boolean }): JSX.Element {
-    const m = createAssistantsModel(props.visible);
+    // The ids the list had when the connect card opened: one that is not among them is the assistant that just connected.
+    const [connecting, setConnecting] = createSignal<string[] | null>(null);
+    const m = createAssistantsModel(props.visible, () => connecting() !== null);
     const rows = () => m.list()?.assistants ?? [];
+    createEffect(
+        on(
+            () => rows().map((r) => r.id),
+            (ids) => {
+                const before = connecting();
+                if (before && ids.some((id) => !before.includes(id))) setConnecting(null);
+            }
+        )
+    );
     return (
         <div class="identity-view accounts-manager">
             <div class="identity-body accounts-manager-body">
                 <section class="ui-card-section ui-density-compact connectors-section assistants" aria-label={t("connectors.assistants.title")}>
                     <SectionHeader title={t("connectors.assistants.title")} count={rows().length > 0 ? rows().length : undefined}>
+                        <Show when={m.list() && connecting() === null}>
+                            <Button tone="accent" density="compact" icon="plus" onClick={() => setConnecting(rows().map((r) => r.id))}>
+                                {t("connectors.assistants.connect.open")}
+                            </Button>
+                        </Show>
                         <Button density="compact" icon="rotate" onClick={() => m.refresh()}>
                             {t("connectors.assistants.refresh")}
                         </Button>
@@ -175,6 +169,9 @@ export function AssistantsSection(props: { visible: () => boolean }): JSX.Elemen
                     <Show when={m.list()} fallback={<Show when={!m.error()}><EmptyState loading /></Show>}>
                         {(list) => (
                             <>
+                                <Show when={connecting() !== null}>
+                                    <ConnectCard url={list().mcp_url} onClose={() => setConnecting(null)} />
+                                </Show>
                                 <Show
                                     when={rows().length > 0}
                                     fallback={<EmptyState title={t("connectors.assistants.empty.title")}>{t("connectors.assistants.empty.body")}</EmptyState>}
@@ -183,7 +180,9 @@ export function AssistantsSection(props: { visible: () => boolean }): JSX.Elemen
                                         <For each={rows()}>{(row) => <Row row={row} m={m} />}</For>
                                     </ul>
                                 </Show>
-                                <Address url={list().mcp_url} />
+                                <Show when={connecting() === null}>
+                                    <Address url={list().mcp_url} />
+                                </Show>
                             </>
                         )}
                     </Show>

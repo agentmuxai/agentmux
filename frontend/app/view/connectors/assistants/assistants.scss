@@ -81,4 +81,27 @@
         overflow-wrap: anywhere;
         user-select: all;
     }
+
+    .assistants-connect {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        margin-bottom: var(--space-3);
+        padding: var(--space-3);
+        border: 1px solid var(--border-color);
+    }
+
+    .assistants-connect-title {
+        margin: 0;
+    }
+
+    .assistants-connect-marks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+    }
+
+    .assistants-connect-steps {
+        margin: 0;
+    }
 }

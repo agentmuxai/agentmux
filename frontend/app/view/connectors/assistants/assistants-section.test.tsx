@@ -148,3 +148,38 @@ describe("the section", () => {
         expect(scopes).not.toHaveBeenCalled();
     });
 });
+
+describe("connecting an assistant", () => {
+    it("opens a card that names the steps, the marks and the address, and closes on Cancel", async () => {
+        list.mockResolvedValue(answer([]));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+        const card = await screen.findByRole("region", { name: "Connect an assistant" });
+        expect(card.textContent).toContain("In Claude, open Settings");
+        expect(card.textContent).toContain("May not work yet");
+        expect(card.textContent).toContain("https://cloud.example.test/api/assistant/mcp");
+        // Another assistant: its own words, and the public-only mark for the ones whose terms are unread.
+        fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
+        await waitFor(() => expect(card.textContent).toContain("In Grok on the web"));
+        expect(card.textContent).toContain("Public work only");
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+    });
+
+    it("closes by itself when the assistant's sign-in arrives and its row shows", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            list.mockResolvedValue(answer([]));
+            render(() => <AssistantsSection visible={() => true} />);
+            fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+            expect(await screen.findByRole("region", { name: "Connect an assistant" })).toBeTruthy();
+            list.mockResolvedValue(answer([row()]));
+            // The card reads the list quickly while it waits.
+            await vi.advanceTimersByTimeAsync(3_100);
+            await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+            expect(screen.getByText("Claude")).toBeTruthy();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
