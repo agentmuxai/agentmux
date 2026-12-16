@@ -77,8 +77,13 @@ fn members(store: &Store, me: &Identity, key: &Key, now_ms: i64) -> Result<Vec<M
         }
         let mut out = Vec::new();
         for s in sharing::list(ctx.conn).map_err(|e| e.to_string())? {
-            let here = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).is_some_and(|st| st.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine));
-            if here {
+            let state = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok());
+            let here = state.as_ref().is_some_and(|st| st.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine));
+            if let (true, Some(st)) = (here, &state) {
+                // A machine that joined since this one first looked is a line of the history of every member.
+                let others: Vec<(String, String)> =
+                    st.members.values().filter(|m| m.kind == Kind::Machine && m.id != ctx.me.id).map(|m| (m.id.clone(), sharing::clean_label(&m.sealed_label))).collect();
+                sharing::note_members(ctx.conn, &s.collection, &others, now_ms).map_err(|e| e.to_string())?;
                 let ring = ctx.keys.ring(&s.collection);
                 let held = log::is_held(ctx.conn, &s.collection).map_err(|e| e.to_string())?;
                 out.push(Member { sharing: s, ring, held });

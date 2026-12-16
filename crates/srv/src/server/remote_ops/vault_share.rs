@@ -9,6 +9,7 @@
 use super::sync_ops::with_ctx;
 use super::AppState;
 use crate::backend::storage::wan_identity;
+use crate::backend::user_sync::ops;
 use crate::backend::user_sync::within::Identity;
 use crate::backend::vault::sync_record::Known;
 use crate::backend::vault::{seal, sharing, sharing_remove, sharing_stop, sync_pass};
@@ -25,6 +26,29 @@ pub(crate) fn turn_on_lan(state: &AppState, vault_id: &str) -> Result<(), String
     let here = crate::backend::reactive::registry::local_host_label();
     with_ctx(&state.identity_store, &wan, false, |ctx| sharing::turn_on_lan(ctx, vault_id, &here)).map_err(|e| e.message)?.map_err(|e| e.to_string())?;
     // The person's other machines are told there is a Vault to offer, so they look now and not in a few minutes.
+    super::sync_loop::wake();
+    let told = state.clone();
+    tokio::spawn(async move { super::sync_loop::knock_peers(&told).await });
+    Ok(())
+}
+
+/// The person allows a machine that asked to join the shared Vault `vault_id`: the join is signed by this machine and the machine is
+/// given the keys when it asks again (the Approve path of the sync layer). Runs on a blocking thread, as a host op does.
+pub(crate) fn allow_join(state: &AppState, vault_id: &str, machine: &str) -> Result<(), String> {
+    if !super::sync_ops::vault_sync_on(state) {
+        return Err("sharing Vaults on your network is not turned on here (network:vault_sync in the settings)".to_string());
+    }
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
+    with_ctx(&state.identity_store, &wan, false, |ctx| -> Result<(), String> {
+        let shared = sharing::get(ctx.conn, vault_id).map_err(|e| e.to_string())?.ok_or_else(|| "this Vault is not shared".to_string())?;
+        ops::approve(ctx, &shared.collection, machine).map(|_| ()).map_err(|e| match e {
+            ops::OpError::Bad => "that machine is no longer asking to join".to_string(),
+            ops::OpError::Locked => "the Vault is locked: try again once it is open".to_string(),
+            other => format!("not allowed ({})", other.code()),
+        })
+    })
+    .map_err(|e| e.message)??;
+    // The machine asks again at its next look; it is told to look now.
     super::sync_loop::wake();
     let told = state.clone();
     tokio::spawn(async move { super::sync_loop::knock_peers(&told).await });

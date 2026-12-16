@@ -11,10 +11,11 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 import { Button, ConfirmPanel, Field, Notice, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { getSettingsKeyAtom } from "@/app/store/global";
+import type { JoinAsk } from "@/types/rpc/JoinAsk";
 import type { MachineLine } from "@/types/rpc/MachineLine";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import { createAsyncAction } from "./vault-action";
-import { removeMachine, shareLan, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
+import { allowJoin, removeMachine, shareLan, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
 
 /** The name a Vault arrived under on the other machine: "Work" for "Work (from maple-laptop)". */
 export function arrivedName(name: string): string {
@@ -234,6 +235,45 @@ function ArrivalCard(props: { vault: VaultInfo }): JSX.Element {
             </Show>
         </>
     );
+}
+
+/** A machine that asks to join a Vault that is shared: it is a machine of the person's (listed in the account, or paired) that has not been let in, so
+ *  it waits for one yes on a machine that holds the Vault before it is given anything. "Not now" hides the ask here; it lapses by itself. */
+function JoinCard(props: { vault: VaultInfo; ask: JoinAsk }): JSX.Element {
+    const [hidden, setHidden] = createSignal(false);
+    const { busy, error, run } = createAsyncAction({ keepError: true });
+    const who = () => `${props.ask.name || t("vault.sharing.joinUnnamed")} (${props.ask.machine.slice(0, 8)})`;
+    return (
+        <Show when={!hidden()}>
+            <Notice
+                class="vault-arrival-card"
+                title={t("vault.sharing.joinTitle", { machine: who(), name: arrivedName(props.vault.name) })}
+                actions={
+                    <>
+                        <Button density="compact" tone="accent" busy={busy()} onClick={() => run(() => allowJoin(props.vault.id, props.ask.machine))}>
+                            {t("vault.sharing.joinAllow")}
+                        </Button>
+                        <Button density="compact" disabled={busy()} onClick={() => setHidden(true)}>
+                            {t("vault.sharing.joinNotNow")}
+                        </Button>
+                    </>
+                }
+            >
+                {t("vault.sharing.joinBody", { name: arrivedName(props.vault.name) })}
+            </Notice>
+            <Show when={error()}>
+                <div class="warden-manager-error" role="alert">
+                    {error()}
+                </div>
+            </Show>
+        </Show>
+    );
+}
+
+/** Under the Vaults row: a card for each machine that asks to join a Vault shared from here or from another machine of the person's. */
+export function VaultJoinCards(): JSX.Element {
+    const asks = () => vaultList().flatMap((v) => (v.sharing?.joins ?? []).map((ask) => ({ vault: v, ask })));
+    return <For each={asks()}>{(a) => <JoinCard vault={a.vault} ask={a.ask} />}</For>;
 }
 
 /** Under the Vaults row: a card for each Vault that arrived from another machine and that no agent here may use yet. */
