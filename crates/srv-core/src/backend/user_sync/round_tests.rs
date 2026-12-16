@@ -647,7 +647,8 @@ fn a_floor_that_claims_more_than_the_records_reach_is_refused_and_recorded_and_t
     assert_eq!(super::floor::floor(&d.conn, C, &a.id).unwrap(), 0);
     assert_eq!(log::forks(&d.conn, C).unwrap().len(), 1, "recorded once");
     // The same claim again is not recorded twice, and the honest answer after it is taken.
-    round_hearing(&mut d, &mut a, log::Vector::from([(a.id.clone(), 50u64)]), None);
+    let liar = log::Vector::from([(a.id.clone(), 50u64)]);
+    round_hearing(&mut d, &mut a, liar, None);
     assert_eq!(log::forks(&d.conn, C).unwrap().len(), 1);
     let r = round(&mut d, &mut a);
     assert!(r.refused.is_empty(), "{:?}", r.refused);
@@ -730,7 +731,8 @@ fn a_machine_restored_from_a_backup_goes_on_from_what_the_others_held_of_it_even
 #[test]
 fn a_floor_for_a_machines_own_records_without_the_signed_header_of_one_is_refused_and_does_not_move_its_sequence() {
     let (mut a, mut b, _c) = restored();
-    let r = round_hearing(&mut b, &mut a, log::Vector::from([(b.id.clone(), 4_000_000_000u64)]), None);
+    let own = log::Vector::from([(b.id.clone(), 4_000_000_000u64)]);
+    let r = round_hearing(&mut b, &mut a, own, None);
     assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
     assert!(log::is_held(&b.conn, C).unwrap(), "it still holds its writes: nothing proved what the others held");
     assert_eq!(b.vector(C).get(&b.id).copied().unwrap_or(0), 0);
@@ -771,7 +773,8 @@ fn a_floor_near_the_top_of_the_number_range_is_refused_whoever_signed_it() {
     let (mut a, _b, _c) = compacted();
     let mut d = node(4);
     super::ops_tests::join(&mut a, &mut d, C, "kanban");
-    let r = round_hearing(&mut d, &mut a, log::Vector::from([(a.id.clone(), u64::MAX - 5)]), None);
+    let high = log::Vector::from([(a.id.clone(), u64::MAX - 5)]);
+    let r = round_hearing(&mut d, &mut a, high, None);
     assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
     assert_eq!(super::floor::floor(&d.conn, C, &a.id).unwrap(), 0);
 }
