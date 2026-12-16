@@ -10,7 +10,8 @@ import {
     type ColoredRun,
 } from "@/util/embedded-highlight";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type Accessor, type JSX } from "solid-js";
+import type { PaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import { Mermaid, MermaidErrorFallback } from "./markdown-mermaid";
 import "./shiki-themed.scss";
@@ -47,7 +48,7 @@ function ShikiCode(props: { className: string; lang: string; text: string; child
     );
 }
 
-const Code = (props: { className?: string; children: any; "data-highlight"?: string }) => {
+const Code = (props: { className?: string; children: any; "data-highlight"?: string; visibility?: Accessor<PaneTabVisibility> }) => {
     const className = props.className ?? "";
     const children = props.children;
     if (/\blanguage-mermaid\b/.test(className)) {
@@ -60,7 +61,7 @@ const Code = (props: { className?: string; children: any; "data-highlight"?: str
         return (
             <div data-raw-code={text}>
                 <ErrorBoundary fallback={<MermaidErrorFallback chart={text} />}>
-                    <Mermaid chart={text} />
+                    <Mermaid chart={text} visibility={props.visibility} />
                 </ErrorBoundary>
             </div>
         );

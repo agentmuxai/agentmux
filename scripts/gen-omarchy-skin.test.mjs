@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { contrast, hexToRgb, MIN_CONTRAST, over, readable, render, themeId, themeLabel, tokensFor } from "./gen-omarchy-skin.mjs";
+import { contrast, hexToRgb, jsThemeTokens, MIN_CONTRAST, over, readable, render, themeId, themeLabel, tokensFor } from "./gen-omarchy-skin.mjs";
 import { COLOUR_KEYS, palette, parseColorsToml } from "./update-omarchy-skin.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -115,6 +115,16 @@ describe("the palette layer", () => {
         const light = readable("#c0c0ff", [hexToRgb("#f0f0f0")], true);
         expect(light.moved).toBe(true);
         expect(luma(light.hex)).toBeLessThan(luma("#c0c0ff"));
+    });
+
+    it("emits a token table for every palette with every token the JS theme consumers read", () => {
+        const { themeTokens } = render(snapshot);
+        const tokens = jsThemeTokens();
+        for (const n of names) {
+            const table = themeTokens[themeId(n)];
+            expect(table, n).toBeDefined();
+            for (const token of tokens) expect(table[token], `${n} ${token}`).toBeTypeOf("string");
+        }
     });
 });
 

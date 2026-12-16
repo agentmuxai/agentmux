@@ -2,7 +2,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
     fadeLeftEnd,
@@ -106,6 +106,43 @@ describe("colors for the canvas", () => {
         expect(resolveCssColor(el, "var(--not-set, #123)")).toBe("#123");
         expect(resolveCssColor(el, "#fff")).toBe("#fff");
         el.remove();
+    });
+
+    it("resolves through a pane's backdrop scope before the app theme table, with no computed-style read", () => {
+        const scope = document.createElement("div");
+        scope.setAttribute("data-backdrop", "");
+        scope.style.setProperty("--grey-text-color", "var(--ink-faint)");
+        scope.style.setProperty("--ink-faint", "#123456");
+        const el = document.createElement("div");
+        scope.appendChild(el);
+        document.body.appendChild(scope);
+        const spy = vi.spyOn(window, "getComputedStyle");
+        try {
+            expect(resolveCssColor(el, "var(--grey-text-color)")).toBe("#123456");
+            expect(spy).not.toHaveBeenCalled();
+        } finally {
+            spy.mockRestore();
+            scope.remove();
+        }
+    });
+
+    it("resolves an alias the scope does not set inline (the sysinfo CPU colour) through the backdrop's own tokens", () => {
+        const scope = document.createElement("div");
+        scope.setAttribute("data-backdrop", "");
+        scope.style.setProperty("--accent-color", "var(--ink-accent)");
+        scope.style.setProperty("--ink-accent", "#abcdef");
+        const el = document.createElement("div");
+        scope.appendChild(el);
+        document.body.appendChild(scope);
+        const spy = vi.spyOn(window, "getComputedStyle");
+        try {
+            expect(resolveCssColor(el, "var(--sysinfo-cpu-color)")).toBe("#abcdef");
+            expect(resolveCssColor(el, "var(--accent-bg)")).toBe("rgba(171, 205, 239, 0.12)");
+            expect(spy).not.toHaveBeenCalled();
+        } finally {
+            spy.mockRestore();
+            scope.remove();
+        }
     });
 });
 
