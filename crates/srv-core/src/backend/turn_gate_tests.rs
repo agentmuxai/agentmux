@@ -102,8 +102,8 @@ fn the_marks_survive_a_restart_through_their_file() {
     let file = dir.path().join("turn_gate_marks.json");
     let mut first = Marks::default();
     first.open(file.clone());
-    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5 }).unwrap().write();
-    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6 }).unwrap().write();
+    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, root: String::new() }).unwrap().write();
+    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6, root: String::new() }).unwrap().write();
     first.clear("b2").1.unwrap().write();
     let mut second = Marks::default();
     second.open(file);
@@ -124,7 +124,7 @@ fn a_file_that_cannot_be_read_leaves_no_marks_and_no_failure() {
 #[test]
 fn a_mark_nobody_lifted_is_dropped_after_a_month() {
     let mut marks = Marks::default();
-    let at = |at_ms| Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms };
+    let at = |at_ms| Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms, root: String::new() };
     marks.set("old", at(1));
     marks.set("recent", at(KEEP_MS));
     marks.set("new", at(KEEP_MS + 5));

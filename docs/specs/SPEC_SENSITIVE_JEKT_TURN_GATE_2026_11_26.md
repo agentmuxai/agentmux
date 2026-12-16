@@ -58,12 +58,12 @@ One table in `backend/turn_gate.rs`, one row per MuxAPI tool and action, each `g
 | Skills | `upsert`, `delete`, `bind`, `unbind` |
 | Gmail | `send_draft`, `trash_thread` |
 | Sensitive | `approve` (a marked agent that is the super agent cannot approve a request), `deny` is free |
-| Message | `broadcast`, `bulletin`, `quota_mode`, and `send` or `post` that carries `files` (the upload of the files is the call that is refused) |
+| Message | `broadcast`, `bulletin`, `quota_mode`, a `send` that carries `files`, a `send` to an agent the sender has not been in touch with (section 6), and a run of such sends to several agents in a minute (the upload of the files is the call that is refused) |
 | Supervisor | `set_mode`, `mute`, `limits` |
 | MoveIn | `run`, `undo` |
 | RegisterDevServer | the one call |
 
-**Free:** every read (`list`, `get`, `read`, `status`, `history`, `diff`, `search_history`, `transcript`), `Message` `send` and `post` without `files` (so a marked agent can answer the sender and ask the person), `Presence`, `Pane`, `Notify`, `Zoom`, `Calendar` and `Drive` reads, `Gmail` reads and `create_draft`, `Browser` use other than the three above, `Tasks` on its own item (`claim`, `heartbeat`, `update`, `ask`, `submit`, `complete`, `release`), `Memory` personal, and `Stop self`.
+**Free:** every read (`list`, `get`, `read`, `status`, `history`, `diff`, `search_history`, `transcript`), `Message` `post`, and a `send` without `files` to the sender's lead, to the agent the person works with, or to an agent that has messaged it since the mark (so a marked agent can answer the sender and report), `Presence`, `Pane`, `Notify`, `Zoom`, `Calendar` and `Drive` reads, `Gmail` reads and `create_draft`, `Browser` use other than the three above, `Tasks` on its own item (`claim`, `heartbeat`, `update`, `ask`, `submit`, `complete`, `release`), `Memory` personal, and `Stop self`.
 
 The gate sits in srv, on the route each call reaches with the agent's token (the same place `gate_upgrade` is), never in the MCP server: it is checked where the agent cannot change it.
 
@@ -102,6 +102,7 @@ A message sent by an agent whose turn is marked carries the mark to its recipien
 
 - **Only a message that asks for work carries it.** A `Message` of kind `work`, or one that carries `files` or names a task, carries the mark. A plain `status`, `result`, `info` or `question`, a reply to the sender and a post to the repository channel do not, so a marked leader's ordinary reports do not mark anyone.
 - **A carried mark is bound to its root.** Each carried mark records the root mark it came from (the marker that first marked an agent, which is never itself carried). Clearing the root clears every mark carried from it, down the whole chain, in one answer (section 5). A marked recipient that passes work on records the same root, not itself, so the chain stays one tree with one root. The person answers once, at the root, and the fleet resumes; they are not asked pane by pane.
+- **Visible.** Every message a marked agent sends, of any kind, carries `SENDER_MARKED=1` in its marker, so the receiver reads it with scrutiny.
 - **A limit.** A marked sender can mark at most 10 recipients a minute; a message beyond that is refused with a tool error saying it needs the person.
 - **Tasks.** The same holds for a task a marked turn files for another agent (`Tasks` `enqueue`, `move`, `start`): whoever claims it is marked when it starts, with the same root, because the task's text reaches that agent as input.
 
@@ -126,7 +127,7 @@ Only `ESCALATE=required` marks. `ESCALATE=none` (a proven sender), `info` and `c
 9. **Carried marks.** A message of kind `work` (or with files, or naming a task), or a task claimed from a marked turn, marks its recipient; a `status`, `result` or `info` message, a reply and a message from an unmarked turn do not; the sender's own setting of the flag in a request is ignored; the per-sender limit holds. A chain of three agents carries one root; Clear the mark at the root clears all three, and clearing a carried mark alone does not lift the root's.
 10. **Harness tools.** As section 4A: each gated tool refused in a marked turn and allowed in an unmarked one; no answer from srv refuses under `enforce` and passes under `shadow`; the hook survives the marked agent's attempt to rewrite it; an allowing hook of the user's does not lift the refusal; an agent on another provider shows `gate: MuxAPI only`.
 11. **Containers.** A scripted container turn, marked: a gated MuxAPI call and a gated harness tool are refused; the same turn unmarked is not; the mark survives the one-shot exec ending.
-12. **Files out.** `Message` `send` and `broadcast` with `files` refused in a marked turn; a plain `send` runs.
+12. **Messages out.** In a marked turn, a `send` with `files`, a `send` to an agent it has not been in touch with, and a run of those to several agents are refused (`enforce`) or counted (`shadow`); a `send` to its lead, to the front door or to an agent that messaged it since the mark runs. Every message a marked agent sends says so in its marker (`SENDER_MARKED=1`).
 13. **The panel's answers.** Clear the mark lifts the mark and every carried one, is refused to an agent token and the instance key, and its button is refused to an agent's UI click. A parked marked agent shows the badge on its Swarm row, and the badge opens the same panel.
 14. **A stall.** With srv not answering the hook inside two seconds, a marked agent's gated harness call is refused with "AgentMux did not answer; retry", and the same call passes once srv answers (and is refused with the needs-the-person text if the mark is still set).
 

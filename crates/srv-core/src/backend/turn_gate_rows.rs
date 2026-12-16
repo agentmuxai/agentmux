@@ -143,7 +143,13 @@ pub const SAME_CALL: &[(&str, &str)] = &[
     ("Terminal.run", "Terminal.type"),
     ("Schedule.pause", "Schedule.update"),
     ("Schedule.resume", "Schedule.update"),
+    ("Message.send", "Message.first_contact"),
 ];
+
+/// The rows of a send, which the signed send route holds (`turn_gate_send`): that route checks the sender's signature and not an agent
+/// token, so it is not in [`ROWS`]. A marked agent's send to its lead, the front door or an agent that messaged it is free; the others
+/// are these.
+pub const SEND_ROWS: &[&str] = &["Message.first_contact", "Message.broadcast", "Message.files"];
 
 /// The tools an agent's own harness runs (Claude Code), with the row each is: a shell, a write of a file and a fetch do what a gated
 /// MuxAPI call does. Read, Grep, Glob and the agent's own planning and task-list tools are on no row, so they are free.
@@ -190,7 +196,7 @@ pub const GATED: &[(&str, &[&str])] = &[
     ("Identity", &["aws_grant", "switch", "signin"]),
     ("Skills", &["upsert", "delete", "bind", "unbind"]),
     ("Agents", &["delete", "set_seat", "env_set", "update", "update_container", "set_container_limits", "rotate_token", "migrate_ids", "stop", "spawn", "create", "import", "bring_back", "move", "ask_go_ahead", "ask_pin_change", "retire", "retire_keep", "retire_now", "retire_restore"]),
-    ("Message", &["broadcast", "bulletin", "quota_mode"]),
+    ("Message", &["send", "broadcast", "bulletin", "quota_mode"]),
     ("App", &["upgrade", "history_reclaim"]),
     ("Desktop", &["request", "click", "type", "key", "drag"]),
     ("Sensitive", &["approve"]),
@@ -218,7 +224,7 @@ pub const FREE: &[(&str, &[&str])] = &[
     ("Identity", &["presets", "preset", "accounts", "validate", "check_limits", "aws_grants", "install_card"]),
     ("Skills", &["list", "get", "reach", "record"]),
     ("Agents", &["list", "status", "conversations", "transcript", "open", "workers", "routes", "start", "detach", "watch", "search_history", "context", "compact", "fresh", "ready", "env_get", "ask_service", "pins", "rename", "bundles", "hide", "unhide", "message_stats", "container_caches", "mute_quiet", "export", "move_status", "retired"]),
-    ("Message", &["send", "inbox", "peek", "post", "read", "read_bulletin", "receipt"]),
+    ("Message", &["inbox", "peek", "post", "read", "read_bulletin", "receipt"]),
     ("App", &["version", "health", "network", "logs", "disk", "record", "workspace", "keep_running"]),
     ("Desktop", &["apps", "look", "scroll", "wait", "release"]),
     ("Sensitive", &["request", "deny", "cancel", "status", "list"]),

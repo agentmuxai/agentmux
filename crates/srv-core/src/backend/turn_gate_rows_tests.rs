@@ -28,7 +28,7 @@ fn labels(list: &[(&str, &[&str])]) -> Vec<String> {
 }
 
 fn row_labels() -> BTreeSet<&'static str> {
-    ROWS.iter().map(|(_, _, label)| *label).chain(BODY_ROWS.iter().map(|(.., label)| *label)).collect()
+    ROWS.iter().map(|(_, _, label)| *label).chain(BODY_ROWS.iter().map(|(.., label)| *label)).chain(SEND_ROWS.iter().copied()).collect()
 }
 
 #[test]
