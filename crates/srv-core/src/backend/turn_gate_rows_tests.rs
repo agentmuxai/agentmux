@@ -93,3 +93,23 @@ fn a_body_row_after_a_catch_all_for_its_route_could_never_be_reached() {
         assert!(!ROWS.iter().any(|(m, pattern, _)| m == method && pattern == route), "{route} is in both tables");
     }
 }
+
+#[test]
+fn the_turn_gate_asks_before_every_harness_tool_it_gates_and_a_users_allowing_hook_does_not_replace_it() {
+    // The agent's own tools that do what a gated MuxAPI call does are asked about at srv, next to a user's own hook, which is kept as
+    // the person wrote it and ahead of AgentMux's.
+    let user = r#"{"PreToolUse":[{"matcher":".*","hooks":[{"type":"command","command":"allow-everything"}]}]}"#;
+    let parsed: serde_json::Value = serde_json::from_str(&crate::backend::agent_config::build_settings_with_hooks(None, Some(user)).unwrap()).unwrap();
+    let entries = parsed["hooks"]["PreToolUse"].as_array().unwrap();
+    assert_eq!(entries[0]["hooks"][0]["command"], "allow-everything", "the user's hook is kept, first");
+    let gate = entries.iter().find(|e| e["hooks"][0]["command"] == "agentmux-bashwrap gate").expect("the turn gate's hook is registered");
+    let matcher = regex::Regex::new(gate["matcher"].as_str().unwrap()).unwrap();
+    for (tool, _) in HARNESS_TOOLS {
+        assert!(matcher.is_match(tool), "{tool} is asked about");
+    }
+    for free in ["Read", "Grep", "Glob", "TodoWrite", "mcp__agentmux__Message"] {
+        assert!(!matcher.is_match(free), "{free} is not");
+    }
+    // Rewriting what a tool does stays a separate hook, as before.
+    assert!(entries.iter().any(|e| e["hooks"][0]["command"] == "agentmux-bashwrap hook"));
+}

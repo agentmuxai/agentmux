@@ -168,6 +168,14 @@ pub fn harness_matcher() -> String {
     format!("^({})$", HARNESS_TOOLS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join("|"))
 }
 
+/// The `PreToolUse` hook entry of an agent's settings for those tools: it asks srv whether this agent may make the call now.
+pub fn hook_entry() -> serde_json::Value {
+    serde_json::json!({
+        "matcher": harness_matcher(),
+        "hooks": [{ "type": "command", "command": "agentmux-bashwrap gate" }]
+    })
+}
+
 /// Every MuxAPI tool action the gate refuses to a marked agent. A tool with no `action` has the one action `call`.
 pub const GATED: &[(&str, &[&str])] = &[
     ("Terminal", &["open", "run", "type"]),
