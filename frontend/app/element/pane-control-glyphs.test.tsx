@@ -4,7 +4,7 @@
 import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import { DeclIconButton } from "./ui/DeclIconButton";
-import { PaneMaximizeGlyph, PaneRestoreGlyph } from "./pane-control-glyphs";
+import { PaneMaximizeGlyph, PaneRestoreDownGlyph, PaneRestoreGlyph } from "./pane-control-glyphs";
 
 afterEach(cleanup);
 
@@ -57,6 +57,7 @@ describe("PaneMaximizeGlyph and PaneRestoreGlyph: hard corners", () => {
     it.each([
         ["maximize", () => <PaneMaximizeGlyph />],
         ["restore", () => <PaneRestoreGlyph />],
+        ["restore down", () => <PaneRestoreDownGlyph />],
     ])("the %s glyph rounds nothing: mitred joins, butt caps, no rx", (_name, glyph) => {
         const { container } = render(glyph);
         const svg = container.querySelector("svg")!;
@@ -81,5 +82,20 @@ describe("PaneMaximizeGlyph and PaneRestoreGlyph: hard corners", () => {
                 if (v !== null) expect(["currentColor", "none"]).toContain(v);
             }
         }
+    });
+});
+
+describe("PaneRestoreDownGlyph", () => {
+    it("is the two-overlapping-windows picture, on currentColor, and not the tile glyph", () => {
+        const { container } = render(() => <PaneRestoreDownGlyph />);
+        const svg = container.querySelector("svg")!;
+        expect(svg.getAttribute("class")).toContain("pane-restore-down-glyph");
+        expect(svg.getAttribute("class")).not.toContain("pane-restore-glyph");
+        expect(svg.getAttribute("viewBox")).toBe("0 0 18 18");
+        expect(svg.getAttribute("stroke")).toBe("currentColor");
+        // The back window (top and right edges) and the front one (whole), each with a heavier top edge.
+        expect(svg.querySelectorAll("path")).toHaveLength(5);
+        expect(svg.querySelectorAll('path[stroke-width="2.4"]')).toHaveLength(2);
+        expect(svg.querySelector("rect")).toBeNull();
     });
 });
