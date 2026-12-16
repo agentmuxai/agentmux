@@ -91,6 +91,8 @@ pub(crate) async fn run(state: &AppState, entry: &Entry, tool: &str, args: &Valu
     }
     match tool {
         "Tasks" => tasks(state, entry, args).await,
+        "Memory" => super::memory_read::run(state, entry, args),
+        "Presence" => presence(entry, args),
         other => Answer::refused(format!("no tool named {}", other.chars().take(40).collect::<String>())),
     }
 }
@@ -119,6 +121,29 @@ async fn tasks(state: &AppState, entry: &Entry, args: &Value) -> Answer {
         Some("ask") => write::ask(state, entry, id_of(args), args),
         Some(other) => Answer::refused(format!("no action named {}; the actions are list, get, claim, update, complete, release and ask", other.chars().take(40).collect::<String>())),
         None => Answer::refused("an action is required: list, get, claim, update, complete, release or ask"),
+    }
+}
+
+/// `Presence status`: the connection's status line, shown beside it in Agents list.
+fn presence(entry: &Entry, args: &Value) -> Answer {
+    if !entry.holds("status") {
+        return Answer::refused("the status line needs the scope status, which this connection was not given");
+    }
+    let Some(args) = args.as_object() else { return Answer::refused("arguments must be an object") };
+    if let Some(key) = args.keys().find(|k| !matches!(k.as_str(), "action" | "line" | "state")) {
+        return Answer::refused(format!("no argument named {}", key.chars().take(40).collect::<String>()));
+    }
+    if args.get("action").and_then(Value::as_str) != Some("status") {
+        return Answer::refused("the only action is status");
+    }
+    let state = args.get("state").and_then(Value::as_str).unwrap_or("working");
+    if !super::roster::STATES.contains(&state) {
+        return Answer::refused("state must be one of working, blocked, waiting, done");
+    }
+    let line = args.get("line").and_then(Value::as_str).unwrap_or("");
+    match super::roster::set_status(&entry.id, line, state, agentmux_common::time::now_ms()) {
+        Ok(()) => Answer::ok(format!("Status set: {state}.")),
+        Err(why) => Answer::refused(why),
     }
 }
 

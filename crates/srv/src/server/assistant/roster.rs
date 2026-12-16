@@ -18,6 +18,33 @@ use super::entry::Entry;
 /// The connections the pull loop listed last.
 static KNOWN: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 
+/// The status line each connection last set: the line, its state, and when (ms).
+static STATUS: Mutex<Vec<(String, String, String, i64)>> = Mutex::new(Vec::new());
+
+/// The states a status line may be in, as `Presence status` names them.
+pub(super) const STATES: [&str; 4] = ["working", "blocked", "waiting", "done"];
+
+/// Sets a connection's status line. One line, at most 120 characters, no control characters; the caller has checked the state.
+pub(super) fn set_status(connection_id: &str, line: &str, state: &str, now_ms: i64) -> Result<(), String> {
+    let line = line.trim();
+    if line.is_empty() || line.chars().count() > 120 || line.chars().any(char::is_control) {
+        return Err("line must be one short line of at most 120 characters".to_string());
+    }
+    let mut all = STATUS.lock().map_err(|_| "the status could not be kept".to_string())?;
+    all.retain(|(id, ..)| id != connection_id);
+    all.push((connection_id.to_string(), line.to_string(), state.to_string(), now_ms));
+    // A connection that is gone leaves its line behind only until the list is longer than any real fleet.
+    if all.len() > 200 {
+        all.remove(0);
+    }
+    Ok(())
+}
+
+fn status_of(connection_id: &str) -> Option<(String, String, i64)> {
+    let all = STATUS.lock().ok()?;
+    all.iter().find(|(id, ..)| id == connection_id).map(|(_, line, state, at)| (line.clone(), state.clone(), *at))
+}
+
 /// Remembers the connections the loop has just listed.
 pub(super) fn remember(entries: &[Entry]) {
     if let Ok(mut known) = KNOWN.lock() {
@@ -27,7 +54,11 @@ pub(super) fn remember(entries: &[Entry]) {
 
 /// The directory entry of one connection.
 fn row_of(e: &Entry) -> Value {
+    let status = status_of(&e.id);
     json!({
+        "status_line": status.as_ref().map(|s| s.0.as_str()),
+        "status_state": status.as_ref().map(|s| s.1.as_str()),
+        "status_at": status.as_ref().map(|s| s.2),
         "agent_id": format!("{}{}", crate::backend::reactive::sanitize::ASSISTANT_ADDRESS_PREFIX, e.id),
         "name": e.name,
         "kind": "assistant",
@@ -50,6 +81,21 @@ pub(crate) fn discovery_rows() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_line_is_one_short_line_kept_per_connection() {
+        set_status("conn_StatusA1", "Reading task 12", "working", 7).unwrap();
+        set_status("conn_StatusA1", "Waiting: which account?", "waiting", 9).unwrap();
+        assert_eq!(status_of("conn_StatusA1"), Some(("Waiting: which account?".to_string(), "waiting".to_string(), 9)), "the newer line replaces the older");
+        assert_eq!(status_of("conn_StatusA2"), None);
+        let long = "x".repeat(121);
+        for bad in ["", "   ", "two\nlines", long.as_str()] {
+            assert!(set_status("conn_StatusA1", bad, "working", 1).is_err(), "{bad:?}");
+        }
+        assert_eq!(status_of("conn_StatusA1").unwrap().0, "Waiting: which account?", "a refused line changes nothing");
+        let row = row_of(&conn("conn_StatusA1", "active"));
+        assert_eq!((row["status_line"].as_str(), row["status_state"].as_str()), (Some("Waiting: which account?"), Some("waiting")));
+    }
 
     fn conn(id: &str, status: &str) -> Entry {
         Entry { id: id.into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: status.into(), created_at: 0, last_used_at: Some(5) }

@@ -16,6 +16,7 @@
 mod entry;
 mod gate;
 mod manage;
+mod memory_read;
 mod public_mark;
 mod pull;
 mod roster;

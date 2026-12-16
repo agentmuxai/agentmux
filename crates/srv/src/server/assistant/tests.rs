@@ -347,3 +347,53 @@ async fn a_public_only_assistant_sees_nothing_until_the_person_marks_its_board()
     let open = entry(&["tasks"], "active");
     assert!(!run(&state, &open, "Tasks", &list).await.is_error);
 }
+
+// ── Memory and Presence ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn memory_is_read_only_scoped_and_refuses_any_other_memory() {
+    let state = test_state();
+    let none = entry(&["tasks"], "active");
+    for scope in ["personal", "brief"] {
+        let r = run(&state, &none, "Memory", &json!({ "action": "read", "scope": scope })).await;
+        assert!(r.is_error && r.text.contains("scope memory:"), "{scope}: {}", r.text);
+    }
+    let own = entry(&["memory:own", "memory:brief"], "active");
+    for args in [
+        json!({ "action": "write", "scope": "personal" }),
+        json!({ "action": "read", "scope": "global" }),
+        json!({ "action": "read", "scope": "personal", "path": "../x" }),
+        json!({ "action": "read", "scope": "brief", "path": "x" }),
+        json!({ "action": "read", "scope": "personal", "agent": "someone" }),
+        json!("read"),
+    ] {
+        assert!(run(&state, &own, "Memory", &args).await.is_error, "{args}");
+    }
+    // The own folder of a connection that has none yet is an empty list, not an error.
+    let listed = run(&state, &own, "Memory", &json!({ "action": "read", "scope": "personal" })).await;
+    assert!(!listed.is_error && listed.text.contains("\"notes\""), "{}", listed.text);
+    // The brief is not set up in a test computer: said plainly, nothing invented.
+    let brief = run(&state, &own, "Memory", &json!({ "action": "read", "scope": "brief" })).await;
+    assert!(brief.is_error && brief.text.contains("not set up"), "{}", brief.text);
+}
+
+#[tokio::test]
+async fn presence_sets_one_status_line_with_the_status_scope_only() {
+    let state = test_state();
+    let mut e = entry(&["status"], "active");
+    e.id = "conn_PresenceT1234".into();
+    let set = |line: &str, st: Option<&str>| {
+        let mut a = json!({ "action": "status", "line": line });
+        if let Some(st) = st {
+            a["state"] = json!(st);
+        }
+        a
+    };
+    assert!(!run(&state, &e, "Presence", &set("Reading task 12", Some("working"))).await.is_error);
+    assert!(!run(&state, &e, "Presence", &set("Done: task 12", None)).await.is_error, "the state defaults to working");
+    for bad in [set("", None), set("a\nb", None), set("ok", Some("sleeping")), json!({ "action": "status", "line": "ok", "extra": 1 }), json!({ "action": "clear" })] {
+        assert!(run(&state, &e, "Presence", &bad).await.is_error, "{bad}");
+    }
+    let other = entry(&["tasks"], "active");
+    assert!(run(&state, &other, "Presence", &set("Reading", None)).await.is_error, "without the status scope it is refused");
+}
