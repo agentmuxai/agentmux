@@ -28,7 +28,7 @@ export function WaitingLedStatus(): JSX.Element {
     };
     return (
         <Show when={present()}>
-            <StatusChip class="status-waiting-led" onClick={go} data-tip={ledTip(waits())} aria-label={ledTip(waits()).replace(/\n/g, ". ")}>
+            <StatusChip class="status-waiting-led" onClick={go} data-tip={ledTip(waits())} aria-label={ledTip(waits()).replace(/\n+/g, ". ")}>
                 <span class="status-waiting-led__dot" aria-hidden="true" />
                 <span class="status-waiting-led__count">{waits().length}</span>
             </StatusChip>

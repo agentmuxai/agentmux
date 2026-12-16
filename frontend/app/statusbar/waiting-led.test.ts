@@ -51,7 +51,7 @@ describe("the click", () => {
 describe("the hover", () => {
     it("says how many wait and who, then how to use the click", () => {
         const tip = ledTip(ledWaits([pane("b1", 10), pane("b2", 20)], [], who));
-        expect(tip).toBe("2 prompts wait for you\nKorp asks you a question\nLoap asks you a question\nClick to go to the one waiting longest; click again for the next");
+        expect(tip).toBe("2 prompts wait for you\n\nKorp asks you a question\nLoap asks you a question\nClick to go to the one waiting longest; click again for the next");
     });
 
     it("says it in the singular for one", () => {
@@ -61,7 +61,7 @@ describe("the hover", () => {
     it("lists six at most, then says how many more", () => {
         const many = Array.from({ length: 9 }, (_, i) => pane(`b${i}`, i));
         const lines = ledTip(ledWaits(many, [], who)).split("\n");
-        expect(lines).toHaveLength(1 + 6 + 1 + 1);
-        expect(lines[7]).toBe("and 3 more");
+        expect(lines).toHaveLength(1 + 1 + 6 + 1 + 1);
+        expect(lines[8]).toBe("and 3 more");
     });
 });

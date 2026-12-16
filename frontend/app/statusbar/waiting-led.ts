@@ -51,11 +51,13 @@ export function ledWaits(panes: WaitingPane[], apps: WaitingApp[], who: (blockId
 /** The most lines the tip lists before it says how many more. */
 const TIP_LINES = 6;
 
-/** The hover: how many wait, then who and for what, one line each. */
+/** The hover: how many wait as the title, then who and for what, one line each, then how the click works. The body's
+ *  single line breaks show as breaks in the status bar's balloon (StatusBarTip.scss). */
 export function ledTip(waits: LedWait[]): string {
     const lines = waits.slice(0, TIP_LINES).map((w) => `${w.name} ${w.what}`);
     if (waits.length > TIP_LINES) lines.push(t("statusBar.waitingLed.more", { count: waits.length - TIP_LINES }));
-    return [t("statusBar.waitingLed.title", { count: waits.length }), ...lines, t("statusBar.waitingLed.go")].join("\n");
+    const body = [...lines, t("statusBar.waitingLed.go")].join("\n");
+    return `${t("statusBar.waitingLed.title", { count: waits.length })}\n\n${body}`;
 }
 
 /** Which wait the next click goes to: the oldest first, then each one after it in turn, and the oldest again after the last.
