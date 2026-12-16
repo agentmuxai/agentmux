@@ -10,6 +10,7 @@ import { Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { settingsAtom } from "@/app/store/global";
 import { Tag } from "../../../element/ui/Tag";
+import { PRIVACY_SUBJECTS } from "../../settings/sections/privacy-settings";
 import { agentPrivacy, routeLevel } from "../privacy-level";
 
 export interface PrivacyChipProps {
@@ -24,10 +25,15 @@ const routeOf = (meta: PrivacyChipProps["meta"]): string | null => {
     return typeof route === "string" && route !== "" ? route : null;
 };
 
+/** The name the Privacy level rows give a route or a harness, so the hover reads as the setting does; the id when it has none. */
+function nameOf(kind: "route" | "provider", id: string): string {
+    return PRIVACY_SUBJECTS.find((subject) => subject.kind === kind && subject.id === id)?.entry.label ?? id;
+}
+
 /** Why the agent is limited: its route when that is what is limited, else its provider. */
 function cause(settings: Record<string, unknown>, provider: string, route: string | null): string {
-    if (route && routeLevel(settings, route) === "limited") return t("agent.privacy.cause.route", { route });
-    return t("agent.privacy.cause.provider", { provider });
+    if (route && routeLevel(settings, route) === "limited") return t("agent.privacy.cause.route", { route: nameOf("route", route) });
+    return t("agent.privacy.cause.provider", { provider: nameOf("provider", provider) });
 }
 
 export function PrivacyChip(props: PrivacyChipProps): JSX.Element {
