@@ -715,6 +715,8 @@ export const setSigninVault = (profile: string, vaultId: string) => call<unknown
 export const loadVersions = (id: string) => call<{ versions: VaultVersionInfo[] }>("versions", { id }).then((r) => r.versions);
 /** Puts an earlier value back; the current one is kept in its place. */
 export const restoreVersion = (id: string, seq: number) => call<unknown>("restore", { id, seq });
+/** Settles a sync conflict by keeping the entry as it is: the value the conflict kept is let go. */
+export const keepCurrent = (id: string, seq: number) => call<unknown>("keep_current", { id, seq });
 /** The DeepSeek key, typed in a page with no host: the one entry such a page may make (`POST /api/v1/person/vault_key`,
  *  srv's `vault_person_key`). It goes to srv and stays there; it is never returned, logged or put in a transcript. */
 export async function saveDeepSeekKey(key: string, requestId: string): Promise<void> {

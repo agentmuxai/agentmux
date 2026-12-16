@@ -290,3 +290,30 @@ fn a_restored_card_has_its_brand_and_expiry_date_again() {
     restore(&s, &id, seq).unwrap();
     assert_eq!((fields(&s)["brand"].as_str(), fields(&s)["expires"].as_str()), ("visa", "2027-03-31"), "what the list and the reminders read follows the restored value");
 }
+
+#[test]
+fn a_conflict_is_settled_by_keeping_the_value_the_entry_has_or_the_one_that_was_kept() {
+    let s = store();
+    let id = create(&s, key("sk_live_first_value")).unwrap();
+    set(&s, &id, Some("sk_live_second_value"), "");
+    let created = s.vault_get(&id).unwrap().unwrap().created_at;
+    let earlier = s.vault_versions(&id, created).unwrap().remove(0);
+    let kept = |state: &str| s.vault_version_add(&VaultVersionRow { seq: 0, state: format!("{KEPT_PREFIX}{state}"), how: "synced".into(), ..earlier.clone() }).unwrap();
+    let pane = |s: &Store| list_for_pane(s).unwrap().0.into_iter().find(|e| e.id == id).unwrap();
+    assert_eq!(pane(&s).conflicts, None, "an ordinary earlier value is no conflict");
+
+    let first = kept("changed on maple-laptop at the same time");
+    assert_eq!(pane(&s).conflicts, Some(1));
+    assert!(list(&s, &id).unwrap().iter().find(|v| v.seq == first).unwrap().restorable);
+    assert!(keep_current(&s, &id, earlier.seq).is_err(), "only a version a conflict kept is let go this way");
+    keep_current(&s, &id, first).unwrap();
+    assert_eq!((pane(&s).conflicts, current(&s, &id).as_str()), (None, "sk_live_second_value"), "the entry stays as it was and the kept value is gone");
+    assert!(keep_current(&s, &id, first).is_err(), "a conflict is settled once");
+
+    let second = kept("changed on maple-laptop at the same time");
+    restore(&s, &id, second).unwrap();
+    assert_eq!((pane(&s).conflicts, current(&s, &id).as_str()), (None, "sk_live_first_value"), "the kept value is the entry's now");
+    let lines: Vec<String> = activity(&s, 20).unwrap().into_iter().filter(|l| l.action == "conflict resolved").map(|l| l.target).collect();
+    assert_eq!(lines, ["kept the other machine's value", "kept this value"]);
+    assert!(!serde_json::to_string(&activity(&s, 20).unwrap()).unwrap().contains("first_value"));
+}

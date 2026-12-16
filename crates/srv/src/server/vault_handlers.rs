@@ -404,12 +404,20 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             let shown = body.get("at").and_then(Value::as_i64).ok_or("dismiss needs the time of the proposal that was shown")?;
             Ok((json!({ "dismissed": vault::proposals::dismiss_shown(store, &s("id"), &s("field"), Some(shown))? }), true))
         }
-        _ => {
-            let seq = body.get("seq").and_then(Value::as_i64).ok_or("restore needs the version's seq")?;
-            vault::versions::restore(store, &s("id"), seq)?;
-            Ok((json!({}), true))
-        }
+        _ => version_op(store, op, body),
     }
+}
+
+/// `restore` puts an earlier value back, `keep_current` settles a conflict by keeping the entry as it is: both name the version by its seq.
+fn version_op(store: &crate::backend::storage::store::Store, op: &str, body: &Value) -> Result<(Value, bool), String> {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let seq = body.get("seq").and_then(Value::as_i64).ok_or("this needs the version's seq")?;
+    if op == "keep_current" {
+        vault::versions::keep_current(store, id, seq)?;
+    } else {
+        vault::versions::restore(store, id, seq)?;
+    }
+    Ok((json!({}), true))
 }
 
 /// `POST /api/v1/host/vault`: the pane's operations, from the host only.
@@ -486,7 +494,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::delete(store, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
             Ok((json!({}), true))
         }
-        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_lan" | "stop_sync" | "sync_join_allow" | "sync_remove_machine" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
+        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_lan" | "stop_sync" | "sync_join_allow" | "sync_remove_machine" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "keep_current" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
         "requests" => {
             crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
