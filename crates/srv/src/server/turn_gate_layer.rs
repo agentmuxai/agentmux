@@ -18,8 +18,10 @@ use super::AppState;
 use crate::backend::turn_gate::{self, GateMode, Row, Verdict};
 use crate::backend::turn_gate_panel;
 
-/// How much of a refused call's body is read to tell it from another: a larger one is refused without a line on the panel.
+/// How much of a gated call's body is read to show it to the person: a call with more is refused as too large to be shown.
 const MAX_BODY: usize = 1024 * 1024;
+/// How much of a body is read to tell what a route's call is, when the body says (the routes take small JSON; a larger one is refused as it was before).
+const MAX_CLASSIFY_BODY: usize = 64 * 1024 * 1024;
 
 /// The mode the setting `turn_gate` says.
 pub(super) fn mode(state: &AppState) -> GateMode {
@@ -35,6 +37,12 @@ pub(crate) fn start(state: &AppState) {
 
 pub(super) async fn gate(State(state): State<AppState>, req: Request<Body>, next: Next) -> Response {
     run(mode(&state), &state, req, next).await
+}
+
+/// A gated call too large to put on the panel: it cannot be shown to the person, so it cannot be allowed here.
+fn too_large_to_show() -> Response {
+    let said = "needs_person: this call is too large to be shown to the person, so it cannot be allowed one call at a time; the person can ask to do it themselves";
+    (StatusCode::FORBIDDEN, axum::Json(serde_json::json!({ "error": said, "needs_person": true }))).into_response()
 }
 
 fn needs_person() -> Response {
@@ -62,9 +70,11 @@ async fn run(mode: GateMode, state: &AppState, req: Request<Body>, next: Next) -
         }
         return next.run(req).await;
     }
+    // A call gated by its route is shown to the person with a body of any size up to the cap; a route told by its body is read whole.
+    let by_route = turn_gate::classify(req.method().as_str(), req.uri().path()) != Row::Free;
     let (parts, body) = req.into_parts();
-    let Ok(bytes) = axum::body::to_bytes(body, MAX_BODY).await else {
-        return if enforcing { needs_person() } else { StatusCode::PAYLOAD_TOO_LARGE.into_response() };
+    let Ok(bytes) = axum::body::to_bytes(body, if by_route { MAX_BODY } else { MAX_CLASSIFY_BODY }).await else {
+        return if by_route { too_large_to_show() } else { StatusCode::PAYLOAD_TOO_LARGE.into_response() };
     };
     let (method, path) = (parts.method.as_str().to_string(), parts.uri.path().to_string());
     let Verdict::Refuse { row, mark, enforced } = turn_gate::check(mode, &block_id, &method, &path, &bytes) else {

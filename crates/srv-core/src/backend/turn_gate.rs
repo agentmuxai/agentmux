@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use super::blockcontroller::health::TurnOrigin;
 use super::message_origin::MessageOrigin;
-pub use super::turn_gate_rows::{BODY_ROWS, ROWS};
-use super::turn_gate_rows::{REMOTE_OP_ROUTE, REMOTE_OP_ROW, REMOTE_READS};
+pub use super::turn_gate_rows::{BODY_ROWS, REMOTE_READS, ROWS};
+use super::turn_gate_rows::{REMOTE_OP_ROUTE, REMOTE_OP_ROW};
 
 /// The setting that says whether the gate counts, refuses or does nothing.
 pub const SETTING: &str = "turn_gate";

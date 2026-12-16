@@ -112,11 +112,27 @@ pub const BODY_ROWS: &[(&str, &str, &str, &str, &str)] = &[
     ("POST", "/api/v1/agent/move-in", "action", "undo", "MoveIn.undo"),
 ];
 
-/// Where an agent asks AgentMux to do something on another computer, and the operations that only read there. The operation is the
+/// Where an agent asks AgentMux to do something on another computer, and the operations that only read there (the ones the operation
+/// registry says change nothing; a test holds the two together). The operation is the
 /// body's `op`; any other, or none, is a remote operation that is not a read.
 pub const REMOTE_OP_ROUTE: &str = "/api/v1/agent/remote/op";
 pub const REMOTE_OP_ROW: &str = "Remote.op";
-pub const REMOTE_READS: &[&str] = &["agents.env_get", "identity.accounts", "google.status", "app.version", "app.health", "app.logs.tail", "app.disk.report", "tasks.list"];
+pub const REMOTE_READS: &[&str] = &[
+    "agents.status",
+    "app.activity",
+    "app.disk.report",
+    "app.health",
+    "app.logs.tail",
+    "app.version",
+    "audit.query",
+    "drone.run_status",
+    "google.status",
+    "identity.accounts",
+    "memory.global.list",
+    "tasks.list",
+    "zoom.check",
+    "zoom.get",
+];
 
 /// A tool action that is the same call as another row: the row that holds it.
 pub const SAME_CALL: &[(&str, &str)] = &[

@@ -25,6 +25,7 @@ async fn shadow(State(state): State<AppState>, req: Request<Body>, next: Next) -
 fn router(state: &AppState, uid: Option<&str>, enforcing: bool) -> Router {
     let app = Router::new()
         .route("/api/v1/agent/delete", post(ran))
+        .route("/agentmux/work/act", post(ran))
         .route("/api/v1/agent/memory/read", get(ran))
         .route("/agentmux/reactive/inject", post(ran));
     let app = if enforcing {
@@ -130,12 +131,51 @@ async fn an_allow_lets_that_one_call_through_once_and_not_another() {
 }
 
 #[tokio::test]
-async fn a_call_too_large_to_show_is_refused_and_listed_nowhere() {
+async fn a_gated_call_too_large_to_show_is_refused_and_says_so_and_is_listed_nowhere() {
     let state = state_with_agent("gate-layer-uid-8", "gate-layer-block-8");
     turn_gate::mark("gate-layer-block-8", "a-sender", "network-claimed", "m8", 1);
     let big = format!(r#"{{"agent_id":"{}"}}"#, "a".repeat(MAX_BODY + 1));
-    assert_eq!(call(router(&state, Some("gate-layer-uid-8"), true), &big).await, StatusCode::FORBIDDEN);
+    let req = Request::builder().method(Method::POST).uri("/api/v1/agent/delete").body(Body::from(big)).unwrap();
+    let resp = router(&state, Some("gate-layer-uid-8"), true).oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert!(body["error"].as_str().unwrap_or("").contains("too large"), "{body}");
     assert!(turn_gate_panel::view("gate-layer-block-8").calls.is_empty());
+}
+
+async fn act(app: Router, body: String) -> StatusCode {
+    let req = Request::builder().method(Method::POST).uri("/agentmux/work/act").body(Body::from(body)).unwrap();
+    app.oneshot(req).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn a_large_call_that_is_free_runs_in_shadow_and_in_enforce() {
+    let state = state_with_agent("gate-layer-uid-10", "gate-layer-block-10");
+    turn_gate::mark("gate-layer-block-10", "a-sender", "network-claimed", "m10", 1);
+    let big = format!(r#"{{"action":"update","note":"{}"}}"#, "a".repeat(MAX_BODY + 1));
+    for enforcing in [false, true] {
+        assert_eq!(act(router(&state, Some("gate-layer-uid-10"), enforcing), big.clone()).await, StatusCode::OK, "enforcing: {enforcing}");
+    }
+    let gated = r#"{"action":"cancel","id":"7"}"#.to_string();
+    assert_eq!(act(router(&state, Some("gate-layer-uid-10"), true), gated.clone()).await, StatusCode::FORBIDDEN);
+    assert_eq!(act(router(&state, Some("gate-layer-uid-10"), false), gated).await, StatusCode::OK);
+}
+
+/// The operations a marked agent may ask of another computer are the ones the registry says only read.
+#[test]
+fn the_remote_reads_are_the_operations_the_registry_says_only_read() {
+    let source = include_str!("../remote_ops/mod.rs");
+    let mut reads: Vec<&str> = source
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with('"') && (l.contains("=> Op::read(") || l.contains("=> Op::read_personal(")))
+        .filter_map(|l| l.split('"').nth(1))
+        .filter(|op| *op != "test.big")
+        .collect();
+    reads.sort_unstable();
+    let mut listed: Vec<&str> = turn_gate::REMOTE_READS.to_vec();
+    listed.sort_unstable();
+    assert_eq!(listed, reads, "a read the registry has and the gate does not list is a read a marked agent is refused, and the other way round");
 }
 
 #[tokio::test]
