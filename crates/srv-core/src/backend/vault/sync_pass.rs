@@ -24,7 +24,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::user_sync::log::Signer;
 use crate::backend::user_sync::members::Kind;
 use crate::backend::user_sync::seal::KeyRing;
-use crate::backend::user_sync::within::{within, Identity};
+use crate::backend::user_sync::within::{within_keyed, Identity};
 
 /// What a pass did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,7 @@ fn has_table(conn: &Connection, name: &str) -> bool {
 }
 
 /// The shared Vaults this machine takes part in: none unless it holds the computer's sync lock.
-fn members(store: &Store, me: &Identity, now_ms: i64) -> Result<Vec<Member>, String> {
+fn members(store: &Store, me: &Identity, key: &Key, now_ms: i64) -> Result<Vec<Member>, String> {
     // An install that shares nothing has no table for it, and a pass does not make one, nor ask for the computer's sync lock
     // (another install of this computer may be the one that holds it).
     {
@@ -67,7 +67,7 @@ fn members(store: &Store, me: &Identity, now_ms: i64) -> Result<Vec<Member>, Str
             return Ok(Vec::new());
         }
     }
-    within(store, me, false, now_ms, |ctx| {
+    within_keyed(store, me, false, now_ms, Some(key.clone()), |ctx| {
         if !ctx.active {
             return Ok(Vec::new());
         }
@@ -88,7 +88,7 @@ fn members(store: &Store, me: &Identity, now_ms: i64) -> Result<Vec<Member>, Str
 /// could not take yet taken again, so a delete that waits one round (in case its entry moved to another Vault, whose record comes
 /// in a round) has had one. An error is the first one met, and what was done before it stays done.
 pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms: i64, after_round: bool) -> Result<Pass, String> {
-    let shared = members(store, me, now_ms)?;
+    let shared = members(store, me, key, now_ms)?;
     let mut pass = Pass { vaults: shared.len(), ..Pass::default() };
     if shared.is_empty() {
         return Ok(pass);
@@ -99,7 +99,7 @@ pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now
     for m in &shared {
         prepared.push(sync_capture::prepare(store, &m.sharing.vault_id, key, profiles)?);
     }
-    let written = within(store, me, false, now_ms, |ctx| {
+    let written = within_keyed(store, me, false, now_ms, Some(key.clone()), |ctx| {
         if !ctx.active {
             return Ok(Vec::new());
         }

@@ -36,10 +36,14 @@ impl Proof for Proven {
 /// is proven to be the person's own. Nothing is signed or written by an install that does not hold the computer's lock
 /// (`Ctx::active` says which).
 pub fn within<R>(store: &Store, me: &Identity, proven: bool, now_ms: i64, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
+    // A Vault collection's key is kept sealed under the Vault key, which is only used if this run has read it.
+    within_keyed(store, me, proven, now_ms, seal::cached(), f)
+}
+
+/// [`within`] with the Vault key the caller already holds (`None`: not read yet, and a Vault collection's key is not opened).
+pub fn within_keyed<R>(store: &Store, me: &Identity, proven: bool, now_ms: i64, vault_key: Option<seal::Key>, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
     let conn = store.conn().lock().map_err(|_| "the store is busy".to_string())?;
     log::init(&conn).map_err(|e| e.to_string())?;
-    // A Vault collection's key is kept sealed under the Vault key, which is only used if this run has read it.
-    let vault_key = seal::cached();
     if let Some(key) = &vault_key {
         if let Err(e) = vault_keys::clean_up_once(&conn, key) {
             tracing::debug!(error = %e, "sync: the keys of the shared Vaults were not sealed yet; tried again at the next step");

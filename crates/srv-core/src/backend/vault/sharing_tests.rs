@@ -20,7 +20,7 @@ use crate::backend::user_sync::lock::{self, LEASE_MS};
 use crate::backend::user_sync::log::{self, Signer};
 use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
-use crate::backend::user_sync::within::{within, Identity};
+use crate::backend::user_sync::within::{within_keyed, Identity};
 use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_adapter::VaultSource;
 use crate::backend::vault::sharing_stop;
@@ -52,7 +52,7 @@ impl Machine {
     /// One step of the layer on this machine, the other side being proven (or not) to be the person's own.
     fn step<R>(&self, proven: bool, f: impl FnOnce(&mut Ctx) -> R) -> R {
         let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
-        within(&self.store, &me, proven, NOW, f).unwrap()
+        within_keyed(&self.store, &me, proven, NOW, Some(seal::test_key()), f).unwrap()
     }
 
     fn add_vault(&self, id: &str, name: &str) {
@@ -148,7 +148,7 @@ struct Mine<'a>(&'a Machine);
 impl Session for Mine<'_> {
     fn with<R>(&mut self, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
         let me = Identity { instance_id: &self.0.id, public_key: self.0.public, private_key: self.0.private };
-        within(&self.0.store, &me, false, NOW, f)
+        within_keyed(&self.0.store, &me, false, NOW, Some(seal::test_key()), f)
     }
 }
 
