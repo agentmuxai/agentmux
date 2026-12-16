@@ -1436,6 +1436,11 @@
     overflow-wrap: anywhere;
 }
 
+// The refusal under a machine's question has air above and below it (the Linux look check: flush under the panel, and the next line right under it).
+.vault-machine .warden-manager-error {
+    margin: var(--space-2) 0;
+}
+
 .vault-machine-held {
     margin: var(--space-1) 0 0;
     padding-left: var(--space-4);
