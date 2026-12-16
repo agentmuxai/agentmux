@@ -200,12 +200,16 @@ async fn only_a_ready_dream_is_applied_and_only_an_applied_one_reverted() {
 }
 
 #[tokio::test]
-async fn a_global_memory_dream_is_not_run_from_here() {
+async fn only_a_dream_of_a_personal_memory_or_of_global_memory_is_run_from_here() {
     let tmp = tempfile::tempdir().unwrap();
     let state = state_with_agent(tmp.path());
     let d = Dream::queued("g1", memory_kind::GLOBAL, "", trigger::NIGHTLY, NOW);
     state.id_store.dream_insert(&d).unwrap();
-    assert!(dream_apply_impl(&state, "g1", "person", NOW).unwrap_err().contains("personal"));
+    // A Global dream is let through to the same rules as any dream: this one is only queued, so it is not ready.
+    assert!(dream_apply_impl(&state, "g1", "person", NOW).unwrap_err().contains("not ready"));
+    let other = Dream::queued("x1", "elsewhere", "", trigger::NIGHTLY, NOW);
+    state.id_store.dream_insert(&other).unwrap();
+    assert!(dream_apply_impl(&state, "x1", "person", NOW).unwrap_err().contains("personal memory or of Global Memory"));
 }
 
 #[tokio::test]

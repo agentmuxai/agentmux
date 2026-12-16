@@ -17,7 +17,7 @@
 use serde_json::json;
 
 use super::dream_exec::{decision_lock, guard, load, move_to, note_for, read_heads, run_steps, standing, Ran};
-use super::dream_target::{MemoryTarget, Target};
+use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_restore, plan_revert, Plan};
 use crate::backend::storage::dreams::{state as dstate, DreamOp};
@@ -41,9 +41,9 @@ pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, 
     if !standing.iter().any(|o| o.id == op.id) {
         return Err(format!("{label}: the operation is not applied, or was undone already"));
     }
-    let target = MemoryTarget::of(state, &dream, label)?;
+    let target = target_of(state, &dream, label)?;
     let one = [op];
-    let heads = read_heads(&target, &one).map_err(|e| format!("{label}: {e}"))?;
+    let heads = read_heads(&*target, &one).map_err(|e| format!("{label}: {e}"))?;
     let head = |f: &str| heads.get(f).cloned().flatten();
     let plan = if restore { plan_restore(&one, &head) } else { plan_revert(&one, &head) };
     let steps = match plan {
@@ -53,7 +53,7 @@ pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, 
     };
     let n = steps.len();
     let source = if restore { "restore" } else { "revert" };
-    let result = run_steps(&target, &steps, source, &|_| json!({ "undone_op": one[0].id, "dream_id": dream.id }).to_string(), |_| Ok(()));
+    let result = run_steps(&*target, &steps, source, &|_| json!({ "undone_op": one[0].id, "dream_id": dream.id }).to_string(), |_| Ok(()));
     target.publish();
     result.map_err(|e| format!("{label}: stopped part way ({e}); try again to finish"))?;
     state.id_store.dream_op_set_undone(&one[0].id, &dream.id, by, restore, now_ms).map_err(|e| format!("{label}: store: {e}"))?;
@@ -77,9 +77,9 @@ pub(crate) fn dream_apply_op_impl(state: &AppState, dream_id: &str, op_id: &str,
     if !op.applied_version_id.is_empty() {
         return Err(format!("{L}: the operation is applied already"));
     }
-    let target = MemoryTarget::of(state, &dream, L)?;
+    let target = target_of(state, &dream, L)?;
     let one = [op];
-    let heads = read_heads(&target, &one).map_err(|e| format!("{L}: {e}"))?;
+    let heads = read_heads(&*target, &one).map_err(|e| format!("{L}: {e}"))?;
     let steps = match plan_apply(&one, &|f| heads.get(f).cloned().flatten()) {
         Plan::Ready(s) => s,
         Plan::Stale(files) => return Ok(Ran::Stale(files)),
@@ -87,16 +87,16 @@ pub(crate) fn dream_apply_op_impl(state: &AppState, dream_id: &str, op_id: &str,
     };
     let n = steps.len();
     let result = run_steps(
-        &target,
+        &*target,
         &steps,
         "dream",
         &|op_id| json!({ "dream_id": dream.id, "op_id": op_id, "applied_anyway_by": by }).to_string(),
-        |op_id| state.id_store.dream_op_set_applied(op_id, &note_for(&target, &one[0])).map(|_| ()).map_err(|e| format!("store: {e}")),
+        |op_id| state.id_store.dream_op_set_applied(op_id, &note_for(&*target, &one[0])).map(|_| ()).map_err(|e| format!("store: {e}")),
     );
     target.publish();
     result.map_err(|e| format!("{L}: stopped part way ({e}); try again to finish"))?;
     // An operation whose steps were all done already has none left to run: note it now.
-    state.id_store.dream_op_set_applied(&one[0].id, &note_for(&target, &one[0])).map_err(|e| format!("{L}: store: {e}"))?;
+    state.id_store.dream_op_set_applied(&one[0].id, &note_for(&*target, &one[0])).map_err(|e| format!("{L}: store: {e}"))?;
     let _ = state.id_store.dream_note(&dream.id, &format!("{} applied anyway by {by}", one[0].filename));
     // A dream with one operation applied by hand is partly applied, so that operation can be undone like any other.
     if dream.state == dstate::REFUSED || dream.state == dstate::READY {
