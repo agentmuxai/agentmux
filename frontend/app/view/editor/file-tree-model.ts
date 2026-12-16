@@ -26,6 +26,7 @@
 
 import { listDir } from "@/app/fs/list-dir";
 import type { DirEntry } from "@/app/store/rpc-api";
+import { loadConsentedFolders, macProtectedFolder } from "@/util/mac-protected-folders";
 import { createSignal, type Accessor } from "solid-js";
 import { entryNamed, isWindowsPath, joinPath, rootHolding, segmentsBelow } from "./tree-keyboard";
 
@@ -164,6 +165,10 @@ export class FileTreeModel {
         const ignoreCase = isWindowsPath(root);
         let path = root;
         for (const name of segmentsBelow(root, file)) {
+            // Revealing never lists, or even opens, a folder macOS asks the person about that they haven't let
+            // AgentMux into yet (the root is Home on a Mac): they open it with a click or the notice's Open.
+            const guarded = macProtectedFolder(path, root);
+            if (guarded && !loadConsentedFolders().has(guarded.root)) return null;
             if (!this.isExpanded(path)) {
                 const next = new Set(this._expanded[0]());
                 next.add(path);

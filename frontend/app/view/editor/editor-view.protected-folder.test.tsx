@@ -127,6 +127,13 @@ describe("a restored tab in a folder macOS asks about", () => {
         expect(v.container.querySelector(".editor-protected-notice")).toBeNull();
     });
 
+    it("is never revealed in the tree by listing the folder, whichever of the roots and the gate arrives first", async () => {
+        const v = restoredPane("/Users/u/Documents/proj/a.ts");
+        await settle();
+        expect(await v.model.treeModel.revealPath("/Users/u/Documents/proj/a.ts")).toBeNull();
+        expect(h.lists.filter((p) => p.toLowerCase().includes("/documents"))).toEqual([]);
+    });
+
     it("is read at once when the folder was let in earlier in this release", async () => {
         const { rememberConsentedFolder } = await import("@/util/mac-protected-folders");
         rememberConsentedFolder("/Users/u/Documents");

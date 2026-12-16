@@ -452,11 +452,13 @@ pub(super) fn file_mtime(path: &Path) -> std::time::SystemTime {
 /// if `path` isn't under the home directory, or if no such ancestor exists.
 pub(super) fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
     let floor = dirs::home_dir()?;
+    // Judged before `exists()` runs, so a protected folder is never even stat'ed.
     path.ancestors()
         .skip(1)
-        .take_while(|p| p.starts_with(&floor))
+        .take_while(|p| {
+            p.starts_with(&floor) && *p != floor.as_path() && agentmux_common::macos_protected::protected_place(p).is_none()
+        })
         .find(|p| p.exists())
-        .filter(|p| *p != floor.as_path() && agentmux_common::macos_protected::protected_place(p).is_none())
         .map(|p| p.to_path_buf())
 }
 

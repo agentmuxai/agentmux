@@ -19,7 +19,8 @@
 import { isMacOS } from "@/util/platformutil";
 
 export type MacProtectedFolder = {
-    /** The folder to remember a consent under, absolute and as spelled in `home`. */
+    /** The folder to remember a consent under, absolute and as spelled in `home`. All volumes share
+     *  `/Volumes`, as the Files pane has always keyed them. */
     root: string;
     /** What to call it in a sentence ("Documents", "Mail", the volume's name). */
     label: string;
@@ -56,7 +57,7 @@ export function macProtectedFolderIn(path: string, home: string): MacProtectedFo
     if (!p.startsWith("/") || parts(p).includes("..")) return null;
     const pp = parts(p);
     const lower = pp.map((s) => s.toLowerCase());
-    if (lower[0] === "volumes" && pp.length >= 2) return { root: `/Volumes/${pp[1]}`, label: pp[1] };
+    if (lower[0] === "volumes" && pp.length >= 2) return { root: "/Volumes", label: pp[1] };
     const hp = parts(home.replace(/\\/g, "/"));
     if (hp.length === 0 || pp.length <= hp.length) return null;
     if (!hp.every((s, i) => s.toLowerCase() === lower[i])) return null;

@@ -30,7 +30,7 @@ describe("macProtectedFolderIn", () => {
     });
 
     it("treats a volume as protected, labelled by its name, but not /Volumes itself", () => {
-        expect(at("/Volumes/Backup/repo")).toEqual({ root: "/Volumes/Backup", label: "Backup" });
+        expect(at("/Volumes/Backup/repo")).toEqual({ root: "/Volumes", label: "Backup" });
         expect(at("/Volumes")).toBeNull();
     });
 
