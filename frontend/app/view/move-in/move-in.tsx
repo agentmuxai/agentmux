@@ -25,6 +25,7 @@ import {
 } from "./move-in-environment";
 import { useSummaryState, type MoveInEnvironment, type VaultRequestRecord } from "./move-in-summary-state";
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import "./move-in.scss";
 
 /** A store the srv side knows, with the paths it resolved to on this computer. */
@@ -502,7 +503,14 @@ async function settling<T>(
 /** The map's state and its two calls. Its failures stay in its own section (#50115), beside the button that
  * was pressed, rather than only at the top of the pane where a scrolled reader would not see what failed. */
 function useDomains(planId: () => string) {
-    const [state, setState] = createSignal<DomainState | null>(null);
+    // A store, reconciled by domain id: an edit response carries freshly parsed objects for every row, and
+    // applying them wholesale recreates each DomainRow (<For> keys by reference) — discarding a name being
+    // typed in another row and its focus (#50118). Reconciling by id keeps each row's component and DOM node
+    // and updates only the fields the response changed.
+    const [store, setStore] = createStore<{ current: DomainState | null }>({ current: null });
+    const state = () => store.current;
+    const setState = (next: DomainState | null) =>
+        next ? setStore("current", reconcile(next, { key: "id" })) : setStore("current", null);
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const build = async () => {
@@ -874,8 +882,10 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
             setName(props.domain.name);
             return;
         }
-        // A rejected rename puts the saved name back, so the input never shows a name the map does not have.
-        if (!(await props.onEdit({ op: "rename", id: props.domain.id, name: next }))) setName(props.domain.name);
+        // The row survives its own save now (the map reconciles by id), so show the saved (trimmed) name here;
+        // a rejected rename puts the saved name back, so the input never shows a name the map does not have.
+        if (await props.onEdit({ op: "rename", id: props.domain.id, name: next })) setName(next);
+        else setName(props.domain.name);
     };
     return (
         <div classList={{ "move-in-domain": true, "move-in-domain-skipped": props.domain.skipped }}>

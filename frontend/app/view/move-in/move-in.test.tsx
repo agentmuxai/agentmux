@@ -385,6 +385,69 @@ describe("MoveInView dry run", () => {
         expect(container.textContent).toContain("0 of 1 chosen");
     });
 
+    // #50118: saving one row must not recreate the others — a name typed (but not yet saved) in a second row,
+    // and that row's focus, survive the first row's edit response.
+    it("keeps a second row's unsaved name and focus when another row saves", async () => {
+        const domain = (id: string, name: string) => ({
+            id,
+            name,
+            key: `/w/${name.toLowerCase()}`,
+            folders: [`/w/${name.toLowerCase()}`],
+            sessions: [
+                { tool: "claude_code", sessionId: `s-${id}`, path: "/p", cwd: "/w/site", startedMs: 1, endedMs: 2, messages: 3 },
+            ],
+            firstMs: 1,
+            lastMs: 2,
+            confidence: "clear",
+            private: false,
+            skipped: false,
+        });
+        const domains = { version: 1, planId: "1-2", updatedMs: 1, domains: [domain("d-1", "Site"), domain("d-2", "Blog")] };
+        const edited = { ...domains, domains: [domain("d-1", "Shop"), domain("d-2", "Blog")] };
+        let answerEdit!: (body: unknown) => void;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            if (u.endsWith("/api/v1/move-in/domains/edit")) {
+                return new Promise((resolve) => {
+                    answerEdit = (body) => resolve({ ok: true, json: () => Promise.resolve(body) });
+                });
+            }
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/domains")
+                    ? { ok: true, domains }
+                    : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByText, getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByText("Group my work"));
+        await settle();
+        await settle();
+        const inputs = [...container.querySelectorAll<HTMLInputElement>(".move-in-domain-name")];
+        expect(inputs.map((i) => i.value)).toEqual(["Site", "Blog"]);
+        // Type (unsaved) in the second row and keep focus there; then rename the first row and save it.
+        inputs[1].focus();
+        fireEvent.input(inputs[1], { target: { value: "Blog draft" } });
+        await settle();
+        fireEvent.input(inputs[0], { target: { value: "Shop" } });
+        fireEvent.keyDown(inputs[0], { key: "Enter" });
+        await settle();
+        answerEdit({ ok: true, domains: edited });
+        await settle();
+        await settle();
+        const after = [...container.querySelectorAll<HTMLInputElement>(".move-in-domain-name")];
+        expect(after[0].value).toBe("Shop");
+        expect(after[1].value).toBe("Blog draft");
+        expect(document.activeElement).toBe(after[1]);
+    });
+
     it("shows a team failure in the team section, not only at the top of the pane", async () => {
         status = { ok: true, inventory: INVENTORY, domains: null, team: null };
         const grouped = {
