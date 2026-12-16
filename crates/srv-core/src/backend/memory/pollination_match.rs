@@ -47,6 +47,13 @@ pub enum Verdict {
     Never(&'static str),
 }
 
+/// A frontmatter value read the way `parse_frontmatter_type` reads the type: leading blank space before the block is allowed and
+/// either kind of quote is taken off. `Some("")` is a key that is there with nothing in it.
+fn front(text: &str, key: &str) -> Option<String> {
+    let value = frontmatter_value(text.trim_start(), key)?;
+    Some(value.trim_matches(['"', '\'']).trim().to_string())
+}
+
 /// What kind of offer a note may be, or why it may not be one.
 pub fn classify(name: &str, text: &str) -> Verdict {
     match parse_frontmatter_type(text).as_deref() {
@@ -55,10 +62,11 @@ pub fn classify(name: &str, text: &str) -> Verdict {
         Some("feedback") => return Verdict::Never("a note of the person's guidance to this agent is never offered"),
         _ => return Verdict::Never("only a note typed project or reference is offered"),
     }
-    if frontmatter_value(text, "pollinate").is_some_and(|v| v.eq_ignore_ascii_case("false")) {
+    // Anything but a plain yes after `pollinate:` keeps the note home: a value that cannot be read is not a permission.
+    if front(text, "pollinate").is_some_and(|v| !(v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes"))) {
         return Verdict::Never("the note says it is not to be offered");
     }
-    if frontmatter_value(text, "pollinated_from").is_some() {
+    if front(text, "pollinated_from").is_some() {
         return Verdict::Never("a note another agent offered is not offered onward");
     }
     if agentmux_common::redact::redact_secrets(text) != text {
@@ -73,7 +81,7 @@ pub fn classify(name: &str, text: &str) -> Verdict {
 /// The one-line description a pointer carries, or `None` when the note has none or the description itself trips a risk flag
 /// (the offer is then declined, §5.3).
 pub fn pointer_description(name: &str, text: &str) -> Option<String> {
-    let description = frontmatter_value(text, "description")?;
+    let description = front(text, "description").filter(|d| !d.is_empty())?;
     risk_flags(name, &description).is_empty().then_some(description)
 }
 

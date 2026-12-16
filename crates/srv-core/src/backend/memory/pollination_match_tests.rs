@@ -32,6 +32,22 @@ fn a_note_that_says_it_is_private_or_that_was_itself_received_is_never_offered()
 }
 
 #[test]
+fn the_opt_out_and_the_received_mark_are_read_through_quotes_and_leading_blank_space() {
+    let never = |extra: &str| classify("a.md", &note("project", extra, "Keep it here."));
+    assert!(matches!(never("  pollinate: 'false'\n"), Verdict::Never(w) if w.contains("not to be offered")));
+    assert!(matches!(never("  pollinate: \"False\"\n"), Verdict::Never(_)));
+    assert!(matches!(never("  pollinate: maybe\n"), Verdict::Never(_)));
+    assert!(matches!(never("  pollinate: ''\n"), Verdict::Never(_)));
+    assert_eq!(classify("a.md", &note("project", "  pollinate: true\n", "Share it.")), Verdict::Offer(Kind::Fact));
+    let padded = format!("\n  \n{}", note("project", "  pollinate: false\n", "Keep it here."));
+    assert!(matches!(classify("a.md", &padded), Verdict::Never(w) if w.contains("not to be offered")));
+    let received = format!("\n{}", note("project", "  pollinated_from: 'agent-9'\n", "Reported by another agent."));
+    assert!(matches!(classify("a.md", &received), Verdict::Never(w) if w.contains("onward")));
+    let described = format!("\n{}", note("project", "", "x"));
+    assert_eq!(pointer_description("a.md", &described).as_deref(), Some("how the build cache is cleaned"));
+}
+
+#[test]
 fn a_note_holding_something_shaped_like_a_credential_stays_whole_in_its_source() {
     let token = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
     assert!(matches!(classify("a.md", &note("reference", "", &format!("The token is {token} for the mirror."))), Verdict::Never(w) if w.contains("credential")));
