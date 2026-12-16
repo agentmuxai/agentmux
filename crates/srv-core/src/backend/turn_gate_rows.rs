@@ -145,6 +145,29 @@ pub const SAME_CALL: &[(&str, &str)] = &[
     ("Schedule.resume", "Schedule.update"),
 ];
 
+/// The tools an agent's own harness runs (Claude Code), with the row each is: a shell, a write of a file and a fetch do what a gated
+/// MuxAPI call does. Read, Grep, Glob and the agent's own planning and task-list tools are on no row, so they are free.
+pub const HARNESS_TOOLS: &[(&str, &str)] = &[
+    ("Bash", "Harness.shell"),
+    ("PowerShell", "Harness.shell"),
+    ("Write", "Harness.write"),
+    ("Edit", "Harness.write"),
+    ("MultiEdit", "Harness.write"),
+    ("NotebookEdit", "Harness.write"),
+    ("WebFetch", "Harness.web"),
+    ("WebSearch", "Harness.web"),
+];
+
+/// The row of a harness tool, or none when the tool is free.
+pub fn harness_row(tool: &str) -> Option<&'static str> {
+    HARNESS_TOOLS.iter().find(|(name, _)| *name == tool).map(|(_, row)| *row)
+}
+
+/// The matcher of the PreToolUse hook that asks the gate: every harness tool on a row, and no other.
+pub fn harness_matcher() -> String {
+    format!("^({})$", HARNESS_TOOLS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join("|"))
+}
+
 /// Every MuxAPI tool action the gate refuses to a marked agent. A tool with no `action` has the one action `call`.
 pub const GATED: &[(&str, &[&str])] = &[
     ("Terminal", &["open", "run", "type"]),

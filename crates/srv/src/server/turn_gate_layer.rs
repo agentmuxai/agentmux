@@ -93,6 +93,37 @@ async fn run(mode: GateMode, state: &AppState, req: Request<Body>, next: Next) -
     needs_person()
 }
 
+/// What an agent's harness hook asks: may this agent make this call of its own tool now.
+#[derive(serde::Deserialize)]
+pub(crate) struct CheckRequest {
+    tool: String,
+    /// The hook's identifier of the call's input, so an allow binds to that call and no other.
+    #[serde(default)]
+    digest: String,
+    /// The call in words for the person, which the hook wrote from the call's input.
+    #[serde(default)]
+    summary: String,
+}
+
+/// `POST /api/v1/agent/turn-gate/check`: the PreToolUse hook of an agent's own tools (a shell, a write, a fetch) asks the gate the question
+/// the routes answer for the MuxAPI calls. The answer always says whether the gate is on `enforce`, so a hook that later gets no answer knows
+/// whether to refuse.
+pub(crate) async fn handle_check(State(state): State<AppState>, caller: Option<axum::Extension<Caller>>, axum::Json(req): axum::Json<CheckRequest>) -> Response {
+    let mode = mode(&state);
+    let enforcing = mode == GateMode::Enforce;
+    let block_id = caller.as_deref().and_then(Caller::uid).and_then(|uid| super::availability_view::block_of_uid(state.reactive_handler, uid));
+    let digest: String = req.digest.chars().take(128).collect();
+    let refused = block_id.is_some_and(|block_id| {
+        turn_gate::check_harness(mode, &block_id, &req.tool, &digest, &turn_gate_panel::clean_words(&req.summary), agentmux_common::time::now_ms_u64())
+    });
+    let body = if refused {
+        serde_json::json!({ "verdict": "refuse", "enforcing": enforcing, "reason": turn_gate::NEEDS_PERSON })
+    } else {
+        serde_json::json!({ "verdict": "allow", "enforcing": enforcing })
+    };
+    axum::Json(body).into_response()
+}
+
 /// Whether no row can fit a call of this route, whatever its body says.
 fn classify_is_free(method: &str, path: &str) -> bool {
     turn_gate::classify(method, path) == Row::Free && !turn_gate::needs_body(method, path)

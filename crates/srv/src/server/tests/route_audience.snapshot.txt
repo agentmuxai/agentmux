@@ -201,6 +201,7 @@
 /api/v1/agent/supervisor	everyone	open
 /api/v1/agent/takeover	everyone	open
 /api/v1/agent/tool-chunk	everyone	open
+/api/v1/agent/turn-gate/check	everyone	open
 /api/v1/agent/unhide	everyone	open
 /api/v1/agent/update	everyone	open
 /api/v1/agent/watch	everyone	open

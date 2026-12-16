@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::blockcontroller::health::TurnOrigin;
 use super::message_origin::MessageOrigin;
-pub use super::turn_gate_rows::{BODY_ROWS, REMOTE_READS, ROWS};
+pub use super::turn_gate_rows::{harness_matcher, harness_row, BODY_ROWS, HARNESS_TOOLS, REMOTE_READS, ROWS};
 use super::turn_gate_rows::{REMOTE_OP_ROUTE, REMOTE_OP_ROW};
 
 /// The setting that says whether the gate counts, refuses or does nothing.
@@ -242,6 +242,25 @@ pub fn check(mode: GateMode, block_id: &str, method: &str, path: &str, body: &[u
         Some(mark) => Verdict::Refuse { row, mark, enforced: mode == GateMode::Enforce },
         None => Verdict::Allow,
     }
+}
+
+/// What the gate does with a harness tool the agent in `block_id` is about to run (`digest` identifies the call, `summary` is it in
+/// words for the person): whether the call is refused. Under `shadow` it is only counted; under `enforce` it is put on the agent's
+/// panel unless the person allowed this very call.
+pub fn check_harness(mode: GateMode, block_id: &str, tool: &str, digest: &str, summary: &str, now_ms: u64) -> bool {
+    use super::turn_gate_panel as panel;
+    let Some(row) = harness_row(tool).filter(|_| mode != GateMode::Off) else { return false };
+    let Some(mark) = mark_of(block_id) else { return false };
+    note_refusal(row, &mark, mode == GateMode::Enforce);
+    if mode != GateMode::Enforce {
+        return false;
+    }
+    let id = panel::call_digest("HARNESS", tool, digest.as_bytes());
+    if panel::take_grant(block_id, &id, now_ms) {
+        return false;
+    }
+    panel::refused(block_id, row, summary, &id);
+    true
 }
 
 /// How many times each row was refused or would have been, by the source of the mark.

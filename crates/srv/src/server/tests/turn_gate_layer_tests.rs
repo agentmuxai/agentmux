@@ -185,3 +185,31 @@ async fn in_shadow_nothing_is_put_on_a_panel() {
     assert_eq!(call(router(&state, Some("gate-layer-uid-9"), false), r#"{"agent_id":"korp"}"#).await, StatusCode::OK);
     assert!(turn_gate_panel::view("gate-layer-block-9").calls.is_empty());
 }
+
+async fn ask(state: &AppState, uid: Option<&str>, body: &str) -> serde_json::Value {
+    let app = Router::new().route("/api/v1/agent/turn-gate/check", post(handle_check));
+    let app = match uid {
+        Some(uid) => app.layer(Extension(Caller::Agent { uid: uid.to_string() })),
+        None => app,
+    };
+    let req = Request::builder().method(Method::POST).uri("/api/v1/agent/turn-gate/check").header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+    let resp = app.with_state(state.clone()).oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn the_hooks_question_is_allowed_in_shadow_and_says_the_gate_is_not_on_enforce() {
+    let state = state_with_agent("gate-layer-uid-11", "gate-layer-block-11");
+    turn_gate::mark("gate-layer-block-11", "a-sender", "network-claimed", "m11", 1);
+    let answer = ask(&state, Some("gate-layer-uid-11"), r#"{"tool":"Bash","digest":"d","summary":"Bash command=ls"}"#).await;
+    assert_eq!(answer, serde_json::json!({ "verdict": "allow", "enforcing": false }));
+    assert!(turn_gate_panel::view("gate-layer-block-11").calls.is_empty(), "shadow asks nothing of the person");
+}
+
+#[tokio::test]
+async fn the_hooks_question_of_a_caller_that_names_no_agent_is_allowed() {
+    let state = test_state();
+    let answer = ask(&state, None, r#"{"tool":"Write"}"#).await;
+    assert_eq!(answer["verdict"], "allow");
+}

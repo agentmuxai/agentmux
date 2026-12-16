@@ -68,6 +68,7 @@ mod background_hint;
 mod container_verbs;
 mod bash_path;
 mod bash_wrap;
+mod gate;
 mod cwd_state;
 mod exec_args;
 mod aws;
@@ -105,6 +106,9 @@ enum Command {
     /// Read a PreToolUse JSON payload on stdin (from Claude Code) and
     /// emit a hook response that rewrites the command to invoke `exec`.
     Hook,
+    /// Registered as Claude Code's `PreToolUse` hook for the agent's own tools (a shell, a write, a fetch): asks srv whether this
+    /// agent may make the call now, and refuses it when srv says no (or, with the gate on `enforce`, does not answer).
+    Gate,
     /// Registered as Claude Code's `PreCompact` hook. Publishes a
     /// `compaction_started` MPS event and exits 0 with no stdout
     /// output — observe-only, never blocks compaction.
@@ -233,6 +237,7 @@ fn main() -> Result<()> {
             std::process::exit(exit_code);
         }
         Command::Hook => hook::run_pretooluse_bash(),
+        Command::Gate => rt.block_on(gate::run()),
         Command::Precompact(args) => rt.block_on(precompact::run(args)),
         Command::Sessionstart(args) => rt.block_on(sessionstart::run(args)),
         // Handled above.

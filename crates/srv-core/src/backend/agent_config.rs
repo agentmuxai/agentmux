@@ -417,6 +417,15 @@ fn agentmux_sessionstart_entry() -> serde_json::Value {
     json!({ "hooks": commands })
 }
 
+/// The `PreToolUse` hook entry for the agent's own tools that do what a gated MuxAPI call does (a shell, a write, a fetch): it asks srv
+/// whether this agent may make the call now (`crate::backend::turn_gate`).
+fn agentmux_turn_gate_entry() -> serde_json::Value {
+    json!({
+        "matcher": crate::backend::turn_gate::harness_matcher(),
+        "hooks": [{ "type": "command", "command": "agentmux-bashwrap gate" }]
+    })
+}
+
 /// Build `.claude/settings.json` content with the auto-injected
 /// PreToolUse Bash hook and PreCompact hooks (under the `"hooks"`
 /// key). PreToolUse redirects Bash invocations into the streaming
@@ -546,7 +555,7 @@ pub fn build_settings_with_hooks(
     // Append our entries last so user matchers (deny rules etc.) get a chance
     // to short-circuit before our rewrite / observation hooks. PreCompact
     // gets both matcher entries, in matcher order (manual, then auto).
-    pretooluse_entries.push(agentmux_pretooluse);
+    pretooluse_entries.extend([agentmux_turn_gate_entry(), agentmux_pretooluse]);
     hooks_obj.insert("PreToolUse".to_string(), Value::Array(pretooluse_entries));
     precompact_entries.push(agentmux_precompact_manual);
     precompact_entries.push(agentmux_precompact_auto);
@@ -2361,6 +2370,29 @@ mod tests {
                 .any(|e| e["matcher"].as_str().unwrap_or("").contains("Bash")),
             "auto-injected PreToolUse:Bash must still be present"
         );
+    }
+
+    #[test]
+    fn the_turn_gate_asks_before_every_harness_tool_it_gates_and_a_users_allowing_hook_does_not_replace_it() {
+        // The agent's own tools that do what a gated MuxAPI call does are asked about at srv, next to a user's own hook, which
+        // is kept as the person wrote it and ahead of AgentMux's.
+        let user = r#"{"PreToolUse":[{"matcher":".*","hooks":[{"type":"command","command":"allow-everything"}]}]}"#;
+        let parsed: Value = serde_json::from_str(&build_settings_with_hooks(None, Some(user)).unwrap()).unwrap();
+        let entries = parsed["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(entries[0]["hooks"][0]["command"], "allow-everything", "the user's hook is kept, first");
+        let gate = entries
+            .iter()
+            .find(|e| e["hooks"][0]["command"] == "agentmux-bashwrap gate")
+            .expect("the turn gate's hook is registered");
+        let matcher = regex::Regex::new(gate["matcher"].as_str().unwrap()).unwrap();
+        for tool in crate::backend::turn_gate::HARNESS_TOOLS.iter().map(|(tool, _)| *tool) {
+            assert!(matcher.is_match(tool), "{tool} is asked about");
+        }
+        for free in ["Read", "Grep", "Glob", "TodoWrite", "mcp__agentmux__Message"] {
+            assert!(!matcher.is_match(free), "{free} is not");
+        }
+        // Rewriting what a tool does stays a separate hook, as before.
+        assert!(entries.iter().any(|e| e["hooks"][0]["command"] == "agentmux-bashwrap hook"));
     }
 
     #[test]
