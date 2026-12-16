@@ -346,8 +346,8 @@ fn a_waiting_join_is_added_only_when_a_person_confirms_and_the_machine_then_gets
     assert_eq!(entry.signer, a.id);
     assert!(a.pending.is_empty());
     assert_eq!(ops::approve(&mut a.ctx(), "vault.1", &b.id), Err(OpError::Bad), "nothing left to confirm");
-    let Joined::Added { entries, keys } = ops::join(&mut a.ctx(), &b.id, &req).unwrap() else { panic!("added") };
-    assert_eq!((entries.len(), keys.len()), (2, 1));
+    let Joined::Added { entries, keys, sigs } = ops::join(&mut a.ctx(), &b.id, &req).unwrap() else { panic!("added") };
+    assert_eq!((entries.len(), keys.len(), sigs.len()), (2, 1, 1));
     let a_id = a.id.clone();
     assert!(ops::take_join("vault.1", &b.id, entries, &|m| m == a_id).is_ok());
 }

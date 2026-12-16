@@ -108,9 +108,10 @@ impl N {
 fn join(host: &mut N, joiner: &mut N, kind: &str) -> Vec<(u32, String)> {
     let req = JoinReq { collection: C.into(), subject: joiner.subject.clone() };
     let id = joiner.id.clone();
-    let Joined::Added { entries, keys } = host.with(|ctx| ops::join(ctx, &id, &req)).unwrap() else { panic!("added") };
+    let Joined::Added { entries, keys, sigs } = host.with(|ctx| ops::join(ctx, &id, &req)).unwrap() else { panic!("added") };
     let host_id = host.id.clone();
     let chain = ops::take_join(C, &joiner.id, entries, &|m| m == host_id).unwrap();
+    assert!(ops::join_keys_signed(&chain, C, &host_id, &id, &keys, &sigs), "the host signed the keys it gave");
     ops::adopt(&joiner.conn, &mut joiner.chains, C, kind, chain, NOW).unwrap();
     let taken = joiner.with(|ctx| ctx.keys.take(C, &keys));
     assert_eq!(taken, keys.len());
