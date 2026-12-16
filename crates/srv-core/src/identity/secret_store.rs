@@ -706,6 +706,7 @@ fn run_outcome_message(op: &str, outcome: RunOutcome) -> String {
 pub mod file {
     use super::*;
     use crate::identity::secret_sealing;
+    use super::super::secret_store_lock::writing;
     use sha2::{Digest, Sha256};
     use std::io::Write;
 
@@ -768,60 +769,6 @@ pub mod file {
             secret.as_bytes().to_vec()
         };
         write_body(dir, &path_for(dir, key), &body)
-    }
-
-    /// The name of the lock file in the secrets folder. It is not an entry (an entry's name is 64 hex digits) and not
-    /// a temp file, so no pass over the folder touches it, and it is never removed: deleting it while another writer
-    /// waits would give two writers two different locks.
-    pub(super) const LOCK_FILE: &str = ".lock";
-
-    /// How long a write waits for another writer's turn. A turn is one small file's read, seal and rename.
-    const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-    const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
-
-    /// Holds the store's write turn: this process's lock and the OS lock on the folder's lock file.
-    /// Both are released when it is dropped (the OS drops the file lock if its holder dies).
-    pub(super) struct Turn {
-        _file: Option<std::fs::File>,
-        _process: std::sync::MutexGuard<'static, ()>,
-    }
-
-    /// Serializes the store's writes (a put, a delete, a sealing pass), so two of them can never
-    /// overwrite one another: the sealing pass reads a file, seals it and renames it back. The
-    /// in-process lock keeps this process's writers apart; an exclusive OS lock on `dir`'s lock file
-    /// keeps them apart from another srv sharing the folder (an installed instance and a dev one),
-    /// which would otherwise let the older value win.
-    fn writing(dir: &Path) -> Result<Turn, String> {
-        writing_within(dir, LOCK_TIMEOUT)
-    }
-
-    pub(super) fn writing_within(dir: &Path, timeout: std::time::Duration) -> Result<Turn, String> {
-        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let process = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut opts = std::fs::OpenOptions::new();
-        opts.read(true).write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let file = match opts.open(dir.join(LOCK_FILE)) {
-            Ok(file) => file,
-            // No folder yet: nothing is stored to race over, and a write fails on its own.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Turn { _file: None, _process: process }),
-            Err(e) => return Err(format!("secret store lock failed: {e}")),
-        };
-        let started = std::time::Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(Turn { _file: Some(file), _process: process }),
-                Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < timeout => std::thread::sleep(LOCK_RETRY),
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    return Err("secret store is locked by another AgentMux process".to_string())
-                }
-                Err(std::fs::TryLockError::Error(e)) => return Err(format!("secret store lock failed: {e}")),
-            }
-        }
     }
 
     /// Write `body` to `path` through a fresh `0600` temp file and a rename.
@@ -1017,6 +964,9 @@ pub mod file {
 }
 
 #[cfg(test)]
+mod lock_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::identity::{secret_dpapi, secret_sealing};
@@ -1137,67 +1087,9 @@ mod tests {
         let names: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())
-            .filter(|name| name != file::LOCK_FILE)
+            .filter(|name| name != crate::identity::secret_store_lock::LOCK_FILE)
             .collect();
         assert_eq!(names.len(), 1, "{names:?}");
-    }
-
-    /// What another srv sharing the folder does: its own handle on the lock file, held with the OS lock.
-    fn hold_the_folder_lock_like_another_process(dir: &Path) -> std::fs::File {
-        let other = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join(file::LOCK_FILE)).unwrap();
-        other.lock().unwrap();
-        other
-    }
-
-    #[test]
-    fn a_writer_waits_while_another_process_holds_the_folder_lock() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        let key = account_key("abc");
-        file::put(&dir, &key, "old").unwrap();
-        let other = hold_the_folder_lock_like_another_process(&dir);
-        // While the other process writes, this one's turn is refused, and nothing is overwritten.
-        let refused = file::writing_within(&dir, std::time::Duration::from_millis(50));
-        assert!(refused.is_err(), "a second writer took the turn");
-        assert_eq!(file::get_optional(&dir, &key).unwrap().as_deref().map(String::as_str), Some("old"));
-        // A put started now waits for the other process to finish, then writes.
-        let writer = {
-            let (dir, key) = (dir.clone(), key.clone());
-            std::thread::spawn(move || file::put(&dir, &key, "new"))
-        };
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        assert_eq!(file::get_optional(&dir, &key).unwrap().as_deref().map(String::as_str), Some("old"), "the put did not wait");
-        drop(other);
-        writer.join().unwrap().unwrap();
-        assert_eq!(file::get_optional(&dir, &key).unwrap().as_deref().map(String::as_str), Some("new"));
-    }
-
-    #[test]
-    fn a_sealing_pass_and_a_delete_wait_for_the_other_process_too() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        let key = account_key("abc");
-        file::put(&dir, &key, "kept").unwrap();
-        let other = hold_the_folder_lock_like_another_process(&dir);
-        let deleter = {
-            let (dir, key) = (dir.clone(), key.clone());
-            std::thread::spawn(move || file::delete(&dir, &key))
-        };
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        assert!(file::get_optional(&dir, &key).unwrap().is_some(), "the delete did not wait");
-        drop(other);
-        deleter.join().unwrap().unwrap();
-        assert!(file::get_optional(&dir, &key).unwrap().is_none());
-    }
-
-    #[test]
-    fn the_lock_file_is_not_an_entry_and_is_left_alone() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        file::put(&dir, &account_key("abc"), "x").unwrap();
-        assert!(dir.join(file::LOCK_FILE).is_file());
-        file::delete(&dir, &account_key("abc")).unwrap();
-        assert!(dir.join(file::LOCK_FILE).is_file(), "the lock file is never removed");
     }
 
     #[test]
