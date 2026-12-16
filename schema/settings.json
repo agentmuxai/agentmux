@@ -2172,8 +2172,7 @@
           ],
           "default": 500,
           "description": "The most all agents together may spend through the Bedrock model route in a UTC day. When it is reached every agent on the route stops until the day ends or the cap is raised. Dollars a day. A value of 0, \"none\", \"unlimited\" or \"off\" is no cap; a negative or non-numeric value is ignored and the default applies.",
-          "x-section": "Agents",
-          "x-unread": true
+          "x-section": "Agents"
         },
         "model:privacy:openrouter": {
           "type": "string",
@@ -2185,7 +2184,7 @@
           "default": "limited",
           "description": "How far the OpenRouter model route (it passes a request on to the model's host) is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "model:privacy:anthropic": {
           "type": "string",
@@ -2197,7 +2196,7 @@
           "default": "trusted",
           "description": "How far the Anthropic API-key model route is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "model:privacy:bedrock": {
           "type": "string",
@@ -2209,7 +2208,7 @@
           "default": "private",
           "description": "How far the Bedrock model route (your own cloud account) is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "model:privacy:own": {
           "type": "string",
@@ -2221,7 +2220,7 @@
           "default": "private",
           "description": "How far the own-endpoint model route (a model server you run) is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:claude": {
           "type": "string",
@@ -2231,9 +2230,9 @@
             "limited"
           ],
           "default": "trusted",
-          "description": "How far the Claude is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "description": "How far the Claude harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:codex": {
           "type": "string",
@@ -2243,9 +2242,9 @@
             "limited"
           ],
           "default": "trusted",
-          "description": "How far the Codex is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "description": "How far the Codex harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:gemini": {
           "type": "string",
@@ -2255,9 +2254,9 @@
             "limited"
           ],
           "default": "limited",
-          "description": "How far the Gemini is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "description": "How far the Gemini harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:agy": {
           "type": "string",
@@ -2267,9 +2266,9 @@
             "limited"
           ],
           "default": "limited",
-          "description": "How far the Antigravity is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "description": "How far the Antigravity harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:grok": {
           "type": "string",
@@ -2279,9 +2278,9 @@
             "limited"
           ],
           "default": "limited",
-          "description": "How far the Grok is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "description": "How far the Grok harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:muse": {
           "type": "string",
@@ -2291,9 +2290,9 @@
             "limited"
           ],
           "default": "limited",
-          "description": "How far the Muse is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "description": "How far the Muse harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:dsh": {
           "type": "string",
@@ -2303,9 +2302,9 @@
             "limited"
           ],
           "default": "limited",
-          "description": "How far the the DeepSeek Harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "description": "How far the DeepSeek Harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:copilot": {
           "type": "string",
@@ -2315,9 +2314,9 @@
             "limited"
           ],
           "default": "limited",
-          "description": "How far the Copilot is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "description": "How far the Copilot harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:pi": {
           "type": "string",
@@ -2326,10 +2325,10 @@
             "trusted",
             "limited"
           ],
-          "default": "private",
-          "description": "How far the Pi (it takes the level of its model route) is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "default": "limited",
+          "description": "How far the Pi harness is trusted with your material when it runs without a model route (on a route it takes the route's level unless you set one here): private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:opencode": {
           "type": "string",
@@ -2338,10 +2337,10 @@
             "trusted",
             "limited"
           ],
-          "default": "private",
-          "description": "How far the OpenCode (it takes the level of its model route) is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "default": "limited",
+          "description": "How far the OpenCode harness is trusted with your material when it runs without a model route (on a route it takes the route's level unless you set one here): private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "provider:privacy:hermes": {
           "type": "string",
@@ -2350,10 +2349,10 @@
             "trusted",
             "limited"
           ],
-          "default": "private",
-          "description": "How far the Hermes (it takes the level of its model route) is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "default": "limited",
+          "description": "How far the Hermes harness is trusted with your material when it runs without a model route (on a route it takes the route's level unless you set one here): private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
           "x-section": "Agents",
-          "x-unread": true
+          "x-unread": "read by the privacy module under its key prefix; the Settings rows that name the key arrive in a later slice"
         },
         "model:bedrock_region": {
           "type": "string",

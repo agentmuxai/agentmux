@@ -58,6 +58,8 @@ Absent means "the default table". An override is the person's own, set in Settin
 | trusted | Anthropic and OpenAI logins (the vendor's own CLI sign-in); Google's Workspace and API terms, where a sign-in is known to be one |
 | limited | the DeepSeek Harness and DeepSeek's own backend; OpenRouter, for free and paid models alike (it passes the request on to the model's host); Grok and Muse (and Muse Code); a personal Google (Gemini app) sign-in; any provider or route not in this table |
 
+**Harnesses with no vendor of their own** (Pi, OpenCode, Hermes) run on whatever model route the person points them at. On a route they take the route's level, unless the person set a level for the harness itself; asked on their own, or with no route, where the material goes is not known, so they are `limited`.
+
 OpenRouter paid models are limited too, because the host behind the route is not one the person chose by name.
 
 **Where the classes come from.** A reading of each vendor's own published terms (first-party pages only) covers what happens to content an assistant reads through a connector. The class it proposes for each vendor is the table above, with two conditions the table cannot show:

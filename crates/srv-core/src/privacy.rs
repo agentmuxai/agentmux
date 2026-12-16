@@ -66,7 +66,8 @@ pub enum Subject<'a> {
 }
 
 /// Harnesses that bring no vendor of their own: where the material goes is the route's choice. On a route they add
-/// nothing to the route's level; with no route, where it goes is not known and the agent is `Limited`.
+/// nothing to the route's level (unless the person set one for the harness); asked on their own, or with no route,
+/// where the material goes is not known and the level is `Limited`.
 const ROUTE_AGNOSTIC: &[&str] = &["pi", "opencode", "hermes"];
 
 /// The default level of a model route. A route not named here is `Limited`.
@@ -85,8 +86,8 @@ fn route_default(id: &str) -> Privacy {
 fn provider_default(id: &str) -> Privacy {
     match id {
         "claude" | "codex" => Privacy::Trusted,
-        id if ROUTE_AGNOSTIC.contains(&id) => Privacy::Private,
-        // "dsh", "grok", "muse", "gemini", "agy" (a personal Google sign-in) and anything else.
+        // "dsh", "grok", "muse", "gemini", "agy" (a personal Google sign-in), the route-agnostic harnesses asked on
+        // their own (where the material goes is not known), and anything else.
         _ => Privacy::Limited,
     }
 }
@@ -104,14 +105,15 @@ pub fn privacy_of(settings: &HashMap<String, Value>, subject: Subject<'_>) -> Pr
         Subject::Route(id) => level_from(settings, ROUTE_SETTING, id, route_default),
         Subject::Provider(id) => level_from(settings, PROVIDER_SETTING, id, provider_default),
         Subject::Agent { provider, route } => {
-            let by_provider = privacy_of(settings, Subject::Provider(provider));
-            match route {
-                Some(route) => by_provider.min(privacy_of(settings, Subject::Route(route))),
-                None if ROUTE_AGNOSTIC.contains(&provider) => {
-                    let own = settings.get(&format!("{PROVIDER_SETTING}{provider}")).and_then(Privacy::parse);
-                    own.unwrap_or(Privacy::Limited)
-                }
-                None => by_provider,
+            let provider_level = privacy_of(settings, Subject::Provider(provider));
+            let Some(route) = route else { return provider_level };
+            let route_level = privacy_of(settings, Subject::Route(route));
+            if ROUTE_AGNOSTIC.contains(&provider) {
+                // On a route the harness adds nothing of its own, unless the person set a level for it.
+                let own = settings.get(&format!("{PROVIDER_SETTING}{provider}")).and_then(Privacy::parse);
+                own.unwrap_or(Privacy::Private).min(route_level)
+            } else {
+                provider_level.min(route_level)
             }
         }
     }
@@ -139,7 +141,7 @@ mod tests {
     #[test]
     fn default_table_for_providers() {
         let s = none();
-        for limited in ["dsh", "grok", "muse", "gemini", "agy", "copilot", "somethingnew"] {
+        for limited in ["dsh", "grok", "muse", "gemini", "agy", "copilot", "pi", "opencode", "hermes", "somethingnew"] {
             assert_eq!(privacy_of(&s, Subject::Provider(limited)), Privacy::Limited, "{limited}");
         }
         for trusted in ["claude", "codex"] {
@@ -222,6 +224,14 @@ mod tests {
     fn a_route_agnostic_harness_with_no_route_follows_the_persons_override() {
         let s = set(&[("provider:privacy:pi", "trusted")]);
         assert_eq!(privacy_of(&s, Subject::Agent { provider: "pi", route: None }), Privacy::Trusted);
+    }
+
+    #[test]
+    fn a_route_agnostic_harness_with_a_persons_level_is_held_to_it_on_a_route() {
+        let s = set(&[("provider:privacy:pi", "limited")]);
+        assert_eq!(privacy_of(&s, Subject::Agent { provider: "pi", route: Some("bedrock") }), Privacy::Limited);
+        let s = set(&[("provider:privacy:pi", "trusted")]);
+        assert_eq!(privacy_of(&s, Subject::Agent { provider: "pi", route: Some("bedrock") }), Privacy::Trusted);
     }
 
     #[test]
