@@ -101,6 +101,27 @@ async fn the_decision_log_is_the_agents_and_its_leads_newest_first() {
 }
 
 #[tokio::test]
+async fn health_counts_the_last_day_for_the_agents_a_lead_leads_and_not_for_other_agents() {
+    let state = test_state();
+    let (lead, worker, other) = team(&state, "h").await;
+    let now = agentmux_common::time::now_ms_u64() as i64;
+    for (at_ms, outcome, verdict) in [(now - 1_000, "sent", "continue"), (now - 2_000, "no_verdict", ""), (now - 3_000, "waited", "waiting"), (now - 3 * 24 * 3_600_000, "no_verdict", "")] {
+        let row = SupervisorLogRow { at_ms, agent_id: worker.clone(), block_id: "b".into(), mode: "steady".into(), outcome: outcome.into(), verdict: verdict.into(), ..Default::default() };
+        state.mstore.supervisor_log_add(&row).unwrap();
+    }
+    let (status, body) = call(&state, Some(&lead), json!({ "action": "health" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["fleet"]["judged"], 3, "the one from three days ago is outside the window: {body}");
+    assert_eq!(body["fleet"]["no_verdict"], 1);
+    assert_eq!(body["healthy"], false, "a third of the turns were not judged");
+    assert_eq!(body["agents"].as_array().unwrap().len(), 1);
+    let (status, body) = call(&state, Some(&other), json!({ "action": "health" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["agents"].as_array().unwrap().len(), 0, "an agent that leads nobody sees none of them: {body}");
+    assert_eq!(body["fleet"]["judged"], 0);
+}
+
+#[tokio::test]
 async fn a_bad_mode_a_bad_time_and_a_bad_limit_are_refused_before_anything_is_touched() {
     let state = test_state();
     let (lead, worker, _other) = team(&state, "e").await;
