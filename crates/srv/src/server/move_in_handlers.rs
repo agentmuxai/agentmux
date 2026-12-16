@@ -406,7 +406,7 @@ pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBod
                 return Ok(json!({ "ok": true, "planId": plan_id, "team": existing }));
             }
         }
-        let texts = team::texts_for(&domains);
+        let lines = team::instruction_lines_for(&domains);
         let taken: Vec<String> = mstore
             .agent_def_list()
             .map_err(|e| format!("the agents could not be listed: {e}"))?
@@ -417,7 +417,7 @@ pub(crate) async fn handle_team(state: State<AppState>, Json(body): Json<TeamBod
             .ok()
             .map(|path| path.join("agents").to_string_lossy().into_owned())
             .unwrap_or_default();
-        let mut proposal = team::build(&domains, &root, &taken, &texts, agentmux_common::time::now_ms());
+        let mut proposal = team::build(&domains, &root, &taken, &lines, agentmux_common::time::now_ms());
         if let Some(previously) = &previous {
             team::carry_choices(&mut proposal, previously);
         }

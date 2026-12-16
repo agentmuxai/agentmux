@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use super::domains::{Domain, DomainState, SessionRef};
 use super::parsers;
 use super::secrets;
-use super::session::{Message, Role};
+use super::session::Role;
 use super::stores::Tool;
 
 /// Nicknames a proposal can suggest. Short, human, and never a product or area name; the person can type one.
@@ -94,16 +94,17 @@ pub struct ProposedAgent {
     pub included: bool,
 }
 
-/// Propose an agent for every domain that is not skipped. `texts` holds the messages of the sessions already
-/// read, by session id; a session not there simply contributes no correction. A domain folder that is not a
-/// usable directory on this host is not proposed as the workspace (see [`propose_with`]).
+/// Propose an agent for every domain that is not skipped. `lines` holds the instruction lines collected from
+/// the sessions already read, by session id (see [`instruction_lines_for`]); a session not there simply
+/// contributes no correction. A domain folder that is not a usable directory on this host is not proposed as
+/// the workspace (see [`propose_with`]).
 pub fn propose(
     state: &DomainState,
     workspace_root: &str,
     taken: &[String],
-    texts: &BTreeMap<String, Vec<Message>>,
+    lines: &BTreeMap<String, Vec<String>>,
 ) -> Vec<ProposedAgent> {
-    propose_with(state, workspace_root, taken, texts, &is_existing_dir)
+    propose_with(state, workspace_root, taken, lines, &is_existing_dir)
 }
 
 /// [`propose`] with the folder-existence check supplied. Production passes the filesystem check (the
@@ -114,7 +115,7 @@ pub fn propose_with<F>(
     state: &DomainState,
     workspace_root: &str,
     taken: &[String],
-    texts: &BTreeMap<String, Vec<Message>>,
+    lines: &BTreeMap<String, Vec<String>>,
     exists: &F,
 ) -> Vec<ProposedAgent>
 where
@@ -125,17 +126,18 @@ where
         .domains
         .iter()
         .filter(|domain| !domain.skipped)
-        .map(|domain| proposed(domain, workspace_root, &mut used_names, texts, exists))
+        .map(|domain| proposed(domain, workspace_root, &mut used_names, lines, exists))
         .collect()
 }
 
-/// Propose the team and keep it as the plan's proposal. `texts` holds the messages of the sessions already
-/// read (see [`texts_for`]); a session not there simply contributes no correction.
+/// Propose the team and keep it as the plan's proposal. `lines` holds the instruction lines collected from
+/// the sessions already read (see [`instruction_lines_for`]); a session not there simply contributes no
+/// correction.
 pub fn build(
     state: &DomainState,
     workspace_root: &str,
     taken: &[String],
-    texts: &BTreeMap<String, Vec<Message>>,
+    lines: &BTreeMap<String, Vec<String>>,
     now_ms: i64,
 ) -> TeamState {
     TeamState {
@@ -143,7 +145,7 @@ pub fn build(
         plan_id: state.plan_id.clone(),
         updated_ms: now_ms,
         domains_ms: state.updated_ms,
-        agents: propose(state, workspace_root, taken, texts),
+        agents: propose(state, workspace_root, taken, lines),
     }
 }
 
@@ -195,10 +197,12 @@ pub fn apply(state: &mut TeamState, edit: &Edit) -> Result<(), String> {
     Ok(())
 }
 
-/// The messages of the sessions a proposal needs, by session id (§9: corrections come from the domain's own
-/// sessions). Each source is read once; a source that cannot be read simply contributes no correction, since
+/// The instruction lines of the sessions a proposal needs, by session id (§9: corrections come from the
+/// domain's own sessions). Only the candidate lines are kept — each session's messages are dropped as soon
+/// as its lines are extracted, so the memory held is bounded by the instructions, not the transcripts
+/// (#50135). Each source is read once; a source that cannot be read simply contributes no correction, since
 /// the dry run already reported it.
-pub fn texts_for(domains: &DomainState) -> BTreeMap<String, Vec<Message>> {
+pub fn instruction_lines_for(domains: &DomainState) -> BTreeMap<String, Vec<String>> {
     use std::collections::{HashMap, HashSet};
 
     let mut wanted: HashMap<(String, String), HashSet<String>> = HashMap::new();
@@ -210,30 +214,31 @@ pub fn texts_for(domains: &DomainState) -> BTreeMap<String, Vec<Message>> {
                 .insert(session.session_id.clone());
         }
     }
-    let mut texts = BTreeMap::new();
+    let mut lines = BTreeMap::new();
     for ((tool_id, path), mut ids) in wanted {
         let Some(tool) = Tool::of_id(&tool_id) else { continue };
         let _ = parsers::parse_into(tool, Path::new(&path), &mut |session| {
             if ids.remove(&session.session_id) {
                 // The proposal is built from the sources again, so the import's secret scan runs here too:
                 // a credential repeated in a correction is never kept in the proposal or shown in the pane.
-                let messages = session
+                let collected: Vec<String> = session
                     .messages
-                    .into_iter()
-                    .map(|message| Message { text: secrets::scrub(&message.text).0, ..message })
+                    .iter()
+                    .filter(|message| message.role == Role::User)
+                    .flat_map(|message| instruction_lines(&secrets::scrub(&message.text).0))
                     .collect();
-                texts.insert(session.session_id.clone(), messages);
+                lines.insert(session.session_id.clone(), collected);
             }
         });
     }
-    texts
+    lines
 }
 
 fn proposed(
     domain: &Domain,
     workspace_root: &str,
     used_names: &mut Vec<String>,
-    texts: &BTreeMap<String, Vec<Message>>,
+    lines: &BTreeMap<String, Vec<String>>,
     exists: &dyn Fn(&str) -> bool,
 ) -> ProposedAgent {
     let taken = std::mem::take(used_names);
@@ -244,10 +249,10 @@ fn proposed(
     let general = domain.id == "general" || domain.key == "general";
     let folder = exists(&domain.key);
     let (tool, model) = dominant_tool(domain);
-    let pairs: Vec<(String, &[Message])> = domain
+    let pairs: Vec<(String, &[String])> = domain
         .sessions
         .iter()
-        .filter_map(|s| texts.get(&s.session_id).map(|m| (s.session_id.clone(), m.as_slice())))
+        .filter_map(|s| lines.get(&s.session_id).map(|m| (s.session_id.clone(), m.as_slice())))
         .collect();
     ProposedAgent {
         id: format!("a-{}", short_hash(&domain.id)),
@@ -341,19 +346,16 @@ fn dominant_tool(domain: &Domain) -> (Option<String>, Option<String>) {
     (Some(tool.to_string()), model)
 }
 
-/// Corrections the person repeated: the same instruction in two or more sessions of the domain.
-pub fn corrections(pairs: &[(String, &[Message])]) -> Vec<Instruction> {
+/// Corrections the person repeated: the same instruction in two or more sessions of the domain. `pairs` are
+/// per-session instruction lines as collected by [`instruction_lines_for`] — user messages only, secrets
+/// already scrubbed, so no role check or extraction happens here.
+pub fn corrections(pairs: &[(String, &[String])]) -> Vec<Instruction> {
     let mut seen: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
-    for (session_id, messages) in pairs {
-        for message in messages.iter() {
-            if message.role != Role::User {
-                continue;
-            }
-            for line in instruction_lines(&message.text) {
-                let entry = seen.entry(normalise(&line)).or_insert_with(|| (line.clone(), Vec::new()));
-                if !entry.1.iter().any(|id| id == session_id) {
-                    entry.1.push(session_id.clone());
-                }
+    for (session_id, lines) in pairs {
+        for line in *lines {
+            let entry = seen.entry(normalise(line)).or_insert_with(|| (line.clone(), Vec::new()));
+            if !entry.1.iter().any(|id| id == session_id) {
+                entry.1.push(session_id.clone());
             }
         }
     }
@@ -563,19 +565,20 @@ mod tests {
 
     #[test]
     fn a_correction_in_two_sessions_becomes_an_instruction_and_a_one_off_does_not() {
-        let messages = |lines: &[&str]| -> Vec<Message> {
-            lines.iter().map(|text| Message { role: Role::User, text: text.to_string(), tool: None, at_ms: Some(1) }).collect()
-        };
-        let mut texts = BTreeMap::new();
-        texts.insert("s1".to_string(), messages(&["always use pnpm for installs", "and the fix is in auth.rs"]));
-        texts.insert("s2".to_string(), messages(&["always use pnpm for installs", "remember to run the tests before commit"]));
+        // The collector's output: instruction lines only ("and the fix is in auth.rs" never reaches here).
+        let mut lines = BTreeMap::new();
+        lines.insert("s1".to_string(), vec!["always use pnpm for installs".to_string()]);
+        lines.insert(
+            "s2".to_string(),
+            vec!["always use pnpm for installs".to_string(), "remember to run the tests before commit".to_string()],
+        );
         let state = state(vec![domain(
             "d-1",
             "/w/site",
             "Site",
             vec![session("claude_code", "s1", Some("/w/site")), session("claude_code", "s2", Some("/w/site"))],
         )]);
-        let proposal = propose(&state, "/home/u", &[], &texts);
+        let proposal = propose(&state, "/home/u", &[], &lines);
         let instructions = &proposal[0].instructions;
         assert_eq!(instructions.len(), 1, "{instructions:?}");
         assert_eq!(instructions[0].text, "always use pnpm for installs");
@@ -669,8 +672,12 @@ mod tests {
             });
         }
         let domains = state(vec![domain("d-1", "/w/site", "Site", refs)]);
-        let texts = texts_for(&domains);
-        let proposal = propose(&domains, "/home/u", &[], &texts);
+        let lines = instruction_lines_for(&domains);
+        assert!(
+            lines.values().all(|collected| collected.iter().all(|line| !line.contains(&token))),
+            "the collected lines are already scrubbed: {lines:?}"
+        );
+        let proposal = propose(&domains, "/home/u", &[], &lines);
         let instructions = &proposal[0].instructions;
         assert_eq!(instructions.len(), 1, "{instructions:?}");
         assert!(instructions[0].text.starts_with("always use"), "{}", instructions[0].text);
