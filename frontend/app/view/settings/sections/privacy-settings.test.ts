@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { PRIVACY_SETTINGS, PRIVACY_SUBJECTS, privacyShown } from "./privacy-settings";
+import { PRIVACY_SETTINGS, PRIVACY_SUBJECTS } from "./privacy-settings";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../../..");
 const schema = JSON.parse(readFileSync(join(ROOT, "schema/settings.json"), "utf8"));
@@ -35,15 +35,5 @@ describe("the privacy level rows", () => {
             expect(s.entry.id).toBe(`advanced.privacy.${s.id}`);
             expect(s.entry.keywords).toContain(s.key);
         }
-    });
-});
-
-describe("privacyShown", () => {
-    it("shows a stored level, in any case, and the default for anything else", () => {
-        expect(privacyShown("private", "limited")).toBe("private");
-        expect(privacyShown(" Trusted ", "limited")).toBe("trusted");
-        expect(privacyShown(undefined, "trusted")).toBe("trusted");
-        expect(privacyShown("public", "limited")).toBe("limited");
-        expect(privacyShown(3, "private")).toBe("private");
     });
 });

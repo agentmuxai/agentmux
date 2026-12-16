@@ -159,6 +159,21 @@ mod tests {
         }
     }
 
+    /// The cases `frontend/app/view/agent/privacy-level.test.ts` also reads: the card's mirror of this function gives
+    /// the same answers.
+    #[test]
+    fn the_shared_cases_give_the_expected_levels() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!("privacy_cases.json")).unwrap();
+        assert!(cases.len() > 20);
+        for case in cases {
+            let settings: HashMap<String, Value> = case["settings"].as_object().unwrap().clone().into_iter().collect();
+            let provider = case["provider"].as_str().unwrap();
+            let route = case["route"].as_str();
+            let level = privacy_of(&settings, Subject::Agent { provider, route });
+            assert_eq!(level.as_str(), case["level"].as_str().unwrap(), "{case}");
+        }
+    }
+
     #[test]
     fn levels_are_ordered_so_min_is_the_stricter() {
         assert!(Privacy::Limited < Privacy::Trusted && Privacy::Trusted < Privacy::Private);
