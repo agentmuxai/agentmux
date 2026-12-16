@@ -10,7 +10,7 @@
 use serde::Serialize;
 
 use super::history::agent_of;
-use super::uses::{UseRequest, DRONE_ACTOR};
+use super::uses::UseRequest;
 use super::{record_line, Line, PERSON};
 use crate::backend::storage::store::Store;
 
@@ -50,9 +50,10 @@ fn key_of(agent: &str) -> &str {
     agent_of(agent.trim())
 }
 
-/// Whether `req` is a use by an agent the person switched off, for every entry or for the one it names.
+/// Whether `req` is a use by an agent the person switched off, for every entry or for the one it names. A drone is listed and
+/// switched like an agent (its id keeps the `drone:` kind), so its uses are refused too.
 pub fn refuses(store: &Store, req: &UseRequest) -> bool {
-    !req.agent.is_empty() && !req.agent.starts_with(DRONE_ACTOR) && store.vault_agent_is_off(key_of(&req.agent), &req.entry_id).unwrap_or(false)
+    !req.agent.is_empty() && store.vault_agent_is_off(key_of(&req.agent), &req.entry_id).unwrap_or(false)
 }
 
 /// Turns `agent` off for `entry_id` (empty: for every entry), as the person's action.

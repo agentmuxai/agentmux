@@ -111,11 +111,15 @@ fn a_refused_use_is_a_refusal_that_says_who_to_ask() {
 }
 
 #[test]
-fn a_use_by_no_agent_or_a_drone_is_not_touched() {
+fn a_use_by_no_agent_is_not_touched_and_a_drone_switched_off_is_refused() {
     let s = store();
     let a = entry(&s, "Key A", &[]);
     agent_off::turn_off(&s, "", "", NOW).unwrap_err();
     let mut anon = command_use("", &a);
     anon.agent = String::new();
     assert_ne!(decide(&s, &anon, NOW), Verdict::Off);
+    // A drone is listed as an agent is, and its switch is honoured.
+    assert_eq!(decide(&s, &command_use("drone:off-h", &a), NOW), Verdict::Go);
+    agent_off::turn_off(&s, "drone:off-h", "", NOW).unwrap();
+    assert_eq!(decide(&s, &command_use("drone:off-h", &a), NOW), Verdict::Off);
 }
