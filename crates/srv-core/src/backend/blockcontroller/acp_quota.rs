@@ -89,7 +89,8 @@ impl AcpStdoutReader {
         }
         let reply = if state.turn_over || state.turn_ended_by_error { std::mem::take(&mut self.watch.lock().unwrap().reply) } else { String::new() };
         if state.turn_ended_by_error {
-            if json.get("error").is_some_and(super::busy::busy_error) && self.answer_busy(&json.to_string()) {
+            // Only an error that answers a prompt: a refused handshake (`initialize`, `session/new`) is no turn to send again.
+            if state.turn_over && json.get("error").is_some_and(super::busy::busy_error) && self.answer_busy(&json.to_string()) {
                 return;
             }
             if let Some(failure) = json.get("error").and_then(quota_failure).map(|f| self.named_for_account(f)) {

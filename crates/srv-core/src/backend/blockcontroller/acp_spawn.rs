@@ -490,7 +490,9 @@ impl AcpStdoutReader {
 
     /// `session/cancel` for the open session. `false` when there is none or the agent's stdin is gone or full.
     fn cancel_turn(&self) -> bool {
-        let inner = self.inner_clone.lock().unwrap();
+        let mut inner = self.inner_clone.lock().unwrap();
+        // A stopped turn is not sent again after a busy wait (`acp_busy`).
+        inner.last_prompt = None;
         let (Some(tx), Some(session_id)) = (inner.stdin_tx.as_ref(), inner.session_id.as_ref()) else { return false };
         let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } });
         if tx.try_send(cancel.to_string()).is_err() {
@@ -998,6 +1000,8 @@ impl AcpStdoutReader {
             return false;
         }
         let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+        // `/compact` is not a turn to send again: the last prompt is the one before it.
+        inner.last_prompt = None;
         self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
         self.health_clone.mark_turn_active_returning_was_active();
         crate::backend::context_reading::begin_acp_compaction(&self.block_id_stdout);

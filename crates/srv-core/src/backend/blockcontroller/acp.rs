@@ -641,7 +641,7 @@ impl AcpController {
                         // What waited for a turn that has since ended goes ahead of this message, in the one prompt:
                         // sent apart, the queued text would be a second prompt while this one is in flight.
                         // `/compact` goes alone, as a command: what waited goes after it, at the turn's end.
-                        let message = if is_compact_command(&message) { self.carries_compaction(prompt_id); message } else { inner.joined_to_send(message) };
+                        let message = if is_compact_command(&message) { inner.last_prompt = None; self.carries_compaction(prompt_id); message } else { inner.joined_to_send(message) };
                         (sid, prompt_id, message)
                     }
                     None if inner.session_failed => {
@@ -1031,7 +1031,9 @@ impl Controller for AcpController {
     }
 
     fn cancel_turn(&self) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap();
+        // A stopped turn is not sent again after a busy wait (`acp_busy`).
+        inner.last_prompt = None;
         let (Some(tx), Some(session_id)) = (inner.stdin_tx.as_ref(), inner.session_id.as_ref()) else {
             return Err("the harness has no open session to cancel".to_string());
         };
