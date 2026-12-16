@@ -345,6 +345,7 @@ async fn a_public_only_assistant_sees_nothing_until_the_person_marks_its_board()
     assert!(run(&state, &e, "Tasks", &list).await.is_error, "the mark taken away closes it again");
     // Another vendor is not held to it.
     let open = entry(&["tasks"], "active");
+    ensure_board(&state, &open).unwrap();
     assert!(!run(&state, &open, "Tasks", &list).await.is_error);
 }
 
