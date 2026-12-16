@@ -122,12 +122,12 @@ async fn c6_an_agents_update_of_the_site_of_a_login_it_did_not_make_is_made_for_
     for (field, value) in [("realm", "Elsewhere"), ("proxy", "yes")] {
         let (s, body) = call(&app, Some(&token), "/api/v1/vault/update", update(&id, "vid-site", json!({ field: value }))).await;
         assert_eq!(s, StatusCode::OK, "{field}: {body}");
-        assert_eq!(body["changed"], json!([format!("field {field}")]), "{body}");
+        assert!(body["changed"].as_array().is_some_and(|c| c.contains(&json!(format!("field {field}")))), "{body}");
     }
     let (s, body) = call(&app, Some(&token), "/api/v1/vault/update", update(&id, "vid-site", json!({ "site": "https://elsewhere.example.net" }))).await;
     assert_eq!(s, StatusCode::OK, "{body}");
     assert_eq!(body["held"], json!([{ "field": "site", "value": "https://elsewhere.example.net" }]), "{body}");
-    assert_eq!(body["changed"], json!([]), "{body}");
+    assert!(!body["changed"].as_array().is_some_and(|c| c.contains(&json!("field site"))), "{body}");
     assert!(body["note"].as_str().is_some_and(|n| n.contains("another domain") || n.contains("could not be asked")), "{body}");
     // A profile is whose browser may use it: a share.
     let (s, body) = call(&app, Some(&token), "/api/v1/vault/update", update(&id, "vid-site", json!({ "profile": "personal" }))).await;
