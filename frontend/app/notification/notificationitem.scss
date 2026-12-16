@@ -280,7 +280,7 @@
         --ui-line-danger: color-mix(in srgb, var(--inverse-error-color) 60%, transparent);
         // The neutral button's rest line is the theme's border (a light line meant for a dark surface) and its
         // hover line a faint accent: both are drawn from the card's own colours here.
-        --border-color: color-mix(in srgb, var(--inverse-text-color) 35%, transparent);
+        --border-color: color-mix(in srgb, var(--inverse-text-color) 45%, transparent);
         --accent-line: color-mix(in srgb, var(--inverse-accent-color) 55%, transparent);
     }
 

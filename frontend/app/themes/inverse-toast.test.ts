@@ -147,8 +147,8 @@ describe("the toast stylesheet uses the pair", () => {
         // The rest lines are :root tokens built from the theme's colours: re-pointing the colour alone leaves them faint.
         expect(scss).toContain("--ui-line-accent: color-mix(in srgb, var(--inverse-accent-color) 55%, transparent)");
         expect(scss).toContain("--ui-line-danger: color-mix(in srgb, var(--inverse-error-color) 60%, transparent)");
-        expect(scss).toContain("--border-color: color-mix(in srgb, var(--inverse-text-color) 35%, transparent)");
-        expect(stack).toContain("--border-color: color-mix(in srgb, var(--inverse-text-color) 35%, transparent)");
+        expect(scss).toContain("--border-color: color-mix(in srgb, var(--inverse-text-color) 45%, transparent)");
+        expect(stack).toContain("--border-color: color-mix(in srgb, var(--inverse-text-color) 45%, transparent)");
         expect(stack).toContain("--accent-line: color-mix(in srgb, var(--inverse-accent-color) 55%, transparent)");
     });
 

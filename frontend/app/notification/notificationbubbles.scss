@@ -45,7 +45,7 @@
     --main-text-color: var(--inverse-text-color);
     --secondary-text-color: var(--inverse-secondary-text-color);
     // The neutral line button's rest line is the theme's border and its hover line a faint theme accent, both drawn for the theme's surface: on this one they are the card's own.
-    --border-color: color-mix(in srgb, var(--inverse-text-color) 35%, transparent);
+    --border-color: color-mix(in srgb, var(--inverse-text-color) 45%, transparent);
     --accent-line: color-mix(in srgb, var(--inverse-accent-color) 55%, transparent);
     // As on the toasts: the line buttons keep the tone on the line and the label, not a tint of it.
     --ui-tint-rest: 0%;
