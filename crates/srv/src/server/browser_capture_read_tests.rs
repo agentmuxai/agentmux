@@ -21,6 +21,8 @@ fn request() -> CaptureRequest {
         min_length: None,
         max_length: None,
         copy: false,
+        part: None,
+        qr: false,
     }
 }
 

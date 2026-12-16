@@ -20,7 +20,7 @@ pub const MAX_LENGTH: u32 = 16 * 1024;
 
 /// The named shapes, as the agent is told them. `digits:N` is N digits, 1 to 32 (a six-digit code).
 pub const NAMES: &[&str] =
-    &["stripe-secret", "stripe-publishable", "stripe-webhook", "aws-access-key", "aws-secret-key", "github-token", "slack-token", "jwt", "uuid", "hex", "base64", "alnum", "digits:N"];
+    &["stripe-secret", "stripe-publishable", "stripe-webhook", "aws-access-key", "aws-secret-key", "github-token", "slack-token", "jwt", "uuid", "hex", "base64", "alnum", "base32", "digits:N"];
 
 fn all(text: &str, ok: impl Fn(char) -> bool) -> bool {
     !text.is_empty() && text.chars().all(ok)
@@ -33,6 +33,14 @@ fn alnum(c: char) -> bool {
 /// `text` after one of `prefixes`, when it has one.
 fn after<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     prefixes.iter().find_map(|p| text.strip_prefix(p))
+}
+
+/// A one-time code key as a site shows it: base32 (A to Z and 2 to 7), 16 to 128 characters, shown whole or in groups
+/// (spaces or dashes between them), with `=` padding at its end allowed.
+fn is_base32_key(text: &str) -> bool {
+    let key: String = text.chars().filter(|c| !matches!(c, ' ' | '-')).collect();
+    let body = key.trim_end_matches('=');
+    (16..=128).contains(&body.len()) && key.len() - body.len() <= 8 && body.chars().all(|c| c.is_ascii_alphabetic() || ('2'..='7').contains(&c))
 }
 
 fn is_uuid(text: &str) -> bool {
@@ -62,6 +70,7 @@ fn is_named(name: &str, value: &str) -> Option<bool> {
         "hex" => value.len() >= 8 && all(value, |c| c.is_ascii_hexdigit()),
         "base64" => value.len() >= 8 && all(value, |c| alnum(c) || "+/=_-".contains(c)),
         "alnum" => value.len() >= 8 && all(value, alnum),
+        "base32" => is_base32_key(value),
         n => {
             let digits: usize = n.strip_prefix("digits:")?.parse().ok().filter(|d| (1..=32).contains(d))?;
             value.len() == digits && all(value, |c| c.is_ascii_digit())
@@ -138,7 +147,7 @@ mod tests {
 
     #[test]
     fn each_named_shape_takes_its_kind_of_value_and_refuses_the_others() {
-        let cases: [(&str, &str, &str); 11] = [
+        let cases: [(&str, &str, &str); 12] = [
             ("stripe-secret", &key("sk_live_", "abcdefghij123456"), &key("pk_live_", "abcdefghij123456")),
             ("stripe-publishable", &key("pk_test_", "abcdefghij123456"), &key("sk_test_", "abcdefghij123456")),
             ("stripe-webhook", &key("whsec_", "abcdefghij123456"), &key("whsec_", "short")),
@@ -150,6 +159,7 @@ mod tests {
             ("uuid", "0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f", "0f4c2a1e-9b7d-4e3a-8c6f"),
             ("digits:6", "482913", "48291"),
             ("hex", "c58ebaa8e2f1b0d9", "c58ebaa8e2f1b0dg"),
+            ("base32", "JBSWY3DPEHPK3PXP", "JBSWY3DPEHPK3PX1"),
         ];
         for (name, yes, no) in cases {
             let s = shape(None, Some(name), None, None);
