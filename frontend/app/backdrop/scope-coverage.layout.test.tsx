@@ -98,7 +98,7 @@ const KINDS: Kind[] = [
     ...(["accent", "warning", "danger", "success"] as const).map((tone) => ({
         id: `Notice ${tone}`,
         ui: () => (
-            <Notice tone={tone} title="Title" icon="circle-info" actions={<Button>Act</Button>} onDismiss={noop}>
+            <Notice tone={tone} title="Title" actions={<Button>Act</Button>} onDismiss={noop}>
                 A message
             </Notice>
         ),

@@ -94,6 +94,18 @@ impl From<Dream> for DreamView {
     }
 }
 
+/// `agent:memory:history_layer`: an agent's history layer, read only. `topic` limits the entries to one topic's. The answer is
+/// `AgentMoveAnswer`'s object: `{ agent: { id, name }, history_on, dreams_on, route_ready, topics: [...], entries: [...],
+/// entries_total, passes: [...] }`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandHistoryLayerData {
+    pub agent_id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub topic: Option<String>,
+}
+
 /// `agent:memory:dreams_metrics`: the snapshots of the last `days` days (7, 30 or 90; anything else is 30). `refresh` takes them
 /// again first. The answer is `AgentMoveAnswer`'s object: `{ today, days, taken_at_ms, agents: [{ id, name }], snapshots: [...] }`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]

@@ -255,6 +255,7 @@ import type { CommandGlobalMemoryRevertData } from "@/types/rpc/CommandGlobalMem
 import type { CommandGlobalMemorySectionsData } from "@/types/rpc/CommandGlobalMemorySectionsData";
 import type { CommandGlobalMemorySetReachData } from "@/types/rpc/CommandGlobalMemorySetReachData";
 import type { CommandHideNamedAgentData } from "@/types/rpc/CommandHideNamedAgentData";
+import type { CommandHistoryLayerData } from "@/types/rpc/CommandHistoryLayerData";
 import type { CommandImportAgentDefinitionsData } from "@/types/rpc/CommandImportAgentDefinitionsData";
 import type { CommandImportAgentFromClawData } from "@/types/rpc/CommandImportAgentFromClawData";
 import type { CommandInputDraftData } from "@/types/rpc/CommandInputDraftData";
@@ -2521,6 +2522,10 @@ export const GeneratedApi = {
   // command "agent:memory:dreams_metrics"
   DreamsMetricsCommand(client: RpcClient, data: CommandDreamsMetricsData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
     return client.rpcCall("agent:memory:dreams_metrics", data, opts);
+  },
+  // command "agent:memory:history_layer"
+  HistoryLayerCommand(client: RpcClient, data: CommandHistoryLayerData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
+    return client.rpcCall("agent:memory:history_layer", data, opts);
   },
   // command "agent:memory:dream_get"
   DreamGetCommand(client: RpcClient, data: CommandDreamGetData, opts?: RpcOpts): Promise<DreamGetResult> {

@@ -71,7 +71,6 @@ export function VoiceSetupNotice(props: { blockId: string }): JSX.Element {
             {(g) => (
                 <Notice
                     tone="warning"
-                    icon="microphone-slash"
                     class="agent-voice-setup-notice"
                     title={voiceSetupTitle(g())}
                     actions={

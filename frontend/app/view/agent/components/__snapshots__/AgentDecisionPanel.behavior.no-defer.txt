@@ -10,4 +10,4 @@
   buttons: Allow(title: Allow this tool call) | Deny + feedback
 key Escape on BODY
 -- after Escape
-  minimized [ui-button ui-tone-attention ui-button--row agent-decision-panel-minimized] "⚠Decision pending — bashclick to decide" aria=Re-open decision prompt
+  minimized [ui-button ui-tone-accent ui-button--row agent-decision-panel-minimized] "⚠Decision pending — bashclick to decide" aria=Re-open decision prompt

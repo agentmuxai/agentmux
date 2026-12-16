@@ -18,12 +18,15 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use serde_json::{json, Value};
+
 use super::dream_run::{ask_private, settings, Settings, BEDROCK_PROPOSER, MAX_OUTPUT_TOKENS};
 use super::dream_triggers::{local_time, NIGHT_HOURS};
 use super::AppState;
 use crate::backend::memory::dream_budget;
 use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::history_pass::{run_pass, PassEnd, PassPlan};
+use crate::backend::memory::history_view::{passes, topic_index};
 use crate::backend::storage::dreams::{memory_kind, state as dstate};
 
 pub(crate) const SETTING_HISTORY: &str = "dreams:history";
@@ -110,6 +113,40 @@ pub(crate) async fn run_history(state: &AppState, agent_id: &str, now_ms: i64) -
     .map_err(|e| format!("{L}: {e}"))?
     .map_err(|e| format!("{L}: {e}"))?;
     Ok(Run::Ended(ended))
+}
+
+/// The most entries one answer of `layer` carries, newest first.
+const MAX_ENTRIES_SHOWN: usize = 500;
+/// The most chunk reads one answer of `layer` groups into passes.
+const MAX_READS_SHOWN: usize = 500;
+
+/// The answer of `agent:memory:history_layer` (SPEC_DREAMS_V2 §5.7): an agent's topic index, its current entries (all, or one
+/// topic's) with the link each one carries (session id and message range), the passes that wrote them, and whether history
+/// dreaming is on and can run, so the view can offer to turn it on. Read only.
+pub(crate) fn layer(state: &AppState, agent_id: &str, topic: Option<&str>) -> Result<Value, String> {
+    const L: &str = "agent:memory:history_layer";
+    let agent = state.mstore.agent_def_get(agent_id).map_err(|e| format!("{L}: store: {e}"))?.ok_or_else(|| format!("{L}: no agent {agent_id}"))?;
+    let store = &state.id_store;
+    let topics = store.history_topics(&agent.id).map_err(|e| format!("{L}: {e}"))?;
+    let all = store.history_entries(&agent.id, None).map_err(|e| format!("{L}: {e}"))?;
+    let mut shown = match topic.filter(|t| !t.is_empty()) {
+        Some(t) => all.iter().filter(|e| e.topic_id == t).cloned().collect(),
+        None => all.clone(),
+    };
+    let entries_total = shown.len();
+    shown.truncate(MAX_ENTRIES_SHOWN);
+    let reads = store.history_reads_of_agent(&agent.id, MAX_READS_SHOWN).map_err(|e| format!("{L}: {e}"))?;
+    let on = enabled(&state.config_watcher.get_settings().extra);
+    Ok(json!({
+        "agent": { "id": agent.id, "name": agent.name },
+        "history_on": on,
+        "dreams_on": settings(state).enabled,
+        "route_ready": private_route_ready(state),
+        "topics": topic_index(&topics, &all),
+        "entries": shown,
+        "entries_total": entries_total,
+        "passes": passes(&reads),
+    }))
 }
 
 /// The local day each agent's pass last ended on, so an agent has one a night. Kept in memory: after a restart an agent may

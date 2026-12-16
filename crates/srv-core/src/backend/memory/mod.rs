@@ -30,6 +30,7 @@ pub mod history_links;
 pub mod history_pass;
 pub mod history_prompt;
 pub mod history_runner;
+pub mod history_view;
 pub mod index;
 pub mod native_drift;
 pub mod native_files;

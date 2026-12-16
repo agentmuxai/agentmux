@@ -219,6 +219,17 @@
     border-bottom: 1px solid var(--border-color);
 }
 
+// A header with a prompt class (ModalHeader `promptClass`): the class bar and tint, and the class icon and word above the
+// title. Only the header changes; the modal keeps its frame.
+.modal-panel-header[data-prompt-class] {
+    border-left: 4px solid var(--prompt-edge);
+    background: color-mix(in srgb, var(--prompt-edge) 8%, var(--prompt-surface));
+}
+
+.modal-panel-header[data-prompt-class] > .prompt-frame__head--inline {
+    margin-bottom: var(--space-1);
+}
+
 .modal-panel-title {
     margin: 0;
     font-size: var(--text-xl);

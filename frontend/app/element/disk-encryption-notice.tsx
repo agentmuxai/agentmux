@@ -34,7 +34,6 @@ export function DiskEncryptionNotice(props: { class?: string }): JSX.Element {
                 <Notice
                     class={props.class}
                     tone={r().state === "off" ? "warning" : r().state === "on" ? "success" : "accent"}
-                    icon="shield-halved"
                 >
                     {diskEncryptionWords(r().state, r().platform)}
                 </Notice>

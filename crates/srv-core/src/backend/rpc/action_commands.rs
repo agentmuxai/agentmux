@@ -401,6 +401,7 @@ pub const READ_ONLY: &[&str] = &[
     "agent:memory:dreams_list",
     "agent:memory:dreams_metrics",
     "agent:memory:history",
+    "agent:memory:history_layer",
     "agent:memory:list",
     "agent:memory:read_file",
     "agent:session:list_archives",

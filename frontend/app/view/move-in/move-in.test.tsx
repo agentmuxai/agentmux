@@ -448,6 +448,68 @@ describe("MoveInView dry run", () => {
         expect(document.activeElement).toBe(after[1]);
     });
 
+    // #50119: a grouping still in flight when the person starts over ("Run again") must not restore the old
+    // plan's map when its response lands — the new plan would show old sessions and hide its grouping button.
+    it("drops a grouping response that lands after a reset", async () => {
+        status = { ok: true, inventory: null };
+        const grouped = {
+            version: 1,
+            planId: "1-2",
+            updatedMs: 1,
+            domains: [
+                {
+                    id: "d-1",
+                    name: "Site",
+                    key: "/w/site",
+                    folders: ["/w/site"],
+                    sessions: [
+                        { tool: "claude_code", sessionId: "s1", path: "/p", cwd: "/w/site", startedMs: 1, endedMs: 2, messages: 3 },
+                    ],
+                    firstMs: 1,
+                    lastMs: 2,
+                    confidence: "clear",
+                    private: false,
+                    skipped: false,
+                },
+            ],
+        };
+        let answerGrouping!: (body: unknown) => void;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            if (u.endsWith("/api/v1/move-in/domains")) {
+                return new Promise((resolve) => {
+                    answerGrouping = (body) => resolve({ ok: true, json: () => Promise.resolve(body) });
+                });
+            }
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByText("Group my work"));
+        await settle();
+        // Start over and finish a new dry run while the grouping is still in flight (the new run resets the
+        // map too), then let the old plan's response land last.
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        answerGrouping({ ok: true, domains: grouped });
+        await settle();
+        await settle();
+        expect(container.querySelector(".move-in-domain-name")).toBeNull();
+        expect(getByText("Group my work")).toBeTruthy();
+    });
+
     it("shows a team failure in the team section, not only at the top of the pane", async () => {
         status = { ok: true, inventory: INVENTORY, domains: null, team: null };
         const grouped = {
@@ -675,6 +737,67 @@ describe("MoveInView dry run", () => {
         expect(sent?.proposedId).toBe("a-1");
         expect(sent?.planId).toBe("1-2");
         expect(container.textContent).toContain("queued");
+    });
+
+    it("refreshes the dreaming jobs after an import that follows creating the agents", async () => {
+        const staleJob = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 1,
+            missingSessions: 1,
+            estimate: { sessions: 1, sessionsFound: 0, messages: 0, trustedBytes: 0, tokens: 0, passes: 0, costLowUsd: null, costHighUsd: null },
+            dreamId: null,
+            state: "idle",
+            holdReason: "",
+            error: "",
+            model: "",
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: null,
+            capsHit: [],
+            ops: [],
+            checks: {},
+            reason: "none of this agent's sessions are in the import yet",
+            canRun: false,
+            canApply: false,
+            canRevert: false,
+        };
+        const freshJob = {
+            ...staleJob,
+            missingSessions: 0,
+            estimate: { sessions: 1, sessionsFound: 1, messages: 1, trustedBytes: 100, tokens: 50, passes: 1, costLowUsd: null, costHighUsd: null },
+            reason: null,
+            canRun: true,
+        };
+        const dreaming = (job: typeof staleJob) => ({ version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "claude-sonnet-5-5", priced: false }, jobs: [job] });
+        const ingest = { ok: true, planId: "1-2", report: { planId: "1-2", imported: 1, skipped: 0, appended: 0, failed: [], withheld: [], bytes: 10 } };
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming: dreaming(staleJob) };
+        // The server's dreaming record is stale until the import runs, then fresh: /dreams mirrors that.
+        let imported = false;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming: dreaming(imported ? freshJob : staleJob) }
+                : u.endsWith("/api/v1/move-in/ingest")
+                  ? ((imported = true), ingest)
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("none of this agent's sessions are in the import yet");
+        expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(getByRole("button", { name: "Import these sessions" }));
+        await settle();
+        await settle();
+        await settle();
+        expect(container.textContent).not.toContain("none of this agent's sessions are in the import yet");
+        expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(false);
     });
 
     it("applies and undoes a memory pass from the dreaming panel", async () => {

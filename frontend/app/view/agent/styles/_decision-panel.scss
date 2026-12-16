@@ -12,24 +12,19 @@
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
     margin: 0 var(--space-1-5);
-    // The agent waits on this: the attention colour, with a heavy left line
-    // (REPORT_AGENT_ATTENTION_CTA_CONTRAST_AND_TONE_2026_10_10.md §1). A
-    // high-risk gate keeps its error colours below.
-    background: var(--attention-bg-color);
-    border: 1px solid color-mix(in srgb, var(--attention-color) 55%, transparent);
-    border-left: 3px solid var(--attention-color);
+    // The frame of its prompt class (element/ui/prompt-frame.scss sets the bar colour from `data-prompt-class`): Allow for a
+    // permission gate, Confirm for a high-risk one. Magenta is the Your turn class's alone.
+    --prompt-pad: var(--space-3);
+    --prompt-pad-y: var(--space-2);
+    background: var(--prompt-surface);
+    border: 1px solid var(--border-color);
+    border-left: 4px solid var(--prompt-edge);
     border-radius: 0;
     font-size: var(--text-sm);
     flex-shrink: 0;
 
-    // Visual escalation when the gated tool is high-risk. Reads as
-    // "stop and look" rather than "answer this when convenient".
-    &--high-risk {
-        background: color-mix(in srgb, var(--error-color) 10%, var(--main-bg-color));
-        border-color: var(--error-line-vivid);
-        border-left-color: var(--error-color);
-    }
-
+    // A high-risk gate is the Confirm class (a red bar and header, by `data-prompt-class`), which reads as "stop and look"
+    // rather than "answer this when convenient".
     // Brief flash after the first Enter on a high-risk Allow — tells
     // the user "we received the keystroke, hit it again to commit".
     &--armed {
@@ -55,8 +50,8 @@
 }
 
 @keyframes agent-decision-panel-armed {
-    0%   { background: color-mix(in srgb, var(--accent-color) 30%, var(--main-bg-color)); }
-    100% { background: color-mix(in srgb, var(--error-color) 10%, var(--main-bg-color)); }
+    0%   { background: color-mix(in srgb, var(--prompt-edge) 30%, var(--prompt-surface)); }
+    100% { background: var(--prompt-surface); }
 }
 
 .agent-decision-panel-header {
@@ -64,13 +59,9 @@
     align-items: center;
     gap: var(--space-1-5);
     font-weight: 600;
-    color: var(--warning-text-color);
-
-    .agent-decision-panel--high-risk & {
-        color: var(--error-text-color);
-    }
 }
 
+// The minimized bar keeps a glyph of its own (the class header is only in the expanded panel).
 .agent-decision-panel-icon {
     font-size: var(--text-md);
     line-height: 1;
@@ -232,6 +223,16 @@
 
 .agent-decision-panel-actions {
     display: flex;
+    // Wraps in a narrow pane: three buttons in one row pushed the first past the card's left edge at 260px.
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-1-5);
+}
+
+// A high-risk gate is a Confirm card, so its armed "Press again to allow" button keeps the card's red, not the kit's pressed blue.
+.agent-decision-panel[data-prompt-class="confirm"] .agent-decision-panel-actions .ui-button[aria-pressed="true"] {
+    color: var(--error-text-color);
+    border-color: var(--error-color);
+    background: color-mix(in srgb, var(--error-color) var(--ui-tint-hover), transparent);
+    box-shadow: inset 0 0 0 1px var(--error-color);
 }

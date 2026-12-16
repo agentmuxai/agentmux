@@ -17,43 +17,14 @@
     box-sizing: border-box;
     min-width: 0;
     padding: var(--space-1-5) var(--space-2);
+    border: 1px solid var(--border-color);
+    // The class colour is the bar; the class icon and word start the line (prompt-frame.scss); the body stays the neutral surface.
+    border-left: 4px solid var(--prompt-edge);
     border-radius: var(--radius-sm);
+    background: var(--prompt-surface);
+    color: var(--main-text-color);
     font-size: var(--text-xs);
     overflow-wrap: anywhere;
-
-    // The tint and the line carry the tone; the text stays the main colour.
-    &--accent {
-        @include line.notice(accent, $text: var(--main-text-color));
-    }
-
-    &--warning {
-        @include line.notice(warning, $text: var(--main-text-color));
-    }
-
-    &--danger {
-        @include line.notice(danger, $text: var(--main-text-color));
-    }
-
-    &--success {
-        @include line.notice(success, $text: var(--main-text-color));
-    }
-
-    // The icon is the one part that takes the tone colour.
-    &--accent > .fa-solid {
-        color: var(--accent-color);
-    }
-
-    &--warning > .fa-solid {
-        color: var(--warning-text-color);
-    }
-
-    &--danger > .fa-solid {
-        color: var(--error-text-color);
-    }
-
-    &--success > .fa-solid {
-        color: var(--success-text-color);
-    }
 }
 
 .ui-notice-body {
