@@ -451,3 +451,23 @@ fn a_login_with_no_site_takes_its_first_one_only_when_the_agent_generated_its_va
     };
     assert_eq!(held_of(&s, &other_bare, "site", "https://y.example.com", "someone-else").len(), 1);
 }
+
+#[test]
+fn an_api_keys_service_follows_the_same_rule_as_a_login_site() {
+    let s = store();
+    let key = create(&s, NewEntry { kind: "api-key".into(), label: "Mail key".into(), fields: [("service".to_string(), "https://api.example.com".to_string())].into(), tags: vec![], parts: Parts([("value".to_string(), "k-1".to_string())].into()) }).unwrap();
+    // A host of the same registrable domain is made at once.
+    let same = update_details_for(&s, &asked(&key, &[("service", "https://eu.api.example.com")]), "builder", Some(OWN)).unwrap();
+    assert_eq!((same.changed.as_slice(), same.held.is_empty()), (["field service".to_string()].as_slice(), true));
+    // Another registrable domain, and a look-alike, wait for the super agent: the service is not changed.
+    for other in ["https://api.example.net", "https://api.example.com.evil.io"] {
+        let held = update_details_for(&s, &asked(&key, &[("service", other)]), "builder", Some(OWN)).unwrap();
+        assert_eq!((held.changed.is_empty(), held.held.len()), (true, 1), "{other}");
+    }
+    assert_eq!(fields(&s, &key).get("service").map(String::as_str), Some("https://eu.api.example.com"));
+    // A name gives no host to compare with: the first host waits too, and is made once approved.
+    let named = create(&s, NewEntry { kind: "api-key".into(), label: "Stripe key".into(), fields: [("service".to_string(), "Stripe".to_string())].into(), tags: vec![], parts: Parts([("value".to_string(), "k-2".to_string())].into()) }).unwrap();
+    assert_eq!(update_details_for(&s, &asked(&named, &[("service", "https://api.stripe.com")]), "builder", Some(OWN)).unwrap().held.len(), 1);
+    update_details_approved(&s, &asked(&named, &[("service", "https://api.stripe.com")]), "builder", Some(OWN)).unwrap();
+    assert_eq!(fields(&s, &named).get("service").map(String::as_str), Some("https://api.stripe.com"));
+}

@@ -320,6 +320,19 @@ fn created_by(store: &Store, row: &VaultRow, agent: &str, kind: impl Fn(&str) ->
     first.is_some_and(|line| line.actor_kind == "agent" && history::actor_label(&line.actor) == history::actor_label(agent) && is_creation(&line, row) && kind(&line.action))
 }
 
+/// Whether an api-key's `service` may be changed from `current` to `wanted` at once: removed, or a host of the same registrable
+/// domain as the host it already names. A name (`Stripe`) or no service names no host to compare with, so a host is held.
+fn service_is_free(current: &str, wanted: &str) -> bool {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return true;
+    }
+    match (super::no_card::host_in(current), super::no_card::host_in(wanted)) {
+        (Some(old), Some(new)) => agentmux_common::popup_rules::same_site(&format!("https://{old}"), &format!("https://{new}")),
+        _ => false,
+    }
+}
+
 /// Whether the origins in `settled` (a login's site, or its extra origins, comma separated) may be added to `row` at once: each is
 /// https (or already on the login) and of the same registrable domain as an origin the login has, so that `us-east-2.signin.
 /// aws.amazon.com` joins `signin.aws.amazon.com` and `amazon.com.evil.io` does not. A login with no origin yet takes its first one
@@ -350,15 +363,23 @@ pub(super) fn is_creation(line: &VaultActivityRow, row: &VaultRow) -> bool {
 fn settle_place(store: &Store, row: &VaultRow, asked: &BTreeMap<String, String>, agent: &str, own_profile: Option<&str>, approved: bool) -> Result<(BTreeMap<String, String>, Vec<(String, String)>), String> {
     let mut rest: BTreeMap<String, String> = asked.iter().filter(|(k, _)| !is_place(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
     let place: Vec<(&String, &String)> = asked.iter().filter(|(k, _)| is_place(k)).collect();
+    let mut held = Vec::new();
+    // An api-key's `service` is where the key is meant to go: another registrable domain than the one it has waits like a site.
+    if row.kind == "api-key" && !approved {
+        let current = fields_of(row).get("service").cloned().unwrap_or_default();
+        if let Some(wanted) = rest.get("service").map(|v| v.trim().to_string()).filter(|v| *v != current.trim() && !service_is_free(&current, v)) {
+            rest.remove("service");
+            held.push(("service".to_string(), wanted));
+        }
+    }
     if place.is_empty() {
-        return Ok((rest, Vec::new()));
+        return Ok((rest, held));
     }
     if row.kind != "login" {
         return Err(format!("a {} entry has no field {:?}", row.kind, place[0].0));
     }
     let mine = made_by(store, row, agent);
     let have = fields_of(row);
-    let mut held = Vec::new();
     for (field, value) in place {
         let value = value.trim();
         if field == signins::PROFILE {

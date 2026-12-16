@@ -80,7 +80,7 @@ fn plain_use(req: &UseRequest) -> bool {
 
 /// The host a recorded service names, when it names one: a URL (`https://api.example.com/x`) or a bare host name. A
 /// service's name (`Stripe`) names none.
-fn host_in(recorded: &str) -> Option<String> {
+pub(super) fn host_in(recorded: &str) -> Option<String> {
     let text = recorded.trim().trim_end_matches('/');
     let candidate = text.split("://").nth(1).unwrap_or(text);
     let host = candidate.split(['/', '?', '#']).next().unwrap_or("").split(':').next().unwrap_or("").trim().trim_start_matches("www.").to_ascii_lowercase();

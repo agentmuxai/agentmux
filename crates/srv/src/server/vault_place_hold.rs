@@ -15,7 +15,7 @@ use crate::backend::vault::inspect::{self, Held, UpdateRequest};
 
 /// The history line written when a held site is filed.
 const ASKED: &str = "asked to add a site";
-/// Requests kept while they wait: the oldest go first.
+/// Requests that may wait at once: a new one is refused while the list is full of open ones.
 const MAX_KEPT: usize = 32;
 /// The longest an agent's reason is carried in the request's facts.
 const REASON_MAX: usize = 300;
@@ -60,6 +60,10 @@ pub(crate) async fn file(state: &AppState, agent: &str, uid: &str, updated: &ins
     }
     let mut problems = Vec::new();
     for held in &updated.held {
+        if !has_room() {
+            problems.push(format!("{}: too many site requests are waiting for review", held.field));
+            continue;
+        }
         let facts = facts_for(agent, &updated.label, held, reason);
         let why = format!("add {} to the Vault login {} for {agent}", held.value, updated.label);
         match super::sensitive_handlers::file_request(state, uid, agent, "vault_place_add", &facts, &why).await {
@@ -80,13 +84,16 @@ pub(crate) async fn file(state: &AppState, agent: &str, uid: &str, updated: &ins
     }
 }
 
+/// Whether another held change can wait: the ones whose request ended are dropped first, and one still open is never evicted.
+fn has_room() -> bool {
+    let mut all = waiting();
+    all.retain(|x| crate::backend::sensitive_requests::registry().get(&x.request_id).is_some_and(|r| r.status.is_open()));
+    all.len() < MAX_KEPT
+}
+
 fn remember(w: Waiting) {
     let mut all = waiting();
-    // A request that ended without running (denied, vetoed, withdrawn) leaves nothing to make.
-    all.retain(|x| crate::backend::sensitive_requests::registry().get(&x.request_id).is_some_and(|r| r.status.is_open()) && !(x.request_id == w.request_id && x.field == w.field));
-    if all.len() >= MAX_KEPT {
-        all.remove(0);
-    }
+    all.retain(|x| !(x.request_id == w.request_id && x.field == w.field));
     all.push(w);
 }
 
