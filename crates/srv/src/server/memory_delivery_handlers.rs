@@ -739,9 +739,11 @@ fn compose_delivery(
 fn global_entries(state: &AppState, block_id: &str) -> Vec<Entry> {
     // The same entries the pane's startup file got: Operator Config targeted
     // at another agent kind is left out.
+    let recipient = crate::backend::global_recipient::Recipient::for_block(&state.mstore, &state.config_watcher.get_settings().extra, block_id);
     let bundles = crate::backend::operator_config_seed::global_bundles_for_agent(
         state.id_store.bundle_list_global().unwrap_or_default(),
         &crate::backend::operator_config_seed::agent_mode_of_block(&state.mstore, block_id),
+        &recipient,
     );
     crate::backend::storage::global_bundle_sections(&bundles)
         .into_iter()

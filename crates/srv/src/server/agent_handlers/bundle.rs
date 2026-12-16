@@ -414,11 +414,13 @@ fn requested_agent_kind(agent_kind: Option<&str>) -> Result<&'static str, String
 pub(crate) fn register_global_memory_sections(engine: &WshRpcEngine, state: &AppState) {
     let id_store = state.id_store.clone();
     let mstore = state.mstore.clone();
+    let config_watcher = state.config_watcher.clone();
     engine.register_typed(
         COMMAND_GLOBAL_MEMORY_SECTIONS,
         move |cmd: CommandGlobalMemorySectionsData, _ctx| {
             let store = id_store.clone();
             let mstore = mstore.clone();
+            let config_watcher = config_watcher.clone();
             async move {
                 let bundles = store.bundle_list_global().map_err(|e| format!("globalmemory:sections: {e}"))?;
                 // The same entries the pane's startup file got: Operator
@@ -427,7 +429,12 @@ pub(crate) fn register_global_memory_sections(engine: &WshRpcEngine, state: &App
                     Some(b) => crate::backend::operator_config_seed::agent_mode_of_block(&mstore, b),
                     None => requested_agent_kind(cmd.agent_kind.as_deref())?.to_string(),
                 };
-                let bundles = crate::backend::operator_config_seed::global_bundles_for_agent(bundles, &agent_mode);
+                // A pane's agent reads what its privacy level allows; a caller with no pane reads it whole.
+                let recipient = match cmd.block_id.as_deref() {
+                    Some(b) => crate::backend::global_recipient::Recipient::for_block(&mstore, &config_watcher.get_settings().extra, b),
+                    None => crate::backend::global_recipient::Recipient::unrestricted(),
+                };
+                let bundles = crate::backend::operator_config_seed::global_bundles_for_agent(bundles, &agent_mode, &recipient);
                 Ok::<Vec<crate::backend::storage::GlobalMemorySection>, String>(
                     crate::backend::storage::global_bundle_sections(&bundles),
                 )

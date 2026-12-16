@@ -9,18 +9,26 @@
 //! queue then runs on its own: the next turn resumes the session with the waiting message, and the first of them tells
 //! the agent that its background command was ended.
 //!
-//! A turn that is still working (no `result` yet) is never ended for a message: it ends by itself, and the queue runs
-//! after it. A stop stays a stop: it keeps what was queued (`hold_queue_for_stop`) and ends the turn with a failure.
+//! A turn that is still working (no `result` yet) is not ended for an ordinary message: it ends by itself, and the queue
+//! runs after it. The one exception is an urgent message (its jekt marker says `PRIORITY=urgent`) behind a turn that has
+//! written nothing for [`SILENCE`]: the model is waiting in a long command or a watch, and a leader's answer would sit
+//! unread for as long as it runs, so the exec is ended the same way and the message runs next, with a note. A stop stays a
+//! stop: it keeps what was queued (`hold_queue_for_stop`) and ends the turn with a failure.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::{is_agentmux_compaction, SubprocessControllerInner};
+use super::{is_agentmux_compaction, SubprocessControllerInner, SubprocessSpawnConfig, TurnActivityTracker};
 
 /// How long a message waits behind a pass that is over before the exec is ended: a turn with nothing in the
 /// background exits within moments of its `result`, and one whose CLI starts its next pass itself (a finished
 /// background task's notice) is working again, so neither is cut short.
 pub(super) const GRACE: Duration = Duration::from_secs(20);
+
+/// How long a turn that is still working must have written nothing, with an urgent message waiting behind it, before the
+/// exec is ended for the message. A turn between steps writes every few seconds; this long without a line means a command
+/// or a watch the model is waiting in.
+pub(super) const SILENCE: Duration = Duration::from_secs(300);
 
 /// How long the ended exec is given to exit after the TERM, and then after a KILL. The next turn resumes the same session, so
 /// it starts only once the first process is gone: two writers fork the session's history.
@@ -50,6 +58,9 @@ const GONE_WAITS: GoneWaits = GoneWaits {
 /// What the controller tells the model when it ended its background command to deliver a message.
 const NOTE: &str = "Your last reply ended while a command you sent to the background was still running. AgentMux ended it so that this message could reach you; start it again if you still need it.";
 
+/// What the controller tells the model when it ended a turn that sat in a long command so that an urgent message could reach it.
+const URGENT_NOTE: &str = "Your turn had written nothing for a while, waiting in a command or a watch, and an urgent message was waiting for you. AgentMux ended the turn so that this message could reach you; start the command again if you still need it.";
+
 /// Where the running container turn is, for [`watch`].
 pub(super) struct Pass {
     /// The CLI's `result` came and the exec is still alive.
@@ -60,6 +71,8 @@ pub(super) struct Pass {
     pub(super) yield_requested: bool,
     /// [`GRACE`], shorter in tests.
     pub(super) grace: Duration,
+    /// [`SILENCE`], shorter in tests.
+    pub(super) silence: Duration,
     /// How long the ended exec is given to exit on a TERM, then on a KILL, before the queue is held instead of run.
     pub(super) exit_waits: [Duration; 2],
     /// The wait for the ended exec to be gone when the daemon cannot say.
@@ -68,7 +81,7 @@ pub(super) struct Pass {
 
 impl Default for Pass {
     fn default() -> Self {
-        Self { over: false, epoch: 0, yield_requested: false, grace: GRACE, exit_waits: EXIT_WAITS, gone: GONE_WAITS }
+        Self { over: false, epoch: 0, yield_requested: false, grace: GRACE, silence: SILENCE, exit_waits: EXIT_WAITS, gone: GONE_WAITS }
     }
 }
 
@@ -116,18 +129,81 @@ fn end_exec_for_queue(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &
         if !g.pass.over || g.pass.epoch != epoch || g.pending_messages.is_empty() {
             return;
         }
-        let Some(kill_tx) = g.kill_tx.take() else { return };
-        g.pass.yield_requested = true;
-        // The note is held in any case; it goes with the first message that is not an AgentMux compaction (which takes no
-        // notes), or stays held for the next message there is.
-        crate::backend::reactive::held_notes::hold(block_id, "background-ended", NOTE);
-        if let Some(first) = g.pending_messages.iter_mut().find(|m| !is_agentmux_compaction(m)) {
-            let (full, attached) = crate::backend::reactive::held_notes::attach(block_id, &first.message);
-            first.message = full;
-            attached.delivered();
-        }
+        let Some(kill_tx) = end_exec(&mut g, block_id, "background-ended", NOTE) else { return };
         kill_tx
     };
     tracing::info!(block_id = %block_id, "a message waited behind a command in the background: ending the exec to deliver it");
+    let _ = kill_tx.send(false);
+}
+
+/// Mark the exec as ended for the queue, and hold `note` for the first message that can carry it. The note is held in any
+/// case; it goes with the first message that is not an AgentMux compaction (which takes no notes), or stays held for the
+/// next message there is.
+fn end_exec(g: &mut SubprocessControllerInner, block_id: &str, key: &str, note: &str) -> Option<tokio::sync::oneshot::Sender<bool>> {
+    let kill_tx = g.kill_tx.take()?;
+    g.pass.yield_requested = true;
+    crate::backend::reactive::held_notes::hold(block_id, key, note);
+    if let Some(first) = g.pending_messages.iter_mut().find(|m| !is_agentmux_compaction(m)) {
+        let (full, attached) = crate::backend::reactive::held_notes::attach(block_id, &first.message);
+        first.message = full;
+        attached.delivered();
+    }
+    Some(kill_tx)
+}
+
+/// Whether this message is an urgent jekt: the marker on its first line (the one line only AgentMux writes) says so.
+pub(super) fn is_urgent(config: &SubprocessSpawnConfig) -> bool {
+    let first = config.message.trim_start().lines().next().unwrap_or("");
+    first.starts_with("[JEKT:") && first.split_whitespace().any(|word| word == "PRIORITY=urgent")
+}
+
+/// If an urgent message is waiting behind a turn that is still working, end the exec for it once the turn has written
+/// nothing for [`Pass::silence`]. Called when a message is queued; a pass that ends first is left to [`watch`].
+pub(super) fn watch_urgent(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &str, health: &Arc<TurnActivityTracker>) {
+    let silence = {
+        let g = inner.lock().unwrap();
+        if g.pass.over || !g.pending_messages.iter().any(is_urgent) {
+            return;
+        }
+        g.pass.silence
+    };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    let (inner, block_id, health) = (inner.clone(), block_id.to_string(), health.clone());
+    runtime.spawn(async move {
+        let mut wait = silence;
+        loop {
+            tokio::time::sleep(wait).await;
+            match urgent_wait_left(&inner, &health, silence) {
+                None => return,
+                Some(left) if left.is_zero() => return end_exec_for_urgent(&inner, &block_id),
+                Some(left) => wait = left,
+            }
+        }
+    });
+}
+
+/// How much longer the turn must stay silent before the urgent message behind it ends it; `None` when nothing is left to
+/// do (the message ran, the pass is over, there is no exec, or the turn has written nothing that can be timed).
+fn urgent_wait_left(inner: &Arc<Mutex<SubprocessControllerInner>>, health: &TurnActivityTracker, silence: Duration) -> Option<Duration> {
+    let g = inner.lock().unwrap();
+    if g.pass.over || g.kill_tx.is_none() || !g.pending_messages.iter().any(is_urgent) {
+        return None;
+    }
+    // The later of the last line and the turn's start: a stamp left by an earlier turn is not this turn's silence.
+    let last = health.last_output_ms().into_iter().chain(health.spawned_at_ms()).max()?;
+    let quiet = Duration::from_millis(u64::try_from(agentmux_common::time::now_ms() - last).unwrap_or(0));
+    Some(silence.saturating_sub(quiet))
+}
+
+fn end_exec_for_urgent(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &str) {
+    let kill_tx = {
+        let mut g = inner.lock().unwrap();
+        if g.pass.over || !g.pending_messages.iter().any(is_urgent) {
+            return;
+        }
+        let Some(kill_tx) = end_exec(&mut g, block_id, "urgent-ended", URGENT_NOTE) else { return };
+        kill_tx
+    };
+    tracing::info!(block_id = %block_id, "an urgent message waited behind a silent turn: ending the exec to deliver it");
     let _ = kill_tx.send(false);
 }

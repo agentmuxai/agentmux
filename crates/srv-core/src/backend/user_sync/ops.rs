@@ -631,8 +631,14 @@ pub struct JoinReq {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Joined {
-    /// The caller is a member: the whole chain, and the collection's keys sealed to it.
-    Added { entries: Vec<Entry>, keys: Vec<(u32, String)> },
+    /// The caller is a member: the whole chain, and the collection's keys sealed to it, each signed by the machine that answers
+    /// (`keys::sign_delivery`, in the same order): a key nobody signed is not taken (`join_keys_signed`).
+    Added {
+        entries: Vec<Entry>,
+        keys: Vec<(u32, String)>,
+        #[serde(default)]
+        sigs: Vec<String>,
+    },
     /// A person must confirm on a member before it is added.
     Pending,
 }
@@ -679,12 +685,27 @@ fn sign_and_take(ctx: &mut Ctx, collection: &str, change: Change) -> Result<Entr
     Ok(entry)
 }
 
-fn added(ctx: &Ctx, collection: &str, keys: Vec<(u32, String)>) -> Result<Joined, OpError> {
+fn added(ctx: &Ctx, collection: &str, keys: Vec<(u32, String)>, to: &str) -> Result<Joined, OpError> {
     let chain = &ctx.chains[collection];
     if chain.entries.len() > ctx.chain_cap {
         return Err(OpError::TooBig);
     }
-    Ok(Joined::Added { entries: chain.entries.clone(), keys })
+    let sigs: Vec<String> = keys.iter().filter_map(|(epoch, sealed)| super::keys::sign_delivery(ctx.me.private, collection, *epoch, sealed, to)).collect();
+    if sigs.len() != keys.len() {
+        return Err(OpError::NoKey);
+    }
+    Ok(Joined::Added { entries: chain.entries.clone(), keys, sigs })
+}
+
+/// Whether every key a machine was handed on joining is signed for this machine by `from`, the machine that answered, as `chain` lists it
+/// (its id is the hash of the key that signed, and the chain was taken only because `from` anchors it): a key that is not, or none at all, is
+/// not taken, so the machine never seals a record with a key that no member gave it.
+pub fn join_keys_signed(chain: &Chain, collection: &str, from: &str, me: &str, keys: &[(u32, String)], sigs: &[String]) -> bool {
+    let Ok(state) = chain.state(collection) else { return false };
+    let Some(signer) = state.members.get(from).filter(|m| m.kind == Kind::Machine) else { return false };
+    !keys.is_empty()
+        && sigs.len() == keys.len()
+        && keys.iter().zip(sigs).all(|((epoch, sealed), sig)| *epoch <= state.epoch && super::keys::verify_delivery(signer, collection, *epoch, sealed, me, sig))
 }
 
 /// The keys to hand a machine that is about to be a member: none means nothing is done.
@@ -734,7 +755,7 @@ pub fn join(ctx: &mut Ctx, caller: &str, req: &JoinReq) -> Result<Joined, OpErro
         change(ctx, &req.collection, Change::Add { member: req.subject.clone() })?;
         ctx.pending.retain(|p| !(p.collection == req.collection && p.subject.id == caller));
     }
-    added(ctx, &req.collection, keys)
+    added(ctx, &req.collection, keys, caller)
 }
 
 /// Refuses before anything is signed when one more entry would make the chain longer than an answer may carry (a

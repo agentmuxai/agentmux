@@ -39,6 +39,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use super::audience::{Audience, HostCap, RuntimeCaps};
+use super::global_recipient::Recipient;
 use super::runtime_adapter::RuntimeKind;
 use super::storage::bundles::Bundle;
 use super::storage::store::Store;
@@ -82,6 +83,15 @@ struct SeedEntry {
     /// §3.2). A local edit of the entry keeps its id, so it keeps its target.
     #[serde(default)]
     agent_types: Vec<String>,
+    /// Whether a limited agent (`crate::privacy`) is given this entry. Absent is yes: the entries a limited agent needs to
+    /// work at all stay on, and an entry that carries the person's business leaves this `false`. Like `agent_types`, it
+    /// lives only in the manifest.
+    #[serde(default = "shared_by_default")]
+    share_with_limited: bool,
+}
+
+fn shared_by_default() -> bool {
+    true
 }
 
 /// Why a host-only entry is not delivered to a container agent. These entries describe working on the
@@ -145,20 +155,38 @@ fn embedded_manifest() -> Option<&'static SeedManifest> {
     MANIFEST.get_or_init(|| serde_json::from_str(SEED_MANIFEST).ok()).as_ref()
 }
 
-/// Global Memory narrowed to what an agent of `agent_mode` is given: drops a
-/// system entry whose manifest entry targets other agent kinds. Workspace
-/// entries and system entries this build's manifest doesn't know always stay.
+/// Global Memory narrowed to what an agent of `agent_mode` and `recipient` is given. Drops a system entry whose
+/// manifest entry targets other agent kinds. For a limited recipient it also drops a workspace entry the person did
+/// not mark "share with limited providers", and a system entry whose manifest entry does not share. A private or a
+/// trusted recipient is given Global Memory as before. System entries this build's manifest doesn't know always stay.
 ///
 /// Every place that composes Global Memory for an agent calls this before
 /// `format_global_bundle_block`/`global_bundle_sections` — the startup file
 /// (both launch paths), the SessionStart hook and `globalmemory:sections` —
 /// so they stay the same block byte for byte.
-pub fn global_bundles_for_agent(bundles: Vec<Bundle>, agent_mode: &str) -> Vec<Bundle> {
+pub fn global_bundles_for_agent(bundles: Vec<Bundle>, agent_mode: &str, recipient: &Recipient) -> Vec<Bundle> {
     let caps = RuntimeCaps::of(RuntimeKind::of_agent_mode(agent_mode).is_container());
-    match embedded_manifest() {
+    let for_runtime = match embedded_manifest() {
         Some(manifest) => filter_for_runtime(bundles, manifest, caps),
         None => bundles,
+    };
+    filter_for_recipient(for_runtime, embedded_manifest(), recipient)
+}
+
+fn filter_for_recipient(bundles: Vec<Bundle>, manifest: Option<&SeedManifest>, recipient: &Recipient) -> Vec<Bundle> {
+    if !recipient.is_limited() {
+        return bundles;
     }
+    bundles
+        .into_iter()
+        .filter(|b| {
+            if b.is_system {
+                manifest.and_then(|m| m.entries.iter().find(|e| e.id == b.id)).is_none_or(|e| e.share_with_limited)
+            } else {
+                recipient.shares(&b.id)
+            }
+        })
+        .collect()
 }
 
 fn filter_for_runtime(bundles: Vec<Bundle>, manifest: &SeedManifest, caps: RuntimeCaps) -> Vec<Bundle> {
@@ -427,6 +455,7 @@ mod tests {
             name: name.to_string(),
             instructions: instructions.to_string(),
             agent_types: Vec::new(),
+            share_with_limited: true,
         }
     }
 
@@ -1015,13 +1044,45 @@ mod tests {
         assert_eq!(ids(&kept), ["op-newer", "ws"]);
     }
 
+    fn manifest_with(entries: Vec<SeedEntry>) -> SeedManifest {
+        SeedManifest { version: 1, entries }
+    }
+
+    #[test]
+    fn a_limited_recipient_gets_the_marked_workspace_entries_and_the_shared_system_entries() {
+        let mut private_system = entry("op-private", "private", "x");
+        private_system.share_with_limited = false;
+        let manifest = manifest_with(vec![entry("op-shared", "shared", "x"), private_system]);
+        let all = || vec![global("op-shared", true), global("op-private", true), global("op-unknown", true), global("ws-marked", false), global("ws-other", false)];
+        let limited = Recipient::limited(["ws-marked".to_string()].into_iter().collect());
+        let kept = filter_for_recipient(all(), Some(&manifest), &limited);
+        assert_eq!(ids(&kept), ["op-shared", "op-unknown", "ws-marked"]);
+    }
+
+    #[test]
+    fn an_unrestricted_recipient_gets_everything_and_a_limited_one_with_no_marks_gets_only_system_entries() {
+        let manifest = manifest_with(vec![entry("op-shared", "shared", "x")]);
+        let all = || vec![global("op-shared", true), global("ws", false)];
+        assert_eq!(ids(&filter_for_recipient(all(), Some(&manifest), &Recipient::unrestricted())), ["op-shared", "ws"]);
+        assert_eq!(ids(&filter_for_recipient(all(), Some(&manifest), &Recipient::limited(Default::default()))), ["op-shared"]);
+    }
+
+    #[test]
+    fn every_entry_in_the_shipped_manifest_is_shared_with_a_limited_agent_unless_it_says_not() {
+        let manifest: SeedManifest = serde_json::from_str(SEED_MANIFEST).expect("valid JSON");
+        let system: Vec<Bundle> = manifest.entries.iter().map(|e| global(&e.id, true)).collect();
+        let kept = filter_for_recipient(system.clone(), Some(&manifest), &Recipient::limited(Default::default()));
+        let expected: Vec<&str> = manifest.entries.iter().filter(|e| e.share_with_limited).map(|e| e.id.as_str()).collect();
+        assert_eq!(ids(&kept), expected);
+    }
+
     #[test]
     fn workspace_entry_is_host_only_in_the_real_manifest() {
         let workspace = global("operator-config-workspace", true);
         let app_api = global("operator-config-app-api", true);
-        let host = global_bundles_for_agent(vec![app_api.clone(), workspace.clone()], "standalone");
+        let host = global_bundles_for_agent(vec![app_api.clone(), workspace.clone()], "standalone", &Recipient::unrestricted());
         assert_eq!(ids(&host), ["operator-config-app-api", "operator-config-workspace"]);
-        let container = global_bundles_for_agent(vec![app_api, workspace], "container");
+        let container = global_bundles_for_agent(vec![app_api, workspace], "container", &Recipient::unrestricted());
         assert_eq!(ids(&container), ["operator-config-app-api"]);
     }
 }

@@ -170,8 +170,8 @@ fn b_joins(a: &Machine, b: &Machine, a_label: &str) -> Arrival {
     assert!(b.step(false, |ctx| wants(ctx, &offer)));
     let me = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
     let joined = a.step(true, |ctx| ops::join(ctx, &b.id, &JoinReq { collection: offer.collection.clone(), subject: me })).unwrap();
-    let Joined::Added { entries, keys } = joined else { panic!("a proven machine joins at once") };
-    b.step(false, |ctx| arrive(ctx, &a.id, a_label, &offer, entries, keys)).unwrap()
+    let Joined::Added { entries, keys, sigs } = joined else { panic!("a proven machine joins at once") };
+    b.step(false, |ctx| arrive(ctx, &a.id, a_label, &offer, entries, keys, sigs)).unwrap()
 }
 
 fn shared_work_on_a(a: &Machine) -> String {
@@ -551,4 +551,26 @@ fn a_vault_name_and_a_machine_label_another_machine_sent_arrive_without_directio
     a.share(WORK, "maple-laptop");
     let arrival = b_joins(&a, &b, "maple\u{202E}-lap\u{2066}top\u{FEFF}");
     assert_eq!(arrival.name, "Work (from maple-laptop)");
+}
+
+#[test]
+fn a_vault_arrives_only_with_keys_the_offering_machine_signed_for_this_machine() {
+    let (a, b, c) = (machine(1), machine(2), machine(3));
+    a.add_vault(WORK, "Work");
+    a.share(WORK, "maple-laptop");
+    let offer = a.step(true, |ctx| offers(ctx, &b.id)).unwrap().remove(0);
+    let join_of = |who: &Machine| {
+        let subject = who.step(false, |ctx| me(ctx, "host")).unwrap();
+        let req = JoinReq { collection: offer.collection.clone(), subject };
+        let Joined::Added { entries, keys, sigs } = a.step(true, |ctx| ops::join(ctx, &who.id, &req)).unwrap() else { panic!("a proven machine joins at once") };
+        (entries, keys, sigs)
+    };
+    let (entries, keys, sigs) = join_of(&b);
+    let (_, other_keys, other_sigs) = join_of(&c);
+    let arrive_with = |keys: Vec<(u32, String)>, sigs: Vec<String>| b.step(false, |ctx| arrive(ctx, &a.id, "maple-laptop", &offer, entries.clone(), keys, sigs));
+    assert!(matches!(arrive_with(keys.clone(), Vec::new()), Err(ShareError::Unsigned)), "keys nobody signed");
+    assert!(matches!(arrive_with(keys.clone(), other_sigs.clone()), Err(ShareError::Unsigned)), "signed for another machine");
+    assert!(matches!(arrive_with(other_keys, sigs.clone()), Err(ShareError::Unsigned)), "a key that is not the one that was signed");
+    assert!(matches!(arrive_with(Vec::new(), Vec::new()), Err(ShareError::Unsigned)), "no key at all");
+    assert!(arrive_with(keys, sigs).is_ok(), "nothing was kept by the refusals, and the signed keys are taken");
 }
