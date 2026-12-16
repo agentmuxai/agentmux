@@ -80,7 +80,7 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
         let args = call.get("arguments").cloned().unwrap_or(Value::Null);
         let entry = entries.iter().find(|e| e.id == connection_id).cloned();
         let answer = match &entry {
-            Some(entry) => run(state, entry, tool, &args),
+            Some(entry) => run(state, entry, tool, &args).await,
             None => {
                 // Not in the list this computer holds: list again at the next pull, and answer nothing was done.
                 *listed_at = None;

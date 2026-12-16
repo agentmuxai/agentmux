@@ -3,13 +3,14 @@
 
 //! One tool call of a connected assistant: checked against the connection's scopes and board, then done.
 //!
-//! Step 1 of the build offers the Kanban's `list` and `get` on the connection's own board. The board is the entry's, never
+//! The Kanban tool works on the connection's own board: `list` and `get` here, the actions that change a task in `write`. The board is the entry's, never
 //! a call's argument: a call naming another board, a task on another board or an action that does not exist is refused here
 //! whatever the relay allowed.
 
 use serde_json::{json, Value};
 
 use super::entry::Entry;
+use super::write;
 use crate::backend::storage::work_boards::BoardEdit;
 use crate::server::AppState;
 
@@ -22,7 +23,7 @@ const LIST_LIMIT: usize = 25;
 /// The most tasks one list answers at all; `get` reads each state up to this.
 const LOOKUP_LIMIT: usize = 500;
 /// Every state a task stands in.
-const STATES: [&str; 6] = ["open", "claimed", "held", "blocked", "review", "done"];
+pub(super) const STATES: [&str; 6] = ["open", "claimed", "held", "blocked", "review", "done"];
 /// The fields of a task an assistant is shown. Anything else a task row holds (links to local files, lease holders) stays here.
 const SHOWN: [&str; 14] = [
     "num", "ref", "board", "title", "payload", "state", "kind", "repo", "priority", "target_agent", "created_by", "created_at", "updated_at", "result",
@@ -36,7 +37,7 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
-    fn ok(text: String) -> Self {
+    pub(super) fn ok(text: String) -> Self {
         Self { text, is_error: false }
     }
     pub fn refused(why: impl Into<String>) -> Self {
@@ -56,31 +57,45 @@ pub(crate) fn ensure_board(state: &AppState, entry: &Entry) -> Result<(), String
 }
 
 /// Runs one call. `tool` and `args` are the assistant's, unchecked.
-pub(crate) fn run(state: &AppState, entry: &Entry, tool: &str, args: &Value) -> Answer {
+pub(crate) async fn run(state: &AppState, entry: &Entry, tool: &str, args: &Value) -> Answer {
     if !entry.active() {
         return Answer::refused("this connection is not active");
     }
     match tool {
-        "Tasks" => tasks(state, entry, args),
+        "Tasks" => tasks(state, entry, args).await,
         other => Answer::refused(format!("no tool named {}", other.chars().take(40).collect::<String>())),
     }
 }
 
-fn tasks(state: &AppState, entry: &Entry, args: &Value) -> Answer {
-    if !entry.holds("tasks") {
+async fn tasks(state: &AppState, entry: &Entry, args: &Value) -> Answer {
+    if !(entry.holds("tasks") || entry.holds("tasks:write")) {
         return Answer::refused("this connection was not given the Kanban");
     }
     let Some(args) = args.as_object() else { return Answer::refused("arguments must be an object") };
     // Only what the tool takes: another board or any other key is refused, not ignored.
-    if let Some(key) = args.keys().find(|k| !matches!(k.as_str(), "action" | "id" | "state")) {
+    if let Some(key) = args.keys().find(|k| !matches!(k.as_str(), "action" | "id" | "state" | "note" | "result" | "reason" | "question")) {
         return Answer::refused(format!("no argument named {}", key.chars().take(40).collect::<String>()));
     }
     match args.get("action").and_then(Value::as_str) {
         Some("list") => list(state, entry, args.get("state").and_then(Value::as_str).unwrap_or("")),
         Some("get") => get(state, entry, args.get("id").and_then(Value::as_str).unwrap_or("")),
-        Some(other) => Answer::refused(format!("{} is not available yet; the actions are list and get", other.chars().take(40).collect::<String>())),
-        None => Answer::refused("an action is required: list or get"),
+        Some("claim" | "update" | "complete" | "release" | "ask") if !entry.holds("tasks:write") => {
+            // A connection that was not given the right to change tasks (a read-only one, or one made before the right
+            // existed) never gains it by a call: the person adds it by connecting again.
+            Answer::refused("this connection may read tasks but was not given permission to change them")
+        }
+        Some("claim") => write::claim(state, entry, id_of(args)),
+        Some("update") => write::update(state, entry, id_of(args), args),
+        Some("complete") => write::complete(state, entry, id_of(args), args).await,
+        Some("release") => write::release(state, entry, id_of(args), args),
+        Some("ask") => write::ask(state, entry, id_of(args), args),
+        Some(other) => Answer::refused(format!("no action named {}; the actions are list, get, claim, update, complete, release and ask", other.chars().take(40).collect::<String>())),
+        None => Answer::refused("an action is required: list, get, claim, update, complete, release or ask"),
     }
+}
+
+fn id_of(args: &serde_json::Map<String, Value>) -> &str {
+    args.get("id").and_then(Value::as_str).unwrap_or("")
 }
 
 /// A state the assistant may filter by, as the Kanban names it.
@@ -128,27 +143,31 @@ fn list(state: &AppState, entry: &Entry, asked: &str) -> Answer {
     }
 }
 
+/// The task on the connection's own board that `id` (its number, reference or id) names, whatever its state. One list
+/// answers at most 500 tasks, so each state is read on its own.
+pub(super) fn find(state: &AppState, entry: &Entry, id: &str) -> Result<Option<Value>, String> {
+    let is_it = |i: &Value| {
+        let by = |k: &str| i.get(k).map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()));
+        [by("num"), by("ref"), by("id")].into_iter().flatten().any(|v| v == id || v.trim_matches('"') == id)
+    };
+    for filter in STATES {
+        let items = items_of(state, entry, filter, LOOKUP_LIMIT)?;
+        if let Some(task) = items.into_iter().find(|i| is_it(i)) {
+            return Ok(Some(task));
+        }
+    }
+    Ok(None)
+}
+
 fn get(state: &AppState, entry: &Entry, id: &str) -> Answer {
     let id = id.trim();
     if id.is_empty() {
         return Answer::refused("id is required: the task's number, for example 12");
     }
-    let is_it = |i: &Value| {
-        let by = |k: &str| i.get(k).map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()));
-        [by("num"), by("ref"), by("id")].into_iter().flatten().any(|v| v == id || v.trim_matches('"') == id)
-    };
-    // One list answers at most 500 tasks, so each state is read on its own: a task is found wherever it stands.
-    for filter in STATES {
-        match items_of(state, entry, filter, LOOKUP_LIMIT) {
-            Ok(items) => {
-                if let Some(task) = items.iter().find(|i| is_it(*i)) {
-                    return Answer::ok(format!("{UNTRUSTED_NOTE}
-{}", shown(task)));
-                }
-            }
-            Err(e) => return Answer::refused(format!("could not read the board: {e}")),
-        }
+    match find(state, entry, id) {
+        Ok(Some(task)) => Answer::ok(format!("{UNTRUSTED_NOTE}\n{}", shown(&task))),
+        // Another board's task, and one that does not exist, answer the same.
+        Ok(None) => Answer::refused("no such task on your board"),
+        Err(e) => Answer::refused(format!("could not read the board: {e}")),
     }
-    // Another board's task, and one that does not exist, answer the same.
-    Answer::refused("no such task on your board")
 }
