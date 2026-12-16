@@ -41,6 +41,7 @@ use crate::backend::vault::{history, pace, qr_read};
 const READ_CAP: Duration = Duration::from_secs(15);
 
 /// What the request asks to read.
+#[derive(Debug)]
 struct Wanted {
     /// The login that takes the key.
     entry: String,
