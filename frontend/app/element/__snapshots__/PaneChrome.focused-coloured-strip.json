@@ -52,9 +52,9 @@
     "b1": {
       "label": "View:term",
       "color": {
-        "underline": "#5ed5ff",
+        "underline": "#00c0f1",
         "background": "#043b4c",
-        "activeBackground": "#007493",
+        "activeBackground": "#00607a",
         "hoverBackground": "#0f4354",
         "neutralBackground": "neutral-term"
       },
@@ -63,9 +63,9 @@
     "b2": {
       "label": "Korp",
       "color": {
-        "underline": "#ffbd9a",
+        "underline": "#fe9355",
         "background": "#4e2b18",
-        "activeBackground": "#a24d13",
+        "activeBackground": "#924100",
         "hoverBackground": "#573320",
         "neutralBackground": "neutral-agent"
       },
