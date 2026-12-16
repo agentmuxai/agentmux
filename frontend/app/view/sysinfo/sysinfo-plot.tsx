@@ -16,6 +16,7 @@ import { throttle } from "throttle-debounce";
 import uPlot from "uplot";
 
 import { useSurfaceTheme } from "@/app/store/surface-theme";
+import { afterIdle } from "@/perf/idle";
 
 import "uplot/dist/uPlot.min.css";
 import "./sysinfo-plot.scss";
@@ -394,6 +395,8 @@ function drawOnChange(c: ChartState) {
     // series compared by content: a rebuild replaces uPlot's `.u-over`, and a
     // press that straddled it lost its click (Kanban #615).
     let drawn: unknown[] | undefined;
+    let cancelThemeRebuild: (() => void) | undefined;
+    onCleanup(() => cancelThemeRebuild?.());
     createEffect(
         on(
             [
@@ -407,7 +410,22 @@ function drawOnChange(c: ChartState) {
             (deps) => {
                 const before = drawn;
                 drawn = deps;
-                if (before?.some((d, i) => d !== deps[i])) build(c);
+                if (!before) return;
+                const changed = before.map((d, i) => d !== deps[i]);
+                if (!changed.some(Boolean)) return;
+                // A theme change only rebuilds the canvas: do it at idle time so the visible JS settle doesn't wait
+                // on uPlot (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.3/§4.5).
+                if (changed.filter(Boolean).length === 1 && changed[changed.length - 1]) {
+                    cancelThemeRebuild?.();
+                    cancelThemeRebuild = afterIdle(() => {
+                        cancelThemeRebuild = undefined;
+                        build(c);
+                    });
+                    return;
+                }
+                cancelThemeRebuild?.();
+                cancelThemeRebuild = undefined;
+                build(c);
             }
         )
     );
