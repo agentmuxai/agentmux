@@ -68,14 +68,9 @@ pub fn recheck(o: &Offered<'_>) -> Result<(), &'static str> {
         return Err("the offer does not say who made it");
     }
     match o.kind {
+        Kind::Fact if body_of(o.text).is_empty() => Err("the offered note has no text"),
         Kind::Fact => match classify(o.source_note, o.text) {
-            Verdict::Offer(Kind::Fact) => {
-                if body_of(o.text).is_empty() {
-                    Err("the offered note has no text")
-                } else {
-                    Ok(())
-                }
-            }
+            Verdict::Offer(Kind::Fact) => Ok(()),
             Verdict::Offer(Kind::Pointer) => Err("the offered text trips a risk flag or is longer than an offer may be"),
             Verdict::Never(why) => Err(why),
         },
