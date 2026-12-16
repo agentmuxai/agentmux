@@ -40,7 +40,7 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
                 {t("inAppLogin.signInTo", { provider: who() })}
             </div>
             <Show when={p.subject}>
-                {(subject) => <div class="in-app-login-via">{t("login.viaHarness", { harness: subject().harness })}</div>}
+                <div class="in-app-login-via">{t("login.viaHarness", { harness: p.subject?.harness ?? "" })}</div>
             </Show>
             <div class="in-app-login-hint">
                 {p.subject?.keyOnly ? t("login.keyOnlyHint", { provider: who() }) : phaseText(p.phase, who())}

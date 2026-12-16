@@ -28,11 +28,13 @@ export interface LoginKeyEntryProps {
 
 export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
     // A provider with no sign-in has nothing else to offer: its key box is open from the start.
-    const [open, setOpen] = createSignal(props.subject.keyOnly === true);
+    // Cancel clears the provider while this is still mounted for a moment: every read tolerates its being gone.
+    const subject = (): LoginSubject | undefined => props.subject;
+    const [open, setOpen] = createSignal(subject()?.keyOnly === true);
     const [value, setValue] = createSignal("");
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
-    const service = () => keyServiceLabel(props.subject.apiKeyService ?? "");
+    const service = () => keyServiceLabel(subject()?.apiKeyService ?? "");
 
     const run = async (work: () => Promise<string | null>) => {
         setBusy(true);
@@ -46,11 +48,11 @@ export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
 
     return (
         <Show
-            when={props.subject.apiKeyService}
+            when={subject()?.apiKeyService}
             fallback={
-                <Show when={props.subject.signInOnlyVia}>
+                <Show when={subject()?.signInOnlyVia}>
                     <div class="in-app-login-hint in-app-login-key-note">
-                        {t("login.signInOnly", { provider: props.subject.label, via: props.subject.signInOnlyVia ?? "" })}
+                        {t("login.signInOnly", { provider: subject()?.label ?? "", via: subject()?.signInOnlyVia ?? "" })}
                     </div>
                 </Show>
             }
@@ -98,7 +100,7 @@ export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
                             {t("login.keySave")}
                         </Button>
                     </div>
-                    <Show when={!props.subject.keyOnly}>
+                    <Show when={!subject()?.keyOnly}>
                         <Button className="grey" onClick={() => setOpen(false)}>
                             {t("login.keyBack")}
                         </Button>
