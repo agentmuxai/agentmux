@@ -60,7 +60,7 @@ pub fn tell(mstore: &Store, block: &Block, why: &str) {
     }
     let text = format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&note_text(&name, why)));
     for pane in panes {
-        let Some(target) = quiet_watch::note_target(&pane) else { continue };
+        let Some(target) = crate::backend::worker_notes::note_target(&pane) else { continue };
         if let Err(e) = crate::backend::reactive::get_global_handler().deliver_system_note(&target, &text) {
             tracing::warn!(target: "supervisor", agent = %name, error = %e, "supervisor: could not tell the lead that its turns were not judged");
         }
