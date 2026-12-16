@@ -141,11 +141,11 @@ mod tests {
     #[test]
     fn default_table_for_providers() {
         let s = none();
-        for limited in ["dsh", "grok", "muse", "gemini", "agy", "copilot", "pi", "opencode", "hermes", "somethingnew"] {
-            assert_eq!(privacy_of(&s, Subject::Provider(limited)), Privacy::Limited, "{limited}");
+        for name in ["dsh", "grok", "muse", "gemini", "agy", "copilot", "pi", "opencode", "hermes", "somethingnew"] {
+            assert_eq!(privacy_of(&s, Subject::Provider(name)), Privacy::Limited, "{name}");
         }
-        for trusted in ["claude", "codex"] {
-            assert_eq!(privacy_of(&s, Subject::Provider(trusted)), Privacy::Trusted, "{trusted}");
+        for name in ["claude", "codex"] {
+            assert_eq!(privacy_of(&s, Subject::Provider(name)), Privacy::Trusted, "{name}");
         }
     }
 
