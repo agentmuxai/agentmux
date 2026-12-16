@@ -18,8 +18,11 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 
 use super::{AppState, SelfOwner};
+use crate::backend::memory::global_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
-use crate::backend::storage::dreams::Dream;
+use crate::backend::storage::bundle_versions::content_hash as bundle_content_hash;
+use crate::backend::storage::bundles::Bundle;
+use crate::backend::storage::dreams::{memory_kind, Dream};
 
 /// The place a dream's files are, as a step needs it.
 pub(crate) trait Target {
@@ -94,6 +97,88 @@ impl MemoryTarget<'_> {
     }
 }
 
+/// The entries of Global Memory, each one a file named after its id (`memory::global_dream`): its text is the entry's title and
+/// its instructions. A write is the ordinary versioned Global write, checked against the entry as it was read just before, so an
+/// edit made meanwhile stops it; a removal takes the entry out of Global Memory as the Memory pane's own remove does (it keeps
+/// its history and can be put back, which is what an undo does). Only an entry a pass may touch is ever read or written here.
+pub(crate) struct GlobalTarget<'a> {
+    state: &'a AppState,
+}
+
+/// Who a Global write is recorded as.
+const GLOBAL_WRITER: &str = "dreams";
+
+impl<'a> GlobalTarget<'a> {
+    pub(crate) fn new(state: &'a AppState) -> Self {
+        Self { state }
+    }
+
+    /// The entry a file stands for (`None`: there is none), or why it is not one a pass may touch.
+    fn entry(&self, file: &str) -> Result<Option<Bundle>, String> {
+        let id = global_dream::entry_id(file).ok_or_else(|| format!("{file} is not a Global Memory entry file"))?;
+        let found = self.state.id_store.bundle_get(id).map_err(|e| format!("{file}: {e}"))?;
+        match found {
+            Some(b) if !global_dream::touchable(&b) => Err(format!("{file} is an entry a Global pass may not touch")),
+            other => Ok(other),
+        }
+    }
+
+    fn save(&self, entry: &Bundle, source: &str, detail: &str, base: Option<&str>, file: &str) -> Result<(), String> {
+        self.state
+            .id_store
+            .bundle_upsert_with_version_based(entry, GLOBAL_WRITER, "", source, detail, base)
+            .map(|_| ())
+            .map_err(|e| format!("{file}: {e}"))
+    }
+}
+
+impl Target for GlobalTarget<'_> {
+    fn head(&self, file: &str) -> Result<Option<String>, String> {
+        Ok(self.entry(file)?.filter(|b| b.is_global).map(|b| content_hash(&global_dream::render(&b.name, &b.instructions))))
+    }
+
+    fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
+        let mut entry = self.entry(file)?.ok_or_else(|| format!("{file}: the entry is gone"))?;
+        // The store checks the write against the entry as it is read here: an edit made in between stops it. An entry the
+        // pass removed comes back as it was written, and has nothing to be checked against.
+        let base = entry.is_global.then(|| bundle_content_hash(&entry.name, &entry.instructions));
+        entry.instructions = global_dream::instructions_of(content, &entry.name).map_err(|e| format!("{file}: {e}"))?;
+        entry.updated_at = agentmux_common::time::now_ms();
+        entry.is_global = true;
+        self.save(&entry, source, detail, base.as_deref(), file)
+    }
+
+    fn remove(&self, file: &str) -> Result<(), String> {
+        let Some(mut entry) = self.entry(file)? else { return Ok(()) };
+        if !entry.is_global {
+            return Ok(());
+        }
+        let base = bundle_content_hash(&entry.name, &entry.instructions);
+        entry.is_global = false;
+        entry.updated_at = agentmux_common::time::now_ms();
+        self.save(&entry, "dream", "", Some(&base), file)
+    }
+
+    fn version_of(&self, file: &str, content: &str) -> Option<String> {
+        let entry = self.entry(file).ok().flatten()?;
+        let instructions = global_dream::instructions_of(content, &entry.name).ok()?;
+        let latest = self.state.id_store.bundle_version_latest(&entry.id).ok().flatten()?;
+        (latest.content_hash == bundle_content_hash(&entry.name, &instructions)).then_some(latest.id)
+    }
+
+    fn publish(&self) {
+        self.state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
+    }
+}
+
+/// The place a dream's files are: the agent's memory folder, or Global Memory for a Global dream.
+pub(crate) fn target_of<'a>(state: &'a AppState, d: &Dream, label: &str) -> Result<Box<dyn Target + 'a>, String> {
+    if d.memory_kind == memory_kind::GLOBAL {
+        return Ok(Box::new(GlobalTarget::new(state)));
+    }
+    Ok(Box::new(MemoryTarget::of(state, d, label)?))
+}
+
 impl Target for MemoryTarget<'_> {
     fn head(&self, file: &str) -> Result<Option<String>, String> {
         crate::server::native_memory_handlers::validate_memory_filename(file)?;
@@ -158,3 +243,7 @@ impl Target for MemoryTarget<'_> {
         self.state.broker.publish_event_for::<crate::backend::mps_events::AgentMemoryChanged>(&self.owner_id, &(), vec![], 0);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/dream_global_tests.rs"]
+mod global_tests;

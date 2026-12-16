@@ -17,7 +17,7 @@
 use serde_json::json;
 
 use super::dream_exec::{decision_lock, guard, load, move_to, note_for, read_heads, run_steps, standing, Ran};
-use super::dream_target::{MemoryTarget, Target};
+use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_restore, plan_revert, Plan};
 use crate::backend::storage::dreams::{state as dstate, DreamOp};
@@ -41,7 +41,7 @@ pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, 
     if !standing.iter().any(|o| o.id == op.id) {
         return Err(format!("{label}: the operation is not applied, or was undone already"));
     }
-    let target = MemoryTarget::of(state, &dream, label)?;
+    let target = target_of(state, &dream, label)?;
     let one = [op];
     let heads = read_heads(&target, &one).map_err(|e| format!("{label}: {e}"))?;
     let head = |f: &str| heads.get(f).cloned().flatten();
@@ -77,7 +77,7 @@ pub(crate) fn dream_apply_op_impl(state: &AppState, dream_id: &str, op_id: &str,
     if !op.applied_version_id.is_empty() {
         return Err(format!("{L}: the operation is applied already"));
     }
-    let target = MemoryTarget::of(state, &dream, L)?;
+    let target = target_of(state, &dream, L)?;
     let one = [op];
     let heads = read_heads(&target, &one).map_err(|e| format!("{L}: {e}"))?;
     let steps = match plan_apply(&one, &|f| heads.get(f).cloned().flatten()) {

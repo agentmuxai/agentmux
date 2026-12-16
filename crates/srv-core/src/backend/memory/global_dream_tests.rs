@@ -110,3 +110,48 @@ fn a_long_lost_span_is_cut_in_what_is_shown() {
     let e = check_quotes(&format!("\"{long}\""), Some("gone")).unwrap_err();
     assert!(e.contains(&"w".repeat(60)) && !e.contains(&"w".repeat(61)) && e.contains('…'), "{e}");
 }
+
+#[test]
+fn a_pass_leaves_an_entry_with_instructions_kept_per_provider_alone() {
+    assert!(eligible(&entry("a1", "Plain", json!({ "instructions_by_provider": "{}" }))));
+    assert!(!eligible(&entry("a1", "Per provider", json!({ "instructions_by_provider": "{\"codex\":\"x\"}" }))));
+}
+
+#[test]
+fn an_entry_a_pass_removed_is_still_touchable_so_its_undo_can_put_it_back() {
+    let removed = entry("a1", "Plain", json!({ "is_global": false }));
+    assert!(!eligible(&removed) && touchable(&removed));
+    assert!(!touchable(&entry("operator-config-x", "Owned", json!({ "is_system": true }))));
+    assert!(!touchable(&entry("a1", "Jekt rules", json!({}))));
+}
+
+#[test]
+fn the_title_of_a_file_text_is_its_first_line_without_the_mark() {
+    assert_eq!(title_of("# Naming agents
+
+Use a nickname."), Some("Naming agents"));
+    assert_eq!(title_of("# Only a title"), Some("Only a title"));
+    assert_eq!(title_of("No mark
+
+text"), None);
+    assert_eq!(title_of(""), None);
+}
+
+#[test]
+fn a_global_pass_rewrites_and_removes_and_never_adds_or_merges() {
+    let base = render("Naming", "Use a nickname.");
+    assert!(check_op("rewrite", Some(&base), &render("Naming", "Use a short nickname.")).is_ok());
+    assert!(check_op("remove", Some(&base), "").is_ok());
+    assert!(check_op("add", None, &render("New", "x")).unwrap_err().contains("does not add"));
+    assert!(check_op("rewrite", None, &render("New", "x")).is_err(), "an entry that is not there");
+    assert!(check_op("merge", Some(&base), &base).unwrap_err().contains("not merge"));
+}
+
+#[test]
+fn a_global_rewrite_that_renames_the_entry_or_changes_a_quote_is_refused() {
+    let base = render("Rules", "The operator said \"no builds on narko\".");
+    assert!(check_op("rewrite", Some(&base), &render("Other title", "The operator said \"no builds on narko\".")).unwrap_err().contains("title"));
+    assert!(check_op("rewrite", Some(&base), &render("Rules", "The operator said \"no builds\".")).unwrap_err().contains("quoted span"));
+    assert!(check_op("rewrite", Some(&base), &render("Rules", "Tidied. The operator said \"no builds on narko\" once.")).is_ok());
+    assert!(check_op("remove", Some(&base), "").unwrap_err().contains("quoted span"), "removing drops the quote");
+}

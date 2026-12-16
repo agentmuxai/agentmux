@@ -16,6 +16,7 @@
 //! - **How much a pass may do** (`MAX_OPS`).
 
 use crate::backend::storage::bundles::Bundle;
+use crate::backend::storage::dreams::op;
 
 /// The most operations a Global pass may propose (a personal pass: 24).
 pub const MAX_OPS: usize = 12;
@@ -31,9 +32,22 @@ pub fn protected(name: &str) -> bool {
     PROTECTED_WORDS.iter().any(|w| name.contains(w))
 }
 
+/// Whether an entry has instructions kept per provider besides its own text: a rewrite would change one and leave the others,
+/// so a pass does not see such an entry.
+fn has_provider_variants(entry: &Bundle) -> bool {
+    !matches!(entry.instructions_by_provider.trim(), "" | "{}" | "null")
+}
+
+/// Whether a pass may read and rewrite an entry, Global or not (an entry a pass removed is not Global any more, and putting
+/// it back is still the pass's own undo): not the AgentMux-owned tier, a seeded default, a protected entry or one with
+/// instructions kept per provider.
+pub fn touchable(entry: &Bundle) -> bool {
+    !entry.is_system && !entry.id.starts_with("seed-") && !protected(&entry.name) && !has_provider_variants(entry)
+}
+
 /// Whether a Global pass sees an entry at all.
 pub fn eligible(entry: &Bundle) -> bool {
-    entry.is_global && !entry.is_system && !entry.id.starts_with("seed-") && !protected(&entry.name)
+    entry.is_global && touchable(entry)
 }
 
 /// The file name an entry has in a pass: its id, which is stable when the entry is renamed. An id with anything outside
@@ -66,6 +80,28 @@ pub fn instructions_of(text: &str, name: &str) -> Result<String, String> {
         return Ok(String::new());
     }
     text.strip_prefix(&format!("{title}\n\n")).map(str::to_string).ok_or_else(|| "a Global entry keeps its title: the first line must stay as it was".to_string())
+}
+
+/// The title a file text starts with (its first line without the `# `), `None` for a text that does not start with one.
+pub fn title_of(text: &str) -> Option<&str> {
+    text.lines().next()?.strip_prefix("# ")
+}
+
+/// What a Global pass may do to one entry, the rules that need no model: it rewrites or removes (never adds or merges, so
+/// a person is the one who adds an entry every agent will read), a rewrite keeps the entry's title, and neither changes nor
+/// drops a quoted span. `base` is the entry's text as the pass read it, `new_text` what a rewrite writes. `Err` is why the
+/// operation is dropped.
+pub fn check_op(kind: &str, base: Option<&str>, new_text: &str) -> Result<(), String> {
+    let Some(base) = base else { return Err("a Global pass does not add an entry: a person adds the entries every agent reads".to_string()) };
+    match kind {
+        op::REWRITE => {
+            let title = title_of(base).ok_or_else(|| "the entry has no title line to keep".to_string())?;
+            instructions_of(new_text, title)?;
+            check_quotes(base, Some(new_text))
+        }
+        op::REMOVE => check_quotes(base, None),
+        other => Err(format!("a Global pass only rewrites and removes an entry, not {other}")),
+    }
 }
 
 /// The spans inside quotation marks, straight (`"…"`) or curly (`“…”`), in the order they appear. A span does not cross a

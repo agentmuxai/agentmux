@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::dream_index::{is_index, merge_indexes};
+use super::global_dream;
 use crate::backend::storage::dreams::{op, DreamOp};
 
 /// Where a quote came from. Only these are trusted: untrusted text is never in the prompt (§6.1), so nothing can be
@@ -87,6 +88,9 @@ pub struct Context<'a> {
     /// A lessons pass (§5.6): it may add a note or rewrite one, and neither merge nor remove, because what it read is a
     /// few moments of conversation, not the notes it would be tidying.
     pub lessons: bool,
+    /// A Global Memory pass (v2 §2.5): entries every agent reads, so it only rewrites and removes, keeps each entry's title and
+    /// every span inside quotation marks, and never adds or merges (`global_dream::check_op`).
+    pub global: bool,
 }
 
 /// An operation that was dropped, and why. `index` is its place in the model's list.
@@ -329,6 +333,10 @@ fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, S
         return Err(format!("a lessons pass only adds and rewrites, not {}", w.op));
     }
     let names: Vec<&String> = std::iter::once(&w.file).chain(w.merged_from.iter()).collect();
+    if ctx.global {
+        let base = existing(ctx, &w.file).map(|f| f.text.as_str());
+        global_dream::check_op(&w.op, base, &w.new_text)?;
+    }
     if let Some(bad) = names.iter().find(|n| !valid_name(n)) {
         return Err(format!("not a memory file name: {:?}", clip(bad, 40)));
     }
