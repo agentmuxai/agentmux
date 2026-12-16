@@ -7,7 +7,7 @@
 
 use super::*;
 
-const ACTIONS: &[&str] = &["status", "set_mode", "decisions", "mute", "limits"];
+const ACTIONS: &[&str] = &["status", "set_mode", "decisions", "mute", "limits", "health"];
 
 /// The fields a call may carry; nothing else is sent, and none of them says who is asking.
 const FIELDS: &[&str] = &["agent", "mode", "minutes", "reason", "limit", "since_ms", "continuations", "daily", "clear"];

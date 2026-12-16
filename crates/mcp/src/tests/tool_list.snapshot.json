@@ -3742,7 +3742,7 @@
     "name": "MoveIn"
   },
   {
-    "description": "Read and set the Supervisor, which judges an agent's finished turns and continues it on its own (Steady: when it stops short or checks in; Drive: it pushes on). Every call takes an action. status: the agent's mode, who set it (self, lead or person), its run, its last decisions, a mute, its limits, and the fleet's caps; for yourself, or for an agent you lead (agent). set_mode: off, steady or drive, for yourself or an agent you lead; what your lead or the person set can't be changed by a lower rank (SET_BY_HIGHER), and a lead can't override the person. decisions: the durable decision log, newest first (limit up to 200, since_ms). mute: no judging or nudging for minutes (1 to 240; 0 lifts it), for yourself or an agent you lead. limits: its lead only; continuations, minutes (how long a run may last) and daily (judge calls a day), each lower than the fleet's; 0 clears one, clear: true clears all. The Supervisor never approves a prompt waiting for the person. The fleet's default mode and budgets are the person's settings. Everything you do here is recorded as you.",
+    "description": "Read and set the Supervisor, which judges an agent's finished turns and continues it on its own (Steady: when it stops short or checks in; Drive: it pushes on). Every call takes an action. status: the agent's mode, who set it (self, lead or person), its run, its last decisions, a mute, its limits, and the fleet's caps; for yourself, or for an agent you lead (agent). set_mode: off, steady or drive, for yourself or an agent you lead; what your lead or the person set can't be changed by a lower rank (SET_BY_HIGHER), and a lead can't override the person. decisions: the durable decision log, newest first (limit up to 200, since_ms). mute: no judging or nudging for minutes (1 to 240; 0 lifts it), for yourself or an agent you lead. limits: its lead only; continuations, minutes (how long a run may last) and daily (judge calls a day), each lower than the fleet's; 0 clears one, clear: true clears all. health: over the last 24 hours, for each agent you lead, the turns judged continue, waiting, done, needs_user or blocked and the turns it could not judge (no_verdict), with the share of no_verdict (a normal day stays under 5%). The Supervisor never approves a prompt waiting for the person. The fleet's default mode and budgets are the person's settings. Everything you do here is recorded as you.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -3752,7 +3752,8 @@
             "set_mode",
             "decisions",
             "mute",
-            "limits"
+            "limits",
+            "health"
           ],
           "type": "string"
         },
