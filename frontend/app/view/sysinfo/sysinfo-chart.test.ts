@@ -125,6 +125,25 @@ describe("colors for the canvas", () => {
             scope.remove();
         }
     });
+
+    it("resolves an alias the scope does not set inline (the sysinfo CPU colour) through the backdrop's own tokens", () => {
+        const scope = document.createElement("div");
+        scope.setAttribute("data-backdrop", "");
+        scope.style.setProperty("--accent-color", "var(--ink-accent)");
+        scope.style.setProperty("--ink-accent", "#abcdef");
+        const el = document.createElement("div");
+        scope.appendChild(el);
+        document.body.appendChild(scope);
+        const spy = vi.spyOn(window, "getComputedStyle");
+        try {
+            expect(resolveCssColor(el, "var(--sysinfo-cpu-color)")).toBe("#abcdef");
+            expect(resolveCssColor(el, "var(--accent-bg)")).toBe("rgba(171, 205, 239, 0.12)");
+            expect(spy).not.toHaveBeenCalled();
+        } finally {
+            spy.mockRestore();
+            scope.remove();
+        }
+    });
 });
 
 describe("the y labels over the plot", () => {

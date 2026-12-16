@@ -13,6 +13,7 @@
  */
 
 import { DEFAULT_THEME_ID, isKnownTheme } from "@/app/menu/base-menus";
+import { BACKDROP_ALIASES } from "@/app/backdrop/aliases";
 import { OMARCHY_THEME_TOKENS } from "./omarchy/omarchy-themes";
 
 export type ThemeTokens = Readonly<Record<string, string>>;
@@ -210,6 +211,9 @@ export function activeThemeToken(name: string): string | undefined {
 /**
  * One of a pane scope's own custom properties (`scope` is its `[data-backdrop]` frame, whose inline style carries
  * the backdrop's tokens), resolved through its `var()` chain and the app token table, with no computed-style read.
+ * A token the scope does not set inline but `_aliases.scss` re-declares on `[data-backdrop]` (aliases such as
+ * `--sysinfo-cpu-color: var(--accent-color)`) is resolved from its alias value through the scope's own tokens first,
+ * so it takes the backdrop's colour, not the app theme's.
  */
 export function scopeTokenValue(
     scope: Element,
@@ -218,18 +222,26 @@ export function scopeTokenValue(
 ): string | undefined {
     const style = (scope as HTMLElement).style;
     if (!style) return undefined;
-    const raw = style.getPropertyValue(name).trim();
+    const inlineRaw = style.getPropertyValue(name).trim();
+    const raw = inlineRaw || BACKDROP_ALIASES[name];
     if (!raw) return undefined;
     const resolve = (value: string, depth: number): string =>
         resolveCssValue(
             value,
             (token) => {
                 if (token === WINDOW_OPACITY) return windowOpacity();
+                if (depth > MAX_DEPTH) return undefined;
                 const inline = style.getPropertyValue(token).trim();
                 if (inline) return resolve(inline, depth + 1);
+                const alias = BACKDROP_ALIASES[token];
+                if (alias !== undefined) return resolve(alias, depth + 1);
                 return appTokens[token];
             },
             depth
         );
-    return resolve(raw, 0);
+    const out = resolve(raw, 0);
+    // An alias expression this resolver cannot evaluate (say a color-mix in another space) is left to the caller's
+    // app-table fallback rather than returned still holding var()/color-mix().
+    if (!inlineRaw && /\b(?:var|color-mix)\(/.test(out)) return undefined;
+    return out;
 }
