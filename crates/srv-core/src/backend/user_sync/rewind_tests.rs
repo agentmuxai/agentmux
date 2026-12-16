@@ -130,12 +130,14 @@ fn a_hold_the_mark_made_is_let_go_once_every_member_was_heard_and_none_showed_mo
     assert_eq!(restored.look(&mut marks, &["vault.c"], NOW + 1), Look::Clean);
     assert!(!log::is_held(&restored.conn, "vault.c").unwrap());
     restored.write(1).unwrap();
-    // A member that holds more than the mark keeps the hold, even when every member has been heard.
+    // A member that has shown it holds more of this machine's records than the log does keeps the hold, even when every member has been heard
+    // and whatever number it showed: a number equal to the mark included, with the pull not finished.
     let mut again = log_of("vault");
     again.write(1).unwrap();
     let mut marks = Marks::load(&store);
     assert_eq!(again.look(&mut marks, &[], NOW), Look::Behind);
-    log::hold(&again.conn, "vault.c", NOW, 9).unwrap();
-    assert_eq!(again.look(&mut marks, &["vault.c"], NOW + 1), Look::Behind, "a member shows more than the mark");
+    let theirs: log::Vector = [(again.id.clone(), 4)].into();
+    assert!(log::settle_hold(&again.conn, "vault.c", &again.id, &theirs, NOW).unwrap());
+    assert_eq!(again.look(&mut marks, &["vault.c"], NOW + 1), Look::Behind, "a member shows exactly the mark and the pull has not finished");
     assert!(log::is_held(&again.conn, "vault.c").unwrap());
 }

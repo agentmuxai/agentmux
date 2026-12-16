@@ -54,14 +54,21 @@ impl Marks {
         }
     }
 
-    /// Keeps what changed since the last time, if the store takes it and the last write was not just now.
-    pub fn save(&mut self, store: &dyn MarkStore) {
+    /// What is to be kept now, if the marks changed since the last time and the last keeping was not just now. It counts as kept: a write that
+    /// fails leaves the store with a lower mark, which only makes the next look less sure, and the next change makes the marks dirty again.
+    pub fn due(&mut self) -> Option<BTreeMap<String, u64>> {
         if !self.usable || !self.dirty || self.saved_at.is_some_and(|at| at.elapsed() < SAVE_EVERY) {
-            return;
+            return None;
         }
-        if store.write(&self.map) {
-            self.dirty = false;
-            self.saved_at = Some(Instant::now());
+        self.dirty = false;
+        self.saved_at = Some(Instant::now());
+        Some(self.map.clone())
+    }
+
+    /// Keeps what is due in `store`.
+    pub fn save(&mut self, store: &dyn MarkStore) {
+        if let Some(due) = self.due() {
+            store.write(&due);
         }
     }
 }
@@ -102,11 +109,12 @@ pub fn look(conn: &Connection, me: &str, collections: &[String], marks: &mut Mar
 }
 
 /// A collection whose log holds `mine`, less than the `kept` mark. Before every member has been heard, its writes are held until `kept` of its
-/// own records are back. Once they have, a hold that no member raised above the mark is let go and the mark comes down to what the log holds:
-/// the records are not anywhere. A hold a member raised above the mark stays, because that member holds more than this machine does.
+/// own records are back. Once they have, the hold is let go and the mark comes down to what the log holds only if no member has shown that it
+/// holds more of this machine's records than the log does: then the records are not anywhere. A member that has shown it keeps the hold, whatever
+/// number it showed, until they are back, because writing before then would reuse the sequences it holds.
 fn behind(conn: &Connection, collection: &str, kept: u64, mine: u64, marks: &mut Marks, heard: bool, now_ms: i64) -> rusqlite::Result<Look> {
     if heard {
-        if log::held_need(conn, collection)?.is_none_or(|need| need <= kept) {
+        if log::peer_need(conn, collection)?.is_none_or(|shown| shown <= mine) {
             log::release(conn, collection)?;
             marks.set(collection, mine);
             return Ok(Look::Clean);

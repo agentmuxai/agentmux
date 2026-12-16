@@ -7,6 +7,7 @@
 //! collection is known to be clean and the loop waits for every member as before.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use super::sync_ops;
@@ -20,6 +21,10 @@ use crate::server::AppState;
 
 /// The one key store entry that holds the marks.
 const ENTRY: &str = "user-sync-own-sequence";
+
+/// Whether a write of the marks to the key store is still going: one at a time, and the loop never waits for it (a write to the key store has no
+/// time limit, and a prompt that is not answered would stall every round).
+static SAVING: AtomicBool = AtomicBool::new(false);
 
 /// The marks in the OS key store.
 struct KeyStoreMarks;
@@ -81,12 +86,20 @@ pub(super) async fn clean(state: &AppState, stores: &[Arc<Store>], verified: &BT
                 Err(e) => tracing::debug!(error = %e, "sync: could not look at what this machine holds of its own records"),
             }
         }
-        marks.save(&KeyStoreMarks);
         (marks, clean)
     })
     .await;
     match done {
-        Ok((kept, clean)) => {
+        Ok((mut kept, clean)) => {
+            if !SAVING.load(Ordering::Acquire) {
+                if let Some(due) = kept.due() {
+                    SAVING.store(true, Ordering::Release);
+                    tokio::task::spawn_blocking(move || {
+                        KeyStoreMarks.write(&due);
+                        SAVING.store(false, Ordering::Release);
+                    });
+                }
+            }
             *marks = Some(kept);
             clean
         }
