@@ -59,21 +59,23 @@ function PartRow(props: {
                     {props.note}
                 </span>
             </Show>
-            <Show
-                when={props.value}
-                fallback={
-                    <Button density="compact" icon="eye" busy={props.revealing} onClick={props.onReveal}>
-                        {t("vault.reveal.reveal")}
+            <span class="vault-reveal-actions">
+                <Show
+                    when={props.value}
+                    fallback={
+                        <Button density="compact" icon="eye" busy={props.revealing} onClick={props.onReveal}>
+                            {t("vault.reveal.reveal")}
+                        </Button>
+                    }
+                >
+                    <Button density="compact" icon="eye-slash" onClick={props.onHide}>
+                        {t("vault.reveal.hide")}
                     </Button>
-                }
-            >
-                <Button density="compact" icon="eye-slash" onClick={props.onHide}>
-                    {t("vault.reveal.hide")}
+                </Show>
+                <Button density="compact" icon="copy" busy={props.copying} onClick={props.onCopy}>
+                    {t("vault.reveal.copy")}
                 </Button>
-            </Show>
-            <Button density="compact" icon="copy" busy={props.copying} onClick={props.onCopy}>
-                {t("vault.reveal.copy")}
-            </Button>
+            </span>
         </div>
     );
 }

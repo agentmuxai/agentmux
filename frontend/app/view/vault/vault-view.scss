@@ -999,8 +999,11 @@
     gap: var(--space-2);
 }
 
+// A row wraps: when the pane is narrow (320px at 200% zoom leaves about 160px of room), Hide and Copy go to a line of their
+// own, to the right, instead of running past the dialog's edge. They stay together, as one group.
 .vault-reveal-part {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
 }
@@ -1010,8 +1013,15 @@
     opacity: 0.7;
 }
 
+.vault-reveal-actions {
+    display: flex;
+    flex: none;
+    gap: var(--space-2);
+    margin-left: auto;
+}
+
 .vault-reveal-value {
-    flex: 1 1 auto;
+    flex: 1 1 6em;
     min-width: 0;
     overflow-wrap: anywhere;
     user-select: text;
