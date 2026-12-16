@@ -123,6 +123,7 @@ p256 = { version = "0.14", default-features = false, features = ["ecdh", "std"] 
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+scrypt = { version = "0.11", default-features = false }
 calamine = { version = "0.39", default-features = false }
 lopdf = { version = "0.45", default-features = false }
 hex = "0.4"

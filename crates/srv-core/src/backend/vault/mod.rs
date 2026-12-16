@@ -23,6 +23,7 @@ pub mod card;
 pub mod card_fill;
 pub mod card_target;
 pub mod code_add;
+pub mod code_backup;
 pub mod code_files;
 pub mod code_import;
 pub mod code_pace;

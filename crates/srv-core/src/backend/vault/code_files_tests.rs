@@ -101,3 +101,36 @@ fn a_file_of_more_than_the_most_accounts_is_refused() {
     let backup = format!(r#"{{"db":{{"entries":[{}]}}}}"#, entries.join(","));
     assert!(read(backup.as_bytes()).unwrap_err().contains("at most"));
 }
+
+const PROTECTED_AEGIS: &str = include_str!("code_fixtures/aegis_encrypted.json");
+const PROTECTED_2FAS: &str = include_str!("code_fixtures/twofas_encrypted.json");
+const BACKUP_PASSWORD: &str = "correct horse test";
+
+#[test]
+fn a_protected_backup_is_refused_to_an_agent_and_opened_for_the_person_with_the_password_they_type() {
+    for backup in [PROTECTED_AEGIS, PROTECTED_2FAS] {
+        assert_eq!(read(backup.as_bytes()).unwrap_err(), PROTECTED, "a file an agent brings has no password");
+        assert_eq!(read_texts(&[backup.to_string()], None).unwrap_err(), PROTECTED);
+        assert_eq!(read_texts(&[backup.to_string()], Some("not the password")).unwrap_err(), code_backup::WRONG);
+    }
+    let aegis = read_texts(&[PROTECTED_AEGIS.to_string()], Some(BACKUP_PASSWORD)).unwrap();
+    let n = names(&aegis);
+    assert_eq!((n[0].0.as_str(), n[0].1.as_str(), n[0].2.as_str()), ("Example", "alex@example.com", ""));
+    assert!(n[1].2.contains("HOTP"), "{n:?}");
+    assert_eq!(code_of(&aegis[0]).len(), 6);
+    let twofas = read_texts(&[PROTECTED_2FAS.to_string()], Some(BACKUP_PASSWORD)).unwrap();
+    let n = names(&twofas);
+    assert_eq!((n[0].0.as_str(), n[0].1.as_str(), n[0].2.as_str()), ("Other", "you@example.test", ""));
+    assert!(n[1].2.contains("HOTP"), "{n:?}");
+}
+
+#[test]
+fn what_the_pane_gives_is_read_together_backups_links_with_commas_and_a_pasted_key() {
+    let links = format!("otpauth://totp/A:a?secret={SEED},otpauth://totp/B:b?secret={OTHER}");
+    let found = read_texts(&[PROTECTED_2FAS.to_string(), links, SEED.to_string()], Some(BACKUP_PASSWORD)).unwrap();
+    let live: Vec<_> = found.iter().filter(|p| p.skipped.is_empty()).collect();
+    assert!(live.len() >= 3, "{}", live.len());
+    assert!(read_texts(&["   ".to_string()], None).is_err());
+    assert!(read_texts(&["{ not json".to_string()], None).unwrap_err().contains("JSON"));
+    assert!(read_texts(&[format!("{{\"unrelated\": \"{SEED}\"}}")], None).unwrap_err().contains("not an Aegis or 2FAS"));
+}

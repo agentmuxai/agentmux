@@ -648,7 +648,7 @@ export interface CodeCommitted {
 
 /** The person's own "Add one-time code": what the pane read (links, exports, a pasted key) goes to srv, which keeps the
  *  keys and answers with the accounts they belong to. No agent can reach these. */
-export const inspectCodes = (texts: string[]) => call<CodeFound>("code_inspect", { texts });
+export const inspectCodes = (texts: string[], password?: string) => call<CodeFound>("code_inspect", password ? { texts, password } : { texts });
 export const commitCodes = (token: string, picks: { id: string; entry: string }[]) => call<CodeCommitted>("code_commit", { token, picks });
 export const cancelCodes = (token: string) => call<unknown>("code_cancel", { token }).catch(() => {});
 /** Puts an archived entry back where it was. */
