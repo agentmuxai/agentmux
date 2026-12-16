@@ -18,8 +18,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::super::TurnActivityTracker;
-use super::{is_agentmux_compaction, SubprocessControllerInner, SubprocessSpawnConfig};
+use super::{is_agentmux_compaction, SubprocessControllerInner, SubprocessSpawnConfig, TurnActivityTracker};
 
 /// How long a message waits behind a pass that is over before the exec is ended: a turn with nothing in the
 /// background exits within moments of its `result`, and one whose CLI starts its next pass itself (a finished
