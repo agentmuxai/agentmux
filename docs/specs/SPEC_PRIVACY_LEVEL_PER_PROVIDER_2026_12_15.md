@@ -1,6 +1,6 @@
 # Spec: a privacy level per provider and route, and a trimmed startup context for agents on providers we trust less
 
-Status: draft for approval. Nothing is built. Companion: Dreams v2 step 3b (the privacy class per route), which reads this setting instead of making its own.
+**Status:** active. Approved; built in slices B1 to B3 (section 9). Companion: Dreams v2 step 3b (the privacy class per route), which reads this setting instead of making its own.
 
 ## 1. The requirement
 
