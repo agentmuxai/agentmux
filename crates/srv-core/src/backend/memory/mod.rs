@@ -22,6 +22,7 @@ pub mod dream_runner;
 pub mod dream_schedule;
 pub mod fit;
 pub mod fleet;
+pub mod global_dream;
 pub mod global_record;
 pub mod history_answer;
 pub mod history_chunks;

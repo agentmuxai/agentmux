@@ -156,3 +156,31 @@ fn a_login_that_held_a_key_says_it_was_replaced() {
     assert!(second.accounts[0].matches.is_empty(), "a bare key names nothing to match");
     assert!(commit(&s, &second.token, &[Pick { id: "a0".into(), entry: id }]).unwrap().added[0].replaced);
 }
+
+#[test]
+fn a_different_key_put_on_a_login_keeps_the_one_it_replaces_for_seven_days() {
+    let s = store();
+    let id = login(&s, "Example", &[], "https://example.com", "me");
+    let first = inspect(&s, &[SEED32.to_string()]).unwrap();
+    commit(&s, &first.token, &[Pick { id: "a0".into(), entry: id.clone() }]).unwrap();
+    assert!(crate::backend::vault::versions::list(&s, &id).unwrap().is_empty(), "a first key replaces nothing");
+    let before = code_of(&s, &id);
+
+    let other = inspect(&s, &["JBSWY3DPEHPK3PXP".to_string()]).unwrap();
+    assert!(commit(&s, &other.token, &[Pick { id: "a0".into(), entry: id.clone() }]).unwrap().added[0].replaced);
+    assert_ne!(code_of(&s, &id), before, "the new key is the one in use");
+    let kept = crate::backend::vault::versions::list(&s, &id).unwrap();
+    assert_eq!(kept.len(), 1, "the earlier key is kept as a version");
+    assert_eq!((kept[0].state.as_str(), kept[0].how.as_str()), (crate::backend::vault::versions::PREVIOUS, "replaced"));
+}
+
+#[test]
+fn the_same_key_again_makes_no_version() {
+    let s = store();
+    let id = login(&s, "Example", &[], "https://example.com", "me");
+    for _ in 0..2 {
+        let found = inspect(&s, &[SEED32.to_string()]).unwrap();
+        commit(&s, &found.token, &[Pick { id: "a0".into(), entry: id.clone() }]).unwrap();
+    }
+    assert!(crate::backend::vault::versions::list(&s, &id).unwrap().is_empty(), "nothing was replaced, so nothing is kept");
+}

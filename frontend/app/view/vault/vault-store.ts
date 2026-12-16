@@ -393,6 +393,23 @@ export const answerUse = (id: string, decision: UseDecision, typed?: { value: st
 export const holdUse = (id: string) => call<unknown>("hold_use", { id });
 /** Stops an agent filling an entry on a site without asking. */
 export const revokeGrant = (entryId: string, origin: string) => call<unknown>("revoke_grant", { entry_id: entryId, origin });
+/** An agent that has used the Vault in the last week, and the person's switch for it. */
+export interface AgentUse {
+    agent: string;
+    lines: number;
+    entries: number;
+    last_at: number;
+    /** Off for every entry. */
+    off: boolean;
+    /** Off for these entries only. */
+    off_entries: { id: string; label: string }[];
+}
+/** The agents that used the Vault lately, newest first, and the agents the person turned off. */
+export const loadAgentUse = () => call<{ agents: AgentUse[] }>("agent_use_list").then((r) => r.agents);
+/** Stops an agent's next use of the Vault: of every entry, or of `entryId` only. */
+export const turnAgentOff = (agent: string, entryId = "") => call<unknown>("agent_use_off", { agent, entry_id: entryId });
+/** Lets the agent use the Vault again where the person turned it off. */
+export const turnAgentOn = (agent: string, entryId = "") => call<unknown>("agent_use_on", { agent, entry_id: entryId });
 /** The person's pick of the entry a setting reads its key from: the grant that lets srv read it for that setting. */
 export const allowSetting = (entryId: string, setting: string) => call<unknown>("allow_setting", { entry_id: entryId, setting });
 

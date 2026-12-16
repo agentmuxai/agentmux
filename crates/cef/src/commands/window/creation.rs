@@ -829,7 +829,7 @@ pub(crate) fn reproject_from_srv(state: &Arc<AppState>, main_window_id: String) 
         // translated to the `"main"` sentinel here — otherwise the remap
         // lookup finds nothing and the subwindow is silently skipped as if
         // its parent were missing.
-        let mut extra_ids: Vec<&String> = window_ids.iter().filter(|id| *id != &main_window_id).collect();
+        let mut extra_ids = ids_beyond_main(&state, &window_ids, &main_window_id);
         if extra_ids.is_empty() {
             tracing::debug!(
                 target: "reproject",
@@ -987,6 +987,43 @@ pub(crate) fn reproject_from_srv(state: &Arc<AppState>, main_window_id: String) 
             }
         }
     });
+}
+
+/// The srv windows other than `main_window_id` to recreate. A window this run opened (a restored window, a new one) has its row among srv's too, and is already on screen:
+/// recreating it would open a second window onto its workspace and delete the row the first one uses.
+fn ids_beyond_main<'a>(state: &AppState, window_ids: &'a [String], main_window_id: &str) -> Vec<&'a String> {
+    let mut ids: Vec<&String> = window_ids.iter().filter(|id| id.as_str() != main_window_id).collect();
+    let live = state.shadow_backend_window_ids.lock().values().cloned().collect::<std::collections::HashSet<_>>();
+    let on_screen = without_live_windows(&mut ids, &live);
+    if on_screen > 0 {
+        tracing::info!(target: "reproject", on_screen, "[reproject] slow path: leaving the windows this run already opened as they are");
+    }
+    ids
+}
+
+/// Drops from `ids` the srv windows a window of this run has registered (`live`: the srv window ids its pages
+/// registered); returns how many. What is left are the rows of a past run, which are the ones to recreate.
+fn without_live_windows(ids: &mut Vec<&String>, live: &std::collections::HashSet<String>) -> usize {
+    let before = ids.len();
+    ids.retain(|id| !live.contains(id.as_str()));
+    before - ids.len()
+}
+
+#[cfg(test)]
+mod live_windows_tests {
+    use super::without_live_windows;
+
+    #[test]
+    fn a_window_this_run_opened_is_not_recreated_and_a_row_of_a_past_run_is() {
+        let (past, now) = ("past-row".to_string(), "opened-this-run".to_string());
+        let live: std::collections::HashSet<String> = [now.clone()].into();
+        let mut ids = vec![&past, &now];
+        assert_eq!(without_live_windows(&mut ids, &live), 1);
+        assert_eq!(ids, vec![&past]);
+        let mut none = vec![&past];
+        assert_eq!(without_live_windows(&mut none, &Default::default()), 0);
+        assert_eq!(none, vec![&past]);
+    }
 }
 
 /// What a recreated window's address carries beyond a new window's.

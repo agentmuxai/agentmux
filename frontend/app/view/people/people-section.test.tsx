@@ -77,9 +77,9 @@ describe("the People section", () => {
     it("opens the pairing panel inside the section when one is registered, and says so when none is", async () => {
         render(() => <PeopleSection host={makeHost()} />);
         fireEvent.click(await screen.findByRole("button", { name: "Add a person" }));
-        expect(screen.getByText("Pairing another person's computer is not available here yet.")).toBeTruthy();
+        expect(screen.getByText("To add a person, pair their computer: open the network panel in the status bar and choose Pair a computer.")).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Close" }));
-        expect(screen.queryByText(/not available here yet/)).toBeNull();
+        expect(screen.queryByText(/pair their computer/)).toBeNull();
         const off = registerAddPersonPanel((close) => <button onClick={close}>Pair now</button>);
         try {
             fireEvent.click(screen.getByRole("button", { name: "Add a person" }));

@@ -179,11 +179,17 @@ pub fn harness_matcher() -> String {
     format!("^({})$", HARNESS_TOOLS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join("|"))
 }
 
-/// The `PreToolUse` hook entry of an agent's settings for those tools: it asks srv whether this agent may make the call now.
+/// The `PreToolUse` hook entry of an agent's settings for those tools: it asks srv whether this agent may make the call now. Written while
+/// the gate is on `enforce`, it says so in its own command (`--enforcing`), so a hook that gets no answer refuses the call without
+/// relying on a file the agent's own tools could have deleted.
 pub fn hook_entry() -> serde_json::Value {
+    hook_entry_for(super::turn_gate::enforcing())
+}
+
+pub fn hook_entry_for(enforcing: bool) -> serde_json::Value {
     serde_json::json!({
         "matcher": harness_matcher(),
-        "hooks": [{ "type": "command", "command": "agentmux-bashwrap gate" }]
+        "hooks": [{ "type": "command", "command": if enforcing { "agentmux-bashwrap gate --enforcing" } else { "agentmux-bashwrap gate" } }]
     })
 }
 
@@ -204,7 +210,7 @@ fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, m
         return args;
     }
     args.push("--settings".to_string());
-    args.push(serde_json::json!({ "hooks": { "PreToolUse": [hook_entry()] } }).to_string());
+    args.push(serde_json::json!({ "hooks": { "PreToolUse": [hook_entry_for(true)] } }).to_string());
     args
 }
 

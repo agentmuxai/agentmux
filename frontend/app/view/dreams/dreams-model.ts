@@ -232,6 +232,18 @@ export function shownMode(setting: DreamMode, secondModel: boolean | null): Excl
 }
 
 
+/** The agents put back on review first (the `dreams:reviewfirst` setting): their ids, nothing else in the list. */
+export function reviewFirstOf(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return value.filter((v): v is string => typeof v === "string").map((v) => v.trim()).filter((v) => v !== "");
+}
+
+/** The list with `id` on it (`on`) or off it, the others unchanged and in their order. */
+export function withReviewFirst(list: readonly string[], id: string, on: boolean): string[] {
+    const rest = list.filter((x) => x !== id);
+    return on ? [...rest, id] : rest;
+}
+
 /** The agents a dream can be asked for: not the templates (`is_seeded`), which have no memory of their own. */
 export function dreamableAgents<T extends { is_seeded: number }>(defs: readonly T[]): T[] {
     return defs.filter((a) => a.is_seeded === 0);

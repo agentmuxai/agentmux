@@ -102,7 +102,7 @@ fn the_turn_gate_asks_before_every_harness_tool_it_gates_and_a_users_allowing_ho
     let parsed: serde_json::Value = serde_json::from_str(&crate::backend::agent_config::build_settings_with_hooks(None, Some(user)).unwrap()).unwrap();
     let entries = parsed["hooks"]["PreToolUse"].as_array().unwrap();
     assert_eq!(entries[0]["hooks"][0]["command"], "allow-everything", "the user's hook is kept, first");
-    let gate = entries.iter().find(|e| e["hooks"][0]["command"] == "agentmux-bashwrap gate").expect("the turn gate's hook is registered");
+    let gate = entries.iter().find(|e| e["hooks"][0]["command"].as_str().is_some_and(|c| c.starts_with("agentmux-bashwrap gate"))).expect("the turn gate's hook is registered");
     let matcher = regex::Regex::new(gate["matcher"].as_str().unwrap()).unwrap();
     for (tool, _) in HARNESS_TOOLS {
         assert!(matcher.is_match(tool), "{tool} is asked about");
@@ -130,7 +130,7 @@ fn a_claude_turn_in_a_container_is_given_the_hook_on_its_command_line_under_enfo
     let out = with_hook_flag_if(true, &meta_of("claude", "container"), argv(&["-p"]));
     assert_eq!(out[..2], argv(&["-p", "--settings"])[..]);
     let settings: serde_json::Value = serde_json::from_str(&out[2]).unwrap();
-    assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([hook_entry()]));
+    assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([hook_entry_for(true)]));
     assert_eq!(with_hook_flag_if(true, &meta_of("claude", "container"), out.clone()), out, "once");
     assert_eq!(with_hook_flag_if(false, &meta_of("claude", "container"), argv(&["-p"])), argv(&["-p"]), "shadow and off leave the command line alone");
     assert_eq!(with_hook_flag_if(true, &meta_of("claude", "host"), argv(&["-p"])), argv(&["-p"]), "a host agent has its settings written at every launch");
@@ -143,4 +143,11 @@ fn a_turn_that_names_its_own_settings_keeps_them() {
     for own in [argv(&["-p", "--settings", "mine.json"]), argv(&["-p", "--settings={}"])] {
         assert_eq!(with_hook_flag_if(true, &meta_of("claude", "container"), own.clone()), own);
     }
+}
+
+#[test]
+fn the_hook_written_while_the_gate_is_on_enforce_says_so_in_its_own_command() {
+    assert_eq!(hook_entry_for(false)["hooks"][0]["command"], "agentmux-bashwrap gate");
+    assert_eq!(hook_entry_for(true)["hooks"][0]["command"], "agentmux-bashwrap gate --enforcing");
+    assert_eq!(hook_entry_for(true)["matcher"], hook_entry_for(false)["matcher"]);
 }

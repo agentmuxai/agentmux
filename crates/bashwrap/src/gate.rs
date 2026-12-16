@@ -10,6 +10,7 @@
 //! - **No answer in time, or one that cannot be read:** under `enforce` the call is refused with "AgentMux did not answer; retry", so
 //!   the agent retries instead of carrying on unchecked. Under `shadow`, and when it is not known that the gate is on `enforce`, the
 //!   call goes ahead. Whether the gate is on `enforce` is what srv's last answer said, kept in a small file in the temp folder.
+//! - The hook is written with `--enforcing` while the gate is on `enforce`, which makes the no-answer case a refusal whatever its file says.
 //! - The hook never sends what a call writes or runs: its digest, and a short line that says what it is about.
 
 use anyhow::Result;
@@ -37,6 +38,16 @@ struct PreToolUse {
     tool_name: String,
     #[serde(default)]
     tool_input: Value,
+}
+
+/// What the hook is started with.
+#[derive(clap::Args)]
+pub struct Args {
+    /// The gate was on `enforce` when AgentMux wrote this hook into the agent's settings or command line. It is part of the hook's own
+    /// command, which the agent's tools cannot change in a turn that has started, so it is what the hook knows of the mode when its
+    /// own memory (a file in the temp folder, which they can) has been deleted or rewritten.
+    #[arg(long)]
+    pub enforcing: bool,
 }
 
 /// What srv said.
@@ -118,9 +129,9 @@ fn remember(enforcing: bool) {
 }
 
 /// Ask srv, and the hook's stdout for what came back.
-async fn decide(stdin_payload: &str) -> Value {
+async fn decide(stdin_payload: &str, enforcing_by_command: bool) -> Value {
     let Ok(call) = serde_json::from_str::<PreToolUse>(stdin_payload) else { return json!({}) };
-    let before = enforcing_before();
+    let before = enforcing_by_command || enforcing_before();
     let answer = ask(&call).await;
     if let Some(Answer::Allow { enforcing } | Answer::Refuse { enforcing, .. }) = &answer {
         remember(*enforcing);
@@ -136,10 +147,10 @@ async fn ask(call: &PreToolUse) -> Option<Answer> {
     read_answer(&reply)
 }
 
-pub async fn run() -> Result<()> {
+pub async fn run(args: Args) -> Result<()> {
     let mut buf = String::new();
     std::io::stdin().read_to_string(&mut buf)?;
-    let response = decide(&buf).await;
+    let response = decide(&buf, args.enforcing).await;
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "{response}")?;
     Ok(())

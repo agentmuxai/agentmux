@@ -656,12 +656,19 @@
     // text is sent only to that route, with secrets removed. Off by default.
     // "dreams:history": false,
 
+    // Agents whose Dreams passes wait for you even when Dreams apply on their own (the mode
+    // above): each of these agents' passes runs both checks and then waits with the checker's
+    // verdicts shown. List an agent by its id; it is set in Dreams, under how a dream is
+    // applied. Empty: none.
+    // "dreams:reviewfirst": [],
+
     // Let Dreams turn what the history layer found into lessons for an agent's memory notes: a
     // nightly pass reads the few messages the history entries stand on and proposes a note only
     // for something that recurred, a mistake not to repeat or a standing preference you stated.
     // It can only add a note or rewrite one, and it goes through the same checks as any dream.
-    // Needs Dreams, history dreaming and the private cloud route (Dreams route) on; the text is
-    // sent only to that route, with secrets removed. Off by default.
+    // Needs Dreams and history dreaming on and the private cloud route available (AgentMux
+    // Cloud connected); the text is sent only to that route, with secrets removed, whichever
+    // route the notes' own dreams use. Off by default.
     // "dreams:lessons": false,
 
     // The model that checks a Dreams pass, on the private cloud route. It must be from another
@@ -1201,6 +1208,11 @@
     // health reads, and the operations that follow). Default true (absent means on); set false
     // to refuse every one. See docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md.
     // "network:remote_ops": true,
+
+    // Share Vaults with your other machines on this network. Off by default: while it is off no
+    // Vault is shared, offered or taken on this computer and the Vault pane has no sharing
+    // switch. Only you change it. See docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md.
+    // "network:vault_sync": false,
 
     // Let a program on this computer send an agent a message without a token (agentmux jekt
     // send with no --token-file), as a shell script or a tmux helper does: AgentMux labels it

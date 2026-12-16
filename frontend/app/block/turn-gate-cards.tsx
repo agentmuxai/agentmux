@@ -17,6 +17,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { paneRequests, type PaneRequestHandle } from "@/app/store/pane-requests";
 import { RpcApi } from "@/app/store/rpc-api";
+import { noteTurnGateMarked, turnGateMode } from "@/app/store/turn-gate-state";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { TurnGateCard, type TurnGateAnswer } from "@/app/view/agent/components/TurnGateCard";
 import type { TurnGateView } from "@/types/rpc/TurnGateView";
@@ -36,7 +37,10 @@ function drop(blockId: string): void {
 
 function apply(view: TurnGateView): void {
     if (!view.block_id) return;
+    noteTurnGateMarked(view.block_id, view.status !== "cleared");
     if (view.status === "cleared") return drop(view.block_id);
+    // Under `shadow` the Swarm says the agent is marked and nothing waits for the person, so there is no card.
+    if (turnGateMode() !== "enforce") return;
     const open = shown.get(view.block_id);
     if (open) return void open.set(view);
     const [current, set] = createSignal(view);

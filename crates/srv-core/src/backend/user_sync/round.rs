@@ -114,6 +114,8 @@ impl Round {
             Refused::Skew(_) => "skew",
             Refused::Gap { .. } => "gap",
             Refused::Rollback => "rollback",
+            Refused::Fork { .. } => "fork",
+            Refused::Held => "held",
         };
         if !self.refused.iter().any(|r| r == name) {
             self.refused.push(name.to_string());
@@ -147,6 +149,12 @@ fn removed_by(entries: &[Entry], me: &str) -> Option<String> {
 /// [`Session::with`], its failure as the end of the round.
 fn lent<S: Session, R>(s: &mut S, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, Ended> {
     s.with(f).map_err(Ended::Failed)
+}
+
+/// Holds this machine's writes to the collection while `theirs` (a peer's vector) has more of its own records than it does, and lets
+/// them go once it holds as many as any peer has shown (`log::settle_hold`). Whether this peer has more.
+fn settle_hold<S: Session>(s: &mut S, collection: &str, theirs: &log::Vector) -> Result<bool, Ended> {
+    lent(s, |ctx| log::settle_hold(ctx.conn, collection, ctx.me.id, theirs, ctx.now_ms))?.map_err(db)
 }
 
 fn is_member(ctx: &Ctx, collection: &str) -> bool {
@@ -390,9 +398,10 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
             Err(ended) => out.end(ended),
         };
     };
-    out.rewound = match lent(s, |ctx| log::vector(ctx.conn, collection).map(|mine| log::rewound(ctx.me.id, &mine, &held.vector))) {
-        Ok(Ok(rewound)) => rewound,
-        Ok(Err(e)) => return out.end(db(e)),
+    // A peer that holds more of this machine's own records than it does: this machine's writes to the collection wait until it has
+    // taken them back (a write now would reuse a sequence the peers hold).
+    out.rewound = match settle_hold(s, collection, &held.vector) {
+        Ok(rewound) => rewound,
         Err(ended) => return out.end(ended),
     };
     let steps = (|| {
@@ -400,6 +409,8 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         take_keys(s, peer, collection, &mut out)?;
         settle_voids(s, collection, source, &mut out)?;
         pull_all(s, peer, collection, source, &mut out)?;
+        // What the peer held of this machine's own records is taken now: its writes are let go again when none is left to take.
+        settle_hold(s, collection, &held.vector)?;
         // After the pull: what the others wrote to the same record meanwhile is then in its state, and a write this
         // machine made that it no longer is the state of is not written again over it.
         reissue(s, collection, &mut out)?;

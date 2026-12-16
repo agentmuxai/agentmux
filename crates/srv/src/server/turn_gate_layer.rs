@@ -31,11 +31,12 @@ pub(super) fn mode(state: &AppState) -> GateMode {
     mode
 }
 
-/// Start the gate: the marks kept across a restart, and the panel announced to the windows while the setting is `enforce`.
+/// Start the gate: the marks kept across a restart, and who is marked announced to the windows while the setting is `shadow` or `enforce`
+/// (the panel itself is drawn only under `enforce`).
 pub(crate) fn start(state: &AppState) {
     turn_gate::open(crate::backend::base::get_mux_data_dir().join("turn_gate_marks.json"));
     let state = state.clone();
-    turn_gate_panel::attach(state.broker.clone(), move || mode(&state) == GateMode::Enforce);
+    turn_gate_panel::attach(state.broker.clone(), move || mode(&state) != GateMode::Off);
 }
 
 pub(super) async fn gate(State(state): State<AppState>, req: Request<Body>, next: Next) -> Response {
