@@ -1044,6 +1044,9 @@ pub(crate) fn locate_for_ambient(provider_id: &str) -> std::pin::Pin<Box<dyn std
 pub(crate) async fn locate_system_cli(provider_id: &str) -> Option<LocatedCli> {
     let provider = crate::backend::providers::get_provider(provider_id)?;
     let path = resolve_provider_cli_on_path(provider.id, provider.cli_command).await?;
+    if !super::cli_stub::is_the_cli(provider.id, &path).await {
+        return None;
+    }
     Some(LocatedCli { path, source: CliSource::SystemPath })
 }
 
@@ -1058,8 +1061,11 @@ async fn locate_provider_cli_with(provider_id: &str, use_path: bool) -> Option<L
         return Some(LocatedCli { path: provider.cli_command.to_string(), source: CliSource::SystemPath });
     }
     if use_path {
+        // A launcher that only installs the CLI when first run is passed over for AgentMux's own install (`cli_stub.rs`).
         if let Some(path) = resolve_provider_cli_on_path(provider.id, provider.cli_command).await {
-            return Some(LocatedCli { path, source: CliSource::SystemPath });
+            if super::cli_stub::is_the_cli(provider.id, &path).await {
+                return Some(LocatedCli { path, source: CliSource::SystemPath });
+            }
         }
     }
     let paths = agentmux_common::DataPaths::from_env()?;
