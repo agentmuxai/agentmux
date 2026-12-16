@@ -382,6 +382,9 @@ declared_routes! {
     // The Chat tool: an agent lists, reads, posts to and reacts in the conversations it is a member of, as the agent its token
     // names (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 4.2). `chat_agent.rs`.
     POST "/api/v1/chat/:action", Always => chat_agent::handle_chat;
+    // The Assistants tool: an agent lists the connected assistants and narrows, pauses or ends one, or asks for more for it;
+    // giving one more is the person's alone (SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md D7). `assistant_agent.rs`.
+    POST "/api/v1/assistants/:action", Always => assistant_agent::handle_assistants;
     // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
     POST "/api/v1/ui/zoom/:action", Always => zoom::handle_zoom;
     // The Notify tool: an agent sends a note to the person's phone, sealed to it (`muxbus::push_notify`).

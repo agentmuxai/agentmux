@@ -200,6 +200,7 @@ pub(crate) mod chat_drones;
 pub(crate) mod chat_handlers;
 pub(crate) mod chat_lan;
 pub(crate) mod chat_system;
+mod assistant_agent;
 mod chat_agent;
 mod chat_bridge;
 mod quota_mode_handler;

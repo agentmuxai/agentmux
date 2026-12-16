@@ -65,6 +65,11 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ("POST", "/agentmux/work/:id/accept", "Tasks.accept"),
     ("POST", "/agentmux/work/:id/send_back", "Tasks.send_back"),
     ("POST", "/api/v1/drone/fire", "Drone.fire"),
+    ("POST", "/api/v1/assistants/pause", "Assistants.pause"),
+    ("POST", "/api/v1/assistants/resume", "Assistants.resume"),
+    ("POST", "/api/v1/assistants/revoke", "Assistants.revoke"),
+    ("POST", "/api/v1/assistants/scopes", "Assistants.scopes"),
+    ("POST", "/api/v1/assistants/ask_scopes", "Assistants.ask_scopes"),
     ("POST", "/api/v1/drone/run", "Drone.run"),
     ("POST", "/api/v1/drone/create", "Drone.create"),
     ("POST", "/api/v1/drone/update", "Drone.update"),
@@ -204,6 +209,7 @@ pub const GATED: &[(&str, &[&str])] = &[
     ("Google", &["connect", "grant", "ungrant", "disconnect"]),
     ("MoveIn", &["run", "undo"]),
     ("Supervisor", &["set_mode", "mute", "limits"]),
+    ("Assistants", &["pause", "resume", "revoke", "scopes", "ask_scopes"]),
     ("Gmail", &["send_draft", "trash_thread"]),
 ];
 
@@ -235,6 +241,7 @@ pub const FREE: &[(&str, &[&str])] = &[
     ("Notify", &["send"]),
     ("MoveIn", &["inventory", "plan", "status"]),
     ("Supervisor", &["status", "decisions", "health"]),
+    ("Assistants", &["list"]),
     ("Calendar", &["list_calendars", "list_events", "search_events", "free_busy"]),
     ("Drive", &["pick_files", "search_files", "get_file_metadata", "read_file_content"]),
     ("Gmail", &["search_threads", "get_thread", "list_labels", "create_draft", "update_draft", "label_thread"]),
