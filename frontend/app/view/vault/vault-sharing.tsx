@@ -15,7 +15,7 @@ import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import { createAsyncAction } from "./vault-action";
 import { shareLan, stopSync, updateVault, vaultList } from "./vault-store";
 
-/** The name a Vault arrived under on the other machine: "Work" for "Work (from gamerlove)". */
+/** The name a Vault arrived under on the other machine: "Work" for "Work (from maple-laptop)". */
 export function arrivedName(name: string): string {
     const at = name.lastIndexOf(" (from ");
     return at > 0 ? name.slice(0, at) : name;
@@ -79,7 +79,7 @@ export function VaultSharingSection(props: { vaultId: string }): JSX.Element {
                     <Show
                         when={vault().sharing?.role === "replica"}
                         fallback={
-                            <Field label={t("vault.sharing.switch")} layout="stacked" description={vault().sharing ? t("vault.sharing.originLine") : t("vault.sharing.switchHelp")}>
+                            <Field label={t("vault.sharing.switch")} layout="compact" description={vault().sharing ? t("vault.sharing.originLine") : t("vault.sharing.switchHelp")}>
                                 <Switch checked={vault().sharing !== null} onChange={(on) => setAsking(on ? "share" : "stopOwn")} />
                             </Field>
                         }

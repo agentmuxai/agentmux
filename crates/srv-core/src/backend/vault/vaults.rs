@@ -135,7 +135,7 @@ pub fn list(store: &Store) -> Result<Vec<VaultInfo>, String> {
     let entries = store.vault_list().map_err(|e| e.to_string())?;
     let shared = super::sharing::list_if_any(store)?;
     let rows = store.vaults().map_err(|e| e.to_string())?;
-    // A Vault whose name another machine's Vault of the same name came with ("Work (from gamerlove)") says which it is.
+    // A Vault whose name another machine's Vault of the same name came with ("Work (from maple-laptop)") says which it is.
     let came_from_elsewhere = |name: &str| rows.iter().any(|o| o.name.starts_with(&format!("{name} (from ")) && shared.iter().any(|s| s.vault_id == o.id && s.role == super::sharing::Role::Replica));
     Ok(rows
         .iter()

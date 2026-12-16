@@ -33,11 +33,11 @@ const here: VaultInfo = { id: "vault-w", name: "Work", agents: { mode: "all" }, 
 const shared: VaultInfo = { ...here, sharing: { tier: "lan", role: "origin", from: "" } };
 const arrived: VaultInfo = {
     id: "vault-r",
-    name: "Work (from gamerlove)",
+    name: "Work (from maple-laptop)",
     agents: { mode: "none" },
     entries: 2,
-    label: "Work (from gamerlove)",
-    sharing: { tier: "lan", role: "replica", from: "gamerlove" },
+    label: "Work (from maple-laptop)",
+    sharing: { tier: "lan", role: "replica", from: "maple-laptop" },
 };
 
 beforeEach(() => {
@@ -49,7 +49,7 @@ afterEach(cleanup);
 
 describe("a Vault's name where it came from", () => {
     it("is the name it had there", () => {
-        expect(arrivedName("Work (from gamerlove)")).toBe("Work");
+        expect(arrivedName("Work (from maple-laptop)")).toBe("Work");
         expect(arrivedName("Work")).toBe("Work");
     });
 });
@@ -107,11 +107,11 @@ describe("the switch in a Vault's form", () => {
     it("says where a Vault that arrived came from, and stops syncing it only after the question", async () => {
         setVaults([arrived]);
         render(() => <VaultSharingSection vaultId="vault-r" />);
-        expect(screen.getByText("Shared from gamerlove.")).toBeTruthy();
+        expect(screen.getByText("Shared from maple-laptop.")).toBeTruthy();
         expect(screen.queryByRole("switch")).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Stop syncing on this computer" }));
-        expect(screen.getByText("Stop syncing Work (from gamerlove) on this computer?")).toBeTruthy();
-        expect(screen.getByText(/deletes its copy of Work \(from gamerlove\) and its keys/)).toBeTruthy();
+        expect(screen.getByText("Stop syncing Work (from maple-laptop) on this computer?")).toBeTruthy();
+        expect(screen.getByText(/deletes its copy of Work \(from maple-laptop\) and its keys/)).toBeTruthy();
         expect(stopSync).not.toHaveBeenCalled();
         fireEvent.click(screen.getByRole("button", { name: "Stop syncing" }));
         await waitFor(() => expect(stopSync).toHaveBeenCalledWith("vault-r"));
@@ -131,10 +131,10 @@ describe("the card for a Vault that arrived", () => {
     it("says agents here cannot use it, and Allow agents lets them", async () => {
         setVaults([here, arrived]);
         render(() => <VaultArrivalCards />);
-        expect(screen.getByText("Work arrived from gamerlove")).toBeTruthy();
+        expect(screen.getByText("Work arrived from maple-laptop")).toBeTruthy();
         expect(screen.getByText("Agents on this computer cannot use it until you allow them.")).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Allow agents" }));
-        await waitFor(() => expect(updateVault).toHaveBeenCalledWith("vault-r", "Work (from gamerlove)", { mode: "all" }));
+        await waitFor(() => expect(updateVault).toHaveBeenCalledWith("vault-r", "Work (from maple-laptop)", { mode: "all" }));
     });
 
     it("is not shown once agents are allowed, nor for a Vault made here", () => {

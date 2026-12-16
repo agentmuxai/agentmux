@@ -170,7 +170,7 @@ fn b_joins(a: &Machine, b: &Machine, a_label: &str) -> Arrival {
 fn shared_work_on_a(a: &Machine) -> String {
     a.add_vault(WORK, "Work");
     a.add_entry("entry-1", "Invoice provider key", WORK);
-    a.share(WORK, "gamerlove")
+    a.share(WORK, "maple-laptop")
 }
 
 #[test]
@@ -184,13 +184,13 @@ fn a_vault_turned_on_for_the_lan_appears_on_the_other_machine_with_no_agent_allo
     assert_eq!(a.records(&collection), 1);
     assert_eq!(a.records(WORK), 0, "nothing is written under the Vault's own id");
 
-    let arrival = b_joins(&a, &b, "gamerlove");
-    assert_eq!((arrival.name.as_str(), arrival.collection.as_str()), ("Work (from gamerlove)", collection.as_str()));
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert_eq!((arrival.name.as_str(), arrival.collection.as_str()), ("Work (from maple-laptop)", collection.as_str()));
     assert_ne!(arrival.vault_id, WORK, "the Vault here has an id of its own");
     let info = b.store.vault_info(&arrival.vault_id).unwrap().expect("the Vault is on b");
-    assert_eq!((info.name.as_str(), info.agents.as_str()), ("Work (from gamerlove)", "none"), "agents on b cannot use it until the person allows them");
+    assert_eq!((info.name.as_str(), info.agents.as_str()), ("Work (from maple-laptop)", "none"), "agents on b cannot use it until the person allows them");
     let there = get(&b.store.conn().lock().unwrap(), &arrival.vault_id).unwrap().unwrap();
-    assert_eq!((there.role, there.collection.as_str(), there.from_machine.as_str(), there.from_label.as_str()), (Role::Replica, collection.as_str(), a.id.as_str(), "gamerlove"));
+    assert_eq!((there.role, there.collection.as_str(), there.from_machine.as_str(), there.from_label.as_str()), (Role::Replica, collection.as_str(), a.id.as_str(), "maple-laptop"));
 
     // A real round: b asks a for what it lacks.
     let first = round(&b, &a, &collection);
@@ -213,13 +213,13 @@ fn two_machines_that_both_share_personal_hold_two_collections_and_neither_mixes_
     let (a, b) = (machine(1), machine(2));
     a.add_entry("a-entry", "A's key", "personal");
     b.add_entry("b-entry", "B's key", "personal");
-    let (ca, cb) = (a.share("personal", "gamerlove"), b.share("personal", "b-host"));
+    let (ca, cb) = (a.share("personal", "maple-laptop"), b.share("personal", "b-host"));
     assert_ne!(ca, cb, "each machine's Personal is a collection of its own");
     assert_eq!((a.capture("personal", NOW), b.capture("personal", NOW)), (1, 1));
 
-    let on_b = b_joins(&a, &b, "gamerlove");
+    let on_b = b_joins(&a, &b, "maple-laptop");
     let on_a = b_joins(&b, &a, "b-host");
-    assert_eq!(on_b.name, "Personal (from gamerlove)");
+    assert_eq!(on_b.name, "Personal (from maple-laptop)");
     assert_eq!(on_a.name, "Personal (from b-host)");
     assert_ne!((on_b.vault_id.as_str(), on_a.vault_id.as_str()), ("personal", "personal"), "each is a Vault beside the one that is already there");
 
@@ -247,7 +247,7 @@ fn a_machine_that_is_not_proven_to_be_the_persons_own_is_offered_nothing_and_doe
 fn a_machine_that_is_already_a_member_is_not_offered_the_vault_again() {
     let (a, b) = (machine(1), machine(2));
     shared_work_on_a(&a);
-    b_joins(&a, &b, "gamerlove");
+    b_joins(&a, &b, "maple-laptop");
     assert!(a.step(true, |ctx| offers(ctx, &b.id)).unwrap().is_empty());
 }
 
@@ -280,7 +280,7 @@ fn a_vault_this_machine_declined_or_already_has_or_that_is_not_a_vaults_collecti
     assert!(!b.step(false, |ctx| wants(ctx, &offer)), "declined: not asked for again");
     crate::backend::user_sync::declined::clear(&b.store.conn().lock().unwrap(), &collection).unwrap();
     assert!(b.step(false, |ctx| wants(ctx, &offer)));
-    b_joins(&a, &b, "gamerlove");
+    b_joins(&a, &b, "maple-laptop");
     assert!(!b.step(false, |ctx| wants(ctx, &offer)), "it is a member already");
     let odd = Offer { collection: "personal".into(), kind: "vault".into(), name: "Personal".into() };
     assert!(!b.step(false, |ctx| wants(ctx, &odd)), "an offer cannot name a Vault's own id");
@@ -292,9 +292,9 @@ fn a_vault_this_machine_declined_or_already_has_or_that_is_not_a_vaults_collecti
 fn two_vaults_named_alike_arrive_under_names_that_say_where_from() {
     let (a, b) = (machine(1), machine(2));
     shared_work_on_a(&a);
-    b.add_vault("vault-dddddddddddd", "Work (from gamerlove)");
-    let arrival = b_joins(&a, &b, "gamerlove");
-    assert_eq!(arrival.name, "Work (from gamerlove) 2", "the name is never one another Vault has");
+    b.add_vault("vault-dddddddddddd", "Work (from maple-laptop)");
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert_eq!(arrival.name, "Work (from maple-laptop) 2", "the name is never one another Vault has");
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn what_a_pass_writes_and_a_round_brings_reaches_the_vault_on_the_other_machine_
     let collection = shared_work_on_a(&a);
     let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
     assert_eq!(a.pass(NOW).captured.written, 1, "the pass writes the entry into the log");
-    let arrival = b_joins(&a, &b, "gamerlove");
+    let arrival = b_joins(&a, &b, "maple-laptop");
 
     // The round brings the record into b's log, and the next pass puts it in the Vault there.
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
@@ -351,7 +351,7 @@ fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_
     let (a, b) = (machine(1), machine(2));
     let collection = shared_work_on_a(&a);
     a.pass(NOW);
-    let arrival = b_joins(&a, &b, "gamerlove");
+    let arrival = b_joins(&a, &b, "maple-laptop");
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
     assert_eq!(b.pass(NOW + 1).taken, 1);
 
@@ -380,21 +380,21 @@ fn stopping_syncing_where_a_vault_was_shared_keeps_it_and_stops_offering_it() {
     assert!(get(&a.store.conn().lock().unwrap(), WORK).unwrap().is_none());
     assert!(a.step(true, |ctx| offers(ctx, "another-machine")).unwrap().is_empty());
     assert_eq!(sharing_stop::stop(&a.store, &identity(&a), WORK, NOW + 1), Err(ShareError::NotShared));
-    assert_ne!(a.share(WORK, "gamerlove"), collection, "turned on again, it is a collection of its own");
+    assert_ne!(a.share(WORK, "maple-laptop"), collection, "turned on again, it is a collection of its own");
 }
 
 #[test]
 fn the_pane_lists_which_vaults_are_shared_and_which_personal_is_which() {
     let (a, b) = (machine(1), machine(2));
     a.add_entry("a-entry", "A's key", "personal");
-    a.share("personal", "gamerlove");
-    b_joins(&a, &b, "gamerlove");
+    a.share("personal", "maple-laptop");
+    b_joins(&a, &b, "maple-laptop");
     let listed = vaults::list(&b.store).unwrap();
     let local = listed.iter().find(|v| v.name == "Personal").unwrap();
     assert_eq!((local.label.as_str(), local.sharing.is_none()), ("Personal (this machine)", true));
-    let came = listed.iter().find(|v| v.name == "Personal (from gamerlove)").unwrap();
+    let came = listed.iter().find(|v| v.name == "Personal (from maple-laptop)").unwrap();
     let there = came.sharing.as_ref().unwrap();
-    assert_eq!((came.label.as_str(), there.tier.as_str(), there.role.as_str(), there.from.as_str()), ("Personal (from gamerlove)", "lan", "replica", "gamerlove"));
+    assert_eq!((came.label.as_str(), there.tier.as_str(), there.role.as_str(), there.from.as_str()), ("Personal (from maple-laptop)", "lan", "replica", "maple-laptop"));
     let here = vaults::list(&a.store).unwrap();
     let personal = here.iter().find(|v| v.name == "Personal").unwrap();
     assert_eq!((personal.label.as_str(), personal.sharing.as_ref().map(|s| s.role.as_str())), ("Personal", Some("origin")));
