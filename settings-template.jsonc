@@ -1209,6 +1209,11 @@
     // to refuse every one. See docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md.
     // "network:remote_ops": true,
 
+    // Share Vaults with your other machines on this network. Off by default: while it is off no
+    // Vault is shared, offered or taken on this computer and the Vault pane has no sharing
+    // switch. Only you change it. See docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md.
+    // "network:vault_sync": false,
+
     // Let a program on this computer send an agent a message without a token (agentmux jekt
     // send with no --token-file), as a shell script or a tmux helper does: AgentMux labels it
     // unproven, at the info tier, and never starts a stopped agent for it. Default true (absent
