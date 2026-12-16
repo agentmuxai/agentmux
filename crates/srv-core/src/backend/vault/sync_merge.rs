@@ -168,7 +168,7 @@ pub fn merge(held: Option<&Held>, change: &Change) -> Decision {
                 Side::Local
             } else if deleted_here {
                 if h.deleted_base.as_ref().is_none_or(|seen| change.version > *seen) { Side::Incoming } else { Side::Local }
-            } else if change.base.as_ref().is_some_and(|seen| seen >= current) {
+            } else if incoming_later && change.base.as_ref().is_some_and(|seen| seen >= current) {
                 Side::Incoming
             } else {
                 Side::Local

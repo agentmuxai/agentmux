@@ -184,6 +184,10 @@ fn a_change_made_apart_from_a_delete_wins_over_it_whichever_arrives_first_and_a_
     let Decision::Conflict { current, kept, .. } = merge(Some(&saw), &change(edit.clone(), Some(first), Some(&["prod"]))) else { panic!("expected a conflict") };
     assert_eq!((current, kept.clone()), (Side::Local, Kept::ChangedWhileDeleted { machine: "a".into() }));
     assert_eq!(kept.label(), "changed on a while it was deleted elsewhere");
+    // A delete that claims to follow what we hold but is not later than it (an old one replayed with a false base) removes nothing.
+    let held_now = held(&[v(300, 0, "a")], &["prod"]);
+    let Decision::Conflict { current, .. } = merge(Some(&held_now), &change(v(150, 0, "b"), Some(v(300, 0, "a")), None)) else { panic!("expected a conflict") };
+    assert_eq!(current, Side::Local);
     // Two deletes: the later is current, and an earlier second delete changes nothing.
     assert_eq!(merge(Some(&gone), &change(v(150, 0, "c"), Some(v(50, 0, "a")), None)), Decision::KeptLocal);
     let Decision::Conflict { current, kept, .. } = merge(Some(&gone), &change(v(210, 0, "c"), Some(v(50, 0, "a")), None)) else { panic!("expected a conflict") };
