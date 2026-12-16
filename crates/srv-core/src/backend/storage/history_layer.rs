@@ -279,6 +279,36 @@ impl Store {
         Ok(rows)
     }
 
+    /// The chunks read for an agent, newest first, at most `limit`: what the History view groups into passes.
+    pub fn history_reads_of_agent(&self, agent_id: &str, limit: usize) -> Result<Vec<ReadRow>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT agent_id, session_id, from_ms, to_ms, pass_id, outcome, entries, dropped, input_tokens, output_tokens, cost_micro_usd, model, note, at_ms
+             FROM db_history_reads WHERE agent_id = ?1 ORDER BY at_ms DESC, session_id, from_ms LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![agent_id, limit as i64], |r| {
+                Ok(ReadRow {
+                    agent_id: r.get(0)?,
+                    session_id: r.get(1)?,
+                    from_ms: r.get(2)?,
+                    to_ms: r.get(3)?,
+                    pass_id: r.get(4)?,
+                    outcome: r.get(5)?,
+                    entries: r.get(6)?,
+                    dropped: r.get(7)?,
+                    input_tokens: r.get(8)?,
+                    output_tokens: r.get(9)?,
+                    cost_micro_usd: r.get(10)?,
+                    model: r.get(11)?,
+                    note: r.get(12)?,
+                    at_ms: r.get(13)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// Whether any pass has read this exact chunk to an end (recorded, or no text): a chunk that failed or was held is not
     /// done. A session that ended does not change, so a done chunk is not read again; if the route's rate changes the chunk
     /// ranges, a range not seen before is read, and an entry that repeats one already kept is dropped by the answer check.
