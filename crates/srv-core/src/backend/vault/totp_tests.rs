@@ -67,3 +67,21 @@ fn a_part_that_is_not_a_usable_seed_is_refused_without_saying_the_part() {
         assert!(!err.contains("GEZDGNBV") && !err.contains("not base32 !"), "{bad:?}: {err}");
     }
 }
+
+#[test]
+fn a_code_with_under_three_seconds_left_waits_for_the_next_step() {
+    // 30 s step: at 28.5 s into it, 1.5 s are left, so wait for the step to end (plus a margin).
+    assert_eq!(wait_for_next_step(30, 28_500), Some(1_700));
+    assert_eq!(wait_for_next_step(30, 26_999), None, "3.001 s left is enough");
+    assert_eq!(wait_for_next_step(30, 27_001), Some(2_999 + 200));
+    assert_eq!(wait_for_next_step(30, 60_000), None, "a fresh step");
+    assert_eq!(wait_for_next_step(300, 298_000), Some(2_200), "a long step counts the same");
+    assert_eq!(wait_for_next_step(3, 2_900), None, "a step of three seconds or less is used as it is");
+}
+
+#[test]
+fn a_command_gets_a_code_that_is_not_the_seed() {
+    let code = code_for_command("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=300").unwrap();
+    assert!(code.len() == 6 && code.chars().all(|c| c.is_ascii_digit()), "{code:?}");
+    assert!(code_for_command("not base32 !").is_err());
+}

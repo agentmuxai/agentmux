@@ -14,7 +14,7 @@ import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 const [changes, setChanges] = createSignal<AgentChange[]>([]);
 vi.mock("./vault-store", () => ({ vaultChanges: () => changes() }));
 
-import { expiryPill, PILLS_SHOWN, StatusPills, statusPills, unusedPill } from "./vault-status-pills";
+import { CodeMark, expiryPill, PILLS_SHOWN, StatusPills, statusPills, unusedPill } from "./vault-status-pills";
 
 const NOW = new Date(2026, 11, 5, 12).getTime();
 const DAY = 86_400_000;
@@ -142,5 +142,25 @@ describe("the pills on a row", () => {
     it("draw nothing for an entry with no status", () => {
         const { container } = render(() => <StatusPills entry={entry({ created_at: Date.now(), last_used_at: Date.now() })} />);
         expect(container.querySelector(".vault-status-pills")).toBeNull();
+    });
+});
+
+
+describe("the code mark", () => {
+    afterEach(cleanup);
+
+    it("marks a login that holds a one-time code key, beside the pills and not among them", () => {
+        const login = entry({ kind: "login", section: "logins", parts_set: ["password", "totp"] });
+        const { container } = render(() => <CodeMark entry={login} />);
+        expect(container.querySelector(".vault-status-pill--code")?.textContent).toContain("Code");
+        expect(statusPills(login, [], NOW).some((p) => p.key === "code")).toBe(false);
+    });
+
+    it("marks no other entry", () => {
+        for (const e of [entry({ kind: "login", section: "logins", parts_set: ["password"] }), entry({ parts_set: ["value", "totp"] })]) {
+            const { container } = render(() => <CodeMark entry={e} />);
+            expect(container.querySelector(".vault-status-pill--code")).toBeNull();
+            cleanup();
+        }
     });
 });

@@ -412,3 +412,58 @@ describe("Reveal and Copy", () => {
         });
     });
 });
+
+describe("Show code", () => {
+    const login: VaultEntryInfo = { ...card, id: "login-intranet", kind: "login", section: "logins", label: "Intranet", parts_set: ["password", "totp"], tail: "" };
+    const openLogin = () => render(() => <VaultRevealDialog entry={login} onClose={vi.fn()} />);
+
+    beforeEach(() => {
+        setPlatform("win32");
+        vaultReveal.mockReset();
+        vaultCopy.mockReset();
+        vaultConfirmBegin.mockReset();
+        vaultConfirmStatus.mockReset();
+        vaultConfirmStatus.mockResolvedValue({ way: "passphrase" });
+        vaultConfirmBegin.mockResolvedValue({ way: "os", confirmed: true });
+    });
+    afterEach(() => {
+        cleanup();
+        vi.useRealTimers();
+    });
+
+    it("gives a login with a code key a one-time code row, and a login without one none", async () => {
+        openLogin();
+        await screen.findByRole("dialog");
+        expect(part("code")).not.toBeNull();
+        expect(part("totp")).not.toBeNull();
+        cleanup();
+        render(() => <VaultRevealDialog entry={{ ...login, parts_set: ["password"] }} onClose={vi.fn()} />);
+        await screen.findByRole("dialog");
+        expect(part("code")).toBeNull();
+    });
+
+    it("confirms the person for the code, shows it with the seconds left, and hides it when its step ends", async () => {
+        vaultReveal.mockResolvedValue({ value: "492039", left_secs: 4 });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+        openLogin();
+        fireEvent.click(within(part("code")).getByRole("button", { name: /Reveal/ }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(vaultConfirmBegin).toHaveBeenCalledWith(expect.objectContaining({ id: "login-intranet", part: "code", action: "revealed" }));
+        expect(vaultReveal).toHaveBeenCalledWith({ id: "login-intranet", part: "code", label: "Intranet" });
+        expect(part("code").textContent).toContain("492039");
+        expect(part("code").textContent).toContain("4 s left");
+        await vi.advanceTimersByTimeAsync(3_900);
+        expect(part("code").textContent).toContain("492039");
+        await vi.advanceTimersByTimeAsync(200);
+        expect(part("code").textContent).not.toContain("492039");
+    });
+
+    it("copies the code on the host without bringing it into the page", async () => {
+        vaultCopy.mockResolvedValue({ clears_in_secs: 30 });
+        openLogin();
+        await screen.findByRole("dialog");
+        fireEvent.click(within(part("code")).getByRole("button", { name: /Copy/ }));
+        await waitFor(() => expect(vaultCopy).toHaveBeenCalledWith({ id: "login-intranet", part: "code", label: "Intranet" }));
+        expect(vaultReveal).not.toHaveBeenCalled();
+    });
+});
