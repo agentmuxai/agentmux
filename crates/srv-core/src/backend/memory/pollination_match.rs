@@ -49,7 +49,7 @@ pub enum Verdict {
 /// A frontmatter value read the way `parse_frontmatter_type` reads the type: blank space before the block is allowed, the key may
 /// be nested, and either kind of quote is taken off. `Some("")` is a key that is there with nothing in it: unlike
 /// `fit::frontmatter_value`, a key with no value is still found, because the opt-out must not be lost to an empty value.
-fn front(text: &str, key: &str) -> Option<String> {
+pub(super) fn front(text: &str, key: &str) -> Option<String> {
     let rest = text.trim_start().strip_prefix("---")?.strip_prefix(['\r', '\n'])?;
     let prefix = format!("{key}:");
     for line in rest.lines() {
