@@ -43,15 +43,16 @@ pub(crate) fn stop_syncing(state: &AppState, vault_id: &str) -> Result<sharing_s
 /// One pass of the Vault's side of sync (`sync_pass`): what changed in the shared Vaults goes into the log, and what the rounds
 /// brought into it goes into the Vaults. Whether it changed anything: the loop looks at its peers again when it did. It does
 /// nothing before the Vault key has been read this run (a pass never asks the keychain), or on a machine that shares no Vault.
-pub(crate) async fn pass(state: &AppState, after_round: bool) -> bool {
+pub(crate) async fn pass(state: &AppState, after_round: bool, verified: &std::collections::BTreeSet<String>) -> bool {
     let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return false };
     let Some(key) = seal::cached() else { return false };
     let store = state.identity_store.clone();
+    let verified = verified.clone();
     let done = tokio::task::spawn_blocking(move || -> Result<sync_pass::Pass, String> {
         let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
         let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
         let profiles = crate::backend::browser_profiles_store::profiles_file_path().and_then(|p| crate::backend::browser_profiles_store::read_profiles(&p).ok()).unwrap_or_default();
-        sync_pass::run(&store, &id, &key, &Known(&profiles), agentmux_common::time::now_ms(), after_round)
+        sync_pass::run(&store, &id, &key, &Known(&profiles), agentmux_common::time::now_ms(), after_round, Some(&verified))
     })
     .await;
     match done {
