@@ -195,6 +195,26 @@ function pastedImages(e: ClipboardEvent): File[] {
     return [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f): f is File => f !== null);
 }
 
+/** Reads each text file or backup: its text goes to `add`, and `say` is told what became of the file. */
+async function readKeyFiles(files: File[], add: (text: string) => void, say: (note: string) => void): Promise<void> {
+    for (const file of files) {
+        if (file.size > MOST_FILE_BYTES) {
+            say(t("vault.code.file.tooBig", { name: file.name }));
+            continue;
+        }
+        const text = await file.text();
+        add(text);
+        say(t(isProtectedBackup(text) ? "vault.code.file.protected" : "vault.code.file.read", { name: file.name }));
+    }
+}
+
+/** Which codes of an authenticator's export were read so far, and which are still to add. */
+function exportNotesOf(texts: string[]): string[] {
+    return exportProgress(texts).map((e) =>
+        e.missing.length === 0 ? t("vault.code.export.whole", { size: e.size }) : t("vault.code.export.missing", { have: e.have.length, size: e.size, missing: e.missing.join(", ") })
+    );
+}
+
 /** What the panel holds and does, apart from how it looks. */
 function createCodeFlow() {
     // What the page read, until srv has it: the text of each QR code, and the text the person typed or pasted.
@@ -238,20 +258,8 @@ function createCodeFlow() {
         const images = files.filter((f) => f.type.startsWith("image/"));
         const keyFiles = files.filter((f) => !f.type.startsWith("image/") && isKeyFile(f));
         if (images.length) void addImages(images);
-        if (keyFiles.length) void addKeyFiles(keyFiles);
+        if (keyFiles.length) void reading.run(() => readKeyFiles(keyFiles, (text) => setTexts((all) => [...all, text]), (note) => setNotes((n) => [...n, note])));
     };
-    const addKeyFiles = (files: File[]) =>
-        reading.run(async () => {
-            for (const file of files) {
-                if (file.size > MOST_FILE_BYTES) {
-                    setNotes((n) => [...n, t("vault.code.file.tooBig", { name: file.name })]);
-                    continue;
-                }
-                const text = await file.text();
-                setTexts((all) => [...all, text]);
-                setNotes((n) => [...n, t(isProtectedBackup(text) ? "vault.code.file.protected" : "vault.code.file.read", { name: file.name })]);
-            }
-        });
 
     const onPaste = (e: ClipboardEvent) => {
         const images = pastedImages(e);
@@ -265,13 +273,7 @@ function createCodeFlow() {
     };
 
     // Which codes of an authenticator's export were read so far, and which are still to add.
-    const exportNotes = createMemo(() =>
-        exportProgress(texts()).map((e) =>
-            e.missing.length === 0
-                ? t("vault.code.export.whole", { size: e.size })
-                : t("vault.code.export.missing", { have: e.have.length, size: e.size, missing: e.missing.join(", ") })
-        )
-    );
+    const exportNotes = createMemo(() => exportNotesOf(texts()));
     const have = createMemo(() => texts().length + (typed().trim() ? 1 : 0));
     const needsPassword = createMemo(() => texts().some(isProtectedBackup));
     const look = () =>
