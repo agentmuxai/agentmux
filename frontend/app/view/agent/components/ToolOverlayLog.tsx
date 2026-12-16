@@ -18,9 +18,11 @@
 import { Match, Show, Switch, createMemo, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 // `Show` retained for fallback ToolOverlayResult sub-tree.
+import type { WriterTag } from "../../../agent-model/node-types";
 import type { ToolNode } from "../../../agent-model/types";
 import type { AgentDispatch } from "../../swarm/swarm-model";
 import { ChunkPreview } from "./ChunkPreview";
+import { sameValue } from "./same-value";
 import { renderCompactDefault } from "./tool-renderers/builtins";
 import { registerToolRenderers } from "./tool-renderers";
 import { resolveToolRenderer, type ToolRenderContext } from "./tool-renderers/registry";
@@ -124,8 +126,9 @@ function ToolOverlayResult(props: {
     // of its output) on every flush: 2 to 6 times per tool in the lab, most of
     // the pane's DOM churn with several agents streaming
     // (SPEC_AGENT_PANE_STREAM_FRAME_BUDGET_2026_10_13.md §3 R3). This memo
-    // passes a new node on only when one of its own fields changed.
-    const node = createMemo(() => props.node, undefined, { equals: sameToolNode });
+    // passes a new node on only when something the body is drawn from changed
+    // (sameResultBody).
+    const node = createMemo(() => props.node, undefined, { equals: sameResultBody });
     return (
         <Show
             when={node().status !== "running"}
@@ -166,6 +169,26 @@ export function sameToolNode(a: ToolNode, b: ToolNode): boolean {
     if (ka.length !== Object.keys(b).length) return false;
     for (const k of ka) if (a[k] !== b[k]) return false;
     return true;
+}
+
+/**
+ * Same node for the result body. A finished tool's node gains fields after its result (its duration, where its result
+ * can be read back from, a tag) and gets a new object for a result read back or parsed again, and each of those was a
+ * node the body was built from again: every row of a file, 2 to 3 times for each result. The body is drawn from the
+ * tool, its params and result, its status and where it was written from (tool-renderers/), so only those are compared,
+ * the params and the result by content.
+ */
+export function sameResultBody(a: ToolNode, b: ToolNode): boolean {
+    if (a === b) return true;
+    return (
+        a.id === b.id &&
+        a.tool === b.tool &&
+        a.toolName === b.toolName &&
+        a.status === b.status &&
+        (a as WriterTag).fromContainer === (b as WriterTag).fromContainer &&
+        sameValue(a.params, b.params) &&
+        sameValue(a.result, b.result)
+    );
 }
 
 function renderToolResultBody(node: ToolNode, ctx?: ToolRenderContext): JSX.Element {
