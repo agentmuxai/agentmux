@@ -144,7 +144,7 @@ export function LoginActions(props: { p: InAppLoginPanelProps }): JSX.Element {
             {/* Explicit terminal fallback — never auto-launched (spec
                 §3.2). Hidden once the flow is already in the terminal
                 tiers, where the request would only abort a live poll. */}
-            <Show when={p.phase === "starting" || p.phase === "waiting-authorize"}>
+            <Show when={!p.subject?.keyOnly && (p.phase === "starting" || p.phase === "waiting-authorize")}>
                 <Button className="grey" onClick={() => p.onUseTerminal()}>
                     {t("login.useTerminal")}
                 </Button>

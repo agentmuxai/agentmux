@@ -448,7 +448,9 @@ describe("the pane's own login", () => {
                 expect(hub.logInAndConfirm).not.toHaveBeenCalled();
                 expect(loginSubjectOf(BLOCK)()).toMatchObject({ label: "OpenRouter", apiKeyService: "openrouter", keyOnly: true });
                 status.cancelLogin();
-                await new Promise((r) => setTimeout(r, 400));
+                // A restart of the flow clears the cancelled flag at once: the wait must not depend on it.
+                status.resetCancelled();
+                await flush();
                 expect(loginSubjectOf(BLOCK)()).toBeNull();
             });
         });

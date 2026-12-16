@@ -101,5 +101,7 @@ describe("a provider that takes only a key", () => {
         expect(screen.getByLabelText(/OpenRouter API key/)).toBeTruthy();
         expect(screen.queryByText("Use an API key instead")).toBeNull();
         expect(screen.queryByText("Back to the browser sign-in")).toBeNull();
+        expect(screen.getByText("Cancel login")).toBeTruthy();
+        expect(screen.queryByText("Use terminal instead")).toBeNull();
     });
 });

@@ -606,10 +606,11 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
     };
     try {
         // A provider with only a key (OpenRouter) has no sign-in to run: the panel's key box is the whole flow, and saving
-        // a key (or Cancel) ends it, as it ends a sign-in. No step is reported: the footer keeps saying "Sign-in required"
-        // rather than "Checking authentication", which nothing is doing.
+        // a key (or Cancel) ends it, as it ends a sign-in.
         if (choice?.keyOnly) {
-            while (!isCancelled(c)) await sleep(300);
+            step({ step: "awaiting-key" });
+            await new Promise<void>((resolve) => keyWaits.set(c, resolve));
+            keyWaits.delete(c);
             return;
         }
         const cliPath = await loginCliPath(c, prov, via, id, step);
@@ -662,7 +663,12 @@ function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: bo
     return runPaneLogin(c, "terminal", terminalOpts.retryAfterLogin ?? true);
 }
 
+/** The key-only logins waiting for a key, by pane: Cancel (or closing the pane) ends one. The shared cancelled flag is no
+ *  signal for it, as it is reset by the next start before a poll could see it. */
+const keyWaits = new WeakMap<ControllerCtx, () => void>();
+
 function cancelLogin(c: ControllerCtx) {
+    keyWaits.get(c)?.();
     c.dispatch({ type: "CancelRequested" }, "user");
     loginBackend().cancel({ closeTerminal: true }).catch(() => {});
     c.opts.log("auth", "login cancelled", "warn");
@@ -815,6 +821,7 @@ export function useAgentControllerStatus(
     // idempotent, so gating on it could orphan the child.
     onCleanup(() => {
         c.dispatch({ type: "Disposed" });
+        keyWaits.get(c)?.();
         loginBackend().cancel().catch(() => {});
     });
 
