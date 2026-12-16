@@ -261,7 +261,7 @@ fn take_keys<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str
     if ans.keys.len() > ops::MAX_NAMES {
         return Err(Ended::Distrusted("a key answer over the cap".into()));
     }
-    out.keys_taken += lent(s, |ctx| ctx.keys.take(collection, &ans.keys))?;
+    out.keys_taken += lent(s, |ctx| ops::accept_keys(ctx, collection, &ans))?;
     Ok(())
 }
 

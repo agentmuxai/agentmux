@@ -198,6 +198,24 @@ pub fn read_with(bytes: &[u8], file_name: &str, mapping: Option<&Mapping>, passp
 
 /// [`read_with`], and the key file a KeePass database may need as well as, or instead of, its password.
 pub fn read_keyed(bytes: &[u8], file_name: &str, mapping: Option<&Mapping>, passphrase: Option<&str>, keyfile: Option<&[u8]>) -> Result<Imported, ReadError> {
+    read_raw(bytes, file_name, mapping, passphrase, keyfile).map(check_codes)
+}
+
+/// Every reader's door for a login's one-time code key (the spec's §3.5): a key that can't make codes (counter-based, an
+/// unsupported hash, a Steam-style key, not base32) is not kept, and is listed as skipped with the reason, so the failure is
+/// at import and not at a sign-in. The rest of the login comes in.
+fn check_codes(mut imported: Imported) -> Imported {
+    for entry in imported.entries.iter_mut().filter(|e| e.kind == "login") {
+        let Some(code) = entry.parts.get("totp") else { continue };
+        if let Err(why) = super::totp::Totp::parse(code) {
+            entry.parts.remove("totp");
+            imported.skipped.push((format!("{} (its one-time code key)", entry.label), why));
+        }
+    }
+    imported
+}
+
+fn read_raw(bytes: &[u8], file_name: &str, mapping: Option<&Mapping>, passphrase: Option<&str>, keyfile: Option<&[u8]>) -> Result<Imported, ReadError> {
     if bytes.starts_with(&kdbx::MAGIC) {
         return kdbx::read(bytes, passphrase.unwrap_or(""), keyfile);
     }

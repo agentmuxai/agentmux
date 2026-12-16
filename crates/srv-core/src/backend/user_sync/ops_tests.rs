@@ -776,3 +776,21 @@ fn a_machine_that_is_not_proven_at_all_is_not_queued_for_a_vault_but_is_for_a_bo
     let req = JoinReq { collection: C.to_string(), subject: o.subject.clone() };
     assert_eq!(ops::join(&mut k.ctx(), &o.id, &req), Ok(Joined::Pending));
 }
+
+#[test]
+fn a_machine_that_was_removed_waits_for_a_person_to_join_again_even_when_it_is_still_proven() {
+    for kind in ["vault", "kanban"] {
+        let (mut a, b, c) = (node(1), node(2), node(3));
+        a.found(C, kind, Policy::AutoProven);
+        let req = |n: &Node| JoinReq { collection: C.to_string(), subject: n.subject.clone() };
+        for n in [&b, &c] {
+            assert!(matches!(ops::join(&mut a.ctx(), &n.id, &req(n)).unwrap(), Joined::Added { .. }), "{kind}: proven, it joins at once");
+        }
+        let ended: BTreeMap<String, u64> = [(a.id.clone(), 0), (c.id.clone(), 0)].into();
+        ops::change(&mut a.ctx(), C, Change::Remove { id: b.id.clone(), ended }).unwrap();
+        assert_eq!(ops::join(&mut a.ctx(), &b.id, &req(&b)), Ok(Joined::Pending), "{kind}: removed, it waits though it is proven");
+        assert!(!a.chains[C].state(C).unwrap().members.contains_key(&b.id), "{kind}: it was given no key and is not a member");
+        ops::approve(&mut a.ctx(), C, &b.id).unwrap();
+        assert!(matches!(ops::join(&mut a.ctx(), &b.id, &req(&b)).unwrap(), Joined::Added { .. }), "{kind}: after the person's yes");
+    }
+}
