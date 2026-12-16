@@ -54,7 +54,7 @@ fn the_words_say_what_the_call_is_about_and_never_what_it_writes() {
 #[test]
 fn a_payload_that_is_not_a_tool_call_is_let_through() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    assert_eq!(rt.block_on(decide("not json")), json!({}));
+    assert_eq!(rt.block_on(decide("not json", false)), json!({}));
 }
 
 fn with_srv(reply: &'static str, who: &str) -> (std::thread::JoinHandle<String>, std::sync::MutexGuard<'static, ()>) {
@@ -68,7 +68,12 @@ fn with_srv(reply: &'static str, who: &str) -> (std::thread::JoinHandle<String>,
 }
 
 fn ask_srv(payload: &str) -> Value {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(decide(payload))
+    ask_srv_written(payload, false)
+}
+
+/// As [`ask_srv`], for a hook that was written with `--enforcing` or without it.
+fn ask_srv_written(payload: &str, enforcing: bool) -> Value {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(decide(payload, enforcing))
 }
 
 #[test]
@@ -101,5 +106,19 @@ fn a_silent_srv_lets_the_call_go_when_the_gate_was_never_seen_on_enforce() {
     handle.join().unwrap();
     std::env::set_var("AGENTMUX_LOCAL_URL", "http://127.0.0.1:1");
     assert_eq!(ask_srv(r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#), json!({}));
+    let _ = std::fs::remove_file(mode_file());
+}
+
+#[test]
+fn a_hook_written_for_enforce_refuses_a_silent_srv_whatever_its_file_says_and_one_written_without_does_not() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTMUX_AGENT_ID", "gate-test-written");
+    std::env::set_var("AGENTMUX_LOCAL_URL", "http://127.0.0.1:1");
+    let _ = std::fs::remove_file(mode_file());
+    let payload = r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#;
+    assert_eq!(denied(&ask_srv_written(payload, true)), Some("AgentMux did not answer; retry"), "no file");
+    std::fs::write(mode_file(), "other").unwrap();
+    assert_eq!(denied(&ask_srv_written(payload, true)), Some("AgentMux did not answer; retry"), "a file the agent rewrote");
+    assert_eq!(ask_srv_written(payload, false), json!({}), "written while the gate was not on enforce, and not known to be");
     let _ = std::fs::remove_file(mode_file());
 }

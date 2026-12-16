@@ -211,7 +211,8 @@ fn a_refused_harness_call_waits_on_the_panel_and_an_allow_lets_that_call_through
     assert_eq!((calls.len(), calls[0].row.as_str(), calls[0].summary.as_str()), (1, "Harness.write", "Write file_path=/a"));
     assert_eq!(panel::answer(block, panel::Answer::Allow, &calls[0].id, 20), "answered");
     assert!(!check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 30), "the call the person allowed");
-    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 31), "once");
+    assert!(!check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 31), "the same question again at once is the same call");
+    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 30 + 5_000), "once");
     assert!(check_harness(GateMode::Enforce, block, "Write", "digest-2", "Write file_path=/b", 32), "another call");
     assert!(mark_of(block).is_some(), "an allow does not lift the mark");
 }
@@ -223,4 +224,17 @@ fn only_claude_code_has_its_own_tools_covered_and_only_while_the_gate_is_on() {
     assert_eq!(scope_of(GateMode::Enforce, "claude"), None);
     assert_eq!(scope_of(GateMode::Shadow, "Claude"), None);
     assert_eq!(scope_of(GateMode::Off, "codex"), None, "the gate is off");
+}
+
+#[test]
+fn an_allow_of_an_own_tool_covers_the_same_question_asked_twice_and_not_another_call() {
+    use crate::backend::turn_gate_panel as panel;
+    let block = "gate-test-twice";
+    mark(block, "a-sender", "network-claimed", "m-twice", agentmux_common::time::now_ms_u64());
+    assert!(check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 10));
+    let id = panel::view(block).calls[0].id.clone();
+    assert_eq!(panel::answer(block, panel::Answer::Allow, &id, 20), "answered");
+    assert!(!check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 30), "the hook the settings and the command line both name");
+    assert!(!check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 31), "and a third question in the same moment");
+    assert!(check_harness(GateMode::Enforce, block, "Bash", "d-2", "Bash command=pwd", 32), "another call is not covered");
 }

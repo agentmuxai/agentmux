@@ -311,7 +311,7 @@ pub fn check_harness(mode: GateMode, block_id: &str, tool: &str, digest: &str, s
         return false;
     }
     let id = panel::call_digest("HARNESS", tool, digest.as_bytes());
-    if panel::take_grant(block_id, &id, now_ms) {
+    if panel::take_harness_grant(block_id, &id, now_ms) {
         return false;
     }
     panel::refused(block_id, row, summary, &id);

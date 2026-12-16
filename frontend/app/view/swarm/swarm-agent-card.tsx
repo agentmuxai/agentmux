@@ -26,6 +26,7 @@ import { BuildSlotNote, LongToolNote, RowStateNotes, UnavailableChip } from "./s
 import { RegistrationBadge, type RegistrationFlag } from "./swarm-row-registration";
 import type { ModelFacts } from "@/app/agent-model/model-tag";
 import { SwarmModelTag } from "./swarm-model-tag";
+import { GateChip } from "./swarm-gate-chip";
 import { QuietNote } from "./swarm-quiet-note";
 import { SwarmSeatBadge } from "./swarm-seats";
 import { AgentStatusChip } from "./swarm-status-chip";
@@ -178,6 +179,8 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
             <Show when={node().blockId}>{(blockId) => <UnseenTurnsDot blockId={blockId()} />}</Show>
             {/* Messages in its panel you have not seen: the number its header button shows. */}
             <Show when={node().blockId}>{(blockId) => <MessagesUnreadChip blockId={blockId()} />}</Show>
+            {/* The turn gate: marked (an agent a message could not prove reached), or an agent whose own tools it does not hold. */}
+            <Show when={node().blockId}>{(blockId) => <GateChip blockId={blockId()} provider={node().agentProvider} />}</Show>
             <Show when={collapsed() && hasChildren()}>
                 <span class="swarm-agent-collapsed-count">{totalRows()}</span>
             </Show>
