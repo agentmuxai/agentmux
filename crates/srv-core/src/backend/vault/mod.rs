@@ -753,7 +753,7 @@ pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &s
     // A login's one-time code key is a second factor with no other copy: a different one replacing it is kept for 7 days
     // like a replaced password, so a wrong key put on a login can be put back. The same key again changes nothing.
     let key_replaced = kind.name == "login" && matches!((parts.0.get("totp"), change.parts.0.get("totp")), (Some(old), Some(new)) if old != new);
-    let kept = (replaced || key_replaced).then(|| versions::of(&row, PERSON, "replaced"));
+    let kept = (replaced || key_replaced).then(|| versions::of(&row, &history::actor_label(actor), "replaced"));
     if replaced || key_replaced {
         versions::prune(store);
     }

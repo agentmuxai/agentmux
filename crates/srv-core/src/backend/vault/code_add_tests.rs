@@ -247,3 +247,22 @@ fn a_token_call_that_is_refused_as_a_whole_leaves_the_waiting_accounts_where_the
     assert_eq!(placed.items.iter().map(|i| i.outcome).collect::<Vec<_>>(), ["added", "not placed"]);
     assert!(placed.token.is_some(), "the account still waiting keeps its token");
 }
+
+#[test]
+fn a_code_only_login_is_not_a_problem_for_verify_and_a_replaced_key_is_kept_as_the_agents_change() {
+    let s = store();
+    login(&s, "Example", &[], "https://example.com", "me");
+    let mut a = ask();
+    a.site = Some("https://example.com".into());
+    a.username = Some("code-user".into());
+    let made = run_free(&s, Some(vec![account("Example", "code-user", SEED_A)]), &a).unwrap().items.remove(0).entry;
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+    let verified = inspect::verify(&s, Some(&made), Some("builder"), &Ok(seal::test_key()), today).unwrap();
+    assert!(verified.problems.is_empty(), "{:?}", verified.problems);
+    let mut b = ask();
+    b.entry = Some(made.clone());
+    run_free(&s, Some(vec![account("Example", "code-user", SEED_B)]), &b).unwrap();
+    let created = s.vault_get(&made).unwrap().unwrap().created_at;
+    let kept = s.vault_versions(&made, created).unwrap();
+    assert!(kept.iter().any(|v| v.replaced_by.contains("builder")), "{:?}", kept.iter().map(|v| &v.replaced_by).collect::<Vec<_>>());
+}
