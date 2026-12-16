@@ -651,7 +651,9 @@ mod offers {
         })
         .await
         .unwrap();
-        assert!(!seen.lock().unwrap().contains("OFFER"));
+        let p = seen.lock().unwrap();
+        assert!(!p.contains("Some blocks are OFFER blocks"), "{p}");
+        assert!(!p.contains("\"offers\""), "{p}");
     }
 
     #[tokio::test]
