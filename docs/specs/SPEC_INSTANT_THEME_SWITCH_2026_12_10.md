@@ -1,6 +1,6 @@
 # SPEC: A theme click paints the window at once; the rest of the theme work follows
 
-**Status:** active — Phase A (the click path and its perf line) in PR #10009; Phase B's scoped first frame (§4.8) in PR #10018; §4.4 (cached palette table) and §4.5 (visibility-gated deferral) delivered in the follow-up PR.
+**Status:** active — Phase A (the click path and its perf line) in PR #10009; Phase B's scoped first frame (§4.8) in PR #10018; §4.4 (cached palette table) and §4.5 (visibility-gated deferral) delivered in PR #10319; the lab re-measured after §4.4/§4.5 (see §10): paint-half and DOM mutations reduced, the click-to-paint bar is not met in either arm on a streaming-agent dev build.
 **Author:** Tovi@narko (2026-12-10).
 **Scope:** `frontend/app/window/logo-menu-state.ts`, `frontend/app/store/window-appearance.ts`, `frontend/app/app.tsx` (`AppSettingsUpdater`), `frontend/app/backdrop/{ansi,usePaneBackdrop,scope}.ts`, `frontend/app/block/sandboxed-widget-host.tsx` + `widget-bridge.ts` (`bridgeTheme`), `frontend/app/view/term/termtheme.ts` + `termutil.ts`, `frontend/app/view/editor/editor-codemirror.ts`, `frontend/app/view/sysinfo/sysinfo-{plot,heatmap}.tsx`, `frontend/app/view/agent/watermark/use-watermark.ts`, and the theme consumers of `isLightThemeActive()`/`appliedWindowTheme()`. No theme colours, no theme list, no settings schema.
 
@@ -215,3 +215,20 @@ Measured on a Linux testbed dev build, one window, 4 tabs and 32 panes (16 trans
 The click switch is instant after Phase A, but the frame that shows it still waits on the restyle of every laid-out tab (the browser restyles all four tabs' subtrees at the root attribute change). That is the case §4.8 exists for, so Phase B's first piece is the scoped first frame: Phase A writes the attributes on the window header, the displayed tab's container, the status bar and the window background, and Phase B hoists them to `<html>` after the painted frame. The palette table (§4.4) and the visibility-gated deferral (§4.5) remain the next pieces, and the measurement is repeated after each.
 
 The burst's persistence could not be read from the settings (a window's own theme is stored in the window object's meta, which the settings reader does not show); the store's own restart tests save and restore that meta, and the frontend tests cover the last click of a burst being the one written.
+
+### After §4.4 and §4.5 (second lab)
+
+Run on a testbed dev build, one window with one tab holding 3 streaming agent panes (about 330 transcript lines each), an editor, a Kanban pane with a teal backdrop and an unapproved widget placeholder; 20 single theme clicks (10 polarity flips and 10 same-polarity changes, alternating) and a 24-click burst at 40 ms spacing, CDP-driven. Before is main `bc9fa021b`; after is that main with PR #10319 (`88584f182b`). One run per arm, after arm first; times are inflated by the dev build and the streaming agents.
+
+| | Before | After |
+|---|---|---|
+| Click → paint, all 20 (median / p95) | 589 / 1597 ms | 503 / 1418 ms |
+| Click → paint, flips (median / p95) | 612 / 1597 ms | 501 / 1405 ms |
+| Click → paint, same polarity (median / p95) | 483 / 642 ms | 531 / 1418 ms |
+| Press → `data-theme` swap, flip (median) | 510 ms | 426 ms |
+| Swap → paint, flip (median / p95) | 114 / 300 ms | 96 / 247 ms |
+| Forced layout in the click and first themed frame | 0 ms | 0 ms |
+| DOM mutations per flip click (median) | 4496 | 1236 |
+| Burst of 24 clicks (median / p95) | 512 / 771 ms | 516 / 738 ms |
+
+The bar (median ≤ 100 ms, p95 ≤ 150 ms) is not met in either arm: both are about 5× over because 400–500 ms sits between `pointerdown` and the synchronous `data-theme` write in both arms, while input-event delay is about 6 ms. That is not theme work and is attributed to the main thread being busy with the three streaming agents; a no-streaming control was not run. What the PR changes is visible in the theme path: the paint half of a flip drops (median −18 ms, p95 −53 ms), forced layout stays 0, and DOM mutations per flip click fall 73% (4496 → 1236) as code blocks stop re-rendering on a flip; same-polarity mutations stay flat (840 → 923). The widget pane could not be exercised because a sandboxed widget needs a person's approval through the host approvals API (the pane stayed an unapproved placeholder), so the widget-bridge theme sync is covered by its tests and the look checks but not by this lab.
