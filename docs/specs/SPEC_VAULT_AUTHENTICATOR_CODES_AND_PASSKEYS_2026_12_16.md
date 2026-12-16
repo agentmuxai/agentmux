@@ -1,6 +1,6 @@
 # Spec: Vault authenticator codes (bring them in every common way, generate them for use) and passkeys (a built-in authenticator in the Browser pane)
 
-**Status:** approved, with every decision taken as recommended. Slice 1 (codes, generation) is built in its PR; the later slices follow in order (section 7). It builds on `SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md` (sections 4.1 and 4.3 are restated and settled here; the lease parts of that spec are already replaced) and on `SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md` (a use goes ahead on the agent's stated reason and is recorded). Read from main at commit 57d1d1a1b1.
+**Status:** active: approved, with every decision taken as recommended. Slice 1 (codes, generation) is built in its PR; the later slices follow in order (section 7). It builds on `SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md` (sections 4.1 and 4.3 are restated and settled here; the lease parts of that spec are already replaced) and on `SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md` (a use goes ahead on the agent's stated reason and is recorded). Read from main at commit 57d1d1a1b1.
 **Area:** Vault, Browser pane
 
 ## 1. Goal and non-goals
