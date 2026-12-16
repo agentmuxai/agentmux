@@ -72,10 +72,11 @@ fn lower(c: Component<'_>) -> Option<String> {
 
 /// The protected place `path` is in or is, judged as macOS would, whatever
 /// this OS is. `home` is the person's home folder. A relative path, or a path
-/// holding `..`, is never judged protected: callers pass a resolved path, and
+/// holding `..`, is never judged ("absolute" meaning it starts at the root, which `/Users/me` does on
+/// every OS, so the macOS rules can be tested anywhere) protected: callers pass a resolved path, and
 /// a guess about an unresolved one could be wrong either way.
 pub fn protected_place_in(path: &Path, home: &Path) -> Option<ProtectedPlace> {
-    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+    if !path.has_root() || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return None;
     }
     let path_parts: Vec<String> = path.components().filter_map(lower).collect();
