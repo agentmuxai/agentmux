@@ -614,6 +614,67 @@ describe("MoveInView dry run", () => {
         expect(container.textContent).toContain("queued");
     });
 
+    it("refreshes the dreaming jobs after an import that follows creating the agents", async () => {
+        const staleJob = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 1,
+            missingSessions: 1,
+            estimate: { sessions: 1, sessionsFound: 0, messages: 0, trustedBytes: 0, tokens: 0, passes: 0, costLowUsd: null, costHighUsd: null },
+            dreamId: null,
+            state: "idle",
+            holdReason: "",
+            error: "",
+            model: "",
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: null,
+            capsHit: [],
+            ops: [],
+            checks: {},
+            reason: "none of this agent's sessions are in the import yet",
+            canRun: false,
+            canApply: false,
+            canRevert: false,
+        };
+        const freshJob = {
+            ...staleJob,
+            missingSessions: 0,
+            estimate: { sessions: 1, sessionsFound: 1, messages: 1, trustedBytes: 100, tokens: 50, passes: 1, costLowUsd: null, costHighUsd: null },
+            reason: null,
+            canRun: true,
+        };
+        const dreaming = (job: typeof staleJob) => ({ version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "claude-sonnet-5-5", priced: false }, jobs: [job] });
+        const ingest = { ok: true, planId: "1-2", report: { planId: "1-2", imported: 1, skipped: 0, appended: 0, failed: [], withheld: [], bytes: 10 } };
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming: dreaming(staleJob) };
+        // The server's dreaming record is stale until the import runs, then fresh: /dreams mirrors that.
+        let imported = false;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming: dreaming(imported ? freshJob : staleJob) }
+                : u.endsWith("/api/v1/move-in/ingest")
+                  ? ((imported = true), ingest)
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("none of this agent's sessions are in the import yet");
+        expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(getByRole("button", { name: "Import these sessions" }));
+        await settle();
+        await settle();
+        await settle();
+        expect(container.textContent).not.toContain("none of this agent's sessions are in the import yet");
+        expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
     it("applies and undoes a memory pass from the dreaming panel", async () => {
         const baseJob = {
             proposedId: "a-1",
