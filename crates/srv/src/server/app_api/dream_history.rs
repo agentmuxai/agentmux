@@ -140,6 +140,7 @@ pub(crate) fn layer(state: &AppState, agent_id: &str, topic: Option<&str>) -> Re
     Ok(json!({
         "agent": { "id": agent.id, "name": agent.name },
         "history_on": on,
+        "lessons_on": super::dream_lessons::enabled(&state.config_watcher.get_settings().extra),
         "dreams_on": settings(state).enabled,
         "route_ready": private_route_ready(state),
         "topics": topic_index(&topics, &all),

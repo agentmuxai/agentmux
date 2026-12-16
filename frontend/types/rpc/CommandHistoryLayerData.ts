@@ -2,7 +2,7 @@
 
 /**
  * `agent:memory:history_layer`: an agent's history layer, read only. `topic` limits the entries to one topic's. The answer is
- * `AgentMoveAnswer`'s object: `{ agent: { id, name }, history_on, dreams_on, route_ready, topics: [...], entries: [...],
+ * `AgentMoveAnswer`'s object: `{ agent: { id, name }, history_on, lessons_on, dreams_on, route_ready, topics: [...], entries: [...],
  * entries_total, passes: [...] }`.
  */
 export type CommandHistoryLayerData = { agent_id: string, topic?: string, };

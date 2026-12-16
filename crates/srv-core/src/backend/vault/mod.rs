@@ -58,6 +58,7 @@ pub mod sharing;
 pub mod sync_activity;
 pub mod sync_adapter;
 pub mod sync_capture;
+pub mod sync_pass;
 mod sync_capture_kinds;
 pub mod sync_grant;
 pub mod sync_links;
