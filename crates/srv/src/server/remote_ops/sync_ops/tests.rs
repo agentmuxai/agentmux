@@ -227,6 +227,39 @@ async fn a_join_waits_for_a_person_and_is_still_waiting_in_the_next_call() {
 }
 
 #[test]
+fn only_an_account_or_a_pairing_proves_the_person_and_never_a_pin() {
+    assert!(proves_the_person(&Ok(Path::AccountDirectory)));
+    assert!(proves_the_person(&Ok(Path::Paired)));
+    assert!(!proves_the_person(&Ok(Path::PinnedInstance)), "an install pinned before pairing, still within its grace, proves nothing");
+    assert!(!proves_the_person(&Err("the install is not pinned here".to_string())));
+}
+
+/// A machine whose pin is old but which no account and no pairing vouches for gets no key and no place in a collection of
+/// any kind, however the collection's policy reads: its join waits for a person, and what it asks for after is refused.
+#[tokio::test]
+async fn a_machine_pinned_only_by_age_gets_no_key_for_any_kind() {
+    for kind in ["kanban", "vault"] {
+        let state = with_identity();
+        state.mstore.lan_peer_pubkey_pin_get_or_set_at("loap", "a-key", 0).unwrap();
+        let p = peer();
+        {
+            let inst = me(&state);
+            let conn = state.id_store.conn().lock().unwrap();
+            log::init(&conn).unwrap();
+            let mut chains = std::collections::BTreeMap::new();
+            let mine = Subject::machine(&inst.private_key, &crate::backend::jekt_seal::box_public(&inst.private_key).unwrap(), "me").unwrap();
+            let store = SqlKeys(&conn);
+            let keys = StoreKeys { store: &store, wan_public: inst.public_key, wan_seed: inst.private_key };
+            ops::found(&conn, &mut chains, &keys, C, kind, &mine, &inst.private_key, Policy::AutoProven, agentmux_common::time::now_ms()).unwrap();
+        }
+        let who = caller(&p.subject.id);
+        let ask = json!({ "collection": C, "subject": p.subject });
+        assert_eq!(join(&state, &who, ask).await.unwrap(), json!("Pending"), "{kind}: an old pin is not a proof");
+        assert_eq!(code(super::keys(&state, &who, json!({ "collection": C, "have": [] })).await), "not_member", "{kind}: no key is given");
+    }
+}
+
+#[test]
 fn the_sync_ops_are_write_ops_with_limits_of_their_own() {
     for name in ["sync.hello", "sync.pull", "sync.push", "sync.members", "sync.join", "sync.keys"] {
         let op = lookup(name).unwrap_or_else(|| panic!("{name} is registered"));
