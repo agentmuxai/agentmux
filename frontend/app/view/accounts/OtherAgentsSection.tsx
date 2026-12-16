@@ -9,6 +9,7 @@
 import { tip } from "@/app/element/tip";
 import { Button } from "@/app/element/ui";
 import { openLink } from "@/app/store/global";
+import { MuseSandboxNotice } from "@/app/view/agent/components/MuseSandboxNotice";
 import { PROVIDERS } from "@/app/view/agent/providers/catalog";
 import { ProviderLogo } from "@/element/ProviderLogo";
 import { For, Show, type JSX } from "solid-js";
@@ -71,6 +72,10 @@ function AgentRow(props: { agent: OtherAgent }): JSX.Element {
                     )}
                 </Show>
                 <Show when={props.agent.key}>{(k) => <KeyPointer pointer={k()} />}</Show>
+                {/* Muse's own sandbox needs a step on Windows and Linux: said here too, where its sign-in is explained. */}
+                <Show when={props.agent.id === "muse"}>
+                    <MuseSandboxNotice />
+                </Show>
             </div>
         </li>
     );

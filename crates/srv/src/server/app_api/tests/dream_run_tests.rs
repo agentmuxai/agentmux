@@ -297,6 +297,38 @@ async fn a_pass_for_review_waits_for_a_person_with_the_verdicts_shown() {
 }
 
 #[tokio::test]
+async fn a_memory_put_back_on_review_first_is_checked_and_then_waits_though_the_mode_is_autonomous() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let second = second_model(true, |_: String, _: String| async { Ok(checker_answer(check_says("approve"))) });
+    let review_first = Settings { review_first: vec![AGENT.to_string()], ..on() };
+    let got = run_next_with(&state, &review_first, NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }, Some(second)).await.unwrap();
+    assert_eq!(got, Some((id.clone(), End::Ready { ops: 1, dropped: 0 })), "both checks ran, and the pass waits");
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "ready");
+    assert!(conflict_copy_exists(&state), "nothing is applied before a person decides");
+    assert_eq!(state.id_store.dream_checks(&id).unwrap()[0].outcome, "approved", "the checker's verdict is shown");
+}
+
+#[tokio::test]
+async fn another_memory_on_review_first_does_not_hold_this_ones_autonomous_pass() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let second = second_model(true, |_: String, _: String| async { Ok(checker_answer(check_says("approve"))) });
+    let other = Settings { review_first: vec!["someone-else".to_string()], ..on() };
+    let got = run_next_with(&state, &other, NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }, Some(second)).await.unwrap();
+    assert_eq!(got, Some((id.clone(), End::Checked { approved: 1, refused: 0, dropped: 0 })));
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "applied");
+}
+
+#[test]
+fn the_memories_on_review_first_are_the_ids_in_the_list_and_nothing_else() {
+    let extra = |v: serde_json::Value| std::collections::HashMap::from([(SETTING_REVIEW_FIRST.to_string(), v)]);
+    assert!(settings_from_extra(&Default::default()).review_first.is_empty(), "unset: none");
+    assert_eq!(settings_from_extra(&extra(json!([" a1 ", "", "global", 7, null]))).review_first, vec!["a1", "global"], "ids only, trimmed");
+    assert!(settings_from_extra(&extra(json!("a1"))).review_first.is_empty(), "not a list is no list");
+}
+
+#[tokio::test]
 async fn a_file_edited_between_the_read_and_the_apply_refuses_an_autonomous_pass() {
     let (_tmp, state) = seeded();
     let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();

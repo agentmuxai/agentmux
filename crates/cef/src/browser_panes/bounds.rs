@@ -485,9 +485,10 @@ pub(super) fn client_size(parent: isize) -> Option<(i32, i32)> {
 ///
 /// Only the panes that have a page rect are held: a pane with no rect yet has
 /// nowhere to be held at and is not touched. Floating panes and popups are
-/// windows of their own and not part of this.
+/// windows of their own and not part of this. The window's overlay clip is applied again to the panes that moved
+/// (`state`; none before the host's state is set), so a hole follows a pane the hold or the stretch has resized.
 #[cfg(target_os = "windows")]
-pub(crate) fn follow_window_resize(window_label: &str) {
+pub(crate) fn follow_window_resize(state: Option<&Arc<AppState>>, window_label: &str) {
     let now = std::time::Instant::now();
     let (offset, stretch, arm) = {
         let mut sizes = WINDOW_SIZES.lock();
@@ -498,15 +499,15 @@ pub(crate) fn follow_window_resize(window_label: &str) {
         (size.offset, stretch, arm)
     };
     if arm {
-        hold_task::arm(window_label, HOLD_MAX);
+        hold_task::arm(state.cloned(), window_label, HOLD_MAX);
     }
-    move_held_panes(window_label, offset, stretch);
+    move_held_panes(state, window_label, offset, stretch);
 }
 
 /// A `HoldTask` ran: stretch the window's panes if the page has been silent for
 /// `HOLD_MAX` since the last size change or rect, else wait for what is left.
 #[cfg(target_os = "windows")]
-fn hold_timeout(window_label: &str) {
+fn hold_timeout(state: Option<&Arc<AppState>>, window_label: &str) {
     let now = std::time::Instant::now();
     let (offset, wait) = {
         let mut sizes = WINDOW_SIZES.lock();
@@ -523,15 +524,15 @@ fn hold_timeout(window_label: &str) {
         }
     };
     match wait {
-        Some(left) => hold_task::arm(window_label, left),
-        None => move_held_panes(window_label, offset, true),
+        Some(left) => hold_task::arm(state.cloned(), window_label, left),
+        None => move_held_panes(state, window_label, offset, true),
     }
 }
 
 /// Move the shown panes of `window_label` that have a page rect: to that rect
 /// clipped to the window, or with `stretch` to where the page will put it.
 #[cfg(target_os = "windows")]
-fn move_held_panes(window_label: &str, offset: (i32, i32), stretch: bool) {
+fn move_held_panes(state: Option<&Arc<AppState>>, window_label: &str, offset: (i32, i32), stretch: bool) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetParent, SWP_NOACTIVATE, SWP_NOZORDER};
 
     let started = std::time::Instant::now();
@@ -566,6 +567,10 @@ fn move_held_panes(window_label: &str, offset: (i32, i32), stretch: bool) {
         for (hwnd, rect) in wrappers {
             super::placed::verify_placed(*hwnd, rect, "window resize");
         }
+    }
+    // A pane's window region was cut for the size it had; it is cut again for the one it has now, as `apply_windows` does.
+    if let Some(state) = state.filter(|_| moved > 0) {
+        state.browser_panes.reapply_hwnd_clip(state, window_label);
     }
     if moved > 0 {
         tracing::debug!(
@@ -1011,19 +1016,20 @@ mod hold_task {
 
     wrap_task! {
         struct HoldTask {
+            state: Option<std::sync::Arc<crate::state::AppState>>,
             label: String,
         }
 
         impl Task {
             fn execute(&self) {
-                super::hold_timeout(&self.label);
+                super::hold_timeout(self.state.as_ref(), &self.label);
             }
         }
     }
 
     /// Run `hold_timeout` for `label` in `after` (at least 1 ms).
-    pub(super) fn arm(label: &str, after: Duration) {
-        let mut task = HoldTask::new(label.to_string());
+    pub(super) fn arm(state: Option<std::sync::Arc<crate::state::AppState>>, label: &str, after: Duration) {
+        let mut task = HoldTask::new(state, label.to_string());
         post_delayed_task(ThreadId::UI, Some(&mut task), after.as_millis().max(1) as i64);
     }
 }

@@ -20,6 +20,7 @@ pub const PERSON_ONLY: &[&str] = &[
     "desktop:grantminutes",
     "network:lan_discovery",
     "network:remote_ops",
+    "network:vault_sync",
     "jekt:tokenless_sends",
     "jekt:require_sealed",
     "turn_gate",

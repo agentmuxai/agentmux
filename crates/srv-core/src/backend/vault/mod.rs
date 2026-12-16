@@ -726,8 +726,11 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     if replaced && kind.name == "login" {
         change.tags.retain(|t| t != signins::APPROVED_USE);
     }
-    let kept = replaced.then(|| versions::of(&row, PERSON, "replaced"));
-    if replaced {
+    // A login's one-time code key is a second factor with no other copy: a different one replacing it is kept for 7 days
+    // like a replaced password, so a wrong key put on a login can be put back. The same key again changes nothing.
+    let key_replaced = kind.name == "login" && matches!((parts.0.get("totp"), change.parts.0.get("totp")), (Some(old), Some(new)) if old != new);
+    let kept = (replaced || key_replaced).then(|| versions::of(&row, PERSON, "replaced"));
+    if replaced || key_replaced {
         versions::prune(store);
     }
     let (was, was_fields) = (row.sealed.clone(), row.fields.clone());
@@ -759,7 +762,7 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     if let Err(e) = keep_one_default(store, kind.name, &changed.vault_id, &changed.id, &fields) {
         tracing::warn!(entry = %changed.id, error = %e, "vault: the new default card is saved, but another card still has the default flag");
     }
-    record(store, &changed.id, &label, PERSON, if replaced { "replaced" } else { "changed" }, &target, "done");
+    record(store, &changed.id, &label, PERSON, if replaced || key_replaced { "replaced" } else { "changed" }, &target, "done");
     Ok(())
 }
 

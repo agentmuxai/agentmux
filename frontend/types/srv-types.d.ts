@@ -1247,6 +1247,8 @@ declare global {
         /** Also read finished conversations into the history layer, on the private cloud route only. Default off. */
         "dreams:history"?: boolean;
         "dreams:lessons"?: boolean;
+        /** Agents whose Dreams passes wait for a person even in autonomous mode: their ids. Default none. */
+        "dreams:reviewfirst"?: string[];
         /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */
@@ -1302,6 +1304,7 @@ declare global {
         "conn:wshenabled"?: boolean;
         "network:lan_discovery"?: boolean;
         "network:remote_ops"?: boolean;
+        "network:vault_sync"?: boolean;
         "jekt:tokenless_sends"?: boolean;
         "jekt:require_sealed"?: boolean;
         "cloud:publishpresence"?: boolean;
