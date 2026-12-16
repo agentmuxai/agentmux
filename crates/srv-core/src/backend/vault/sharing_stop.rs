@@ -8,9 +8,9 @@
 //! - A Vault that arrived from another machine (a replica) loses its copy here: its entries and the Vault go.
 //! - A Vault made here (the origin) stays as it is, with its entries, and is no longer offered.
 //!
-//! The sync state is dropped first, in its own changes and before anything of the Vault, so that deleting the copy is never written
-//! into the log as a change made here; the mark that this machine declined the collection comes before the sharing record goes, so a
-//! step that fails part-way is done again by asking again.
+//! The sync state is dropped first, before anything of the Vault, so that deleting the copy is never written into the log as a change
+//! made here (a Vault with no membership chain is not looked at by a pass). The record that the Vault is shared goes last, so a step
+//! that fails part-way is done again by asking again.
 
 use rusqlite::{params, Connection};
 
@@ -62,19 +62,24 @@ pub fn stop(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -> Result
         ctx.chains.remove(&s.collection);
         forget_vault_sync(conn, &s.collection).map_err(db)?;
         declined::decline(conn, &s.collection, now_ms).map_err(db)?;
-        conn.execute("DELETE FROM db_vault_sharing WHERE vault_id = ?1", params![vault_id]).map_err(db)?;
         Ok(s)
     })
     .map_err(ShareError::Layer)??;
     let mut stopped = Stopped { collection: shared.collection, role: shared.role, entries_deleted: None };
     if shared.role == Role::Replica {
-        let mut deleted = 0;
-        for row in store.vault_list().map_err(|e| ShareError::Layer(e.to_string()))?.into_iter().filter(|r| r.vault_id == vault_id) {
-            super::delete(store, &row.id).map_err(ShareError::Layer)?;
-            deleted += 1;
+        // Every entry, the archived ones too: the Vault is not removed while it holds any.
+        let mut ids: Vec<String> = store.vault_list().map_err(|e| ShareError::Layer(e.to_string()))?.into_iter().filter(|r| r.vault_id == vault_id).map(|r| r.id).collect();
+        ids.extend(store.vault_archived_in(vault_id).map_err(|e| ShareError::Layer(e.to_string()))?);
+        for id in &ids {
+            super::delete(store, id).map_err(ShareError::Layer)?;
         }
-        super::vaults::remove(store, vault_id).map_err(ShareError::Layer)?;
-        stopped.entries_deleted = Some(deleted);
+        // A Vault already gone (an earlier try got that far) is not removed again.
+        if store.vault_info(vault_id).map_err(|e| ShareError::Layer(e.to_string()))?.is_some() {
+            super::vaults::remove(store, vault_id).map_err(ShareError::Layer)?;
+        }
+        stopped.entries_deleted = Some(ids.len());
     }
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    conn.execute("DELETE FROM db_vault_sharing WHERE vault_id = ?1", params![vault_id]).map_err(db)?;
     Ok(stopped)
 }
