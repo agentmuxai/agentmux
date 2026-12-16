@@ -231,7 +231,6 @@ fn target_for(w: &Waiting, ask: &Ask, alone: bool, logins: &[VaultRow]) -> Resul
         None if alone => (ask.entry.as_deref(), ask.site.as_deref(), ask.username.as_deref(), ask.label.as_deref()),
         None => (None, None, None, None),
     };
-    let given = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty());
     if let Some(entry) = given(entry) {
         return Ok(Target::Entry(entry.to_string()));
     }
@@ -247,12 +246,17 @@ fn target_for(w: &Waiting, ask: &Ask, alone: bool, logins: &[VaultRow]) -> Resul
         let label = given(label).map(str::to_string).unwrap_or_else(|| default_label(w, &origin));
         return Ok(Target::Code { site: origin, username: user, label });
     }
-    if site.is_none() && (given(username).is_some() || given(label).is_some()) {
+    if given(site).is_none() && (given(username).is_some() || given(label).is_some()) {
         return Err("a user name or a label goes with a site (the code-only login's origin) or an entry".to_string());
     }
     let candidates: Vec<VaultRow> = logins.iter().filter(|r| !no_card::holds_back_row(r)).cloned().collect();
     let (_, suggested) = code_import::fits_for(&candidates, &w.issuer, &w.account);
     Ok(if suggested.is_empty() { Target::Unplaced } else { Target::Entry(suggested) })
+}
+
+/// What the agent gave, trimmed; `None` when it gave nothing.
+fn given(v: Option<&str>) -> Option<&str> {
+    v.map(str::trim).filter(|v| !v.is_empty())
 }
 
 fn default_label(w: &Waiting, origin: &str) -> String {
