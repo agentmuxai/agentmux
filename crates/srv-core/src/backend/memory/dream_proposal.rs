@@ -84,6 +84,9 @@ pub struct Context<'a> {
     pub max_file_bytes: usize,
     /// The most operations an answer may carry.
     pub max_ops: usize,
+    /// A lessons pass (§5.6): it may add a note or rewrite one, and neither merge nor remove, because what it read is a
+    /// few moments of conversation, not the notes it would be tidying.
+    pub lessons: bool,
 }
 
 /// An operation that was dropped, and why. `index` is its place in the model's list.
@@ -321,6 +324,9 @@ fn existing<'a>(ctx: &'a Context, name: &str) -> Option<&'a MemoryFile> {
 fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, String> {
     if !matches!(w.op.as_str(), op::ADD | op::MERGE | op::REWRITE | op::REMOVE) {
         return Err(format!("unknown operation {:?}", clip(&w.op, 24)));
+    }
+    if ctx.lessons && !matches!(w.op.as_str(), op::ADD | op::REWRITE) {
+        return Err(format!("a lessons pass only adds and rewrites, not {}", w.op));
     }
     let names: Vec<&String> = std::iter::once(&w.file).chain(w.merged_from.iter()).collect();
     if let Some(bad) = names.iter().find(|n| !valid_name(n)) {

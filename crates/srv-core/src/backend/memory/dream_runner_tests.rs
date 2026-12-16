@@ -35,6 +35,7 @@ fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protec
         protected,
         caps: Caps::default(),
         max_file_bytes: 10_000,
+        lessons: false,
     }
 }
 
@@ -248,7 +249,7 @@ fn with_an_omitted_file() -> (Vec<MemoryFile>, Caps) {
     let mut fs = files();
     fs.push(MemoryFile { name: "notes.md".into(), hash: "h9".into(), text: "a long note. ".repeat(400) });
     let small = dream_prompt::build(
-        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[] },
+        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[], lessons: false },
         &Caps::default(),
     )
     .unwrap();
