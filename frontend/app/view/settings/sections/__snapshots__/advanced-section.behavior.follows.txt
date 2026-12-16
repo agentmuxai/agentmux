@@ -304,6 +304,313 @@
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "An agent with tasks waiting in its Kanban backlog gets a note after 2 minutes idle, once each time it goes idle"
     <div class="settings-subheader">
+      "Privacy level"
+    <div class="setting-row" id="setting-advanced.privacy.openrouter">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "OpenRouter"
+                <span class="ui-field-label-tail">
+                  "models"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="OpenRouter models" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.anthropic">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Anthropic API key"
+                <span class="ui-field-label-tail">
+                  "models"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Anthropic API key models" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.bedrock">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Bedrock"
+                <span class="ui-field-label-tail">
+                  "models"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Bedrock models" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.own">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Your own model"
+                <span class="ui-field-label-tail">
+                  "server"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Your own model server" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.claude">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Claude"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Claude" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.codex">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Codex"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Codex" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.gemini">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Gemini"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Gemini" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.agy">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Antigravity"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Antigravity" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.grok">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Grok"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Grok" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.muse">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Muse"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Muse" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.dsh">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "DeepSeek"
+                <span class="ui-field-label-tail">
+                  "Harness"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="DeepSeek Harness" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.copilot">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Copilot"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Copilot" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.pi">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Pi"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Pi" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.opencode">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "OpenCode"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="OpenCode" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.hermes">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Hermes"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Hermes" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="settings-subheader">
       "Sysinfo widget"
     <div class="setting-row" id="setting-advanced.sysinfo_sample_interval">
       <div class="ui-field ui-field--compact">
@@ -761,6 +1068,313 @@
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "An agent with tasks waiting in its Kanban backlog gets a note after 2 minutes idle, once each time it goes idle"
+    <div class="settings-subheader">
+      "Privacy level"
+    <div class="setting-row" id="setting-advanced.privacy.openrouter">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "OpenRouter"
+                <span class="ui-field-label-tail">
+                  "models"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="OpenRouter models" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.anthropic">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Anthropic API key"
+                <span class="ui-field-label-tail">
+                  "models"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Anthropic API key models" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.bedrock">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Bedrock"
+                <span class="ui-field-label-tail">
+                  "models"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Bedrock models" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.own">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Your own model"
+                <span class="ui-field-label-tail">
+                  "server"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Your own model server" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.claude">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Claude"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Claude" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.codex">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Codex"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Codex" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.gemini">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Gemini"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Gemini" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.agy">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Antigravity"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Antigravity" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.grok">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Grok"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Grok" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.muse">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Muse"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Muse" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.dsh">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "DeepSeek"
+                <span class="ui-field-label-tail">
+                  "Harness"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="DeepSeek Harness" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.copilot">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Copilot"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Copilot" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.pi">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Pi"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Pi" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.opencode">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "OpenCode"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="OpenCode" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
+    <div class="setting-row" id="setting-advanced.privacy.hermes">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                <span class="ui-field-label-tail">
+                  "Hermes"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div role="radiogroup" class="ui-segmented" aria-label="Hermes" aria-describedby="ui-field-desc-cl-N">
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+                  "Limited"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Trusted"
+                <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+                  "Private"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How far this is trusted with your material. Private stays on an account or machine you own. Trusted is a vendor you chose to give your work to. Limited is a provider you trust less: its agents get only the Global Memory entries you mark for limited providers. An agent takes the lower of its provider's and its route's level, from its next start. A vendor sign-in depends on your plan and its training setting, which AgentMux cannot read: lower it here if yours trains on your content. This narrows what AgentMux puts in an agent's context; it is not a sandbox, and an agent can still read files in its working folder."
     <div class="settings-subheader">
       "Sysinfo widget"
     <div class="setting-row" id="setting-advanced.sysinfo_sample_interval">
