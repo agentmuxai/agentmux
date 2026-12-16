@@ -2186,6 +2186,16 @@
           "description": "The most all agents together may spend through the Bedrock model route in a UTC day. When it is reached every agent on the route stops until the day ends or the cap is raised. Dollars a day. A value of 0, \"none\", \"unlimited\" or \"off\" is no cap; a negative or non-numeric value is ignored and the default applies.",
           "x-section": "Agents"
         },
+        "memory:share_with_limited": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "The ids of the Global Memory entries you marked to share with limited providers: an agent on a limited route or harness gets these and the entries AgentMux ships, and no other entry. Set it with the switch on each entry in Global Memory.",
+          "x-section": "Agents",
+          "x-unread": "read by the Global Memory filter through a constant, and written by the switch on each Global Memory entry"
+        },
         "model:privacy:openrouter": {
           "type": "string",
           "enum": [

@@ -56,7 +56,7 @@ fn startup_content_map_in(mstore: &Store, id_store: &Store, agent: &AgentDefinit
 /// Global Memory (minus Operator Config for another agent kind), then the
 /// agent's picked bundles in list order (SPEC_RENAME_KNOWLEDGE_TO_MEMORY_2026_10_06.md §3.6).
 fn startup_block(mstore: &Store, id_store: &Store, agent: &AgentDefinition) -> String {
-    let global = global_bundles(id_store, agent);
+    let global = global_bundles(mstore, id_store, agent);
     crate::backend::storage::join_startup_blocks(
         &crate::backend::storage::format_global_bundle_block(&global),
         &crate::backend::storage::format_agent_bundle_block(&crate::backend::storage::agent_picked_bundles(
@@ -65,8 +65,10 @@ fn startup_block(mstore: &Store, id_store: &Store, agent: &AgentDefinition) -> S
     )
 }
 
-fn global_bundles(id_store: &Store, agent: &AgentDefinition) -> Vec<crate::backend::storage::store::Bundle> {
-    crate::backend::operator_config_seed::global_bundles_for_agent(id_store.bundle_list_global().unwrap_or_default(), &agent.agent_type)
+/// Global Memory as `agent` is given it: for its kind and for the privacy level of its provider and route.
+fn global_bundles(mstore: &Store, id_store: &Store, agent: &AgentDefinition) -> Vec<crate::backend::storage::store::Bundle> {
+    let recipient = crate::backend::global_recipient::Recipient::for_agent(mstore, agent);
+    crate::backend::operator_config_seed::global_bundles_for_agent(id_store.bundle_list_global().unwrap_or_default(), &agent.agent_type, &recipient)
 }
 
 /// Whether AgentMux's startup text reaches the agent by file. A user-owned
@@ -108,7 +110,7 @@ pub(crate) fn launch_cost(
     let mut parts = Vec::new();
     if startup_file.is_some() {
         const VIA: &str = "startup_file";
-        for s in crate::backend::storage::global_bundle_sections(&global_bundles(id_store, agent)) {
+        for s in crate::backend::storage::global_bundle_sections(&global_bundles(mstore, id_store, agent)) {
             let kind = if s.is_system { "operator_config" } else { "workspace_global" };
             parts.push(part(kind, Some(&s.id), &s.name, &s.text, VIA));
         }
