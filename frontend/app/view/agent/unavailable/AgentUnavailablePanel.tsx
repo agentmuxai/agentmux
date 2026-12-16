@@ -292,7 +292,7 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
     onMount(() => {
         if (!root) return;
         // The tiers are the spec's pane widths, so measure the pane (the panel is the pane minus its
-        // margins, ~16 px): a 520 px pane reads medium, not narrow. CSS `zoom` scales the box, and the
+        // margins, ~16 px): a 520 px pane reads medium, not narrow, and a 640 px one wide. CSS `zoom` scales the box, and the
         // pane is laid out at 1/zoom of the width it shows at, so the zoom is divided out: the product of the
         // CSS zoom of the panel and its ancestors up to the pane (the pane's, times the chrome's the controls below the
         // conversation are drawn at), else the factor the pane publishes. A 520 px pane at 200% is 260 px of content and

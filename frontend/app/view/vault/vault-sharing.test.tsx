@@ -21,29 +21,29 @@ vi.mock("@/app/store/global", async (importOriginal) => ({
     getSettingsKeyAtom: (key: string) => () => (key === "network:vault_sync" ? sharingSetting() : undefined),
 }));
 const updateVault = vi.fn<(id: string, name: string, agents: unknown) => Promise<unknown>>();
+const allowJoin = vi.fn<(id: string, machine: string) => Promise<unknown>>();
 vi.mock("./vault-store", () => ({
     vaultList: () => vaults(),
     shareLan: (id: string) => shareLan(id),
     stopSync: (id: string) => stopSync(id),
+    allowJoin: (id: string, machine: string) => allowJoin(id, machine),
     removeMachine: (id: string, machine: string) => removeMachine(id, machine),
     updateVault: (id: string, name: string, agents: unknown) => updateVault(id, name, agents),
 }));
 
-import { VaultArrivalCards, VaultSharingSection, arrivedName } from "./vault-sharing";
+import { VaultArrivalCards, VaultJoinCards, VaultSharingSection, arrivedName } from "./vault-sharing";
 
 const here: VaultInfo = { id: "vault-w", name: "Work", agents: { mode: "all" }, entries: 2, label: "Work", sharing: null };
-const shared: VaultInfo = { ...here, sharing: { tier: "lan", role: "origin", from: "", machines: [], removed: false } };
+const shared: VaultInfo = { ...here, sharing: { tier: "lan", role: "origin", from: "", joins: [], machines: [], removed: false } };
 const arrived: VaultInfo = {
     id: "vault-r",
     name: "Work (from maple-laptop)",
     agents: { mode: "none" },
     entries: 2,
     label: "Work (from maple-laptop)",
-    sharing: { tier: "lan", role: "replica", from: "maple-laptop", machines: [], removed: false },
-};
-
-beforeEach(() => {
-    for (const f of [shareLan, stopSync, updateVault, removeMachine]) f.mockReset().mockResolvedValue({});
+    sharing: { tier: "lan", role: "replica", from: "maple-laptop", joins: [], machines: [], removed: false },
+};beforeEach(() => {
+    for (const f of [shareLan, stopSync, updateVault, allowJoin, removeMachine]) f.mockReset().mockResolvedValue({});
     setVaults([]);
     setSharingSetting(true);
 });
@@ -146,6 +146,39 @@ describe("the card for a Vault that arrived", () => {
     });
 });
 
+describe("a machine that asks to join a shared Vault", () => {
+    const asked: VaultInfo = { ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [{ machine: "3fa91c27d0aa", name: "studio-pc" }], machines: [], removed: false } };
+
+    it("is shown under the Vaults row with what it is and what it would be shown, and is allowed only by the person's yes", async () => {
+        setVaults([asked]);
+        render(() => <VaultJoinCards />);
+        expect(screen.getByText("studio-pc (3fa91c27) asks to join Work")).toBeTruthy();
+        expect(screen.getByText(/It is a machine of yours/)).toBeTruthy();
+        expect(allowJoin).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+        await waitFor(() => expect(allowJoin).toHaveBeenCalledWith("vault-w", "3fa91c27d0aa"));
+    });
+
+    it("is hidden by Not now without being allowed, and shows a refusal the host gives", async () => {
+        setVaults([asked]);
+        render(() => <VaultJoinCards />);
+        fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+        expect(screen.queryByText(/asks to join/)).toBeNull();
+        expect(allowJoin).not.toHaveBeenCalled();
+        cleanup();
+        allowJoin.mockRejectedValue(new Error("that machine is no longer asking to join"));
+        render(() => <VaultJoinCards />);
+        fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+        await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("no longer asking"));
+    });
+
+    it("has no card when nothing waits", () => {
+        setVaults([shared, arrived]);
+        render(() => <VaultJoinCards />);
+        expect(screen.queryByText(/asks to join/)).toBeNull();
+    });
+});
+
 describe("the machines in a shared Vault", () => {
     const two: VaultInfo = {
         ...shared,
@@ -153,6 +186,7 @@ describe("the machines in a shared Vault", () => {
             tier: "lan",
             role: "origin",
             from: "",
+            joins: [],
             removed: false,
             machines: [
                 { id: "aaaa1111bbbb", name: "maple-laptop", here: true },
@@ -204,7 +238,7 @@ describe("the machines in a shared Vault", () => {
         render(() => <VaultSharingSection vaultId="vault-w" />);
         expect(screen.queryByText("Machines in Work")).toBeNull();
         cleanup();
-        setVaults([{ ...arrived, sharing: { tier: "lan", role: "replica", from: "maple-laptop", machines: [], removed: true } }]);
+        setVaults([{ ...arrived, sharing: { tier: "lan", role: "replica", from: "maple-laptop", joins: [], machines: [], removed: true } }]);
         render(() => <VaultSharingSection vaultId="vault-r" />);
         expect(screen.getByText(/This computer was removed from Work\. It keeps what it had and receives nothing new/)).toBeTruthy();
     });

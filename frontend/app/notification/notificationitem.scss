@@ -273,6 +273,15 @@
         --error-color: var(--inverse-error-color);
         --accent-color: var(--inverse-accent-color);
         --accent-fg-color: var(--inverse-accent-fg-color);
+        // A line button's rest line is a :root token built from the theme's own colours, so re-pointing the colour
+        // above does not reach it: it stayed a faint line of the theme's accent and the button read as text. The
+        // lines are built here from the inverse colours, stronger than the theme's, because the fill is off.
+        --ui-line-accent: color-mix(in srgb, var(--inverse-accent-color) 55%, transparent);
+        --ui-line-danger: color-mix(in srgb, var(--inverse-error-color) 60%, transparent);
+        // The neutral button's rest line is the theme's border (a light line meant for a dark surface) and its
+        // hover line a faint accent: both are drawn from the card's own colours here.
+        --border-color: color-mix(in srgb, var(--inverse-text-color) 45%, transparent);
+        --accent-line: color-mix(in srgb, var(--inverse-accent-color) 55%, transparent);
     }
 
     // The message and the countdown are read on the inverted surface too, so they take its secondary colour at
