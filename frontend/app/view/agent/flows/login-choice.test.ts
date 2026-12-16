@@ -18,7 +18,10 @@ describe("Pi's sign-in choices", () => {
     const pi = PROVIDERS.pi;
 
     it("offer the OAuth providers Pi signs in to, each with its own login and check", () => {
-        const choices = pi.loginChoices ?? [];
+        const all = pi.loginChoices ?? [];
+        // OpenRouter is the one row with no sign-in, only a key: it runs no login.
+        expect(all.filter((c) => c.keyOnly).map((c) => c.id)).toEqual(["openrouter"]);
+        const choices = all.filter((c) => !c.keyOnly);
         expect(choices.map((c) => c.id)).toEqual(["anthropic", "openai-codex", "github-copilot"]);
         for (const c of choices) {
             expect(c.loginArgs).toEqual(["auth", "login", "--no-browser", c.id]);
