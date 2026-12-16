@@ -24,6 +24,10 @@ pub fn register_all() {
         "os_prompt_answer",
         Arc::new(|state, request| Box::pin(async move { crate::server::browser_permission::grant_after_countdown(&state, &request.id) })),
     );
+    window::register_default_runner(
+        "vault_place_add",
+        Arc::new(|state, request| Box::pin(async move { crate::server::vault_place_hold::run_after_countdown(&state, &request.id).await })),
+    );
     window::register_default_runner("widget_install", Arc::new(|state, request| Box::pin(widget_install(state, request))));
     window::register_default_runner(
         "resume_agent_browsing",

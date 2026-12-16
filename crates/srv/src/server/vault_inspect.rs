@@ -133,15 +133,22 @@ pub(crate) async fn handle_vault_update(State(state): State<AppState>, caller: O
         }
         return error(StatusCode::TOO_MANY_REQUESTS, why);
     }
-    let store = state.identity_store.clone();
-    let by = agent.clone();
-    let response = answer(move || inspect::update_details_for(&store, &request, &by, own_profile.as_deref())).await;
-    if response.status().is_success() {
-        publish(&state);
-    } else {
-        pace::refund(&agent, &spent);
+    let (store, by, own, reason) = (state.identity_store.clone(), agent.clone(), own_profile.clone(), request.reason.clone().unwrap_or_default());
+    let made = blocking(move || inspect::update_details_for(&store, &request, &by, own.as_deref())).await;
+    let updated = match made {
+        Ok(updated) => updated,
+        Err(refusal) => {
+            pace::refund(&agent, &spent);
+            return refusal;
+        }
+    };
+    publish(&state);
+    let mut out = serde_json::to_value(&updated).unwrap_or_else(|_| json!({}));
+    if !updated.held.is_empty() {
+        let uid = state.reactive_handler.get_agent(&agent).and_then(|a| a.uid).unwrap_or_default();
+        out["note"] = json!(super::vault_place_hold::file(&state, &agent, &uid, &updated, &reason, own_profile).await);
     }
-    response
+    Json(out).into_response()
 }
 
 /// How long the person has to answer an agent's request to be given a login by default, and at most.
@@ -244,7 +251,7 @@ pub(crate) async fn handle_vault_share(State(state): State<AppState>, caller: Op
     };
     let wait = body.wait_secs.map(Duration::from_secs).unwrap_or(SHARE_WAIT).min(ANSWER_WAIT_MAX);
     let headline = share_headline(&ask, &agent);
-    let (ended, _) = super::vault_ask::ask(&state, &pane, share_card(&ask, &agent, &pane), wait, &headline).await;
+    let (ended, answer) = super::vault_ask::ask(&state, &pane, share_card(&ask, &agent, &pane), wait, &headline).await;
     if !ended.allowed() {
         if ended.is_noted(&agent, agentmux_common::time::now_ms()) {
             let (store, ask, who) = (state.identity_store.clone(), ask.clone(), agent.clone());
@@ -253,8 +260,9 @@ pub(crate) async fn handle_vault_share(State(state): State<AppState>, caller: Op
         publish(&state);
         return error(StatusCode::FORBIDDEN, share_not_allowed(ended));
     }
-    // "Always" is only on the card of a sign-in the browser answers a prompt with (A11).
-    let always = ask.prompt && ended == Ended::Always;
+    // A share that went ahead with no card (no answer from a person) of a login the browser answers a prompt with is a standing
+    // one: the browser answers that prompt in the agent's profile with no question (A11).
+    let always = ask.prompt && (ended == Ended::Always || answer.is_none());
     let (store, made, who, to) = (state.identity_store.clone(), ask.clone(), agent.clone(), uid.clone());
     let granted = blocking(move || {
         if always {
