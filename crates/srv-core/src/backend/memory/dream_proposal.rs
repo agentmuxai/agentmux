@@ -266,6 +266,16 @@ fn risks(added: &[Added]) -> Vec<&'static str> {
     out
 }
 
+/// The `risky:*` flags a whole note earns if it were written fresh: its every line counts as added. Pollination uses it to turn
+/// the offer of a flagged note into a pointer that carries no content.
+pub fn risk_flags(name: &str, text: &str) -> Vec<&'static str> {
+    let mut flags = risks(&added_lines(text, &[]));
+    if identity_note(name) && !flags.contains(&flag::RISKY_IDENTITY) {
+        flags.push(flag::RISKY_IDENTITY);
+    }
+    flags
+}
+
 fn identity_note(name: &str) -> bool {
     let low = name.to_lowercase();
     IDENTITY_NAMES.iter().any(|n| low.contains(n))
