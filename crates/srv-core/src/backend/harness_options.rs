@@ -238,7 +238,10 @@ pub fn switches_to_apply(options: &Options, choice: Option<&Value>) -> Vec<(Stri
     out
 }
 
-/// The models each harness last reported, by provider id.
+/// Between a provider id and the sign-in its list came from, in the registry's keys (`agy#vertex`).
+const SIGN_IN_SEP: char = '#';
+
+/// The models each harness last reported, by provider id and sign-in.
 #[derive(Debug, Default)]
 pub struct Registry {
     models: HashMap<String, Vec<CatalogModel>>,
@@ -266,8 +269,27 @@ impl Registry {
         true
     }
 
+    /// What `provider`'s harness lists: the models of every sign-in it was seen on (`record_for`), each once, the first list's
+    /// order first. An agy agent on Vertex lists models another agy sign-in does not, so one sign-in's list must not stand for
+    /// the others.
     pub fn models(&self, provider: &str) -> Vec<CatalogModel> {
-        self.models.get(provider).cloned().unwrap_or_default()
+        let prefix = format!("{provider}{SIGN_IN_SEP}");
+        let mut keys: Vec<&String> = self.models.keys().filter(|k| k.as_str() == provider || k.starts_with(&prefix)).collect();
+        keys.sort();
+        let mut out: Vec<CatalogModel> = Vec::new();
+        for key in keys {
+            for model in &self.models[key] {
+                match out.iter_mut().find(|seen| seen.id == model.id) {
+                    Some(seen) if seen.efforts.is_empty() => {
+                        seen.efforts = model.efforts.clone();
+                        seen.default_effort = seen.default_effort.take().or_else(|| model.default_effort.clone());
+                    }
+                    Some(_) => {}
+                    None => out.push(model.clone()),
+                }
+            }
+        }
+        out
     }
 
     fn to_json(&self) -> String {
@@ -305,7 +327,32 @@ pub fn record(provider: &str, models: Vec<CatalogModel>) {
     }
 }
 
-/// The models `provider`'s harness last reported; empty when none has yet.
+/// The sign-in an ACP harness runs on, as its list of models depends on it: only agy's differ (its own sign-in, a Gemini API key, or
+/// Google Cloud's Application Default Credentials for Vertex), and `""` is the default for every other.
+pub fn sign_in_of(provider: &str, env: &HashMap<String, String>) -> &'static str {
+    if provider != "agy" {
+        return "";
+    }
+    let adc = env.get("AGY_ADC_AUTH").is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+    if adc {
+        "vertex"
+    } else if env.get("GEMINI_API_KEY").is_some_and(|v| !v.trim().is_empty()) {
+        "key"
+    } else {
+        ""
+    }
+}
+
+/// [`record`] for the models `provider`'s harness reported on `sign_in` (`sign_in_of`): each sign-in keeps its own list, so a
+/// session on one does not replace what another reported.
+pub fn record_for(provider: &str, sign_in: &str, models: Vec<CatalogModel>) {
+    if sign_in.is_empty() {
+        return record(provider, models);
+    }
+    record(&format!("{provider}{SIGN_IN_SEP}{sign_in}"), models);
+}
+
+/// The models `provider`'s harness last reported, on every sign-in; empty when none has yet.
 pub fn models_for(provider: &str) -> Vec<CatalogModel> {
     with_registry(|r| r.models(provider))
 }
@@ -555,6 +602,29 @@ mod tests {
         assert_eq!(registry.models("grok").iter().find(|m| m.id == "grok-4.5").unwrap().efforts, ["high", "medium", "low"]);
         assert!(!registry.record("grok", Vec::new()), "an empty list never replaces one");
         assert!(registry.models("pi").is_empty());
+    }
+
+    #[test]
+    fn each_sign_in_keeps_its_own_list_and_the_provider_offers_all_of_them() {
+        let model = |id: &str| CatalogModel { id: id.into(), display_name: id.into(), ..Default::default() };
+        let mut registry = Registry::default();
+        registry.record("agy", vec![model("gemini-4-hydrogen")]);
+        registry.record("agy#vertex", vec![model("gemini-4-carbon"), model("gemini-4-neon"), model("gemini-4-hydrogen")]);
+        // A later session on the first sign-in does not take the Vertex agent's models away.
+        registry.record("agy", vec![model("gemini-4-hydrogen"), model("gemini-3.5-flash")]);
+        let ids: Vec<String> = registry.models("agy").into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-4-carbon", "gemini-4-neon"]);
+        assert!(registry.models("ag").is_empty(), "a provider whose id is the start of another's is not it");
+    }
+
+    #[test]
+    fn only_agys_sign_in_changes_its_list() {
+        let env = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
+        assert_eq!(sign_in_of("agy", &env(&[("AGY_ADC_AUTH", "true")])), "vertex");
+        assert_eq!(sign_in_of("agy", &env(&[("GEMINI_API_KEY", "x")])), "key");
+        assert_eq!(sign_in_of("agy", &env(&[("GEMINI_API_KEY", " ")])), "");
+        assert_eq!(sign_in_of("agy", &env(&[])), "");
+        assert_eq!(sign_in_of("grok", &env(&[("AGY_ADC_AUTH", "true")])), "");
     }
 
     #[test]
