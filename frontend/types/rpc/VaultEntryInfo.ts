@@ -28,7 +28,7 @@ grants: Array<string>, tail: string,
 /**
  * Earlier values kept for 7 days, which the person can put back.
  */
-versions: number, 
+versions: number, conflicts?: number, 
 /**
  * The newest check of the entry's machine copy (`source_link`) against its value; absent when the entry has no
  * link, or the place it names now was never checked.

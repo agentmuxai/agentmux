@@ -195,6 +195,9 @@ pub struct VaultEntryInfo {
     pub tail: String,
     /// Earlier values kept for 7 days, which the person can put back.
     pub versions: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub conflicts: Option<u32>,
     /// The newest check of the entry's machine copy (`source_link`) against its value; absent when the entry has no
     /// link, or the place it names now was never checked.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1093,6 +1096,7 @@ pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<Strin
     let mut grants = store.vault_grants().map_err(|e| e.to_string())?;
     versions::prune(store);
     let counts = store.vault_version_counts().map_err(|e| e.to_string())?;
+    let conflicts = store.vault_kept_counts(versions::KEPT_PREFIX).map_err(|e| e.to_string())?;
     let mut links = link_ids(store, &rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>())?;
     let key = if rows.is_empty() { Ok(None) } else { seal::key(false).map(Some) };
     let mut problem = key.as_ref().err().cloned();
@@ -1119,6 +1123,7 @@ pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<Strin
             section: kind.section,
             grants: grants.remove(&row.id).unwrap_or_default(),
             versions: counts.get(&row.id).filter(|(created, _)| *created == row.created_at).map(|(_, n)| *n).unwrap_or(0),
+            conflicts: conflicts.get(&row.id).filter(|(created, _)| *created == row.created_at).map(|(_, n)| *n),
             link_id: links.remove(&row.id),
             id: row.id,
             kind: row.kind,

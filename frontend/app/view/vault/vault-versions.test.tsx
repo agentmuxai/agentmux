@@ -12,7 +12,12 @@ import type { VaultVersionInfo } from "@/types/rpc/VaultVersionInfo";
 
 const loadVersions = vi.fn<(id: string) => Promise<VaultVersionInfo[]>>();
 const restoreVersion = vi.fn<(id: string, seq: number) => Promise<unknown>>();
-vi.mock("./vault-store", () => ({ loadVersions: (id: string) => loadVersions(id), restoreVersion: (id: string, seq: number) => restoreVersion(id, seq) }));
+const keepCurrent = vi.fn<(id: string, seq: number) => Promise<unknown>>();
+vi.mock("./vault-store", () => ({
+    loadVersions: (id: string) => loadVersions(id),
+    restoreVersion: (id: string, seq: number) => restoreVersion(id, seq),
+    keepCurrent: (id: string, seq: number) => keepCurrent(id, seq),
+}));
 
 import { VaultVersionsDialog } from "./vault-versions";
 
@@ -33,12 +38,13 @@ const key: VaultEntryInfo = {
     last_used_at: 0,
 };
 
-const earlier: VaultVersionInfo = { seq: 7, replaced_at: Date.now() - 60_000, replaced_by: "you", how: "replaced", tail: "a1B3", state: "previous" };
+const earlier: VaultVersionInfo = { seq: 7, replaced_at: Date.now() - 60_000, replaced_by: "you", how: "replaced", tail: "a1B3", state: "previous", restorable: true };
 
 describe("Earlier values", () => {
     beforeEach(() => {
         loadVersions.mockReset();
         restoreVersion.mockReset();
+        keepCurrent.mockReset();
     });
     afterEach(cleanup);
 
@@ -94,5 +100,56 @@ describe("Earlier values", () => {
         loadVersions.mockResolvedValue([]);
         render(() => <VaultVersionsDialog entry={key} onClose={() => {}} />);
         await screen.findByText("No earlier value is kept.");
+    });
+    const conflict: VaultVersionInfo = { ...earlier, seq: 12, how: "synced", replaced_by: "maple-laptop", state: "kept: changed on maple-laptop at the same time" };
+
+    it("lists a conflict first, says why it was kept, and offers Keep this and Keep that instead of Restore", async () => {
+        loadVersions.mockResolvedValue([earlier, conflict]);
+        render(() => <VaultVersionsDialog entry={key} onClose={() => {}} />);
+        const row = await waitFor(() => {
+            const el = document.querySelector<HTMLElement>('[data-seq="12"]');
+            if (!el) throw new Error("not listed yet");
+            return el;
+        });
+        expect(document.querySelector(".vault-version")?.getAttribute("data-seq")).toBe("12");
+        expect(row.textContent).toContain("Conflict: Changed on maple-laptop at the same time.");
+        expect(row.textContent).toContain("•••• a1B3");
+        expect(row.textContent).not.toContain("Restore");
+        expect(screen.getAllByRole("button", { name: /Keep this|Keep that/ })).toHaveLength(2);
+        expect(document.querySelector('[data-seq="7"]')?.textContent).toContain("Restore");
+    });
+
+    it("keeps that value by putting it back, which needs no question", async () => {
+        loadVersions.mockResolvedValueOnce([conflict]).mockResolvedValueOnce([]);
+        restoreVersion.mockResolvedValue({});
+        render(() => <VaultVersionsDialog entry={key} onClose={() => {}} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Keep that" }));
+        await screen.findByText("No earlier value is kept.");
+        expect(restoreVersion).toHaveBeenCalledWith("api-key-openai", 12);
+        expect(keepCurrent).not.toHaveBeenCalled();
+    });
+
+    it("keeps this value only after the question in its own row, which says the other value is gone for good", async () => {
+        loadVersions.mockResolvedValueOnce([conflict]).mockResolvedValueOnce([]);
+        keepCurrent.mockResolvedValue({});
+        render(() => <VaultVersionsDialog entry={key} onClose={() => {}} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Keep this" }));
+        const asked = await waitFor(() => {
+            const el = document.querySelector<HTMLElement>('[data-seq="12"] .ui-confirm-panel');
+            if (!el) throw new Error("no question yet");
+            return el;
+        });
+        expect(asked.textContent).toContain("gone for good");
+        expect(keepCurrent).not.toHaveBeenCalled();
+        fireEvent.click(Array.from(asked.querySelectorAll("button")).find((b) => b.textContent === "Keep this")!);
+        await screen.findByText("No earlier value is kept.");
+        expect(keepCurrent).toHaveBeenCalledWith("api-key-openai", 12);
+    });
+
+    it("offers only Keep this for a conflict that kept a delete, which holds no value", async () => {
+        loadVersions.mockResolvedValue([{ ...conflict, tail: "", restorable: false, state: "kept: deleted on maple-laptop while it was changed elsewhere" }]);
+        render(() => <VaultVersionsDialog entry={key} onClose={() => {}} />);
+        await screen.findByRole("button", { name: "Keep this" });
+        expect(screen.queryByRole("button", { name: "Keep that" })).toBeNull();
     });
 });
