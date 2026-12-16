@@ -90,3 +90,16 @@ describe("an API key in place of the sign-in", () => {
         await waitFor(() => expect(onUseSaved).toHaveBeenCalled());
     });
 });
+
+describe("a provider that takes only a key", () => {
+    const OPENROUTER: LoginSubject = { label: "OpenRouter", harness: "Pi", apiKeyService: "openrouter", keyOnly: true };
+
+    it("opens the key box at once, says it is a key and not a sign-in, and offers no way back to a browser", () => {
+        panel(OPENROUTER, { onSave: async () => null, onUseSaved: async () => null });
+        expect(screen.getByText(/Sign in to OpenRouter/)).toBeTruthy();
+        expect(screen.getByText(/takes an API key, not a sign-in/)).toBeTruthy();
+        expect(screen.getByLabelText(/OpenRouter API key/)).toBeTruthy();
+        expect(screen.queryByText("Use an API key instead")).toBeNull();
+        expect(screen.queryByText("Back to the browser sign-in")).toBeNull();
+    });
+});

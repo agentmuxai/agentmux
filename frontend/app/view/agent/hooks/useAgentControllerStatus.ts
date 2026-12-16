@@ -605,6 +605,13 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
         dispatch({ type: "LoginStepReported", id, ...s });
     };
     try {
+        // A provider with only a key (OpenRouter) has no sign-in to run: the panel's key box is the whole flow, and saving
+        // a key (or Cancel) ends it, as it ends a sign-in.
+        if (choice?.keyOnly) {
+            step({ step: "cli-ready" });
+            while (!isCancelled(c)) await sleep(300);
+            return;
+        }
         const cliPath = await loginCliPath(c, prov, via, id, step);
         if (cliPath === null) return;
         step({ step: "cli-ready" });

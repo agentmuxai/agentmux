@@ -27,7 +27,8 @@ export interface LoginKeyEntryProps {
 }
 
 export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
-    const [open, setOpen] = createSignal(false);
+    // A provider with no sign-in has nothing else to offer: its key box is open from the start.
+    const [open, setOpen] = createSignal(props.subject.keyOnly === true);
     const [value, setValue] = createSignal("");
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
@@ -97,9 +98,11 @@ export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
                             {t("login.keySave")}
                         </Button>
                     </div>
-                    <Button className="grey" onClick={() => setOpen(false)}>
-                        {t("login.keyBack")}
-                    </Button>
+                    <Show when={!props.subject.keyOnly}>
+                        <Button className="grey" onClick={() => setOpen(false)}>
+                            {t("login.keyBack")}
+                        </Button>
+                    </Show>
                 </Show>
                 <Show when={!open() && error()}>
                     <div class="in-app-login-hint">{error()}</div>
