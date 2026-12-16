@@ -11,7 +11,7 @@
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
 import { isSectionMeta, movedMeta, retiredSection, sectionKeyOf } from "@/app/store/pane-sections";
 import { isLightTheme } from "@/app/menu/base-menus";
-import { activeThemeId, resolveCssValue, themeTokens, windowOpacity } from "@/app/themes/theme-tokens";
+import { activeThemeId, scopeTokenValue, themeTokens } from "@/app/themes/theme-tokens";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { StatusLook, StatusTone } from "./widget-panes";
 
@@ -102,28 +102,7 @@ export type BridgeReply = { result: unknown } | { error: { code: number; message
 const ok = (result: unknown = {}): BridgeReply => ({ result });
 const fail = (code: number, message: string, data?: unknown): BridgeReply => ({ error: { code, message, ...(data ? { data } : {}) } });
 
-/** The value one of a pane scope's own custom properties resolves to, from the element's inline style (no computed style). */
-function scopedToken(scope: Element, name: string, appTokens: Readonly<Record<string, string>>): string | undefined {
-    const style = (scope as HTMLElement).style;
-    if (!style) return undefined;
-    const raw = style.getPropertyValue(name).trim();
-    if (!raw) return undefined;
-    const resolve = (value: string, depth: number): string =>
-        resolveCssValue(
-            value,
-            (token) => {
-                if (token === "--window-opacity") return windowOpacity();
-                const inline = style.getPropertyValue(token).trim();
-                if (inline) return resolve(inline, depth + 1);
-                return appTokens[token];
-            },
-            depth
-        );
-    return resolve(raw, 0);
-}
-
-/**
- * The colors and fonts a widget's CSS variables carry (§6.3 `Theme`), from the generated token table (SPEC_INSTANT_THEME_SWITCH
+/** The colors and fonts a widget's CSS variables carry (§6.3 `Theme`), from the generated token table (SPEC_INSTANT_THEME_SWITCH
  * §4.4) rather than a probe element and a computed-style read per token: `scope` is its pane's frame, which carries the
  * pane's backdrop as inline custom properties when it has one (docs/specs/SPEC_PANE_BACKGROUND_THEMES_2026_11_15.md §7.5),
  * so a widget in a pane with a backdrop gets the backdrop's colors and its side as `mode`. Without a scope, or in a pane
@@ -138,7 +117,7 @@ export function bridgeTheme(
     const appTokens = themeTokens(theme);
     const token = (name: string, fallback: string): string => {
         if (scope) {
-            const scoped = scopedToken(scope, name, appTokens);
+            const scoped = scopeTokenValue(scope, name, appTokens);
             if (scoped !== undefined) return scoped;
         }
         const value = appTokens[name];

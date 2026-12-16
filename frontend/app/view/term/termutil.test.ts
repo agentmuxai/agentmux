@@ -104,5 +104,6 @@ describe("termViewName", () => {
         expect(termViewName({ controller: "cmd" } as any)).toBe("");
         expect(termViewName({} as any)).toBe("Terminal");
         expect(termViewName(undefined)).toBe("Terminal");
+        expect(termViewName({ "cmd:env": { AGENTMUX_AGENT_ID: "terminal" } } as any)).toBe("Terminal");
     });
 });

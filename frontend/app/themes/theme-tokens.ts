@@ -206,3 +206,30 @@ export function activeThemeId(): string {
 export function activeThemeToken(name: string): string | undefined {
     return themeTokens(activeThemeId())[name];
 }
+
+/**
+ * One of a pane scope's own custom properties (`scope` is its `[data-backdrop]` frame, whose inline style carries
+ * the backdrop's tokens), resolved through its `var()` chain and the app token table, with no computed-style read.
+ */
+export function scopeTokenValue(
+    scope: Element,
+    name: string,
+    appTokens: Readonly<Record<string, string>> = themeTokens(activeThemeId())
+): string | undefined {
+    const style = (scope as HTMLElement).style;
+    if (!style) return undefined;
+    const raw = style.getPropertyValue(name).trim();
+    if (!raw) return undefined;
+    const resolve = (value: string, depth: number): string =>
+        resolveCssValue(
+            value,
+            (token) => {
+                if (token === WINDOW_OPACITY) return windowOpacity();
+                const inline = style.getPropertyValue(token).trim();
+                if (inline) return resolve(inline, depth + 1);
+                return appTokens[token];
+            },
+            depth
+        );
+    return resolve(raw, 0);
+}

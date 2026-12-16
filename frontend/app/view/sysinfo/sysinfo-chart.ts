@@ -11,7 +11,7 @@
 
 import type { AlignedData } from "uplot";
 
-import { activeThemeToken } from "@/app/themes/theme-tokens";
+import { activeThemeId, activeThemeToken, scopeTokenValue, themeTokens } from "@/app/themes/theme-tokens";
 import type { DataItem } from "./sysinfo-types";
 import { computeAutoMaxY, formatTimeTick, resolveDomainBound } from "./sysinfo-util";
 
@@ -160,9 +160,16 @@ export function withAlpha(color: string, alpha: number): string {
 export function resolveCssColor(el: Element, color: string): string {
     const m = /^var\(\s*(--[\w-]+)\s*(?:,\s*([^)]+))?\)$/.exec(color.trim());
     if (!m) return color;
-    // An inline value on the element wins (tests, a pane scope); otherwise the settled theme's token table
+    // An inline value on the element wins; then the pane's backdrop scope on its nearest [data-backdrop] ancestor
+    // (which remaps tokens such as --grey-text-color to the backdrop's ink); then the settled theme's token table
     // (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4: no getComputedStyle in the theme path).
     const inline = (el as HTMLElement).style?.getPropertyValue(m[1]).trim();
-    const value = inline || activeThemeToken(m[1]) || "";
+    if (inline) return inline;
+    const scope = el.closest?.("[data-backdrop]");
+    if (scope) {
+        const scoped = scopeTokenValue(scope, m[1], themeTokens(activeThemeId()));
+        if (scoped !== undefined) return scoped;
+    }
+    const value = activeThemeToken(m[1]) || "";
     return value || m[2]?.trim() || color;
 }
