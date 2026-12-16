@@ -141,6 +141,7 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(super::lock::SCHEMA)?;
     conn.execute_batch(super::chain_store::SCHEMA)?;
+    conn.execute_batch(super::declined::SCHEMA)?;
     conn.execute_batch(super::keys::SCHEMA)
 }
 
@@ -320,6 +321,13 @@ pub fn vector(conn: &Connection, collection: &str) -> rusqlite::Result<Vector> {
     let mut stmt = conn.prepare("SELECT origin, MAX(seq) FROM db_sync_log WHERE collection = ?1 GROUP BY origin")?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
     rows.collect()
+}
+
+/// Whether the peer holds more of this machine's own records than this machine does: the peer's highest sequence for
+/// `me` is above this machine's own. Only a restore from a backup, or a copy of the data folder brought back, does that:
+/// the machine's later records were lost here and live on in the peer.
+pub fn rewound(me: &str, mine: &Vector, theirs: &Vector) -> bool {
+    theirs.get(me).copied().unwrap_or(0) > mine.get(me).copied().unwrap_or(0)
 }
 
 fn insert_log(conn: &Connection, rec: &Record) -> rusqlite::Result<()> {

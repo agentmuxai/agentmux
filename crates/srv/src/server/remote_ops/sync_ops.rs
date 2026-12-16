@@ -23,9 +23,15 @@ use crate::backend::user_sync::lock::{self, Lock, LEASE_MS};
 use crate::backend::user_sync::keys::{SqlKeys, StoreKeys};
 use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, Me, MembersAns, MembersReq, OpError, Proof, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::{chain_store, log};
+use crate::server::reactive::lan_continuity::{instance_trust, Path};
 
-/// How long a peer's pin must have been held here before a join may go ahead without a person.
-pub(super) const MIN_PIN_AGE_MS: i64 = 10 * 60 * 1000;
+/// Whether the install that vouches for a caller is the person's own by a proof that names the person: the signed-in
+/// account's directory, or a pairing as their own machine (by code or by hand). A pin that was merely seen, or held for
+/// a while, proves nothing about who owns the machine, so it never counts, for any kind of collection
+/// (docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md section 2.1).
+pub(super) fn proves_the_person(trust: &Result<Path, String>) -> bool {
+    matches!(trust, Ok(Path::AccountDirectory | Path::Paired))
+}
 
 /// What the transport proved about the caller, as the layer's join check needs it.
 struct LanProof(bool);
@@ -69,7 +75,7 @@ fn failed(what: impl std::fmt::Display) -> RemoteRefusal {
 /// Everything an op needs from this machine, then `f`: this install's identity, the computer's lock, the chains read
 /// back from the store and the caller's proof. The store stays locked for as long as `f` runs and no longer, so `f`
 /// never waits on another machine (that one may be asking this one for the same store).
-pub(super) fn with_ctx<R>(store: &Store, wan: &WanIdentityStore, pinned_since: Option<i64>, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, RemoteRefusal> {
+pub(super) fn with_ctx<R>(store: &Store, wan: &WanIdentityStore, proven: bool, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, RemoteRefusal> {
     let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(failed)?;
     let now = agentmux_common::time::now_ms();
     let conn = store.conn().lock().map_err(|_| failed("the store is busy"))?;
@@ -80,7 +86,7 @@ pub(super) fn with_ctx<R>(store: &Store, wan: &WanIdentityStore, pinned_since: O
     let mut pending = chain_store::load_pending(&conn).map_err(|e| failed(format!("the waiting joins are not readable: {e:?}")))?;
     let keystore = SqlKeys(&conn);
     let keys = StoreKeys { store: &keystore, wan_public: me.public_key, wan_seed: me.private_key };
-    let proof = LanProof(pinned_since.is_some_and(|since| now - since >= MIN_PIN_AGE_MS));
+    let proof = LanProof(proven);
     let answer = {
         let mut ctx = Ctx {
             conn: &conn,
@@ -104,11 +110,11 @@ fn exec<Req, Ans>(
     store: &Store,
     wan: &WanIdentityStore,
     machine: &str,
-    pinned_since: Option<i64>,
+    proven: bool,
     req: Req,
     run: impl FnOnce(&mut Ctx, &str, Req) -> Result<Ans, OpError>,
 ) -> Result<Ans, RemoteRefusal> {
-    with_ctx(store, wan, pinned_since, |ctx| run(ctx, machine, req).map_err(refusal))?
+    with_ctx(store, wan, proven, |ctx| run(ctx, machine, req).map_err(refusal))?
 }
 
 async fn run<Req, Ans>(
@@ -128,9 +134,9 @@ where
     let req: Req = parse(op, params)?;
     let store = state.id_store.clone();
     let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| failed("this install has no identity yet"))?;
-    let pinned_since = state.mstore.lan_peer_pubkey_pin_since(&caller.slug).ok().flatten().map(|(_, at)| at);
+    let proven = proves_the_person(&instance_trust(state, &caller.instance_id).await);
     let machine = caller.instance_id.clone();
-    let answer = tokio::task::spawn_blocking(move || exec(&store, &wan, &machine, pinned_since, req, f))
+    let answer = tokio::task::spawn_blocking(move || exec(&store, &wan, &machine, proven, req, f))
         .await
         .map_err(|e| failed(format!("{op} did not finish: {e}")))??;
     serde_json::to_value(answer).map_err(failed)

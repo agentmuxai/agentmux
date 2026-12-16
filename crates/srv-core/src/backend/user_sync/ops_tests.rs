@@ -291,12 +291,15 @@ fn a_join_without_a_person_needs_the_policy_the_kind_and_a_proven_caller() {
     a.proven = false;
     let req = JoinReq { collection: C.into(), subject: b.subject.clone() };
     assert_eq!(ops::join(&mut a.ctx(), &b.id, &req), Ok(Joined::Pending), "not proven: a person confirms");
-    a.proven = true;
-    // A Vault never joins without a person yet, whatever its policy says.
+    // A Vault joins without a person under the same three conditions as a board: its policy, its kind and a proven caller.
     a.found("vault.1", "vault", Policy::AutoProven);
     let vault = JoinReq { collection: "vault.1".into(), subject: b.subject.clone() };
-    assert_eq!(ops::join(&mut a.ctx(), &b.id, &vault), Ok(Joined::Pending));
+    assert_eq!(ops::join(&mut a.ctx(), &b.id, &vault), Ok(Joined::Pending), "not proven: a person confirms, a Vault included");
     assert_eq!(a.chains["vault.1"].entries.len(), 1);
+    a.proven = true;
+    let Ok(Joined::Added { entries, .. }) = ops::join(&mut a.ctx(), &b.id, &vault) else { panic!("a proven machine joins a Vault at once") };
+    assert_eq!(entries.len(), 2);
+    assert_eq!(a.chains["vault.1"].entries.len(), 2);
     // A join for another machine than the caller is refused.
     let c = node(3);
     let other = JoinReq { collection: C.into(), subject: c.subject.clone() };

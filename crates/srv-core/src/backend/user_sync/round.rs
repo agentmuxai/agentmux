@@ -91,11 +91,13 @@ pub struct Round {
     pub pushed: usize,
     /// Records refused on either side, by kind (the refusal's name).
     pub refused: Vec<String>,
+    /// The peer holds more of this machine's own records than this machine does: it looks restored from a backup.
+    pub rewound: bool,
 }
 
 impl Round {
     fn new() -> Round {
-        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new() }
+        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), rewound: false }
     }
 
     fn end(mut self, ended: Ended) -> Round {
@@ -384,6 +386,11 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
             Ok(()) | Err(Ended::NotAMemberThere) => out.end(Ended::NotAMemberThere),
             Err(ended) => out.end(ended),
         };
+    };
+    out.rewound = match lent(s, |ctx| log::vector(ctx.conn, collection).map(|mine| log::rewound(ctx.me.id, &mine, &held.vector))) {
+        Ok(Ok(rewound)) => rewound,
+        Ok(Err(e)) => return out.end(db(e)),
+        Err(ended) => return out.end(ended),
     };
     let steps = (|| {
         exchange_members(s, peer, collection, held.n, held.head.clone(), &mut out)?;
