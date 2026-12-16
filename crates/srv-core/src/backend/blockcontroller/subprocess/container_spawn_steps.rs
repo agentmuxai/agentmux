@@ -70,8 +70,8 @@ pub(super) struct Read {
     /// The CLI's `result` came and its exec is still alive (a command the model sent to the background keeps it
     /// up): the pass is over. A `system/init` after a finished background task's notice starts the next one.
     pass_over: bool,
-    /// The exec was ended for a message waiting behind a command in the background (yield_to_queue.rs), so the
-    /// turn, whose answer was complete, counts as completed.
+    /// The exec was ended for a waiting message (yield_to_queue.rs): behind a command in the background after the CLI had
+    /// answered, or for an urgent one behind a silent turn. The turn counts as completed, not as interrupted.
     yielded: bool,
     /// ...and the exec had not exited after the TERM and the KILL.
     alive: bool,
@@ -476,7 +476,7 @@ impl Turn {
                     let yield_requested = std::mem::take(&mut inner_arc.lock().unwrap().pass.yield_requested);
                     self.interrupt(force, prompt_path_for_kill).await;
                     read.killed = true;
-                    read.yielded = yield_requested && read.pass_over;
+                    read.yielded = yield_requested;
                     break;
                 }
                 item = pinned.next() => {
@@ -718,7 +718,8 @@ impl Turn {
         // crashed / non-zero in-container CLI is never misreported to the
         // client and to the health monitor as a successful (Idle) turn.
         let exit_code: i32 = if read.yielded {
-            // Ended for a waiting message after the CLI had answered: the turn is complete once its process is gone.
+            // Ended for a waiting message (after the CLI had answered, or for an urgent one behind a silent turn): the turn is
+            // complete once its process is gone.
             if read.alive { -1 } else { 0 }
         } else if killed {
             // Interrupted by stop_subprocess — report non-zero (matches the

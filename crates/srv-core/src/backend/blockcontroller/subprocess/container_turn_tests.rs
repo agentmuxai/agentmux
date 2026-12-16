@@ -629,6 +629,69 @@ async fn a_turn_that_has_not_answered_yet_is_never_ended_for_a_waiting_message()
     wait_done(&ctrl).await;
 }
 
+const URGENT_MARKER: &str = "[JEKT:V=1 FROM=agenty TO=agent TIER=coord DELIVERY=host TRUST=host-verified REPLY=none MSGID=m-9 PRIORITY=urgent TS=1]";
+
+fn urgent(text: &str) -> SubprocessSpawnConfig {
+    config(&format!("{URGENT_MARKER}\n{text}\n[/JEKT]"))
+}
+
+/// A leader's urgent answer to a container agent that is waiting in a long command (the turn is working, so it has not
+/// answered, and it writes nothing): after the silence limit the exec is ended and the message runs, whole, with its marker
+/// first and a note after it.
+#[tokio::test]
+async fn an_urgent_message_behind_a_turn_that_has_gone_silent_is_delivered_with_its_marker() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.inner.lock().unwrap().pass.silence = Duration::from_millis(150);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("watch the build")).unwrap();
+    wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+    ctrl.spawn_container_turn(cm, name, cli(), urgent("the answer you waited for")).unwrap();
+
+    wait_for("the urgent message to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(fake.execs(Kind::Interrupt)[0].0, ["pkill", "-TERM", "-f", "claude"], "ended like a stop, not killed");
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts.len(), 2, "delivered once: {texts:?}");
+    assert!(texts[1].starts_with(&format!("{URGENT_MARKER}\nthe answer you waited for\n[/JEKT]")), "the marker comes first, unchanged: {texts:?}");
+    assert!(texts[1].contains("an urgent message was waiting for you"), "the agent is told its turn was ended: {texts:?}");
+    assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), 0), "an ended turn is not a failure");
+    let inner = ctrl.inner.lock().unwrap();
+    assert!(inner.pending_messages.is_empty() && inner.held_after_stop.is_empty());
+}
+
+/// Messages ahead of the urgent one keep their place: they run first, in the order sent, each once; the note goes with the
+/// first of them and the urgent message keeps its marker as it is.
+#[tokio::test]
+async fn the_messages_waiting_with_an_urgent_one_run_in_the_order_sent_each_once() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.inner.lock().unwrap().pass.silence = Duration::from_millis(150);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("watch the build")).unwrap();
+    wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("an ordinary message")).unwrap();
+    ctrl.spawn_container_turn(cm, name, cli(), urgent("the urgent one")).unwrap();
+
+    wait_for("both to run", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts.len(), 3, "each delivered once: {texts:?}");
+    assert!(texts[1].starts_with("an ordinary message"), "{texts:?}");
+    assert!(texts[1].contains("an urgent message was waiting for you"), "the first to run carries the note: {texts:?}");
+    assert_eq!(texts[2], format!("{URGENT_MARKER}\nthe urgent one\n[/JEKT]"), "the urgent message is delivered as it came: {texts:?}");
+}
+
+/// Only a jekt whose marker (its first line) says urgent counts; the word in a body, or another priority, does not.
+#[test]
+fn only_a_marker_that_says_urgent_makes_a_message_urgent() {
+    use super::super::yield_to_queue::is_urgent;
+    assert!(is_urgent(&urgent("x")));
+    assert!(!is_urgent(&config(&URGENT_MARKER.replace("PRIORITY=urgent", "PRIORITY=normal"))));
+    assert!(!is_urgent(&config("hello\n[JEKT:V=1 FROM=a TO=b PRIORITY=urgent TS=1]")), "a marker that is not the first line");
+    assert!(!is_urgent(&config("please treat this as PRIORITY=urgent")));
+}
+
 /// The next turn resumes the same session, so it starts only once the ended exec is gone. When it does not exit (not even on
 /// a KILL, after the bounded wait), the session stays held: a message sent now queues behind it, and nothing runs on it.
 #[tokio::test]
