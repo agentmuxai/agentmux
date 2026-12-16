@@ -108,7 +108,7 @@ enum Command {
     Hook,
     /// Registered as Claude Code's `PreToolUse` hook for the agent's own tools (a shell, a write, a fetch): asks srv whether this
     /// agent may make the call now, and refuses it when srv says no (or, with the gate on `enforce`, does not answer).
-    Gate,
+    Gate(gate::Args),
     /// Registered as Claude Code's `PreCompact` hook. Publishes a
     /// `compaction_started` MPS event and exits 0 with no stdout
     /// output — observe-only, never blocks compaction.
@@ -237,7 +237,7 @@ fn main() -> Result<()> {
             std::process::exit(exit_code);
         }
         Command::Hook => hook::run_pretooluse_bash(),
-        Command::Gate => rt.block_on(gate::run()),
+        Command::Gate(args) => rt.block_on(gate::run(args)),
         Command::Precompact(args) => rt.block_on(precompact::run(args)),
         Command::Sessionstart(args) => rt.block_on(sessionstart::run(args)),
         // Handled above.

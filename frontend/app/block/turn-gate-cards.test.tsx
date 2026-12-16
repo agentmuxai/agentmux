@@ -28,13 +28,16 @@ const pane = (id: string) => {
     if (!panes.has(id)) panes.set(id, createSignal<object | undefined>({ oid: id }));
     return panes.get(id)!;
 };
+let gateSetting = "enforce";
 vi.mock("@/app/store/global", () => ({
     MOS: { getMuxObjectAtom: (key: string) => pane(key.replace("block:", ""))[0] },
+    getSettingsKeyAtom: () => () => gateSetting,
 }));
 
 import { __resetPaneRequests, paneRequests } from "@/app/store/pane-requests";
 import { PaneRequestDock } from "@/app/view/agent/pane-requests/PaneRequestDock";
 import type { TurnGateView } from "@/types/rpc/TurnGateView";
+import { __resetTurnGateState, isTurnGateMarked } from "@/app/store/turn-gate-state";
 import { __resetTurnGateCards, startTurnGateCards } from "./turn-gate-cards";
 
 const MARKED: TurnGateView = { block_id: "worker", from: "someone", trust: "network-claimed", calls: [], status: "marked" };
@@ -46,6 +49,8 @@ const WITH_CALL: TurnGateView = {
 const cards = (blockId = "worker") => paneRequests.of(blockId).filter((r) => r.source === "turn-gate");
 
 beforeEach(() => {
+    gateSetting = "enforce";
+    __resetTurnGateState();
     __resetTurnGateCards();
     __resetPaneRequests();
     panes.clear();
@@ -115,5 +120,17 @@ describe("an agent that needs the person", () => {
     it("shows nothing for a panel that names no pane", () => {
         onEvent!({ ...MARKED, block_id: "" });
         expect(paneRequests.of("")).toHaveLength(0);
+    });
+});
+
+describe("under shadow", () => {
+    it("says the agent is marked for the Swarm and draws no card, and forgets it when the mark is lifted", () => {
+        gateSetting = "shadow";
+        onEvent!(MARKED);
+        expect(isTurnGateMarked("worker")).toBe(true);
+        expect(cards()).toHaveLength(0);
+        expect(waits).toEqual([]);
+        onEvent!({ ...MARKED, status: "cleared" });
+        expect(isTurnGateMarked("worker")).toBe(false);
     });
 });
