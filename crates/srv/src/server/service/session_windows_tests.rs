@@ -209,6 +209,35 @@ async fn a_restored_window_whose_workspace_is_gone_is_not_handed_out() {
 }
 
 #[tokio::test]
+async fn a_restored_window_whose_workspace_an_open_window_shows_is_not_handed_out() {
+    let state = test_state();
+    no_windows(&state);
+    window(&state, "main", "agent", 0, 0).await;
+    window(&state, "window-2", "sysinfo", 10, 20).await;
+    save_last_session_snapshot(&state.mstore, snapshot_session(&state.mstore, true).unwrap());
+    no_windows(&state);
+    restore_last_session(&state).await.unwrap().unwrap();
+    let client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    let shown = client.meta[WAITING_META_KEY][0]["workspaceid"].as_str().unwrap().to_string();
+    // Something else (a window the host recreated from srv's rows) already shows it.
+    open_onto(&state, &shown).await;
+
+    let take = WebCallType { service: "window".into(), method: "TakeRestoredWindows".into(), args: vec![], uicontext: None };
+    assert_eq!(handle_take_restored_windows(&state, &take).data.unwrap(), json!([]));
+    let client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    assert!(!client.meta.contains_key(OPENING_META_KEY), "it is not left as a window still opening");
+}
+
+#[test]
+fn only_a_workspace_no_open_window_shows_is_opened() {
+    let entry = |ws: &str| json!({ "workspaceid": ws, "x": 1 });
+    let shown: std::collections::HashSet<String> = ["a".to_string()].into();
+    let (open, already) = split_shown(vec![entry("a"), entry("b"), entry("gone")], &shown, |id| id != "gone");
+    assert_eq!(open, vec![entry("b")]);
+    assert_eq!(already, vec!["a".to_string()]);
+}
+
+#[tokio::test]
 async fn a_window_a_quit_left_behind_is_forgotten_at_startup_and_restored() {
     let state = test_state();
     no_windows(&state);

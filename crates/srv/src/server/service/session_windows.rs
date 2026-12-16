@@ -606,15 +606,38 @@ pub(crate) fn handle_take_restored_windows(state: &AppState, _call: &WebCallType
             tracing::warn!(error = %e, "session_restore: couldn't take the restored windows");
             Vec::new()
         });
-    let live: Vec<Value> = waiting
-        .into_iter()
-        .filter(|w| {
-            w.get("workspaceid")
-                .and_then(|v| v.as_str())
-                .is_some_and(|id| store.get::<Workspace>(id).ok().flatten().is_some())
-        })
-        .collect();
+    let shown = open_workspace_ids(store);
+    let (live, already_open) = split_shown(waiting, &shown, |id| store.get::<Workspace>(id).ok().flatten().is_some());
+    // A workspace an open window already shows is not opened a second time: two windows on one workspace draw
+    // panes in one of them only, and the other stays blank. Its entry is done with, as if its window had opened.
+    for ws_id in &already_open {
+        tracing::info!(workspace_id = %ws_id, "session_restore: a restored window's workspace is already open in a window; not opening it again");
+        restored_window_opened(store, ws_id);
+    }
     WebReturnType::success(Value::Array(live))
+}
+
+/// The waiting windows to open (their workspace still exists and no open window shows it), and the workspaces of
+/// those left out because one does.
+fn split_shown(
+    waiting: Vec<Value>,
+    shown: &std::collections::HashSet<String>,
+    exists: impl Fn(&str) -> bool,
+) -> (Vec<Value>, Vec<String>) {
+    let mut open = Vec::new();
+    let mut already_open = Vec::new();
+    for w in waiting {
+        let Some(id) = w.get("workspaceid").and_then(|v| v.as_str()).map(str::to_string) else { continue };
+        if !exists(&id) {
+            continue;
+        }
+        if shown.contains(&id) {
+            already_open.push(id);
+        } else {
+            open.push(w);
+        }
+    }
+    (open, already_open)
 }
 
 /// A window now shows restored workspace `ws_id`: saves take it from the
