@@ -9,7 +9,7 @@
 //! - **Anyone** (the person, or an agent on their computer) may pause, resume or revoke a connection, and may **narrow**
 //!   its scopes: each makes it do less. The record names who did it.
 //! - **Widening** a connection's scopes is the person's consent, as the consent page is, so only the person's own window
-//!   may do it. An agent may only *ask* for a wider set (the MuxAPI tool): the request waits on the connection's row for
+//!   may do it. An agent may only *ask* for a wider set (the Assistants tool): the request waits on the connection's row for
 //!   the person to allow or dismiss, and it changes nothing by itself.
 //! - Revoking also gives back every task the assistant held, at once, with a history line.
 
@@ -300,6 +300,33 @@ pub(crate) async fn set_scopes(state: &AppState, who: &Who, id: &str, wanted_sco
     outcome.map(|()| AssistantDone { by: who.label().to_string() })
 }
 
+/// What an agent's request adds to the row: the scopes the connection does not have, or why there is nothing to ask for.
+fn wanted_after(current: &[String], asked: &[String]) -> Result<Vec<String>, String> {
+    let more: Vec<String> = clean_scopes(asked)?.into_iter().filter(|s| !current.contains(s)).collect();
+    if more.is_empty() {
+        return Err("BAD_REQUEST: the connection already has those scopes".to_string());
+    }
+    Ok(more)
+}
+
+/// An agent asks for more scopes for a connection: nothing changes, the request shows on the connection's row in Connectors,
+/// Assistants, where the person allows or dismisses it.
+pub(crate) async fn ask_scopes(state: &AppState, who: &Who, id: &str, asked: &[String]) -> Result<AssistantDone, String> {
+    let entry = entry_of(state, id).await?;
+    let more = wanted_after(&entry.scopes, asked)?;
+    if let Ok(mut m) = wanted().lock() {
+        let list = m.entry(id.to_string()).or_default();
+        for s in more {
+            if !list.contains(&s) {
+                list.push(s);
+            }
+        }
+    }
+    let outcome: Result<(), String> = Ok(());
+    audit(state, who, id, "asked for more scopes", &outcome);
+    Ok(AssistantDone { by: who.label().to_string() })
+}
+
 /// Every task the connection held goes back to the pool, with a history line: work is never stranded behind a connection
 /// nobody can use. A task waiting for the person's answer to its question goes back too, its question cleared.
 pub(super) fn give_back_tasks(state: &AppState, entry: &Entry, who: &Who) {
@@ -386,6 +413,14 @@ mod tests {
         for bad in [s(&[]), s(&[""]), s(&["tasks write"]), s(&["tasks/../x"]), vec!["x".repeat(41)]] {
             assert!(scopes_to_set(&person(), &s(&["tasks"]), &bad).unwrap_err().starts_with("BAD_REQUEST"), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_request_for_more_names_only_what_the_connection_lacks() {
+        let now = s(&["tasks"]);
+        assert_eq!(wanted_after(&now, &s(&["tasks", "tasks:write", "tasks:write"])).unwrap(), s(&["tasks:write"]));
+        assert!(wanted_after(&now, &s(&["tasks"])).unwrap_err().starts_with("BAD_REQUEST"));
+        assert!(wanted_after(&now, &s(&[])).is_err());
     }
 
     #[test]

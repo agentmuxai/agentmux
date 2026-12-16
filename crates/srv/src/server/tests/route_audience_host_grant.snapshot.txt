@@ -214,6 +214,7 @@
 /api/v1/app/update-status	open
 /api/v1/app/workspace	open
 /api/v1/askpass	open
+/api/v1/assistants/x	open
 /api/v1/attachments/upload	open
 /api/v1/attachments/x/x	open
 /api/v1/aws/credentials	open
