@@ -397,3 +397,27 @@ async fn presence_sets_one_status_line_with_the_status_scope_only() {
     let other = entry(&["tasks"], "active");
     assert!(run(&state, &other, "Presence", &set("Reading", None)).await.is_error, "without the status scope it is refused");
 }
+
+#[tokio::test]
+async fn a_public_only_assistant_reads_no_memory_but_the_brief_even_when_marked() {
+    let state = test_state();
+    let mut e = entry(&["memory:own", "memory:brief"], "active");
+    e.vendor = "muse".into();
+    e.name = "Meta Muse".into();
+    e.id = "conn_MemoryPub5555".into();
+    super::public_mark::set_marked(&e.id, true).unwrap();
+    let own = run(&state, &e, "Memory", &json!({ "action": "read", "scope": "personal" })).await;
+    assert!(own.is_error && own.text.contains("no memory but the brief"), "{}", own.text);
+    // The brief is the one memory it may read; in a test computer it is not set up, which is a different refusal.
+    let brief = run(&state, &e, "Memory", &json!({ "action": "read", "scope": "brief" })).await;
+    assert!(brief.is_error && brief.text.contains("not set up"), "{}", brief.text);
+    super::public_mark::set_marked(&e.id, false).unwrap();
+}
+
+#[test]
+fn the_first_task_reads_as_plain_sentences() {
+    let (title, text) = super::gate::first_task(&entry(&["tasks"], "active"));
+    assert_eq!(title, "Start here: how this board works");
+    assert!(!text.contains("  "), "no run of spaces: {text}");
+    assert!(text.contains("Claude may work from") && text.ends_with("once you have read it."));
+}

@@ -63,7 +63,7 @@ pub(crate) fn first_task(entry: &Entry) -> (String, String) {
     (
         "Start here: how this board works".to_string(),
         format!(
-            "This board is the one {name} may work from. Move a task here to give it to {name}; {name} sees only the tasks on this board, and what it writes is marked as from it.              You can pause it, take away what it may do or end the connection in Connectors, Assistants. Mark this task done once you have read it."
+            "This board is the one {name} may work from. Move a task here to give it to {name}; {name} sees only the tasks on this board, and what it writes is marked as from it. You can pause it, take away what it may do or end the connection in Connectors, Assistants. Mark this task done once you have read it."
         ),
     )
 }

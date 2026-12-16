@@ -118,6 +118,8 @@ pub(super) fn run(state: &AppState, entry: &Entry, args: &Value) -> Answer {
     }
     let path = args.get("path").and_then(Value::as_str).unwrap_or("").trim();
     match args.get("scope").and_then(Value::as_str) {
+        // A public-only vendor receives no memory but the brief: its own folder holds what a dream pass wrote from the person's notes.
+        Some("personal") if entry.public_only() => Answer::refused("this assistant's vendor is limited to public work, so it reads no memory but the brief"),
         Some("personal") if entry.holds("memory:own") => read_personal(&personal_dir(entry), path),
         Some("personal") => Answer::refused("your own folder needs the scope memory:own, which this connection was not given"),
         Some("brief") if !path.is_empty() => Answer::refused("the brief is one text: leave path out"),
