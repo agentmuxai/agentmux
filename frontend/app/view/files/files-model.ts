@@ -28,6 +28,7 @@ import type { FsGitState } from "@/types/rpc/FsGitState";
 import type { FsGitStatus } from "@/types/rpc/FsGitStatus";
 import type { FsPlace } from "@/types/rpc/FsPlace";
 import { isMacOS, isWindows } from "@/util/platformutil";
+import { loadConsentedFolders, macProtectedFolderIn, rememberConsentedFolder } from "@/util/mac-protected-folders";
 import { isSshConnection } from "@/app/view/term/ssh-connection";
 import { isValidAgentColor, pickAgentColor } from "@/app/view/agent/agent-color";
 import { compareLastUsed } from "@/app/view/agent/agent-recency";
@@ -142,39 +143,6 @@ function failures(results: FsOpResult[]): string | null {
 
 /** macOS folders that need permission (Files & Folders), by place id. */
 const MAC_PROTECTED_PLACE_IDS = new Set(["desktop", "documents", "downloads"]);
-
-/** Folders listed without trouble in this release of the app: safe to list
- *  again without warning. Keyed by version, since macOS forgets grants when
- *  the app's identity changes with each release (§9.1.1 fact 8). */
-function safeRootsKey(): string {
-    let version = "";
-    try {
-        // `window.api` rather than getApi(), which warns when it's missing (tests).
-        version = window.api?.getAboutModalDetails?.()?.version ?? "";
-    } catch {
-        // No host API: one key for all.
-    }
-    return `files:tcc-safe:${version}`;
-}
-
-function loadSafeRoots(): Set<string> {
-    try {
-        const raw = localStorage.getItem(safeRootsKey());
-        return new Set(raw ? (JSON.parse(raw) as string[]) : []);
-    } catch {
-        return new Set();
-    }
-}
-
-function saveSafeRoot(root: string): void {
-    try {
-        const roots = loadSafeRoots();
-        roots.add(root);
-        localStorage.setItem(safeRootsKey(), JSON.stringify([...roots]));
-    } catch {
-        // Storage full or unavailable: the pane will just explain again.
-    }
-}
 
 /**
  * An agent's colour as text in the current theme: its hue, at the lightness made for text on that theme's
@@ -704,6 +672,9 @@ export class FilesModel {
             if (MAC_PROTECTED_PLACE_IDS.has(p.id) && isWithin(path.toLowerCase(), p.path.toLowerCase())) return p;
         }
         if (isWithin(path.toLowerCase(), "/volumes")) return { id: "volumes", label: t("sysinfo.focus.volumes"), path: "/Volumes", kind: "known" };
+        // iCloud Drive and other apps' data are listed nowhere in Places but are one click away from Home.
+        const other = macProtectedFolderIn(path, home);
+        if (other) return { id: "protected", label: other.label, path: other.root, kind: "known" };
         return null;
     }
 
@@ -712,7 +683,7 @@ export class FilesModel {
     private needsConsent(path: string): FsPlace | null {
         const place = this.protectedPlace(path);
         if (!place) return null;
-        return this.openedPlaces.has(place.path) || loadSafeRoots().has(place.path) ? null : place;
+        return this.openedPlaces.has(place.path) || loadConsentedFolders().has(place.path) ? null : place;
     }
 
     // ── Navigation ───────────────────────────────────────────────────────────
@@ -882,7 +853,7 @@ export class FilesModel {
                     first = false;
                     this.settleFirst();
                     const place = this.protectedPlace(this.path());
-                    if (place) saveSafeRoot(place.path);
+                    if (place) rememberConsentedFolder(place.path);
                 }
             } while (cursor);
             batch(() => {

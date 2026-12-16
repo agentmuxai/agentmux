@@ -4259,6 +4259,8 @@
     "editorPanels.split": "Split",
     "editorPanels.splitTip": "Split view",
     "editorPanels.openFailed": "Couldn't open file",
+    "editorPanels.protectedFolder": "macOS will ask to let AgentMux open your {{place}} folder. That's so it can show this file. It asks again after each AgentMux update.",
+    "editorPanels.openProtectedFolder": "Open {{place}}",
     "editorPanels.closeTab": "Close tab",
     "editorPanels.notInstalled": "{{name}} not installed.",
     "editorPanels.install": "Install:",

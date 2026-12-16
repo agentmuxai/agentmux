@@ -467,6 +467,12 @@
     margin-top: var(--space-2);
 }
 
+// The "macOS will ask" notice for a restored tab: the error card's layout, none of its alarm.
+.editor-protected-notice .editor-protected-notice-message {
+    background: none;
+    border: 0;
+}
+
 .editor-codemirror {
     flex: 1;
     overflow: hidden;

@@ -43,6 +43,7 @@ import { makeORef } from "@/app/store/mos";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { fireAndForget } from "@/util/util";
+import { ProtectedFolderGate } from "./editor-protected-gate";
 import { createEffect, createMemo, createRoot, createSignal, type Accessor } from "solid-js";
 import { FileTreeModel } from "./file-tree-model";
 import { registerFileDropTarget } from "@/app/drag/file-drop";
@@ -231,6 +232,7 @@ export class EditorViewModel {
     /** Tabs that started loading via openFile — used so concurrent dispatches
      *  for the same path don't double-fetch. */
     private _loadingPaths = new Set<string>();
+    readonly gate = new ProtectedFolderGate(() => this._ensureActiveLoaded());
     private _disposeFileDrop: () => void = () => {};
 
     /** Slice event subscribers wired from the view (for snapshot/restore of
@@ -302,7 +304,7 @@ export class EditorViewModel {
             // A tab shown for the first time since a restart, or reopened,
             // reads its file now (one being opened is already reading).
             if (events.some((e) => e.type === "TabActivated" || e.type === "TabOpened" || e.type === "TabsRestored")) {
-                queueMicrotask(() => this._ensureActiveLoaded());
+                queueMicrotask(() => this._ensureActiveLoaded(!events.some((e) => e.type === "TabActivated" || e.type === "TabOpened")));
             }
             for (const ev of events) {
                 if (ev.type === "TabClosed") {
@@ -451,7 +453,7 @@ export class EditorViewModel {
         this.loadingAtom = useBlockAtom(blockId, "editor-tabs-loading", () =>
             createMemo<boolean>(() => {
                 const tab = this.activeTabAtom();
-                return tab != null && !tab.contentLoaded && tab.loadError == null;
+                return tab != null && !tab.contentLoaded && tab.loadError == null && !this.gate.folderOf(tab.id);
             }),
         );
 
@@ -911,16 +913,17 @@ export class EditorViewModel {
     }
 
     /** Read the active tab's file if it hasn't been (a tab restored from
-     *  the block, or reopened). */
-    private _ensureActiveLoaded(): void {
+     *  the block, or reopened); a restored one in a protected macOS folder waits (see `gate`). */
+    private _ensureActiveLoaded(restoredOnly = false): void {
         const tab = snapshot(this.blockId)?.tabs.find((t) => t.id === snapshot(this.blockId)?.activeTabId);
-        if (!tab || tab.contentLoaded || tab.loadError != null) return;
+        if (!tab || tab.contentLoaded || tab.loadError != null || this.gate.folderOf(tab.id)) return;
         const canonical = canonicalizePath(tab.filePath);
         if (this._loadingPaths.has(canonical)) return;
         this._loadingPaths.add(canonical);
-        void this._loadFileIntoTab(tab.id, tab.filePath)
+        void (restoredOnly ? this.gate.holdIfProtected(tab.id, tab.filePath) : Promise.resolve(false))
+            .then((held) => (held ? null : this._loadFileIntoTab(tab.id, tab.filePath)))
             .then((hash) => {
-                if (hash !== null) this._syncWatch(tab.id, canonical);
+                if (hash != null) this._syncWatch(tab.id, canonical);
             })
             .finally(() => this._loadingPaths.delete(canonical));
     }
