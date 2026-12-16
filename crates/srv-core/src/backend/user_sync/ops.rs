@@ -717,7 +717,9 @@ pub fn join(ctx: &mut Ctx, caller: &str, req: &JoinReq) -> Result<Joined, OpErro
     let kind = kind_of(ctx.conn, &req.collection)?;
     let already = state.members.get(caller) == Some(&req.subject);
     let proof_enough = ctx.proof.auto_proven(caller) && (!PAIRED_ONLY_KINDS.contains(&kind.as_str()) || ctx.proof.paired(caller));
-    let at_once = state.policy == Policy::AutoProven && AUTO_JOIN_KINDS.contains(&kind.as_str()) && proof_enough;
+    // A machine that was removed does not come back because it is still proven the person's own: a person says yes again.
+    let removed_before = matches!(standing(ctx, &req.collection, caller), Standing::Former);
+    let at_once = !removed_before && state.policy == Policy::AutoProven && AUTO_JOIN_KINDS.contains(&kind.as_str()) && proof_enough;
     if !already && !at_once {
         // A Vault holds secrets: a machine that is not proven to be the person's own is not queued for a person to be asked about; it is
         // answered as a stranger is.
