@@ -70,9 +70,11 @@ let choiceBaseTheme: string | undefined;
 let memos: { theme: () => string; opacity: () => number } | undefined;
 function getMemos(): { theme: () => string; opacity: () => number } {
     memos ??= createRoot(() => {
-        // A resolution that is neither the choice, what it replaced, nor one of our own writes in flight means another
-        // writer, or a settings change, changed the theme after a choice that did not land: drop the stale choice so
-        // that theme is shown. Our own (possibly older) write's echo is not someone else's choice.
+        // A resolution that changes to neither the choice, what it replaced, nor one of our own writes in flight
+        // means another writer, or a settings change, changed the theme after a choice that did not land: drop the
+        // stale choice so that theme is shown (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.6). Only a change of the
+        // resolved theme counts: an unrelated window-object update that still carries the older theme (an opacity
+        // commit, say) must not drop a newer pending choice.
         let lastResolved: string | undefined;
         createEffect(() => {
             const resolved = themeFor(muxWindow()?.meta, settingsAtom());
