@@ -628,8 +628,20 @@ async fn a_drone_action_runs_the_drone_and_closes_the_jobs_row_when_it_ends() {
 /// and cancel_other stop the run through the engine, so they are allowed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_drone_job_takes_a_timeout_and_cancel_other_but_not_retries() {
+    use crate::drone::access::DroneAccessStore;
     let (state, owner, _) = state();
-    let make = |policy: Value| definition(json!({ "trigger": { "kind": "manual" }, "action": { "kind": "drone", "drone_id": "d-1" }, "policy": policy }));
+    let drone: crate::drone::types::DroneDefinition = serde_json::from_value(json!({
+        "id": "", "name": "Timeout", "created_at": 0, "updated_at": 0,
+        "graph": { "nodes": [{
+            "id": "r", "position": { "x": 0, "y": 0 },
+            "data": { "kind": "response", "template": "ok" }
+        }], "edges": [] }
+    }))
+    .unwrap();
+    let drone = crate::server::drone_handlers::upsert_drone(&state, drone).unwrap();
+    state.id_store.access_set_owner(&drone.id, "jobs-owner", 1).unwrap();
+    let drone_id = drone.id.clone();
+    let make = |policy: Value| definition(json!({ "trigger": { "kind": "manual" }, "action": { "kind": "drone", "drone_id": drone_id.as_str() }, "policy": policy }));
     let (status, v) = send(&state, Method::POST, Some(&owner), "/agentmux/jobs", Some(make(json!({ "retries": 1 })))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
     for policy in [json!({ "timeout_minutes": 5 }), json!({ "overlap": "cancel_other" }), json!({})] {

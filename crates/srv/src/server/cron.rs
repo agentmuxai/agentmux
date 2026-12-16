@@ -336,6 +336,9 @@ pub(crate) fn may_define(who: &Who, def: &JobDefinition, current_owner: Option<&
 /// unchanged (its turn-on prompt and caps apply).
 fn check_agent_drone_job(state: &AppState, who: (&str, &str), def: &JobDefinition) -> Result<(), String> {
     use crate::backend::storage::drone_store::DroneStore;
+    if !def.enabled {
+        return Ok(());
+    }
     let Action::Drone { drone_id, .. } = &def.action else { return Ok(()) };
     let drone = state
         .id_store
