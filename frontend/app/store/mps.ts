@@ -168,6 +168,32 @@ function muxEventUnsubscribe(...unsubscribes: MuxEventUnsubscribe[]) {
     }
 }
 
+/** The blocks whose output this window follows, with how many file subjects read each. srv sends a block's output
+ *  only to a window that asked for that block (scope `block:<id>`); without this, every window got every block's
+ *  output, read or not, and a window with many panes handled thousands of messages a minute for nobody. */
+const followedBlocks = new Map<string, { subjects: number; stop: () => void }>();
+
+function followBlockFile(zoneId: string): void {
+    const followed = followedBlocks.get(zoneId);
+    if (followed != null) {
+        followed.subjects++;
+        return;
+    }
+    const stop = onMuxEvent(
+        "blockfile",
+        (fileData) => fileSubjects.get(fileData.zoneid + "|" + fileData.filename)?.next(fileData),
+        `block:${zoneId}`
+    );
+    followedBlocks.set(zoneId, { subjects: 1, stop });
+}
+
+function unfollowBlockFile(zoneId: string): void {
+    const followed = followedBlocks.get(zoneId);
+    if (followed == null || --followed.subjects > 0) return;
+    followedBlocks.delete(zoneId);
+    followed.stop();
+}
+
 function getFileSubject(zoneId: string, fileName: string): SubjectWithRef<WSFileEventData> {
     const subjectKey = zoneId + "|" + fileName;
     let subject = fileSubjects.get(subjectKey);
@@ -179,9 +205,11 @@ function getFileSubject(zoneId: string, fileName: string): SubjectWithRef<WSFile
             if (subject.refCount === 0) {
                 subject.complete();
                 fileSubjects.delete(subjectKey);
+                unfollowBlockFile(zoneId);
             }
         };
         fileSubjects.set(subjectKey, subject);
+        followBlockFile(zoneId);
     }
     subject.refCount++;
     return subject;
