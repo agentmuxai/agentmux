@@ -259,8 +259,8 @@ Breakpoints use the existing `agent-pane` container (declared on both `.agent-vi
 
 | Visual pane width | Layout |
 |---|---|
-| **≥ 520 px — wide** | One row: sigil + text column (title, sentence up to 2 lines) + actions right-aligned in one row; close at the end. The sentence may wrap; the actions never wrap past one line (overflow goes to "More"). |
-| **360–519 px — medium** | Two rows: sigil + title + close; sentence below; actions on their own row, right-aligned, primary first. Up to 3 labelled actions; the rest in "More". |
+| **≥ 640 px — wide** | One row: sigil + text column (title, sentence up to 2 lines) + actions right-aligned in one row; close at the end. The sentence may wrap; the actions never wrap past one line (overflow goes to "More"). |
+| **360–639 px — medium** | Two rows: sigil + title + close; sentence below; actions on their own row, right-aligned, primary first. Up to 3 labelled actions; the rest in "More". |
 | **250–359 px — narrow** | Stacked: sigil + title + close; sentence; the primary button **full width**; a full-width "More" button for the other actions. |
 | **≤ 249 px — very narrow** | Sigil + title (the sentence clamped to 3 lines, "Details" unfolds it); the primary full width; "More" holds every secondary, Details, Copy and Dismiss; the close stays a 24 px target in the title row. |
 

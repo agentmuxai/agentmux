@@ -697,7 +697,7 @@ export function layoutZoom(zooms: Array<number | undefined>, fallback: number): 
 }
 
 export function panelTier(visualWidth: number): PanelTier {
-    if (visualWidth >= 520) return "wide";
+    if (visualWidth >= 640) return "wide";
     if (visualWidth >= 360) return "medium";
     if (visualWidth >= 250) return "narrow";
     return "very-narrow";
@@ -713,7 +713,7 @@ export interface SplitActions {
 export function splitActions(tier: PanelTier, d: UnavailableDescriptor): SplitActions {
     const secondaries = d.secondaries;
     if (tier === "wide") return { primary: d.primary, inline: secondaries, more: [] };
-    // Medium: one secondary keeps its label (three labelled buttons and More don't fit 360 to 520 px with the longer
+    // Medium: one secondary keeps its label (three labelled buttons and More don't fit 360 to 640 px with the longer
     // labels); the rest go behind More.
     if (tier === "medium") return { primary: d.primary, inline: secondaries.slice(0, 1), more: secondaries.slice(1) };
     // Narrow and very narrow: the primary stands alone, every secondary is behind More.
