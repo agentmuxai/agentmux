@@ -61,10 +61,10 @@ export function TurnGateCard(props: TurnGateCardProps & PaneRequestProps): JSX.E
                                     <span class="turn-gate-times">{t("turnGate.times", { count: call.count })}</span>
                                     <code class="turn-gate-summary">{call.summary}</code>
                                     <span class="turn-gate-call-actions">
-                                        <Button disabled={busy()} onClick={() => void give("deny", call.id)}>
+                                        <Button disabled={busy()} onClick={() => give("deny", call.id)}>
                                             {t("turnGate.deny")}
                                         </Button>
-                                        <Button tone="accent" disabled={busy()} onClick={() => void give("allow", call.id)}>
+                                        <Button tone="accent" disabled={busy()} onClick={() => give("allow", call.id)}>
                                             {t("turnGate.allow")}
                                         </Button>
                                     </span>
@@ -81,7 +81,7 @@ export function TurnGateCard(props: TurnGateCardProps & PaneRequestProps): JSX.E
             </div>
             <div class="turn-gate-actions">
                 <p class="turn-gate-clear-help">{t("turnGate.clearHelp")}</p>
-                <Button tone="danger" disabled={busy()} onClick={() => void give("clear", "")}>
+                <Button tone="danger" disabled={busy()} onClick={() => give("clear", "")}>
                     {t("turnGate.clear")}
                 </Button>
             </div>
