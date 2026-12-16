@@ -1246,6 +1246,7 @@ declare global {
         "dreams:enabled"?: boolean;
         /** Also read finished conversations into the history layer, on the private cloud route only. Default off. */
         "dreams:history"?: boolean;
+        "dreams:lessons"?: boolean;
         /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */

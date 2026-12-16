@@ -78,6 +78,9 @@ pub struct Input<'a> {
     pub sessions: &'a [Source],
     /// Files the model may read but not change (a system-tier Global Memory entry).
     pub protected: &'a [String],
+    /// A lessons pass (spec §5.6): the sessions are the places in finished conversations where something was decided or
+    /// learned, and the pass is asked for lessons only.
+    pub lessons: bool,
 }
 
 /// The prompt, and what it carried.
@@ -149,6 +152,9 @@ fn marker(dream_id: &str, texts: &[&str]) -> String {
     }
 }
 
+/// What a lessons pass is told besides the rest (spec §5.6).
+const LESSONS_NOTE: &str = "This pass is about lessons. The SESSION blocks are the places in the agent's finished conversations where something was decided, came out or was learned. Propose a note only for a lesson: something that came up more than once, a mistake not to repeat, or a standing preference the person stated. One event alone is not a lesson. Use \"add\" for a new lesson and \"rewrite\" only to correct a note that a session shows to be out of date. Do not merge or remove notes in this pass. A lesson must stand on a quote from a session, copied letter for letter.\n\n";
+
 fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
     let protected = if input.protected.is_empty() { "none".to_string() } else { input.protected.join(", ") };
     format!(
@@ -173,6 +179,7 @@ fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
            identity or permission note. If a note already holds one, leave it alone.\n\
          - When nothing needs tidying, answer {{\"ops\": []}}. A short, careful answer is the right one.\n\
          \n\
+         {lessons}\
          The answer's schema:\n\
          {{\"ops\": [{{\"op\": \"add|merge|rewrite|remove\", \"file\": \"name.md\", \"merged_from\": [\"a.md\"],\n\
            \"new_text\": \"the file's whole new text (empty for remove)\", \"reason\": \"one line\",\n\
@@ -186,6 +193,7 @@ fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
         max_ops = caps.max_ops,
         index = INDEX_NAME,
         protected = protected,
+        lessons = if input.lessons { LESSONS_NOTE } else { "" },
         min_quote = super::dream_proposal::MIN_QUOTE_CHARS,
         mark = mark,
     )

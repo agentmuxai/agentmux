@@ -45,6 +45,7 @@ export const TRIGGERS: readonly Named[] = [
     { id: "built_up", labelKey: "memory.dreams.trigger.builtUp" },
     { id: "nightly", labelKey: "memory.dreams.trigger.nightly" },
     { id: "person", labelKey: "memory.dreams.trigger.person" },
+    { id: "lessons", labelKey: "memory.dreams.trigger.lessons" },
 ];
 
 /** Why a held dream waits (spec §5). A reason not listed here is shown as it was recorded. */

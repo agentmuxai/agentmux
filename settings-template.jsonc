@@ -656,6 +656,14 @@
     // text is sent only to that route, with secrets removed. Off by default.
     // "dreams:history": false,
 
+    // Let Dreams turn what the history layer found into lessons for an agent's memory notes: a
+    // nightly pass reads the few messages the history entries stand on and proposes a note only
+    // for something that recurred, a mistake not to repeat or a standing preference you stated.
+    // It can only add a note or rewrite one, and it goes through the same checks as any dream.
+    // Needs Dreams, history dreaming and the private cloud route (Dreams route) on; the text is
+    // sent only to that route, with secrets removed. Off by default.
+    // "dreams:lessons": false,
+
     // The model that checks a Dreams pass, on the private cloud route. It must be from another
     // maker than the model that proposed the pass, or the pass is held.
     // "dreams:checkmodel": "openai.gpt-oss-120b-1:0",
