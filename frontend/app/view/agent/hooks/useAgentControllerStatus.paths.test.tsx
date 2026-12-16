@@ -447,7 +447,8 @@ describe("the pane's own login", () => {
                 await flush();
                 expect(hub.logInAndConfirm).not.toHaveBeenCalled();
                 expect(loginSubjectOf(BLOCK)()).toMatchObject({ label: "OpenRouter", apiKeyService: "openrouter", keyOnly: true });
-                status.cancelLogin();
+                // Cancel can come from another use of the hook in the pane than the one that began the login.
+                mk().status.cancelLogin();
                 // A restart of the flow clears the cancelled flag at once: the wait must not depend on it.
                 status.resetCancelled();
                 await flush();

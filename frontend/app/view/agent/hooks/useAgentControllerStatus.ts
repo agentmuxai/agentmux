@@ -609,8 +609,8 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
         // a key (or Cancel) ends it, as it ends a sign-in.
         if (choice?.keyOnly) {
             step({ step: "awaiting-key" });
-            await new Promise<void>((resolve) => keyWaits.set(c, resolve));
-            keyWaits.delete(c);
+            await new Promise<void>((resolve) => keyWaits.set(opts.blockId, resolve));
+            keyWaits.delete(opts.blockId);
             return;
         }
         const cliPath = await loginCliPath(c, prov, via, id, step);
@@ -663,12 +663,15 @@ function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: bo
     return runPaneLogin(c, "terminal", terminalOpts.retryAfterLogin ?? true);
 }
 
-/** The key-only logins waiting for a key, by pane: Cancel (or closing the pane) ends one. The shared cancelled flag is no
- *  signal for it, as it is reset by the next start before a poll could see it. */
-const keyWaits = new WeakMap<ControllerCtx, () => void>();
+/** The key-only logins waiting for a key, by pane: Cancel (or closing the pane) ends one. Keyed by the pane, not by the
+ *  hook's own context: the panel's Cancel can belong to another use of the hook in the same pane than the click that began
+ *  the login. The shared cancelled flag is no signal, as the next start resets it before a poll could see it. */
+const keyWaits = new Map<string, () => void>();
 
 function cancelLogin(c: ControllerCtx) {
-    keyWaits.get(c)?.();
+    // The panel names this sign-in: Cancel closes it at once, whether or not a login is still winding down behind it.
+    setLoginSubject(c.opts.blockId, null);
+    keyWaits.get(c.opts.blockId)?.();
     c.dispatch({ type: "CancelRequested" }, "user");
     loginBackend().cancel({ closeTerminal: true }).catch(() => {});
     c.opts.log("auth", "login cancelled", "warn");
@@ -821,7 +824,7 @@ export function useAgentControllerStatus(
     // idempotent, so gating on it could orphan the child.
     onCleanup(() => {
         c.dispatch({ type: "Disposed" });
-        keyWaits.get(c)?.();
+        keyWaits.get(c.opts.blockId)?.();
         loginBackend().cancel().catch(() => {});
     });
 
