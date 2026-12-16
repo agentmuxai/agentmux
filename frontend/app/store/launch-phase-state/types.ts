@@ -101,6 +101,8 @@ export type LoginStep =
     | { step: "provider-login"; linkCapture: boolean }
     /** Tier 1 gave up; a terminal is opening. */
     | { step: "fallback" }
+    /** A provider with only a key: nothing runs, the panel's key box waits for the person. */
+    | { step: "awaiting-key" }
     /** A login page or terminal is open; waiting for it to finish. */
     | { step: "awaiting-completion"; deadlineMs: number; hint?: string };
 

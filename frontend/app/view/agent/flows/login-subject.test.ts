@@ -20,6 +20,11 @@ describe("who a Pi sign-in is for", () => {
         expect(pick("github-copilot").signInOnlyVia).toBe("GitHub");
     });
 
+    it("offers OpenRouter as a key with no sign-in to wait on", () => {
+        expect(pick("openrouter")).toMatchObject({ label: "OpenRouter", apiKeyService: "openrouter", keyOnly: true });
+        expect(pick("anthropic").keyOnly).toBeUndefined();
+    });
+
     it("is kept per pane and gone when cleared", () => {
         expect(loginSubjectOf("blk-a")()).toBeNull();
         setLoginSubject("blk-a", pick("anthropic"));

@@ -40,9 +40,11 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
                 {t("inAppLogin.signInTo", { provider: who() })}
             </div>
             <Show when={p.subject}>
-                {(subject) => <div class="in-app-login-via">{t("login.viaHarness", { harness: subject().harness })}</div>}
+                <div class="in-app-login-via">{t("login.viaHarness", { harness: p.subject?.harness ?? "" })}</div>
             </Show>
-            <div class="in-app-login-hint">{phaseText(p.phase, who())}</div>
+            <div class="in-app-login-hint">
+                {p.subject?.keyOnly ? t("login.keyOnlyHint", { provider: who() }) : phaseText(p.phase, who())}
+            </div>
             {/* reagent P1 on PR #2410: gate on phase too, not just authUrl's
                 presence. "Use terminal instead" kills the tier-1 login child
                 (cancelCliLogin) and moves phase to "fallback"/"terminal-
@@ -56,7 +58,7 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
                 login runs in the separately-opened terminal instead. */}
             <Show
                 when={
-                    p.phase === "starting" || p.phase === "waiting-authorize"
+                    !p.subject?.keyOnly && (p.phase === "starting" || p.phase === "waiting-authorize")
                         ? p.authUrl
                         : undefined
                 }

@@ -58,6 +58,9 @@ pub fn provider_class(provider: &str) -> Option<ProviderClass> {
         "openai" => Some(ProviderClass::ApiKey {
             env_vars: &["OPENAI_API_KEY"],
         }),
+        "openrouter" => Some(ProviderClass::ApiKey {
+            env_vars: &["OPENROUTER_API_KEY"],
+        }),
         "aws" => Some(ProviderClass::ApiKey {
             env_vars: &["AWS_ACCESS_KEY_ID"],
         }),
@@ -189,6 +192,11 @@ mod tests {
     fn google_and_slack_inject_nothing() {
         assert_eq!(provider_class("google"), None);
         assert_eq!(provider_class("slack"), None);
+    }
+
+    #[test]
+    fn an_openrouter_account_gives_its_key_to_the_agent_as_openrouter_api_key() {
+        assert!(matches!(provider_class("openrouter"), Some(ProviderClass::ApiKey { env_vars: ["OPENROUTER_API_KEY"] })));
     }
 
     #[test]
