@@ -25,7 +25,7 @@ The proof is per pair of machines, made once, not per Vault. **A machine that is
 
 ### 2.2 What the person chooses, per Vault
 
-A Vault has a tier (the Vault spec's section 7): **This machine**, **LAN** or **Cloud**. A Vault on **This machine** is never offered to another machine. Choosing LAN for a Vault is the person's act, in the Vault pane ("Share with my other machines on this network"), and it needs no further approval per machine. The Vaults a person already has stay on This machine until they choose; an update changes no Vault's tier. An agent can ask for the change (a request card) and never make it: sharing a Vault with another machine shows every value in it to that machine, which is the person's to decide, as a reveal is.
+A Vault has a tier (the Vault spec's section 7): **This machine**, **LAN** or **Cloud**. A Vault on **This machine** is never offered to another machine. Choosing LAN for a Vault is the person's act, in the Vault pane ("Share with my other machines on this network"), and it needs no further approval per machine. The Vaults a person already has stay on This machine until they choose; an update changes no Vault's tier. An agent can ask for the change (a request card) and never make it: sharing a Vault with another machine shows every value in it to that machine, which is the person's to decide, as a reveal is. Vault sharing as a whole is off on a computer until the person turns it on (the setting `network:vault_sync`, which only the person changes): while it is off no Vault gets a collection or a key, none is offered or taken, the sync operations answer nothing about a Vault's collection, and the Vault pane has no sharing switch.
 
 ### 2.3 What appears, and how it is labelled
 

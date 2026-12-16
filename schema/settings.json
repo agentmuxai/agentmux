@@ -711,6 +711,12 @@
           "description": "Carry out typed requests from agents on other proven machines (account moves, version and health reads, and the operations that follow). Default true (absent means on); set false to refuse every one. See docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md.",
           "x-section": "Network"
         },
+        "network:vault_sync": {
+          "type": "boolean",
+          "default": false,
+          "description": "Share Vaults with your other machines on this network. Off by default: while it is off no Vault is shared, offered or taken on this computer and the Vault pane has no sharing switch. Only you change it. See docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md.",
+          "x-section": "Network"
+        },
         "jekt:tokenless_sends": {
           "type": "boolean",
           "default": true,

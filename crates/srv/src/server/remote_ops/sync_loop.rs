@@ -30,6 +30,7 @@ use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, 
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::{chain_store, log};
 use crate::backend::vault::sharing::{self, Offer};
+use crate::backend::vault::sync_capture;
 use crate::server::reactive::lan_continuity::instance_trust;
 use crate::server::AppState;
 
@@ -120,9 +121,11 @@ pub(crate) fn install(state: AppState) {
                 _ = WAKE.notified() => {}
             }
             if enabled(&state) {
+                // Vault sync is off unless the person turned it on: then no Vault is looked at, offered or taken.
+                let vaults = sync_ops::vault_sync_on(&state);
                 // What changed in the shared Vaults is written into the log before the rounds, so they carry it; what the rounds bring
                 // is taken into the Vaults after them.
-                if super::vault_share::pass(&state, false).await {
+                if vaults && super::vault_share::pass(&state, false).await {
                     WAKE.notify_one();
                 }
                 for (store, last) in stores.iter().zip(last.iter_mut()) {
@@ -132,10 +135,12 @@ pub(crate) fn install(state: AppState) {
                     }
                 }
                 // A change the pass writes here reaches the peers at the next look, which this makes the next moment.
-                if super::vault_share::pass(&state, true).await {
+                if vaults && super::vault_share::pass(&state, true).await {
                     WAKE.notify_one();
                 }
-                take_offers(&state, &mut asked).await;
+                if vaults {
+                    take_offers(&state, &mut asked).await;
+                }
             }
         }
     });
@@ -243,6 +248,9 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
             Err(_) => return,
         }
     };
+    // A Vault's collection is not synced while Vault sync is off.
+    let vaults = sync_ops::vault_sync_on(state);
+    let planned: Vec<Plan> = planned.into_iter().filter(|p| vaults || p.kind != sync_capture::KIND).collect();
     last.retain(|(collection, _), _| planned.iter().any(|p| &p.collection == collection));
     let now = Instant::now();
     for target in targets(&planned, &seen_on_lan(state)) {

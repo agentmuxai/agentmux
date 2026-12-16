@@ -17,6 +17,10 @@ use crate::backend::vault::{seal, sharing, sharing_stop, sync_pass};
 /// or is already shared, and an install that does not hold the computer's sync lock, with a reason the person can read. Runs on a
 /// blocking thread, as a host op does.
 pub(crate) fn turn_on_lan(state: &AppState, vault_id: &str) -> Result<(), String> {
+    // Nothing is made for a Vault (no collection, no key) while Vault sync is off.
+    if !super::sync_ops::vault_sync_on(state) {
+        return Err("sharing Vaults on your network is not turned on here (network:vault_sync in the settings)".to_string());
+    }
     let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
     let here = crate::backend::reactive::registry::local_host_label();
     with_ctx(&state.identity_store, &wan, false, |ctx| sharing::turn_on_lan(ctx, vault_id, &here)).map_err(|e| e.message)?.map_err(|e| e.to_string())?;

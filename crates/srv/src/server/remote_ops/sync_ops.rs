@@ -48,6 +48,20 @@ pub(super) struct HelloAns {
     pub(super) held: Vec<Held>,
 }
 
+/// Whether this machine shares Vaults on the LAN at all: off unless `network:vault_sync` is `true`. While it is off no Vault gets a
+/// collection or a key here, none is offered or taken, and the sync ops answer nothing about a Vault's collection.
+pub(crate) fn vault_sync_on(state: &AppState) -> bool {
+    state.config_watcher.get_settings().network_vault_sync
+}
+
+/// `Err` for a Vault's collection while Vault sync is off: the caller is told what it is told of a collection this machine does not hold.
+fn closed_to_vaults(ctx: &Ctx, on: bool, collection: &str) -> Result<(), OpError> {
+    if !on && ops::kind_of(ctx.conn, collection).is_ok_and(|kind| kind == sync_capture::KIND) {
+        return Err(OpError::NotMember);
+    }
+    Ok(())
+}
+
 fn parse<T: DeserializeOwned>(op: &str, params: Value) -> Result<T, RemoteRefusal> {
     serde_json::from_value(params).map_err(|e| RemoteRefusal::new("bad_params", format!("{op}: {e}")))
 }
@@ -161,6 +175,7 @@ pub(super) fn source_for(kind: &str) -> Option<Box<dyn AdapterSource>> {
 /// What this machine holds of the named collections, from every store that can hold one.
 pub(super) async fn hello(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let (req, wan, proven, machine) = prelude::<HelloReq>(state, caller, "sync.hello", params).await?;
+    let on = vault_sync_on(state);
     let stores = stores(state);
     let answer = tokio::task::spawn_blocking(move || -> Result<HelloAns, RemoteRefusal> {
         let mut held = Vec::new();
@@ -169,7 +184,12 @@ pub(super) async fn hello(state: &AppState, caller: &RemoteCaller, params: Value
             if at > 0 && !has_sync_tables(store) {
                 continue;
             }
-            held.extend(exec(store, &wan, &machine, proven, (), |ctx, who, ()| ops::hello(ctx, who, &req.collections))?);
+            held.extend(exec(store, &wan, &machine, proven, (), |ctx, who, ()| {
+                let mut held = ops::hello(ctx, who, &req.collections)?;
+                // While Vault sync is off here, a Vault's collection is not named to anyone.
+                held.retain(|h| closed_to_vaults(ctx, on, &h.collection).is_ok());
+                Ok(held)
+            })?);
         }
         Ok(HelloAns { held })
     })
@@ -194,6 +214,10 @@ pub(super) struct OffersAns {
 /// caller is answered only if it is proven to be the person's own machine; to any other the list is empty.
 pub(super) async fn offers(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let (req, wan, proven, machine) = prelude::<OffersReq>(state, caller, "sync.offers", params).await?;
+    // While Vault sync is off here, nothing is offered and a knock is not looked at.
+    if !vault_sync_on(state) {
+        return serde_json::to_value(OffersAns { offers: Vec::new() }).map_err(failed);
+    }
     // A machine that knocks has a Vault to offer: this one asks it for the list at once, if it is proven to be the person's own.
     if req.knock && proven {
         super::sync_loop::knock(&machine);
@@ -215,11 +239,18 @@ pub(super) async fn offers(state: &AppState, caller: &RemoteCaller, params: Valu
 }
 
 pub(super) async fn pull(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
-    run(state, caller, "sync.pull", params, |ctx, who, req: PullReq| -> Result<PullAns, OpError> { ops::pull(ctx, who, &req) }).await
+    let on = vault_sync_on(state);
+    run(state, caller, "sync.pull", params, move |ctx, who, req: PullReq| -> Result<PullAns, OpError> {
+        closed_to_vaults(ctx, on, &req.collection)?;
+        ops::pull(ctx, who, &req)
+    })
+    .await
 }
 
 pub(super) async fn push(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
-    run(state, caller, "sync.push", params, |ctx, who, req: PushReq| -> Result<PushAns, OpError> {
+    let on = vault_sync_on(state);
+    run(state, caller, "sync.push", params, move |ctx, who, req: PushReq| -> Result<PushAns, OpError> {
+        closed_to_vaults(ctx, on, &req.collection)?;
         // The lock and membership first: a caller that fails them is not told what kind of collection it is.
         ops::admit(ctx, &req.collection, who)?;
         let kind = ops::kind_of(ctx.conn, &req.collection).map_err(|_| OpError::NotMember)?;
@@ -231,15 +262,30 @@ pub(super) async fn push(state: &AppState, caller: &RemoteCaller, params: Value)
 }
 
 pub(super) async fn members(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
-    run(state, caller, "sync.members", params, |ctx, who, req: MembersReq| -> Result<MembersAns, OpError> { ops::members(ctx, who, &req) }).await
+    let on = vault_sync_on(state);
+    run(state, caller, "sync.members", params, move |ctx, who, req: MembersReq| -> Result<MembersAns, OpError> {
+        closed_to_vaults(ctx, on, &req.collection)?;
+        ops::members(ctx, who, &req)
+    })
+    .await
 }
 
 pub(super) async fn join(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
-    run(state, caller, "sync.join", params, |ctx, who, req: JoinReq| -> Result<Joined, OpError> { ops::join(ctx, who, &req) }).await
+    let on = vault_sync_on(state);
+    run(state, caller, "sync.join", params, move |ctx, who, req: JoinReq| -> Result<Joined, OpError> {
+        closed_to_vaults(ctx, on, &req.collection)?;
+        ops::join(ctx, who, &req)
+    })
+    .await
 }
 
 pub(super) async fn keys(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
-    run(state, caller, "sync.keys", params, |ctx, who, req: KeysReq| -> Result<KeysAns, OpError> { ops::keys(ctx, who, &req) }).await
+    let on = vault_sync_on(state);
+    run(state, caller, "sync.keys", params, move |ctx, who, req: KeysReq| -> Result<KeysAns, OpError> {
+        closed_to_vaults(ctx, on, &req.collection)?;
+        ops::keys(ctx, who, &req)
+    })
+    .await
 }
 
 #[cfg(test)]

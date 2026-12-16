@@ -26,7 +26,15 @@ fn with_identity() -> AppState {
     let wan = std::sync::Arc::new(wan_identity::WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
     wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
     state.mstore.set_wan_identity(wan);
+    // These tests are about the ops; Vault sync is on in them unless a test turns it off.
+    set_vault_sync(&state, true);
     state
+}
+
+fn set_vault_sync(state: &AppState, on: bool) {
+    let mut settings = state.config_watcher.get_settings();
+    settings.network_vault_sync = on;
+    state.config_watcher.update_settings(settings);
 }
 
 fn caller(instance: &str) -> RemoteCaller {
@@ -341,4 +349,54 @@ fn the_question_of_what_a_machine_offers_leaves_no_audit_row_and_the_ops_it_lead
     for op in ["sync.join", "sync.members", "sync.push", "sync.pull", "sync.keys", "sync.hello"] {
         assert!(!super::super::leaves_no_audit_row(op), "{op} is audited");
     }
+}
+
+#[test]
+fn vault_sync_is_off_unless_the_person_turns_it_on() {
+    assert!(!vault_sync_on(&test_state()), "absent means off");
+    let state = test_state();
+    set_vault_sync(&state, true);
+    assert!(vault_sync_on(&state));
+}
+
+#[tokio::test]
+async fn while_vault_sync_is_off_nothing_of_a_vault_is_answered_and_the_kanban_still_is() {
+    let state = with_identity();
+    let p = peer();
+    collection_with_peer(&state, "vault", &p);
+    set_vault_sync(&state, false);
+    let who = caller(&p.subject.id);
+    let rec = from_peer(&p, "e-0123456789abcdef0123456789abcdef", 1, "x");
+    assert_eq!(code(push(&state, &who, json!({ "collection": C, "records": [rec] })).await), "not_member");
+    assert_eq!(code(pull(&state, &who, json!({ "collection": C, "vector": {}, "limit": 10 })).await), "not_member");
+    assert_eq!(code(members(&state, &who, json!({ "collection": C, "have_n": 0, "offered": [] })).await), "not_member");
+    assert_eq!(code(join(&state, &who, json!({ "collection": C, "subject": p.subject })).await), "not_member");
+    assert_eq!(code(super::keys(&state, &who, json!({ "collection": C, "have": [] })).await), "not_member");
+    let held = hello(&state, &who, json!({ "collections": [C] })).await.unwrap();
+    assert_eq!(held["held"], json!([]), "a Vault's collection is not named");
+    // The same peer and collection id, but a Kanban: answered as before.
+    let state = with_identity();
+    collection_with_peer(&state, "kanban", &p);
+    set_vault_sync(&state, false);
+    let held = hello(&state, &caller(&p.subject.id), json!({ "collections": [C] })).await.unwrap();
+    assert_eq!(held["held"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn while_vault_sync_is_off_a_machine_is_offered_nothing_and_a_knock_is_not_taken() {
+    let state = with_two_stores();
+    let p = peer();
+    collection_in(&state.identity_store, &state, "vault", &p);
+    set_vault_sync(&state, false);
+    let offered = offers(&state, &caller(&p.subject.id), json!({ "knock": true })).await.unwrap();
+    assert_eq!(offered["offers"], json!([]));
+}
+
+#[test]
+fn while_vault_sync_is_off_a_vault_is_not_turned_on_and_nothing_is_made_for_it() {
+    let state = with_two_stores();
+    set_vault_sync(&state, false);
+    let refused = super::super::vault_share::turn_on_lan(&state, "vault-w").unwrap_err();
+    assert!(refused.contains("not turned on"), "{refused}");
+    assert!(!has_sync_tables(&state.identity_store), "no table, no collection and no key was made");
 }

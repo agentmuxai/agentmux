@@ -1304,6 +1304,7 @@ declare global {
         "conn:wshenabled"?: boolean;
         "network:lan_discovery"?: boolean;
         "network:remote_ops"?: boolean;
+        "network:vault_sync"?: boolean;
         "jekt:tokenless_sends"?: boolean;
         "jekt:require_sealed"?: boolean;
         "cloud:publishpresence"?: boolean;
