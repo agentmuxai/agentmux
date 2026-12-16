@@ -9,6 +9,11 @@ import { saveKey, savedKeyFor, useSavedKey } from "../flows/login-key";
 import type { LoginSubject } from "../flows/login-subject";
 import type { LoginKeyEntryProps } from "./InAppLoginKeyEntry";
 
+const NO_KEY: Omit<LoginKeyEntryProps, "subject"> = {
+    onSave: async () => null,
+    onUseSaved: async () => null,
+};
+
 export function createLoginKeyEntry(
     subject: Accessor<LoginSubject | null>,
     blockId: Accessor<string | undefined>,
@@ -25,8 +30,10 @@ export function createLoginKeyEntry(
     };
     return () => {
         const service = subject()?.apiKeyService;
+        // A provider that takes no key still gets the entry, so its "signs in through X only" line shows.
+        if (!service) return subject() ? NO_KEY : undefined;
         const agent = agentId();
-        if (!service || !agent) return undefined;
+        if (!agent) return undefined;
         return {
             savedKeyName: saved()?.name,
             onSave: async (key) => {
