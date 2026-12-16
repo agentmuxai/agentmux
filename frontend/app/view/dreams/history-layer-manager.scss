@@ -10,6 +10,19 @@
     padding-inline: var(--space-3);
 }
 
+// The header wraps in a narrow or zoomed pane, and a long agent name does not make the picker wider than the pane.
+.history-header {
+    flex-wrap: wrap;
+
+    select {
+        max-width: min(16rem, 100%);
+    }
+
+    button {
+        flex: none;
+    }
+}
+
 .history-explainer {
     margin: 0;
     padding-block: var(--space-1);
@@ -30,8 +43,12 @@
     align-items: flex-start;
 }
 
+// Twelve rem when there is room, and narrower rather than past the pane's edge when there is not (at 200% zoom a pane of 378 px
+// is under twelve rem).
 .history-topics {
-    flex: 0 0 12rem;
+    flex: 0 1 12rem;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .history-entries {
@@ -60,7 +77,16 @@
     }
 }
 
+// A long name, a path or a link with no break points wraps instead of widening its column or the pane.
+.history-topic-name,
+.history-entry-topic,
+.history-entry-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .history-topic-count {
+    flex: none;
     color: var(--secondary-text-color);
 }
 

@@ -197,7 +197,7 @@ export function HistoryLayerManager(): JSX.Element {
 
     return (
         <PaneBody class="history-manager">
-            <SectionHeader title={t("memory.history.title")} count={answer()?.entries_total}>
+            <SectionHeader class="history-header" title={t("memory.history.title")} count={answer()?.entries_total}>
                 <Show when={mine().length > 0}>
                     <Select
                         density="compact"
