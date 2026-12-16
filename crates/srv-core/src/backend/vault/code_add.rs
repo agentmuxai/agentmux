@@ -25,6 +25,7 @@ use zeroize::Zeroizing;
 
 use super::code_import::{self, Match, Parsed};
 use super::signins::{self, fields_of, USERNAME};
+use super::pace::Act;
 use super::{history, inspect, login_tags, no_card, seal, totp, vaults, EntryChange, NewEntry, Parts};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
@@ -138,10 +139,10 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// Whether the file may be deleted: every account is in, skipped for its own reason, or waiting under the token. A refused
-    /// one still needs the file.
+    /// Whether the file may be deleted: every account is in, was already there, or is skipped for its own reason. A refused,
+    /// duplicate or not placed account still needs the file (a token is memory only and runs out).
     pub fn file_is_spent(&self) -> bool {
-        self.items.iter().all(|i| i.outcome != "refused")
+        self.items.iter().all(|i| matches!(i.outcome, "added" | "replaced" | "already there" | "skipped"))
     }
 
     /// Whether anything in the Vault changed.
@@ -156,10 +157,18 @@ enum Target {
     Unplaced,
 }
 
-/// Adds the accounts `found` in the agent's file, or places those a token holds, as `ask` says.
-pub fn run(store: &Store, found: Option<Vec<Parsed>>, ask: &Ask) -> Result<Outcome, String> {
+/// What the caller does before each write: counts it against the agent's pace, or refuses it with the time there is room.
+pub type Spend<'a> = &'a mut dyn FnMut(Act) -> Result<(), String>;
+
+/// Adds the accounts `found` in the agent's file, or places those a token holds, as `ask` says. Each login made or changed is
+/// one write for `spend`, so a file of many accounts is paced as many.
+pub fn run(store: &Store, found: Option<Vec<Parsed>>, ask: &Ask, spend: Spend) -> Result<Outcome, String> {
     let reason = history::require_reason(Some(&ask.reason))?;
     let (work, mut items, token) = batch(found, ask)?;
+    let names_one_login = [&ask.entry, &ask.site, &ask.username, &ask.label].iter().any(|v| given(v.as_deref()).is_some());
+    if names_one_login && work.len() > 1 {
+        return Err("entry, site, username and label name one login, so they go with a file of one account: with several, place each by its id (call again with the token and place)".to_string());
+    }
     let logins: Vec<VaultRow> = inspect::usable(store, Some(&ask.agent))?.into_iter().filter(|r| r.kind == "login").collect();
     let alone = work.len() == 1;
     let mut out = Outcome::default();
@@ -171,7 +180,7 @@ pub fn run(store: &Store, found: Option<Vec<Parsed>>, ask: &Ask) -> Result<Outco
                 items.push(not_placed(&w, &logins));
                 left.push(w);
             }
-            Ok(target) => items.push(place_one(store, ask, &reason, &w, target, &logins, &mut out.held)),
+            Ok(target) => items.push(place_one(store, ask, &reason, &w, target, &logins, (&mut out.held, &mut *spend))),
         }
     }
     out.items = items;
@@ -264,10 +273,10 @@ fn default_label(w: &Waiting, origin: &str) -> String {
     format!("{name} one-time code")
 }
 
-fn place_one(store: &Store, ask: &Ask, reason: &str, w: &Waiting, target: Target, logins: &[VaultRow], held: &mut Vec<inspect::Updated>) -> Item {
+fn place_one(store: &Store, ask: &Ask, reason: &str, w: &Waiting, target: Target, logins: &[VaultRow], (held, spend): (&mut Vec<inspect::Updated>, Spend)) -> Item {
     let done = match target {
-        Target::Entry(id) => attach(store, ask, reason, w, &id, logins),
-        Target::Code { site, username, label } => make_code_login(store, ask, reason, w, (&site, &username, &label), logins, held),
+        Target::Entry(id) => attach(store, ask, reason, w, &id, (logins, spend)),
+        Target::Code { site, username, label } => make_code_login(store, ask, reason, w, (&site, &username, &label), (logins, held, spend)),
         Target::Unplaced => return not_placed(w, logins),
     };
     done.unwrap_or_else(|why| Item::of(w, "refused").because(why))
@@ -287,7 +296,7 @@ fn key_of(key: &seal::Key, row: &VaultRow) -> Option<totp::Totp> {
     parts.get("totp").and_then(|t| totp::Totp::parse(t).ok())
 }
 
-fn attach(store: &Store, ask: &Ask, reason: &str, w: &Waiting, id: &str, logins: &[VaultRow]) -> Result<Item, String> {
+fn attach(store: &Store, ask: &Ask, reason: &str, w: &Waiting, id: &str, (logins, spend): (&[VaultRow], Spend)) -> Result<Item, String> {
     let row = inspect::entry_for(store, id, Some(&ask.agent))?;
     if row.kind != "login" {
         return Err("only a login holds a one-time code key".to_string());
@@ -306,6 +315,7 @@ fn attach(store: &Store, ask: &Ask, reason: &str, w: &Waiting, id: &str, logins:
             return Ok(Item::of(w, "duplicate").on(&other.id, &other.label).because("this key is already on that login: name it there, or add it here as well with duplicate"));
         }
     }
+    spend(if had.is_some() { Act::Replace(row.id.clone()) } else { Act::Edit })?;
     let change = EntryChange { id: row.id.clone(), label: row.label.clone(), fields: fields_of(&row), tags: serde_json::from_str(&row.tags).unwrap_or_default(), parts: Parts([("totp".to_string(), w.link.to_string())].into()), clear: Vec::new() };
     let action = if had.is_some() { REPLACED } else { code_import::ADDED };
     super::update_as(store, change, &ask.agent, reason, Some(action))?;
@@ -314,7 +324,7 @@ fn attach(store: &Store, ask: &Ask, reason: &str, w: &Waiting, id: &str, logins:
 
 /// Makes a login that holds a user name and the key, for a site the agent gives. A site that a login the agent may use has
 /// already is set at once, as for a login it generates; any other site is asked of the super agent.
-fn make_code_login(store: &Store, ask: &Ask, reason: &str, w: &Waiting, (site, username, label): (&str, &str, &str), logins: &[VaultRow], held: &mut Vec<inspect::Updated>) -> Result<Item, String> {
+fn make_code_login(store: &Store, ask: &Ask, reason: &str, w: &Waiting, (site, username, label): (&str, &str, &str), (logins, held, spend): (&[VaultRow], &mut Vec<inspect::Updated>, Spend)) -> Result<Item, String> {
     let known = logins.iter().any(|r| login_tags::own_origins(r).iter().any(|o| agentmux_common::popup_rules::same_site(site, o)));
     let profile = ask.own_profile.as_deref().filter(|_| known);
     let mut fields: std::collections::BTreeMap<String, String> = [(USERNAME.to_string(), username.to_string())].into();
@@ -324,6 +334,7 @@ fn make_code_login(store: &Store, ask: &Ask, reason: &str, w: &Waiting, (site, u
         fields.insert(signins::PROFILE.to_string(), own.to_string());
     }
     let vault_id = vaults::default_for(store, Some(&ask.agent))?;
+    spend(Act::New)?;
     let entry = NewEntry { kind: "login".to_string(), label: label.to_string(), fields, tags: Vec::new(), parts: Parts([("totp".to_string(), w.link.to_string())].into()) };
     let id = super::insert_in_why(store, entry, &ask.agent, code_import::ADDED, &target_names(w), &vault_id, reason)?;
     if known {

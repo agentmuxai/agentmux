@@ -106,27 +106,14 @@ pub(crate) async fn handle_vault_add_code(State(state): State<AppState>, caller:
     if file.is_some() == body.token.as_deref().is_some_and(|t| !t.trim().is_empty()) {
         return error(StatusCode::BAD_REQUEST, "give a file in your workspace (file) to read keys from, or the token of an earlier answer (token) with place: not both, and not neither");
     }
-    let spent = [pace::Act::Edit];
-    if let Err(why) = pace::admit(&agent, &spent) {
-        return error(StatusCode::TOO_MANY_REQUESTS, why);
-    }
-    let result = add(&state, &agent, &pane, file, body).await;
-    match result {
-        Ok((response, changed)) => {
-            if !changed {
-                pace::refund(&agent, &spent);
-            }
-            response
-        }
-        Err(refusal) => {
-            pace::refund(&agent, &spent);
-            refusal
-        }
+    // The pace is spent per login made or changed, as the file is worked through: a file of many accounts is many writes.
+    match add(&state, &agent, &pane, file, body).await {
+        Ok(response) | Err(response) => response,
     }
 }
 
 /// Reads, adds, asks for the held sites and deletes the spent file. The answer, and whether anything in the Vault changed.
-async fn add(state: &AppState, agent: &str, pane: &str, file: Option<String>, body: AddCodeBody) -> Result<(Response, bool), Response> {
+async fn add(state: &AppState, agent: &str, pane: &str, file: Option<String>, body: AddCodeBody) -> Result<Response, Response> {
     let read = match &file {
         Some(path) => Some(workspace_file(pane, path).await.map_err(|e| error(StatusCode::BAD_REQUEST, e))?),
         None => None,
@@ -140,7 +127,23 @@ async fn add(state: &AppState, agent: &str, pane: &str, file: Option<String>, bo
     let reason = history::require_reason(body.reason.as_deref()).unwrap_or_default();
     let ask = Ask { agent: agent.to_string(), reason: reason.clone(), own_profile: own_profile.clone(), entry: body.entry, site: body.site, username: body.username, label: body.label, token: body.token, place: body.place, duplicate: body.duplicate };
     let store = state.identity_store.clone();
-    let outcome = tokio::task::spawn_blocking(move || code_add::run(&store, found, &ask)).await.unwrap_or_else(|e| Err(e.to_string()));
+    let who = agent.to_string();
+    let outcome = tokio::task::spawn_blocking(move || {
+        let mut spent: Vec<pace::Act> = Vec::new();
+        let mut spend = |act: pace::Act| {
+            pace::admit(&who, std::slice::from_ref(&act))?;
+            spent.push(act);
+            Ok(())
+        };
+        let outcome = code_add::run(&store, found, &ask, &mut spend);
+        // A call that failed as a whole made nothing: what it spent is given back.
+        if outcome.is_err() {
+            pace::refund(&who, &spent);
+        }
+        outcome
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
     let outcome = outcome.map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
     let changed = outcome.changed();
     if changed {
@@ -151,7 +154,7 @@ async fn add(state: &AppState, agent: &str, pane: &str, file: Option<String>, bo
         None => false,
     };
     let note = hold_sites(state, agent, uid.as_deref().unwrap_or_default(), &outcome, &reason, own_profile).await;
-    Ok((Json(answer(&outcome, file.is_some(), deleted, note)).into_response(), changed))
+    Ok(Json(answer(&outcome, file.is_some(), deleted, note)).into_response())
 }
 
 /// Files each new login's held site as a sensitive request; says what became of them.

@@ -86,3 +86,13 @@ fn a_file_over_the_size_cap_is_refused_and_picture_formats_are_told_from_their_f
     assert!(!looks_like_image(b"otpauth://totp/x?secret=ABC"));
     assert!(!looks_like_image(b"{\"version\":1}"));
 }
+
+#[test]
+fn a_bare_key_that_starts_with_bm_is_text_and_a_bitmap_header_is_a_picture() {
+    assert!(!looks_like_image(b"BMFRGGZDFMZTWQ2LKNNWG23TPOA\n"));
+    let mut bmp = vec![0u8; 54];
+    bmp[0] = b'B';
+    bmp[1] = b'M';
+    bmp[14] = 40;
+    assert!(looks_like_image(&bmp));
+}

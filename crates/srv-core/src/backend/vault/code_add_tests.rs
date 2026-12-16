@@ -36,6 +36,10 @@ fn account(issuer: &str, name: &str, seed: &str) -> Parsed {
     Parsed::from_link(issuer, name, Zeroizing::new(format!("otpauth://totp/{issuer}:{name}?secret={seed}&issuer={issuer}")))
 }
 
+fn run_free(s: &Store, found: Option<Vec<Parsed>>, ask: &Ask) -> Result<Outcome, String> {
+    run(s, found, ask, &mut |_| Ok(()))
+}
+
 fn ask() -> Ask {
     Ask { agent: "builder".into(), reason: REASON.into(), own_profile: Some(OWN.into()), ..Ask::default() }
 }
@@ -58,7 +62,7 @@ fn text_of(out: &Outcome) -> String {
 fn an_account_that_clearly_fits_a_login_is_added_as_the_agent_with_its_reason_and_the_answer_has_no_key() {
     let s = store();
     let github = login(&s, "GitHub", &[], "https://github.com", "alex@example.com");
-    let out = run(&s, Some(vec![account("GitHub", "alex@example.com", SEED_A)]), &ask()).unwrap();
+    let out = run_free(&s, Some(vec![account("GitHub", "alex@example.com", SEED_A)]), &ask()).unwrap();
     assert_eq!((out.items[0].outcome, out.items[0].entry.as_str()), ("added", github.as_str()));
     assert!(out.token.is_none() && out.file_is_spent() && out.changed());
     let line = lines(&s, &github).into_iter().find(|l| l.action == code_import::ADDED).expect("a history line");
@@ -72,13 +76,13 @@ fn an_account_that_clearly_fits_a_login_is_added_as_the_agent_with_its_reason_an
 fn the_same_key_again_changes_nothing_and_a_different_key_replaces_it() {
     let s = store();
     let id = login(&s, "GitHub", &[], "https://github.com", "alex@example.com");
-    run(&s, Some(vec![account("GitHub", "alex@example.com", SEED_A)]), &ask()).unwrap();
+    run_free(&s, Some(vec![account("GitHub", "alex@example.com", SEED_A)]), &ask()).unwrap();
     let before = lines(&s, &id).len();
-    let again = run(&s, Some(vec![account("GitHub", "alex@example.com", SEED_A)]), &ask()).unwrap();
+    let again = run_free(&s, Some(vec![account("GitHub", "alex@example.com", SEED_A)]), &ask()).unwrap();
     assert_eq!(again.items[0].outcome, "already there");
     assert_eq!(lines(&s, &id).len(), before, "no history line for a change that was not made");
     let first = code_of(&s, &id);
-    let replaced = run(&s, Some(vec![account("GitHub", "alex@example.com", SEED_B)]), &ask()).unwrap();
+    let replaced = run_free(&s, Some(vec![account("GitHub", "alex@example.com", SEED_B)]), &ask()).unwrap();
     assert_eq!(replaced.items[0].outcome, "replaced");
     assert_ne!(code_of(&s, &id), first);
     assert!(lines(&s, &id).iter().any(|l| l.action == REPLACED && l.actor_kind == "agent"));
@@ -89,14 +93,14 @@ fn the_same_key_on_another_login_is_a_duplicate_unless_the_agent_says_to_add_it(
     let s = store();
     let a = login(&s, "GitHub", &[], "https://github.com", "alex@example.com");
     let b = login(&s, "GitHub second", &[], "https://github.com", "second@example.com");
-    run(&s, Some(vec![account("GitHub", "alex@example.com", SEED_A)]), &ask()).unwrap();
+    run_free(&s, Some(vec![account("GitHub", "alex@example.com", SEED_A)]), &ask()).unwrap();
     let mut second = ask();
     second.entry = Some(b.clone());
-    let out = run(&s, Some(vec![account("GitHub", "second@example.com", SEED_A)]), &second).unwrap();
+    let out = run_free(&s, Some(vec![account("GitHub", "second@example.com", SEED_A)]), &second).unwrap();
     assert_eq!((out.items[0].outcome, out.items[0].entry.as_str()), ("duplicate", a.as_str()));
     assert!(!s.vault_get(&b).unwrap().map(|r| code_import::has_code(&r)).unwrap_or(false), "nothing was added");
     second.duplicate = true;
-    let out = run(&s, Some(vec![account("GitHub", "second@example.com", SEED_A)]), &second).unwrap();
+    let out = run_free(&s, Some(vec![account("GitHub", "second@example.com", SEED_A)]), &second).unwrap();
     assert_eq!(out.items[0].outcome, "added");
 }
 
@@ -107,7 +111,7 @@ fn a_person_only_or_master_login_takes_no_key_from_an_agent() {
         let id = login(&s, &format!("Bank {tag}"), &[tag], "https://bank.example.com", "me");
         let mut a = ask();
         a.entry = Some(id.clone());
-        let out = run(&s, Some(vec![account("Bank", "me", SEED_A)]), &a).unwrap();
+        let out = run_free(&s, Some(vec![account("Bank", "me", SEED_A)]), &a).unwrap();
         assert_eq!(out.items[0].outcome, "refused", "{tag}");
         assert!(!out.file_is_spent(), "a refused account needs the file");
         assert!(!code_import::has_code(&s.vault_get(&id).unwrap().unwrap()));
@@ -118,21 +122,21 @@ fn a_person_only_or_master_login_takes_no_key_from_an_agent() {
 fn an_account_that_fits_no_login_waits_under_a_token_for_the_agent_that_added_it_and_is_placed_once() {
     let s = store();
     let target = login(&s, "Work VPN", &[], "https://vpn.example.net", "me");
-    let out = run(&s, Some(vec![account("Acme", "me", SEED_A), account("Old", "x", SEED_B).also_skipped()]), &ask()).unwrap();
+    let out = run_free(&s, Some(vec![account("Acme", "me", SEED_A), account("Old", "x", SEED_B).also_skipped()]), &ask()).unwrap();
     let token = out.token.clone().expect("a token");
     assert_eq!(out.items.iter().map(|i| i.outcome).collect::<Vec<_>>(), ["skipped", "not placed"]);
-    assert!(out.file_is_spent(), "an account kept under a token no longer needs the file");
+    assert!(!out.file_is_spent(), "a token is memory only: the file stays until every account is in");
     let mut other = ask();
     other.agent = "someone-else".into();
     other.token = Some(token.clone());
-    assert!(run(&s, None, &other).unwrap_err().contains("forgotten"), "another agent can't place them");
+    assert!(run_free(&s, None, &other).unwrap_err().contains("forgotten"), "another agent can't place them");
     let mut place = ask();
     place.token = Some(token.clone());
     place.place = vec![Place { id: "a0".into(), entry: Some(target.clone()), ..Place::default() }];
-    let placed = run(&s, None, &place).unwrap();
+    let placed = run_free(&s, None, &place).unwrap();
     assert_eq!((placed.items[0].outcome, placed.items[0].entry.as_str()), ("added", target.as_str()));
     assert!(placed.token.is_none());
-    assert!(run(&s, None, &place).unwrap_err().contains("forgotten"), "placed once");
+    assert!(run_free(&s, None, &place).unwrap_err().contains("forgotten"), "placed once");
 }
 
 #[test]
@@ -142,7 +146,7 @@ fn a_code_only_login_for_a_site_a_usable_login_has_is_made_with_the_site_and_for
     let mut known = ask();
     known.site = Some("https://example.com".into());
     known.username = Some("other-user".into());
-    let out = run(&s, Some(vec![account("Example", "other-user", SEED_A)]), &known).unwrap();
+    let out = run_free(&s, Some(vec![account("Example", "other-user", SEED_A)]), &known).unwrap();
     assert!(out.held.is_empty());
     let made = s.vault_get(&out.items[0].entry).unwrap().unwrap();
     let fields = fields_of(&made);
@@ -152,7 +156,7 @@ fn a_code_only_login_for_a_site_a_usable_login_has_is_made_with_the_site_and_for
 
     let mut unknown = ask();
     unknown.site = Some("https://elsewhere.example.org".into());
-    let out = run(&s, Some(vec![account("Elsewhere", "me", SEED_B)]), &unknown).unwrap();
+    let out = run_free(&s, Some(vec![account("Elsewhere", "me", SEED_B)]), &unknown).unwrap();
     assert_eq!(out.items[0].outcome, "added");
     assert_eq!(out.held.len(), 1, "the site goes to the super agent");
     assert_eq!(out.held[0].held[0].value, "https://elsewhere.example.org");
@@ -165,14 +169,14 @@ fn a_site_that_is_not_an_exact_https_origin_and_a_missing_reason_are_refused() {
     let s = store();
     let mut http = ask();
     http.site = Some("http://example.com".into());
-    assert_eq!(run(&s, Some(vec![account("X", "me", SEED_A)]), &http).unwrap().items[0].outcome, "refused");
+    assert_eq!(run_free(&s, Some(vec![account("X", "me", SEED_A)]), &http).unwrap().items[0].outcome, "refused");
     let mut path = ask();
     path.site = Some("https://example.com/login".into());
-    assert_eq!(run(&s, Some(vec![account("X", "me", SEED_A)]), &path).unwrap().items[0].outcome, "refused");
+    assert_eq!(run_free(&s, Some(vec![account("X", "me", SEED_A)]), &path).unwrap().items[0].outcome, "refused");
     let mut none = ask();
     none.reason = "short".into();
-    assert!(run(&s, Some(vec![account("X", "me", SEED_A)]), &none).unwrap_err().contains("reason"));
-    assert!(run(&s, None, &ask()).is_err(), "neither a file nor a token");
+    assert!(run_free(&s, Some(vec![account("X", "me", SEED_A)]), &none).unwrap_err().contains("reason"));
+    assert!(run_free(&s, None, &ask()).is_err(), "neither a file nor a token");
 }
 
 #[test]
@@ -180,7 +184,7 @@ fn an_agent_cannot_name_a_login_it_may_not_use_and_a_key_in_no_answer() {
     let s = store();
     let mut a = ask();
     a.entry = Some("login-nothing-here".into());
-    let out = run(&s, Some(vec![account("X", "me", SEED_C)]), &a).unwrap();
+    let out = run_free(&s, Some(vec![account("X", "me", SEED_C)]), &a).unwrap();
     assert_eq!(out.items[0].outcome, "refused");
     assert!(!text_of(&out).contains(SEED_C));
 }
@@ -194,4 +198,34 @@ impl AlsoSkipped for Parsed {
     fn also_skipped(self) -> Parsed {
         Parsed::skipped(&self.issuer, &self.account, "counter-based codes (HOTP) are not supported")
     }
+}
+
+#[test]
+fn each_login_made_or_changed_is_one_write_for_the_pace_and_a_refusal_stops_that_account_only() {
+    let s = store();
+    login(&s, "GitHub", &[], "https://github.com", "alex@example.com");
+    let mut acts: Vec<Act> = Vec::new();
+    let both = vec![account("GitHub", "alex@example.com", SEED_A), account("Example", "me", SEED_B)];
+    let mut a = ask();
+    a.place = vec![Place { id: "a1".into(), site: Some("https://example.com".into()), username: Some("me".into()), ..Place::default() }];
+    let out = run(&s, Some(both), &a, &mut |act| {
+        acts.push(act);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(out.items.iter().map(|i| i.outcome).collect::<Vec<_>>(), ["added", "added"]);
+    assert_eq!(acts, [Act::Edit, Act::New], "an attached key is an edit and a new login is a new entry");
+    let mut refuse_all = |_: Act| Err::<(), String>("this agent has added 20 entries in the last hour".to_string());
+    let again = run(&s, Some(vec![account("GitHub", "alex@example.com", SEED_C)]), &ask(), &mut refuse_all).unwrap();
+    assert_eq!(again.items[0].outcome, "refused");
+    assert!(again.items[0].why.contains("last hour"));
+}
+
+#[test]
+fn naming_one_login_with_a_file_of_several_accounts_is_refused_and_says_so() {
+    let s = store();
+    let mut a = ask();
+    a.entry = Some("login-anything".into());
+    let err = run_free(&s, Some(vec![account("A", "x", SEED_A), account("B", "y", SEED_B)]), &a).unwrap_err();
+    assert!(err.contains("one account"), "{err}");
 }

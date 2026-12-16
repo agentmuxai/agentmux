@@ -37,9 +37,15 @@ pub fn looks_like_image(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"\xff\xd8\xff")
         || bytes.starts_with(b"GIF8")
         || (bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP")
-        || bytes.starts_with(b"BM")
+        || is_bmp(bytes)
         || bytes.starts_with(b"II*\0")
         || bytes.starts_with(b"MM\0*")
+}
+
+/// A bitmap: `BM`, two reserved words that are zero, and a header size one of the known sizes (a bare key that happens to start
+/// with `BM` is not one).
+fn is_bmp(bytes: &[u8]) -> bool {
+    bytes.len() >= 26 && bytes.starts_with(b"BM") && bytes[6..10] == [0, 0, 0, 0] && matches!(u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]), 12 | 40 | 52 | 56 | 64 | 108 | 124)
 }
 
 /// The text of each QR code in the picture, in the order they were found (a code read twice is listed once).
