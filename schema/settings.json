@@ -1326,10 +1326,19 @@
           "description": "Let Dreams also read an agent's finished conversations and write what they show (decisions, outcomes, open questions, facts) into a separate history layer, never into the memory notes. Needs Dreams on and AgentMux's private cloud route; the conversation text is sent only to that route, with secrets removed. Off by default.",
           "x-section": "Agents"
         },
+        "dreams:reviewfirst": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents whose Dreams passes wait for you even when Dreams apply on their own (the mode above): each of these agents' passes runs both checks and then waits with the checker's verdicts shown. List an agent by its id; it is set in Dreams, under how a dream is applied. Empty: none.",
+          "x-section": "Agents"
+        },
         "dreams:lessons": {
           "type": "boolean",
           "default": false,
-          "description": "Let Dreams turn what the history layer found into lessons for an agent's memory notes: a nightly pass reads the few messages the history entries stand on and proposes a note only for something that recurred, a mistake not to repeat or a standing preference you stated. It can only add a note or rewrite one, and it goes through the same checks as any dream. Needs Dreams, history dreaming and the private cloud route (Dreams route) on; the text is sent only to that route, with secrets removed. Off by default.",
+          "description": "Let Dreams turn what the history layer found into lessons for an agent's memory notes: a nightly pass reads the few messages the history entries stand on and proposes a note only for something that recurred, a mistake not to repeat or a standing preference you stated. It can only add a note or rewrite one, and it goes through the same checks as any dream. Needs Dreams and history dreaming on and the private cloud route available (AgentMux Cloud connected); the text is sent only to that route, with secrets removed, whichever route the notes' own dreams use. Off by default.",
           "x-section": "Agents"
         },
         "dreams:checkmodel": {

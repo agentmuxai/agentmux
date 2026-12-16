@@ -16,10 +16,13 @@
 mod entry;
 mod gate;
 mod manage;
+mod public_mark;
 mod pull;
+mod roster;
 mod write;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use manage::{act, ask_scopes, list, register, set_scopes, Who};
 pub(crate) use pull::start;
+pub(crate) use roster::discovery_rows;

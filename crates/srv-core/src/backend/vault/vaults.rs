@@ -41,6 +41,22 @@ pub struct VaultInfo {
     pub name: String,
     pub agents: VaultAgents,
     pub entries: u32,
+    // What the pane lists it as: the name, and which machine it is when another Vault of that name came from another machine.
+    pub label: String,
+    // Whether it is shared with the person's other machines, and where it came from; none for a Vault that stays on this machine.
+    pub sharing: Option<VaultSharing>,
+}
+
+/// How a Vault is shared with the person's other machines on the network.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct VaultSharing {
+    // The tier (the Vault spec's section 7): `lan`.
+    pub tier: String,
+    // `origin` for a Vault made here, `replica` for one that arrived from another machine.
+    pub role: String,
+    // The machine a replica came from, as the person knows it; empty for an origin.
+    pub from: String,
 }
 
 pub fn agents_of(row: &VaultInfoRow) -> VaultAgents {
@@ -117,11 +133,17 @@ pub fn resolve(store: &Store, which: &str, agent: Option<Option<&str>>) -> Resul
 /// Every Vault, with how many entries it holds.
 pub fn list(store: &Store) -> Result<Vec<VaultInfo>, String> {
     let entries = store.vault_list().map_err(|e| e.to_string())?;
-    Ok(store
-        .vaults()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|v| VaultInfo { entries: entries.iter().filter(|e| e.vault_id == v.id).count() as u32, agents: agents_of(&v), id: v.id, name: v.name })
+    let shared = super::sharing::list_if_any(store)?;
+    let rows = store.vaults().map_err(|e| e.to_string())?;
+    // A Vault whose name another machine's Vault of the same name came with ("Work (from gamerlove)") says which it is.
+    let came_from_elsewhere = |name: &str| rows.iter().any(|o| o.name.starts_with(&format!("{name} (from ")) && shared.iter().any(|s| s.vault_id == o.id && s.role == super::sharing::Role::Replica));
+    Ok(rows
+        .iter()
+        .map(|v| {
+            let sharing = shared.iter().find(|s| s.vault_id == v.id).map(|s| VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone() });
+            let label = if sharing.as_ref().is_none_or(|s| s.role == "origin") && came_from_elsewhere(&v.name) { format!("{} (this machine)", v.name) } else { v.name.clone() };
+            VaultInfo { entries: entries.iter().filter(|e| e.vault_id == v.id).count() as u32, agents: agents_of(v), id: v.id.clone(), name: v.name.clone(), label, sharing }
+        })
         .collect())
 }
 
@@ -165,7 +187,7 @@ pub fn create(store: &Store, name: &str, agents: VaultAgents) -> Result<VaultInf
     let row = VaultInfoRow { id: id.clone(), name: name.clone(), agents: mode.into(), agent_ids: ids, position: 0, created_at: agentmux_common::time::now_ms() };
     store.vault_add(&row).map_err(|e| e.to_string())?;
     record(store, "", &name, PERSON, "created a Vault", &name, "done");
-    Ok(VaultInfo { id, name, agents, entries: 0 })
+    Ok(VaultInfo { id, label: name.clone(), name, agents, entries: 0, sharing: None })
 }
 
 /// Renames a Vault and sets who may use it.

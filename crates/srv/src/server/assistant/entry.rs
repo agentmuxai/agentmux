@@ -49,6 +49,11 @@ impl Entry {
         self
     }
 
+    /// Whether its vendor is limited to public work (Grok, Meta Muse), until the person marks its board as holding only that.
+    pub fn public_only(&self) -> bool {
+        super::public_mark::vendor_is_public_only(&self.vendor)
+    }
+
     /// Whether the person gave it this scope.
     pub fn holds(&self, scope: &str) -> bool {
         self.scopes.iter().any(|s| s == scope)

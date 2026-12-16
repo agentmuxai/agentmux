@@ -11,24 +11,29 @@ use super::AppState;
 use crate::backend::storage::wan_identity;
 use crate::backend::user_sync::within::Identity;
 use crate::backend::vault::sync_record::Known;
-use crate::backend::vault::{seal, sharing, sync_pass};
+use crate::backend::vault::{seal, sharing, sharing_stop, sync_pass};
 
 /// Turns LAN on for the Vault `vault_id` (Personal too: its collection gets an id of its own). Refuses a Vault that is not here
-/// or is already shared, and an install that does not hold the computer's sync lock, with a reason the person can read.
-#[allow(dead_code)]
-pub(crate) async fn turn_on_lan(state: &AppState, vault_id: &str) -> Result<(), String> {
+/// or is already shared, and an install that does not hold the computer's sync lock, with a reason the person can read. Runs on a
+/// blocking thread, as a host op does.
+pub(crate) fn turn_on_lan(state: &AppState, vault_id: &str) -> Result<(), String> {
     let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
-    let (store, vault_id) = (state.identity_store.clone(), vault_id.to_string());
     let here = crate::backend::reactive::registry::local_host_label();
-    tokio::task::spawn_blocking(move || {
-        with_ctx(&store, &wan, false, |ctx| sharing::turn_on_lan(ctx, &vault_id, &here)).map_err(|e| e.message)?.map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| format!("turning LAN on did not finish: {e}"))??;
+    with_ctx(&state.identity_store, &wan, false, |ctx| sharing::turn_on_lan(ctx, vault_id, &here)).map_err(|e| e.message)?.map_err(|e| e.to_string())?;
     // The person's other machines are told there is a Vault to offer, so they look now and not in a few minutes.
     super::sync_loop::wake();
-    super::sync_loop::knock_peers(state).await;
+    let told = state.clone();
+    tokio::spawn(async move { super::sync_loop::knock_peers(&told).await });
     Ok(())
+}
+
+/// Stops this machine taking part in the shared Vault `vault_id` (`sharing_stop`): a Vault that arrived loses its copy here, one made
+/// here stays. Runs on a blocking thread, as a host op does.
+pub(crate) fn stop_syncing(state: &AppState, vault_id: &str) -> Result<sharing_stop::Stopped, String> {
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
+    let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+    sharing_stop::stop(&state.identity_store, &id, vault_id, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
 }
 
 /// One pass of the Vault's side of sync (`sync_pass`): what changed in the shared Vaults goes into the log, and what the rounds

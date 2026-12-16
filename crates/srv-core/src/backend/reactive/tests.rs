@@ -4672,3 +4672,36 @@ fn test_route_unsigned_target() {
     address.route_unsigned_target();
     assert_eq!(address.target_agent, "agent2@narko");
 }
+
+// -- an outside assistant's address (`assistant:<connection>`) is never a local agent --
+
+#[test]
+fn an_assistants_address_is_not_an_agent_id_and_no_name_becomes_one() {
+    for address in ["assistant:conn_AbCd1234", "Assistant:conn_AbCd1234", " assistant:x"] {
+        assert!(is_assistant_address(address), "{address}");
+        assert!(!validate_agent_id(address), "{address} is not an id");
+        assert_eq!(route_name(address), None, "{address} gets no route name, so it is not turned into assistant-conn_...");
+        assert_eq!(registrable_id(address), None, "{address}");
+    }
+    // An ordinary name that starts with the word is untouched.
+    for name in ["assistant", "assistant-x", "Assistant Bot"] {
+        assert!(!is_assistant_address(name), "{name}");
+        assert!(route_name(name).is_some(), "{name}");
+    }
+}
+
+#[test]
+fn a_message_to_an_assistants_address_reaches_no_local_agent() {
+    let handler = ReactiveHandler::new();
+    handler.register_agent("loap", "b1", None).unwrap();
+    // No agent can be made under an assistant's address, or under what it would route to.
+    assert!(handler.register_agent("assistant:conn_AbCd1234", "b2", None).is_err());
+    assert!(handler.register_agent("Assistant:conn_AbCd1234", "b3", None).is_err());
+    assert!(handler.get_agent("assistant:conn_AbCd1234").is_none());
+    assert!(handler.get_agent("assistant-conn_AbCd1234").is_none());
+    // An unsigned message to it has no target left, so there is nothing to deliver to.
+    let mut req = InjectionRequest { target_agent: "assistant:conn_AbCd1234".to_string(), ..Default::default() };
+    req.route_unsigned_target();
+    assert_eq!(req.target_agent, "");
+    assert_eq!(handler.list_agents().len(), 1);
+}

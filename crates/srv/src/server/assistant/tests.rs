@@ -323,3 +323,28 @@ async fn revoking_gives_back_what_the_assistant_held_and_only_that() {
     // Another connection's task is not touched.
     assert!(listed(&other, "claimed").await.contains("\"count\":1"));
 }
+
+// ── public-only vendors ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_public_only_assistant_sees_nothing_until_the_person_marks_its_board() {
+    let state = test_state();
+    let mut e = entry(&["tasks", "tasks:write"], "active");
+    e.vendor = "grok".into();
+    e.name = "Grok".into();
+    e.id = "conn_GateTest9876".into();
+    ensure_board(&state, &e).unwrap();
+    let list = json!({ "action": "list" });
+    let shut = run(&state, &e, "Tasks", &list).await;
+    assert!(shut.is_error && shut.text.contains("public work only") && shut.text.contains("Connectors, Assistants"), "{}", shut.text);
+    assert!(!shut.text.contains("count"), "no task, not even a count, is shown");
+    assert!(run(&state, &e, "Tasks", &json!({ "action": "claim", "id": "1" })).await.is_error);
+    super::public_mark::set_marked(&e.id, true).unwrap();
+    assert!(!run(&state, &e, "Tasks", &list).await.is_error, "marked, it reads its board");
+    super::public_mark::set_marked(&e.id, false).unwrap();
+    assert!(run(&state, &e, "Tasks", &list).await.is_error, "the mark taken away closes it again");
+    // Another vendor is not held to it.
+    let open = entry(&["tasks"], "active");
+    ensure_board(&state, &open).unwrap();
+    assert!(!run(&state, &open, "Tasks", &list).await.is_error);
+}

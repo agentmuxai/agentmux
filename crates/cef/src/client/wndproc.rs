@@ -562,7 +562,7 @@ fn follow_window_size(hwnd: *mut std::ffi::c_void) {
     let Some(label) = state.and_then(|state| state.label_for_hwnd(hwnd)).or(install_label) else { return };
     let views = state.map_or_else(crate::pane_backend::views, |state| crate::pane_backend::window_is_views(state, &label));
     if !views {
-        crate::browser_panes::bounds::follow_window_resize(&label);
+        crate::browser_panes::bounds::follow_window_resize(state, &label);
     }
 }
 

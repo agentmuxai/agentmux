@@ -38,6 +38,11 @@ pub(crate) const SETTING_MAX_TOKENS: &str = "dreams:maxtokens";
 pub(crate) const SETTING_MODE: &str = "dreams:mode";
 /// `cli` (the machine's login to the provider's CLI, v1) or `bedrock` (our private route).
 pub(crate) const SETTING_ROUTE: &str = "dreams:route";
+/// The memories a person put back on review first (SPEC_DREAMS_V2 §2.4): an agent's id (Global Memory's own id, `global`, is read the same way once it has a pass). A
+/// pass of one of them runs both checks and then waits for the person, whatever `dreams:mode` says; it can only make a pass
+/// stricter, never apply one that the mode would hold.
+pub(crate) const SETTING_REVIEW_FIRST: &str = "dreams:reviewfirst";
+
 /// The checker's model: a model of the Bedrock route from another maker than the proposer's.
 pub(crate) const SETTING_CHECK_MODEL: &str = "dreams:checkmodel";
 
@@ -86,6 +91,8 @@ pub(crate) struct Settings {
     pub mode: Option<Mode>,
     pub via: Via,
     pub check_model: String,
+    /// The memories on review first (`SETTING_REVIEW_FIRST`).
+    pub review_first: Vec<String>,
     /// What is true of the machine now (set by the loop each round, never a setting): the person using it, the load.
     pub live: Live,
 }
@@ -107,6 +114,7 @@ impl Default for Settings {
             mode: None,
             via: Via::Cli,
             check_model: BEDROCK_CHECKER.to_string(),
+            review_first: Vec::new(),
             live: Live::default(),
         }
     }
@@ -136,6 +144,11 @@ pub(crate) fn settings_from_extra_with(extra: &std::collections::HashMap<String,
         },
         via,
         check_model: text(SETTING_CHECK_MODEL).unwrap_or(d.check_model),
+        review_first: extra
+            .get(SETTING_REVIEW_FIRST)
+            .and_then(|v| v.as_array())
+            .map(|ids| ids.iter().filter_map(|v| v.as_str()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect())
+            .unwrap_or_default(),
         live: Live::default(),
     }
 }
@@ -463,7 +476,8 @@ where
         proposer_family: s.proposer_family,
         checker_family: s.checker_family,
         model: s.model,
-        autonomous: s.autonomous,
+        // A memory the person put back on review first still gets both checks, and then waits for them.
+        autonomous: s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id),
         call: move |prompt: String| (s.call)(agent, prompt),
     });
     let end = run_with(
