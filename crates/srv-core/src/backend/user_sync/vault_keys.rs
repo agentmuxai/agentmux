@@ -97,9 +97,14 @@ pub(crate) fn overwriting<R>(conn: &Connection, f: impl FnOnce() -> rusqlite::Re
     done
 }
 
-/// Empties the write-ahead log into the file and truncates it, so a page written before is not left in it.
+/// Empties the write-ahead log into the file and truncates it, so a page written before is not left in it. A checkpoint that another
+/// connection blocks is an error, not a success: the clean-up is then not marked done and is tried again.
 fn truncate_log(conn: &Connection) -> rusqlite::Result<()> {
-    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if busy != 0 {
+        return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), Some("the write-ahead log could not be truncated".to_string())));
+    }
+    Ok(())
 }
 
 /// Seals every Vault collection key that is still kept in the clear, and returns how many there were.

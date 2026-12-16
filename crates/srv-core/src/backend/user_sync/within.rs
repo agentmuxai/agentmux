@@ -12,8 +12,8 @@ use super::lock::{self, Lock, LEASE_MS};
 use super::log;
 use super::ops::{self, Ctx, Me, Proof};
 use super::vault_keys::{self, VaultKeys};
-use crate::backend::vault::seal;
 use crate::backend::storage::store::Store;
+use crate::backend::vault::seal;
 
 /// Who this machine is in the layer: its install id and the keys that id is made from.
 pub struct Identity<'a> {
