@@ -629,6 +629,10 @@ const agentsBody = (agents: VaultAgents) =>
     agents.mode === "named" ? { agents: "named", agent_ids: agents.agents } : { agents: agents.mode };
 export const createVault = (name: string, agents: VaultAgents) => call<{ vault: VaultInfo }>("vault_create", { name, ...agentsBody(agents) }).then((r) => r.vault);
 export const updateVault = (id: string, name: string, agents: VaultAgents) => call<unknown>("vault_update", { id, name, ...agentsBody(agents) });
+/** Turns LAN on for a Vault: it is offered to the person's other machines that are proven to be theirs. */
+export const shareLan = (id: string) => call<unknown>("share_lan", { id });
+/** Stops this machine taking part in a shared Vault: a Vault that arrived loses its copy here, one made here stays. */
+export const stopSync = (id: string) => call<unknown>("stop_sync", { id });
 /** Deletes an empty Vault; srv refuses one that still holds entries. */
 export const deleteVault = (id: string) => call<unknown>("vault_delete", { id });
 /** Puts an entry in another Vault. Only the person does this: a move can open a value to more agents. */
