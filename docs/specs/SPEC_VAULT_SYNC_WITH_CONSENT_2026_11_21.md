@@ -1,6 +1,6 @@
 # Spec: Vault sync with the person's consent: LAN Vaults appear at once, a cloud sync stage, a change history
 
-**Status:** approved 2026-12-15 (LAN first; the cloud stage waits) — task #48347 (spec), built in task #17015. Author: Agent2-6. 2026-11-21; refreshed 2026-12-15 against origin/main `17cc1638c5`: section 10 now says what exists on main and splits the LAN build into slices, and the cloud stage waits (its client seams are kept, section 10.3).
+**Status:** active — approved 2026-12-15 (LAN first; the cloud stage waits) — task #48347 (spec), built in task #17015. Author: Agent2-6. 2026-11-21; refreshed 2026-12-15 against origin/main `17cc1638c5`: section 10 now says what exists on main and splits the LAN build into slices, and the cloud stage waits (its client seams are kept, section 10.3).
 **Amends** `docs/specs/SPEC_VAULT_SHARED_ACROSS_MACHINES_LAN_AND_CLOUD_2026_11_01.md` ("the Vault spec"): its section 8.2 (a machine joins), 7.2 and 7.3 (tiers), 6.7 (Activity) and 10 (approvals). Everything else in it stands. It is the design for the sync layer's S1 (the Vault's membership), S2 (the Vault adapter) and S4 (the Vault pane's views) in `docs/specs/SPEC_USER_DATA_SYNC_LAYER_2026_11_01.md` ("the layer"). The service's side (what it stores, what it can see, how a Vault spreads over its storage) is specified privately and is not repeated here.
 
 ## 1. Requirements, restated
