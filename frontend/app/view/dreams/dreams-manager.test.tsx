@@ -525,6 +525,14 @@ describe("Memory → Dreams: an agent put back on review first", () => {
         expect(screen.queryByRole("combobox", { name: "Agent to hold back" })).toBeNull();
     });
 
+    it("keeps the controls in the part of the pane that scrolls, so they and the list can be reached at 260 px or 200% zoom", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: true });
+        render(() => <DreamsManager />);
+        const select = await screen.findByRole("combobox", { name: "How a dream is applied" });
+        expect(select.closest(".ui-pane-scroll")).not.toBeNull();
+        expect((await row()).closest(".ui-pane-scroll")).not.toBeNull();
+    });
+
     it("puts an agent on the list and takes it off again, keeping the others, and lists only agents (never a template)", async () => {
         setting.reviewFirst = ["agent-9"];
         rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: true });
