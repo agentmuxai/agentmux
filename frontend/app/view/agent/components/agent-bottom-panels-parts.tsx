@@ -58,6 +58,13 @@ export function LoginPanels(part: Part): JSX.Element {
                 onUseTerminal={p.status.useTerminalInstead}
                 authProviderId={p.authProviderId}
                 launchPhase={p.status.launchPhase}
+                blockId={p.blockId}
+                agentName={p.agentName}
+                onKeyChosen={() => {
+                    // The key is linked to the agent: end the browser sign-in and start the agent on it.
+                    p.status.cancelLogin();
+                    void p.status.startLaunchFlow();
+                }}
             />
 
             {/* The separate blue "Log in" bar that used to render here on

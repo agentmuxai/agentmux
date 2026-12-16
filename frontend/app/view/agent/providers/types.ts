@@ -73,6 +73,10 @@ export interface LoginChoice {
     checkArgs: string[];
     /** See `ProviderDefinition.loginEnterFirst`. */
     enterFirst?: boolean;
+    /** The service an API key for this provider is kept as (an account of the Connectors' key accounts: "anthropic", "openai"). Absent: the provider takes no key through the harness. */
+    apiKeyService?: string;
+    /** Who this provider signs in through, when only that (GitHub Copilot: "GitHub"): the panel says so and offers no key box. */
+    signInOnlyVia?: string;
 }
 
 export interface ProviderDefinition {

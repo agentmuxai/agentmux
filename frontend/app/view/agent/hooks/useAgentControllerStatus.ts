@@ -46,6 +46,7 @@ import { accountToReconnect } from "../flows/shared-account-relogin";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import type { LoginChoice, ProviderDefinition } from "../providers";
 import { choiceTarget } from "../flows/login-choice";
+import { setLoginSubject, subjectOfChoice } from "../flows/login-subject";
 import { ContextMenuModel } from "@/app/store/contextmenu";
 import { t } from "@/app/i18n/i18n";
 import { notifyLinksChanged } from "@/app/view/identity/account-agents";
@@ -592,6 +593,8 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
         .find((e) => e.type === "login-started");
     if (!startedEvent || startedEvent.type !== "login-started") return;
     const id = startedEvent.id;
+    // The panel names the provider this signs in to (Pi: GitHub Copilot), not the harness that runs it.
+    setLoginSubject(opts.blockId, choice ? subjectOfChoice(choice, prov.displayName) : null);
     const step: ReportLoginStep = (s) => {
         dispatch({ type: "LoginStepReported", id, ...s });
     };
@@ -607,6 +610,7 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
         opts.log("auth", msg, "error");
         dispatch({ type: "LoginFailed", id, failure: { kind: "error", message: msg } });
     } finally {
+        setLoginSubject(opts.blockId, null);
         dispatch({ type: "LoginEnded", id });
     }
 }

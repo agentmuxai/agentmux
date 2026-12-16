@@ -44,6 +44,8 @@ import { InAppLoginPanel } from "./InAppLoginPanel";
 import { PROVIDERS } from "../providers/catalog";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import { toInAppLoginPhase } from "./to-in-app-login-phase";
+import { createLoginKeyEntry } from "./login-key-entry-state";
+import { loginSubjectOf } from "../flows/login-subject";
 import { t } from "@/app/i18n/i18n";
 
 interface AgentDocumentViewProps {
@@ -261,6 +263,12 @@ export interface AgentAuthPanelProps {
      *  session's own login child itself (tier 1 starting a second one would
      *  race against the one still open in this box). */
     onUseTerminal?: () => void;
+    /** The pane: names who the sign-in is for and where an API key in place of it is saved. */
+    blockId?: string;
+    /** The agent's display name, for the account its key is kept under. */
+    agentName?: string;
+    /** A key was saved or chosen: the login in the panel is over and the agent starts on it. */
+    onKeyChosen?: () => void;
 }
 
 /**
@@ -277,6 +285,8 @@ export interface AgentAuthPanelProps {
  * codebase — just without the Modal wrapper those surfaces use.
  */
 export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
+    const subject = () => (props.blockId ? loginSubjectOf(props.blockId)() : null);
+    const keyEntry = createLoginKeyEntry(subject, () => props.blockId, () => props.agentName, () => props.onKeyChosen?.());
     return (
         <>
             <Show when={props.authUrl?.()}>
@@ -297,6 +307,8 @@ export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
                             pasteCode={PROVIDERS[props.authProviderId ?? ""]?.pasteLoginCode !== false}
                             onCancel={() => props.onCancelLogin?.()}
                             onUseTerminal={() => props.onUseTerminal?.()}
+                            subject={subject() ?? undefined}
+                            keyEntry={keyEntry()}
                         />
                     </div>
                 )}

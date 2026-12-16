@@ -8,6 +8,8 @@
 
 import { createEffect, createSignal, type Accessor } from "solid-js";
 import { loginBackend } from "../flows/login-backend";
+import type { LoginSubject } from "../flows/login-subject";
+import type { LoginKeyEntryProps } from "./InAppLoginKeyEntry";
 import { readText as clipboardReadText } from "@/util/clipboard";
 
 /** Live phase of the in-app login session, surfaced as a status line. */
@@ -22,6 +24,10 @@ export interface InAppLoginPanelProps {
     pasteCode?: boolean;
     onCancel: () => void;
     onUseTerminal: () => void;
+    /** The provider a harness that fronts several signs the person in to: it names the panel in place of `providerLabel` (the harness). */
+    subject?: LoginSubject;
+    /** An API key in place of the sign-in, for a subject that takes one. Without it the panel offers none. */
+    keyEntry?: Omit<LoginKeyEntryProps, "subject">;
 }
 
 export type LoginPasteState = {
