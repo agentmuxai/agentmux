@@ -131,3 +131,32 @@ export function floaterEdgeDirectionOver(x: number, y: number, width: number, he
 export function isFloaterBandControl(target: EventTarget | null): boolean {
     return target instanceof Element && target.closest(FLOATER_BAND_CONTROL_SELECTOR) !== null;
 }
+
+/** How long, in ms, the click that follows a resize's release is waited for. It comes right after the `pointerup`, in
+ *  the same turn of the event loop. */
+export const FLOATER_CLICK_SWALLOW_MS = 100;
+
+/**
+ * Drops the click that follows a resize's release. A resize that started over a header control (the Close button, in
+ * the top corner square) holds the pointer on it, and the browser sends that control the `click` when the button comes
+ * up, wherever the pointer is: a resize would close the pane. The listener takes the click in the capture phase, once,
+ * and goes at the next press or after `FLOATER_CLICK_SWALLOW_MS`, whichever is first. Returns a function that removes
+ * it at once.
+ */
+export function swallowNextClick(doc: Document = document): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = (): void => {
+        doc.removeEventListener("click", onClick, true);
+        doc.removeEventListener("pointerdown", stop, true);
+        if (timer !== undefined) clearTimeout(timer);
+    };
+    function onClick(e: Event): void {
+        e.stopPropagation();
+        e.preventDefault();
+        stop();
+    }
+    doc.addEventListener("click", onClick, true);
+    doc.addEventListener("pointerdown", stop, true);
+    timer = setTimeout(stop, FLOATER_CLICK_SWALLOW_MS);
+    return stop;
+}
