@@ -21,10 +21,16 @@ export type ThemeTokens = Readonly<Record<string, string>>;
 const WINDOW_OPACITY = "--window-opacity";
 const MAX_DEPTH = 16;
 
-/** The window's opacity as `:root` carries it (`--window-opacity` set inline by AppSettingsUpdater), else the base theme's. */
+/**
+ * The window's opacity as `:root` carries it (`--window-opacity` set inline by AppSettingsUpdater), else the base theme's.
+ * On native Wayland the host adds `am-uniform-fade`, and theme.scss forces `--window-opacity: 1 !important` so the page
+ * fades itself at full alpha; the effective opacity is 1 regardless of the inline value.
+ */
 export function windowOpacity(): string {
     if (typeof document !== "undefined") {
-        const inline = document.documentElement?.style.getPropertyValue(WINDOW_OPACITY).trim();
+        const root = document.documentElement;
+        if (root?.classList.contains("am-uniform-fade")) return "1";
+        const inline = root?.style.getPropertyValue(WINDOW_OPACITY).trim();
         if (inline) return inline;
     }
     const fallback = OMARCHY_THEME_TOKENS[DEFAULT_THEME_ID]?.[WINDOW_OPACITY]?.trim();
