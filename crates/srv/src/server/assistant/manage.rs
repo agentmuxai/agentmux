@@ -173,7 +173,7 @@ fn forget_wanted(id: &str) {
 }
 
 /// A connection id as it goes into a URL: only the characters Cloud makes ids of.
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
@@ -279,7 +279,7 @@ fn audit(state: &AppState, who: &Who, id: &str, what: &str, outcome: &Result<(),
     state.reactive_handler.log_fleet_action_audit(Some(who.label()), "assistant", "", AUDIT_CHANGE, outcome.is_ok(), error, &request_id, Some(&reason));
 }
 
-async fn entry_of(state: &AppState, id: &str) -> Result<Entry, String> {
+pub(super) async fn entry_of(state: &AppState, id: &str) -> Result<Entry, String> {
     if !valid_id(id) {
         return Err("BAD_REQUEST: that is not a connection id".to_string());
     }
