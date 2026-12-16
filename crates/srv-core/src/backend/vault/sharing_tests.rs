@@ -23,7 +23,9 @@ use crate::backend::user_sync::round::{sync_collection, CallError, Ended, PeerCa
 use crate::backend::user_sync::within::{within, Identity};
 use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_adapter::VaultSource;
+use crate::backend::vault::sharing_stop;
 use crate::backend::vault::sync_pass::{self, Pass};
+use crate::backend::vault::vaults;
 use crate::backend::vault::sync_record::Known;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -338,4 +340,60 @@ fn a_machine_that_shares_nothing_does_nothing_in_a_pass_and_makes_no_table() {
     assert_eq!(a.pass(NOW), Pass::default());
     let made: i64 = a.store.conn().lock().unwrap().query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'db_vault_sharing'", [], |r| r.get(0)).unwrap();
     assert_eq!(made, 0);
+}
+
+fn identity(m: &Machine) -> Identity<'_> {
+    Identity { instance_id: &m.id, public_key: m.public, private_key: m.private }
+}
+
+#[test]
+fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_taken_again() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "gamerlove");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+
+    let stopped = sharing_stop::stop(&b.store, &identity(&b), &arrival.vault_id, NOW + 2).unwrap();
+    assert_eq!((stopped.role, stopped.entries_deleted), (Role::Replica, Some(1)));
+    assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_none(), "the Vault is gone here");
+    assert!(b.store.vault_list().unwrap().is_empty(), "so are its entries");
+    assert_eq!(b.records(&collection), 0, "the log holds nothing of it");
+    assert!(list(&b.store.conn().lock().unwrap()).unwrap().is_empty());
+    let offered = Offer { collection: collection.clone(), kind: "vault".into(), name: "Work".into() };
+    assert!(!b.step(false, |ctx| wants(ctx, &offered)), "it is not taken again by itself");
+    assert_eq!(b.pass(NOW + 3), Pass::default(), "a pass finds nothing to do");
+    assert_eq!(a.store.vault_list().unwrap().len(), 1, "the Vault stays where it is on the other machine");
+}
+
+#[test]
+fn stopping_syncing_where_a_vault_was_shared_keeps_it_and_stops_offering_it() {
+    let a = machine(1);
+    let collection = shared_work_on_a(&a);
+    let stopped = sharing_stop::stop(&a.store, &identity(&a), WORK, NOW).unwrap();
+    assert_eq!((stopped.role, stopped.entries_deleted), (Role::Origin, None));
+    assert!(a.store.vault_info(WORK).unwrap().is_some(), "the Vault stays");
+    assert_eq!(a.store.vault_list().unwrap().len(), 1, "with its entry");
+    assert!(get(&a.store.conn().lock().unwrap(), WORK).unwrap().is_none());
+    assert!(a.step(true, |ctx| offers(ctx, "another-machine")).unwrap().is_empty());
+    assert_eq!(sharing_stop::stop(&a.store, &identity(&a), WORK, NOW + 1), Err(ShareError::NotShared));
+    assert_ne!(a.share(WORK, "gamerlove"), collection, "turned on again, it is a collection of its own");
+}
+
+#[test]
+fn the_pane_lists_which_vaults_are_shared_and_which_personal_is_which() {
+    let (a, b) = (machine(1), machine(2));
+    a.add_entry("a-entry", "A's key", "personal");
+    a.share("personal", "gamerlove");
+    b_joins(&a, &b, "gamerlove");
+    let listed = vaults::list(&b.store).unwrap();
+    let local = listed.iter().find(|v| v.name == "Personal").unwrap();
+    assert_eq!((local.label.as_str(), local.sharing.is_none()), ("Personal (this machine)", true));
+    let came = listed.iter().find(|v| v.name == "Personal (from gamerlove)").unwrap();
+    let there = came.sharing.as_ref().unwrap();
+    assert_eq!((came.label.as_str(), there.tier.as_str(), there.role.as_str(), there.from.as_str()), ("Personal (from gamerlove)", "lan", "replica", "gamerlove"));
+    let here = vaults::list(&a.store).unwrap();
+    let personal = here.iter().find(|v| v.name == "Personal").unwrap();
+    assert_eq!((personal.label.as_str(), personal.sharing.as_ref().map(|s| s.role.as_str())), ("Personal", Some("origin")));
 }

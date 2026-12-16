@@ -285,6 +285,17 @@ fn audit_shot_json(file: &str) -> Result<Value, String> {
     Ok(json!({ "png_base64": base64::engine::general_purpose::STANDARD.encode(png) }))
 }
 
+/// The person turns a Vault on for their other machines on this network (`share_lan`), or stops this machine taking part in one
+/// (`stop_sync`: a Vault that arrived loses its copy here). The person's own act, never an agent's.
+fn lan_op(state: &AppState, op: &str, vault_id: &str) -> Result<(Value, bool), String> {
+    if op == "share_lan" {
+        super::remote_ops::vault_share::turn_on_lan(state, vault_id)?;
+        return Ok((json!({}), true));
+    }
+    let stopped = super::remote_ops::vault_share::stop_syncing(state, vault_id)?;
+    Ok((json!({ "entries_deleted": stopped.entries_deleted }), true))
+}
+
 /// The host ops on Vaults and on an entry's earlier values.
 fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), String> {
     let store: &crate::backend::storage::store::Store = &state.identity_store;
@@ -305,6 +316,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             vault::vaults::move_entry(store, &s("id"), &s("vault_id"))?;
             Ok((json!({}), true))
         }
+        "share_lan" | "stop_sync" => lan_op(state, op, &s("id")),
         // The person shares a login with an agent's own browser profile, or stops (spec section 5). The agent is
         // named by its permanent uid, `*` for every agent.
         "share_add" => {
@@ -450,7 +462,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::delete(store, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
             Ok((json!({}), true))
         }
-        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
+        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_lan" | "stop_sync" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
         "requests" => {
             crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());

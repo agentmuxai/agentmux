@@ -56,7 +56,7 @@ pub enum Role {
 }
 
 impl Role {
-    fn text(self) -> &'static str {
+    pub fn text(self) -> &'static str {
         match self {
             Role::Origin => "origin",
             Role::Replica => "replica",
@@ -95,6 +95,8 @@ pub enum ShareError {
     NoKey,
     /// An offer this machine does not take: a Vault it declined, one it holds, or an id that is not a Vault's.
     NotWanted,
+    /// A Vault that is not shared: there is nothing to stop.
+    NotShared,
     Layer(String),
 }
 
@@ -106,6 +108,7 @@ impl std::fmt::Display for ShareError {
             ShareError::NotActive => f.write_str("another AgentMux on this computer is the one that syncs"),
             ShareError::NoKey => f.write_str("this machine could not make the Vault's key"),
             ShareError::NotWanted => f.write_str("this machine does not take that Vault"),
+            ShareError::NotShared => f.write_str("this Vault is not shared"),
             ShareError::Layer(why) => write!(f, "{why}"),
         }
     }
@@ -168,6 +171,16 @@ pub fn collection_of(store: &Store, vault_id: &str) -> String {
 /// [`vault_in`] for a caller that does not hold the store's connection.
 pub fn vault_of(store: &Store, collection: &str) -> String {
     store.conn().lock().map(|conn| vault_in(&conn, collection)).unwrap_or_else(|_| collection.to_string())
+}
+
+/// [`list`] over a store that may never have shared a Vault: it makes no table.
+pub fn list_if_any(store: &Store) -> Result<Vec<Sharing>, String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    let made = conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_vault_sharing'", [], |_| Ok(())).is_ok();
+    if !made {
+        return Ok(Vec::new());
+    }
+    list(&conn).map_err(|e| e.to_string())
 }
 
 /// Every Vault that is shared, in the order they were.

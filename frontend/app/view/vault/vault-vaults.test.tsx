@@ -13,9 +13,9 @@ import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
 
 const vaults: VaultInfo[] = [
-    { id: "personal", name: "Personal", agents: { mode: "all" }, entries: 3 },
-    { id: "vault-w", name: "Work", agents: { mode: "named", agents: ["builder", "agent2-6"] }, entries: 1 },
-    { id: "vault-n", name: "Mine only", agents: { mode: "none" }, entries: 0 },
+    { id: "personal", name: "Personal", agents: { mode: "all" }, entries: 3, label: "Personal", sharing: null },
+    { id: "vault-w", name: "Work", agents: { mode: "named", agents: ["builder", "agent2-6"] }, entries: 1, label: "Work", sharing: null },
+    { id: "vault-n", name: "Mine only", agents: { mode: "none" }, entries: 0, label: "Mine only", sharing: null },
 ];
 const moveEntry = vi.fn<(id: string, vaultId: string) => Promise<unknown>>();
 const createVault = vi.fn<(name: string, agents: unknown) => Promise<unknown>>();
@@ -122,7 +122,7 @@ describe("the Vaults row", () => {
     });
 
     it("adds a Vault for named agents in the pane, and shows the new Vault", async () => {
-        createVault.mockResolvedValue({ id: "vault-c", name: "Client", agents: { mode: "named", agents: ["builder", "qa"] }, entries: 0 });
+        createVault.mockResolvedValue({ id: "vault-c", name: "Client", agents: { mode: "named", agents: ["builder", "qa"] }, entries: 0, label: "Client", sharing: null });
         const onChange = vi.fn();
         render(() => <VaultPicker value="" onChange={onChange} />);
         fireEvent.click(screen.getByRole("button", { name: "New Vault" }));

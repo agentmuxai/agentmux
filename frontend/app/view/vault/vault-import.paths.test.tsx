@@ -14,8 +14,8 @@ import type { VaultInfo } from "@/types/rpc/VaultInfo";
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 
 const VAULTS: VaultInfo[] = [
-    { id: "personal", name: "Personal", agents: { mode: "none" }, entries: 3 },
-    { id: "work", name: "Work", agents: { mode: "none" }, entries: 1 },
+    { id: "personal", name: "Personal", agents: { mode: "none" }, entries: 3, label: "Personal", sharing: null },
+    { id: "work", name: "Work", agents: { mode: "none" }, entries: 1, label: "Work", sharing: null },
 ];
 let vaults: VaultInfo[] = [];
 let commitImpl: () => Promise<unknown> = async () => ({ result: { added: 2, replaced: 0, skipped: 1 } });
