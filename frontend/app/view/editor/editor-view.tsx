@@ -117,7 +117,7 @@ export function EditorViewComponent(props: { model: EditorViewModel }): JSX.Elem
     useEditorKeys(root, docTabs, runEditorCommand);
 
     const session = new CodeMirrorSession({ model, cm, root, container: containerRef, setLiveDoc, runEditorCommand });
-    session.watchPolarity();
+    session.watchPolarity(model.surfaceTheme);
     session.provideStates();
     onMount(() => loadTreeRoots(model));
     session.mountInitial();

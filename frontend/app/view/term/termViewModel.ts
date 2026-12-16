@@ -10,7 +10,7 @@ import { appHandleKeyDown } from "@/app/store/keymodel";
 import { isChordActive, resolveKeyEvent } from "@/app/store/keymodel-dispatch";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
-import { settledWindowTheme } from "@/app/store/window-appearance";
+import { themeForSurface } from "@/app/store/surface-theme";
 import { RpcApi } from "@/app/store/rpc-api";
 import { sendWSCommand } from "@/app/store/ws";
 import { makeFeBlockRouteId } from "@/app/store/rpc-router";
@@ -85,6 +85,8 @@ class TermViewModel {
     termZoomAtom: () => number;
     termThemeNameAtom: () => string;
     termTransparencyAtom: () => number;
+    /** The theme's terminal palette follows this: the settled theme while on screen, held while dormant (spec §4.5). */
+    surfaceTheme: Accessor<string>;
     scrollSensitivityAtom: () => number;
     endIconButtons: () => IconButtonDecl[];
     shellProcFullStatus: SignalAtom<BlockControllerRuntimeStatus>;
@@ -109,6 +111,7 @@ class TermViewModel {
         this.ctx = ctx;
         this.viewType = "term";
         this.blockId = blockId;
+        this.surfaceTheme = themeForSurface(ctx.visibility);
         this.meta = ctx.meta;
         this.isFocused = ctx.isFocused;
         this.termRpcClient = new TermRpcClient(blockId, this);
@@ -231,10 +234,10 @@ class TermViewModel {
 
         this.blockBg = createMemo(() => {
             const fullConfig = atoms.fullConfigAtom();
-            settledWindowTheme(); // see TermThemeUpdater
+            const surfaceTheme = this.surfaceTheme(); // see TermThemeUpdater
             const themeName = this.termThemeNameAtom();
             const termTransparency = this.termTransparencyAtom();
-            const [_, bgcolor] = computeTheme(fullConfig, themeName, termTransparency);
+            const [_, bgcolor] = computeTheme(fullConfig, themeName, termTransparency, surfaceTheme);
             if (bgcolor != null) return { bg: bgcolor };
             return null;
         });

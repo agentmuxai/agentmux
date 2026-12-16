@@ -14,8 +14,10 @@
  * granted permissions (and again by srv for what reaches srv).
  */
 
-import { createEffect, createRoot, createSignal, on, onCleanup, Show } from "solid-js";
+import { createEffect, createRoot, createSignal, on, onCleanup, Show, type Accessor } from "solid-js";
+import type { PaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import { getPaneScope } from "@/app/backdrop/scope";
+import { themeForSurface } from "@/app/store/surface-theme";
 import { settledWindowTheme } from "@/app/store/window-appearance";
 import { Button } from "@/app/element/ui";
 import { createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/store/block-layout-actions";
@@ -59,17 +61,39 @@ export function makeSandboxedPaneManifest(pkg: WidgetPackageInfo, pane: WidgetPa
 }
 
 /**
- * Calls `send` once the app's theme has settled after its paint (never in the click that asked for it: the theme's JS
- * consumers follow the settled theme, SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4), and when the pane's backdrop does
- * (set, changed, cleared, or re-derived for a new app theme), once the frame has the new properties. Returns the stop.
+ * Calls `send(theme)` once the app's theme has settled after its paint (never in the click that asked for it: the
+ * theme's JS consumers follow the settled theme, SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4), and when the pane's
+ * backdrop does (set, changed, cleared, or re-derived for a new app theme), once the frame has the new properties.
+ * Only while the pane is on screen (§4.5): a hidden widget holds no subscription to the settled theme, and is sent
+ * the current theme when its pane is shown. Returns the stop.
  */
-function followTheme(blockId: string, send: () => void): () => void {
-    const stopTheme = createRoot((dispose) => {
-        createEffect(on(settledWindowTheme, () => send(), { defer: true }));
-        return dispose;
+function followTheme(blockId: string, visibility: Accessor<PaneTabVisibility>, send: (theme: string) => void): () => void {
+    return createRoot((dispose) => {
+        const theme = themeForSurface(visibility);
+        let pending: ReturnType<typeof setTimeout> | undefined;
+        let lastTheme = theme();
+        let lastScope: unknown = getPaneScope(blockId)();
+        // Coalesce a settle and the backdrop re-derivation it triggers into one message, read after they land. A show
+        // with nothing changed sends nothing: the widget's theme changes once per theme (or backdrop) change.
+        const schedule = () => {
+            if (pending !== undefined) return;
+            pending = setTimeout(() => {
+                pending = undefined;
+                if (visibility() !== "active") return;
+                const nextTheme = theme();
+                const nextScope = getPaneScope(blockId)();
+                if (nextTheme === lastTheme && nextScope === lastScope) return;
+                lastTheme = nextTheme;
+                lastScope = nextScope;
+                send(nextTheme);
+            }, 0);
+        };
+        createEffect(on([visibility, theme, getPaneScope(blockId)], () => schedule(), { defer: true }));
+        return () => {
+            if (pending !== undefined) clearTimeout(pending);
+            dispose();
+        };
     });
-    createEffect(on(getPaneScope(blockId), () => setTimeout(send, 0), { defer: true }));
-    return stopTheme;
 }
 
 /** Frames that were taken out of the document and put back (a magnify or a move re-parents the pane): a browser reloads such a frame. */
@@ -184,6 +208,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         agentmuxVersion: () => UI_VERSION,
         hostName: () => getHostName(),
         themeScope: () => iframe?.closest("[data-backdrop]") ?? undefined,
+        themeId: () => settledWindowTheme(),
         srv: async (method, params) => {
             const token = await sessionToken();
             try {
@@ -272,7 +297,9 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
     const unsubscribeStorage = onMuxEvent(WpsEvent.WidgetStorage, (data) => {
         if (state.ready && data.id === pkg.id && pkg.granted.includes("storage")) notify("storage", { keys: data.keys });
     });
-    const stopTheme = followTheme(ctx.blockId, () => state.ready && notify("theme", bridgeTheme(pkg, host.themeScope?.())));
+    const stopTheme = followTheme(ctx.blockId, ctx.visibility, (theme) => {
+        if (state.ready) notify("theme", bridgeTheme(pkg, host.themeScope?.(), theme));
+    });
 
     const src = (): string =>
         `${getWebServerEndpoint()}${pkg.files_url}${pane.entry}?pane=${encodeURIComponent(crypto.randomUUID())}`;

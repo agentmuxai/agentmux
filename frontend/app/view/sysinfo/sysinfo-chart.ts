@@ -11,6 +11,7 @@
 
 import type { AlignedData } from "uplot";
 
+import { activeThemeToken } from "@/app/themes/theme-tokens";
 import type { DataItem } from "./sysinfo-types";
 import { computeAutoMaxY, formatTimeTick, resolveDomainBound } from "./sysinfo-util";
 
@@ -159,6 +160,9 @@ export function withAlpha(color: string, alpha: number): string {
 export function resolveCssColor(el: Element, color: string): string {
     const m = /^var\(\s*(--[\w-]+)\s*(?:,\s*([^)]+))?\)$/.exec(color.trim());
     if (!m) return color;
-    const value = getComputedStyle(el).getPropertyValue(m[1]).trim();
+    // An inline value on the element wins (tests, a pane scope); otherwise the settled theme's token table
+    // (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4: no getComputedStyle in the theme path).
+    const inline = (el as HTMLElement).style?.getPropertyValue(m[1]).trim();
+    const value = inline || activeThemeToken(m[1]) || "";
     return value || m[2]?.trim() || color;
 }

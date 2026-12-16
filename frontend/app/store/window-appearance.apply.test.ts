@@ -190,6 +190,26 @@ describe("applyTheme (phase A and phase B)", () => {
         await paint();
     });
 
+    it("a window that is not on screen applies phase A and settles on show, not while hidden", async () => {
+        const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        try {
+            applyTheme("omarchy-lupine");
+            expect(root.getAttribute("data-theme")).toBe("omarchy-lupine");
+            await paint(); // the frame callback sees the document hidden: phase B is deferred
+            expect(settledWindowTheme()).not.toBe("omarchy-lupine");
+            expect(h.timing.settled).toBe(0);
+            expect(h.writes).toEqual([]);
+
+            visibility.mockReturnValue("visible");
+            document.dispatchEvent(new Event("visibilitychange"));
+            expect(settledWindowTheme()).toBe("omarchy-lupine");
+            expect(h.timing.settled).toBe(1);
+            expect(h.writes).toEqual(["omarchy-lupine"]);
+        } finally {
+            visibility.mockRestore();
+        }
+    });
+
     it("writes only the attributes whose value changes", async () => {
         applyTheme("omarchy-nord");
         await paint();

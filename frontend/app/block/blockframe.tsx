@@ -53,6 +53,8 @@ import { buildPaneContextMenu, joinMenuGroups, type PaneMenuSection } from "./pa
 import { sectionPinMenuItems } from "@/app/window/section-pins";
 import { applyColorToAllPanes, setPaneColor } from "./pane-color-menu";
 import { blockRoleColor, isLightThemeActive, widgetColorView, type PaneIdentityOptions } from "./pane-identity";
+import { isLightTheme } from "@/app/menu/base-menus";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
 import { tabSample } from "@/app/theme/paint";
 import { currentTabInk } from "@/app/tab/tab-ink";
 import { PALETTE, slotOf, type PaletteSlot } from "@/app/theme/palette";
@@ -497,7 +499,7 @@ function EndIcons(props: {
  * A header row's own colours, for a pane with no backdrop: the identity tint (or the fixed default of a non-agent pane) and
  * the text that reads on it. `bgOverride` is the tab strip's tail colour (set only by PaneChrome).
  */
-function plainHeaderStyle(meta: Block["meta"] | undefined, bgOverride: string | undefined): JSX.CSSProperties {
+function plainHeaderStyle(meta: Block["meta"] | undefined, bgOverride: string | undefined, isLight: boolean): JSX.CSSProperties {
     const style: JSX.CSSProperties = {};
     // One rule for every color source (pane-identity.ts): an explicit
     // "Pane Color" pick (frame:hue) wins over the agent's identity color
@@ -505,7 +507,7 @@ function plainHeaderStyle(meta: Block["meta"] | undefined, bgOverride: string | 
     // wins over the widget type's color. Whichever it is, the header gets
     // the same subtle OKLCH tint in both themes (pane-color-scheme.ts
     // `headerTint`, since 2026-10-02).
-    const isLightTheme = isLightThemeActive();
+    const isLightTheme = isLight;
     // An explicit override wins over this block's own color: the row is
     // shared with the tab strip's leftover "tail", which must not track
     // whichever tab is active when the pane's tabs disagree on a color
@@ -588,6 +590,8 @@ function BackendTag(props: { back?: string; preview?: boolean }): JSX.Element {
 function BlockFrame_Header(
     props: BlockFrameProps & { changeConnModalAtom: util.SignalAtom<boolean>; error?: Error; blockId: Accessor<string> }
 ): JSX.Element {
+    // The pane's gated theme: a hidden window tab's header re-tints on show, not on the settle (§4.5).
+    const surfaceTheme = useSurfaceTheme();
     // `getMuxObjectAtom`-in-a-memo, not `useMuxObjectValue`: the latter
     // ref-counts through onCleanup tied to THIS component's mount, and never
     // re-subscribes if `props.blockId()` later points at a different oref —
@@ -743,7 +747,7 @@ function BlockFrame_Header(
     // that region — see block.scss .block-frame-default-header--has-summary.
     const hasSummary = createMemo(() => props.error != null || splitHeaderElems().inline.length > 0);
     const headerBackdrop = useResolvedBackdrop(() => (supportsBackdrop(blockData()?.meta?.view) ? { backdrop: blockData()?.meta?.backdrop, bg: blockData()?.meta?.bg } : {}));
-    const headerStyle = createMemo<JSX.CSSProperties>(() => (headerBackdrop() ? BACKDROP_HEADER_STYLE : plainHeaderStyle(blockData()?.meta, props.headerBgOverride)));
+    const headerStyle = createMemo<JSX.CSSProperties>(() => (headerBackdrop() ? BACKDROP_HEADER_STYLE : plainHeaderStyle(blockData()?.meta, props.headerBgOverride, isLightTheme(surfaceTheme()))));
 
     return (
         <div
@@ -1083,6 +1087,7 @@ export function computeFocusRingBorderColor(
 }
 
 function BlockMask({ nodeModel }: { nodeModel: NodeModel }): JSX.Element {
+    const surfaceTheme = useSurfaceTheme();
     const isFocused = () => nodeModel.isFocused();
     const blockNum = () => nodeModel.blockNum();
     const isLayoutMode = () => atoms.controlShiftDelayAtom();
@@ -1090,8 +1095,8 @@ function BlockMask({ nodeModel }: { nodeModel: NodeModel }): JSX.Element {
     const [blockData] = MOS.useMuxObjectValue<Block>(MOS.makeORef("block", nodeModel.blockId));
 
     const style = createMemo<JSX.CSSProperties>(() => {
-        const isLightTheme = isLightThemeActive();
-        const color = computeFocusRingBorderColor(isFocused(), blockData()?.meta, isLightTheme);
+        const light = isLightTheme(surfaceTheme());
+        const color = computeFocusRingBorderColor(isFocused(), blockData()?.meta, light);
         return color ? { "border-color": color } : {};
     });
 
@@ -1196,6 +1201,8 @@ function createStatsBadge(props: BlockFrameProps, blockData: Accessor<Block | un
 }
 
 function createFrameColors(props: BlockFrameProps, blockData: Accessor<Block | undefined>) {
+    // The pane's gated theme: hidden frame colours follow on show, not on the settle (§4.5).
+    const surfaceTheme = useSurfaceTheme();
     // Agent color for border — matches header color and
     // computeFocusRingBorderColor's precedence on agent-loaded terminals.
     // Gated by isUsableFocusRingColor: the focused ring is the selection
@@ -1214,8 +1221,8 @@ function createFrameColors(props: BlockFrameProps, blockData: Accessor<Block | u
     // from that alone — only real agents (or an explicit hue pick) do.
     const blockAgentColor = createMemo(() => {
         if (!props.preview && paneTabCapability(blockData()?.meta?.view, "hueBorder")) {
-            const isLightTheme = isLightThemeActive();
-            const color = computeBlockActiveBorderColor(blockData()?.meta, isLightTheme);
+            const light = isLightTheme(surfaceTheme());
+            const color = computeBlockActiveBorderColor(blockData()?.meta, light);
             if (isUsableFocusRingColor(color)) {
                 return color;
             }
@@ -1228,7 +1235,7 @@ function createFrameColors(props: BlockFrameProps, blockData: Accessor<Block | u
     // agent pane's working-status text. Unset when the pane has none, so
     // consumers fall back with var(--block-identity-color, <default>).
     const blockIdentityColor = createMemo(() =>
-        props.preview ? undefined : computeBlockIdentityColor(blockData()?.meta, isLightThemeActive())
+        props.preview ? undefined : computeBlockIdentityColor(blockData()?.meta, isLightTheme(surfaceTheme()))
     );
     return { blockAgentColor, blockIdentityColor };
 }

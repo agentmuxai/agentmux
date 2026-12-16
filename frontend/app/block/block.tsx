@@ -21,6 +21,7 @@ import {
     type PaneTabManifest,
 } from "@/app/store/pane-tab-registry";
 import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import { PaneSurfaceVisibilityProvider } from "@/app/store/surface-theme";
 import { getApi } from "@/util/app-api";
 import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { registerPaneMounted } from "@/app/store/pane-content-holds";
@@ -666,6 +667,7 @@ function Block(props: BlockProps): JSX.Element {
     // mounting entirely on its own and depends on nothing here — see the
     // deadlock note above, which is exactly what happens if that is blurred.
     onCleanup(registerPaneMounted(props.nodeModel.blockId));
+    const surfaceVisibility = usePaneTabVisibility(props.nodeModel.blockId);
     const windowTabDisplayed = useWindowTabDisplayed();
     const readiness = createPaneReadiness({
         label: `block:${props.nodeModel.blockId.substring(0, 8)}`,
@@ -797,7 +799,7 @@ function Block(props: BlockProps): JSX.Element {
     // graph, which may be half-flushed.
     const viewTypeStr = createMemo(() => blockData()?.meta?.view);
     return (
-        <>
+        <PaneSurfaceVisibilityProvider value={surfaceVisibility}>
             <Show when={ready()}>
                 <BlockErrorBoundary
                     blockId={props.nodeModel.blockId}
@@ -826,7 +828,7 @@ function Block(props: BlockProps): JSX.Element {
                 render as the real content appearing), so the cover never sits
                 in normal flow alongside that content, even for one frame. */}
             <PaneLoadingCover phase={coverPhase} overlay={ready} />
-        </>
+        </PaneSurfaceVisibilityProvider>
     );
 }
 

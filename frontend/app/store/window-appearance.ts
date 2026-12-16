@@ -195,6 +195,18 @@ function settleTheme(generation: number, theme: string, timing?: ThemeTiming): v
         timing?.cancel();
         return;
     }
+    // A window that is not on screen (minimised, another desktop) paints nothing: apply its phase A attributes
+    // and wait for its next show/focus to hoist and settle, so it never re-renders while backgrounded (§4.5).
+    if (deferSettleWhileHidden(generation, theme, timing)) return;
+    settleThemeNow(generation, theme, timing);
+}
+
+/** Runs the settle (hoist, JS consumers, persist) unless a newer theme has superseded it since it was queued. */
+function settleThemeNow(generation: number, theme: string, timing?: ThemeTiming): void {
+    if (generation !== themeGeneration) {
+        timing?.cancel();
+        return;
+    }
     timing?.settleStarted();
     const began = performance.now();
     // The themed frame is on screen: let the whole document take it now, so hidden
@@ -204,6 +216,34 @@ function settleTheme(generation: number, theme: string, timing?: ThemeTiming): v
     const settleTaskMs = performance.now() - began;
     timing?.settled(settleTaskMs);
     if (timing) enqueueWrite(theme, generation);
+}
+
+let cancelDeferredSettle: (() => void) | undefined;
+
+/** True when the settle was moved to the window's next show/focus (it is hidden now). */
+function deferSettleWhileHidden(generation: number, theme: string, timing?: ThemeTiming): boolean {
+    if (typeof document === "undefined" || document.visibilityState !== "hidden") return false;
+    cancelDeferredSettle?.();
+    const run = () => {
+        cleanup();
+        if (generation !== themeGeneration) {
+            timing?.cancel();
+            return;
+        }
+        settleThemeNow(generation, theme, timing);
+    };
+    const onVisible = () => {
+        if (document.visibilityState !== "hidden") run();
+    };
+    const cleanup = () => {
+        document.removeEventListener("visibilitychange", onVisible);
+        if (typeof window !== "undefined") window.removeEventListener("focus", run);
+        if (cancelDeferredSettle === cleanup) cancelDeferredSettle = undefined;
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    if (typeof window !== "undefined") window.addEventListener("focus", run);
+    cancelDeferredSettle = cleanup;
+    return true;
 }
 
 // One write per settled choice, in order: a click while a write is in flight is written after it, so the last choice
