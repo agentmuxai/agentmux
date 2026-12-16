@@ -136,8 +136,8 @@
     user-select: text;
 }
 
-.in-app-login-url-input {
-    flex: 1 1 8em;
+.in-app-login-url-input,
+.in-app-login-key-input {
     min-width: 0;
     padding: var(--space-2) var(--space-3);
     background-color: var(--tint-2);
@@ -151,6 +151,11 @@
         outline: 1px solid var(--accent-color);
         outline-offset: -1px;
     }
+}
+
+// The paste box sits in a row, where its flex-basis is a width. The key box sits in a Field's column, where one would be its height.
+.in-app-login-url-input {
+    flex: 1 1 8em;
 }
 
 // The harness that runs the sign-in: secondary detail under the provider's name.
