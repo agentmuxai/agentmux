@@ -8498,7 +8498,7 @@
     "people.row.youShare.one": "you share {{count}}",
     "people.row.youShare.other": "you share {{count}}",
     "people.add.button": "Add a person",
-    "people.add.unavailable": "Pairing another person's computer is not available here yet.",
+    "people.add.unavailable": "To add a person, pair their computer: open the network panel in the status bar and choose Pair a computer.",
     "people.add.close": "Close",
     "people.filter.label": "Filter people",
     "people.filter.placeholder": "Filter",
