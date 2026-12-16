@@ -29,7 +29,7 @@ const MAX_NAME: usize = 60;
 /// The longest label of the machine a replica came from.
 const MAX_LABEL: usize = 40;
 /// A collection made for a Vault has an id of this shape: a prefix and 128 random bits.
-const COLLECTION_PREFIX: &str = "vsync-";
+pub(crate) const COLLECTION_PREFIX: &str = "vsync-";
 /// A Vault that arrives gets an id of its own on this machine, of the shape `vaults::create` makes.
 const VAULT_PREFIX: &str = "vault-";
 

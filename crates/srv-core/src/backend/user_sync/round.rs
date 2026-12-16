@@ -128,10 +128,10 @@ impl Round {
     }
 }
 
-fn stop(e: CallError) -> Ended {
+pub(super) fn stop(e: CallError) -> Ended {
     match e {
         CallError::Unreachable(why) => Ended::Unreachable(why),
-        CallError::Refused(code) if code == OpError::NotActive.code() => Ended::PeerIdle,
+        CallError::Refused(code) if code == OpError::NotActive.code() || code == OpError::Locked.code() => Ended::PeerIdle,
         CallError::Refused(code) if code == OpError::NotMember.code() => Ended::NotAMemberThere,
         CallError::Refused(code) => Ended::Distrusted(format!("the peer refused: {code}")),
     }

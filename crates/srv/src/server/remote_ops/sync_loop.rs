@@ -29,6 +29,7 @@ use crate::backend::user_sync::members::Kind;
 use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::{chain_store, log};
+use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_capture;
 use crate::server::reactive::lan_continuity::instance_trust;
@@ -255,8 +256,8 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
             Err(_) => return,
         }
     };
-    // A Vault's collection is not synced while Vault sync is off.
-    let vaults = sync_ops::vault_sync_on(state);
+    // A Vault's collection is not synced while Vault sync is off, nor before this run has read the Vault key.
+    let vaults = sync_ops::vault_sync_on(state) && seal::cached().is_some();
     let planned: Vec<Plan> = planned.into_iter().filter(|p| vaults || p.kind != sync_capture::KIND).collect();
     last.retain(|(collection, _), _| planned.iter().any(|p| &p.collection == collection));
     let now = Instant::now();

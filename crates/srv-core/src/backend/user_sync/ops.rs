@@ -58,6 +58,8 @@ pub enum OpError {
     NotActive,
     /// The caller is not a member of the collection, or this machine does not hold it.
     NotMember,
+    /// This machine has not read its Vault key yet: it cannot serve a Vault's collection until it has. Not a removal: the caller asks again later.
+    Locked,
     /// A request or an answer over a cap.
     TooBig,
     /// A request that is not what it says (a join for another machine, an entry that does not sign or extend).
@@ -73,6 +75,7 @@ impl OpError {
         match self {
             OpError::NotActive => "not_active",
             OpError::NotMember => "not_member",
+            OpError::Locked => "locked",
             OpError::TooBig => "too_big",
             OpError::Bad => "bad_request",
             OpError::NoKey => "no_key",

@@ -498,6 +498,13 @@ fn a_chain_over_the_cap_comes_over_in_batches_both_ways() {
 }
 
 #[test]
+fn a_peer_that_says_it_is_locked_is_asked_again_later_and_is_not_read_as_having_removed_this_machine() {
+    use super::round::{stop, CallError};
+    assert_eq!(stop(CallError::Refused("locked".into())), Ended::PeerIdle);
+    assert_eq!(stop(CallError::Refused("not_member".into())), Ended::NotAMemberThere);
+}
+
+#[test]
 fn a_machine_restored_from_a_backup_takes_back_its_own_records_before_it_writes_and_never_reuses_a_sequence() {
     let (mut a, mut b, _) = three("kanban");
     b.write(C, "task.1", "one");

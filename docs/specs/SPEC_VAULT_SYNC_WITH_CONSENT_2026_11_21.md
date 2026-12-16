@@ -138,7 +138,8 @@ The statement "AgentMux cannot read a Vault" holds only because of these, each w
 4. **No readable copy of a user's Vault is kept anywhere AgentMux can open it**, ever.
 5. **A Vault is not opened on AgentMux's machines.** In a hosted workspace and in AgentMux Web the default is refused with what the person can do instead (section 6); a key held in memory on our side would end the guarantee.
 6. **The storage's own protections are a second layer, not the guarantee.** The guarantee is item 1.
-7. **Every consent is the person's:** the stage's choice and turning on LAN sharing cannot be given by an agent, which can only ask. Every action is recorded as the one that did it. A refusal says what the caller can do instead.
+7. **On a computer, a shared Vault's collection key is never kept in the clear:** it is sealed under that computer's own Vault key (the one in the OS keychain) before it is written, so the database file, its write-ahead log and its free pages hold no key that opens the sync log's records. Until this run has read the Vault key a Vault's collection is not served, and a machine that asks is told to come back later, never that it is not a member. A database an earlier build wrote is sealed once, and the clear bytes are overwritten and the file rewritten. *Test: a database file is scanned, with its log and shared-memory files, for a known key before and after.*
+8. **Every consent is the person's:** the stage's choice and turning on LAN sharing cannot be given by an agent, which can only ask. Every action is recorded as the one that did it. A refusal says what the caller can do instead.
 
 ## 8. What this needs from the others
 
