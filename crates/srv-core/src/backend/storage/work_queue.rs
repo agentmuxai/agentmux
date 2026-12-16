@@ -587,15 +587,15 @@ impl Store {
         Ok(matched)
     }
 
-    /// Reclaim every item whose lease expired: back to `open`, or once
-    /// `attempts >= max_attempts` to `held` when it has a pull request or its
-    /// holder's progress (a person decides what is left, and the card says
-    /// why), else to `failed`.
+    /// Reclaim every item whose lease expired: to Review with its holder while a pull request of it is open, else back to
+    /// `open`, or once `attempts >= max_attempts` to `held` when it has a pull request or its holder's progress (a person
+    /// decides what is left, and the card says why), else to `failed`.
     ///
     /// Returns `(reopened, failed)`. Safe to call on any interval; it is
     /// idempotent because an already-reaped row is no longer `claimed`.
     pub fn work_queue_reap(&self, now_ms: i64) -> Result<(usize, usize), StoreError> {
         let conn = self.conn().lock().unwrap();
+        super::work_queue_review::expired_with_open_pr_to_review(&conn, now_ms)?;
         // Park the poison items FIRST — otherwise the reopen below would put a
         // row that has already exhausted its attempts back into the pool for
         // one more doomed round-trip.
