@@ -26,7 +26,9 @@ const MAX_CLASSIFY_BODY: usize = 64 * 1024 * 1024;
 
 /// The mode the setting `turn_gate` says.
 pub(super) fn mode(state: &AppState) -> GateMode {
-    GateMode::from_setting(state.config_watcher.get_full_config().settings.extra.get(turn_gate::SETTING))
+    let mode = GateMode::from_setting(state.config_watcher.get_full_config().settings.extra.get(turn_gate::SETTING));
+    turn_gate::note_mode(mode);
+    mode
 }
 
 /// Start the gate: the marks kept across a restart, and the panel announced to the windows while the setting is `enforce`.
@@ -114,11 +116,15 @@ pub(crate) async fn handle_check(State(state): State<AppState>, caller: Option<a
     let enforcing = mode == GateMode::Enforce;
     let block_id = caller.as_deref().and_then(Caller::uid).and_then(|uid| super::availability_view::block_of_uid(state.reactive_handler, uid));
     let digest: String = req.digest.chars().take(128).collect();
-    let refused = block_id.is_some_and(|block_id| {
-        turn_gate::check_harness(mode, &block_id, &req.tool, &digest, &turn_gate_panel::clean_words(&req.summary), agentmux_common::time::now_ms_u64())
-    });
+    let (refused, reason) = match block_id {
+        Some(block_id) => (
+            turn_gate::check_harness(mode, &block_id, &req.tool, &digest, &turn_gate_panel::clean_words(&req.summary), agentmux_common::time::now_ms_u64()),
+            turn_gate::NEEDS_PERSON,
+        ),
+        None => (turn_gate::unplaced_harness(mode, &req.tool), turn_gate::UNPLACED),
+    };
     let body = if refused {
-        serde_json::json!({ "verdict": "refuse", "enforcing": enforcing, "reason": turn_gate::NEEDS_PERSON })
+        serde_json::json!({ "verdict": "refuse", "enforcing": enforcing, "reason": reason })
     } else {
         serde_json::json!({ "verdict": "allow", "enforcing": enforcing })
     };
