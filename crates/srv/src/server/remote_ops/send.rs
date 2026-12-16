@@ -207,7 +207,7 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
     let note = result.refused_reason.clone().or_else(|| result.result.get("error").and_then(Value::as_str).map(str::to_string));
     // A read of the Audit is no row in it, whatever the answer: the Audit asks again every few seconds while it is
     // shown, and a row (a refusal from a computer that does not share, say) would make it ask again at once.
-    if op == crate::backend::audit_query::peers::QUERY_OP {
+    if super::leaves_no_audit_row(op) {
         return result;
     }
     state.reactive_handler.log_fleet_action_audit(

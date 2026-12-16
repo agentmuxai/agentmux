@@ -61,7 +61,8 @@ const SCHEMA: &str = "
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     log::init(conn)?;
     conn.execute_batch(SCHEMA)?;
-    conn.execute_batch(kinds::SCHEMA)
+    conn.execute_batch(kinds::SCHEMA)?;
+    conn.execute_batch(super::sharing::SCHEMA)
 }
 
 /// What a capture did.
@@ -105,8 +106,10 @@ pub(super) fn body_of(store: &Store, row: &VaultRow, key: &Key, profiles: &dyn P
 /// version made here.
 pub(super) fn mark_seen(store: &Store, row: &VaultRow, record: &str, key: &Key, profiles: &dyn Profiles) -> Result<(), String> {
     let hash = digest(key, &body_of(store, row, key, profiles)?);
+    // The table names the collection a record is in, which is not always the Vault's own id (`sharing`).
+    let collection = super::sharing::collection_of(store, &row.vault_id);
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
-    conn.execute("INSERT OR REPLACE INTO db_sync_vault_seen (entry_id, vault, record, hash) VALUES (?1, ?2, ?3, ?4)", params![row.id, row.vault_id, record, hash]).map_err(|e| e.to_string())?;
+    conn.execute("INSERT OR REPLACE INTO db_sync_vault_seen (entry_id, vault, record, hash) VALUES (?1, ?2, ?3, ?4)", params![row.id, collection, record, hash]).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -205,7 +208,9 @@ struct Pending {
 pub fn capture(store: &Store, signer: &mut Signer, vault_id: &str, ring: &KeyRing, key: &Key, profiles: &dyn Profiles, now_ms: i64) -> Result<Captured, String> {
     // Everything that reads the store comes first: the connection is the store's own, and is taken only after. The lines and
     // grants are read before the entries, so a line is never read for an entry that was made after the entries were.
-    let more = kinds::read(store, vault_id)?;
+    // The Vault's entries are read by its id; the log, and what is noted of the records in it, name its collection.
+    let collection = super::sharing::collection_of(store, vault_id);
+    let more = kinds::read(store, &collection)?;
     let all: Vec<_> = store.vault_list().map_err(|e| e.to_string())?.into_iter().filter(|r| r.vault_id == vault_id).collect();
     // An archived entry is not written or ended: archive is this machine's, so what it holds for other machines stays as it is.
     let archived = store.vault_archived_in(vault_id).map_err(|e| e.to_string())?;
@@ -230,37 +235,37 @@ pub fn capture(store: &Store, signer: &mut Signer, vault_id: &str, ring: &KeyRin
 
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
     let mut out = Captured::default();
-    log::ensure_collection(&conn, vault_id, KIND, now_ms).map_err(|e| e.to_string())?;
+    log::ensure_collection(&conn, &collection, KIND, now_ms).map_err(|e| e.to_string())?;
     // Records that an entry has left for another machine's: ended once.
     let mut ended = conn.prepare("SELECT record FROM db_sync_vault_ended WHERE vault = ?1").map_err(|e| e.to_string())?;
-    let ended: Vec<String> = ended.query_map(params![vault_id], |r| r.get(0)).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+    let ended: Vec<String> = ended.query_map(params![collection], |r| r.get(0)).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     for record in ended {
-        if tombstone(&conn, signer, vault_id, &record, now_ms)? {
+        if tombstone(&conn, signer, &collection, &record, now_ms)? {
             out.tombstoned += 1;
         }
-        conn.execute("DELETE FROM db_sync_vault_ended WHERE vault = ?1 AND record = ?2", params![vault_id, record]).map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM db_sync_vault_ended WHERE vault = ?1 AND record = ?2", params![collection, record]).map_err(|e| e.to_string())?;
     }
     for p in &pending {
         let seen = seen_of(&conn, &p.entry_id).map_err(|e| e.to_string())?;
-        if seen.as_ref().is_some_and(|s| s.vault == vault_id && s.record == p.record && s.hash == p.hash) {
+        if seen.as_ref().is_some_and(|s| s.vault == collection && s.record == p.record && s.hash == p.hash) {
             continue;
         }
-        log::append_local_with(&conn, signer, vault_id, &p.record, false, now_ms, sealer(ring, &p.body)).map_err(|e| format!("{e:?}"))?;
+        log::append_local_with(&conn, signer, &collection, &p.record, false, now_ms, sealer(ring, &p.body)).map_err(|e| format!("{e:?}"))?;
         out.written += 1;
         // An entry that came from another Vault ends its record there.
-        if let Some(old) = seen.filter(|s| s.vault != vault_id) {
+        if let Some(old) = seen.filter(|s| s.vault != collection) {
             if tombstone(&conn, signer, &old.vault, &old.record, now_ms)? {
                 out.tombstoned += 1;
             }
         }
         conn.execute(
             "INSERT OR REPLACE INTO db_sync_vault_seen (entry_id, vault, record, hash) VALUES (?1, ?2, ?3, ?4)",
-            params![p.entry_id, vault_id, p.record, p.hash],
+            params![p.entry_id, collection, p.record, p.hash],
         )
         .map_err(|e| e.to_string())?;
     }
     let records: std::collections::HashMap<String, String> = pending.iter().map(|p| (p.entry_id.clone(), p.record.clone())).collect();
-    let wrote = kinds::write(&conn, signer, vault_id, ring, &more, &rows, &records, &here, now_ms)?;
+    let wrote = kinds::write(&conn, signer, &collection, ring, &more, &rows, &records, &here, now_ms)?;
     out.lines = wrote.lines;
     out.grants = wrote.grants;
     out.tombstoned += wrote.tombstoned;
@@ -268,14 +273,14 @@ pub fn capture(store: &Store, signer: &mut Signer, vault_id: &str, ring: &KeyRin
     // capture, which ends this record when it writes the entry; one that is only no longer kept here (its profile is
     // gone) is not deleted for the other machines.
     let mut stmt = conn.prepare("SELECT entry_id, record FROM db_sync_vault_seen WHERE vault = ?1").map_err(|e| e.to_string())?;
-    let was: Vec<(String, String)> = stmt.query_map(params![vault_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+    let was: Vec<(String, String)> = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     drop(stmt);
     for (entry_id, record) in was.into_iter().filter(|(e, _)| !now_here.contains(e.as_str())) {
         let exists = conn.query_row("SELECT 1 FROM db_vault_entries WHERE id = ?1", params![entry_id], |_| Ok(())).optional().map_err(|e| e.to_string())?.is_some();
         if exists {
             continue;
         }
-        if tombstone(&conn, signer, vault_id, &record, now_ms)? {
+        if tombstone(&conn, signer, &collection, &record, now_ms)? {
             out.tombstoned += 1;
         }
         conn.execute("DELETE FROM db_sync_vault_seen WHERE entry_id = ?1", params![entry_id]).map_err(|e| e.to_string())?;

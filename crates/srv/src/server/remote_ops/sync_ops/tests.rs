@@ -12,7 +12,9 @@ use super::*;
 use crate::backend::user_sync::hlc::{Clock, Version};
 use crate::backend::user_sync::members::{Change, Policy, Subject};
 use crate::backend::user_sync::record::{Header, Record};
-use crate::backend::user_sync::keys;
+use crate::backend::user_sync::keys::{self, SqlKeys, StoreKeys};
+use crate::backend::user_sync::lock::{self, Lock, LEASE_MS};
+use crate::backend::user_sync::{chain_store, log};
 use crate::server::tests::test_state;
 
 const C: &str = "board.t";
@@ -277,7 +279,7 @@ async fn a_machine_pinned_only_by_age_gets_no_key_for_any_kind() {
 
 #[test]
 fn the_sync_ops_are_write_ops_with_limits_of_their_own() {
-    for name in ["sync.hello", "sync.pull", "sync.push", "sync.members", "sync.join", "sync.keys"] {
+    for name in ["sync.hello", "sync.offers", "sync.pull", "sync.push", "sync.members", "sync.join", "sync.keys"] {
         let op = lookup(name).unwrap_or_else(|| panic!("{name} is registered"));
         assert!(op.changes_state && op.needs_approved_install, "{name} needs a certificate from an approved install");
     }
@@ -320,4 +322,23 @@ async fn a_machine_that_holds_no_collection_in_the_identity_store_is_not_asked_f
     let held = hello(&state, &caller(&p.subject.id), json!({ "collections": [C] })).await.unwrap();
     assert_eq!(held["held"].as_array().unwrap().len(), 1, "one answer, from the shared store");
     assert!(!has_sync_tables(&state.identity_store), "asking created no table in the identity store");
+}
+
+#[tokio::test]
+async fn a_caller_that_is_not_proven_is_offered_no_vault_and_is_not_told_one_exists() {
+    let state = with_two_stores();
+    let p = peer();
+    collection_in(&state.identity_store, &state, "vault", &p);
+    // Even a member of the collection: an offer is for a machine proven to be the person's own.
+    let offered = offers(&state, &caller(&p.subject.id), json!({})).await.unwrap();
+    assert_eq!(offered["offers"], json!([]));
+    assert_eq!(code(offers(&state, &caller(""), json!({})).await), "needs_certificate");
+}
+
+#[test]
+fn the_question_of_what_a_machine_offers_leaves_no_audit_row_and_the_ops_it_leads_to_do() {
+    assert!(super::super::leaves_no_audit_row("sync.offers"));
+    for op in ["sync.join", "sync.members", "sync.push", "sync.pull", "sync.keys", "sync.hello"] {
+        assert!(!super::super::leaves_no_audit_row(op), "{op} is audited");
+    }
 }
