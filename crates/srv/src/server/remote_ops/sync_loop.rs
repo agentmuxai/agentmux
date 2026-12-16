@@ -116,6 +116,7 @@ pub(crate) fn install(state: AppState) {
         // The collections a round with a peer has finished in since this machine started: a Vault's changes are written into its log only
         // after one, so a machine restored from a backup does not write over sequences its peers hold.
         let mut verified: BTreeSet<String> = BTreeSet::new();
+        let mut contacted: BTreeSet<(String, String)> = BTreeSet::new();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -134,7 +135,7 @@ pub(crate) fn install(state: AppState) {
                 for (store, last) in stores.iter().zip(last.iter_mut()) {
                     // A store that holds no collection is left alone: the shared store is always looked at, as before.
                     if Arc::ptr_eq(store, &state.id_store) || sync_ops::has_sync_tables(store) {
-                        sync_once(&state, store, last, &mut verified).await;
+                        sync_once(&state, store, last, &mut contacted, &mut verified).await;
                     }
                 }
                 // A change the pass writes here reaches the peers at the next look, which this makes the next moment.
@@ -236,7 +237,10 @@ fn seen_on_lan(state: &AppState) -> Vec<Seen> {
         .collect()
 }
 
-async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(String, String), Last>, verified: &mut BTreeSet<String>) {
+/// `contacted` holds the (collection, machine) pairs a round has finished for since this machine started; a collection is in `verified`
+/// while a round has finished for every member of it that is on the LAN now, so a restored machine does not write before it has heard
+/// from each peer that may hold more of its own records than it does. A member that appears later takes it out again until it has been heard.
+async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(String, String), Last>, contacted: &mut BTreeSet<(String, String)>, verified: &mut BTreeSet<String>) {
     let Some(slug) = fleet_sync::signer(state) else { return };
     let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return };
     let store = store.clone();
@@ -256,7 +260,8 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
     let planned: Vec<Plan> = planned.into_iter().filter(|p| vaults || p.kind != sync_capture::KIND).collect();
     last.retain(|(collection, _), _| planned.iter().any(|p| &p.collection == collection));
     let now = Instant::now();
-    for target in targets(&planned, &seen_on_lan(state)) {
+    let all_targets = targets(&planned, &seen_on_lan(state));
+    for target in &all_targets {
         let key = (target.collection.clone(), target.machine.clone());
         if !due(last.get(&key), &target.fingerprint, now) {
             continue;
@@ -264,15 +269,23 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
         let done = run_round(state.clone(), store.clone(), wan.clone(), slug.clone(), target.clone()).await;
         match done {
             Some(r) => {
-                report(&target, &r);
+                report(target, &r);
                 if matches!(r.ended, Ended::Synced) {
-                    verified.insert(target.collection.clone());
+                    contacted.insert((target.collection.clone(), target.machine.clone()));
                 }
                 last.insert(key, remember(&r, &target.fingerprint, Instant::now()));
             }
             None => {
                 last.insert(key, Last { fingerprint: String::new(), at: now, retry_at: Some(now + RETRY) });
             }
+        }
+    }
+    for plan in &planned {
+        let members: Vec<&Target> = all_targets.iter().filter(|t| t.collection == plan.collection).collect();
+        if !members.is_empty() && members.iter().all(|t| contacted.contains(&(t.collection.clone(), t.machine.clone()))) {
+            verified.insert(plan.collection.clone());
+        } else {
+            verified.remove(&plan.collection);
         }
     }
 }

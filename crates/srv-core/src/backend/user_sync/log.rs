@@ -322,30 +322,62 @@ fn have(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<u
     Ok(n.unwrap_or(0) as u64)
 }
 
-const HOLD_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_hold (collection TEXT PRIMARY KEY, since_ms INTEGER NOT NULL)";
+const HOLD_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_hold (collection TEXT PRIMARY KEY, since_ms INTEGER NOT NULL, need INTEGER NOT NULL DEFAULT 0)";
 const FORK_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_fork (
         collection TEXT NOT NULL, origin TEXT NOT NULL, seq INTEGER NOT NULL, held_sig TEXT NOT NULL, got_sig TEXT NOT NULL, seen_ms INTEGER NOT NULL,
         PRIMARY KEY (collection, origin, seq, got_sig)
     )";
 
-/// Whether this machine holds its own writes to `collection` (see [`Refused::Held`]). A database that never held any has no table for it.
-pub fn is_held(conn: &Connection, collection: &str) -> bool {
-    conn.query_row("SELECT 1 FROM db_sync_hold WHERE collection = ?1", params![collection], |_| Ok(())).is_ok()
+fn table_made(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    Ok(conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", params![name], |_| Ok(())).optional()?.is_some())
 }
 
-/// Holds this machine's own writes to `collection` until [`release`] (a peer holds more of them than it does).
-pub fn hold(conn: &Connection, collection: &str, now_ms: i64) -> rusqlite::Result<()> {
+/// How many of this machine's own records the peers are known to hold, if its writes to `collection` are held (see
+/// [`Refused::Held`]). A database that never held any has no table for it; any other error is the caller's, not "not held".
+fn held_until(conn: &Connection, collection: &str) -> rusqlite::Result<Option<u64>> {
+    if !table_made(conn, "db_sync_hold")? {
+        return Ok(None);
+    }
+    Ok(conn.query_row("SELECT need FROM db_sync_hold WHERE collection = ?1", params![collection], |r| r.get::<_, i64>(0)).optional()?.map(|n| n as u64))
+}
+
+/// Whether this machine holds its own writes to `collection`.
+pub fn is_held(conn: &Connection, collection: &str) -> rusqlite::Result<bool> {
+    Ok(held_until(conn, collection)?.is_some())
+}
+
+/// Holds this machine's own writes to `collection` until it holds `need` of its own records (the most any peer is known to hold).
+pub fn hold(conn: &Connection, collection: &str, now_ms: i64, need: u64) -> rusqlite::Result<()> {
     conn.execute(HOLD_TABLE, [])?;
-    conn.execute("INSERT OR IGNORE INTO db_sync_hold (collection, since_ms) VALUES (?1, ?2)", params![collection, now_ms])?;
+    conn.execute(
+        "INSERT INTO db_sync_hold (collection, since_ms, need) VALUES (?1, ?2, ?3) ON CONFLICT (collection) DO UPDATE SET need = MAX(need, excluded.need)",
+        params![collection, now_ms, need as i64],
+    )?;
     Ok(())
 }
 
 /// Lets this machine write to `collection` again.
 pub fn release(conn: &Connection, collection: &str) -> rusqlite::Result<()> {
-    if conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_sync_hold'", [], |_| Ok(())).is_ok() {
+    if table_made(conn, "db_sync_hold")? {
         conn.execute("DELETE FROM db_sync_hold WHERE collection = ?1", params![collection])?;
     }
     Ok(())
+}
+
+/// Reads what a peer holds (`theirs`) against what this machine holds of its own records: when the peer has more, this machine holds its
+/// writes until it has as many as the most any peer has shown; when it has caught up with all of them, it lets them go. A peer that holds
+/// fewer never lets go of what another showed. Whether this peer holds more of this machine's records than it does.
+pub fn settle_hold(conn: &Connection, collection: &str, me: &str, theirs: &Vector, now_ms: i64) -> rusqlite::Result<bool> {
+    let mine = vector(conn, collection)?.get(me).copied().unwrap_or(0);
+    let theirs_me = theirs.get(me).copied().unwrap_or(0);
+    if theirs_me > mine {
+        hold(conn, collection, now_ms, theirs_me)?;
+        return Ok(true);
+    }
+    if held_until(conn, collection)?.is_some_and(|need| mine >= need) {
+        release(conn, collection)?;
+    }
+    Ok(false)
 }
 
 /// Records a second record signed for a place the log already holds one: who, where, the signature of each and when it was first seen.
@@ -360,7 +392,7 @@ fn record_fork(conn: &Connection, h: &Header, held_sig: &str, got_sig: &str, now
 
 /// The forks recorded for `collection`: the origin, the sequence and when it was first seen, oldest first.
 pub fn forks(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, u64, i64)>> {
-    if conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_sync_fork'", [], |_| Ok(())).is_err() {
+    if !table_made(conn, "db_sync_fork")? {
         return Ok(Vec::new());
     }
     let mut stmt = conn.prepare("SELECT origin, seq, seen_ms FROM db_sync_fork WHERE collection = ?1 ORDER BY seen_ms, origin, seq")?;
@@ -493,7 +525,7 @@ pub fn append_local_with(
     seal: impl FnOnce(&SealAt) -> Result<Vec<u8>, String>,
 ) -> Result<Record, SyncError> {
     let epoch = collection_epoch(conn, collection)?.ok_or(Refused::UnknownCollection)?;
-    if is_held(conn, collection) {
+    if is_held(conn, collection)? {
         return Err(Refused::Held.into());
     }
     if let Some(held) = max_version(conn, collection)? {

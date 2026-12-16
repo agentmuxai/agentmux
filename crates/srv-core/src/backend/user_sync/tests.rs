@@ -528,17 +528,44 @@ fn a_different_record_at_a_place_already_held_is_refused_and_recorded_and_the_sa
 fn a_machine_that_holds_its_writes_writes_nothing_until_it_lets_them_go() {
     let mut a = machine("a", 1);
     a.write("card", "v1", NOW);
-    log::hold(&a.conn, COLLECTION, NOW).unwrap();
-    assert!(log::is_held(&a.conn, COLLECTION));
+    log::hold(&a.conn, COLLECTION, NOW, 1).unwrap();
+    assert!(log::is_held(&a.conn, COLLECTION).unwrap());
     let mut signer = Signer { machine: &a.id, private: &a.private, clock: &mut a.clock };
     let held = log::append_local(&a.conn, &mut signer, COLLECTION, "card", b"v2".to_vec(), false, NOW + 1);
     assert!(matches!(held, Err(SyncError::Refused(Refused::Held))), "{held:?}");
     log::release(&a.conn, COLLECTION).unwrap();
-    assert!(!log::is_held(&a.conn, COLLECTION));
+    assert!(!log::is_held(&a.conn, COLLECTION).unwrap());
     assert_eq!(a.write("card", "v2", NOW + 2).header.seq, 2);
     // A database that never held anything has no table for it, and asking makes none.
     let fresh = machine("c", 3);
-    assert!(!log::is_held(&fresh.conn, COLLECTION));
+    assert!(!log::is_held(&fresh.conn, COLLECTION).unwrap());
     log::release(&fresh.conn, COLLECTION).unwrap();
     assert!(log::forks(&fresh.conn, COLLECTION).unwrap().is_empty());
+}
+
+#[test]
+fn a_peer_that_holds_fewer_of_a_machines_records_never_lets_go_of_what_another_peer_showed() {
+    // This machine was restored: it holds none of its own records. One peer holds two of them, another none.
+    let mut a = machine("a", 1);
+    let two = log::Vector::from([("a".to_string(), 2u64)]);
+    let none = log::Vector::new();
+    assert!(log::settle_hold(&a.conn, COLLECTION, "a", &two, NOW).unwrap(), "the first peer holds more than this machine does");
+    assert!(log::is_held(&a.conn, COLLECTION).unwrap());
+    assert!(!log::settle_hold(&a.conn, COLLECTION, "a", &none, NOW + 1).unwrap(), "the second peer holds none of them");
+    assert!(log::is_held(&a.conn, COLLECTION).unwrap(), "and does not let go of what the first showed");
+    // The records come back from the first peer.
+    for (i, body) in ["one", "two"].into_iter().enumerate() {
+        let mut other = machine("a", 1);
+        for _ in 0..i {
+            other.write("x", "y", NOW);
+        }
+        let rec = other.write("card", body, NOW + 2);
+        let all = pins(&[&a]);
+        let mut clock = Clock::new("a");
+        log::apply_remote(&a.conn, &rec, &all, &mut clock, NOW + 3, &NewestWins).unwrap();
+    }
+    assert_eq!(log::vector(&a.conn, COLLECTION).unwrap().get("a"), Some(&2));
+    assert!(!log::settle_hold(&a.conn, COLLECTION, "a", &none, NOW + 4).unwrap());
+    assert!(!log::is_held(&a.conn, COLLECTION).unwrap(), "let go once it holds as many as any peer showed");
+    assert_eq!(a.write("card", "three", NOW + 5).header.seq, 3);
 }

@@ -80,7 +80,7 @@ fn members(store: &Store, me: &Identity, now_ms: i64) -> Result<Vec<Member>, Str
             let here = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).is_some_and(|st| st.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine));
             if here {
                 let ring = ctx.keys.ring(&s.collection);
-                let held = log::is_held(ctx.conn, &s.collection);
+                let held = log::is_held(ctx.conn, &s.collection).map_err(|e| e.to_string())?;
                 out.push(Member { sharing: s, ring, held });
             }
         }
@@ -88,7 +88,7 @@ fn members(store: &Store, me: &Identity, now_ms: i64) -> Result<Vec<Member>, Str
     })?
 }
 
-/// Runs a pass. `verified` names the collections a round with a peer has finished in since this machine started: what changed in a
+/// Runs a pass. `verified` names the collections a round with each member on the LAN has finished in since this machine started: what changed in a
 /// Vault is not written into its log before that, because a machine restored from a backup would write over sequences its peers
 /// already hold (`None` writes for every shared Vault). `key` is this machine's own Vault key, which opens the entries' values; `profiles` names the person's browser
 /// profiles here. `after_round` says that a round has run since the last pass of its kind: only then are the records the store

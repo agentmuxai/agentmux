@@ -420,7 +420,7 @@ fn a_pass_writes_a_vaults_changes_into_its_log_only_after_a_round_has_finished_f
     assert_eq!(a.records(&collection), 1);
     // A collection whose writes are held is not written either, round or no round.
     a.add_entry("e-1123456789abcdef0123456789abcdef", "second", WORK);
-    a.step(false, |ctx| log::hold(ctx.conn, &collection, NOW).unwrap());
+    a.step(false, |ctx| log::hold(ctx.conn, &collection, NOW, 1).unwrap());
     assert_eq!(a.pass_in(NOW + 2, &verified).captured.written, 0);
     assert_eq!(a.records(&collection), 1);
 }

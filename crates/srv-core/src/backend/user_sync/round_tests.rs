@@ -508,7 +508,7 @@ fn a_machine_restored_from_a_backup_takes_back_its_own_records_before_it_writes_
     let r = round(&mut b, &mut a);
     assert!(r.rewound && r.ended == Ended::Synced);
     assert_eq!(b.vector(C).get(&b.id), a.vector(C).get(&b.id), "its own records are taken back");
-    assert!(!log::is_held(&b.conn, C), "and its writes are let go once none is left to take");
+    assert!(!log::is_held(&b.conn, C).unwrap(), "and its writes are let go once none is left to take");
     let next = b.write(C, "task.3", "three");
     assert_eq!(next.header.seq, 3, "the next write follows what the peers hold");
     let r = round(&mut b, &mut a);

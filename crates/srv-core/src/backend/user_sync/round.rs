@@ -152,18 +152,9 @@ fn lent<S: Session, R>(s: &mut S, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, En
 }
 
 /// Holds this machine's writes to the collection while `theirs` (a peer's vector) has more of its own records than it does, and lets
-/// them go when it has not. Whether it has now.
+/// them go once it holds as many as any peer has shown (`log::settle_hold`). Whether this peer has more.
 fn settle_hold<S: Session>(s: &mut S, collection: &str, theirs: &log::Vector) -> Result<bool, Ended> {
-    lent(s, |ctx| -> rusqlite::Result<bool> {
-        let rewound = log::rewound(ctx.me.id, &log::vector(ctx.conn, collection)?, theirs);
-        if rewound {
-            log::hold(ctx.conn, collection, ctx.now_ms)?;
-        } else {
-            log::release(ctx.conn, collection)?;
-        }
-        Ok(rewound)
-    })?
-    .map_err(db)
+    lent(s, |ctx| log::settle_hold(ctx.conn, collection, ctx.me.id, theirs, ctx.now_ms))?.map_err(db)
 }
 
 fn is_member(ctx: &Ctx, collection: &str) -> bool {
