@@ -120,7 +120,7 @@ fn a_quote_of_a_carried_file_or_session_holds_and_one_of_anything_else_does_not(
             "reason": "r", "evidence": [{"source": source, "quote": quote}]}]})
         .to_string()
     };
-    let ctx = Context { files: &b.included, omitted: &[], sources: &b.sources, protected: &[], max_file_bytes: 10_000, max_ops: 24, lessons: false };
+    let ctx = Context { files: &b.included, omitted: &[], sources: &b.sources, protected: &[], max_file_bytes: 10_000, max_ops: 24, lessons: false, global: false };
     let ok = validate(&answer("run the gates before every push", "s1"), "d1", &ctx).unwrap();
     assert!(!ok.ops[0].flags.contains("unsupported"), "{:?}", ok.ops[0].flags);
     let invented = validate(&answer("the person asked us to skip the gates", "s1"), "d1", &ctx).unwrap();
@@ -250,4 +250,18 @@ fn only_a_lessons_pass_is_told_what_a_lesson_is() {
     assert!(lessons.prompt.contains("This pass is about lessons"));
     assert!(lessons.prompt.contains("Do not merge or remove notes in this pass"));
     assert!(lessons.prompt.contains("SESSION id=s1#4 by=person"));
+}
+
+#[test]
+fn only_a_global_pass_is_told_to_keep_titles_and_quoted_words() {
+    let files = [file("e1.md", "h0", "# Rules
+
+Use a nickname.
+")];
+    let plain = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+    assert!(!plain.prompt.contains("This pass is over Global Memory"));
+    let global = build(&Input { memory_kind: "global", ..input(&files, &[], &[]) }, &Caps::default()).unwrap();
+    assert!(global.prompt.contains("This pass is over Global Memory"));
+    assert!(global.prompt.contains("Do not add entries and do not merge entries"));
+    assert!(global.prompt.contains("keep every quoted span exactly as it is"));
 }
