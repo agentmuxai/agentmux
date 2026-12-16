@@ -67,6 +67,7 @@ vi.mock("@/app/util/reveal-block", () => ({ showBlockWithoutFocus: async () => {
 
 import { EditorViewComponent } from "./editor-view";
 import { EditorViewModel } from "./editor-model";
+import { gatedPlaceOf } from "./editor-protected-gate";
 
 let blocks = 0;
 const models: EditorViewModel[] = [];
@@ -115,14 +116,14 @@ describe("a restored tab in a folder macOS asks about", () => {
         await settle();
         expect(h.reads).toEqual([]);
         expect(h.lists.filter((p) => p.toLowerCase().includes("/documents"))).toEqual([]);
-        expect(v.model.gatedPlaceAtom()).toBe("Documents");
+        expect(gatedPlaceOf(v.model)).toBe("Documents");
         expect(v.container.querySelector(".editor-protected-notice")).not.toBeNull();
 
         const open = [...v.container.querySelectorAll(".editor-protected-notice button")].find((b) => b.textContent === "Open Documents");
         fireEvent.click(open!);
         await settle();
         expect(h.reads).toEqual(["/Users/u/Documents/proj/a.ts"]);
-        expect(v.model.gatedPlaceAtom()).toBeNull();
+        expect(gatedPlaceOf(v.model)).toBeNull();
         expect(v.container.querySelector(".editor-protected-notice")).toBeNull();
     });
 
@@ -132,13 +133,13 @@ describe("a restored tab in a folder macOS asks about", () => {
         const v = restoredPane("/Users/u/Documents/proj/a.ts");
         await settle();
         expect(h.reads).toEqual(["/Users/u/Documents/proj/a.ts"]);
-        expect(v.model.gatedPlaceAtom()).toBeNull();
+        expect(gatedPlaceOf(v.model)).toBeNull();
     });
 
     it("is read at once in a folder macOS doesn't ask about", async () => {
         const v = restoredPane("/Users/u/code/a.ts");
         await settle();
         expect(h.reads).toEqual(["/Users/u/code/a.ts"]);
-        expect(v.model.gatedPlaceAtom()).toBeNull();
+        expect(gatedPlaceOf(v.model)).toBeNull();
     });
 });

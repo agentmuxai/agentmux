@@ -33,6 +33,7 @@ import { keyLabel } from "@/app/keybindings";
 import { OpenFromRemoteModal } from "./open-from-remote-modal";
 import { EditorEmptyState } from "./EditorEmptyState";
 import { EditorDiskConflictPanel } from "./editor-disk-conflict-panel";
+import { gatedPlaceOf } from "./editor-protected-gate";
 import { EditorErrorPanel, EditorLspBanner, EditorProtectedNotice, EditorLspStatusChip, EditorMarkdownPreview, EditorModeToolbar } from "./EditorPanels";
 import { lspStatusChipText } from "./editor-lsp-status";
 import type { EditorViewModel } from "./editor-model";
@@ -205,7 +206,7 @@ function EditorTreeColumn(props: {
                 <div class="editor-tree-zoom" tabindex="-1" {...zoomPartAttrs(TREE_PART)} data-zoom-scope="pane" style={{ zoom: props.treeZoom(), "--editor-tree-zoom": props.treeZoom() } as JSX.CSSProperties}>
                 <FileTree
                     model={model.treeModel}
-                    activeFilePath={model.gatedPlaceAtom() ? "" : model.filePathAtom()}
+                    activeFilePath={gatedPlaceOf(model) ? "" : model.filePathAtom()}
                     showHidden={model.showHiddenAtom()}
                     onFileClick={(path) => void model.openFilePreview(path)}
                     onFileDblClick={(path) => void model.openFile(path)}
@@ -294,7 +295,7 @@ function EditorMainColumn(props: {
                 </Show>
 
                 {/* A restored tab in a folder macOS asks about waits here for the person's Open. */}
-                <Show when={model.gatedPlaceAtom()}>
+                <Show when={gatedPlaceOf(model)}>
                     <EditorProtectedNotice model={model} />
                 </Show>
 
@@ -427,7 +428,7 @@ function EditorBody(props: {
             when={
                 model.filePathAtom() &&
                 !model.loadingAtom() &&
-                !model.gatedPlaceAtom() &&
+                !gatedPlaceOf(model) &&
                 // Don't render CodeMirror when the active tab failed
                 // to load — the centered error panel takes the body.
                 !(model.errorAtom() && model.activeTabAtom() && !model.activeTabAtom()?.contentLoaded)

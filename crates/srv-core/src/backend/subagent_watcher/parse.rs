@@ -460,6 +460,16 @@ pub(super) fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
         .map(|p| p.to_path_buf())
 }
 
+/// The folder to watch while `config_dir` doesn't exist yet: its nearest existing ancestor that is
+/// safe to watch recursively, else (nothing safe exists above it: a Mac with no `~/.config` yet) the
+/// folder it will sit in, made now, rather than home and everything in it.
+pub(super) fn watch_dir_for_missing(config_dir: &Path) -> Option<PathBuf> {
+    nearest_existing_ancestor(config_dir).or_else(|| {
+        let parent = config_dir.parent().filter(|p| safe_to_create_and_watch(p))?;
+        std::fs::create_dir_all(parent).ok().map(|_| parent.to_path_buf())
+    })
+}
+
 /// Whether `dir` may be created and then watched recursively: strictly inside the user's home, and
 /// not one of the folders macOS asks the person about.
 pub(super) fn safe_to_create_and_watch(dir: &Path) -> bool {

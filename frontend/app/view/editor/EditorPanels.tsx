@@ -13,6 +13,7 @@ import { Button, CloseButton, SegmentedControl } from "@/app/element/ui";
 import { redactSecrets } from "@/app/errors/redact";
 import { t } from "@/app/i18n/i18n";
 import { keyLabel } from "@/app/keybindings";
+import { gatedPlaceOf } from "./editor-protected-gate";
 import type { EditorMode, EditorViewModel } from "./editor-model";
 import type { PreviewFind } from "./editor-preview-find";
 import { previewMedia } from "./editor-preview-media";
@@ -70,10 +71,10 @@ export function EditorProtectedNotice(props: { model: EditorViewModel }): JSX.El
         <div class="editor-error-panel editor-protected-notice" role="status">
             <div class="editor-error-panel-path">{model.filePathAtom()}</div>
             <div class="editor-error-panel-message editor-protected-notice-message">
-                {t("editorPanels.protectedFolder", { place: model.gatedPlaceAtom() ?? "" })}
+                {t("editorPanels.protectedFolder", { place: gatedPlaceOf(model) ?? "" })}
             </div>
-            <Button class="editor-error-panel-close" onClick={() => model.openGatedTab()}>
-                {t("editorPanels.openProtectedFolder", { place: model.gatedPlaceAtom() ?? "" })}
+            <Button class="editor-error-panel-close" onClick={() => model.gate.release(model.activeIdAtom() ?? "")}>
+                {t("editorPanels.openProtectedFolder", { place: gatedPlaceOf(model) ?? "" })}
             </Button>
         </div>
     );
