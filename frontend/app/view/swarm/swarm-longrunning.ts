@@ -41,8 +41,8 @@
  * than this bucket justifies.
  */
 
-import { snapshot } from "@/app/store/agent-document-store";
-import { isAcceptedBackgroundLaunch, toolActivities } from "@/app/agent-model/tool-adapter";
+import { snapshot, type AgentDocumentState } from "@/app/store/agent-document-store";
+import { isAcceptedBackgroundLaunch, nextToolPromotionAt, toolActivities } from "@/app/agent-model/tool-adapter";
 import type { PinnedActivity } from "@/app/agent-model/activity-types";
 
 /** One long-running tool call, as Swarm needs to render it. */
@@ -72,6 +72,22 @@ export function longRunningToolRows(blockId: string | null, now: number): LongRu
     if (!blockId) return [];
     const state = snapshot(blockId);
     if (!state) return [];
+    // Every agent row asks once a second. Scanning every node of every agent's whole transcript that often cost tens of
+    // milliseconds of each second on a busy fleet, for an answer that changes only when the document does or when a
+    // running call crosses the promotion threshold. So the answer is kept for the document state it was read from, until
+    // that moment (`nextToolPromotionAt`), and the same array is handed back (the row's memo then sees no change).
+    const kept = answers.get(state);
+    if (kept && (kept.until == null || now < kept.until)) return kept.rows;
+    const rows = scan(state, now);
+    answers.set(state, { until: nextToolPromotionAt(state.nodes, now), rows });
+    return rows;
+}
+
+/** The answer for a document state, good until `until` (null: until the document changes). Keyed by the state object, so
+ *  a closed pane's state and its answer are collected together. */
+const answers = new WeakMap<AgentDocumentState, { until: number | null; rows: LongRunningToolRow[] }>();
+
+function scan(state: AgentDocumentState, now: number): LongRunningToolRow[] {
     return toolActivities(state.nodes, now)
         .filter((a: PinnedActivity) => a.status === "running")
         // Background launches are the registry-backed buckets' job (srv's own
