@@ -27,5 +27,5 @@ export const ASSISTANT_VENDORS: readonly AssistantVendor[] = [
     { id: "gemini", name: () => "Gemini", steps: () => t("connectors.assistants.vendor.gemini.steps"), policyUrl: "https://policies.google.com/privacy", publicOnly: false, verified: false },
     { id: "grok", name: () => "Grok", steps: () => t("connectors.assistants.vendor.grok.steps"), policyUrl: "https://x.ai/legal/privacy-policy", publicOnly: true, verified: false },
     { id: "muse", name: () => "Meta Muse", steps: () => t("connectors.assistants.vendor.muse.steps"), policyUrl: "https://www.facebook.com/privacy/policy/", publicOnly: true, verified: false },
-    { id: "other", name: () => t("connectors.assistants.vendor.other"), steps: () => t("connectors.assistants.vendor.other.steps"), policyUrl: "", publicOnly: false, verified: false },
+    { id: "other", name: () => t("connectors.assistants.vendor.otherName"), steps: () => t("connectors.assistants.vendor.other.steps"), policyUrl: "", publicOnly: false, verified: false },
 ];

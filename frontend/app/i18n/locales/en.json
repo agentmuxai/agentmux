@@ -4755,7 +4755,7 @@
     "connectors.assistants.vendor.gemini.steps": "In Gemini on the web (not the phone app), open Settings, then Connected Apps, and add a custom app with the address below, or create a new server in Developer Mode. Sign in to AgentMux when Gemini asks.",
     "connectors.assistants.vendor.grok.steps": "In Grok on the web, open its connectors, add a new custom connector and paste the address below. Sign in to AgentMux when Grok asks.",
     "connectors.assistants.vendor.muse.steps": "Meta Muse has no settings screen for this: ask it in chat to create a custom connector with the address below. Whether Muse accepts one is not confirmed.",
-    "connectors.assistants.vendor.other": "Other",
+    "connectors.assistants.vendor.otherName": "Other",
     "connectors.assistants.vendor.other.steps": "Add a remote MCP server or connector in the assistant, with the address below, and sign in to AgentMux when it asks. It needs to reach the address over the internet.",
     "connectors.assistants.empty.title": "No assistant connected",
     "connectors.assistants.empty.body": "An assistant is Claude, ChatGPT, Gemini or another AI you already use. Once connected it works on the tasks you put on its own board, and on nothing else.",
