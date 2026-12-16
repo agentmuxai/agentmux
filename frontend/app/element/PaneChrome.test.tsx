@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { slotOf } from "@/app/theme/palette";
 import { contrastRatio } from "@/app/block/pane-color-scheme";
 import { deltaE, tabPaint } from "@/app/theme/paint";
+import { currentTabInk } from "@/app/tab/tab-ink";
 import { resolveBackdrop } from "@/app/backdrop/meta";
 import { registerPaneScope, releasePaneScope, scopeVars } from "@/app/backdrop/scope";
 
@@ -541,7 +542,7 @@ describe("renderPaneChromeShell — per-tab pane color", () => {
 
         // What a pill paints is theme/paint.ts's call for the block's own slot, the one a window tab uses.
         const painted = (hue: number) => {
-            const p = tabPaint(slotOf(hue)!, false, undefined);
+            const p = tabPaint(slotOf(hue)!, false, currentTabInk());
             return { underline: p.bar, background: p.unselected, activeBackground: p.selected, hoverBackground: p.unselectedHover, neutralBackground: "neutral-none" };
         };
         const h = headerCalls.at(-1);
@@ -657,7 +658,7 @@ describe("renderPaneChromeShell — pills in a pane whose tabs differ", () => {
         setObjectValue("block:b2", { meta: { view: "term", "frame:hue": 10 } });
         mockLayoutModel = fakeLayoutModel(["b1", "b2"]);
         render(() => renderPaneChromeShell(fakeNodeModel({ activeBlockId: () => "b2" }), <div>content</div>) as any);
-        expect(headerCalls.at(-1).getColor("b1").background).toBe(tabPaint(slotOf(270)!, false, undefined).unselected);
+        expect(headerCalls.at(-1).getColor("b1").background).toBe(tabPaint(slotOf(270)!, false, currentTabInk()).unselected);
     });
 });
 

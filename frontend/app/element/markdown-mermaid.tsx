@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { t } from "@/app/i18n/i18n";
-import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
-import { themePolarity, type ThemePolarity } from "./theme-polarity";
+import type { PaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import { createEffect, createSignal, on, onCleanup, Show, type Accessor } from "solid-js";
+import { themePolarityForSurface, type ThemePolarity } from "./theme-polarity";
+
+const ALWAYS_ACTIVE: Accessor<PaneTabVisibility> = () => "active";
 
 let mermaidInitialized = false;
 let mermaidInstance: any = null;
@@ -44,12 +47,14 @@ export function removeMermaidScratch(id: string, doc: Document = document): void
     if (stray && stray.parentElement === doc.body) stray.remove();
 }
 
-const Mermaid = ({ chart }: { chart: string }) => {
+const Mermaid = (props: { chart: string; visibility?: Accessor<PaneTabVisibility> }) => {
+    const { chart } = props;
     let ref!: HTMLDivElement;
     const [svgContent, setSvgContent] = createSignal<string | null>(null);
     const [error, setError] = createSignal<string | null>(null);
 
-    const polarity = themePolarity();
+    // A hidden diagram keeps its polarity and re-renders when its pane is shown (§4.5).
+    const polarity = themePolarityForSurface(props.visibility ?? ALWAYS_ACTIVE);
     // Drawn again when the theme flips between light and dark: the SVG carries its colours.
     createEffect(on(polarity, (current) => {
         let cancelled = false;

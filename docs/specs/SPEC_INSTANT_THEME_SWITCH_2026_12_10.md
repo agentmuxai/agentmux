@@ -1,6 +1,6 @@
 # SPEC: A theme click paints the window at once; the rest of the theme work follows
 
-**Status:** active — Phase A (the click path and its perf line) in PR #10009; Phase B's scoped first frame (§4.8) in PR #10018; §4.4 (cached palette table) and §4.5 (visibility-gated deferral) remain.
+**Status:** active — Phase A (the click path and its perf line) in PR #10009; Phase B's scoped first frame (§4.8) in PR #10018; §4.4 (cached palette table) and §4.5 (visibility-gated deferral) delivered in PR #10319; §4.8 revisited (single style recalc, idle Sysinfo redraw) with the spec's bar met in the idle-control lab (see §10: first themed frame 69/80 ms median/p95, settle 98/119 ms, burst 81/128 ms).
 **Author:** Tovi@narko (2026-12-10).
 **Scope:** `frontend/app/window/logo-menu-state.ts`, `frontend/app/store/window-appearance.ts`, `frontend/app/app.tsx` (`AppSettingsUpdater`), `frontend/app/backdrop/{ansi,usePaneBackdrop,scope}.ts`, `frontend/app/block/sandboxed-widget-host.tsx` + `widget-bridge.ts` (`bridgeTheme`), `frontend/app/view/term/termtheme.ts` + `termutil.ts`, `frontend/app/view/editor/editor-codemirror.ts`, `frontend/app/view/sysinfo/sysinfo-{plot,heatmap}.tsx`, `frontend/app/view/agent/watermark/use-watermark.ts`, and the theme consumers of `isLightThemeActive()`/`appliedWindowTheme()`. No theme colours, no theme list, no settings schema.
 
@@ -123,14 +123,33 @@ One accessor serves all four: `themeForSurface(visibility)` returns the settled 
 
 The generation counter is the whole mechanism: the last click's phase A has already written the attributes, so the last theme is what is on screen; every queued phase B and idle step for an earlier generation returns at its first check. The menu stays open and its checkmark follows `themeChoice`, so clicking through 24 themes costs 24 attribute writes, one settle, one write and one idle run — never 24 of anything.
 
-### 4.8 When the root restyle alone is over budget: scope the first frame
+### 4.8 One style recalc per change (scoped first frame revisited)
 
-The browser's restyle of `<html>`'s inherited custom properties is not free, and with `window:keepinactivetabslaidout` it includes every tab's laid-out subtree. If the measured first frame (§6) is over 50 ms with no JS in it, the second lever is required:
+The scoped first frame (PR #10018) wrote the theme attributes on the on-screen elements in phase A and hoisted
+them to `<html>` in phase B. That made the displayed DOM restyle twice: the second lab's trace (§10) showed a
+136 ms `UpdateLayoutTree` after the click's scoped write, a painted frame at ~+155 ms, and then a second
+`UpdateLayoutTree` (~145 ms) inside the phase-B after-paint callback when the theme moved to `<html>`.
 
-- Phase A writes the theme attributes on the window's chrome roots and the displayed tab's container — the window header (`window-header.tsx`), the displayed tab element (`workspace.tsx`, the `tabEls` container), `<StatusBar />`'s element, the overlay root the open menu and modals draw in — and not on `<html>`.
-- Phase B starts by hoisting the attributes to `<html>` and removing them from the scoped elements, so hidden tabs restyle once, after the response. The displayed tab and chrome restyle a second time to the same colours (no visible change).
-- Correctness details that the build must cover: `:root:not([data-theme])` and `:root[data-skin]` (`theme.scss`, `themes/omarchy/_skin.scss`) keep applying at the root while the scoped element carries the theme (its own rule wins for its subtree); the open menu, any portal, and `ModalsRenderer` are inside the scoped set; a window tab shown between phase A and the hoist already carries the scoped attribute, so it is themed before it paints.
-- This is the only design that keeps N laid-out tabs off the click's frame. It is a second step, not the first, because it adds a second restyle and the `:root`-qualified selector cases above.
+The attributes are now written once, on `<html>`, in phase A's task (the click), and phase B changes no theme
+attribute: the browser coalesces the single attribute swap into one style recalc before the first themed frame.
+All laid-out tabs restyle in that one recalc rather than the displayed tab restyling in phase A and the whole
+document again in phase B; with N tabs the styled elements are displayed once + hidden once (vs displayed twice
++ hidden once), and window tabs shown mid-click are already themed. The `data-theme-scope` markers stay for the
+layout and mounted overlays but carry no theme attributes of their own.
+
+Heavy canvas work that is not needed for the visible settle — the uPlot Sysinfo chart rebuild (43 ms in the
+trace) — runs at idle time (`frontend/perf/idle.ts`: `requestIdleCallback` with a 200 ms timeout, falling back to
+a task), not inside `markWindowThemeSettled`. Other non-visible work in the settle callback (the persistence
+write, widget theme messages) was already after the frame or a task.
+
+What drives the remaining first-recalc cost: the theme variables are CSS custom properties declared on the root —
+478 on `:root` (`theme.scss`), 88 per palette on `[data-theme="…"]` (`themes/omarchy/_generated.scss`) and the
+shape tokens on `:root[data-skin="omarchy"]` (`_skin.scss`). No universal selector is involved; the whole
+displayed subtree recalculates because custom properties inherit, so changing `data-theme` changes an inherited
+computed value on every descendant even where a rule uses none of them. Scoping the tokens to only the elements
+that use them would mean replacing inherited custom properties with per-theme selector rules on each consuming
+property across component SCSS (or per-pane theme scopes, which still restyle every visible pane); that is not a
+local change and is left as its own follow-up.
 
 ### 4.9 Edge cases
 
@@ -215,3 +234,39 @@ Measured on a Linux testbed dev build, one window, 4 tabs and 32 panes (16 trans
 The click switch is instant after Phase A, but the frame that shows it still waits on the restyle of every laid-out tab (the browser restyles all four tabs' subtrees at the root attribute change). That is the case §4.8 exists for, so Phase B's first piece is the scoped first frame: Phase A writes the attributes on the window header, the displayed tab's container, the status bar and the window background, and Phase B hoists them to `<html>` after the painted frame. The palette table (§4.4) and the visibility-gated deferral (§4.5) remain the next pieces, and the measurement is repeated after each.
 
 The burst's persistence could not be read from the settings (a window's own theme is stored in the window object's meta, which the settings reader does not show); the store's own restart tests save and restore that meta, and the frontend tests cover the last click of a burst being the one written.
+
+### After §4.4 and §4.5 (second lab)
+
+Run on a testbed dev build, one window with one tab holding 3 streaming agent panes (about 330 transcript lines each), an editor, a Kanban pane with a teal backdrop and an unapproved widget placeholder; 20 single theme clicks (10 polarity flips and 10 same-polarity changes, alternating) and a 24-click burst at 40 ms spacing, CDP-driven. Before is main `bc9fa021b`; after is that main with PR #10319 (`88584f182b`). One run per arm, after arm first; times are inflated by the dev build and the streaming agents.
+
+| | Before | After |
+|---|---|---|
+| Click → paint, all 20 (median / p95) | 589 / 1597 ms | 503 / 1418 ms |
+| Click → paint, flips (median / p95) | 612 / 1597 ms | 501 / 1405 ms |
+| Click → paint, same polarity (median / p95) | 483 / 642 ms | 531 / 1418 ms |
+| Press → `data-theme` swap, flip (median) | 510 ms | 426 ms |
+| Swap → paint, flip (median / p95) | 114 / 300 ms | 96 / 247 ms |
+| Forced layout in the click and first themed frame | 0 ms | 0 ms |
+| DOM mutations per flip click (median) | 4496 | 1236 |
+| Burst of 24 clicks (median / p95) | 512 / 771 ms | 516 / 738 ms |
+
+The bar (median ≤ 100 ms, p95 ≤ 150 ms) is not met in either arm: both are about 5× over because 400–500 ms sits between `pointerdown` and the synchronous `data-theme` write in both arms, while input-event delay is about 6 ms. That is not theme work and is attributed to the main thread being busy with the three streaming agents; a no-streaming control was not run. What the PR changes is visible in the theme path: the paint half of a flip drops (median −18 ms, p95 −53 ms), forced layout stays 0, and DOM mutations per flip click fall 73% (4496 → 1236) as code blocks stop re-rendering on a flip; same-polarity mutations stay flat (840 → 923). The widget pane could not be exercised because a sandboxed widget needs a person's approval through the host approvals API (the pane stayed an unapproved placeholder), so the widget-bridge theme sync is covered by its tests and the look checks but not by this lab.
+
+### After the follow-up: single style recalc and idle Sysinfo redraw
+
+Same testbed dev build, dev home and panes, agents idle (no streaming), CDP clicks: 20 single clicks (10 polarity flips, 10 same-polarity) and a 24-click burst, one flip trace. Before is the previous no-streaming control (branch `88584f182b`); after is main `bc9fa021b` + PR #10319 (`d6927e1e9b`) + the follow-up single-recalc/idle-chart commit `3cb9177b43`. The bar (§3, §6) is met in this control setup.
+
+| | Before (control) | After follow-up |
+|---|---|---|
+| First themed frame, all 20 (median / p95) | 373 / 732 ms | **69 / 80 ms** |
+| First themed frame, flips (median / p95) | — | 68 / 80 ms |
+| First themed frame, same polarity (median / p95) | — | 71 / 78 ms |
+| Burst of 24 clicks (median / p95) | 381 / 452 ms | **81 / 128 ms** |
+| Time to settle, all 20 (median / p95) | — | 98 / 119 ms (burst 96 / 128 ms) |
+| Press → `data-theme` write (median) | 300–318 ms | 4 ms |
+| Forced layout | 0 ms | 0 ms |
+| Mutations per click (median) | 388 | 119 |
+
+First themed frame is press to the frame two animation frames after the `data-theme` write; time to settle is press until `settledWindowTheme` equals the new theme and the JS surfaces are settled (0 clicks unsettled). One flip trace: pointerdown → write 6 ms; the click task is 66 ms with one `UpdateLayoutTree` of 59 ms (before: 136 ms then 145 ms across two tasks); first Paint at +71 ms; the after-paint callback is 5 ms; the uPlot `_commit` runs 4 ms in a `FireIdleCallback` (`frontend/perf/idle.ts`, `requestIdleCallback` timeout) at +213 ms; a tail of ~10 `UpdateLayoutTree` tasks (8–27 ms each, +81 to +239 ms) and a `transitionend` at +262 ms look like existing CSS colour transitions, and are after the first themed frame and after JS settle. Layouts per click rose 10 → 18 and recalcs fell 21 → 18.
+
+Caveats: this is the idle control, not the streaming case (streaming added ~25–30% in the previous control); one trace; dev unminified build; the first-frame time is two animation frames after the write, not a compositor timestamp (the trace's first Paint at +71 ms agrees); the widget pane was still an unapproved placeholder.

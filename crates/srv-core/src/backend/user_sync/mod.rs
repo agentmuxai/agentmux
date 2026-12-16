@@ -19,6 +19,7 @@ pub mod log;
 pub mod members;
 pub mod ops;
 pub mod record;
+pub mod rewind;
 pub mod round;
 pub mod seal;
 pub mod vault_keys;
@@ -34,6 +35,8 @@ mod lock_tests;
 mod members_tests;
 #[cfg(test)]
 mod ops_tests;
+#[cfg(test)]
+mod rewind_tests;
 #[cfg(test)]
 mod round_tests;
 #[cfg(test)]

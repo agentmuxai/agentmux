@@ -54,6 +54,7 @@ import {
 import { copyToClipboard, useLspBanner, useTreeMenu, type TreeMenu } from "./editor-tree-state";
 import { previewResizeHandler, treeResizeHandler, useEditorZoom } from "./editor-zoom-resize";
 import { t } from "@/app/i18n/i18n";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
 
 // ── Editor View Component ───────────────────────────────────────────────────
 
@@ -116,8 +117,9 @@ export function EditorViewComponent(props: { model: EditorViewModel }): JSX.Elem
     const { contentZoomed, mainZoom, treeZoom } = useEditorZoom(model, cm, root);
     useEditorKeys(root, docTabs, runEditorCommand);
 
+    const surfaceTheme = useSurfaceTheme();
     const session = new CodeMirrorSession({ model, cm, root, container: containerRef, setLiveDoc, runEditorCommand });
-    session.watchPolarity();
+    session.watchPolarity(surfaceTheme);
     session.provideStates();
     onMount(() => loadTreeRoots(model));
     session.mountInitial();

@@ -25,10 +25,11 @@
 import { isBlockMagnifyHidden } from "@/app/block/pane-magnify-hidden";
 import { isBlockMinimized } from "@/app/block/pane-minimized";
 import { isBlockDormant } from "@/app/store/block-component-registry";
+import type { PaneTabVisibility } from "@/app/store/pane-tab-visibility";
 import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import type { Accessor } from "solid-js";
 
-export type PaneTabVisibility = "active" | "dormant" | "windowHidden";
+export type { PaneTabVisibility };
 
 export function usePaneTabVisibility(blockId: string): Accessor<PaneTabVisibility> {
     const displayed = useWindowTabDisplayed();

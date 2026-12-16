@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { WidgetPackageInfo } from "@/app/store/rpc-api/widgets";
 import { BridgeError, bridgeTheme, ERR, handleBridgeRequest, originMatches, permissionFor, type BridgeHost, type BridgeState } from "./widget-bridge";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
+import { themeTokens } from "@/app/themes/theme-tokens";
 
 // Two sectioned panes, as their manifests declare them (pane-sections.ts).
 const unregister: (() => void)[] = [];
@@ -104,38 +105,55 @@ type Err = { code: number; message: string; data?: Record<string, unknown> };
 const errorOf = (r: unknown): Err => (r as { error: Err }).error;
 
 describe("a widget's theme", () => {
-    it("is the app's in a pane with no backdrop, with the three added colors", () => {
-        const t = bridgeTheme({ default_hue: 120 });
+    it("is the app theme's from the cached token table, with the three added colors and its side", () => {
+        const t = bridgeTheme({ default_hue: 120 }, undefined, "omarchy-white");
+        expect(t.mode).toBe("light");
+        expect(t.vars["--am-bg"]).toBe("rgba(255, 255, 255, 0.45)");
+        expect(t.vars["--am-fg"]).toBe(themeTokens("omarchy-white")["--main-text-color"]);
         for (const name of ["--am-surface-raised", "--am-fg-faint", "--am-info"]) expect(t.vars[name], name).toBeTruthy();
     });
 
-    // jsdom does not resolve var() through a computed style, so what is proved here is where the colors are read and which
-    // side the mode names; the colors themselves are looked at in a real window (the PR's look checks).
-    it("is read on the pane's frame when it has a backdrop, not on the document, and its side is the mode", () => {
+    it("resolves a pane's own scope from its inline custom properties, with no probe element or computed-style read", () => {
         const frame = document.createElement("div");
         frame.setAttribute("data-backdrop", "teal");
         frame.style.setProperty("color-scheme", "light");
+        frame.style.setProperty("--surface", "#102030");
+        frame.style.setProperty("--main-bg-color", "color-mix(in srgb, var(--surface) calc(var(--window-opacity, 1) * 100%), transparent)");
+        frame.style.setProperty("--main-text-color", "var(--ink-text)");
+        frame.style.setProperty("--ink-text", "#010203");
+        frame.style.setProperty("--accent-color", "#abcdef");
         document.body.appendChild(frame);
+        document.documentElement.style.setProperty("--window-opacity", "1");
         const onFrame = vi.spyOn(frame, "appendChild");
         const onDocument = vi.spyOn(document.documentElement, "appendChild");
+        const computed = vi.spyOn(window, "getComputedStyle");
         try {
-            const t = bridgeTheme({ default_hue: 120 }, frame);
+            const t = bridgeTheme({ default_hue: 120 }, frame, "omarchy-anduril-bluechip");
             expect(t.mode).toBe("light");
-            expect(onFrame.mock.calls.length).toBeGreaterThanOrEqual(10);
+            expect(t.vars["--am-bg"]).toBe("rgb(16, 32, 48)");
+            expect(t.vars["--am-fg"]).toBe("#010203");
+            expect(t.vars["--am-accent"]).toBe("#abcdef");
+            expect(onFrame).not.toHaveBeenCalled();
             expect(onDocument).not.toHaveBeenCalled();
+            expect(computed).not.toHaveBeenCalled();
             frame.style.setProperty("color-scheme", "dark");
-            expect(bridgeTheme({ default_hue: 120 }, frame).mode).toBe("dark");
+            expect(bridgeTheme({ default_hue: 120 }, frame, "omarchy-anduril-bluechip").mode).toBe("dark");
         } finally {
             vi.restoreAllMocks();
+            document.documentElement.style.removeProperty("--window-opacity");
             frame.remove();
         }
     });
 
-    it("is read on the document when the pane has no scope", () => {
+    it("uses the token table with no DOM probe when the pane has no scope", () => {
         const onDocument = vi.spyOn(document.documentElement, "appendChild");
+        const computed = vi.spyOn(window, "getComputedStyle");
         try {
-            bridgeTheme({ default_hue: 120 });
-            expect(onDocument.mock.calls.length).toBeGreaterThanOrEqual(10);
+            const t = bridgeTheme({ default_hue: 120 }, undefined, "omarchy-anduril-bluechip");
+            expect(t.mode).toBe("dark");
+            expect(t.vars["--am-fg"]).toBe(themeTokens("omarchy-anduril-bluechip")["--main-text-color"]);
+            expect(onDocument).not.toHaveBeenCalled();
+            expect(computed).not.toHaveBeenCalled();
         } finally {
             vi.restoreAllMocks();
         }
