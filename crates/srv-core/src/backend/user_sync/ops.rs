@@ -706,7 +706,8 @@ pub fn found(conn: &Connection, chains: &mut BTreeMap<String, Chain>, keys: &dyn
     log::ensure_collection(conn, collection, kind, now_ms)?;
     let first = Entry::sign(private, collection, 1, None, Change::Found { member: me.clone(), policy }, &me.id).ok_or(OpError::Bad)?;
     let chain = Chain::from_entries(collection, vec![first]).map_err(|_| OpError::Bad)?;
-    chain_store::save(conn, collection, &chain)?;
+    // A savepoint, not a transaction of its own: a caller may keep the collection and what goes with it as one change.
+    atomically(conn, |c| Ok(chain_store::save_in(c, collection, &chain)?))?;
     chains.insert(collection.to_string(), chain);
     Ok(())
 }
