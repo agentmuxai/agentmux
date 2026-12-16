@@ -891,7 +891,8 @@ impl Handler {
         // ("actually verified") rather than collapsing both to the same
         // label — see `wrap_jekt_message`'s doc comment.
         let body = super::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req);
-        let wrapped = Marker::from_request(&req, &body, effective_tier, requires_stop, &request_id).wrap();
+        let sender = crate::backend::turn_gate_send::Sender::of(self, &self.delivery_source_uid); // a sender that needs the person says so in its marker
+        let wrapped = sender.wrap(Marker::from_request(&req, &body, effective_tier, requires_stop, &request_id).wrap());
 
         // Legacy source-prefix format preserved for PTY controllers that don't
         // parse the JEKT block — the wrap_jekt_message output already includes
@@ -916,6 +917,9 @@ impl Handler {
             // The mark is set by the decision that rendered the marker, so the two cannot differ (`turn_gate`).
             let trust = Marker::from_request(&req, &body, effective_tier, requires_stop, &delivery.request_id).trust();
             crate::backend::turn_gate::mark(&delivery.block_id, req.source_agent.as_deref().unwrap_or("unknown"), trust.label(), &delivery.request_id, now);
+        }
+        if response.success {
+            sender.delivered(&req, &delivery.block_id, &delivery.request_id, now);
         }
         if response.success && !super::cross_tier_dup::carries_files(&req) {
             super::cross_tier_dup::note_delivered(&delivery.block_id, req.source_agent.as_deref().unwrap_or(""), delivery_tier, &sanitized, now);
