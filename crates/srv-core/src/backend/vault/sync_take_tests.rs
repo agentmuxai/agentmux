@@ -750,3 +750,33 @@ fn a_grant_record_for_an_agent_or_a_setting_is_not_made_here_and_its_revoke_ends
     ship(&a, &mut b, &p, NOW + 70);
     assert!(b.store.vault_grant_check(&on_b, agent_key).unwrap(), "this machine's own agent grant is still there");
 }
+
+#[test]
+fn a_record_does_not_move_an_entry_out_of_a_vault_that_is_not_shared_nor_change_it_there() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    // On b the entry now lives in a Vault that has no collection: nothing of it is shared.
+    b.store.vault_add(&VaultInfoRow { id: "vault-local".into(), name: "Local".into(), agents: "all".into(), agent_ids: "[]".into(), position: 2, created_at: 1 }).unwrap();
+    assert!(b.store.vault_move_entry(&on_b, "vault-local").unwrap());
+    a.edit("entry-a", "sk_test_invented_0002", "[]", NOW + 100);
+    a.capture(VAULT, NOW + 100);
+    let taken = ship(&a, &mut b, &p, NOW + 110);
+    assert!(matches!(&taken[0].effect, Effect::Skipped(_)), "{taken:?}");
+    let row = b.store.vault_get(&on_b).unwrap().unwrap();
+    assert_eq!(row.vault_id, "vault-local", "the entry stays where it is");
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_0001"), "and keeps the value it has");
+}
+
+#[test]
+fn a_shared_vault_that_has_not_told_of_an_entry_yet_is_waited_for_before_the_entry_is_moved() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    // On b the entry sits in a shared Vault whose log does not hold its record yet (it has not arrived).
+    b.store.conn().lock().unwrap().execute("DELETE FROM db_sync_log WHERE collection = ?1", [VAULT]).unwrap();
+    assert!(a.store.vault_move_entry("entry-a", "vault-b").unwrap());
+    a.capture("vault-b", NOW + 100);
+    let records = log::since(&a.store.conn().lock().unwrap(), "vault-b", &Vector::default(), 100).unwrap();
+    let own = key();
+    let taker = Taker { machine: &b.id, store: &b.store, ring: &b.ring, key: &own, profiles: &Known(&[]) };
+    let taken = taker.receive(&records[0], &p, &mut b.clock, NOW + 120).unwrap();
+    assert!(matches!(taken.effect, Effect::Deferred(_)), "{taken:?}");
+    assert_eq!(b.store.vault_get(&on_b).unwrap().unwrap().vault_id, VAULT, "the entry stays until its own Vault has told of it");
+}

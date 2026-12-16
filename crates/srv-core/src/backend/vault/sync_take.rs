@@ -353,6 +353,31 @@ impl Taker<'_> {
         }
     }
 
+    /// An entry that is in another Vault here, met by a record of this one. That Vault's own record of it says what this record is: live and
+    /// later than it, the record is the entry's past (the source Vault's, taken after the destination's) and does not move it back; earlier, or
+    /// ended, it is the entry's move into this Vault. A Vault that is not shared has no record of the entry at all, and nothing another
+    /// machine writes moves an entry out of it; a shared one that has not told of the entry yet is waited for. `None` lets the move go on.
+    fn moves_in(&self, old: &VaultRow, h: &Header) -> Result<Option<Effect>, String> {
+        let store = self.store;
+        let there_collection = super::sharing::collection_of(store, &old.vault_id);
+        let own_record = sync_capture::identity_of(store, &old.id)?.map(|(_, record)| record);
+        let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        if log::collection_epoch(&conn, &there_collection).map_err(|e| e.to_string())?.is_none() {
+            return Ok(Some(Effect::Skipped("the entry is in a Vault here that is not shared: a record of another Vault does not move it".to_string())));
+        }
+        let mut there = log::current(&conn, &there_collection, &h.record).map_err(|e| e.to_string())?;
+        if there.is_none() {
+            if let Some(record) = own_record.filter(|r| *r != h.record) {
+                there = log::current(&conn, &there_collection, &record).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(match there {
+            Some(t) if !t.header.tombstone && t.header.version > h.version => Some(Effect::None),
+            Some(_) => None,
+            None => Some(Effect::Deferred("the Vault the entry is in here has not told of it yet".to_string())),
+        })
+    }
+
     /// One try at writing `body` as the entry's value. `None` if the entry changed here between the read and the write.
     fn write(&self, rec: &Record, body: &EntryBody, lost: Option<&str>, now_ms: i64) -> Result<Option<Effect>, String> {
         let _writing = super::write_lock();
@@ -367,14 +392,8 @@ impl Taker<'_> {
             Found::One(id) => store.vault_get_any(&id).map_err(|e| e.to_string())?,
             Found::Two => return Ok(Some(Effect::Deferred("its ids belong to two entries here".to_string()))),
         };
-        // The entry is in another Vault here, and that Vault's record of it is live and later than this one: this record is the
-        // entry's past (the source Vault's, taken after the destination's), and does not move it back.
-        if let Some(old) = existing.as_ref().filter(|r| r.vault_id != local_vault) {
-            let there_collection = super::sharing::collection_of(store, &old.vault_id);
-            let there = log::current(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), &there_collection, &h.record).map_err(|e| e.to_string())?;
-            if there.is_some_and(|t| !t.header.tombstone && t.header.version > h.version) {
-                return Ok(Some(Effect::None));
-            }
+        if let Some(stop) = existing.as_ref().filter(|r| r.vault_id != local_vault).map(|old| self.moves_in(old, h)).transpose()?.flatten() {
+            return Ok(Some(stop));
         }
         // One entry is one record. An entry that is written under another record than this one has two: the smaller id's is
         // the one every machine follows, so the larger's is not taken (it names the entry's ids, so a link made from it
