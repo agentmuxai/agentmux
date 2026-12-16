@@ -325,7 +325,7 @@ impl Ended {
             Self::Crowded => format!("too many of your Vault requests were waiting, and this was the oldest: {nothing}; ask again"),
             Self::NoAnswer => format!("the person didn't answer in time: {nothing}; ask again when they are there"),
             Self::NeedsReason => format!("say what this is for: a use of the Vault goes ahead without a card only with your reason, which is written in the entry's record: {nothing}; ask again with a reason"),
-            Self::WrongPlace => format!("this login isn't saved for that site: {nothing}; record the place first with Vault update (a login's site, or also_sites for a further origin; an api-key's service as a host; it needs no card and is written in the entry's record), then use it again"),
+            Self::WrongPlace => format!("this isn't used at that place (a site it isn't saved for, or a frame of another site than its page): {nothing}; record the place first with Vault update (a login's site, or also_sites for a further origin; an api-key's service as a host): a site of the same domain as one the entry has is added at once and recorded, any other goes to the super agent first; then use it again"),
             Self::OverPace(minutes) => format!("this agent has used the Vault more than its pace allows for now: {nothing}; there is room again in about {minutes} minute(s)"),
             _ => format!("the person said no: {nothing}"),
         }

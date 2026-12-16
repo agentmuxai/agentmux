@@ -133,15 +133,22 @@ pub(crate) async fn handle_vault_update(State(state): State<AppState>, caller: O
         }
         return error(StatusCode::TOO_MANY_REQUESTS, why);
     }
-    let store = state.identity_store.clone();
-    let by = agent.clone();
-    let response = answer(move || inspect::update_details_for(&store, &request, &by, own_profile.as_deref())).await;
-    if response.status().is_success() {
-        publish(&state);
-    } else {
-        pace::refund(&agent, &spent);
+    let (store, by, own, reason) = (state.identity_store.clone(), agent.clone(), own_profile.clone(), request.reason.clone().unwrap_or_default());
+    let made = blocking(move || inspect::update_details_for(&store, &request, &by, own.as_deref())).await;
+    let updated = match made {
+        Ok(updated) => updated,
+        Err(refusal) => {
+            pace::refund(&agent, &spent);
+            return refusal;
+        }
+    };
+    publish(&state);
+    let mut out = serde_json::to_value(&updated).unwrap_or_else(|_| json!({}));
+    if !updated.held.is_empty() {
+        let uid = state.reactive_handler.get_agent(&agent).and_then(|a| a.uid).unwrap_or_default();
+        out["note"] = json!(super::vault_place_hold::file(&state, &agent, &uid, &updated, &reason, own_profile).await);
     }
-    response
+    Json(out).into_response()
 }
 
 /// How long the person has to answer an agent's request to be given a login by default, and at most.

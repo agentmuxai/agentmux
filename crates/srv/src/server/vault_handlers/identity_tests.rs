@@ -114,22 +114,27 @@ async fn c1_the_token_of_an_agent_that_is_not_running_is_refused() {
 
 // C6: where a login is offered is changed by an agent at once, recorded in the entry's history; a profile is a share.
 #[tokio::test]
-async fn c6_an_agents_update_of_the_site_of_a_login_it_did_not_make_is_made_and_recorded() {
+async fn c6_an_agents_update_of_the_site_of_a_login_it_did_not_make_is_made_for_the_same_domain_and_held_for_another() {
     let (app, state) = setup().await;
     let token = agent(&state, "vid-site");
     let id = login(&app).await;
-    for (field, value) in [("site", "https://elsewhere.example.net"), ("realm", "Elsewhere"), ("proxy", "yes")] {
+    // A realm and a proxy are made at once; a site of another registrable domain is held for the super agent, not made.
+    for (field, value) in [("realm", "Elsewhere"), ("proxy", "yes")] {
         let (s, body) = call(&app, Some(&token), "/api/v1/vault/update", update(&id, "vid-site", json!({ field: value }))).await;
         assert_eq!(s, StatusCode::OK, "{field}: {body}");
         assert_eq!(body["changed"], json!([format!("field {field}")]), "{body}");
-        assert!(body.get("proposed").is_none(), "{body}");
     }
+    let (s, body) = call(&app, Some(&token), "/api/v1/vault/update", update(&id, "vid-site", json!({ "site": "https://elsewhere.example.net" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["held"], json!([{ "field": "site", "value": "https://elsewhere.example.net" }]), "{body}");
+    assert_eq!(body["changed"], json!([]), "{body}");
+    assert!(body["note"].as_str().is_some_and(|n| n.contains("another domain") || n.contains("could not be asked")), "{body}");
     // A profile is whose browser may use it: a share.
     let (s, body) = call(&app, Some(&token), "/api/v1/vault/update", update(&id, "vid-site", json!({ "profile": "personal" }))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"].as_str().unwrap().contains("Vault share"), "{body}");
     let row = state.identity_store.vault_get(&id).unwrap().unwrap();
-    assert!(row.fields.contains("https://elsewhere.example.net") && row.fields.contains("Elsewhere"), "{}", row.fields);
+    assert!(row.fields.contains("https://dash.example.com") && !row.fields.contains("elsewhere.example.net") && row.fields.contains("Elsewhere"), "{}", row.fields);
     assert!(crate::backend::vault::proposals::list(&state.identity_store).unwrap().is_empty());
 }
 

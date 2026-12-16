@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use super::inspect::{update_details_for, UpdateRequest};
+use super::inspect::{update_details_approved, update_details_for, UpdateRequest};
 use super::uses::{goes_ahead, UseRequest};
 use super::*;
 use crate::backend::storage::vault_changes::DetailsKept;
@@ -135,8 +135,12 @@ fn a_site_is_one_exact_origin_and_never_a_path_a_query_user_information_or_a_wil
         let err = update_details_for(&s, &asked(&id, &[("site", bad)]), "builder", Some(OWN)).unwrap_err();
         assert!(err.contains("exact origin"), "{bad}: {err}");
     }
-    // A development address is a real case: accepted.
-    update_details_for(&s, &asked(&id, &[("site", "http://localhost:3000")]), "builder", Some(OWN)).unwrap();
+    // A development address is a real case: it is another registrable domain than the login has, so it waits for the super
+    // agent's review, and is made, as an exact origin, once that is approved.
+    let held = update_details_for(&s, &asked(&id, &[("site", "http://localhost:3000")]), "builder", Some(OWN)).unwrap();
+    assert_eq!(held.held, [inspect::Held { field: "site".into(), value: "http://localhost:3000".into() }]);
+    assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://old.example.com"));
+    update_details_approved(&s, &asked(&id, &[("site", "http://localhost:3000")]), "builder", Some(OWN)).unwrap();
     assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("http://localhost:3000"));
     // Creation takes the same rule.
     let req = GenerateRequest { kind: "login".into(), label: "Odd".into(), why: String::new(), reason: Some("an account for task 31010".into()), fields: [("site".to_string(), "https://*.example.com".to_string())].into(), rules: Default::default(), expires: None, vault: None };
@@ -290,7 +294,7 @@ fn an_entry_with_no_local_creation_line_is_nobodys_to_hold_a_profile_however_the
     assert!(history::history_for(&s, &id, history::Asker::Person, 20).unwrap().is_empty(), "no line of its own");
     // Its place is the agent's to set recorded, but its profile is not: the login is nobody's own, so it is a share.
     update_details_for(&s, &asked(&id, &[("realm", "Corp")]), "builder", Some(OWN)).unwrap();
-    let again = update_details_for(&s, &asked(&id, &[("site", "https://elsewhere.example.net")]), "builder", Some(OWN)).unwrap();
+    let again = update_details_for(&s, &asked(&id, &[("site", "https://elsewhere.example.com")]), "builder", Some(OWN)).unwrap();
     assert_eq!(again.changed, ["field site".to_string()], "{again:?}");
     assert!(update_details_for(&s, &asked(&id, &[("profile", OWN)]), "builder", Some(OWN)).unwrap_err().contains("share"));
 }
@@ -393,4 +397,57 @@ fn a_logins_user_name_is_the_one_part_an_agent_may_fill_and_its_password_never()
     // The plain field only: the sealed password is not reachable by this part name.
     assert!(fill_target(&s, &format!("{id}.password"), Some("builder")).is_err());
     assert_eq!(fill_target(&s, &format!("{id}.username"), Some("builder")).unwrap().part, "username");
+}
+
+fn held_of(s: &Store, id: &str, field: &str, value: &str, agent: &str) -> Vec<inspect::Held> {
+    update_details_for(s, &asked(id, &[(field, value)]), agent, Some(OWN)).unwrap().held
+}
+
+#[test]
+fn a_site_of_the_same_registrable_domain_is_added_at_once_and_any_other_is_held() {
+    let s = store();
+    let id = persons_login(&s);
+    // The intranet login is saved for intranet.example.com: another host of example.com joins it, in a recorded change.
+    let same = update_details_for(&s, &asked(&id, &[("also_sites", "https://us-east-2.intranet.example.com")]), "builder", Some(OWN)).unwrap();
+    assert_eq!((same.changed.as_slice(), same.held.is_empty()), (["field also_sites".to_string()].as_slice(), true));
+    // Another registrable domain, a look-alike that only starts with the login's own domain, and a lower-case-only trick: held.
+    for other in ["https://example.org", "https://intranet.example.com.evil.io", "https://example.com.evil.io", "https://notexample.com"] {
+        let held = held_of(&s, &id, "site", other, "builder");
+        assert_eq!(held, [inspect::Held { field: "site".into(), value: other.into() }], "{other}");
+    }
+    assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://intranet.example.com"), "nothing was made");
+    let line = history::history_for(&s, &id, history::Asker::Person, 20).unwrap().into_iter().filter(|r| r.action == inspect::CHANGED_DETAILS).count();
+    assert_eq!(line, 1, "only the same-domain add left a changed-details line");
+}
+
+#[test]
+fn a_site_over_plain_http_is_held_unless_the_login_already_has_that_origin() {
+    let s = store();
+    let id = persons_login(&s);
+    assert_eq!(held_of(&s, &id, "site", "http://intranet.example.com", "builder").len(), 1, "an https login is not given a plain-text origin of its own domain");
+    // A site the login already has is no change to hold.
+    let err = update_details_for(&s, &asked(&id, &[("site", "https://intranet.example.com")]), "builder", Some(OWN));
+    assert!(err.unwrap_err().contains("nothing to change"));
+}
+
+#[test]
+fn a_login_with_no_site_takes_its_first_one_only_when_the_agent_generated_its_value() {
+    let s = store();
+    // The person's login with no site, and a login an agent captured a value for: a first site is held.
+    let fields_none: BTreeMap<String, String> = [("username".to_string(), "alex".to_string())].into();
+    let bare = create(&s, NewEntry { kind: "login".into(), label: "Bare".into(), fields: fields_none, tags: vec![], parts: Parts([("password".to_string(), "pw-persons-own".to_string())].into()) }).unwrap();
+    assert_eq!(held_of(&s, &bare, "site", "https://x.example.com", "builder").len(), 1);
+    // A login whose value the Vault generated for the agent is the agent's to place.
+    let made = {
+        let req = GenerateRequest { kind: "login".into(), label: "Own".into(), why: String::new(), reason: Some("an account for task 31010".into()), fields: Default::default(), rules: Default::default(), expires: None, vault: None };
+        generate_entry_in(&s, req, "builder", Some(OWN)).unwrap().id
+    };
+    let done = update_details_for(&s, &asked(&made, &[("site", "https://x.example.com")]), "builder", Some(OWN)).unwrap();
+    assert!(done.held.is_empty() && done.changed.contains(&"field site".to_string()), "{done:?}");
+    // Another agent's first site on that login is held: the value is not its own.
+    let other_bare = {
+        let req = GenerateRequest { kind: "login".into(), label: "Own two".into(), why: String::new(), reason: Some("an account for task 31010".into()), fields: Default::default(), rules: Default::default(), expires: None, vault: None };
+        generate_entry_in(&s, req, "builder", Some(OWN)).unwrap().id
+    };
+    assert_eq!(held_of(&s, &other_bare, "site", "https://y.example.com", "someone-else").len(), 1);
 }

@@ -296,6 +296,7 @@ pub(crate) mod vault_tidy;
 /// The DeepSeek key from a Headless page: the person's own confirmed browser, the one Vault write it may make.
 pub(crate) mod vault_person_key;
 pub(crate) mod prompt_realm;
+pub(crate) mod vault_place_hold;
 pub(crate) mod vault_prompt_share;
 pub(crate) mod vault_rotate;
 mod vault_routes;

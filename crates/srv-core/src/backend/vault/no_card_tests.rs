@@ -194,7 +194,7 @@ fn a_share_still_asks_for_a_kept_login_and_a_key_but_not_for_a_prompt() {
 }
 
 #[test]
-fn a_place_an_agent_set_a_frame_and_an_incognito_sign_in_no_longer_ask() {
+fn a_place_an_agent_set_and_an_incognito_sign_in_no_longer_ask_and_a_frame_is_held_to_its_page() {
     let s = store();
     let login = entry(&s, "login", &[], &[("site", SITE), ("username", "tester")]);
     for (what, set_what) in [("value", "value"), ("site", "site"), ("both", "value and site"), ("an empty mark", "")] {
@@ -206,8 +206,11 @@ fn a_place_an_agent_set_a_frame_and_an_incognito_sign_in_no_longer_ask() {
     let mut loose = fill_use("nc-unseen-b", &key, SITE);
     (loose.set_by, loose.set_what) = ("builder".into(), "value".into());
     assert_eq!(decide(&s, &loose, NOW), Verdict::Go, "a key with no recorded place is used where the agent says");
-    let framed = UseRequest { page: "https://shop.example.test".into(), ..fill_use("nc-unseen-b", &login, SITE) };
-    assert_eq!(decide(&s, &framed, NOW), Verdict::Go, "a frame's own origin is checked against the login, as any site");
+    let com = entry(&s, "login", &[], &[("site", "https://login.example.com"), ("username", "tester")]);
+    let framed = UseRequest { page: "https://shop.example.com".into(), ..fill_use("nc-unseen-b", &com, "https://login.example.com") };
+    assert_eq!(decide(&s, &framed, NOW), Verdict::Go, "a frame of the same registrable domain as its page is checked against the login, as any site");
+    let other = UseRequest { page: "https://shop.other.com".into(), ..fill_use("nc-unseen-b", &com, "https://login.example.com") };
+    assert_eq!(decide(&s, &other, NOW), Verdict::WrongPlace, "a frame of another registrable domain than its page is refused");
 }
 
 #[test]

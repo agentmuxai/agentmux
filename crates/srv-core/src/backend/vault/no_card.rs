@@ -10,8 +10,9 @@
 //! Taking and entering a password asks nobody: a share of a login with the agent's own profile, a sign-in, a fill and a
 //! command go ahead on the agent's reason, with the use recorded. What still asks: an entry the person tagged `person-only`
 //! (or `master`), an ID, card or bank account, a use that changes a value or makes an account, a copy from another service,
-//! a one-time code, and a drone. A login used at a site it was not saved for is refused, not asked: the agent records the
-//! site first (`update`, which is recorded), then uses it.
+//! a one-time code, and a drone. A login used at a site it was not saved for, or in a frame of another registrable domain than
+//! its page, is refused, not asked: the agent records the site first (`update`: at once for a site of a domain the login
+//! already has, else as a sensitive request), then uses it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -131,7 +132,9 @@ pub fn decide(store: &Store, req: &UseRequest, now: i64) -> Verdict {
     if req.share && row.kind != "login" {
         return Verdict::Card;
     }
-    if !destination_ok(req, &row) {
+    // A field in a frame of another registrable domain than the page it is on is not typed into, whatever the frame's origin.
+    let framed_elsewhere = !req.page.is_empty() && !agentmux_common::popup_rules::same_site(&req.page, &req.origin);
+    if framed_elsewhere || !destination_ok(req, &row) {
         return Verdict::WrongPlace;
     }
     if req.agent_reason.trim().is_empty() {
