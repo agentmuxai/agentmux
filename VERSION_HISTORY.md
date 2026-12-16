@@ -1,5 +1,84 @@
 # AgentMux Version History
 
+## 0.60.82 — 2026-12-16
+
+- Auto-approve on a browser pane now covers every ask on its site: Enter, Space, uploads, the web terminal and Vault fills in the site's own page
+- Move in: pluralise the domains and team evidence lines, put the domain folder path on its own line, keep name fields inside narrow panes, and show domains/team failures in their own sections
+- The sign-in panel names the provider you sign in to (GitHub Copilot, not Pi) and offers an API key in place, saved to the Vault
+- Move in dreaming: keep every pass id on the job so undo reverts all applied passes, newest first
+- Agent-pane request cards (Vault, agent start and notices, desktop control, widget install, pins, services, folder overlap, Jekt needs you, model server change) are coloured by type with a class label and icon; magenta is only for Your turn
+- Move in: the temporary file for withheld secrets is private from its first byte, and a failure to make it private fails the write
+- Connect an assistant: the computer answers a connected assistant's Kanban list and get calls through AgentMux Cloud, on a board made for the connection
+- Confirm panels, notices, the question and decision panels and window-modal headers are coloured by prompt class, with a class label and icon
+- srv: agent:memory:history_layer reads an agent's history layer: topics, entries with their links, and the passes that wrote them (window only, no visible change)
+- A call that sets no timeout is no longer dropped mid-run at 5 seconds: it is waited for and logged when slow
+- memory: a History section in Memory shows what the history dream understood of an agent's finished conversations (topics, entries with the words they stand on, the passes), and asks once whether conversations may be read
+- fix(move-in): refresh the dreaming jobs after an import that follows creating agents
+- An agent whose model provider answers 429 (Vertex's Resource exhausted) waits 30, 60 and 120 seconds and sends the turn again, instead of ending it
+- fix(secrets): the file store's writes and sealing pass take an OS lock on the secrets folder, so two srv processes sharing it cannot overwrite each other
+- fix(identity): a launch that read an account just before its key moved into the Vault now finds the key there instead of failing
+- Move in domains: drop grouping and edit responses from a replaced plan so a stale map is not restored after Run again
+- fix(security): the disk-encryption check says unknown, not off, when it cannot inspect a Linux device chain
+- fix(security): the disk-encryption check asks about the folders that hold provider sign-ins, not only the data folder
+- Move in domains: reconcile edit responses by domain id so saving one row keeps another row's unsaved name and focus
+- An agent that needs the person: the calls it was refused wait for the person's answer (allow once, don't allow, clear the mark), and every MuxAPI tool and action is decided in one table
+- Move in team: numbered fallback names keep searching until unused, with a hash-suffixed last resort, so no suggestion repeats a taken or reserved name
+- The Swarm no longer rescans every agent's whole transcript once a second
+- fix(move-in): run the Cursor keeper pass before content dedupe
+- fix(move-in): a missing domain folder is not an existing workspace
+- The Atlas keeps its reports-to lines instead of redrawing them on every update
+- The system chart keeps its y labels between samples instead of drawing them again
+- An agent that needs the person shows a card in its own pane, with Allow this call, Don't allow and Clear the mark, when the turn gate is on enforce
+- Move in: copy SQLite stores as a stamp-checked consistent snapshot (retry, then report) and report sessions cut at the message cap instead of parsing them silently
+- An agent that a message AgentMux could not prove reached is refused its own shell, file writes and fetches until the person answers, when the turn gate is on enforce
+- Update semver in the npm lock file to the patched releases
+- The Memory pane is now called Mind; its Personal tab and Skills each have an icon of their own
+- Sync between a person's machines joins a collection without a person only for an account or paired machine, never on a pin's age alone; the Vault kind may join that way, a machine restored from a backup is noticed, and a machine can decline a collection. Spec: docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md
+- Move in team: collect scrubbed instruction lines per session instead of holding whole transcripts
+- Connect an assistant: a connected assistant can claim, update, complete, release and ask on the tasks of its own board
+- fix(supervisor): a Claude pane whose own account cannot judge, or whose judge call failed, is judged on another Claude agent's sign-in, and each decision leaves one line in the srv log
+- fix(supervisor): a turn paused at the fleet budget is judged again when the budget frees, and the lead is told when an agent's turns are not judged twice in a row
+- An Antigravity agent on Vertex keeps its own list of models, so Agents update and the model menu offer Neon even after another Antigravity sign-in reported fewer
+- feat(supervisor): Supervisor health gives a lead each agent's judged turns and its share with no verdict over the last 24 hours
+- google: connector lines say how agents get access (a notice and an Activity entry, removable), not that you allow each one
+- Browser panes no longer ask before leaving a page or going to another site: a page's Leave site prompt is answered Leave, a page that goes off the pane's sites goes ahead, and the agent is told in its next tool answer
+- Vault: taking and entering a password asks nobody: a share, a place an agent set and a frame no longer open a card, an agent sets a login's site and extra origins at once (recorded, old details kept), a site of the same registrable domain as the login's is added at once while any other goes to the super agent as a sensitive request, and a login at a site it is not saved for (or in a frame of another site than its page) is refused with the way to record it
+- Agent panel Retry now retries a tracked failed turn through the guarded recovery instead of a bare re-send
+- Sync can now merge a Vault's records: the sync layer builds the Vault's adapter over the store a step holds, and serves each collection from the store that holds it
+- A Vault can be turned on for the LAN: this machine founds its collection, a machine proven to be the person's own is offered it and joins at once, and it arrives as a Vault of its own with no agent allowed
+- The turn gate also covers the messages an agent that needs the person sends (shadow mode by default)
+- The key box in the sign-in panel is one line high, not a tall box
+- A maximized floating pane's Restore button shows two overlapping windows, so it no longer looks like its Redock button
+- Redock drag: the floating pane is see-through while the drop guides are up, and a tall thin pane's guides are as large as its height says
+- An agent's own navigation to a site off its browser pane's list now goes ahead, adds the site and tells the agent, instead of being refused
+- A Pi agent can take an OpenRouter API key from the sign-in panel
+- Dreams: an optional lessons pass (dreams:lessons, off by default) reads the few messages the history layer's entries stand on and proposes lessons for an agent's memory notes through the usual checks
+- A floating pane's border follows the pointer while you resize it: the page keeps its size during the drag and lays out once on release
+- Connect an assistant, step 2b: the person's window lists connected assistants and pauses, resumes, revokes and sets their scopes; revoking gives back the tasks held
+- Connect an assistant, step 2c: Connectors has an Assistants section: connected assistants with their status, what each may do, Pause, Resume and End connection
+- A task an agent that needs the person filed carries that to the agent that starts or claims it
+- A Copilot launcher on the PATH that has not installed the CLI yet is passed over for AgentMux's own install, so the first sign-in no longer asks to install it in a terminal
+- A shared Vault's changes are written into the sync log and the records a round brings are taken into the Vault, by a pass the sync loop runs
+- Assistants: a tool for agents to see the connected assistants and pause, resume, end or narrow one, and to ask for more, which only the person can give
+- Vault: the person can turn an agent off from using the Vault, for every entry or for one
+- A press at the very top corner of a floating pane starts a resize even when the Close button is under it
+- Memory > History asks once, after history is on, whether Dreams may write lessons into an agent's memory notes (dreams:lessons), and lessons use the private cloud route whatever route the notes' own dreams use
+- The turn gate: agent.list says which agents the gate covers only by MuxAPI, a hook check from a caller no agent here owns waits under enforce, and a Claude turn in a container is given the gate's hook on its command line under enforce
+- A new assistant's board opens with a first task that says what the board is
+- A public-only assistant (Grok, Meta Muse) sees no task until the person marks its board as holding public work only
+- Agents list shows each connected assistant as a read-only entry with an assistant mark, under an id no agent can have
+- The Swarm row says an agent is marked by the turn gate (shadow or enforce) and which agents it covers by MuxAPI only, and a hook written under enforce refuses a silent AgentMux whatever its temp file says
+- Dreams: put one agent back on review first while dreams apply on their own (the dreams:reviewfirst list, set in Mind > Dreams); its passes run both checks and then wait for you
+- A Vault can be turned on for the LAN and stopped on a machine from host operations, and the Vault list says which Vaults are shared and where they came from
+- Dreams: the rules a Global Memory pass will follow (which entries it may see, and that words inside quotation marks are kept exactly); nothing runs yet
+- On Windows a browser pane that the window's resize hold moves or stretches is clipped again for its new size, so a menu's hole stays on the menu
+- Vault: a strip lists the agents that used the Vault this week, with Turn off and Turn back on for each
+- fix(vault): a different one-time code key put on a login keeps the key it replaces for 7 days, like a replaced password
+- People: the note under Add a person says where to pair a computer
+- Sharing Vaults with your other machines on the network is off until you turn it on in the settings (network:vault_sync): while it is off no Vault is shared, offered or taken on this computer.
+- Restart: a window the restart already opened is not opened a second time onto its workspace (no blank second window)
+- Connectors' Muse Code row now says what Muse's sandbox needs and carries the Windows setup button
+
 ## 0.60.81 — 2026-12-15
 
 - Sign-in polish: the sign-in notice no longer names a Log in button, a DeepSeek Harness agent's model chip shows the model and not its JSON pair, and the sign-in link box scrolls so Cancel stays in view in a narrow pane

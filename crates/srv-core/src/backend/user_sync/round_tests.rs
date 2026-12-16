@@ -503,3 +503,21 @@ fn a_peer_that_says_it_is_locked_is_asked_again_later_and_is_not_read_as_having_
     assert_eq!(stop(CallError::Refused("locked".into())), Ended::PeerIdle);
     assert_eq!(stop(CallError::Refused("not_member".into())), Ended::NotAMemberThere);
 }
+
+#[test]
+fn a_machine_restored_from_a_backup_takes_back_its_own_records_before_it_writes_and_never_reuses_a_sequence() {
+    let (mut a, mut b, _) = three("kanban");
+    b.write(C, "task.1", "one");
+    b.write(C, "task.2", "two");
+    assert_eq!(round(&mut b, &mut a).ended, Ended::Synced);
+    b.conn.execute("DELETE FROM db_sync_log WHERE collection = ?1 AND origin = ?2", rusqlite::params![C, b.id]).unwrap();
+    b.conn.execute("DELETE FROM db_sync_state WHERE collection = ?1 AND origin = ?2", rusqlite::params![C, b.id]).unwrap();
+    let r = round(&mut b, &mut a);
+    assert!(r.rewound && r.ended == Ended::Synced);
+    assert_eq!(b.vector(C).get(&b.id), a.vector(C).get(&b.id), "its own records are taken back");
+    assert!(!log::is_held(&b.conn, C).unwrap(), "and its writes are let go once none is left to take");
+    let next = b.write(C, "task.3", "three");
+    assert_eq!(next.header.seq, 3, "the next write follows what the peers hold");
+    let r = round(&mut b, &mut a);
+    assert!(matches!(r.ended, Ended::Synced) && r.pushed == 1 && r.refused.is_empty(), "pushed {} refused {:?}", r.pushed, r.refused);
+}

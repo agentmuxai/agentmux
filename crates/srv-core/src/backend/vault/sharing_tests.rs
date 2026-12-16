@@ -93,7 +93,13 @@ impl Machine {
     /// One pass of the Vault's side of sync: what changed here into the log, and what the rounds brought into the Vault.
     fn pass(&self, at: i64) -> Pass {
         let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
-        sync_pass::run(&self.store, &me, &seal::test_key(), &Known(&[]), at, true).unwrap()
+        sync_pass::run(&self.store, &me, &seal::test_key(), &Known(&[]), at, true, None).unwrap()
+    }
+
+    /// A pass that may write only for the collections in `verified` (a round has finished in them).
+    fn pass_in(&self, at: i64, verified: &std::collections::BTreeSet<String>) -> Pass {
+        let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
+        sync_pass::run(&self.store, &me, &seal::test_key(), &Known(&[]), at, true, Some(verified)).unwrap()
     }
 
     /// The label of the entry the Vault `vault` holds as `link`, if it is there.
@@ -398,4 +404,23 @@ fn the_pane_lists_which_vaults_are_shared_and_which_personal_is_which() {
     let here = vaults::list(&a.store).unwrap();
     let personal = here.iter().find(|v| v.name == "Personal").unwrap();
     assert_eq!((personal.label.as_str(), personal.sharing.as_ref().map(|s| s.role.as_str())), ("Personal", Some("origin")));
+}
+
+#[test]
+fn a_pass_writes_a_vaults_changes_into_its_log_only_after_a_round_has_finished_for_it() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    a.add_entry("e-0123456789abcdef0123456789abcdef", "key", WORK);
+    let collection = a.share(WORK, "a-host");
+    let mut verified = std::collections::BTreeSet::new();
+    assert_eq!(a.pass_in(NOW, &verified).captured.written, 0, "nothing is written before a peer has been talked to: this machine may have been restored");
+    assert_eq!(a.records(&collection), 0);
+    verified.insert(collection.clone());
+    assert_eq!(a.pass_in(NOW + 1, &verified).captured.written, 1);
+    assert_eq!(a.records(&collection), 1);
+    // A collection whose writes are held is not written either, round or no round.
+    a.add_entry("e-1123456789abcdef0123456789abcdef", "second", WORK);
+    a.step(false, |ctx| log::hold(ctx.conn, &collection, NOW, 1).unwrap());
+    assert_eq!(a.pass_in(NOW + 2, &verified).captured.written, 0);
+    assert_eq!(a.records(&collection), 1);
 }
