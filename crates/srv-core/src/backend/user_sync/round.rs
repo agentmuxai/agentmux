@@ -14,7 +14,7 @@
 //! the refusals are counted by kind, and a refusal that is the peer's news (an epoch this machine has not reached, a
 //! sequence skipped) ends the pull so the next round takes it again from the membership step.
 
-use super::adapter::Adapter;
+use super::adapter::AdapterSource;
 use super::chain_store;
 use super::log::{self, Outcome, Refused, Signer, SyncError};
 use super::members::{Change, Entry, Kind, MemberError, Taken};
@@ -257,8 +257,8 @@ fn take_keys<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str
 
 /// Settles the records a change of the membership chain moved in or out of the key epochs' ends (a write stored as void
 /// under a removal that lost a fork, say): the chain changes in the exchange of entries, before anything is pulled.
-fn settle_voids<S: Session>(s: &mut S, collection: &str, adapter: &dyn Adapter, out: &mut Round) -> Result<(), Ended> {
-    let moved = lent(s, |ctx| log::recheck(ctx.conn, collection, ctx.me.id, adapter))?.map_err(db)?;
+fn settle_voids<S: Session>(s: &mut S, collection: &str, source: &dyn AdapterSource, out: &mut Round) -> Result<(), Ended> {
+    let moved = lent(s, |ctx| source.using(ctx.conn, |adapter| log::recheck(ctx.conn, collection, ctx.me.id, adapter)))?.map_err(db)?;
     out.pulled += moved;
     Ok(())
 }
@@ -285,7 +285,7 @@ fn reissue<S: Session>(s: &mut S, collection: &str, out: &mut Round) -> Result<(
 }
 
 /// Pulls and applies, batch by batch, until the peer has no more or a batch changes nothing.
-fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, adapter: &dyn Adapter, out: &mut Round) -> Result<(), Ended> {
+fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, source: &dyn AdapterSource, out: &mut Round) -> Result<(), Ended> {
     for _ in 0..MAX_BATCHES {
         let before = lent(s, |ctx| log::vector(ctx.conn, collection))?.map_err(db)?;
         let req = PullReq { collection: collection.to_string(), vector: before.clone(), limit: ops::MAX_BATCH_RECORDS };
@@ -295,28 +295,31 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
             let state = ctx.chains.get(collection).and_then(|c| c.state(collection).ok()).ok_or(Ended::NotHere)?;
             let pins = state.pins();
             let mut stalled = false;
-            for rec in &ans.records {
-                // Only the collection asked about: its members' pins say nothing of another collection's.
-                if rec.header.collection != collection {
-                    out.refuse(&Refused::UnknownCollection);
-                    continue;
-                }
-                match log::apply_remote(ctx.conn, rec, &pins, ctx.clock, ctx.now_ms, adapter) {
-                    Ok(Outcome::Applied) => out.pulled += 1,
-                    Ok(Outcome::KeptLocal) => out.kept_local += 1,
-                    Ok(Outcome::Conflict) => out.conflicts += 1,
-                    Ok(Outcome::Duplicate | Outcome::Void) => {}
-                    Err(SyncError::Refused(why)) => {
-                        out.refuse(&why);
-                        // A skipped sequence or an epoch not reached yet: what follows from that origin would be
-                        // refused the same way, so the round leaves it for the next one.
-                        stalled |= matches!(why, Refused::Gap { .. } | Refused::Epoch { .. });
+            let conn = ctx.conn;
+            source.using(conn, |adapter| {
+                for rec in &ans.records {
+                    // Only the collection asked about: its members' pins say nothing of another collection's.
+                    if rec.header.collection != collection {
+                        out.refuse(&Refused::UnknownCollection);
+                        continue;
                     }
-                    Err(SyncError::Db(e)) => return Err(db(e)),
-                    Err(SyncError::Seal(e)) => return Err(Ended::Failed(e)),
+                    match log::apply_remote(conn, rec, &pins, ctx.clock, ctx.now_ms, adapter) {
+                        Ok(Outcome::Applied) => out.pulled += 1,
+                        Ok(Outcome::KeptLocal) => out.kept_local += 1,
+                        Ok(Outcome::Conflict) => out.conflicts += 1,
+                        Ok(Outcome::Duplicate | Outcome::Void) => {}
+                        Err(SyncError::Refused(why)) => {
+                            out.refuse(&why);
+                            // A skipped sequence or an epoch not reached yet: what follows from that origin would be
+                            // refused the same way, so the round leaves it for the next one.
+                            stalled |= matches!(why, Refused::Gap { .. } | Refused::Epoch { .. });
+                        }
+                        Err(SyncError::Db(e)) => return Err(db(e)),
+                        Err(SyncError::Seal(e)) => return Err(Ended::Failed(e)),
+                    }
                 }
-            }
-            Ok((log::vector(ctx.conn, collection).map_err(db)?, stalled))
+                Ok((log::vector(conn, collection).map_err(db)?, stalled))
+            })
         })??;
         if !ans.more || after == before || stalled {
             break;
@@ -357,7 +360,7 @@ fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
 }
 
 /// One round with one peer for one collection.
-pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, adapter: &dyn Adapter) -> Round {
+pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, source: &dyn AdapterSource) -> Round {
     let mut out = Round::new();
     let start = lent(s, |ctx| {
         if !ctx.active {
@@ -395,8 +398,8 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
     let steps = (|| {
         exchange_members(s, peer, collection, held.n, held.head.clone(), &mut out)?;
         take_keys(s, peer, collection, &mut out)?;
-        settle_voids(s, collection, adapter, &mut out)?;
-        pull_all(s, peer, collection, adapter, &mut out)?;
+        settle_voids(s, collection, source, &mut out)?;
+        pull_all(s, peer, collection, source, &mut out)?;
         // After the pull: what the others wrote to the same record meanwhile is then in its state, and a write this
         // machine made that it no longer is the state of is not written again over it.
         reissue(s, collection, &mut out)?;

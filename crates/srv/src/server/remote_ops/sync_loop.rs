@@ -87,7 +87,9 @@ pub(super) struct Last {
 /// Start the loop. Does nothing while remote operations are off.
 pub(crate) fn install(state: AppState) {
     tokio::spawn(async move {
-        let mut last: HashMap<(String, String), Last> = HashMap::new();
+        // What the last round with each peer left behind, one map for each store a collection can live in.
+        let stores = sync_ops::stores(&state);
+        let mut last: Vec<HashMap<(String, String), Last>> = stores.iter().map(|_| HashMap::new()).collect();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -96,7 +98,12 @@ pub(crate) fn install(state: AppState) {
                 _ = WAKE.notified() => {}
             }
             if enabled(&state) {
-                sync_once(&state, &mut last).await;
+                for (store, last) in stores.iter().zip(last.iter_mut()) {
+                    // A store that holds no collection is left alone: the shared store is always looked at, as before.
+                    if Arc::ptr_eq(store, &state.id_store) || sync_ops::has_sync_tables(store) {
+                        sync_once(&state, store, last).await;
+                    }
+                }
             }
         }
     });
@@ -189,10 +196,10 @@ fn seen_on_lan(state: &AppState) -> Vec<Seen> {
         .collect()
 }
 
-async fn sync_once(state: &AppState, last: &mut HashMap<(String, String), Last>) {
+async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(String, String), Last>) {
     let Some(slug) = fleet_sync::signer(state) else { return };
     let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return };
-    let store = state.id_store.clone();
+    let store = store.clone();
     let planned = {
         let (store, wan) = (store.clone(), wan.clone());
         match tokio::task::spawn_blocking(move || plans(&store, &wan)).await {
@@ -241,10 +248,10 @@ fn report(target: &Target, r: &Round) {
 async fn run_round(state: AppState, store: Arc<Store>, wan: Arc<WanIdentityStore>, slug: String, target: Target) -> Option<Round> {
     let handle = Handle::current();
     tokio::task::spawn_blocking(move || {
-        let adapter = sync_ops::adapter_for(&target.kind)?;
+        let source = sync_ops::source_for(&target.kind)?;
         let mut mine = Mine { store: &store, wan: &wan };
         let mut peer = Peer { state, slug, host: target.host, handle };
-        Some(round::sync_collection(&mut mine, &mut peer, &target.collection, adapter.as_ref()))
+        Some(round::sync_collection(&mut mine, &mut peer, &target.collection, source.as_ref()))
     })
     .await
     .ok()

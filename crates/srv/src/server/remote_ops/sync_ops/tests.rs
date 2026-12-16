@@ -57,8 +57,13 @@ fn me(state: &AppState) -> crate::backend::storage::wan_identity::WanInstance {
 
 /// This install founds a collection of `kind` and adds the peer to it, as the store would hold it.
 fn collection_with_peer(state: &AppState, kind: &str, peer: &Peer) {
+    collection_in(&state.id_store, state, kind, peer);
+}
+
+/// The same, in the store `store` (the Vault's collections live in the identity store, not the shared one).
+fn collection_in(store: &Store, state: &AppState, kind: &str, peer: &Peer) {
     let inst = me(state);
-    let conn = state.id_store.conn().lock().unwrap();
+    let conn = store.conn().lock().unwrap();
     log::init(&conn).unwrap();
     let mut chains = std::collections::BTreeMap::new();
     let mine = Subject::machine(&inst.private_key, &crate::backend::jekt_seal::box_public(&inst.private_key).unwrap(), "me").unwrap();
@@ -158,9 +163,20 @@ async fn nothing_is_answered_while_another_install_holds_the_computers_lock() {
 async fn a_push_for_a_kind_this_build_does_not_merge_is_refused() {
     let state = with_identity();
     let p = peer();
-    collection_with_peer(&state, "vault", &p);
-    let rec = from_peer(&p, "secret.1", 1, "x");
+    collection_with_peer(&state, "notes", &p);
+    let rec = from_peer(&p, "note.1", 1, "x");
     assert_eq!(code(push(&state, &caller(&p.subject.id), json!({ "collection": C, "records": [rec] })).await), "bad_request");
+}
+
+#[tokio::test]
+async fn a_push_for_a_vault_is_merged_by_the_vaults_adapter_over_the_store_the_step_holds() {
+    let state = with_identity();
+    let p = peer();
+    collection_with_peer(&state, "vault", &p);
+    let who = caller(&p.subject.id);
+    let rec = from_peer(&p, "e-0123456789abcdef0123456789abcdef", 1, "x");
+    let pushed = push(&state, &who, json!({ "collection": C, "records": [rec] })).await.unwrap();
+    assert_eq!(pushed["results"][0], json!({ "Ok": "Applied" }), "the Vault's adapter took a first version of an entry");
 }
 
 #[tokio::test]
@@ -268,4 +284,40 @@ fn the_sync_ops_are_write_ops_with_limits_of_their_own() {
     assert!(lookup("sync.push").unwrap().max_params >= ops::MAX_WIRE_BYTES);
     assert!(lookup("sync.pull").unwrap().max_params < 64 * 1024);
     assert!(lookup("sync.join").is_some() && lookup("sync.keys").is_some());
+}
+
+/// A state whose identity store is not the shared store, as on an install that runs on a shared store.
+fn with_two_stores() -> AppState {
+    let mut state = with_identity();
+    let identity = Store::open_in_memory().unwrap();
+    identity.apply_identity_schema_for_tests().unwrap();
+    state.identity_store = std::sync::Arc::new(identity);
+    assert!(!std::sync::Arc::ptr_eq(&state.id_store, &state.identity_store));
+    state
+}
+
+#[tokio::test]
+async fn a_collection_is_answered_from_the_store_that_holds_it() {
+    let state = with_two_stores();
+    let p = peer();
+    collection_in(&state.identity_store, &state, "vault", &p);
+    let who = caller(&p.subject.id);
+    let held = hello(&state, &who, json!({ "collections": [C] })).await.unwrap();
+    assert_eq!(held["held"][0]["collection"], C, "hello looks in the identity store too");
+    let rec = from_peer(&p, "e-0123456789abcdef0123456789abcdef", 1, "x");
+    let pushed = push(&state, &who, json!({ "collection": C, "records": [rec] })).await.unwrap();
+    assert_eq!(pushed["results"][0], json!({ "Ok": "Applied" }));
+    let log_rows: i64 = state.identity_store.conn().lock().unwrap().query_row("SELECT COUNT(*) FROM db_sync_log WHERE collection = ?1", [C], |r| r.get(0)).unwrap();
+    let shared_rows: i64 = state.id_store.conn().lock().unwrap().query_row("SELECT COUNT(*) FROM db_sync_log", [], |r| r.get(0)).unwrap();
+    assert_eq!((log_rows, shared_rows), (1, 0), "nothing of the Vault is written to the shared store");
+}
+
+#[tokio::test]
+async fn a_machine_that_holds_no_collection_in_the_identity_store_is_not_asked_for_one_there() {
+    let state = with_two_stores();
+    let p = peer();
+    collection_with_peer(&state, "kanban", &p);
+    let held = hello(&state, &caller(&p.subject.id), json!({ "collections": [C] })).await.unwrap();
+    assert_eq!(held["held"].as_array().unwrap().len(), 1, "one answer, from the shared store");
+    assert!(!has_sync_tables(&state.identity_store), "asking created no table in the identity store");
 }
