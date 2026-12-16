@@ -73,6 +73,9 @@ pub(super) struct Pass {
     pub(super) grace: Duration,
     /// [`SILENCE`], shorter in tests.
     pub(super) silence: Duration,
+    /// Whether an urgent message may end a turn that is still working. Off: ending it stops the long command the model is
+    /// waiting in, and nothing hands its result to the resumed turn (#50031). Tests turn it on.
+    pub(super) urgent_yield: bool,
     /// How long the ended exec is given to exit on a TERM, then on a KILL, before the queue is held instead of run.
     pub(super) exit_waits: [Duration; 2],
     /// The wait for the ended exec to be gone when the daemon cannot say.
@@ -81,7 +84,7 @@ pub(super) struct Pass {
 
 impl Default for Pass {
     fn default() -> Self {
-        Self { over: false, epoch: 0, yield_requested: false, grace: GRACE, silence: SILENCE, exit_waits: EXIT_WAITS, gone: GONE_WAITS }
+        Self { over: false, epoch: 0, yield_requested: false, grace: GRACE, silence: SILENCE, urgent_yield: false, exit_waits: EXIT_WAITS, gone: GONE_WAITS }
     }
 }
 
@@ -162,7 +165,7 @@ pub(super) fn is_urgent(config: &SubprocessSpawnConfig) -> bool {
 pub(super) fn watch_urgent(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &str, health: &Arc<TurnActivityTracker>) {
     let silence = {
         let g = inner.lock().unwrap();
-        if g.pass.over || !g.pending_messages.iter().any(is_urgent) {
+        if !g.pass.urgent_yield || g.pass.over || !g.pending_messages.iter().any(is_urgent) {
             return;
         }
         g.pass.silence

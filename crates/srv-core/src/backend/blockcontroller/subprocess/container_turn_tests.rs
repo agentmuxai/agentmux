@@ -643,7 +643,11 @@ async fn an_urgent_message_behind_a_turn_that_has_gone_silent_is_delivered_with_
     let fake = FakeDocker::start().await;
     fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0)]);
     let ctrl = controller(&unique("blk"), None);
-    ctrl.inner.lock().unwrap().pass.silence = Duration::from_millis(150);
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.pass.silence = Duration::from_millis(150);
+        inner.pass.urgent_yield = true;
+    }
     let (cm, name) = (fake.manager(), unique("c"));
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("watch the build")).unwrap();
     wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
@@ -667,7 +671,11 @@ async fn the_messages_waiting_with_an_urgent_one_run_in_the_order_sent_each_once
     let fake = FakeDocker::start().await;
     fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
     let ctrl = controller(&unique("blk"), None);
-    ctrl.inner.lock().unwrap().pass.silence = Duration::from_millis(150);
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.pass.silence = Duration::from_millis(150);
+        inner.pass.urgent_yield = true;
+    }
     let (cm, name) = (fake.manager(), unique("c"));
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("watch the build")).unwrap();
     wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
@@ -682,6 +690,25 @@ async fn the_messages_waiting_with_an_urgent_one_run_in_the_order_sent_each_once
     assert_eq!(texts[2], format!("{URGENT_MARKER}\nthe urgent one\n[/JEKT]"), "the urgent message is delivered as it came: {texts:?}");
 }
 
+/// Ending a working turn stops the command it waits in, and nothing hands the result to the resumed turn: until that is
+/// built, an urgent message waits for the turn like any other.
+#[tokio::test]
+async fn an_urgent_message_does_not_end_a_working_turn_while_that_path_is_off() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT], 0) }]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.inner.lock().unwrap().pass.silence = Duration::from_millis(50);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("watch the build")).unwrap();
+    wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+    ctrl.spawn_container_turn(cm, name, cli(), urgent("the answer")).unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(fake.execs(Kind::Interrupt).is_empty(), "the turn is left to end by itself");
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1);
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+}
+
 /// An urgent message that waits behind the queue a turn leaves, not behind the turn it was sent during: the first turn ends
 /// by itself, the ordinary message starts a turn that then goes silent, and the urgent one is still delivered.
 #[tokio::test]
@@ -689,7 +716,11 @@ async fn an_urgent_message_still_waiting_when_the_queue_drains_ends_the_next_sil
     let fake = FakeDocker::start().await;
     fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn { hold_open: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0)]);
     let ctrl = controller(&unique("blk"), None);
-    ctrl.inner.lock().unwrap().pass.silence = Duration::from_millis(150);
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.pass.silence = Duration::from_millis(150);
+        inner.pass.urgent_yield = true;
+    }
     let (cm, name) = (fake.manager(), unique("c"));
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("first")).unwrap();
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("a long job")).unwrap();
