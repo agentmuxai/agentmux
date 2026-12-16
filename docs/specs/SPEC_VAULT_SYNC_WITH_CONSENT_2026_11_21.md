@@ -134,9 +134,9 @@ The statement "AgentMux cannot read a Vault" holds only because of these, each w
 1. **The key that opens a Vault is made on the person's machine and never reaches the service in any form it can use:** no escrow, no server-side unwrap, no support path. The recovery key is the person's only. *Test (service side): everything the service stores for a Vault, held together, cannot open one record.*
 2. **A machine gets a Vault's key only from an existing machine of the person**, after the person checks it: the account and the pin for the local network, a short code on both screens for a machine joined through the cloud, or the recovery key. The service cannot add a machine; every client refuses a membership change that no member signed. *Test (client): an unsigned membership change is refused.*
 3. **Labels, kinds, notes and the change history are sealed.** The service sees sizes, times, counts, record and Vault ids, the epoch and the account, and nothing else. The list is stated exactly in the service's own disclosure table, which this spec does not copy.
-4. **No readable copy of a user's Vault exists in AgentMux's accounts**, ever. The mirror to a fleet secret store is fleet-only.
+4. **No readable copy of a user's Vault is kept anywhere AgentMux can open it**, ever.
 5. **A Vault is not opened on AgentMux's machines.** In a hosted workspace and in AgentMux Web the default is refused with what the person can do instead (section 6); a key held in memory on our side would end the guarantee.
-6. **The storage's own protections are a second layer, not the guarantee:** the Vault store in its own account, no person or agent role able to read a stored value, every read by anything but the service raising an alarm. Specified privately.
+6. **The storage's own protections are a second layer, not the guarantee.** The guarantee is item 1.
 7. **Every consent is the person's:** the stage's choice and turning on LAN sharing cannot be given by an agent, which can only ask. Every action is recorded as the one that did it. A refusal says what the caller can do instead.
 
 ## 8. What this needs from the others

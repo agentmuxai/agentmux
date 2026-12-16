@@ -93,9 +93,8 @@ pub struct Me<'a> {
     pub private: &'a [u8; 32],
 }
 
-/// Whether a machine asking to join is proven enough for a join without a person: pinned here for at least a minimum
-/// age, listed in the account's directory, and hosted by an install whose certificate chain is the one remote writes
-/// already require. The transport supplies it.
+/// Whether a machine asking to join is proven enough for a join without a person: the account's directory lists its
+/// install, or it was paired as the person's own machine (never a pin's age). The transport supplies it.
 pub trait Proof {
     fn auto_proven(&self, machine: &str) -> bool;
 }
