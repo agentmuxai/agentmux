@@ -230,7 +230,7 @@ fn a_pull_answer_is_capped_in_records_and_in_bytes_and_the_asker_refuses_one_ove
     over.records.push(over.records[0].clone());
     assert_eq!(ops::check_pull_answer(&over, 10), Err(OpError::TooBig));
     let huge = a.write_bytes(C, "huge", &vec![1u8; 1024 * 1024]);
-    let alone = super::ops::PullAns { records: vec![huge], more: false, epoch: 0, n: 3 };
+    let alone = super::ops::PullAns { records: vec![huge], more: false, epoch: 0, n: 3, floors: Default::default(), floor_proof: None };
     assert_eq!(ops::check_pull_answer(&alone, 10), Ok(()), "one large record goes alone");
 }
 
