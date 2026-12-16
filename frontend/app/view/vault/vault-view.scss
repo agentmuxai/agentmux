@@ -1433,3 +1433,9 @@
         max-width: 100%;
     }
 }
+
+// The line under a card that says why it did not work: a little air above and below it, so it does not read as part of the next card
+// (the macOS look check: flush against the cards above and below at 320 px).
+.vault-arrival-card + .warden-manager-error {
+    margin: 0.35rem 0;
+}
