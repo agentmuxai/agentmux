@@ -164,15 +164,15 @@ impl Record {
 /// What shows that an origin signed a record, without the record's body: the header, the signature and the digest of the body that the
 /// signature covers. A machine that has let go of records keeps this of the last one, as the reason for what it says it let go of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Proof {
+pub struct FloorProof {
     pub header: Header,
     pub sig: String,
     pub digest: String,
 }
 
-impl Proof {
-    pub fn of(rec: &Record) -> Proof {
-        Proof { header: rec.header.clone(), sig: rec.sig.clone(), digest: hex(&Sha256::digest(&rec.body)) }
+impl FloorProof {
+    pub fn of(rec: &Record) -> FloorProof {
+        FloorProof { header: rec.header.clone(), sig: rec.sig.clone(), digest: hex(&Sha256::digest(&rec.body)) }
     }
 
     /// Whether the origin, whose signing key is `public`, signed this header with a body of this digest.

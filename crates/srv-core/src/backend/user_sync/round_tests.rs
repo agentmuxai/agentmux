@@ -14,7 +14,7 @@ use super::ops::{self, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, 
 use super::ops_tests::{ended, node, three, Node, C, NOW};
 use super::ops::{Ctx, KeyDelivery};
 use super::hlc::Version;
-use super::record::{Header, Proof, Record};
+use super::record::{Header, FloorProof, Record};
 use super::members::Subject;
 use super::seal::KeyRing;
 use zeroize::Zeroizing;
@@ -529,7 +529,7 @@ fn a_machine_restored_from_a_backup_takes_back_its_own_records_before_it_writes_
 struct Saying<'a> {
     inner: Link<'a>,
     floors: log::Vector,
-    proof: Option<Proof>,
+    proof: Option<FloorProof>,
 }
 
 impl PeerCalls for Saying<'_> {
@@ -553,7 +553,7 @@ impl PeerCalls for Saying<'_> {
     }
 }
 
-fn round_hearing(asker: &mut Node, host: &mut Node, floors: log::Vector, proof: Option<Proof>) -> Round {
+fn round_hearing(asker: &mut Node, host: &mut Node, floors: log::Vector, proof: Option<FloorProof>) -> Round {
     let mut l = Saying { inner: link(asker, host), floors, proof };
     sync_collection(&mut Mine(asker), &mut l, C, &NewestWins)
 }
@@ -753,12 +753,12 @@ fn a_header_of_a_machines_own_records_signed_by_another_key_is_refused() {
         size: 0,
     };
     // Signed by a, naming b as the origin; and signed by b, but for another collection.
-    let by_a = Proof::of(&Record::sign(&a.private, header(50), Vec::new()).unwrap());
+    let by_a = FloorProof::of(&Record::sign(&a.private, header(50), Vec::new()).unwrap());
     let r = round_hearing(&mut b, &mut a, log::Vector::new(), Some(by_a));
     assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
     let mut elsewhere = header(60);
     elsewhere.collection = "board.other".to_string();
-    let by_b = Proof::of(&Record::sign(&b.private, elsewhere, Vec::new()).unwrap());
+    let by_b = FloorProof::of(&Record::sign(&b.private, elsewhere, Vec::new()).unwrap());
     let r = round_hearing(&mut b, &mut a, log::Vector::new(), Some(by_b));
     assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
     assert!(log::is_held(&b.conn, C).unwrap());

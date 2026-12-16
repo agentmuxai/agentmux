@@ -13,7 +13,7 @@
 //!   only as far as records it holds or was sent in the same answer verify to. A floor that claims more is refused and recorded, as a fork
 //!   is, and so is one near the top of the number range.
 //! - A machine's own origin is the exception to "as far as records reach": it goes on from what the others held of it, but only on the
-//!   signed header of its own record that the peer let go of last (a [`Proof`], checked against the machine's own key), never on a bare
+//!   signed header of its own record that the peer let go of last (a [`FloorProof`], checked against the machine's own key), never on a bare
 //!   number, so no member can move its next sequence where it likes.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::log::{self, Pins, Vector};
-use super::record::{Proof, Record};
+use super::record::{FloorProof, Record};
 use super::vault_keys::overwriting;
 
 pub(super) const SCHEMA: &str = "
@@ -66,7 +66,7 @@ pub fn raise_floor(conn: &Connection, collection: &str, origin: &str, to: u64) -
 
 /// Raises the floor of `origin` to the sequence of the record `proof` is of, which this machine has just let go of, and keeps the proof when
 /// it is the highest.
-fn raise_floor_proved(conn: &Connection, collection: &str, origin: &str, proof: &Proof) -> rusqlite::Result<()> {
+fn raise_floor_proved(conn: &Connection, collection: &str, origin: &str, proof: &FloorProof) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO db_sync_floor (collection, origin, floor, proof) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (collection, origin) DO UPDATE SET
@@ -78,7 +78,7 @@ fn raise_floor_proved(conn: &Connection, collection: &str, origin: &str, proof: 
 }
 
 /// The proof this machine kept of the last record of `origin` it let go of.
-fn proof_of(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<Option<Proof>> {
+fn proof_of(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<Option<FloorProof>> {
     let text: Option<Option<String>> = conn
         .query_row("SELECT proof FROM db_sync_floor WHERE collection = ?1 AND origin = ?2", params![collection, origin], |r| r.get(0))
         .optional()?;
@@ -88,7 +88,7 @@ fn proof_of(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Resu
 /// The floors to state with `records`, an answer to `caller`: for each other origin among them, its floor as far as the records reach (a
 /// floor above the highest sequence sent would claim what the asker cannot check). For the caller's own origin, the proof of its last
 /// record this machine let go of, in place of a number.
-pub fn floors_for(conn: &Connection, collection: &str, records: &[Record], caller: &str) -> rusqlite::Result<(Vector, Option<Proof>)> {
+pub fn floors_for(conn: &Connection, collection: &str, records: &[Record], caller: &str) -> rusqlite::Result<(Vector, Option<FloorProof>)> {
     let mut top = Vector::new();
     for r in records {
         let e = top.entry(r.header.origin.clone()).or_insert(0);
@@ -128,7 +128,7 @@ pub fn check_claims(
     collection: &str,
     records: &[Record],
     claimed: &Vector,
-    proof: Option<&Proof>,
+    proof: Option<&FloorProof>,
     pins: &Pins,
     me: &str,
     own_private: &[u8; 32],
@@ -252,10 +252,10 @@ pub fn compact(conn: &Connection, collection: &str, members: &[String], now_ms: 
         let top = tops.entry(origin.as_str()).or_insert(0);
         *top = (*top).max(*seq);
     }
-    let mut proofs: Vec<(&str, Proof)> = Vec::new();
+    let mut proofs: Vec<(&str, FloorProof)> = Vec::new();
     for (origin, top) in &tops {
         if let Some(rec) = log::get(conn, collection, origin, *top)? {
-            proofs.push((*origin, Proof::of(&rec)));
+            proofs.push((*origin, FloorProof::of(&rec)));
         }
     }
     // What is deleted is overwritten, so an old value does not stay on a free page.

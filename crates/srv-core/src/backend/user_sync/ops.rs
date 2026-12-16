@@ -22,7 +22,7 @@ use super::floor;
 use super::hlc::Clock;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken};
-use super::record::{Proof, Record, MAX_RECORD_BYTES};
+use super::record::{FloorProof, Record, MAX_RECORD_BYTES};
 use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
@@ -287,7 +287,7 @@ pub struct PullAns {
     pub floors: Vector,
     /// For the asker's own origin, the signed header of its last record this machine let go of, in place of a number (see `floor`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub floor_proof: Option<Proof>,
+    pub floor_proof: Option<FloorProof>,
 }
 
 /// `sync.pull`: the records the caller lacks, capped in count and bytes.
