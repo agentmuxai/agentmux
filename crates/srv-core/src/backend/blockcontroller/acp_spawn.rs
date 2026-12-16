@@ -705,7 +705,9 @@ impl AcpStdoutReader {
         }
         // On a route the harness lists the route's model, not its own: that list is not what its menu offers other agents.
         if let Some(provider) = provider.as_deref().filter(|_| !self.on_route()) {
-            harness_options::record(provider, harness_options::catalog_models(json.get("result").or_else(|| json.get("params")).unwrap_or(json), &options));
+            // Each sign-in keeps its own list: an agent on Vertex lists models another agy sign-in does not.
+            let sign_in = harness_options::sign_in_of(provider, &self.inner_clone.lock().unwrap().mcp_env);
+            harness_options::record_for(provider, sign_in, harness_options::catalog_models(json.get("result").or_else(|| json.get("params")).unwrap_or(json), &options));
         }
         self.write_pane_options(&options);
         self.inner_clone.lock().unwrap().harness = options.clone();
