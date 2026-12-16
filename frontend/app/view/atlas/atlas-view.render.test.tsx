@@ -228,6 +228,24 @@ describe("AtlasView", () => {
         expect(getByTestId("atlas-orphan").querySelector(".dual-provider-logo")).toBeNull();
     });
 
+    it("keeps a reports-to line's element when the graph is made again with the same line", async () => {
+        const lead = () => agent("Lea", "local");
+        const worker = () => agent("Wim", "local", { seat: { role: "worker", qualifier: null, lead: { id: "id-Lea", name: "Lea" }, area: null } });
+        const { container, setAgents } = rig([lead(), worker()]);
+        const line = () => container.querySelector("path.atlas-edge");
+        const first = line();
+        expect(first).not.toBeNull();
+        // A live update makes the agents, and so the graph and its edges, again as new objects: the line stays.
+        setAgents([lead(), worker()]);
+        await Promise.resolve();
+        expect(line()).toBe(first);
+        // The kind of the line changes: it is the same element, drawn as a spawned line.
+        setAgents([lead(), { ...worker(), seat: { role: "worker", qualifier: "spawned", lead: { id: "id-Lea", name: "Lea" }, area: null } }]);
+        await Promise.resolve();
+        expect(line()).toBe(first);
+        expect(line()!.classList.contains("atlas-edge--spawned")).toBe(true);
+    });
+
     it("redraws an agent node's pair when its harness changes live", async () => {
         const { getAllByTestId, setAgents } = rig([agent("Ann", "local", { provider: "claude" })]);
         const artwork = () => getAllByTestId("atlas-node")[0].querySelector(".dual-provider-logo > .provider-logo")!.innerHTML;
