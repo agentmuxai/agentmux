@@ -7673,6 +7673,8 @@
     "memory.history.off.text": "History dreaming reads this agent's finished conversations once a night and writes what they show here, never into its memory notes. The text goes to AgentMux's private cloud route, a model, with secrets removed. It is off until you turn it on.",
     "memory.history.off.turnOn": "Turn on",
     "memory.history.off.failed": "Could not turn it on: {{error}}",
+    "memory.history.off.later": "Not now",
+    "memory.history.off.reopen": "Turn on history…",
     "memory.history.blocked.title": "History dreaming cannot run yet",
     "memory.history.blocked.dreams": "Dreams is off. Turn Dreams on in the Dreams section first.",
     "memory.history.blocked.route": "AgentMux's private cloud route is not available on this computer, and conversations are never sent anywhere else.",

@@ -9,7 +9,7 @@
 // and on Refresh
 
 import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js";
-import { Button, EmptyState, Notice, PaneBody, PaneScroll, Pill, SectionHeader, Select } from "@/app/element/ui";
+import { Button, ConfirmPanel, EmptyState, Notice, PaneBody, PaneScroll, Pill, SectionHeader, Select } from "@/app/element/ui";
 import { formatLocale, t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -61,27 +61,37 @@ function PassLine(props: { pass: HistoryPass }): JSX.Element {
     );
 }
 
-/** The one place the person is asked whether conversations may be read: an in-pane panel, never a window. */
-function Ask(props: { answer: HistoryAnswer; busy: boolean; failed: string | null; onTurnOn: () => void }): JSX.Element {
+/**
+ * The one place the person is asked whether conversations may be read: the app's own in-pane confirm panel (never a window),
+ * with the answer to "what does yes do" under the question. "Not now" puts it away until the person asks for it again.
+ */
+function Ask(props: { answer: HistoryAnswer; failed: string | null; later: boolean; onTurnOn: () => Promise<void>; onLater: (later: boolean) => void }): JSX.Element {
     const blocker = () => blockerOf(props.answer);
     return (
         <Show
             when={blocker()}
             fallback={
-                <Notice
-                    tone="accent"
-                    title={t("memory.history.off.title")}
-                    actions={
-                        <Button tone="accent" density="compact" busy={props.busy} onClick={props.onTurnOn}>
-                            {t("memory.history.off.turnOn")}
+                <Show
+                    when={!props.later}
+                    fallback={
+                        <Button density="compact" onClick={() => props.onLater(false)}>
+                            {t("memory.history.off.reopen")}
                         </Button>
                     }
                 >
-                    {t("memory.history.off.text")}
-                    <Show when={props.failed}>
-                        <span class="history-failed">{t("memory.history.off.failed", { error: props.failed })}</span>
-                    </Show>
-                </Notice>
+                    <ConfirmPanel
+                        title={t("memory.history.off.title")}
+                        confirmLabel={t("memory.history.off.turnOn")}
+                        cancelLabel={t("memory.history.off.later")}
+                        onConfirm={props.onTurnOn}
+                        onCancel={() => props.onLater(true)}
+                    >
+                        {t("memory.history.off.text")}
+                        <Show when={props.failed}>
+                            <span class="history-failed">{t("memory.history.off.failed", { error: props.failed })}</span>
+                        </Show>
+                    </ConfirmPanel>
+                </Show>
             }
         >
             <Notice tone="warning" title={t("memory.history.blocked.title")}>
@@ -146,7 +156,7 @@ export function HistoryLayerManager(): JSX.Element {
     const [loading, setLoading] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const [topic, setTopic] = createSignal<string | null>(null);
-    const [turning, setTurning] = createSignal(false);
+    const [later, setLater] = createSignal(false);
     const [turnFailed, setTurnFailed] = createSignal<string | null>(null);
     // Only the newest request's answer is kept: an agent changed twice quickly must not end on the first one's.
     let latest = 0;
@@ -180,13 +190,14 @@ export function HistoryLayerManager(): JSX.Element {
         void load(id);
     });
 
-    const turnOn = () => {
-        setTurning(true);
+    const turnOn = async (): Promise<void> => {
         setTurnFailed(null);
-        Promise.resolve(RpcApi.SetConfigCommand(TabRpcClient, { "dreams:history": true }))
-            .then(() => load(agentId()))
-            .catch((e) => setTurnFailed(errorText(e)))
-            .finally(() => setTurning(false));
+        try {
+            await RpcApi.SetConfigCommand(TabRpcClient, { "dreams:history": true });
+            await load(agentId());
+        } catch (e) {
+            setTurnFailed(errorText(e));
+        }
     };
 
     const shown = createMemo(() => {
@@ -217,7 +228,7 @@ export function HistoryLayerManager(): JSX.Element {
             <Show when={answer()}>
                 {(a) => (
                     <Show when={!a().history_on || blockerOf(a())}>
-                        <Ask answer={a()} busy={turning()} failed={turnFailed()} onTurnOn={turnOn} />
+                        <Ask answer={a()} failed={turnFailed()} later={later()} onTurnOn={turnOn} onLater={setLater} />
                     </Show>
                 )}
             </Show>

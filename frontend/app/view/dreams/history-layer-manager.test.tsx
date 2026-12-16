@@ -125,6 +125,16 @@ describe("Memory → History", () => {
         expect(screen.getByText("Turn on")).toBeTruthy();
     });
 
+    it("puts the question away on Not now, offers it again on request, and never turns anything on by itself", async () => {
+        rpc.HistoryLayerCommand.mockResolvedValue(reply({ history_on: false, entries: [], entries_total: 0 }));
+        render(() => <HistoryLayerManager />);
+        fireEvent.click(await screen.findByText("Not now"));
+        expect(screen.queryByText("Read conversations?")).toBeNull();
+        fireEvent.click(screen.getByText("Turn on history…"));
+        expect(await screen.findByText("Read conversations?")).toBeTruthy();
+        expect(rpc.SetConfigCommand).not.toHaveBeenCalled();
+    });
+
     it("says so when nothing has been written yet, and when the read fails", async () => {
         rpc.HistoryLayerCommand.mockResolvedValue(reply({ entries: [], entries_total: 0, topics: [], passes: [] }));
         const first = render(() => <HistoryLayerManager />);
