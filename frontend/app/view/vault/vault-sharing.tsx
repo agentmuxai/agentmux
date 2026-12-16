@@ -12,9 +12,10 @@ import { Button, ConfirmPanel, Field, Notice, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import type { JoinAsk } from "@/types/rpc/JoinAsk";
+import type { MachineLine } from "@/types/rpc/MachineLine";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import { createAsyncAction } from "./vault-action";
-import { allowJoin, shareLan, stopSync, updateVault, vaultList } from "./vault-store";
+import { allowJoin, removeMachine, shareLan, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
 
 /** The name a Vault arrived under on the other machine: "Work" for "Work (from maple-laptop)". */
 export function arrivedName(name: string): string {
@@ -52,6 +53,9 @@ function SharingQuestion(props: { vault: VaultInfo; asking: Exclude<Asking, null
         <>
             <ConfirmPanel title={text().title} confirmLabel={text().confirm} cancelLabel={t("vault.sharing.cancel")} destructive={props.asking === "stop"} onConfirm={confirm} onCancel={props.onDone}>
                 <p>{text().body}</p>
+                <Show when={props.asking !== "share"}>
+                    <p>{t("vault.sharing.stopNot", { name: name() })}</p>
+                </Show>
             </ConfirmPanel>
             <Show when={error()}>
                 <div class="warden-manager-error" role="alert">
@@ -59,6 +63,105 @@ function SharingQuestion(props: { vault: VaultInfo; asking: Exclude<Asking, null
                 </div>
             </Show>
         </>
+    );
+}
+
+/** What a machine is called in the list: its name (or that it has none) and the start of its id, which tells two of the same name apart. */
+const machineName = (m: MachineLine): string => `${m.name || t("vault.sharing.machineUnnamed")} (${m.id.slice(0, 8)})`;
+
+/** One machine of a shared Vault, with the question that comes before it is removed (a panel here, not a window). */
+function MachineRow(props: { vault: VaultInfo; machine: MachineLine; onRemoved: (done: MachineRemoved) => void }): JSX.Element {
+    const [asking, setAsking] = createSignal(false);
+    const { busy, error, run } = createAsyncAction({ keepError: true });
+    const vaultName = () => arrivedName(props.vault.name);
+    const confirm = async () => {
+        await run(async () => {
+            const done = await removeMachine(props.vault.id, props.machine.id);
+            setAsking(false);
+            props.onRemoved({ ...done, machine: machineName(props.machine) });
+        });
+    };
+    return (
+        <li class="vault-machine">
+            <div class="vault-machine-row">
+                <span class="vault-machine-name">{props.machine.here ? t("vault.sharing.machineHere", { name: machineName(props.machine) }) : machineName(props.machine)}</span>
+                <Show when={!props.machine.here}>
+                    <Button density="compact" disabled={busy() || asking()} onClick={() => setAsking(true)}>
+                        {t("vault.sharing.removeButton")}
+                    </Button>
+                </Show>
+            </div>
+            <Show when={asking()}>
+                <ConfirmPanel
+                    title={t("vault.sharing.removeTitle", { machine: machineName(props.machine), name: vaultName() })}
+                    confirmLabel={t("vault.sharing.removeConfirm")}
+                    cancelLabel={t("vault.sharing.cancel")}
+                    destructive
+                    onConfirm={confirm}
+                    onCancel={() => setAsking(false)}
+                >
+                    <p>{t("vault.sharing.removeBody", { machine: machineName(props.machine), name: vaultName() })}</p>
+                </ConfirmPanel>
+            </Show>
+            <Show when={error()}>
+                <div class="warden-manager-error" role="alert">
+                    {error()}
+                </div>
+            </Show>
+        </li>
+    );
+}
+
+const SHOWN_HELD = 8;
+
+/** After a machine was removed: what it could read, so the person can change what matters. */
+function RemovedNotice(props: { vault: VaultInfo; done: MachineRemoved; onDone: () => void }): JSX.Element {
+    const labels = () => props.done.held.slice(0, SHOWN_HELD).map((h) => h.label);
+    const more = () => Math.max(0, props.done.held.length - SHOWN_HELD);
+    return (
+        <Notice
+            class="vault-arrival-card"
+            title={t("vault.sharing.removedTitle", { machine: props.done.machine, name: arrivedName(props.vault.name) })}
+            actions={
+                <Button density="compact" onClick={() => props.onDone()}>
+                    {t("vault.sharing.removedDone")}
+                </Button>
+            }
+        >
+            {t("vault.sharing.removedBody", { count: String(props.done.held.length) })}
+            <Show when={labels().length > 0}>
+                <ul class="vault-machine-held">
+                    <For each={labels()}>{(label) => <li>{label}</li>}</For>
+                </ul>
+                <Show when={more() > 0}>
+                    <p class="warden-manager-dim">{t("vault.sharing.removedMore", { count: String(more()) })}</p>
+                </Show>
+            </Show>
+        </Notice>
+    );
+}
+
+/** In a shared Vault's form: the machines in it, each with Remove (never this machine: that is Stop syncing), what the last removal let
+ *  that machine read, and the line a machine that was removed reads. */
+function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
+    const [done, setDone] = createSignal<MachineRemoved | null>(null);
+    return (
+        <Show when={props.vault.sharing}>
+            {(sharing) => (
+                <div class="vault-machines">
+                    <Show when={sharing().removed}>
+                        <p class="warden-manager-dim">{t("vault.sharing.removedHere", { name: arrivedName(props.vault.name) })}</p>
+                    </Show>
+                    <Show when={!sharing().removed && sharing().machines.length > 1}>
+                        <p class="warden-manager-dim">{t("vault.sharing.machines", { name: arrivedName(props.vault.name) })}</p>
+                        <ul class="vault-machine-list">
+                            <For each={sharing().machines}>{(m) => <MachineRow vault={props.vault} machine={m} onRemoved={setDone} />}</For>
+                        </ul>
+                    </Show>
+                    <Show when={done()}>{(d) => <RemovedNotice vault={props.vault} done={d()} onDone={() => setDone(null)} />}</Show>
+                </div>
+            )}
+        </Show>
     );
 }
 
@@ -91,6 +194,7 @@ export function VaultSharingSection(props: { vaultId: string }): JSX.Element {
                             {t("vault.sharing.stopButton")}
                         </Button>
                     </Show>
+                    <VaultMachines vault={vault()} />
                     <Show when={asking()}>{(a) => <SharingQuestion vault={vault()} asking={a()} onDone={() => setAsking(null)} />}</Show>
                 </section>
             )}

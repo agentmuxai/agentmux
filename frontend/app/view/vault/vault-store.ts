@@ -302,6 +302,18 @@ export async function revealVaultPart(id: string, part: string, label: string): 
     return res.value;
 }
 
+/** The part name the person's Show code and Copy code use: the one-time code a login's key makes now, not the key. */
+export const CODE_PART = "code";
+
+/** The login's one-time code of this moment and the seconds left in its step, after the person is confirmed. */
+export async function revealVaultCode(id: string, label: string): Promise<{ value: string; left: number | null }> {
+    const relay = getApi()?.approvals?.vaultReveal;
+    if (!relay) throw new Error("Show code needs the AgentMux desktop app.");
+    const res = (await relay({ id, part: CODE_PART, label })) as { value?: string; left_secs?: number };
+    if (typeof res?.value !== "string") throw new Error("AgentMux sent no code.");
+    return { value: res.value, left: typeof res.left_secs === "number" ? res.left_secs : null };
+}
+
 /** Copies one part's value on the host, which clears it later; the value never
  *  reaches this page. Answers how many seconds until it clears. */
 export async function copyVaultPart(id: string, part: string, label: string): Promise<number> {
@@ -653,6 +665,10 @@ export const stopSync = (id: string) => call<unknown>("stop_sync", { id });
 
 /** The person allows a machine that asked to join the shared Vault `id`. */
 export const allowJoin = (id: string, machine: string) => call<unknown>("sync_join_allow", { id, machine });
+/** What removing a machine from a shared Vault did: the machine's name, the key epoch the Vault is at, and the entries it could read. */
+export type MachineRemoved = { machine: string; epoch: number; held: { id: string; label: string }[] };
+/** Takes another machine out of a shared Vault: a new key it is never given. It keeps what it already has. */
+export const removeMachine = (id: string, machine: string) => call<MachineRemoved>("sync_remove_machine", { id, machine });
 /** Deletes an empty Vault; srv refuses one that still holds entries. */
 export const deleteVault = (id: string) => call<unknown>("vault_delete", { id });
 /** Puts an entry in another Vault. Only the person does this: a move can open a value to more agents. */

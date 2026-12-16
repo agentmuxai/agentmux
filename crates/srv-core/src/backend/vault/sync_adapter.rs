@@ -132,7 +132,8 @@ impl VaultAdapter<'_> {
                     versions.push(v);
                 }
             }
-            Held { versions, deleted: l.tombstone, pending_rotation: self.rotations.rotating(&l.record), tags: Vec::new() }
+            let deleted_base = if l.tombstone { l.base.clone() } else { None };
+            Held { versions, deleted: l.tombstone, deleted_base, pending_rotation: self.rotations.rotating(&l.record), tags: Vec::new() }
         });
         let change = Change { version: incoming.version.clone(), base: incoming.base.clone(), tags: (!incoming.tombstone).then(Vec::new) };
         sync_merge::merge(held.as_ref(), &change)

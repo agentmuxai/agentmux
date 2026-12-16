@@ -12,7 +12,7 @@ use crate::backend::storage::wan_identity;
 use crate::backend::user_sync::ops;
 use crate::backend::user_sync::within::Identity;
 use crate::backend::vault::sync_record::Known;
-use crate::backend::vault::{seal, sharing, sharing_stop, sync_pass};
+use crate::backend::vault::{seal, sharing, sharing_remove, sharing_stop, sync_pass};
 
 /// Turns LAN on for the Vault `vault_id` (Personal too: its collection gets an id of its own). Refuses a Vault that is not here
 /// or is already shared, and an install that does not hold the computer's sync lock, with a reason the person can read. Runs on a
@@ -62,6 +62,27 @@ pub(crate) fn stop_syncing(state: &AppState, vault_id: &str) -> Result<sharing_s
     let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
     let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
     sharing_stop::stop(&state.identity_store, &id, vault_id, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
+}
+
+/// Removes the machine `machine` from the shared Vault `vault_id` (`sharing_remove`): a new key epoch that the machine is never given, and the
+/// list of what it could read. Not tied to the setting: it is the person's way to cut a machine off, and nothing is sent from here. The loop is woken, and
+/// the person's other machines are told, so they take the removal and the new key now. Runs on a blocking thread, as a host op does.
+pub(crate) fn remove_machine(state: &AppState, vault_id: &str, machine: &str) -> Result<sharing_remove::Removed, String> {
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
+    let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+    let key = seal::cached().ok_or_else(|| "the Vault is locked on this machine: open it first".to_string())?;
+    let removed = sharing_remove::remove_machine(&state.identity_store, &id, &key, vault_id, machine, agentmux_common::time::now_ms()).map_err(|e| e.to_string())?;
+    super::sync_loop::wake();
+    let told = state.clone();
+    tokio::spawn(async move { super::sync_loop::knock_peers(&told).await });
+    Ok(removed)
+}
+
+/// This machine's install id, when it has one (a pane's list does not make one).
+pub(crate) fn own_machine(state: &AppState) -> Option<String> {
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global)?;
+    wan.instance_get().ok().flatten().map(|i| i.instance_id)
 }
 
 /// One pass of the Vault's side of sync (`sync_pass`): what changed in the shared Vaults goes into the log, and what the rounds

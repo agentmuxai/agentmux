@@ -107,6 +107,14 @@ pub enum ShareError {
     NotWanted,
     /// A Vault that is not shared: there is nothing to stop.
     NotShared,
+    /// A removal that names the machine it is made on: that is Stop syncing.
+    ThisMachine,
+    /// A removal of a machine that is not in the Vault.
+    NoSuchMachine,
+    /// A removal made by a machine that has itself been removed from the Vault.
+    Removed,
+    /// Not now: this machine is catching up with the others, or an earlier removal is still being settled.
+    Busy,
     Layer(String),
 }
 
@@ -119,6 +127,10 @@ impl std::fmt::Display for ShareError {
             ShareError::NoKey => f.write_str("this machine could not make the Vault's key"),
             ShareError::NotWanted => f.write_str("this machine does not take that Vault"),
             ShareError::NotShared => f.write_str("this Vault is not shared"),
+            ShareError::ThisMachine => f.write_str("this is the machine you are on: use Stop syncing here"),
+            ShareError::NoSuchMachine => f.write_str("that machine is not in this Vault"),
+            ShareError::Removed => f.write_str("this machine was removed from the Vault"),
+            ShareError::Busy => f.write_str("this machine is catching up with the others: try again in a minute"),
             ShareError::Layer(why) => write!(f, "{why}"),
         }
     }

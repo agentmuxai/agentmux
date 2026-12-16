@@ -92,3 +92,15 @@ export function StatusPills(props: { entry: VaultEntryInfo }): JSX.Element {
         </Show>
     );
 }
+
+/** A login that holds a one-time code key says so, so the person sees which sign-ins can make codes (Show code, an agent's code
+ *  step). Not a status that needs a look: it sits beside the pills and does not count against their two. */
+export function CodeMark(props: { entry: VaultEntryInfo }): JSX.Element {
+    return (
+        <Show when={props.entry.kind === "login" && props.entry.parts_set.includes("totp")}>
+            <Pill tone="neutral" icon="key" title={t("vault.status.codeTip")} class="vault-status-pill vault-status-pill--code">
+                {t("vault.status.code")}
+            </Pill>
+        </Show>
+    );
+}

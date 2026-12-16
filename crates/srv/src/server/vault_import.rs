@@ -244,7 +244,16 @@ async fn import_admitted(state: &AppState, body: &ImportBody, who: &Who, plan: &
     match aws_import::perform(&state.identity_store, &HostRunner, plan, via, &who.agent).await {
         Ok(done) => {
             let mut out = json!({ "status": "imported", "id": done.id, "label": done.label, "vault": done.vault });
-            if plan.share {
+            // A site the agent chose for a login made from a value another service gave is not set on its word: it is filed for
+            // the super agent's review and the person's veto, and the share waits for it.
+            let site_held = !done.held.is_empty();
+            if site_held {
+                let updated = crate::backend::vault::inspect::Updated { id: done.id.clone(), label: done.label.clone(), held: done.held.clone(), changed: Vec::new() };
+                out["site_note"] = json!(super::vault_place_hold::file(state, &who.agent, &who.uid, &updated, &plan.reason, None).await);
+                out["shared"] = json!(false);
+                out["share_note"] = json!("not shared yet: the site waits for review; share it afterwards with Vault share");
+            }
+            if plan.share && !site_held {
                 let ticked = !asked || answer.as_ref().and_then(|a| a.share) == Some(true);
                 let (shared, said) = share_made(state, who, &done.id, ticked).await;
                 out["shared"] = json!(shared);
