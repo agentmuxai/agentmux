@@ -244,7 +244,7 @@ fn a_machine_that_is_not_proven_to_be_the_persons_own_is_offered_nothing_and_doe
     let collection = shared_work_on_a(&a);
     assert!(a.step(false, |ctx| offers(ctx, &b.id)).unwrap().is_empty(), "it is not told a Vault exists");
     let me = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
-    let joined = a.step(false, |ctx| ops::join(ctx, &b.id, &JoinReq { collection: collection.clone(), subject: me })).unwrap();
+    let joined = a.step(false, |ctx| ops::join(ctx, &b.id, &JoinReq { collection: collection.clone(), subject: me }));
     assert_eq!(joined, Err(ops::OpError::NotMember), "it is answered as a stranger is, and no person is asked about it");
     assert!(a.step(false, |ctx| ctx.pending.is_empty()));
     assert!(list(&b.store.conn().lock().unwrap()).unwrap().is_empty());
@@ -446,7 +446,7 @@ fn a_machine_that_joins_a_shared_vault_is_a_line_in_the_history_of_every_member_
     b_joins(&a, &b, "maple-laptop");
     a.pass(NOW + 2);
     b.pass(NOW + 3);
-    let lines = |m: &Machine| m.step(false, |ctx| sharing::joined_lines(ctx.conn, &collection)).unwrap();
+    let lines = |m: &Machine| m.step(false, |ctx| joined_lines(ctx.conn, &collection)).unwrap();
     let on_a = lines(&a);
     assert_eq!(on_a.iter().map(|l| l.machine.as_str()).collect::<Vec<_>>(), [b.id.as_str()], "a saw b join");
     assert_eq!(on_a[0].seen_ms, NOW + 2);
