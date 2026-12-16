@@ -28,6 +28,7 @@ function reply(over: Record<string, unknown> = {}) {
         answer: {
             agent: { id: "b", name: "Birch" },
             history_on: true,
+            lessons_on: true,
             dreams_on: true,
             route_ready: true,
             topics: [
@@ -150,5 +151,47 @@ describe("Memory → History", () => {
         await waitFor(() => expect(texts(".history-entry-text")).toHaveLength(2));
         fireEvent.click(screen.getByText("Refresh"));
         await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(2));
+    });
+});
+
+describe("Memory → History: lessons", () => {
+    const lessonsOff = (over: Record<string, unknown> = {}) => reply({ lessons_on: false, ...over });
+
+    it("asks, once history is on, whether lessons may be written into the memory notes, and turns them on in the pane", async () => {
+        rpc.HistoryLayerCommand.mockResolvedValue(lessonsOff());
+        render(() => <HistoryLayerManager />);
+        const turnOn = await screen.findByText("Turn on lessons");
+        expect(screen.getByText("Write lessons into memory?")).toBeTruthy();
+        fireEvent.click(turnOn);
+        await waitFor(() => expect(rpc.SetConfigCommand).toHaveBeenCalledWith({}, { "dreams:lessons": true }));
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(2));
+        expect(rpc.SetConfigCommand).not.toHaveBeenCalledWith({}, { "dreams:history": true });
+    });
+
+    it("does not ask while history is off, while Dreams or the route blocks it, or once lessons are on", async () => {
+        const first = render(() => <HistoryLayerManager />);
+        await screen.findByText("The pass is skipped on battery.");
+        expect(screen.queryByText("Write lessons into memory?")).toBeNull();
+        first.unmount();
+        for (const over of [{ history_on: false }, { dreams_on: false }, { route_ready: false }]) {
+            rpc.HistoryLayerCommand.mockResolvedValue(lessonsOff({ entries: [], entries_total: 0, ...over }));
+            const view = render(() => <HistoryLayerManager />);
+            await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenCalled());
+            await screen.findByText(/Read conversations\?|cannot run yet/);
+            expect(screen.queryByText("Write lessons into memory?")).toBeNull();
+            view.unmount();
+        }
+    });
+
+    it("says what it could not turn on, and keeps the question; Not now puts it away until asked again", async () => {
+        rpc.HistoryLayerCommand.mockResolvedValue(lessonsOff());
+        rpc.SetConfigCommand.mockRejectedValue(new Error("settings are read only"));
+        render(() => <HistoryLayerManager />);
+        fireEvent.click(await screen.findByText("Turn on lessons"));
+        await screen.findByText(/Could not turn it on/);
+        fireEvent.click(screen.getByText("Not now"));
+        expect(screen.queryByText("Write lessons into memory?")).toBeNull();
+        fireEvent.click(screen.getByText("Turn on lessons…"));
+        expect(await screen.findByText("Write lessons into memory?")).toBeTruthy();
     });
 });

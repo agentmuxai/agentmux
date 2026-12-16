@@ -7,6 +7,7 @@ import { blockerOf, entriesOf, kindLabelKey, parseLayer, rangeText, topicName } 
 const raw = {
     agent: { id: "a", name: "Elm" },
     history_on: true,
+    lessons_on: true,
     dreams_on: true,
     route_ready: true,
     topics: [{ id: "t1", name: "Dreams", description: "the nightly passes", last_seen_ms: 5, entries: 2 }],
@@ -22,7 +23,7 @@ describe("parseLayer", () => {
     it("reads the answer's fields", () => {
         const a = parseLayer(raw);
         expect(a.agent).toEqual({ id: "a", name: "Elm" });
-        expect([a.history_on, a.dreams_on, a.route_ready, a.entries_total]).toEqual([true, true, true, 2]);
+        expect([a.history_on, a.lessons_on, a.dreams_on, a.route_ready, a.entries_total]).toEqual([true, true, true, true, 2]);
         expect(a.topics[0]).toMatchObject({ name: "Dreams", entries: 2 });
         expect(a.entries[0]).toMatchObject({ kind: "decision", first_pos: 0, last_pos: 2, quote: "skip it" });
         expect(a.passes[0]).toMatchObject({ chunks: 3, failed: 1, sessions: ["s1", "s2"] });

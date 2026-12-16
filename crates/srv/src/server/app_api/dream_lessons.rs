@@ -8,15 +8,15 @@
 //!
 //! **Off until the person turns it on** (`dreams:lessons`, default off; history dreaming and Dreams must be on as well), because
 //! it is the one place conversation text becomes a proposal for the memory notes. The text is read from the record by position,
-//! scrubbed of secrets, and goes only to the private cloud route: a lessons dream is held, with the reason, when the memory
-//! dreams run any other way. It is queued after the agent's history pass has ended, and only when that pass left entries
+//! scrubbed of secrets, and goes only to the private cloud route, whatever route the notes' own dreams use: a lessons dream is
+//! held, with the reason, when that route cannot be called. It is queued after the agent's history pass has ended, and only when that pass left entries
 //! newer than the last lessons pass that read anything.
 
 use std::collections::HashMap;
 
 use agentmux_common::redact::redact_secrets;
 
-use super::dream_run::{queue_dream_scoped, settings, Via};
+use super::dream_run::{queue_dream_scoped, settings};
 use super::AppState;
 use crate::backend::memory::dream_proposal::Source;
 use crate::backend::memory::lessons_scope::{from_json, pick, source_name, to_json};
@@ -27,8 +27,8 @@ pub(crate) const SETTING_LESSONS: &str = "dreams:lessons";
 /// The most operations a lessons pass may propose: a few lessons a night, not a rewrite of the notes.
 pub(crate) const MAX_OPS: usize = 8;
 
-/// Why a lessons dream is held when the memory dreams do not run on the private cloud route.
-pub(crate) const HELD_ROUTE: &str = "lessons read conversations, so they run only on the private cloud route (set Dreams to use it)";
+/// Why a lessons dream is held when the private cloud route cannot be called.
+pub(crate) const HELD_ROUTE: &str = "no private cloud route to send conversations to";
 
 /// Whether the person turned lessons on.
 pub(crate) fn enabled(extra: &HashMap<String, serde_json::Value>) -> bool {
@@ -46,12 +46,12 @@ fn last_read_ms(state: &AppState, agent_id: &str) -> Result<i64, String> {
         .unwrap_or(0))
 }
 
-/// Queue the agent's lessons dream, if the person turned lessons on, the memory dreams run on the private route and the history
-/// layer has entries of a lesson's kinds that no lessons pass has read. `Ok(None)`: nothing to queue.
+/// Queue the agent's lessons dream, if the person turned lessons on and the history layer has entries of a lesson's kinds
+/// that no lessons pass has read. `Ok(None)`: nothing to queue.
 pub(crate) fn queue_after_history(state: &AppState, agent_id: &str, now_ms: i64) -> Result<Option<String>, String> {
     let extra = state.config_watcher.get_settings().extra;
     let round = settings(state);
-    if !round.enabled || !super::dream_history::enabled(&extra) || !enabled(&extra) || round.via != Via::Bedrock {
+    if !round.enabled || !super::dream_history::enabled(&extra) || !enabled(&extra) {
         return Ok(None);
     }
     let since = last_read_ms(state, agent_id)?;

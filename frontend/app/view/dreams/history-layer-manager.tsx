@@ -17,6 +17,7 @@ import { useAgentDefinitions } from "@/app/view/agent/components/agent-definitio
 import { countText } from "./dream-metrics-model";
 import { errorText } from "./dreams-model";
 import { blockerOf, entriesOf, kindLabelKey, parseLayer, rangeText, topicName, type HistoryAnswer, type HistoryEntry, type HistoryPass } from "./history-layer-model";
+import { LessonsAsk } from "./history-lessons-ask";
 import "./history-layer-manager.scss";
 
 const topicClass = (active: boolean): string => (active ? "history-topic is-active" : "history-topic");
@@ -143,6 +144,21 @@ function Layer(props: { answer: HistoryAnswer; shown: HistoryEntry[]; topic: str
     );
 }
 
+/** A setting the person turns on from a question in this view: sets it, reads the layer again, and keeps why it failed. */
+function useTurnOn(key: string, reload: () => Promise<void>): [() => string | null, () => Promise<void>] {
+    const [failed, setFailed] = createSignal<string | null>(null);
+    const turnOn = async (): Promise<void> => {
+        setFailed(null);
+        try {
+            await RpcApi.SetConfigCommand(TabRpcClient, { [key]: true });
+            await reload();
+        } catch (e) {
+            setFailed(errorText(e));
+        }
+    };
+    return [failed, turnOn];
+}
+
 export function HistoryLayerManager(): JSX.Element {
     const [agents] = useAgentDefinitions();
     const mine = createMemo(() =>
@@ -157,7 +173,7 @@ export function HistoryLayerManager(): JSX.Element {
     const [error, setError] = createSignal<string | null>(null);
     const [topic, setTopic] = createSignal<string | null>(null);
     const [later, setLater] = createSignal(false);
-    const [turnFailed, setTurnFailed] = createSignal<string | null>(null);
+    const [lessonsLater, setLessonsLater] = createSignal(false);
     // Only the newest request's answer is kept: an agent changed twice quickly must not end on the first one's.
     let latest = 0;
 
@@ -190,15 +206,8 @@ export function HistoryLayerManager(): JSX.Element {
         void load(id);
     });
 
-    const turnOn = async (): Promise<void> => {
-        setTurnFailed(null);
-        try {
-            await RpcApi.SetConfigCommand(TabRpcClient, { "dreams:history": true });
-            await load(agentId());
-        } catch (e) {
-            setTurnFailed(errorText(e));
-        }
-    };
+    const [turnFailed, turnOn] = useTurnOn("dreams:history", () => load(agentId()));
+    const [lessonsFailed, turnOnLessons] = useTurnOn("dreams:lessons", () => load(agentId()));
 
     const shown = createMemo(() => {
         const a = answer();
@@ -229,6 +238,13 @@ export function HistoryLayerManager(): JSX.Element {
                 {(a) => (
                     <Show when={!a().history_on || blockerOf(a())}>
                         <Ask answer={a()} failed={turnFailed()} later={later()} onTurnOn={turnOn} onLater={setLater} />
+                    </Show>
+                )}
+            </Show>
+            <Show when={answer()}>
+                {(a) => (
+                    <Show when={a().history_on && !blockerOf(a()) && !a().lessons_on}>
+                        <LessonsAsk failed={lessonsFailed()} later={lessonsLater()} onTurnOn={turnOnLessons} onLater={setLessonsLater} />
                     </Show>
                 )}
             </Show>

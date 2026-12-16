@@ -356,8 +356,8 @@ where
     }
     let Some(i) = pick(&candidates, &signals) else { return Ok(None) };
     let (dream, _dir, files) = &facts[i];
-    // Lessons read conversations: only the private cloud route may see them (§4.3), whatever route the notes' own dreams use.
-    if dream.trigger_kind == trigger::LESSONS && settings.via != Via::Bedrock {
+    // Lessons read conversations: only the private cloud route may see them (§4.3), so one without its key waits.
+    if dream.trigger_kind == trigger::LESSONS && !super::dream_history::private_route_ready(state) {
         let why = super::dream_lessons::HELD_ROUTE.to_string();
         let _ = state.id_store.dream_move(&dream.id, dstate::QUEUED, dstate::HELD, &why, "", now_ms);
         return Ok(Some((dream.id.clone(), End::Held(why))));
@@ -431,13 +431,18 @@ where
     K: FnOnce(String, String) -> KFut,
     KFut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
+    let lessons = dream.trigger_kind == trigger::LESSONS;
+    // Lessons read conversations: they go to the private cloud route whatever route the notes' own dreams use (§4.3).
+    let (via, model) = match (lessons, settings.via) {
+        (true, Via::Cli) => (Via::Bedrock, BEDROCK_PROPOSER.to_string()),
+        _ => (settings.via, settings.model.clone()),
+    };
     let (config_dir, unusable) = match account(&dream.agent_id) {
         DreamAccount::Dir(dir) => (Some(dir), None),
         DreamAccount::Default => (None, None),
         // Only a call on the agent's own sign-in needs the account: the private route uses the route's key.
-        DreamAccount::Unresolved(why) => (None, (settings.via == Via::Cli).then_some(why)),
+        DreamAccount::Unresolved(why) => (None, (via == Via::Cli).then_some(why)),
     };
-    let lessons = dream.trigger_kind == trigger::LESSONS;
     let pass = Pass {
         dream_id: &dream.id,
         memory_kind: &dream.memory_kind,
@@ -452,7 +457,7 @@ where
         max_file_bytes: crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize,
         lessons,
     };
-    let route = Call { model: settings.model.clone(), config_dir, via: settings.via, agent_id: dream.agent_id.clone() };
+    let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let agent = dream.agent_id.clone();
     let checker = second.map(|s| Checker {
         proposer_family: s.proposer_family,
