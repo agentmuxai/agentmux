@@ -37,6 +37,7 @@ pub mod lessons_scope;
 pub mod native_drift;
 pub mod native_files;
 pub mod native_retention;
+pub mod pollination_give;
 pub mod pollination_match;
 pub mod pollination_receive;
 pub mod reconcile;
