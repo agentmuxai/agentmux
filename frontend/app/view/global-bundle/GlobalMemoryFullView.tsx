@@ -30,7 +30,7 @@ import {
     type GlobalMemoryReach,
 } from "./global-bundle-model";
 import { keyLabel } from "@/app/keybindings";
-import { Button, SegmentedControl, TextInput } from "@/app/element/ui";
+import { Button, SegmentedControl, Switch, TextInput } from "@/app/element/ui";
 import { focusOnOpen } from "@/util/focusutil";
 import { tip } from "@/app/element/tip";
 
@@ -40,6 +40,39 @@ const reachOptions = (): { value: GlobalMemoryReach; label: string; title: strin
     { value: "fleet", label: t("globalMemory.full.reach.fleet"), title: t("globalMemory.full.reach.fleetTip") },
     { value: "machine", label: t("globalMemory.full.reach.machine"), title: t("globalMemory.full.reach.machineTip") },
 ];
+
+/** Where an entry goes (every machine, or this one): the switch, or nothing before srv has said. */
+function ReachSwitch(props: { model: GlobalBundleViewModel; id: string; reach: GlobalMemoryReach | null }): JSX.Element {
+    return (
+        <Show when={props.reach}>
+            {(current) => (
+                <SegmentedControl
+                    density="compact"
+                    ariaLabel={t("globalMemory.full.reachAria")}
+                    options={reachOptions()}
+                    value={current()}
+                    onChange={(next) => void props.model.setReach(props.id, next)}
+                />
+            )}
+        </Show>
+    );
+}
+
+/** The switch that marks a workspace entry "share with limited providers", with how many entries are marked. */
+function ShareSwitch(props: { model: GlobalBundleViewModel; id: string }): JSX.Element {
+    const shared = () => props.model.ordinarySectionsAtom().filter((s) => props.model.sharedIdsAtom().has(s.id)).length;
+    return (
+        <span class="memory-editor-share" {...tip(t("globalMemory.full.shareTip"))}>
+            <Switch
+                density="compact"
+                ariaLabel={t("globalMemory.full.shareAria")}
+                checked={props.model.sharedIdsAtom().has(props.id)}
+                onChange={(on) => void props.model.setShared(props.id, on)}
+            />
+            <span>{t("globalMemory.full.share", { shared: shared(), total: props.model.ordinarySectionsAtom().length })}</span>
+        </span>
+    );
+}
 
 const draftText = (v: GlobalMemoryDraft) => `# ${v.name}\n\n${v.instructions}`;
 
@@ -161,16 +194,9 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
                                 ↓
                             </Button>
                         </Show>
-                        <Show when={reach()}>
-                            {(current) => (
-                                <SegmentedControl
-                                    density="compact"
-                                    ariaLabel={t("globalMemory.full.reachAria")}
-                                    options={reachOptions()}
-                                    value={current()}
-                                    onChange={(next) => void model.setReach(id, next)}
-                                />
-                            )}
+                        <ReachSwitch model={model} id={id} reach={reach()} />
+                        <Show when={!isSystem()}>
+                            <ShareSwitch model={model} id={id} />
                         </Show>
                         <span class="memory-editor-actions-spacer" />
                         <Button

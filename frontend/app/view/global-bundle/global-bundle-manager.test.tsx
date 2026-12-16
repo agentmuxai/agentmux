@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Bundle } from "@/app/store/rpc-api";
+import { applyFullConfig } from "@/app/store/config-signals";
 
 const CLAUDE_CONFIG_PATH = "/home/user/.agentmux/shared/providers/claude/CLAUDE.md";
 
@@ -36,6 +37,8 @@ const removedMock = vi.fn();
 /** `globalmemory:reach_list` and `globalmemory:set_reach`: where each entry goes. */
 const reachListMock = vi.fn();
 const setReachMock = vi.fn();
+/** `setconfig`: the app setting that holds the entries shared with limited providers. */
+const setConfigMock = vi.fn();
 // "Bring Global Memory from…": nothing to offer unless a test says so.
 const importSourcesMock = vi.fn((..._args: unknown[]) => Promise.resolve({ list_id: "l", scope: "shared", sources: [] }));
 const importMock = vi.fn((..._args: unknown[]) => Promise.resolve({ added: 0, renamed: 0 }));
@@ -52,6 +55,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         GlobalMemoryRemovedCommand: (...args: unknown[]) => removedMock(...args),
         GlobalMemoryReachListCommand: (...args: unknown[]) => reachListMock(...args),
         GlobalMemorySetReachCommand: (...args: unknown[]) => setReachMock(...args),
+        SetConfigCommand: (...args: unknown[]) => setConfigMock(...args),
         GlobalMemoryImportSourcesCommand: (...args: unknown[]) => importSourcesMock(...args),
         GlobalMemoryImportCommand: (...args: unknown[]) => importMock(...args),
         GlobalMemorySectionsCommand: (...args: unknown[]) => sectionsMock(...args),
@@ -130,7 +134,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
-    for (const m of [listMemoriesMock, sectionsMock, getClaudeGlobalConfigMock, upsertMock, upsertSystemMock, reorderMock, historyMock, diffMock, revertMock, removedMock, reachListMock, setReachMock]) {
+    for (const m of [listMemoriesMock, sectionsMock, getClaudeGlobalConfigMock, upsertMock, upsertSystemMock, reorderMock, historyMock, diffMock, revertMock, removedMock, reachListMock, setReachMock, setConfigMock]) {
         m.mockReset();
     }
     removedMock.mockResolvedValue({ entries: [] });
@@ -266,6 +270,63 @@ describe("GlobalBundleManager — where an entry goes", () => {
         await openTile("Alpha");
         await screen.findByText("Remove");
         expect(reachRadios()).toHaveLength(0);
+    });
+});
+
+// Sharing with limited providers: the switch in an entry's full view writes the app setting, and an entry
+// marked there wears a badge on its tile.
+describe("GlobalBundleManager — share with limited providers", () => {
+    const shareSwitch = () => document.querySelector<HTMLElement>('[aria-label="Share this memory with limited providers"]');
+    const withShared = (ids: unknown) => applyFullConfig({ settings: { "memory:share_with_limited": ids } } as any);
+
+    test("an entry's switch shows whether it is marked, with how many are", async () => {
+        withShared(["a"]);
+        listMemoriesMock.mockResolvedValue([bundle("a", "Alpha", "x"), bundle("b", "Beta", "y")]);
+        render(() => <GlobalBundleManager />);
+        await openTile("Alpha");
+        await waitFor(() => expect(shareSwitch()?.getAttribute("aria-checked")).toBe("true"));
+        expect(screen.getByText("Share with limited providers (1 of 2 shared)")).toBeInTheDocument();
+        cleanup();
+        render(() => <GlobalBundleManager />);
+        await openTile("Beta");
+        await waitFor(() => expect(shareSwitch()?.getAttribute("aria-checked")).toBe("false"));
+    });
+
+    test("turning it on writes the list with this entry added, dropping ids that no longer exist", async () => {
+        withShared(["a", "gone"]);
+        setConfigMock.mockResolvedValue(undefined);
+        listMemoriesMock.mockResolvedValue([bundle("a", "Alpha", "x"), bundle("b", "Beta", "y")]);
+        render(() => <GlobalBundleManager />);
+        await openTile("Beta");
+        await waitFor(() => expect(shareSwitch()).not.toBeNull());
+        fireEvent.click(shareSwitch()!);
+        await waitFor(() => expect(setConfigMock).toHaveBeenCalledTimes(1));
+        expect(setConfigMock.mock.calls[0][1]).toEqual({ "memory:share_with_limited": ["a", "b"] });
+    });
+
+    test("a refused write says so", async () => {
+        withShared([]);
+        setConfigMock.mockRejectedValue(new Error("disk full"));
+        listMemoriesMock.mockResolvedValue([bundle("a", "Alpha", "x")]);
+        render(() => <GlobalBundleManager />);
+        await openTile("Alpha");
+        await waitFor(() => expect(shareSwitch()).not.toBeNull());
+        fireEvent.click(shareSwitch()!);
+        expect(await screen.findByText(/Could not change whether this memory is shared with limited providers: disk full/)).toBeInTheDocument();
+    });
+
+    test("a marked entry's tile says so; an AgentMux entry has no switch", async () => {
+        withShared(["a"]);
+        listMemoriesMock.mockResolvedValue([bundle("sys-1", "Policy", "p", { is_system: true }), bundle("a", "Alpha", "x"), bundle("b", "Beta", "y")]);
+        render(() => <GlobalBundleManager />);
+        await waitFor(() => expect(tileTitles()).toContain("Alpha"));
+        const badge = (kind: string, title: string) =>
+            Array.from(document.querySelectorAll(`[data-kind="${kind}"]`)).find((el) => el.textContent?.includes(title))?.querySelector(".memory-file-card-badge")?.textContent;
+        expect(badge("entry", "Alpha")).toContain("Shared with limited");
+        expect(badge("entry", "Beta") ?? "").not.toContain("Shared with limited");
+        await openTile("Policy");
+        await screen.findByText("Remove");
+        expect(shareSwitch()).toBeNull();
     });
 });
 

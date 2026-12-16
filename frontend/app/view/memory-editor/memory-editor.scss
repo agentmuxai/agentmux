@@ -60,6 +60,15 @@
     gap: var(--space-1-5);
 }
 
+// A switch with its words, in the actions row: "Share with limited providers (2 of 7 shared)".
+.memory-editor-share {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+}
+
 .memory-editor-actions-spacer {
     flex: 1;
 }
