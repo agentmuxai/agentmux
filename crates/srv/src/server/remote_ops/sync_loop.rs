@@ -133,7 +133,8 @@ pub(crate) fn install(state: AppState) {
             if enabled(&state) {
                 // Vault sync is off unless the person turned it on: then no Vault is looked at, offered or taken.
                 let vaults = sync_ops::vault_sync_on(&state);
-                let clean = sync_rewind::clean(&state, &stores, &verified, &mut marks).await;
+                let heard: BTreeSet<String> = contacted.iter().map(|(collection, _)| collection.clone()).collect();
+                let clean = sync_rewind::clean(&state, &stores, &verified, &heard, &mut marks).await;
                 // What changed in the shared Vaults is written into the log before the rounds, so they carry it; what the rounds bring
                 // is taken into the Vaults after them.
                 if vaults && super::vault_share::pass(&state, false, &verified.union(&clean).cloned().collect()).await {

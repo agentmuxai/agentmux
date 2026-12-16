@@ -5,7 +5,8 @@
 //! section 5). The log keeps a number for each collection, the highest sequence of the machine's own records. A copy of that number is kept
 //! somewhere the data folder does not hold ([`MarkStore`]), written as the log moves on. At each look, a collection whose log holds less than
 //! the mark says has lost some of its own records: its writes are held until they are back, or until every member has been heard and none
-//! of them holds more. A collection whose log holds the mark or more is free to write at once: a member that is switched off does not stop it.
+//! of them holds more. A collection whose log holds the mark or more is free to write once one round with a member has finished since the run
+//! began ([`after_a_round`]): a member that is switched off while another answers does not stop it.
 //!
 //! A machine with no mark kept (the first run, or no store the data folder leaves alone) is not known to be clean: it writes only after every
 //! member has been heard in a round, as before, and that round is when its mark is first made. The hold is the log's own (`log::hold`), so
@@ -76,7 +77,7 @@ impl Marks {
 /// What a look found for one collection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
-    /// The log holds the mark or more: free to write.
+    /// The log holds the mark or more: free to write (after one round with a member, if it has any).
     Clean,
     /// The log holds less than the mark: writes are held.
     Behind,
@@ -106,6 +107,14 @@ pub fn look(conn: &Connection, me: &str, collections: &[String], marks: &mut Mar
         out.insert(collection.clone(), found);
     }
     Ok(out)
+}
+
+/// The collections free to write to now: the ones found clean (the log holds the mark or more) that either have no other machine in them
+/// (`others` names the ones that have) or have had one round finished with a peer since this run began (`heard`). A machine restored from a
+/// whole-disk or snapshot copy brings the mark back with the log, so the mark alone does not say the log is complete: until a peer has been
+/// heard, its changes are saved in the Vault and not written into the log.
+pub fn after_a_round(clean: BTreeSet<String>, others: &BTreeSet<String>, heard: &BTreeSet<String>) -> BTreeSet<String> {
+    clean.into_iter().filter(|c| !others.contains(c) || heard.contains(c)).collect()
 }
 
 /// A collection whose log holds `mine`, less than the `kept` mark. Before every member has been heard, its writes are held until `kept` of its

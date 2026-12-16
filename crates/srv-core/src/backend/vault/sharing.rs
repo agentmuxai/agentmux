@@ -340,9 +340,14 @@ pub struct Arrival {
 }
 
 /// Whether a character changes how the text around it is drawn, or is not drawn at all (a control character, a direction mark or
-/// override, a zero-width or joining mark, a byte order mark): a name another machine sends never carries one.
+/// override, a zero-width or joining mark, a line or paragraph separator, a soft hyphen, a byte order mark, a tag character): a name another
+/// machine sends never carries one.
 fn unseen(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}'
+        )
 }
 
 /// A name another machine sent as it is shown here: without any such character, at most `max` characters, and no space at either end.
