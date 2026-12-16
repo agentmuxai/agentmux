@@ -230,25 +230,25 @@ export function HistoryLayerManager(): JSX.Element {
                     {t("memory.history.refresh")}
                 </Button>
             </SectionHeader>
-            <p class="history-explainer">{t("memory.history.explainer")}</p>
-            <Show when={error()}>
-                <Notice tone="danger">{t("memory.history.loadError", { error: error() })}</Notice>
-            </Show>
-            <Show when={answer()}>
-                {(a) => (
-                    <Show when={!a().history_on || blockerOf(a())}>
-                        <Ask answer={a()} failed={turnFailed()} later={later()} onTurnOn={turnOn} onLater={setLater} />
-                    </Show>
-                )}
-            </Show>
-            <Show when={answer()}>
-                {(a) => (
-                    <Show when={a().history_on && !blockerOf(a()) && !a().lessons_on}>
-                        <LessonsAsk failed={lessonsFailed()} later={lessonsLater()} onTurnOn={turnOnLessons} onLater={setLessonsLater} />
-                    </Show>
-                )}
-            </Show>
             <PaneScroll>
+                <p class="history-explainer">{t("memory.history.explainer")}</p>
+                <Show when={error()}>
+                    <Notice tone="danger">{t("memory.history.loadError", { error: error() })}</Notice>
+                </Show>
+                <Show when={answer()}>
+                    {(a) => (
+                        <Show when={!a().history_on || blockerOf(a())}>
+                            <Ask answer={a()} failed={turnFailed()} later={later()} onTurnOn={turnOn} onLater={setLater} />
+                        </Show>
+                    )}
+                </Show>
+                <Show when={answer()}>
+                    {(a) => (
+                        <Show when={a().history_on && !blockerOf(a()) && !a().lessons_on}>
+                            <LessonsAsk failed={lessonsFailed()} later={lessonsLater()} onTurnOn={turnOnLessons} onLater={setLessonsLater} />
+                        </Show>
+                    )}
+                </Show>
                 <Show when={mine().length === 0}>
                     <EmptyState icon="comments">{t("memory.history.noAgents")}</EmptyState>
                 </Show>

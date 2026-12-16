@@ -168,6 +168,13 @@ describe("Memory → History: lessons", () => {
         expect(rpc.SetConfigCommand).not.toHaveBeenCalledWith({}, { "dreams:history": true });
     });
 
+    it("keeps the question in the part of the pane that scrolls, so a tall one at 260 px or 200% zoom can be read to its buttons", async () => {
+        rpc.HistoryLayerCommand.mockResolvedValue(lessonsOff());
+        render(() => <HistoryLayerManager />);
+        const turnOn = await screen.findByText("Turn on lessons");
+        expect(turnOn.closest(".ui-pane-scroll")).not.toBeNull();
+    });
+
     it("does not ask while history is off, while Dreams or the route blocks it, or once lessons are on", async () => {
         const first = render(() => <HistoryLayerManager />);
         await screen.findByText("The pass is skipped on battery.");
