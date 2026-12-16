@@ -536,7 +536,9 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         // read comes in, the accounts it holds go back without any key, and the person's picks attach the keys.
         "code_inspect" => {
             let texts: Vec<String> = body.get("texts").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-            Ok((json!(vault::code_import::inspect(store, &texts)?), false))
+            // The password of a protected backup is used for this call only.
+            let password = body.get("password").and_then(Value::as_str).filter(|p| !p.is_empty()).map(|p| zeroize::Zeroizing::new(p.to_string()));
+            Ok((json!(vault::code_import::inspect_with(store, &texts, password.as_ref().map(|p| p.as_str()))?), false))
         }
         "code_commit" => {
             let picks: Vec<vault::code_import::Pick> = body.get("picks").and_then(|v| serde_json::from_value(v.clone()).ok()).ok_or_else(|| shape_error("code picks"))?;

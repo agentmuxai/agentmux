@@ -13,12 +13,12 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::code_import::{self, Parsed, MOST_ACCOUNTS, MOST_TEXT};
-use super::{qr_read, totp};
+use super::{code_backup, qr_read, totp};
 
 /// Why a password protected backup is not read here.
 pub const PROTECTED: &str = "this backup is password protected: the person opens it in the Vault pane, where they type its password";
 
-/// The accounts in `bytes`, whichever of the formats above it is.
+/// The accounts in `bytes`, whichever of the formats above it is. A backup that is password protected is refused.
 pub fn read(bytes: &[u8]) -> Result<Vec<Parsed>, String> {
     if qr_read::looks_like_image(bytes) {
         let found = qr_read::read(bytes)?;
@@ -30,19 +30,52 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Parsed>, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "that file is neither a picture nor text AgentMux can read keys from".to_string())?;
     let text = text.trim_start_matches('\u{feff}').trim();
     if text.starts_with('{') {
-        return read_json(text);
+        return read_json(text, None);
     }
     // Ente writes its links separated by commas as well as lines.
     code_import::parse_texts(&[text.replace(',', " ")])
 }
 
-fn read_json(text: &str) -> Result<Vec<Parsed>, String> {
+/// The accounts in the texts the Vault pane read from what the person gave it: backups as JSON (opened with `password` when
+/// they are protected), links, exports and pasted keys. A text with an `otpauth` link in it may separate them by commas.
+pub fn read_texts(texts: &[String], password: Option<&str>) -> Result<Vec<Parsed>, String> {
+    let (mut plain, mut backups) = (Vec::new(), Vec::new());
+    for text in texts {
+        let trimmed = text.trim_start_matches('\u{feff}').trim();
+        if trimmed.len() > MOST_TEXT {
+            return Err(format!("that is over {} KB: add the keys in smaller files", MOST_TEXT / 1024));
+        }
+        if trimmed.starts_with('{') {
+            backups.push(trimmed);
+        } else if trimmed.to_ascii_lowercase().contains("otpauth") {
+            plain.push(trimmed.replace(',', " "));
+        } else {
+            plain.push(text.clone());
+        }
+    }
+    let mut out = Vec::new();
+    for backup in backups {
+        out.extend(read_json(backup, password)?);
+    }
+    if !plain.is_empty() {
+        out.extend(code_import::parse_texts(&plain)?);
+    }
+    if out.len() > MOST_ACCOUNTS {
+        return Err(format!("at most {MOST_ACCOUNTS} accounts at once: add the rest in another batch"));
+    }
+    if out.is_empty() {
+        return Err("no one-time code key was found in that".to_string());
+    }
+    Ok(out)
+}
+
+fn read_json(text: &str, password: Option<&str>) -> Result<Vec<Parsed>, String> {
     let json: Value = serde_json::from_str(text).map_err(|_| "that file looks like JSON but could not be read".to_string())?;
     if json.get("db").is_some() {
-        return aegis(&json);
+        return aegis(&json, password);
     }
     if json.get("services").is_some() || json.get("servicesEncrypted").is_some() {
-        return twofas(&json);
+        return twofas(&json, password);
     }
     Err("that is JSON, but not an Aegis or 2FAS backup".to_string())
 }
@@ -76,10 +109,13 @@ fn not_time_based(kind: &str) -> String {
 }
 
 /// An Aegis backup: `db.entries`, each with a type and `info` (secret, algo, digits, period). Encrypted, `db` is a string.
-fn aegis(json: &Value) -> Result<Vec<Parsed>, String> {
-    let db = &json["db"];
+fn aegis(json: &Value, password: Option<&str>) -> Result<Vec<Parsed>, String> {
+    let opened;
+    let mut db = &json["db"];
     if db.is_string() {
-        return Err(PROTECTED.to_string());
+        let password = password.ok_or_else(|| PROTECTED.to_string())?;
+        opened = serde_json::from_str::<Value>(&code_backup::aegis(json, password)?).map_err(|_| code_backup::WRONG.to_string())?;
+        db = &opened;
     }
     let entries = db.get("entries").and_then(Value::as_array).ok_or("that Aegis backup holds no entries")?;
     if entries.len() > MOST_ACCOUNTS {
@@ -102,9 +138,16 @@ fn aegis(json: &Value) -> Result<Vec<Parsed>, String> {
 
 /// A 2FAS backup: `services`, each with a `secret` and an `otp` object (account, issuer, digits, period, algorithm,
 /// tokenType). Encrypted, the services are one string in `servicesEncrypted`.
-fn twofas(json: &Value) -> Result<Vec<Parsed>, String> {
-    let Some(services) = json.get("services").and_then(Value::as_array).filter(|s| !s.is_empty()) else {
-        return Err(if json.get("servicesEncrypted").is_some() { PROTECTED.to_string() } else { "that 2FAS backup holds no accounts".to_string() });
+fn twofas(json: &Value, password: Option<&str>) -> Result<Vec<Parsed>, String> {
+    let opened;
+    let mut found = json.get("services").and_then(Value::as_array).filter(|s| !s.is_empty());
+    if found.is_none() && json.get("servicesEncrypted").is_some() {
+        let password = password.ok_or_else(|| PROTECTED.to_string())?;
+        opened = serde_json::from_str::<Value>(&code_backup::twofas(json, password)?).map_err(|_| code_backup::WRONG.to_string())?;
+        found = opened.as_array().filter(|s| !s.is_empty());
+    }
+    let Some(services) = found else {
+        return Err("that 2FAS backup holds no accounts".to_string());
     };
     if services.len() > MOST_ACCOUNTS {
         return Err(format!("at most {MOST_ACCOUNTS} accounts at once: add the rest in another file"));

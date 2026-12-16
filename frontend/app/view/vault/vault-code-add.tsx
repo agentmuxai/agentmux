@@ -9,10 +9,11 @@
 
 import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 
-import { Button, Field, Notice, Select, TextArea, type SelectOption } from "@/app/element/ui";
+import { Button, Field, Notice, Select, TextArea, TextInput, type SelectOption } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { keyLabel } from "@/app/keybindings";
 import { createAsyncAction } from "./vault-action";
+import { isKeyFile, isProtectedBackup, MOST_FILE_BYTES } from "./vault-code-files";
 import { readQrCodes } from "./vault-qr";
 import { exportProgress } from "./vault-qr-export";
 import { MOST_CODES } from "./vault-qr-scan";
@@ -85,7 +86,11 @@ function BringStep(props: {
     count: number;
     error: string | null;
     busy: boolean;
-    onImages: (files: Blob[]) => void;
+    /** A backup that needs its password was added: the password is asked for before anything is sent. */
+    needsPassword: boolean;
+    password: string;
+    onPassword: (text: string) => void;
+    onFiles: (files: File[]) => void;
     onTyped: (text: string) => void;
     onContinue: () => void;
     onCancel: () => void;
@@ -96,19 +101,24 @@ function BringStep(props: {
             <div class="vault-code__drop" tabindex="0" role="group" aria-label={t("vault.code.dropAria")}>
                 {t("vault.code.drop", { count: MOST_CODES, paste: keyLabel("mod+v") })}
                 <label class="vault-code__file">
-                    <input type="file" accept="image/*" multiple onChange={(e) => props.onImages([...(e.currentTarget.files ?? [])])} />
+                    <input type="file" accept="image/*,.json,.txt,.csv,application/json,text/plain" multiple onChange={(e) => props.onFiles([...(e.currentTarget.files ?? [])])} />
                 </label>
             </div>
             <For each={props.notes}>{(n) => <p class="warden-manager-dim">{n}</p>}</For>
             <Field label={t("vault.code.textLabel")} layout="stacked" description={t("vault.code.textHelp")}>
                 <TextArea density="compact" mono rows={3} value={props.typed} onInput={(e) => props.onTyped(e.currentTarget.value)} autocomplete="off" spellcheck={false} />
             </Field>
+            <Show when={props.needsPassword}>
+                <Field label={t("vault.code.password")} layout="stacked" description={t("vault.code.passwordHelp")}>
+                    <TextInput type="password" autocomplete="new-password" spellcheck={false} value={props.password} onInput={(e) => props.onPassword(e.currentTarget.value)} />
+                </Field>
+            </Show>
             <Problem text={props.error} />
             <div class="vault-editor-actions">
                 <Button density="compact" onClick={props.onCancel} disabled={props.busy}>
                     {t("vault.code.cancel")}
                 </Button>
-                <Button density="compact" tone="accent" busy={props.busy} disabled={props.count === 0} onClick={props.onContinue}>
+                <Button density="compact" tone="accent" busy={props.busy} disabled={props.count === 0 || (props.needsPassword && !props.password)} onClick={props.onContinue}>
                     {t("vault.code.continue", { count: props.count })}
                 </Button>
             </div>
@@ -190,6 +200,8 @@ function createCodeFlow() {
     // What the page read, until srv has it: the text of each QR code, and the text the person typed or pasted.
     const [texts, setTexts] = createSignal<string[]>([]);
     const [typed, setTyped] = createSignal("");
+    // The password of a protected backup: held until the accounts are read, then dropped.
+    const [password, setPassword] = createSignal("");
     const [notes, setNotes] = createSignal<string[]>([]);
     const [found, setFound] = createSignal<CodeFound | null>(null);
     const [ticked, setTicked] = createSignal<Record<string, boolean>>({});
@@ -221,6 +233,26 @@ function createCodeFlow() {
             }
         });
 
+    /** Pictures are read as QR codes; text files and backups are read as text and sent to srv, which reads the accounts. */
+    const addFiles = (files: File[]) => {
+        const images = files.filter((f) => f.type.startsWith("image/"));
+        const keyFiles = files.filter((f) => !f.type.startsWith("image/") && isKeyFile(f));
+        if (images.length) void addImages(images);
+        if (keyFiles.length) void addKeyFiles(keyFiles);
+    };
+    const addKeyFiles = (files: File[]) =>
+        reading.run(async () => {
+            for (const file of files) {
+                if (file.size > MOST_FILE_BYTES) {
+                    setNotes((n) => [...n, t("vault.code.file.tooBig", { name: file.name })]);
+                    continue;
+                }
+                const text = await file.text();
+                setTexts((all) => [...all, text]);
+                setNotes((n) => [...n, t(isProtectedBackup(text) ? "vault.code.file.protected" : "vault.code.file.read", { name: file.name })]);
+            }
+        });
+
     const onPaste = (e: ClipboardEvent) => {
         const images = pastedImages(e);
         if (images.length === 0) return;
@@ -229,8 +261,7 @@ function createCodeFlow() {
     };
     const onDrop = (e: DragEvent) => {
         e.preventDefault();
-        const images = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith("image/"));
-        if (images.length) void addImages(images);
+        addFiles([...(e.dataTransfer?.files ?? [])]);
     };
 
     // Which codes of an authenticator's export were read so far, and which are still to add.
@@ -242,12 +273,14 @@ function createCodeFlow() {
         )
     );
     const have = createMemo(() => texts().length + (typed().trim() ? 1 : 0));
+    const needsPassword = createMemo(() => texts().some(isProtectedBackup));
     const look = () =>
         asking.run(async () => {
-            const next = await inspectCodes([...texts(), typed()].filter((x) => x.trim()));
+            const next = await inspectCodes([...texts(), typed()].filter((x) => x.trim()), needsPassword() ? password() : undefined);
             // srv has the keys now: the page keeps none of them.
             setTexts([]);
             setTyped("");
+            setPassword("");
             setNotes([]);
             setTicked(Object.fromEntries(next.accounts.map((a) => [a.id, !a.skipped && !!a.suggested])));
             setTarget(Object.fromEntries(next.accounts.map((a) => [a.id, a.suggested])));
@@ -275,7 +308,7 @@ function createCodeFlow() {
         if (entry) setTicked((m) => ({ ...m, [id]: true }));
     };
 
-    return { notes, exportNotes, typed, setTyped, found, ticked, setTicked, target, result, kept, left, reading, asking, have, picks, addImages, onPaste, onDrop, look, add, pickTarget };
+    return { notes, exportNotes, typed, setTyped, password, setPassword, needsPassword, addFiles, found, ticked, setTicked, target, result, kept, left, reading, asking, have, picks, addImages, onPaste, onDrop, look, add, pickTarget };
 }
 
 /** The panel: bring in codes, then pick. `onDone` closes it. */
@@ -293,7 +326,10 @@ export function VaultCodeAdd(props: { onDone: () => void }): JSX.Element {
                         count={f.have()}
                         error={f.reading.error() ?? f.asking.error()}
                         busy={f.asking.busy() || f.reading.busy()}
-                        onImages={(files) => void f.addImages(files)}
+                        needsPassword={f.needsPassword()}
+                        password={f.password()}
+                        onPassword={f.setPassword}
+                        onFiles={f.addFiles}
                         onTyped={f.setTyped}
                         onContinue={() => void f.look()}
                         onCancel={props.onDone}
