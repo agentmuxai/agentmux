@@ -119,7 +119,8 @@ fn a_use_by_no_agent_is_not_touched_and_a_drone_switched_off_is_refused() {
     anon.agent = String::new();
     assert_ne!(decide(&s, &anon, NOW), Verdict::Off);
     // A drone is listed as an agent is, and its switch is honoured.
-    assert_eq!(decide(&s, &command_use("drone:off-h", &a), NOW), Verdict::Go);
+    // A drone always asks; switched off, it is refused instead.
+    assert_eq!(decide(&s, &command_use("drone:off-h", &a), NOW), Verdict::Card);
     agent_off::turn_off(&s, "drone:off-h", "", NOW).unwrap();
     assert_eq!(decide(&s, &command_use("drone:off-h", &a), NOW), Verdict::Off);
 }
