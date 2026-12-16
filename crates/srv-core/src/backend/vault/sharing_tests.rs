@@ -555,6 +555,14 @@ fn a_vault_name_and_a_machine_label_another_machine_sent_arrive_without_directio
 }
 
 #[test]
+fn refused_records_are_counted_by_the_machine_that_sent_them_named_when_the_vault_lists_it() {
+    let names = vec![("id-a".to_string(), "maple-laptop".to_string())];
+    let lines = sharing_history::name_forks(vec![("id-a".into(), 3), ("0123456789abcdef".into(), 1)], &names);
+    assert_eq!(lines.iter().map(|l| (l.machine.as_str(), l.count)).collect::<Vec<_>>(), vec![("maple-laptop", 3), ("01234567", 1)]);
+    assert!(sharing_history::name_forks(Vec::new(), &names).is_empty());
+}
+
+#[test]
 fn a_vault_arrives_only_with_keys_the_offering_machine_signed_for_this_machine() {
     let (a, b, c) = (machine(1), machine(2), machine(3));
     a.add_vault(WORK, "Work");

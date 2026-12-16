@@ -159,6 +159,19 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
     );
 }
 
+/** Which machines sent records this computer refused, and how many: a record for a place it already holds another record for. */
+function RefusedLines(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.Element {
+    return (
+        <For each={props.sharing.forks ?? []}>
+            {(line) => (
+                <p class="vault-sync-line warden-manager-dim" data-state="refused">
+                    {t("vault.sharing.refused", { count: line.count, machine: line.machine || t("vault.sharing.machineUnnamed"), name: arrivedName(props.vault.name) })}
+                </p>
+            )}
+        </For>
+    );
+}
+
 /** This computer's changes to the Vault wait for records of its own that another computer still holds: how many, who shows them, and the way
  *  out, which is the removal from another computer that is already there. */
 function HeldNotice(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.Element {
@@ -207,6 +220,7 @@ function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
                     </Show>
                     <Show when={!sharing().removed}>
                         <SyncLine sharing={sharing()} />
+                        <RefusedLines vault={props.vault} sharing={sharing()} />
                         <HeldNotice vault={props.vault} sharing={sharing()} />
                     </Show>
                     <Show when={!sharing().removed && sharing().machines.length > 1}>

@@ -766,6 +766,7 @@ fn a_header_of_a_machines_own_records_signed_by_another_key_is_refused() {
     assert!(log::is_held(&b.conn, C).unwrap());
     assert_eq!(b.vector(C).get(&b.id).copied().unwrap_or(0), 0);
     assert_eq!(log::forks(&b.conn, C).unwrap().len(), 2);
+    assert!(log::fork_counts(&b.conn, C).unwrap().is_empty(), "a refused floor is not a record");
 }
 
 #[test]

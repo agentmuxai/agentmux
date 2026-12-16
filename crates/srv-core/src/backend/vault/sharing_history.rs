@@ -53,6 +53,28 @@ pub struct HeldLine {
     pub by: String,
 }
 
+/// Records a machine sent that this machine refused: each was for a place its log already held another record for.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ForkLine {
+    // The machine that sent them, by name; its id's first characters when it is not listed.
+    pub machine: String,
+    // How many records of it were refused.
+    pub count: u32,
+}
+
+/// The machines that sent records that were refused, named from `names` (the machines the Vault lists, by id).
+pub fn fork_lines(conn: &Connection, collection: &str, names: &[(String, String)]) -> Vec<ForkLine> {
+    name_forks(log::fork_counts(conn, collection).unwrap_or_default(), names)
+}
+
+pub(crate) fn name_forks(counts: Vec<(String, u32)>, names: &[(String, String)]) -> Vec<ForkLine> {
+    counts
+        .into_iter()
+        .map(|(id, count)| ForkLine { machine: names.iter().find(|(n, _)| *n == id).map(|(_, name)| name.clone()).unwrap_or_else(|| id.chars().take(8).collect()), count })
+        .collect()
+}
+
 /// The machines that joined the shared Vault `collection` after this machine first saw it (oldest first), then the ones removed from it, in the
 /// order of the membership chain. A removal is named by who signed it and not dated: the chain carries no time.
 pub fn lines(conn: &Connection, collection: &str) -> Vec<HistoryLine> {

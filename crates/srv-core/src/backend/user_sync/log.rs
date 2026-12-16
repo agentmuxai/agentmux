@@ -475,6 +475,17 @@ pub fn forks(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(Strin
     rows.collect()
 }
 
+/// How many records of each machine were refused for `collection` because the log already held another record for the same place: the
+/// machine's id and the count, by machine. A floor that was refused is not a record and is not counted.
+pub fn fork_counts(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, u32)>> {
+    if !table_made(conn, "db_sync_fork")? {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare("SELECT origin, COUNT(*) FROM db_sync_fork WHERE collection = ?1 AND held_sig != 'floor' GROUP BY origin ORDER BY origin")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, u32::try_from(r.get::<_, i64>(1)?).unwrap_or(u32::MAX))))?;
+    rows.collect()
+}
+
 /// What this machine holds: the highest sequence of each origin (a floor counts as held).
 pub fn vector(conn: &Connection, collection: &str) -> rusqlite::Result<Vector> {
     let mut stmt = conn.prepare(
