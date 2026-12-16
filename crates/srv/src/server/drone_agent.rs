@@ -243,6 +243,69 @@ pub(crate) fn calls_a_drone(drone: &DroneDefinition) -> bool {
     kinds(drone).iter().any(|k| k == "drone")
 }
 
+/// Why a drone starts something that spends on every run (an Agent or spawn step), in its own graph or a drone it
+/// calls, or `None` when it has none. A job an agent makes with such a drone is refused until the notice and run limits
+/// land, so it is not saved and then fails on every run.
+pub(crate) fn why_spends(state: &AppState, drone: &DroneDefinition) -> Option<String> {
+    fn scan(state: &AppState, graph: &crate::drone::types::DroneGraph, depth: usize, seen: &mut std::collections::HashSet<(String, Option<i64>)>) -> Option<String> {
+        for node in &graph.nodes {
+            match node.data.get("kind").and_then(Value::as_str) {
+                Some("agent") => return Some("its Agent step starts an agent, which spends".to_string()),
+                Some("spawn") => return Some("its spawn step starts a worker, which spends".to_string()),
+                Some("drone") => {
+                    let Some(id) = node.data.get("drone").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+                        return Some("it calls another drone, whose steps cannot be checked".to_string());
+                    };
+                    if depth == 0 {
+                        return Some("it calls another drone too deep to check for an Agent or spawn step".to_string());
+                    }
+                    let version = node.data.get("version").and_then(Value::as_i64);
+                    if !seen.insert((id.to_string(), version)) {
+                        continue;
+                    }
+                    let next = match version {
+                        Some(v) => state.id_store.version_get(id, v).ok().flatten().map(|gv| gv.graph),
+                        None => state.id_store.drone_get(id).ok().flatten().map(|d| d.graph),
+                    };
+                    let Some(next) = next else {
+                        return Some(format!("it calls another drone ({id}) whose steps cannot be read"));
+                    };
+                    if let Some(why) = scan(state, &next, depth - 1, seen) {
+                        return Some(format!("it calls another drone, and {why}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    scan(state, &drone.graph, CALL_DEPTH, &mut std::collections::HashSet::new())
+}
+
+/// Why `drone` may not be the action of a job an agent makes or edits, or `None` when it may: it must start nothing that
+/// spends (no Agent or spawn step), and it must pass the same check an agent's `Drone fire` does (`stand`), including
+/// the first run of a graph that reaches outside AgentMux.
+pub(crate) fn job_check(state: &AppState, who: (&str, &str), drone: &DroneDefinition) -> Option<String> {
+    if let Some(why) = why_spends(state, drone) {
+        return Some(format!(
+            "a drone job made by an agent doesn't run yet ({why}; agent-made drone jobs get a notice with a veto window and run limits in the next change). Ask the person to create it in the Jobs tab, or use a drone with no Agent or spawn step"
+        ));
+    }
+    match stand(state, who, drone) {
+        Ok(Stand::Now) => None,
+        Ok(Stand::Asks(crate::server::drone_fire::What::FirstRun)) => Some(
+            "this drone's first run reaches outside AgentMux, so the person is asked first: run it once with the Drone tool (fire) so the person can let this graph run, then schedule it".to_string(),
+        ),
+        Ok(Stand::Asks(crate::server::drone_fire::What::FireNotYours)) => Some(
+            "this drone isn't yours and wasn't given to you, so the person is asked before you can run it: ask the person to share it with you, or create the job in the Jobs tab".to_string(),
+        ),
+        Ok(Stand::Asks(crate::server::drone_fire::What::ChangeNotYours)) => {
+            Some("this drone can only be changed through the person's countdown".to_string())
+        }
+        Err(why) => Some(why.trim_start_matches("FORBIDDEN: ").to_string()),
+    }
+}
+
 /// How deep a chain of called drones is followed for its Vault keys.
 const CALL_DEPTH: usize = 8;
 
