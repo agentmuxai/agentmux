@@ -336,8 +336,20 @@ pub struct Arrival {
     pub name: String,
 }
 
+/// Whether a character changes how the text around it is drawn, or is not drawn at all (a control character, a direction mark or
+/// override, a zero-width or joining mark, a byte order mark): a name another machine sends never carries one.
+fn unseen(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+}
+
+/// A name another machine sent as it is shown here: without any such character, at most `max` characters, and no space at either end.
+fn clean_text(text: &str, max: usize) -> String {
+    text.chars().filter(|c| !unseen(*c)).take(max).collect::<String>().trim().to_string()
+}
+
+/// A machine's label as it is shown here, at most `MAX_LABEL` characters.
 pub(crate) fn clean_label(label: &str) -> String {
-    label.chars().filter(|c| !c.is_control()).take(MAX_LABEL).collect::<String>().trim().to_string()
+    clean_text(label, MAX_LABEL)
 }
 
 /// A name no Vault here has (without regard to case): `base`, or `base 2`, `base 3`.
@@ -368,7 +380,8 @@ pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entrie
     sync_capture::init(conn).map_err(db)?;
     init(conn).map_err(db)?;
     let label = clean_label(from_label);
-    let called = if offer.name.trim().is_empty() { "Vault".to_string() } else { offer.name.trim().to_string() };
+    let named = clean_text(&offer.name, MAX_NAME);
+    let called = if named.is_empty() { "Vault".to_string() } else { named };
     let tx = conn.unchecked_transaction().map_err(db)?;
     let chains: &mut BTreeMap<_, _> = ctx.chains;
     let done = ops::adopt(conn, chains, &offer.collection, sync_capture::KIND, chain, ctx.now_ms).map_err(layer).and_then(|()| {

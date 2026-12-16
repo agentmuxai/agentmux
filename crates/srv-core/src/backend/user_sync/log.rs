@@ -689,6 +689,19 @@ pub fn since(conn: &Connection, collection: &str, vector: &Vector, limit: usize)
     Ok(out)
 }
 
+/// One record of the collection written at `epoch` that is not a delete, if this machine holds one: what a key delivered for that
+/// epoch has to open before it is kept.
+pub fn held_at(conn: &Connection, collection: &str, epoch: u32) -> rusqlite::Result<Option<Record>> {
+    conn.query_row(
+        "SELECT l.collection, l.record, l.wall_ms, l.counter, l.machine, l.origin, l.seq, l.epoch, l.tombstone, l.size,
+                l.base_wall, l.base_counter, l.base_machine, l.sig, l.body
+         FROM db_sync_log l WHERE l.collection = ?1 AND l.epoch = ?2 AND l.tombstone = 0 ORDER BY l.seq LIMIT 1",
+        params![collection, epoch],
+        record_of,
+    )
+    .optional()
+}
+
 /// What this machine wrote at an older key epoch beyond the end the membership change named for it, and that is still
 /// a record's current state: the writes the others refuse, to be written again at the current epoch.
 pub fn cut_off(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<Vec<Record>> {
