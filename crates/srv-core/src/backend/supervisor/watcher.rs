@@ -429,7 +429,7 @@ impl Supervisor {
         if why.starts_with(pacing::BUDGET_REACHED) {
             let hourly = settings::SupervisorSettings::current().hourly;
             let wait = self.budget.lock().unwrap_or_else(|e| e.into_inner()).wait_for_room(facts.now_ms, hourly);
-            self.retry_when_budget_frees(block_id, generation, wait, (facts.trigger, facts.steps));
+            self.retry_when_budget_frees(block_id, generation, wait);
         }
         if notify && !repeat {
             self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
@@ -821,7 +821,7 @@ impl Supervisor {
                     repeat_budget_notice = self.budget_noticed.swap(true, std::sync::atomic::Ordering::Relaxed);
                     let sent = self.budget.lock().unwrap_or_else(|e| e.into_inner()).sent_in_hour(facts.now_ms);
                     action = Action::Pause(pacing::budget_reached(sent, hourly, wait_ms));
-                    self.retry_when_budget_frees(block_id, generation, Some(wait_ms), (facts.trigger, facts.steps));
+                    self.retry_when_budget_frees(block_id, generation, Some(wait_ms));
                 }
                 Ok(ticket) => {
                     self.budget_noticed.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -873,20 +873,21 @@ impl Supervisor {
     /// A turn the fleet budget stopped is not lost: when the budget has room again (`wait_ms` from now; `None` is now), it is
     /// judged once more, if nothing has taken the pane over since. In memory: a restart drops the wait, and the pane keeps
     /// saying why it stopped.
-    /// The turn is judged as it was: with the trigger and step count it ended with.
-    fn retry_when_budget_frees(self: &Arc<Self>, block_id: &str, generation: u64, wait_ms: Option<u64>, turn: (Option<TriggerKind>, u32)) {
+    fn retry_when_budget_frees(self: &Arc<Self>, block_id: &str, generation: u64, wait_ms: Option<u64>) {
         let sup = self.clone();
         let block_id = block_id.to_string();
         let wait = std::time::Duration::from_millis(wait_ms.unwrap_or(0).saturating_add(pacing::BUDGET_RETRY_MARGIN_MS));
         tokio::spawn(async move {
             tokio::time::sleep(wait).await;
-            sup.judge_after_budget_pause(&block_id, generation, turn).await;
+            sup.judge_after_budget_pause(&block_id, generation).await;
         });
     }
 
     /// The end of a budget pause's wait: judge the turn again unless a newer turn, a mode change or the user took the pane
-    /// over, or it no longer stands at that pause.
-    async fn judge_after_budget_pause(self: &Arc<Self>, block_id: &str, generation: u64, (trigger, steps): (Option<TriggerKind>, u32)) {
+    /// over, or it no longer stands at that pause. With no trigger and no steps, as a mode change's judgement is: the turn
+    /// was already counted when it first ended (its no-progress step, its reply for the same-reply check), and counting it
+    /// again would stop the continuation the budget only delayed.
+    async fn judge_after_budget_pause(self: &Arc<Self>, block_id: &str, generation: u64) {
         if !settings::enabled() || !self.is_current(block_id, generation) || turn_active(block_id) {
             return;
         }
@@ -894,7 +895,7 @@ impl Supervisor {
         let at_pause = SupervisorState::from_meta(&block.meta)
             .is_some_and(|s| s.status == SupervisorStatus::Paused && s.reason.starts_with(pacing::BUDGET_REACHED));
         if at_pause {
-            self.evaluate(block_id, trigger, steps, true).await;
+            self.evaluate(block_id, None, 0, true).await;
         }
     }
 
