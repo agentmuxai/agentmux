@@ -165,7 +165,6 @@ export function AnimationsSection(): JSX.Element {
 
             <Show when={motionTier() === "reduced" && preset() !== "system"}>
                 <Notice
-                    icon="circle-info"
                     actions={
                         <Button onClick={() => setAnimationPreset("system")} data-testid="animations-follow-system">
                             {labelOf("system")}

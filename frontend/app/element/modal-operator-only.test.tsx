@@ -63,3 +63,20 @@ describe("operator-only prompts", () => {
         expect(roots().map((r) => r.hasAttribute("data-operator-only"))).toEqual([true, true]);
     });
 });
+
+describe("a window modal's header takes its prompt class", () => {
+    it("gives only the header the class: Confirm when destructive, Allow otherwise, or the class the caller names", () => {
+        render(() => (
+            <>
+                <ConfirmModal open={true} title="Delete it?" destructive onConfirm={() => {}} onCancel={() => {}} />
+                <ConfirmModal open={true} title="Go ahead?" onConfirm={() => {}} onCancel={() => {}} />
+                <ConfirmModal open={true} title="Upgrade?" attention promptClass="confirm" onConfirm={() => {}} onCancel={() => {}} />
+            </>
+        ));
+        const headers = [...document.querySelectorAll(".modal-panel-header")];
+        expect(headers.map((h) => h.getAttribute("data-prompt-class"))).toEqual(["confirm", "allow", "confirm"]);
+        expect(headers.map((h) => h.querySelector(".prompt-frame__label")?.textContent)).toEqual(["Confirm", "Allow?", "Confirm"]);
+        // The modal's own frame carries no class.
+        expect(document.querySelector(".modal-panel")?.hasAttribute("data-prompt-class")).toBe(false);
+    });
+});

@@ -17,6 +17,7 @@ import { createEffect, createRoot, createSignal, on, type JSX } from "solid-js";
 import { Modal } from "@/app/element/modal";
 import { ModalBody, ModalFooter, ModalHeader } from "@/app/element/modal-parts";
 import { Button } from "@/app/element/ui";
+import { promptClassOf, promptTone } from "@/app/element/ui/prompt-class";
 import { modalsModel, type ModalCloseProps } from "@/app/store/modalmodel";
 import { paneRequests, type PaneRequestHandle } from "@/app/store/pane-requests";
 import { onMuxEvent } from "@/app/store/mps";
@@ -78,7 +79,7 @@ function DesktopRequestPrompt(props: { request: DesktopRequest } & ModalClosePro
     };
     return (
         <Modal open={true} operatorOnly onClose={() => void decide("deny")} size="sm">
-            <ModalHeader title={t("desktopRequest.title", { agent: r.agent, app: r.app })} />
+            <ModalHeader title={t("desktopRequest.title", { agent: r.agent, app: r.app })} promptClass={promptClassOf("desktop.request")} />
             <ModalBody>
                 <p class="desktop-request-window">{r.title ? t("desktopRequest.window", { title: r.title }) : null}</p>
                 <p class="desktop-request-note">
@@ -95,7 +96,7 @@ function DesktopRequestPrompt(props: { request: DesktopRequest } & ModalClosePro
                     {t("desktopRequest.deny")}
                 </Button>
                 <Button onClick={() => decide("session")}>{t("desktopRequest.session")}</Button>
-                <Button tone="attention" onClick={() => decide("timed")}>
+                <Button tone={promptTone(promptClassOf("desktop.request"))} onClick={() => decide("timed")}>
                     {t("desktopRequest.timed", { minutes: r.grant_minutes })}
                 </Button>
             </ModalFooter>

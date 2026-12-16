@@ -211,7 +211,7 @@ export function ChatMembers(props: ChatMembersProps): JSX.Element {
                 </div>
             </Show>
             <Show when={refused()}>
-                <Notice tone="danger" icon="triangle-exclamation" onDismiss={() => setRefused(null)}>
+                <Notice tone="danger" onDismiss={() => setRefused(null)}>
                     {t("chat.members.refused", { why: refused()! })}
                 </Notice>
             </Show>

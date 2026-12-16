@@ -42,7 +42,7 @@ function RefusalNotice(props: { text: string | null; onDismiss: () => void }): J
     return (
         <Show when={props.text}>
             {(why) => (
-                <Notice tone="warning" icon="ban" onDismiss={props.onDismiss}>
+                <Notice tone="warning" onDismiss={props.onDismiss}>
                     {why()}
                 </Notice>
             )}

@@ -81,7 +81,7 @@ export function ChatNew(props: ChatNewProps): JSX.Element {
             </Show>
             <MemberPicker candidates={candidates()} picked={keys()} onPick={(c) => toggle(c.principal)} label={t("chat.new.members")} />
             <Show when={refused()}>
-                <Notice tone="danger" icon="triangle-exclamation">
+                <Notice tone="danger">
                     {t("chat.new.refused", { why: refused()! })}
                 </Notice>
             </Show>
