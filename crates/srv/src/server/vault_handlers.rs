@@ -205,7 +205,6 @@ fn op_key_restore(state: &AppState, store: &Store, body: &Value) -> OpResult {
     }
 }
 
-/// Who may use a Vault, from a host op's body: `agents` is `all`, `none`, or `named` with `agent_ids`.
 /// The person's notices on unusual use: the list, and "This is fine" for one kind about an agent and an entry.
 fn op_notice(store: &Store, op: &str, body: &Value) -> OpResult {
     let now = agentmux_common::time::now_ms();
@@ -216,6 +215,7 @@ fn op_notice(store: &Store, op: &str, body: &Value) -> OpResult {
     Ok((json!({}), true))
 }
 
+/// Who may use a Vault, from a host op's body: `agents` is `all`, `none`, or `named` with `agent_ids`.
 fn vault_agents(body: &Value) -> Result<vault::vaults::VaultAgents, String> {
     use vault::vaults::VaultAgents;
     match body.get("agents").and_then(Value::as_str).unwrap_or("all") {

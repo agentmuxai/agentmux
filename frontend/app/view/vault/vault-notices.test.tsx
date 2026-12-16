@@ -36,7 +36,7 @@ describe("the words", () => {
     it("says what stood out for each kind", () => {
         expect(noticeSentence(notice({}))).toContain("for the first time");
         expect(noticeSentence(notice({ kind: "burst", detail: "9" }))).toContain("9 times");
-        expect(noticeSentence(notice({ kind: "host", detail: "starpower" }))).toContain("starpower");
+        expect(noticeSentence(notice({ kind: "host", detail: "host-b" }))).toContain("host-b");
     });
 });
 
