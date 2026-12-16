@@ -28,6 +28,9 @@ impl Proof for Fake {
     fn auto_proven(&self, _: &str) -> bool {
         self.0
     }
+    fn paired(&self, _: &str) -> bool {
+        self.0
+    }
 }
 impl KeyDelivery for Fake {
     fn keys_for(&self, _: &str, _: &Subject) -> Vec<(u32, String)> {
@@ -38,6 +41,22 @@ impl KeyDelivery for Fake {
         }
     }
 }
+/// The account's directory lists the machine, but it was not paired.
+struct Account;
+impl Proof for Account {
+    fn auto_proven(&self, _: &str) -> bool {
+        true
+    }
+    fn paired(&self, _: &str) -> bool {
+        false
+    }
+}
+impl KeyDelivery for Account {
+    fn keys_for(&self, _: &str, _: &Subject) -> Vec<(u32, String)> {
+        vec![(0, "sealed-key".to_string())]
+    }
+}
+static ACCOUNT: Account = Account;
 static YES: Fake = Fake(true);
 static NO: Fake = Fake(false);
 
@@ -52,6 +71,8 @@ pub(super) struct Node {
     pub(super) ring: KeyRing,
     pub(super) active: bool,
     pub(super) proven: bool,
+    /// The callers are proven only by the account's directory, not by a pairing.
+    pub(super) account_only: bool,
     pub(super) keys: bool,
     pub(super) now: i64,
     pub(super) chain_cap: usize,
@@ -76,6 +97,7 @@ pub(super) fn node(seed: u8) -> Node {
         ring,
         active: true,
         proven: true,
+        account_only: false,
         keys: true,
         now: NOW,
         chain_cap: ops::MAX_ENTRIES,
@@ -90,7 +112,7 @@ impl Node {
             clock: &mut self.clock,
             pending: &mut self.pending,
             me: Me { id: &self.id, private: &self.private },
-            proof: if self.proven { &YES } else { &NO },
+            proof: if self.account_only { &ACCOUNT } else if self.proven { &YES } else { &NO },
             keys: if self.keys { &YES } else { &NO },
             now_ms: self.now,
             chain_cap: self.chain_cap,
@@ -294,7 +316,7 @@ fn a_join_without_a_person_needs_the_policy_the_kind_and_a_proven_caller() {
     // A Vault joins without a person under the same three conditions as a board: its policy, its kind and a proven caller.
     a.found("vault.1", "vault", Policy::AutoProven);
     let vault = JoinReq { collection: "vault.1".into(), subject: b.subject.clone() };
-    assert_eq!(ops::join(&mut a.ctx(), &b.id, &vault), Ok(Joined::Pending), "not proven: a person confirms, a Vault included");
+    assert_eq!(ops::join(&mut a.ctx(), &b.id, &vault), Err(OpError::NotMember), "not proven: a Vault answers as it does a stranger, and no person is asked");
     assert_eq!(a.chains["vault.1"].entries.len(), 1);
     a.proven = true;
     let Ok(Joined::Added { entries, .. }) = ops::join(&mut a.ctx(), &b.id, &vault) else { panic!("a proven machine joins a Vault at once") };
@@ -709,4 +731,48 @@ fn a_refusal_carries_a_code_of_its_own_and_a_batch_at_its_largest_fits_the_wire_
     codes.dedup();
     assert_eq!(codes.len(), all.len());
     assert!(ops::MAX_WIRE_BYTES >= ops::MAX_BATCH_BYTES * 4 / 3 + ops::MAX_BATCH_RECORDS * 512, "base64 of the largest batch, and its headers");
+}
+
+#[test]
+fn a_machine_proven_only_by_the_account_waits_for_a_person_to_join_a_vault_and_not_a_board() {
+    for (kind, waits) in [("vault", true), ("kanban", false)] {
+        let (mut a, b) = (node(1), node(2));
+        a.found(C, kind, Policy::AutoProven);
+        a.account_only = true;
+        let req = JoinReq { collection: C.to_string(), subject: b.subject.clone() };
+        let answer = ops::join(&mut a.ctx(), &b.id, &req).unwrap();
+        assert_eq!(matches!(answer, Joined::Pending), waits, "{kind}: {answer:?}");
+        assert_eq!(a.pending.len(), usize::from(waits), "{kind}");
+        assert_eq!(a.chains[C].state(C).unwrap().members.contains_key(&b.id), !waits, "{kind}: a waiting machine is not a member");
+    }
+}
+
+#[test]
+fn a_machine_paired_as_the_persons_own_joins_a_vault_at_once_and_a_waiting_one_after_one_yes() {
+    let (mut a, b, c) = (node(1), node(2), node(3));
+    a.found(C, "vault", Policy::AutoProven);
+    let req = |n: &Node| JoinReq { collection: C.to_string(), subject: n.subject.clone() };
+    assert!(matches!(ops::join(&mut a.ctx(), &b.id, &req(&b)).unwrap(), Joined::Added { .. }), "paired: at once");
+    a.account_only = true;
+    assert!(matches!(ops::join(&mut a.ctx(), &c.id, &req(&c)).unwrap(), Joined::Pending));
+    assert!(matches!(ops::join(&mut a.ctx(), &c.id, &req(&c)).unwrap(), Joined::Pending), "asking again waits again, and is one ask");
+    assert_eq!(a.pending.len(), 1);
+    ops::approve(&mut a.ctx(), C, &c.id).unwrap();
+    assert!(matches!(ops::join(&mut a.ctx(), &c.id, &req(&c)).unwrap(), Joined::Added { .. }), "after the person's yes");
+    assert!(a.pending.is_empty());
+}
+
+#[test]
+fn a_machine_that_is_not_proven_at_all_is_not_queued_for_a_vault_but_is_for_a_board() {
+    let (mut a, b) = (node(1), node(2));
+    a.proven = false;
+    let req = JoinReq { collection: C.to_string(), subject: b.subject.clone() };
+    a.found(C, "vault", Policy::AutoProven);
+    assert_eq!(ops::join(&mut a.ctx(), &b.id, &req), Err(OpError::NotMember), "answered as a stranger is");
+    assert!(a.pending.is_empty(), "no person is asked about it");
+    let (mut k, o) = (node(3), node(4));
+    k.proven = false;
+    k.found(C, "kanban", Policy::AutoProven);
+    let req = JoinReq { collection: C.to_string(), subject: o.subject.clone() };
+    assert_eq!(ops::join(&mut k.ctx(), &o.id, &req), Ok(Joined::Pending));
 }

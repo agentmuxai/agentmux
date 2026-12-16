@@ -10,7 +10,7 @@ use super::hlc::Clock;
 use super::keys::StoreKeys;
 use super::lock::{self, Lock, LEASE_MS};
 use super::log;
-use super::ops::{self, Ctx, Me, Proof};
+use super::ops::{self, Ctx, Me, Proof, Trust};
 use super::vault_keys::{self, VaultKeys};
 use crate::backend::storage::store::Store;
 use crate::backend::vault::seal;
@@ -23,11 +23,15 @@ pub struct Identity<'a> {
 }
 
 /// What the transport proved about the caller, as the layer's join check needs it.
-struct Proven(bool);
+struct Proven(Trust);
 
 impl Proof for Proven {
     fn auto_proven(&self, _machine: &str) -> bool {
-        self.0
+        self.0.proves()
+    }
+
+    fn paired(&self, _machine: &str) -> bool {
+        self.0 == Trust::Paired
     }
 }
 
@@ -35,13 +39,13 @@ impl Proof for Proven {
 /// another machine (that one may be asking this one for the same store). `proven` is whether the machine on the other side
 /// is proven to be the person's own. Nothing is signed or written by an install that does not hold the computer's lock
 /// (`Ctx::active` says which).
-pub fn within<R>(store: &Store, me: &Identity, proven: bool, now_ms: i64, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
+pub fn within<R>(store: &Store, me: &Identity, proven: impl Into<Trust>, now_ms: i64, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
     // A Vault collection's key is kept sealed under the Vault key, which is only used if this run has read it.
     within_keyed(store, me, proven, now_ms, seal::cached(), f)
 }
 
 /// [`within`] with the Vault key the caller already holds (`None`: not read yet, and a Vault collection's key is not opened).
-pub fn within_keyed<R>(store: &Store, me: &Identity, proven: bool, now_ms: i64, vault_key: Option<seal::Key>, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
+pub fn within_keyed<R>(store: &Store, me: &Identity, proven: impl Into<Trust>, now_ms: i64, vault_key: Option<seal::Key>, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
     let conn = store.conn().lock().map_err(|_| "the store is busy".to_string())?;
     log::init(&conn).map_err(|e| e.to_string())?;
     if let Some(key) = &vault_key {
@@ -55,7 +59,7 @@ pub fn within_keyed<R>(store: &Store, me: &Identity, proven: bool, now_ms: i64, 
     let mut pending = chain_store::load_pending(&conn).map_err(|e| format!("the waiting joins are not readable: {e:?}"))?;
     let keystore = VaultKeys::new(&conn, vault_key);
     let keys = StoreKeys { store: &keystore, wan_public: me.public_key, wan_seed: me.private_key };
-    let proof = Proven(proven);
+    let proof = Proven(proven.into());
     let answer = {
         let mut ctx = Ctx {
             conn: &conn,

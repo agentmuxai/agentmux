@@ -281,7 +281,12 @@ async fn a_machine_pinned_only_by_age_gets_no_key_for_any_kind() {
         }
         let who = caller(&p.subject.id);
         let ask = json!({ "collection": C, "subject": p.subject });
-        assert_eq!(join(&state, &who, ask).await.unwrap(), json!("Pending"), "{kind}: an old pin is not a proof");
+        let joined = join(&state, &who, ask).await;
+        if kind == "vault" {
+            assert_eq!(code(joined), "not_member", "{kind}: an old pin is not a proof, and a Vault does not queue it for a person");
+        } else {
+            assert_eq!(joined.unwrap(), json!("Pending"), "{kind}: an old pin is not a proof");
+        }
         assert_eq!(code(super::keys(&state, &who, json!({ "collection": C, "have": [] })).await), "not_member", "{kind}: no key is given");
     }
 }
@@ -447,4 +452,12 @@ async fn a_vault_collection_is_told_locked_not_not_member_before_the_vault_key_i
     collection_with_peer(&other, "kanban", &p);
     let wan = other.mstore.wan_identity().unwrap();
     assert_eq!(with_ctx(&other.id_store, &wan, false, |ctx| closed_to_vaults(ctx, VaultGate { on: true, unlocked: false }, C)).unwrap(), Ok(()));
+}
+
+#[test]
+fn a_pairing_and_the_account_are_told_apart_and_a_pin_is_neither() {
+    assert_eq!(trust_of(&Ok(Path::Paired)), Trust::Paired);
+    assert_eq!(trust_of(&Ok(Path::AccountDirectory)), Trust::Account);
+    assert_eq!(trust_of(&Ok(Path::PinnedInstance)), Trust::Unproven);
+    assert_eq!(trust_of(&Err("the install is not pinned here".to_string())), Trust::Unproven);
 }

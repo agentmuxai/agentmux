@@ -491,8 +491,9 @@ describe("the small pure pieces", () => {
 
     it("tiers the panel by its own content width", () => {
         expect(panelTier(1200)).toBe("wide");
-        expect(panelTier(520)).toBe("wide");
-        expect(panelTier(519)).toBe("medium");
+        expect(panelTier(640)).toBe("wide");
+        expect(panelTier(639)).toBe("medium");
+        expect(panelTier(520)).toBe("medium");
         expect(panelTier(360)).toBe("medium");
         expect(panelTier(359)).toBe("narrow");
         expect(panelTier(250)).toBe("narrow");
