@@ -133,6 +133,7 @@ POST /api/v1/agent/stop	Always
 POST /api/v1/agent/supervisor	Always
 POST /api/v1/agent/takeover	Always
 POST /api/v1/agent/tool-chunk	Never
+POST /api/v1/agent/turn-gate/check	Never
 POST /api/v1/agent/unhide	Handler
 POST /api/v1/agent/update	Handler
 POST /api/v1/agent/watch	Never

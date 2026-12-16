@@ -178,3 +178,40 @@ fn a_marked_agents_body_row_is_refused_and_an_unmarked_one_is_not() {
     assert!(needs_body("POST", "/agentmux/work/act") && needs_body("POST", "/api/v1/agent/remote/op"));
     assert!(!needs_body("POST", "/api/v1/agent/delete"));
 }
+
+#[test]
+fn the_agents_own_tools_that_do_what_a_gated_call_does_are_rows_and_the_rest_are_free() {
+    for tool in ["Bash", "PowerShell", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"] {
+        assert!(harness_row(tool).is_some(), "{tool}");
+    }
+    for free in ["Read", "Grep", "Glob", "TodoWrite", "Task", "mcp__agentmux__Message"] {
+        assert_eq!(harness_row(free), None, "{free}");
+    }
+    let matcher = harness_matcher();
+    assert!(matcher.starts_with("^(") && matcher.ends_with(")$") && matcher.contains("Write|Edit"), "{matcher}");
+}
+
+#[test]
+fn a_marked_agents_harness_call_is_refused_on_enforce_counted_on_shadow_and_ignored_when_off() {
+    proven_not("gate-test-harness");
+    assert!(check_harness(GateMode::Enforce, "gate-test-harness", "Bash", "d1", "Bash command=ls", 10));
+    assert!(!check_harness(GateMode::Shadow, "gate-test-harness", "Bash", "d1", "Bash command=ls", 10));
+    assert!(!check_harness(GateMode::Off, "gate-test-harness", "Bash", "d1", "Bash command=ls", 10));
+    assert!(!check_harness(GateMode::Enforce, "gate-test-harness", "Read", "d2", "Read", 10), "a free tool");
+    assert!(!check_harness(GateMode::Enforce, "gate-test-harness-unmarked", "Bash", "d1", "Bash command=ls", 10), "an agent no message marked");
+}
+
+#[test]
+fn a_refused_harness_call_waits_on_the_panel_and_an_allow_lets_that_call_through_once() {
+    use crate::backend::turn_gate_panel as panel;
+    proven_not("gate-test-harness-allow");
+    let block = "gate-test-harness-allow";
+    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 10));
+    let calls = panel::view(block).calls;
+    assert_eq!((calls.len(), calls[0].row.as_str(), calls[0].summary.as_str()), (1, "Harness.write", "Write file_path=/a"));
+    assert_eq!(panel::answer(block, panel::Answer::Allow, &calls[0].id, 20), "answered");
+    assert!(!check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 30), "the call the person allowed");
+    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 31), "once");
+    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-2", "Write file_path=/b", 32), "another call");
+    assert!(mark_of(block).is_some(), "an allow does not lift the mark");
+}

@@ -787,6 +787,8 @@ declared_routes! {
     // agent whose Personal Memory is delivered.
     POST "/api/v1/agent/memory/session-start/part", Never => memory_delivery_handlers::handle_session_start_part;
     POST "/api/v1/agent/memory/session-start/ack", Never => memory_delivery_handlers::handle_session_start_ack;
+    // An agent's own tools (a shell, a write, a fetch) ask the turn gate before they run: called by `agentmux-bashwrap gate`.
+    POST "/api/v1/agent/turn-gate/check", Never => super::turn_gate_layer::handle_check;
     GET "/api/v1/agent/preset/list" => handle_agent_preset_list;
     GET "/api/v1/agent/preset/get" => handle_agent_preset_get;
     GET "/api/v1/agent/identity/accounts" => handle_agent_identity_accounts;

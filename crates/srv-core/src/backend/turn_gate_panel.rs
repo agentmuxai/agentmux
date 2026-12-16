@@ -32,7 +32,7 @@ const MAX_CALLS: usize = 12;
 /// How much of a call's words the panel shows.
 const SUMMARY_CHARS: usize = 160;
 /// The fields of a call's body that say what it is about; the panel shows these and never the rest.
-const SUMMARY_KEYS: &[&str] = &["agent_id", "agentid", "id", "name", "to", "target", "command", "cmd", "url", "host", "scope", "title"];
+const SUMMARY_KEYS: &[&str] = &["agent_id", "agentid", "id", "name", "to", "target", "command", "cmd", "url", "host", "scope", "title", "file_path", "notebook_path", "query"];
 
 /// One call the gate refused, as the panel draws it.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq, ts_rs::TS)]
@@ -149,6 +149,11 @@ pub fn summarize(path: &str, body: &[u8]) -> String {
         }
     }
     words.join(" ").chars().take(SUMMARY_CHARS).collect()
+}
+
+/// Words for the person that a caller wrote about its own call, cut and cleaned as [`summarize`]'s are.
+pub fn clean_words(words: &str) -> String {
+    words.chars().map(|c| if c.is_control() { ' ' } else { c }).take(SUMMARY_CHARS).collect()
 }
 
 /// The panel of the agent in `block_id` as it stands.

@@ -101,6 +101,17 @@
   ],
   "window_before_vs_after_native": [
     {
+      "path": ".claude/settings.json",
+      "differs": [
+        "/hooks/PreToolUse/0/hooks/0/command",
+        "/hooks/PreToolUse/0/matcher",
+        "/hooks/PreToolUse/1/hooks/0/command",
+        "/hooks/PreToolUse/1/hooks/0/type",
+        "/hooks/PreToolUse/1/matcher"
+      ],
+      "why": "The turn gate's hook: an agent's own shell, writes and fetches ask srv before they run (the window's old TypeScript builder wrote only the hooks that existed then)."
+    },
+    {
       "path": "CLAUDE.md",
       "differs": [
         "(preamble)"
@@ -109,6 +120,17 @@
     }
   ],
   "window_before_vs_after_container": [
+    {
+      "path": ".claude/settings.json",
+      "differs": [
+        "/hooks/PreToolUse/0/hooks/0/command",
+        "/hooks/PreToolUse/0/matcher",
+        "/hooks/PreToolUse/1/hooks/0/command",
+        "/hooks/PreToolUse/1/hooks/0/type",
+        "/hooks/PreToolUse/1/matcher"
+      ],
+      "why": "The turn gate's hook: an agent's own shell, writes and fetches ask srv before they run (the window's old TypeScript builder wrote only the hooks that existed then)."
+    },
     {
       "path": "CLAUDE.md",
       "differs": [
