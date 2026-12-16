@@ -606,9 +606,9 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
     };
     try {
         // A provider with only a key (OpenRouter) has no sign-in to run: the panel's key box is the whole flow, and saving
-        // a key (or Cancel) ends it, as it ends a sign-in.
+        // a key (or Cancel) ends it, as it ends a sign-in. No step is reported: the footer keeps saying "Sign-in required"
+        // rather than "Checking authentication", which nothing is doing.
         if (choice?.keyOnly) {
-            step({ step: "cli-ready" });
             while (!isCancelled(c)) await sleep(300);
             return;
         }
