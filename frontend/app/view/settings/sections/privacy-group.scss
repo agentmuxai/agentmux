@@ -1,0 +1,32 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// A narrow Settings pane: the row's name keeps the row's width and the Limited / Trusted / Private choice goes under it,
+// the three options sharing the line, instead of the name shrinking beside a control that keeps its width (a long name
+// ran over the first option) or the options wrapping onto a second line.
+@mixin stacked-level {
+    .setting-row:has(.privacy-level) .ui-field-control.ui-field-control {
+        flex: 1 1 100%;
+        align-items: stretch;
+    }
+
+    .privacy-level {
+        display: flex;
+        flex-wrap: nowrap;
+        width: 100%;
+
+        .ui-segmented-option {
+            flex: 1 1 0;
+            min-width: 0;
+            padding-inline: var(--space-1);
+        }
+    }
+}
+
+@container settings (max-width: 479px) {
+    @include stacked-level;
+}
+
+@container setting-row (max-width: 447px) {
+    @include stacked-level;
+}

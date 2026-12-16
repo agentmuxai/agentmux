@@ -7,6 +7,7 @@ import { settingsAtom } from "@/app/store/global";
 import { For, type JSX } from "solid-js";
 
 import { SectionHeader, set, SettingRow } from "../settings-controls";
+import "./privacy-group.scss";
 import { PRIVACY_LEVELS, PRIVACY_SUBJECTS, privacyShown, type PrivacyLevel } from "./privacy-settings";
 
 const s = () => settingsAtom() ?? ({} as any);
@@ -35,6 +36,7 @@ export function PrivacyGroup(): JSX.Element {
                         description={subject.entry.description}
                         control={
                             <SegmentedControl
+                                class="privacy-level"
                                 ariaLabel={subject.entry.label}
                                 value={privacyShown(s()[subject.key], subject.defaultLevel)}
                                 options={PRIVACY_LEVELS.map((l) => ({ value: l, label: label(l) }))}
