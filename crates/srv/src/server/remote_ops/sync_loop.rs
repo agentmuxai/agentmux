@@ -114,7 +114,7 @@ fn plans(store: &Store, wan: &WanIdentityStore) -> Result<Vec<Plan>, String> {
     if !any {
         return Ok(Vec::new());
     }
-    sync_ops::with_ctx(store, wan, None, |ctx: &mut Ctx| {
+    sync_ops::with_ctx(store, wan, false, |ctx: &mut Ctx| {
         if !ctx.active {
             return Vec::new();
         }
@@ -227,6 +227,8 @@ async fn sync_once(state: &AppState, last: &mut HashMap<(String, String), Last>)
 fn report(target: &Target, r: &Round) {
     if let Ended::Removed { by } = &r.ended {
         tracing::warn!(collection = %target.collection, peer = %target.host, removed_by = %by, "sync: this machine was removed from a collection");
+    } else if r.rewound {
+        tracing::warn!(collection = %target.collection, peer = %target.host, "sync: the peer holds more of this machine's own records than this machine does; it looks restored from a backup");
     } else if r.changed() {
         tracing::info!(collection = %target.collection, peer = %target.host, pulled = r.pulled, pushed = r.pushed, entries = r.entries_taken + r.entries_given, keys = r.keys_taken, "sync: a round with another machine");
     } else if !matches!(r.ended, Ended::Synced) {
@@ -256,7 +258,7 @@ struct Mine<'a> {
 
 impl Session for Mine<'_> {
     fn with<R>(&mut self, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
-        sync_ops::with_ctx(self.store, self.wan, None, f).map_err(|e| e.message)
+        sync_ops::with_ctx(self.store, self.wan, false, f).map_err(|e| e.message)
     }
 }
 

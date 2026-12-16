@@ -41,8 +41,9 @@ pub const MAX_ENTRIES: usize = 16;
 pub const MAX_PENDING: usize = 16;
 /// How long a join waits for a person before it is dropped (the machine asks again).
 pub const PENDING_TTL_MS: i64 = 24 * 60 * 60 * 1000;
-/// Kinds of collection whose joins may go ahead without a person confirming (a Vault never does yet).
-pub const AUTO_JOIN_KINDS: [&str; 1] = ["kanban"];
+/// Kinds of collection whose joins may go ahead without a person confirming, when the caller is proven (the account, or a
+/// pairing as the person's own machine: never a pin's age).
+pub const AUTO_JOIN_KINDS: [&str; 2] = ["kanban", "vault"];
 
 /// The most bytes of JSON params a sync op takes: a batch at its largest as base64, its headers, and what is around
 /// them. A record too large for a push is pulled by the peer instead (an answer is not held to this).
@@ -92,9 +93,8 @@ pub struct Me<'a> {
     pub private: &'a [u8; 32],
 }
 
-/// Whether a machine asking to join is proven enough for a join without a person: pinned here for at least a minimum
-/// age, listed in the account's directory, and hosted by an install whose certificate chain is the one remote writes
-/// already require. The transport supplies it.
+/// Whether a machine asking to join is proven enough for a join without a person: the account's directory lists its
+/// install, or it was paired as the person's own machine (never a pin's age). The transport supplies it.
 pub trait Proof {
     fn auto_proven(&self, machine: &str) -> bool;
 }

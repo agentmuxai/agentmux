@@ -97,6 +97,21 @@ fn round(asker: &mut Node, host: &mut Node) -> Round {
 }
 
 #[test]
+fn a_peer_holding_more_of_a_machines_own_records_than_it_does_means_it_was_restored() {
+    let (mut a, mut b, _) = three("kanban");
+    b.write(C, "task.1", "one");
+    b.write(C, "task.2", "two");
+    assert!(!round(&mut b, &mut a).rewound, "an ordinary round is not a restore");
+    // b comes back from a backup that held none of its own later records; a still holds them.
+    b.conn.execute("DELETE FROM db_sync_log WHERE collection = ?1 AND origin = ?2", rusqlite::params![C, b.id]).unwrap();
+    assert!(round(&mut b, &mut a).rewound);
+    let theirs = log::Vector::from([("m".to_string(), 3u64)]);
+    assert!(log::rewound("m", &log::Vector::from([("m".to_string(), 1u64)]), &theirs));
+    assert!(!log::rewound("m", &theirs, &theirs));
+    assert!(!log::rewound("m", &theirs, &log::Vector::new()), "a peer that holds none of ours is not a restore");
+}
+
+#[test]
 fn machines_that_wrote_apart_hold_the_same_after_one_round() {
     let (mut a, mut b, _) = three("kanban");
     a.write(C, "task.1", "from a");
