@@ -1404,3 +1404,32 @@
     margin: 0 0 var(--space-2);
     overflow-wrap: anywhere;
 }
+
+// A Vault that arrived: the line of where it came from, its explanation, the Stop button and the question that button opens, set
+// apart by a small gap (the macOS look check: no gap between them). The button keeps its own width.
+.vault-sharing--replica {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+
+    > button {
+        align-self: flex-start;
+    }
+}
+
+// The card for a Vault that arrived: in a narrow pane its buttons drop under the text and wrap, so the text keeps its width
+// (the Linux look check: a one-letter-wide column and a button cut at the edge at 320 px).
+.ui-notice.vault-arrival-card {
+    flex-wrap: wrap;
+
+    .ui-notice-body {
+        flex: 1 1 12rem;
+    }
+
+    // The actions may be narrower than their buttons side by side, so the second drops to its own row.
+    .ui-notice-actions {
+        flex: 0 1 auto;
+        flex-wrap: wrap;
+        max-width: 100%;
+    }
+}
