@@ -385,6 +385,68 @@ describe("MoveInView dry run", () => {
         expect(container.textContent).toContain("0 of 1 chosen");
     });
 
+    // #50119: a grouping still in flight when the person starts over ("Run again") must not restore the old
+    // plan's map when its response lands — the new plan would show old sessions and hide its grouping button.
+    it("drops a grouping response that lands after a reset", async () => {
+        status = { ok: true, inventory: null };
+        const grouped = {
+            version: 1,
+            planId: "1-2",
+            updatedMs: 1,
+            domains: [
+                {
+                    id: "d-1",
+                    name: "Site",
+                    key: "/w/site",
+                    folders: ["/w/site"],
+                    sessions: [
+                        { tool: "claude_code", sessionId: "s1", path: "/p", cwd: "/w/site", startedMs: 1, endedMs: 2, messages: 3 },
+                    ],
+                    firstMs: 1,
+                    lastMs: 2,
+                    confidence: "clear",
+                    private: false,
+                    skipped: false,
+                },
+            ],
+        };
+        let answerGrouping!: (body: unknown) => void;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            if (u.endsWith("/api/v1/move-in/domains")) {
+                return new Promise((resolve) => {
+                    answerGrouping = (body) => resolve({ ok: true, json: () => Promise.resolve(body) });
+                });
+            }
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByText("Group my work"));
+        await settle();
+        // Start over and finish a new dry run while the grouping is still in flight (the new run resets the
+        // map too), then let the old plan's response land last.
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        answerGrouping({ ok: true, domains: grouped });
+        await settle();
+        await settle();
+        expect(container.querySelector(".move-in-domain-name")).toBeNull();
+        expect(getByText("Group my work")).toBeTruthy();
+    });
+
     it("shows a team failure in the team section, not only at the top of the pane", async () => {
         status = { ok: true, inventory: INVENTORY, domains: null, team: null };
         const grouped = {

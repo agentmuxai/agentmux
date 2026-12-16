@@ -505,31 +505,48 @@ function useDomains(planId: () => string) {
     const [state, setState] = createSignal<DomainState | null>(null);
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
+    // A request made for a plan that has since been replaced must not land: reset() (Run again / a fresh dry
+    // run) clears the map, but a grouping or edit still in flight would otherwise restore the old plan's map
+    // over the new plan — showing old sessions while edits go to the new plan id (#50119). Each request stamps
+    // the generation and plan id it was made for; only a response still matching both is applied.
+    let generation = 0;
     const build = async () => {
+        const gen = generation;
+        const forPlan = planId();
+        const current = () => gen === generation && planId() === forPlan;
         setBusy(true);
         setError(null);
         try {
-            setState(await loadDomains(planId()));
+            const domains = await loadDomains(forPlan);
+            if (current()) setState(domains);
         } catch (e) {
-            setError(String(e instanceof Error ? e.message : e));
+            if (current()) setError(String(e instanceof Error ? e.message : e));
         } finally {
-            setBusy(false);
+            if (current()) setBusy(false);
         }
     };
     const edit = async (change: DomainEdit): Promise<boolean> => {
+        const gen = generation;
+        const forPlan = planId();
+        const current = () => gen === generation && planId() === forPlan;
         try {
-            setState(await editDomains(planId(), change));
+            const domains = await editDomains(forPlan, change);
+            if (!current()) return false;
+            setState(domains);
             setError(null);
             return true;
         } catch (e) {
-            setError(String(e instanceof Error ? e.message : e));
+            if (current()) setError(String(e instanceof Error ? e.message : e));
             return false;
         }
     };
-    // A new plan (or a reset) starts clean: the old plan's failure must not show inside the new plan's section.
+    // A new plan (or a reset) starts clean: the old plan's failure must not show inside the new plan's section,
+    // and anything still in flight for the old plan is dropped when it lands.
     const reset = () => {
+        generation += 1;
         setState(null);
         setError(null);
+        setBusy(false);
     };
     return { state, setState, busy, error, build, edit, reset };
 }
