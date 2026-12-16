@@ -5,7 +5,7 @@ use super::*;
 use crate::backend::memory::dream_runner::End;
 use crate::backend::memory::lessons_scope::{to_json, Range};
 use crate::backend::memory::native_files::agent_dream_account;
-use crate::server::app_api::dream_run::{run_next, Call, Settings};
+use crate::server::app_api::dream_run::{run_next, Call, Settings, Via};
 use crate::server::app_api::memory_write_impl;
 use serde_json::json;
 
@@ -50,28 +50,27 @@ async fn nothing_is_queued_while_lessons_are_off() {
     assert!(state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(AGENT), None, 10).unwrap().is_empty());
 }
 
-/// Lessons read conversations: a memory that dreams on the agent's own sign-in does not send them anywhere.
+/// Lessons read conversations: with no private cloud route to send them to, nothing is sent, whatever route the notes use.
 #[tokio::test]
-async fn a_lessons_dream_is_held_and_nothing_is_sent_unless_the_dreams_use_the_private_route() {
+async fn a_lessons_dream_is_held_and_nothing_is_sent_while_the_private_route_cannot_be_called() {
     let (_tmp, state) = seeded();
-    let id = queue_dream_scoped(&state, AGENT, trigger::LESSONS, &scope(), NOW).unwrap();
-    let settings = Settings { enabled: true, via: Via::Cli, ..Settings::default() };
-    let got = run_next(&state, &settings, NOW, |id| agent_dream_account(&state.mstore, id), must_not_be_called).await.unwrap();
-    assert_eq!(got, Some((id.clone(), End::Held(HELD_ROUTE.to_string()))));
-    let d = state.id_store.dream_get(&id).unwrap().unwrap();
-    assert_eq!((d.state.as_str(), d.hold_reason.as_str()), (dstate::HELD, HELD_ROUTE));
+    for via in [Via::Cli, Via::Bedrock] {
+        let id = queue_dream_scoped(&state, AGENT, trigger::LESSONS, &scope(), NOW).unwrap();
+        let settings = Settings { enabled: true, via, ..Settings::default() };
+        let got = run_next(&state, &settings, NOW, |id| agent_dream_account(&state.mstore, id), must_not_be_called).await.unwrap();
+        assert_eq!(got, Some((id.clone(), End::Held(HELD_ROUTE.to_string()))));
+        let d = state.id_store.dream_get(&id).unwrap().unwrap();
+        assert_eq!((d.state.as_str(), d.hold_reason.as_str()), (dstate::HELD, HELD_ROUTE));
+    }
 }
 
 #[tokio::test]
-async fn a_lessons_dream_whose_messages_cannot_be_read_is_held_with_the_reason_and_nothing_is_sent() {
+async fn a_lessons_dream_whose_messages_cannot_be_read_says_so() {
     let (_tmp, state) = seeded();
-    let id = queue_dream_scoped(&state, AGENT, trigger::LESSONS, &scope(), NOW).unwrap();
-    let settings = Settings { enabled: true, via: Via::Bedrock, ..Settings::default() };
-    let got = run_next(&state, &settings, NOW, |id| agent_dream_account(&state.mstore, id), must_not_be_called).await.unwrap();
-    let Some((got_id, End::Held(why))) = got else { panic!("not held: {got:?}") };
-    assert_eq!(got_id, id);
+    let mut d = Dream::queued("l2", memory_kind::PERSONAL, AGENT, trigger::LESSONS, NOW);
+    d.scope = scope();
+    let why = read_sources(&state, &d).unwrap_err();
     assert!(why.contains("none of the messages"), "{why}");
-    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, dstate::HELD);
 }
 
 #[tokio::test]
