@@ -6,8 +6,11 @@
 //! required a certificate from an install this machine trusts. The caller the layer sees is that install's id: the
 //! member of a collection is the install that holds this computer's sync lock, so a request is answered only while this
 //! install holds it, and only for a caller that is a current member of the collection it names. Nothing here
-//! sends anything or reaches the relay. A join waits for a person unless the collection allows it; the collection's keys
+//! sends anything or reaches the relay. A collection is served from the store that holds it: the shared store for the Kanban, the
+//! identity store (where the Vault lives) for a Vault. A join waits for a person unless the collection allows it; the collection's keys
 //! reach a member sealed to its box key and never otherwise.
+
+use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -16,9 +19,11 @@ use serde_json::Value;
 use super::{AppState, RemoteCaller, RemoteRefusal, RemoteResult};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
-use crate::backend::user_sync::adapter::Adapter;
+use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::kanban::KanbanAdapter;
+use crate::backend::vault::sync_adapter::VaultSource;
+use crate::backend::vault::sync_capture;
 use crate::backend::user_sync::lock::{self, Lock, LEASE_MS};
 use crate::backend::user_sync::keys::{SqlKeys, StoreKeys};
 use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, Me, MembersAns, MembersReq, OpError, Proof, PullAns, PullReq, PushAns, PushReq};
@@ -117,6 +122,46 @@ fn exec<Req, Ans>(
     with_ctx(store, wan, proven, |ctx| run(ctx, machine, req).map_err(refusal))?
 }
 
+/// The stores a collection can live in: the shared store, which holds the Kanban's, and the identity store, which holds the
+/// Vault (and its sync log, because a Vault's merge reads the log over the Vault's own connection). One entry when they are the
+/// same store.
+pub(super) fn stores(state: &AppState) -> Vec<Arc<Store>> {
+    let mut out = vec![state.id_store.clone()];
+    if !Arc::ptr_eq(&state.id_store, &state.identity_store) {
+        out.push(state.identity_store.clone());
+    }
+    out
+}
+
+/// Whether `store` has the sync layer's tables at all: a store that never held a collection is not asked about one.
+pub(super) fn has_sync_tables(store: &Store) -> bool {
+    let Ok(conn) = store.conn().lock() else { return false };
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_sync_collections')", [], |r| r.get(0)).unwrap_or(false)
+}
+
+/// Whether `store` holds the collection `id`.
+fn holds(store: &Store, id: &str) -> bool {
+    has_sync_tables(store) && store.conn().lock().is_ok_and(|conn| conn.query_row("SELECT EXISTS (SELECT 1 FROM db_sync_collections WHERE id = ?1)", [id], |r| r.get(0)).unwrap_or(false))
+}
+
+/// The store that holds `collection`: the one a request names it in. A collection no store holds is answered by the shared
+/// store, as a collection it does not have.
+fn store_for(stores: &[Arc<Store>], collection: Option<&str>) -> Arc<Store> {
+    collection.and_then(|c| stores.iter().find(|s| holds(s, c))).unwrap_or(&stores[0]).clone()
+}
+
+/// What every op reads before it runs: a caller with a certificate, the request, this machine's identity, whether the caller is
+/// proven to be the person's own machine, and the caller's id.
+async fn prelude<Req: DeserializeOwned>(state: &AppState, caller: &RemoteCaller, op: &'static str, params: Value) -> Result<(Req, Arc<WanIdentityStore>, bool, String), RemoteRefusal> {
+    if caller.instance_id.is_empty() {
+        return Err(RemoteRefusal::new("needs_certificate", format!("{op} is answered only for an install that showed a certificate")));
+    }
+    let req: Req = parse(op, params)?;
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| failed("this install has no identity yet"))?;
+    let proven = proves_the_person(&instance_trust(state, &caller.instance_id).await);
+    Ok((req, wan, proven, caller.instance_id.clone()))
+}
+
 async fn run<Req, Ans>(
     state: &AppState,
     caller: &RemoteCaller,
@@ -128,30 +173,43 @@ where
     Req: DeserializeOwned + Send + 'static,
     Ans: Serialize + Send + 'static,
 {
-    if caller.instance_id.is_empty() {
-        return Err(RemoteRefusal::new("needs_certificate", format!("{op} is answered only for an install that showed a certificate")));
-    }
-    let req: Req = parse(op, params)?;
-    let store = state.id_store.clone();
-    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| failed("this install has no identity yet"))?;
-    let proven = proves_the_person(&instance_trust(state, &caller.instance_id).await);
-    let machine = caller.instance_id.clone();
-    let answer = tokio::task::spawn_blocking(move || exec(&store, &wan, &machine, proven, req, f))
+    let collection = params.get("collection").and_then(Value::as_str).map(str::to_string);
+    let (req, wan, proven, machine) = prelude::<Req>(state, caller, op, params).await?;
+    let stores = stores(state);
+    let answer = tokio::task::spawn_blocking(move || exec(&store_for(&stores, collection.as_deref()), &wan, &machine, proven, req, f))
         .await
         .map_err(|e| failed(format!("{op} did not finish: {e}")))??;
     serde_json::to_value(answer).map_err(failed)
 }
 
-/// The adapter for a collection's kind, or none for a kind this build does not merge.
-pub(super) fn adapter_for(kind: &str) -> Option<Box<dyn Adapter>> {
+/// Where a collection's kind gets its adapter, or none for a kind this build does not merge. A Vault's adapter reads the
+/// store a step holds, so it is built by the step (`AdapterSource`), not here.
+pub(super) fn source_for(kind: &str) -> Option<Box<dyn AdapterSource>> {
     match kind {
         "kanban" => Some(Box::new(KanbanAdapter)),
+        sync_capture::KIND => Some(Box::new(VaultSource)),
         _ => None,
     }
 }
 
+/// What this machine holds of the named collections, from every store that can hold one.
 pub(super) async fn hello(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
-    run(state, caller, "sync.hello", params, |ctx, who, req: HelloReq| Ok(HelloAns { held: ops::hello(ctx, who, &req.collections)? })).await
+    let (req, wan, proven, machine) = prelude::<HelloReq>(state, caller, "sync.hello", params).await?;
+    let stores = stores(state);
+    let answer = tokio::task::spawn_blocking(move || -> Result<HelloAns, RemoteRefusal> {
+        let mut held = Vec::new();
+        for (at, store) in stores.iter().enumerate() {
+            // The shared store is always asked, as it was before; another is asked only if it holds collections.
+            if at > 0 && !has_sync_tables(store) {
+                continue;
+            }
+            held.extend(exec(store, &wan, &machine, proven, (), |ctx, who, ()| ops::hello(ctx, who, &req.collections))?);
+        }
+        Ok(HelloAns { held })
+    })
+    .await
+    .map_err(|e| failed(format!("sync.hello did not finish: {e}")))??;
+    serde_json::to_value(answer).map_err(failed)
 }
 
 pub(super) async fn pull(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
@@ -163,8 +221,9 @@ pub(super) async fn push(state: &AppState, caller: &RemoteCaller, params: Value)
         // The lock and membership first: a caller that fails them is not told what kind of collection it is.
         ops::admit(ctx, &req.collection, who)?;
         let kind = ops::kind_of(ctx.conn, &req.collection).map_err(|_| OpError::NotMember)?;
-        let adapter = adapter_for(&kind).ok_or(OpError::Bad)?;
-        ops::push(ctx, who, &req, adapter.as_ref())
+        let source = source_for(&kind).ok_or(OpError::Bad)?;
+        let conn = ctx.conn;
+        source.as_ref().using(conn, |adapter| ops::push(ctx, who, &req, adapter))
     })
     .await
 }

@@ -16,13 +16,32 @@ use super::sync_activity;
 use super::sync_grant;
 use super::sync_merge::{self, Change, Decision, Held, Side as Chose};
 use super::sync_seal::Version;
-use crate::backend::user_sync::adapter::{Adapter, Merge, Side};
+use super::versions::PENDING;
+use crate::backend::user_sync::adapter::{Adapter, AdapterSource, Merge, Side};
 use crate::backend::user_sync::record::Header;
 
 /// Whether an entry is being rotated on this machine: a new value is waiting to be confirmed, and no sync may overwrite
 /// it (spec 6.3). The Vault's store answers this; the layer does not know.
 pub trait Rotations {
     fn rotating(&self, record: &str) -> bool;
+}
+
+/// The Vault's rotations as the store holds them, read over the layer's own connection (the log is the store's connection, so
+/// a step that holds it cannot ask the store again): an entry is rotating while one of its versions waits to be confirmed.
+/// A record names its entry by a link id. A read that fails counts as rotating, so nothing is written over an entry whose
+/// state is not known.
+pub struct SqlRotations<'a>(pub &'a Connection);
+
+impl Rotations for SqlRotations<'_> {
+    fn rotating(&self, record: &str) -> bool {
+        self.0
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM db_vault_versions WHERE state = ?2 AND entry_id IN                  (SELECT entry_id FROM db_vault_link_ids WHERE link_id = ?1 UNION SELECT entry_id FROM db_vault_link_aliases WHERE link_id = ?1))",
+                params![record, PENDING],
+                |r| r.get(0),
+            )
+            .unwrap_or(true)
+    }
 }
 
 /// What a record of a Vault's collection is, by its id. One collection holds all three, and each has its own rule.
@@ -52,6 +71,16 @@ impl Kind {
 pub struct VaultAdapter<'a> {
     pub conn: &'a Connection,
     pub rotations: &'a dyn Rotations,
+}
+
+/// Where a round gets the Vault's adapter: built over the connection of the step that needs it, with the rotations read
+/// from the same connection. This is what the loop and the `sync.push` handler use for a collection of the Vault's kind.
+pub struct VaultSource;
+
+impl AdapterSource for VaultSource {
+    fn with(&self, conn: &Connection, f: &mut dyn FnMut(&dyn Adapter)) {
+        f(&VaultAdapter { conn, rotations: &SqlRotations(conn) })
+    }
 }
 
 /// Every version of `record` this machine knows, from any origin: the ones its log holds, and the ones those say they
@@ -115,3 +144,7 @@ impl Adapter for VaultAdapter<'_> {
 #[cfg(test)]
 #[path = "sync_adapter_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sync_source_tests.rs"]
+mod source_tests;
