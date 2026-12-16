@@ -70,7 +70,11 @@ fn hex(bytes: &[u8]) -> String {
 impl Header {
     /// The bytes the origin signs: every field, and a digest of the sealed body.
     fn material(&self, body: &[u8]) -> String {
-        let digest = hex(&Sha256::digest(body));
+        self.material_with(&hex(&Sha256::digest(body)))
+    }
+
+    /// The same, from the digest of the body (hex) in place of the body.
+    fn material_with(&self, digest: &str) -> String {
         let base = match &self.base {
             None => ["0".to_string(), String::new(), String::new(), String::new()],
             Some(b) => ["1".to_string(), b.wall_ms.to_string(), b.counter.to_string(), b.machine.clone()],
@@ -91,19 +95,20 @@ impl Header {
             self.epoch.to_string(),
             (self.tombstone as u8).to_string(),
             self.size.to_string(),
-            digest,
+            digest.to_string(),
         ])
         .collect::<Vec<String>>()
         .join(&SEP.to_string())
     }
 
-    fn well_formed(&self, body: &[u8]) -> bool {
+    /// Whether the text fields are fit to be signed: none is empty or holds the separator.
+    fn fields_clean(&self) -> bool {
         let clean = |s: &str| !s.is_empty() && !s.contains(SEP);
-        clean(&self.collection)
-            && clean(&self.record)
-            && clean(&self.origin)
-            && clean(&self.version.machine)
-            && self.base.as_ref().map_or(true, |b| clean(&b.machine))
+        clean(&self.collection) && clean(&self.record) && clean(&self.origin) && clean(&self.version.machine) && self.base.as_ref().map_or(true, |b| clean(&b.machine))
+    }
+
+    fn well_formed(&self, body: &[u8]) -> bool {
+        self.fields_clean()
             && self.size == body.len() as u64
             && self.size <= MAX_RECORD_BYTES
             && (!self.tombstone || body.is_empty())
@@ -153,6 +158,31 @@ impl Record {
             return Map::new();
         };
         map
+    }
+}
+
+/// What shows that an origin signed a record, without the record's body: the header, the signature and the digest of the body that the
+/// signature covers. A machine that has let go of records keeps this of the last one, as the reason for what it says it let go of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proof {
+    pub header: Header,
+    pub sig: String,
+    pub digest: String,
+}
+
+impl Proof {
+    pub fn of(rec: &Record) -> Proof {
+        Proof { header: rec.header.clone(), sig: rec.sig.clone(), digest: hex(&Sha256::digest(&rec.body)) }
+    }
+
+    /// Whether the origin, whose signing key is `public`, signed this header with a body of this digest.
+    pub fn verify(&self, public: &[u8; 32]) -> bool {
+        self.header.fields_clean()
+            && self.header.version.machine == self.header.origin
+            && self.header.size <= MAX_RECORD_BYTES
+            && self.digest.len() == 64
+            && self.digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && ed25519_verify_b64(public, &self.header.material_with(&self.digest), &self.sig)
     }
 }
 

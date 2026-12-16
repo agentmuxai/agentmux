@@ -3,7 +3,7 @@
 //
 //! Letting go of what the log no longer needs (SPEC_VAULT_SYNC_WITH_CONSENT section 5). A record's signature covers its body, so a
 //! superseded record cannot be blanked and a row cannot be dropped without a hole in its origin's sequence. The hole is named instead:
-//! the *floor* of an origin is the highest sequence of it that was let go, and what a machine holds of an origin (`log::vector`,
+//! the *floor* of an origin is the highest sequence of it that was let go of, and what a machine holds of an origin (`log::vector`,
 //! `log::have`) is the larger of its highest row and its floor.
 //!
 //! - A row is let go of once it is no record's state and every member of the collection has said (by the vector it asked with) that it
@@ -11,14 +11,17 @@
 //!   word is dropped, and a member that has said nothing holds everything back.
 //! - A machine that lacks rows below a floor (it joined, or was restored) is told the floor with the records: a floor only moves up, and
 //!   only as far as records it holds or was sent in the same answer verify to. A floor that claims more is refused and recorded, as a fork
-//!   is. A machine's own origin is the exception: it is the only writer of it, so it may go on from what the others held.
+//!   is, and so is one near the top of the number range.
+//! - A machine's own origin is the exception to "as far as records reach": it goes on from what the others held of it, but only on the
+//!   signed header of its own record that the peer let go of last (a [`Proof`], checked against the machine's own key), never on a bare
+//!   number, so no member can move its next sequence where it likes.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::log::{self, Pins, Vector};
-use super::record::Record;
+use super::record::{Proof, Record};
 use super::vault_keys::overwriting;
 
 pub(super) const SCHEMA: &str = "
@@ -26,6 +29,7 @@ pub(super) const SCHEMA: &str = "
         collection TEXT NOT NULL,
         origin     TEXT NOT NULL,
         floor      INTEGER NOT NULL,
+        proof      TEXT,
         PRIMARY KEY (collection, origin)
     );
     CREATE TABLE IF NOT EXISTS db_sync_peer_ack (
@@ -38,6 +42,9 @@ pub(super) const SCHEMA: &str = "
 
 /// The most rows one sweep lets go of.
 const SWEEP_ROWS: usize = 500;
+
+/// The highest floor taken: sequences are stored as signed numbers, and one this high leaves no room to go on.
+const MAX_FLOOR: u64 = (i64::MAX as u64) - (1 << 32);
 
 /// The floor of `origin` in `collection`.
 pub fn floor(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<u64> {
@@ -57,41 +64,76 @@ pub fn raise_floor(conn: &Connection, collection: &str, origin: &str, to: u64) -
     Ok(())
 }
 
-/// The floors to state with `records`, an answer to `caller`: for each origin among them, its floor as far as the records reach (a floor
-/// above the highest sequence sent would claim what the asker cannot check), and the caller's own whole.
-pub fn floors_for(conn: &Connection, collection: &str, records: &[Record], caller: &str) -> rusqlite::Result<Vector> {
+/// Raises the floor of `origin` to the sequence of the record `proof` is of, which this machine has just let go of, and keeps the proof when
+/// it is the highest.
+fn raise_floor_proved(conn: &Connection, collection: &str, origin: &str, proof: &Proof) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO db_sync_floor (collection, origin, floor, proof) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (collection, origin) DO UPDATE SET
+             proof = CASE WHEN excluded.floor >= floor THEN excluded.proof ELSE proof END,
+             floor = MAX(floor, excluded.floor)",
+        params![collection, origin, proof.header.seq as i64, serde_json::to_string(proof).unwrap_or_default()],
+    )?;
+    Ok(())
+}
+
+/// The proof this machine kept of the last record of `origin` it let go of.
+fn proof_of(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<Option<Proof>> {
+    let text: Option<Option<String>> = conn
+        .query_row("SELECT proof FROM db_sync_floor WHERE collection = ?1 AND origin = ?2", params![collection, origin], |r| r.get(0))
+        .optional()?;
+    Ok(text.flatten().and_then(|t| serde_json::from_str(&t).ok()))
+}
+
+/// The floors to state with `records`, an answer to `caller`: for each other origin among them, its floor as far as the records reach (a
+/// floor above the highest sequence sent would claim what the asker cannot check). For the caller's own origin, the proof of its last
+/// record this machine let go of, in place of a number.
+pub fn floors_for(conn: &Connection, collection: &str, records: &[Record], caller: &str) -> rusqlite::Result<(Vector, Option<Proof>)> {
     let mut top = Vector::new();
     for r in records {
         let e = top.entry(r.header.origin.clone()).or_insert(0);
         *e = (*e).max(r.header.seq);
     }
-    let mut origins: BTreeSet<&str> = top.keys().map(String::as_str).collect();
-    origins.insert(caller);
     let mut out = Vector::new();
-    for origin in origins {
-        let f = floor(conn, collection, origin)?;
-        let stated = if origin == caller { f } else { f.min(top.get(origin).copied().unwrap_or(0)) };
+    for (origin, reach) in &top {
+        if origin == caller {
+            continue;
+        }
+        let stated = floor(conn, collection, origin)?.min(*reach);
         if stated > 0 {
-            out.insert(origin.to_string(), stated);
+            out.insert(origin.clone(), stated);
         }
     }
-    Ok(out)
+    Ok((out, proof_of(conn, collection, caller)?))
 }
 
 /// What an answer's floors come to once checked.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Claims {
-    /// The floors that may be used while the answer's records are applied, each no higher than what this machine holds or was sent of
-    /// its origin, with signatures that check.
+    /// The floors that may be used while the answer's records are applied: each other origin's, no higher than what this machine holds or
+    /// was sent of it with signatures that check, and this machine's own as far as its proof reaches.
     pub usable: Vector,
-    /// What the answer says of this machine's own origin: used once its records are in, and only from a last page.
+    /// How far the proof of this machine's own origin reaches: used once its records are in, and only from a last page.
     pub own: Option<u64>,
-    /// The origins whose floor claimed more than that: refused and recorded.
+    /// The origins whose floor was refused (and recorded): it claimed more than the above, or was near the top of the number range, or
+    /// this machine's own origin came without a proof of its own signature.
     pub inflated: Vec<String>,
 }
 
-/// Checks the floors an answer states against the records it sends. An inflated one is recorded (as a fork is) and not used.
-pub fn check_claims(conn: &Connection, collection: &str, records: &[Record], claimed: &Vector, pins: &Pins, me: &str, now_ms: i64) -> rusqlite::Result<Claims> {
+/// Checks the floors and the proof an answer states against the records it sends. A refused one is recorded (as a fork is) and not used.
+/// `own_private` is the seed of this machine's own signing key, which its own origin's proof is checked against.
+#[allow(clippy::too_many_arguments)]
+pub fn check_claims(
+    conn: &Connection,
+    collection: &str,
+    records: &[Record],
+    claimed: &Vector,
+    proof: Option<&Proof>,
+    pins: &Pins,
+    me: &str,
+    own_private: &[u8; 32],
+    now_ms: i64,
+) -> rusqlite::Result<Claims> {
     let mut sent = Vector::new();
     for r in records {
         if pins.get(&r.header.origin).is_some_and(|key| r.verify(key).is_ok()) {
@@ -100,19 +142,27 @@ pub fn check_claims(conn: &Connection, collection: &str, records: &[Record], cla
         }
     }
     let mut out = Claims::default();
+    let refuse = |origin: &str, stated: u64, out: &mut Claims| -> rusqlite::Result<()> {
+        log::record_floor_refused(conn, collection, origin, stated, now_ms)?;
+        out.inflated.push(origin.to_string());
+        Ok(())
+    };
     for (origin, stated) in claimed {
-        if origin == me {
-            // The only writer of its origin may go on from what the others held of it, so it is used as the records are applied.
-            out.own = Some(*stated);
-            out.usable.insert(origin.clone(), *stated);
-            continue;
-        }
+        // Its own origin is only ever taken on a proof, never on a number.
         let reach = sent.get(origin).copied().unwrap_or(0).max(log::have(conn, collection, origin)?);
-        if *stated > reach {
-            log::record_floor_refused(conn, collection, origin, *stated, now_ms)?;
-            out.inflated.push(origin.clone());
+        if origin == me || *stated > MAX_FLOOR || *stated > reach {
+            refuse(origin, *stated, &mut out)?;
         } else {
             out.usable.insert(origin.clone(), *stated);
+        }
+    }
+    if let Some(p) = proof {
+        let own_public = ed25519_dalek::SigningKey::from_bytes(own_private).verifying_key().to_bytes();
+        if p.header.origin == me && p.header.collection == collection && p.header.seq <= MAX_FLOOR && p.verify(&own_public) {
+            out.own = Some(p.header.seq);
+            out.usable.insert(me.to_string(), p.header.seq);
+        } else {
+            refuse(me, p.header.seq, &mut out)?;
         }
     }
     Ok(out)
@@ -196,20 +246,29 @@ pub fn compact(conn: &Connection, collection: &str, members: &[String], now_ms: 
     if doomed.is_empty() {
         return Ok(0);
     }
+    // The last row let go of for each origin is kept as a proof (header, signature and digest, no body) of the floor it makes.
+    let mut tops: BTreeMap<&str, u64> = BTreeMap::new();
+    for (origin, seq, _, _) in &doomed {
+        let top = tops.entry(origin.as_str()).or_insert(0);
+        *top = (*top).max(*seq);
+    }
+    let mut proofs: Vec<(&str, Proof)> = Vec::new();
+    for (origin, top) in &tops {
+        if let Some(rec) = log::get(conn, collection, origin, *top)? {
+            proofs.push((*origin, Proof::of(&rec)));
+        }
+    }
     // What is deleted is overwritten, so an old value does not stay on a free page.
     overwriting(conn, || {
         let tx = conn.unchecked_transaction()?;
-        let mut tops: BTreeMap<&str, u64> = BTreeMap::new();
         for (origin, seq, record, is_state) in &doomed {
             tx.execute("DELETE FROM db_sync_log WHERE collection = ?1 AND origin = ?2 AND seq = ?3", params![collection, origin, *seq as i64])?;
             if *is_state {
                 tx.execute("DELETE FROM db_sync_state WHERE collection = ?1 AND record = ?2", params![collection, record])?;
             }
-            let top = tops.entry(origin.as_str()).or_insert(0);
-            *top = (*top).max(*seq);
         }
-        for (origin, top) in tops {
-            raise_floor(&tx, collection, origin, top)?;
+        for (origin, proof) in &proofs {
+            raise_floor_proved(&tx, collection, origin, proof)?;
         }
         tx.commit()
     })?;

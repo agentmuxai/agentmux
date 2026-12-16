@@ -13,7 +13,8 @@ use super::members::{Change, Entry, Policy};
 use super::ops::{self, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 use super::ops_tests::{ended, node, three, Node, C, NOW};
 use super::ops::{Ctx, KeyDelivery};
-use super::record::Record;
+use super::hlc::Version;
+use super::record::{Header, Proof, Record};
 use super::members::Subject;
 use super::seal::KeyRing;
 use zeroize::Zeroizing;
@@ -260,7 +261,7 @@ impl PeerCalls for Answering<'_> {
     }
     fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
         match &self.pulled {
-            Some(records) => Ok(PullAns { records: records.clone(), more: false, epoch: 0, n: 3, floors: Default::default() }),
+            Some(records) => Ok(PullAns { records: records.clone(), more: false, epoch: 0, n: 3, floors: Default::default(), floor_proof: None }),
             None => self.inner.pull(req),
         }
     }
@@ -528,6 +529,7 @@ fn a_machine_restored_from_a_backup_takes_back_its_own_records_before_it_writes_
 struct Saying<'a> {
     inner: Link<'a>,
     floors: log::Vector,
+    proof: Option<Proof>,
 }
 
 impl PeerCalls for Saying<'_> {
@@ -543,6 +545,7 @@ impl PeerCalls for Saying<'_> {
     fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
         let mut ans = self.inner.pull(req)?;
         ans.floors = self.floors.clone();
+        ans.floor_proof = self.proof.clone();
         Ok(ans)
     }
     fn push(&mut self, req: &PushReq) -> Result<PushAns, CallError> {
@@ -550,8 +553,8 @@ impl PeerCalls for Saying<'_> {
     }
 }
 
-fn round_hearing(asker: &mut Node, host: &mut Node, floors: log::Vector) -> Round {
-    let mut l = Saying { inner: link(asker, host), floors };
+fn round_hearing(asker: &mut Node, host: &mut Node, floors: log::Vector, proof: Option<Proof>) -> Round {
+    let mut l = Saying { inner: link(asker, host), floors, proof };
     sync_collection(&mut Mine(asker), &mut l, C, &NewestWins)
 }
 
@@ -637,14 +640,14 @@ fn a_floor_that_claims_more_than_the_records_reach_is_refused_and_recorded_and_t
     let mut d = node(4);
     super::ops_tests::join(&mut a, &mut d, C, "kanban");
     let lie = log::Vector::from([(a.id.clone(), 50u64)]);
-    let r = round_hearing(&mut d, &mut a, lie);
+    let r = round_hearing(&mut d, &mut a, lie, None);
     assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
     assert!(r.refused.iter().any(|n| n == "gap"), "the record after the hole is not taken on a claim that fails: {:?}", r.refused);
     assert_eq!(d.vector(C).get(&a.id).copied().unwrap_or(0), 0, "the vector does not rise above what is held");
     assert_eq!(super::floor::floor(&d.conn, C, &a.id).unwrap(), 0);
     assert_eq!(log::forks(&d.conn, C).unwrap().len(), 1, "recorded once");
     // The same claim again is not recorded twice, and the honest answer after it is taken.
-    round_hearing(&mut d, &mut a, log::Vector::from([(a.id.clone(), 50u64)]));
+    round_hearing(&mut d, &mut a, log::Vector::from([(a.id.clone(), 50u64)]), None);
     assert_eq!(log::forks(&d.conn, C).unwrap().len(), 1);
     let r = round(&mut d, &mut a);
     assert!(r.refused.is_empty(), "{:?}", r.refused);
@@ -656,11 +659,11 @@ fn a_peer_that_does_not_state_floors_still_syncs_once_it_holds_what_was_let_go_o
     let (mut a, mut b, _c) = compacted();
     // b is a member that held everything; it ignores the field, as a version that does not know it does.
     a.write(C, "task.1", "newer");
-    let r = round_hearing(&mut b, &mut a, log::Vector::new());
+    let r = round_hearing(&mut b, &mut a, log::Vector::new(), None);
     assert_eq!(r.ended, Ended::Synced);
     assert!(r.refused.is_empty(), "{:?}", r.refused);
     assert_eq!(b.vector(C), a.vector(C));
-    let empty = PullAns { records: vec![], more: false, epoch: 0, n: 1, floors: Default::default() };
+    let empty = PullAns { records: vec![], more: false, epoch: 0, n: 1, floors: Default::default(), floor_proof: None };
     assert!(!serde_json::to_string(&empty).unwrap().contains("floors"), "an answer with no floors is the answer an older version sends");
     let older = r#"{"records":[],"more":false,"epoch":0,"n":1}"#;
     assert!(serde_json::from_str::<PullAns>(older).unwrap().floors.is_empty());
@@ -696,25 +699,79 @@ fn a_deleted_record_is_let_go_of_after_the_horizon_and_not_before() {
     assert_eq!(a.vector(C).get(&a.id), Some(&2));
 }
 
-#[test]
-fn a_machine_restored_from_a_backup_goes_on_from_what_the_others_held_of_it_even_when_they_let_go_of_all_of_it() {
+/// `b` wrote a record twice, `a` wrote it over, and `a` let go of both of `b`'s versions; then `b` came back from a backup that held none
+/// of its own records. Its peers hold two of them (as a number) and none as a row.
+fn restored() -> (Node, Node, Node) {
     let (mut a, mut b, mut c) = three("kanban");
     b.write(C, "task.1", "one");
     b.write(C, "task.1", "two");
     assert_eq!(round(&mut a, &mut b).ended, Ended::Synced);
-    // a writes the record over, so none of b's rows is its state any more.
     a.write(C, "task.1", "three");
     let_go(&mut a, &mut b, &mut c);
     assert!(!has_row(&a, &b.id, 1) && !has_row(&a, &b.id, 2));
     assert_eq!(a.vector(C).get(&b.id), Some(&2));
-    // b comes back from a backup that held none of its own records.
     b.conn.execute("DELETE FROM db_sync_log WHERE collection = ?1 AND origin = ?2", rusqlite::params![C, b.id]).unwrap();
     b.conn.execute("DELETE FROM db_sync_floor WHERE collection = ?1", [C]).unwrap();
+    (a, b, c)
+}
+
+#[test]
+fn a_machine_restored_from_a_backup_goes_on_from_what_the_others_held_of_it_even_when_they_let_go_of_all_of_it() {
+    let (mut a, mut b, _c) = restored();
     let r = round(&mut b, &mut a);
-    assert!(r.rewound && r.ended == Ended::Synced, "{r:?}");
+    assert!(r.rewound && r.ended == Ended::Synced && r.refused.is_empty(), "{r:?}");
     assert!(!log::is_held(&b.conn, C).unwrap(), "its writes are let go once it holds as many as the others do");
     assert_eq!(b.vector(C).get(&b.id), Some(&2));
     assert_eq!(b.write(C, "task.2", "after").header.seq, 3, "the next write does not reuse a sequence the others held");
     let r = round(&mut b, &mut a);
     assert!(r.refused.is_empty() && r.pushed == 1, "{r:?}");
+}
+
+#[test]
+fn a_floor_for_a_machines_own_records_without_the_signed_header_of_one_is_refused_and_does_not_move_its_sequence() {
+    let (mut a, mut b, _c) = restored();
+    let r = round_hearing(&mut b, &mut a, log::Vector::from([(b.id.clone(), 4_000_000_000u64)]), None);
+    assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
+    assert!(log::is_held(&b.conn, C).unwrap(), "it still holds its writes: nothing proved what the others held");
+    assert_eq!(b.vector(C).get(&b.id).copied().unwrap_or(0), 0);
+    assert_eq!(log::forks(&b.conn, C).unwrap().len(), 1);
+}
+
+#[test]
+fn a_header_of_a_machines_own_records_signed_by_another_key_is_refused() {
+    let (mut a, mut b, _c) = restored();
+    let bid = b.id.clone();
+    let header = |seq: u64| Header {
+        collection: C.to_string(),
+        record: "task.9".to_string(),
+        version: Version { wall_ms: NOW, counter: 0, machine: bid.clone() },
+        base: None,
+        origin: bid.clone(),
+        seq,
+        epoch: 0,
+        tombstone: false,
+        size: 0,
+    };
+    // Signed by a, naming b as the origin; and signed by b, but for another collection.
+    let by_a = Proof::of(&Record::sign(&a.private, header(50), Vec::new()).unwrap());
+    let r = round_hearing(&mut b, &mut a, log::Vector::new(), Some(by_a));
+    assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
+    let mut elsewhere = header(60);
+    elsewhere.collection = "board.other".to_string();
+    let by_b = Proof::of(&Record::sign(&b.private, elsewhere, Vec::new()).unwrap());
+    let r = round_hearing(&mut b, &mut a, log::Vector::new(), Some(by_b));
+    assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
+    assert!(log::is_held(&b.conn, C).unwrap());
+    assert_eq!(b.vector(C).get(&b.id).copied().unwrap_or(0), 0);
+    assert_eq!(log::forks(&b.conn, C).unwrap().len(), 2);
+}
+
+#[test]
+fn a_floor_near_the_top_of_the_number_range_is_refused_whoever_signed_it() {
+    let (mut a, _b, _c) = compacted();
+    let mut d = node(4);
+    super::ops_tests::join(&mut a, &mut d, C, "kanban");
+    let r = round_hearing(&mut d, &mut a, log::Vector::from([(a.id.clone(), u64::MAX - 5)]), None);
+    assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
+    assert_eq!(super::floor::floor(&d.conn, C, &a.id).unwrap(), 0);
 }

@@ -307,7 +307,7 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
             let mut stalled = false;
             let conn = ctx.conn;
             // The floors the peer states are used only as far as the records it sends (and what is held) reach.
-            let claims = floor::check_claims(conn, collection, &ans.records, &ans.floors, &pins, ctx.me.id, ctx.now_ms).map_err(db)?;
+            let claims = floor::check_claims(conn, collection, &ans.records, &ans.floors, ans.floor_proof.as_ref(), &pins, ctx.me.id, ctx.me.private, ctx.now_ms).map_err(db)?;
             for origin in &claims.inflated {
                 out.refuse(&Refused::Floor { origin: origin.clone() });
             }

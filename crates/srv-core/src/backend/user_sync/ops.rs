@@ -22,7 +22,7 @@ use super::floor;
 use super::hlc::Clock;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken};
-use super::record::{Record, MAX_RECORD_BYTES};
+use super::record::{Proof, Record, MAX_RECORD_BYTES};
 use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
@@ -285,6 +285,9 @@ pub struct PullAns {
     /// field takes the records as before.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub floors: Vector,
+    /// For the asker's own origin, the signed header of its last record this machine let go of, in place of a number (see `floor`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor_proof: Option<Proof>,
 }
 
 /// `sync.pull`: the records the caller lacks, capped in count and bytes.
@@ -300,8 +303,8 @@ pub fn pull(ctx: &Ctx, caller: &str, req: &PullReq) -> Result<PullAns, OpError> 
     let mut more = records.len() > cap;
     records.truncate(cap);
     more |= cap_bytes(&mut records);
-    let floors = floor::floors_for(ctx.conn, &req.collection, &records, caller)?;
-    Ok(PullAns { records, more, epoch: state.epoch, n: state.n, floors })
+    let (floors, floor_proof) = floor::floors_for(ctx.conn, &req.collection, &records, caller)?;
+    Ok(PullAns { records, more, epoch: state.epoch, n: state.n, floors, floor_proof })
 }
 
 /// Cuts a batch to the byte cap (a first record always stays): whether anything was cut.
