@@ -480,7 +480,7 @@ unsafe fn install_inner(state: Arc<AppState>) {
     // The Settings pane, as the palette's Settings and Cmd+, open it (not the settings file).
     add_cmd(app_menu, target, "Settings…", "app:settings", "", 0);
     add_cmd(app_menu, target, "Connectors…", "app:connectors", "", 0);
-    add_cmd(app_menu, target, "Memory…", "app:memory", "", 0);
+    add_cmd(app_menu, target, "Mind…", "app:memory", "", 0);
     add_sep(app_menu);
     // Docs live here (no "Help" menu — see the SCTSearchManager note below).
     add_cmd(app_menu, target, &format!("{name} Help"), "help:docs", "", 0);

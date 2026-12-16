@@ -15,7 +15,7 @@ Per-application knowledge for agents that drive desktop apps. A pack is versione
 
 ## Stage 1: use a pack today
 
-Stage 1 packs are plain skills: everything an agent needs is in each `SKILL.md`; `pack.json` and `test.json` are the manifest and the test that later stages read. To use one now, import its folder in Memory > Skills (import from a local folder), then bind it to an agent that will meet the app (a pack is not given to every agent). A pack grants nothing: the `Desktop` tool still asks the person, per app.
+Stage 1 packs are plain skills: everything an agent needs is in each `SKILL.md`; `pack.json` and `test.json` are the manifest and the test that later stages read. To use one now, import its folder in Mind > Skills (import from a local folder), then bind it to an agent that will meet the app (a pack is not given to every agent). A pack grants nothing: the `Desktop` tool still asks the person, per app.
 
 ## Verifying
 

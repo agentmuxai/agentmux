@@ -24,8 +24,8 @@ use crate::server::app_api::dream_undo::{dream_apply_op_impl, dream_undo_op_impl
 
 use super::AppState;
 
-const WHY: &str = "only the person reads the record of Dreams, in the Memory pane";
-const WHY_DECIDE: &str = "only the person decides about a dream, in the Memory pane";
+const WHY: &str = "only the person reads the record of Dreams, in the Mind pane";
+const WHY_DECIDE: &str = "only the person decides about a dream, in the Mind pane";
 /// The most dreams a page holds, and what a list with no limit returns.
 const PAGE: u32 = 50;
 

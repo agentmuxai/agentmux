@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Connectors and Memory panes: their view ids, section ids and meta keys, and the helpers
+ * The Connectors and Mind (view id `memory`) panes: their view ids, section ids and meta keys, and the helpers
  * that open one on a given section. No components here, so any view can import it without
  * pulling the managers in.
  */
@@ -36,11 +36,11 @@ export const MEMORY_SECTIONS: PaneSections<MemorySection> = {
     default: "global",
     items: [
         { id: "global", get label() { return t("deeplinks.places.memory.global"); }, icon: "globe", get tooltip() { return t("sections.memory.globalTip"); } },
-        { id: "personal", get label() { return t("deeplinks.places.memory.personal"); }, icon: "brain", get tooltip() { return t("sections.memory.personalTip"); } },
+        { id: "personal", get label() { return t("deeplinks.places.memory.personal"); }, icon: "book-open", get tooltip() { return t("sections.memory.personalTip"); } },
         { id: "dreams", get label() { return t("deeplinks.places.memory.dreams"); }, icon: "moon", get tooltip() { return t("sections.memory.dreamsTip"); } },
         { id: "history", get label() { return t("deeplinks.places.memory.history"); }, icon: "clock-rotate-left", get tooltip() { return t("sections.memory.historyTip"); } },
         { id: "metrics", get label() { return t("deeplinks.places.memory.metrics"); }, icon: "chart-line", get tooltip() { return t("sections.memory.metricsTip"); } },
-        { id: "skills", get label() { return t("deeplinks.places.memory.skills"); }, icon: "wand-magic-sparkles" },
+        { id: "skills", get label() { return t("deeplinks.places.memory.skills"); }, icon: "bolt" },
     ],
 };
 

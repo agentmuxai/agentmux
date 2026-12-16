@@ -317,7 +317,7 @@
         "nativememory:sortby": {
           "type": "string",
           "enum": ["tokens", "name", "count", "provider"],
-          "description": "The order you last chose in the Memory pane's agent list. Kept by AgentMux.",
+          "description": "The order you last chose in the Mind pane's agent list. Kept by AgentMux.",
           "x-section": "Remembered choices",
           "x-nodefault": "unset until you choose one"
         },
@@ -1291,7 +1291,7 @@
         "dreams:enabled": {
           "type": "boolean",
           "default": false,
-          "description": "Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a model and queued dreams wait. A dream only proposes: nothing changes until you apply it in the Memory pane.",
+          "description": "Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a model and queued dreams wait. A dream only proposes: nothing changes until you apply it in the Mind pane.",
           "x-section": "Agents"
         },
         "dreams:model": {
@@ -1303,7 +1303,7 @@
         "dreams:maxtokens": {
           "type": "integer",
           "default": 120000,
-          "description": "The most tokens one Dreams pass reads. The prompt is counted at the measured rate of memory text; notes that do not fit are left out of the pass, and its entry in the Memory pane says which.",
+          "description": "The most tokens one Dreams pass reads. The prompt is counted at the measured rate of memory text; notes that do not fit are left out of the pass, and its entry in the Mind pane says which.",
           "x-section": "Agents"
         },
         "dreams:mode": {

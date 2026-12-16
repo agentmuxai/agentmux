@@ -307,11 +307,14 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             ],
             command: "app:memory",
             keywords: [
+                "mind",
                 "instructions",
                 "global",
                 "personal",
                 "memory",
-                "skills"
+                "skills",
+                "dreams",
+                "history"
             ],
             group: "views",
             places: [
