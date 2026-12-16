@@ -1,10 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-//! A Vault's collection keys at rest. The records of a shared Vault are sealed with the collection's key and kept in the sync log;
-//! a key kept in the clear beside that log would open every value in it from the database file alone. So the key of a Vault's
-//! collection is sealed under the Vault key (the one the OS keychain holds) before it is written, for its collection and epoch, and
-//! is opened only while this run holds the Vault key. The Kanban's keys stay in the shared store as they were: its data is there too.
+//! A Vault's collection keys at rest. The key of a Vault's collection is sealed under the Vault key (the one the OS keychain holds)
+//! before it is written, for its collection and epoch, and is opened only while this run holds the Vault key. The Kanban's keys stay in
+//! the shared store as they were.
 //!
 //! A database that an earlier build wrote has the keys of its Vault collections in the clear. [`clean_up_once`] seals them, then
 //! makes sure the clear bytes are gone from the file, the write-ahead log and the free pages, once.
