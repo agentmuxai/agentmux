@@ -193,7 +193,7 @@ fn generate_makes_an_entry_whose_value_nobody_was_given() {
     // What an agent can see names it, and nothing else.
     let listed = list_for_agent(&s, None).unwrap();
     let link_id = listed[0].link_id.clone();
-    assert_eq!(listed, vec![VaultAgentEntry { id: made.id.clone(), link_id, label: "Staging deploy key".into(), kind: "api-key".into(), section: VaultSection::ApiKeys, vault: "Personal".into(), expires: None, source: None, shared_with_you: false }]);
+    assert_eq!(listed, vec![VaultAgentEntry { id: made.id.clone(), link_id, label: "Staging deploy key".into(), kind: "api-key".into(), section: VaultSection::ApiKeys, vault: "Personal".into(), expires: None, source: None, shared_with_you: false, has_code: false }]);
     // The record names the agent, and never the value.
     let rows = activity(&s, 10).unwrap();
     let line = rows.iter().find(|r| r.action == "generated").unwrap();
@@ -360,4 +360,20 @@ fn an_entry_has_an_opaque_link_id_that_it_keeps_and_that_names_it_back() {
     assert_eq!(entry_of_link(&s, "e_0000000000000000").unwrap(), None);
     s.vault_delete(&id).unwrap();
     assert_eq!(entry_of_link(&s, &first).unwrap(), None, "a deleted entry's link names nothing");
+}
+
+#[test]
+fn the_agents_list_marks_a_login_that_holds_a_one_time_code_key_and_never_shows_it() {
+    let s = store();
+    let login = |label: &str, totp: Option<&str>| {
+        let mut parts = vec![("password".to_string(), "correct-horse-battery".to_string())];
+        parts.extend(totp.map(|t| ("totp".to_string(), t.to_string())));
+        create(&s, NewEntry { kind: "login".into(), label: label.into(), fields: [("site".to_string(), "https://intranet.example.test".to_string())].into(), tags: vec![], parts: Parts(parts.into_iter().collect()) }).unwrap()
+    };
+    let with = login("With a code", Some("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"));
+    let without = login("Without a code", None);
+    let listed = list_for_agent(&s, None).unwrap();
+    let has = |id: &str| listed.iter().find(|e| e.id == id).unwrap().has_code;
+    assert_eq!((has(&with), has(&without)), (true, false));
+    assert!(!serde_json::to_string(&listed).unwrap().contains("GEZDGNBV"), "the key is not in the list");
 }

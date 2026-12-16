@@ -1137,15 +1137,15 @@ export class SwarmViewModel {
             const ids = refetchAbsentWindowBlocks(block_ids ?? []); // also reads again a block this window holds as missing
             if (!sameList(untrack(this.trackedBlockIdsAtom), ids)) this.setTrackedBlockIds(ids);
             // subscribeToBlockStatuses rebuilds every per-block status subscription (each unsub/sub
-            // flushes its own MPS eventsub command) plus a fresh GetControllerStatus per block: needed
+            // flushes its own MPS eventsub command) plus a GetControllerStatus per block new to it: needed
             // when membership changed, pure overhead when it didn't (#3219). The safety-net poll below
             // calls this every TRACKED_BLOCKS_POLL_MS regardless, so skip the rebuild unless the id
             // SET (not order — server-side ordering can shift without membership changing) differs.
             const changed =
                 ids.length !== this.lastSubscribedBlockIds.size || ids.some((id) => !this.lastSubscribedBlockIds.has(id));
             if (changed) {
+                this.subscribeToBlockStatuses(ids, this.lastSubscribedBlockIds);
                 this.lastSubscribedBlockIds = new Set(ids);
-                this.subscribeToBlockStatuses(ids);
             }
         } catch {
             // silent — safe default is empty tree
@@ -1665,10 +1665,10 @@ export class SwarmViewModel {
         return detail;
     }
 
-    // Subscribe to controllerstatus events for each tracked block and
-    // seed the initial status from GetControllerStatus (not assumed "idle").
+    // Subscribe to controllerstatus events for each tracked block; seed the status of a block not in `known`
+    // from GetControllerStatus (not assumed "idle"), a known one keeps what its events gave it (not N reads a change).
     // Tears down old per-block subs first so we don't leak on block-list refresh.
-    private subscribeToBlockStatuses(blockIds: string[]): void {
+    private subscribeToBlockStatuses(blockIds: string[], known: ReadonlySet<string> = new Set()): void {
         for (const unsub of this.blockUnsubs) unsub();
         this.blockUnsubs = [];
 
@@ -1693,7 +1693,7 @@ export class SwarmViewModel {
 
         for (const blockId of blockIds) {
             // Fetch current status — don't assume idle for already-running agents.
-            void BlockService.GetControllerStatus(blockId)
+            if (!known.has(blockId)) void BlockService.GetControllerStatus(blockId)
                 .then((rts) => {
                     const status = derivedRunningStatus(rts?.is_agent_pane, rts?.turn_active, rts?.shellprocstatus);
                     this.setAgentStatuses((prev) => withAgentStatus(prev, blockId, status));

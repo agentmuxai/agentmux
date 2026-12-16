@@ -172,7 +172,7 @@ fn target(args: &Value) -> Result<(String, String), String> {
 }
 
 /// Asks srv for one part's value, as the host, after the person is confirmed.
-async fn fetch_value(state: &Arc<AppState>, id: &str, part: &str, action: &str) -> Result<zeroize::Zeroizing<String>, String> {
+async fn fetch_value(state: &Arc<AppState>, id: &str, part: &str, action: &str) -> Result<(zeroize::Zeroizing<String>, Option<u64>), String> {
     let body = json!({ "op": "reveal", "id": id, "part": part, "action": action });
     let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
     let auth_key = state.auth_key.lock().clone();
@@ -180,7 +180,8 @@ async fn fetch_value(state: &Arc<AppState>, id: &str, part: &str, action: &str) 
     let data = tokio::task::spawn_blocking(move || crate::client::backend_vault(&web_endpoint, &auth_key, &ipc_token, &body))
         .await
         .map_err(|e| format!("vault: {e}"))??;
-    data.get("value").and_then(Value::as_str).map(|s| zeroize::Zeroizing::new(s.to_string())).ok_or_else(|| "srv sent no value".to_string())
+    let left = data.get("left_secs").and_then(Value::as_u64);
+    data.get("value").and_then(Value::as_str).map(|s| (zeroize::Zeroizing::new(s.to_string()), left)).ok_or_else(|| "srv sent no value".to_string())
 }
 
 /// Tells srv whether a copy reached the clipboard, so its audit trail is true.
@@ -206,8 +207,12 @@ pub(super) async fn confirmed(message: String) -> Result<(), String> {
 pub async fn reveal(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
     let (id, part) = target(args)?;
     tracing::info!("[vault] reveal asked for an entry (value not logged)");
-    let value = fetch_value(state, &id, &part, "revealed").await?;
-    Ok(json!({ "value": value.as_str() }))
+    let (value, left_secs) = fetch_value(state, &id, &part, "revealed").await?;
+    // A one-time code says how long it has left; any other value says nothing more.
+    Ok(match left_secs {
+        Some(left) => json!({ "value": value.as_str(), "left_secs": left }),
+        None => json!({ "value": value.as_str() }),
+    })
 }
 
 /// The value a copy put on the clipboard, until it is cleared. One at a time: a
@@ -255,7 +260,7 @@ pub fn clear_clipboard_on_shutdown() {
 /// through the page, and clear it later, once the person has been confirmed for it (srv checks the pass).
 pub async fn copy(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
     let (id, part) = target(args)?;
-    let value = fetch_value(state, &id, &part, "copied").await?;
+    let (value, _) = fetch_value(state, &id, &part, "copied").await?;
     let n = {
         let _one_at_a_time = COPY_LOCK.lock().await;
         if let Err(e) = super::clipboard::write_secret_text(&value) {

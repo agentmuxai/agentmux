@@ -513,3 +513,81 @@ async fn a_commands_entries_are_asked_at_once_so_their_countdowns_run_together()
     assert_eq!(injected.went_ahead.len(), 2, "{:?}", injected.went_ahead);
     assert_eq!(injected.env.len(), 2);
 }
+
+const SEED: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+/// A login that holds a one-time code key (a 300 second step, so a test never straddles one).
+fn login_with_code(s: &Setup, tags: &[&str]) -> String {
+    create(
+        &s.state.identity_store,
+        NewEntry {
+            kind: "login".into(),
+            label: format!("Intranet {}", uuid::Uuid::new_v4().simple()),
+            fields: [("site".to_string(), "https://intranet.example.test".to_string()), ("username".to_string(), "alex".to_string())].into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            parts: seal::Parts([("password".to_string(), "correct-horse-battery".to_string()), ("totp".to_string(), format!("otpauth://totp/x?secret={SEED}&period=300"))].into()),
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_command_is_given_the_current_code_of_a_login_never_its_key() {
+    let s = setup().await;
+    let login = login_with_code(&s, &[]);
+    let want = HashMap::from([("MFA_CODE".to_string(), format!("{login}.totp"))]);
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let injected = run(&s, &want, false).await.ok().flatten().expect("allowed");
+    let shown = ask.await.unwrap();
+    assert!(!shown.offer_always && !shown.silence_is_no, "a code has no Always; a login not held back is not an exception");
+    assert_eq!(shown.field, "MFA_CODE (totp)");
+    let (name, code) = &injected.env[0];
+    assert_eq!(name, "MFA_CODE");
+    assert!(code.len() == 6 && code.chars().all(|c| c.is_ascii_digit()), "a six digit code, not the key: {code:?}");
+    assert_eq!(injected.scrubber.scrub(&format!("code {code}")).as_ref(), format!("code [vault:{login}]"), "the code is cleaned from the output");
+    let log = activity(&s);
+    assert!(log.contains("ran a command") && !log.contains(code.as_str()) && !log.contains(SEED), "{log}");
+    // Standard input gets the code the same way.
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let stdin_entry = format!("{login}.totp");
+    let injected = inject(&s.state, &s.block, Some(&s.auth), Wanted { stdin: Some(&stdin_entry), reason: "log in", ..Default::default() }, false, "tool login --code-stdin", "C:/work", None).await.ok().flatten().expect("allowed");
+    ask.await.unwrap();
+    assert_eq!(injected.stdin.as_deref().map(String::as_str), Some(code.as_str()), "the same step, the same code");
+}
+
+#[tokio::test]
+async fn a_code_is_never_put_in_a_file_and_nobody_is_asked() {
+    let s = setup().await;
+    let login = login_with_code(&s, &[]);
+    let files = HashMap::from([("CODE_FILE".to_string(), format!("{login}.totp"))]);
+    let err = inject(&s.state, &s.block, Some(&s.auth), Wanted { files: Some(&files), reason: "x", ..Default::default() }, false, "x", "", None).await.err().expect("refused");
+    assert!(err.0 == StatusCode::BAD_REQUEST && err.1.contains("not for a file"), "{err:?}");
+    assert!(uses::uses().list().iter().all(|u| u.agent != s.auth.agent_id));
+}
+
+#[tokio::test]
+async fn a_login_the_person_holds_back_asks_for_its_code_and_silence_is_a_no() {
+    let s = setup().await;
+    let login = login_with_code(&s, &["person-only"]);
+    let want = HashMap::from([("MFA_CODE".to_string(), format!("{login}.totp"))]);
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Deny));
+    let err = run(&s, &want, false).await.err().expect("a no");
+    let shown = ask.await.unwrap();
+    assert_eq!(err.0, StatusCode::FORBIDDEN);
+    assert!(!shown.offer_always && shown.silence_is_no && !uses::goes_ahead(&shown));
+}
+
+#[tokio::test]
+async fn the_twenty_first_code_of_a_login_in_an_hour_is_refused_and_a_refusal_makes_no_code() {
+    let s = setup().await;
+    let login = login_with_code(&s, &[]);
+    let want = HashMap::from([("MFA_CODE".to_string(), format!("{login}.totp"))]);
+    for _ in 0..vault::code_pace::CODES_PER_LOGIN {
+        vault::code_pace::code_pace().admit(&login, agentmux_common::time::now_ms()).unwrap();
+    }
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let err = run(&s, &want, false).await.err().expect("over the pace");
+    ask.await.unwrap();
+    assert_eq!(err.0, StatusCode::TOO_MANY_REQUESTS);
+    assert!(err.1.contains("at most 20"), "{err:?}");
+}
