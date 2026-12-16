@@ -312,3 +312,22 @@ Home,,note,Wifi codes,\"guest: 1234\\nmain: correct-horse\",,0,,,,\n\
     let why: std::collections::HashMap<_, _> = i.skipped.iter().cloned().collect();
     assert!(why["Bookmark only"].contains("no password"), "{why:?}");
 }
+
+#[test]
+fn a_one_time_code_key_that_cannot_make_codes_is_not_kept_and_is_listed_as_skipped_with_the_reason() {
+    let csv = "Title,URL,Username,Password,Notes,OTPAuth\n\
+Good,https://good.example,a,pw1,,otpauth://totp/Good?secret=JBSWY3DPEHPK3PXP\n\
+Counter,https://counter.example,b,pw2,,otpauth://hotp/Counter?secret=JBSWY3DPEHPK3PXP&counter=1\n\
+Steam,https://steam.example,c,pw3,,steam://JBSWY3DPEHPK3PXP\n\
+Junk,https://junk.example,d,pw4,,not base32 !\n";
+    let i = read_ok(csv, "Passwords.csv");
+    assert_eq!(find(&i, "Good").parts["totp"], "otpauth://totp/Good?secret=JBSWY3DPEHPK3PXP");
+    for kept_without in ["Counter", "Steam", "Junk"] {
+        let login = find(&i, kept_without);
+        assert!(!login.parts.contains_key("totp"), "{kept_without}: the key is not kept");
+        assert!(login.parts.contains_key("password"), "{kept_without}: the rest of the login comes in");
+        let skipped = i.skipped.iter().find(|(label, _)| label.starts_with(kept_without)).unwrap_or_else(|| panic!("{kept_without} is listed"));
+        assert!(!skipped.1.contains("JBSWY3DPEHPK3PXP"), "a reason never carries the key: {}", skipped.1);
+    }
+    assert!(i.skipped.iter().any(|(_, why)| why.contains("Steam")), "{:?}", i.skipped);
+}

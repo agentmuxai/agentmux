@@ -30,7 +30,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 pub type KeyResult = Result<seal::Key, String>;
 
 /// Every entry in a Vault `agent` may use (`None`: one that isn't proven, which sees the Vaults open to every agent).
-fn usable(store: &Store, agent: Option<&str>) -> Result<Vec<VaultRow>, String> {
+pub(super) fn usable(store: &Store, agent: Option<&str>) -> Result<Vec<VaultRow>, String> {
     let vaults = store.vaults().map_err(|e| e.to_string())?;
     let rows = store.vault_list().map_err(|e| e.to_string())?;
     Ok(rows.into_iter().filter(|r| vaults.iter().find(|v| v.id == r.vault_id).is_none_or(|v| vaults::may_use(v, agent))).collect())

@@ -104,6 +104,10 @@ zstd = "0.13"
 # (SPEC_AGENT_PANE_IMAGE_ATTACHMENTS_2026_09_26.md §6.4). Same 0.25 line the
 # workspace already locks for agentmux-mcp.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+# QR codes in an image an agent names, for `Vault add_code` (SPEC_VAULT_AUTHENTICATOR_CODES_AND_PASSKEYS_2026_12_16.md §3.2): a
+# pure-Rust reader with no build script, no unsafe and no file or network access of its own, fed greyscale pixels from the
+# `image` crate above (its own `image` feature is off). Pinned exactly: a decoder reads untrusted pictures.
+rqrr = { version = "=0.11.0", default-features = false }
 # Any-file attachments (SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md §6):
 # text from DOCX/PPTX/ODT (quick-xml over the zip parts), spreadsheets
 # (calamine), PDF page count (lopdf). All pure Rust.

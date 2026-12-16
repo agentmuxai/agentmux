@@ -22,6 +22,8 @@ pub mod changes;
 pub mod card;
 pub mod card_fill;
 pub mod card_target;
+pub mod code_add;
+pub mod code_files;
 pub mod code_import;
 pub mod code_pace;
 pub mod expiry;
@@ -41,6 +43,7 @@ pub mod no_card;
 pub mod pace;
 pub mod pass;
 pub mod proposals;
+pub mod qr_read;
 pub mod plain_export;
 pub mod prompt_match;
 pub mod request_match;
@@ -564,8 +567,13 @@ fn insert_unrecorded_bound(store: &Store, mut entry: NewEntry, vault_id: &str, l
     signins::settle_profile(kind.name, &mut fields);
     card::settle(kind.name, &mut fields, &mut entry.parts)?;
     validate(kind, &entry.label, &fields, &entry.tags, &entry.parts)?;
+    if let Some(code) = entry.parts.get("totp").filter(|_| kind.name == "login") {
+        totp::Totp::parse(code)?;
+    }
+    // A login that holds only a one-time code key (an authenticator account with no password yet) is a login too.
+    let code_only = kind.name == "login" && entry.parts.get("totp").is_some();
     // A linked entry is the one kind of entry with no value: it says where the key lives.
-    if !linked::is_linked(&fields) && entry.parts.get(kind.parts[0]).is_none() {
+    if !linked::is_linked(&fields) && !code_only && entry.parts.get(kind.parts[0]).is_none() {
         return Err(format!("a {} entry needs its {}", kind.name, kind.parts[0]));
     }
     let key = seal::key(store.vault_count().map_err(|e| e.to_string())? == 0)?;
@@ -695,7 +703,14 @@ pub fn generate_entry_in(store: &Store, req: GenerateRequest, actor: &str, own_p
 }
 
 /// Changes an entry's label, fields, tags and the parts given.
-pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
+pub fn update(store: &Store, change: EntryChange) -> Result<(), String> {
+    update_as(store, change, PERSON, "", None)
+}
+
+/// [`update`] as `actor`, with the reason it gives, the history line saying `action` (when given) in place of "changed" or
+/// "replaced". A one-time code key that can't make codes is refused here, so a bad key fails when it is saved and not at a
+/// sign-in.
+pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &str, action: Option<&str>) -> Result<(), String> {
     let _writing = write_lock();
     let row = store.vault_get(&change.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", change.id))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
@@ -720,6 +735,9 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     }
     let key = seal::key(false)?;
     let mut parts = seal::open(&key, &row.id, &row.sealed)?;
+    if let Some(new) = change.parts.0.get("totp").filter(|n| kind.name == "login" && parts.0.get("totp") != Some(*n)) {
+        totp::Totp::parse(new)?;
+    }
     for p in &change.clear {
         if let Some(mut v) = parts.0.remove(p) {
             zeroize::Zeroize::zeroize(&mut v);
@@ -768,7 +786,8 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     if let Err(e) = keep_one_default(store, kind.name, &changed.vault_id, &changed.id, &fields) {
         tracing::warn!(entry = %changed.id, error = %e, "vault: the new default card is saved, but another card still has the default flag");
     }
-    record(store, &changed.id, &label, PERSON, if replaced || key_replaced { "replaced" } else { "changed" }, &target, "done");
+    let action = action.unwrap_or(if replaced || key_replaced { "replaced" } else { "changed" });
+    record_line(store, Line { entry_id: &changed.id, label: &label, actor, action, target: &target, outcome: "done", reason });
     Ok(())
 }
 
