@@ -222,15 +222,44 @@ impl Taker<'_> {
         };
         // The log holds the record now. What the store could not take of it is noted, so a record that is never sent again is
         // still taken; what it took, or is not going to, is not.
-        let (vault, record) = (&h.collection, &h.record);
-        match &result {
-            Err(_) | Ok(Taken { effect: Effect::Deferred(_), .. }) => {
-                sync_capture::retake_mark(self.store, vault, record, lost.as_deref()).map_err(|e| format!("the log holds the record, and it could not be noted for `retake`: {e}"))?;
-            }
-            // Clearing a mark that is not needed any more fails harmlessly: the record is taken again, and the take is the same.
-            Ok(_) => drop(sync_capture::retake_clear(self.store, vault, record)),
-        }
+        self.note_for_retake(h, matches!(&result, Err(_) | Ok(Taken { effect: Effect::Deferred(_), .. })), lost.as_deref())?;
         result.map_err(|e| format!("{e}: the log holds the record, and `retake` takes it again"))
+    }
+
+    /// The log holds the record now. What the store could not take of it (`again`) is noted, so a record that is never sent again
+    /// is still taken; what it took, or is not going to, is not.
+    fn note_for_retake(&self, h: &Header, again: bool, lost: Option<&str>) -> Result<(), String> {
+        let (vault, record) = (&h.collection, &h.record);
+        if again {
+            sync_capture::retake_mark(self.store, vault, record, lost).map_err(|e| format!("the log holds the record, and it could not be noted for `retake`: {e}"))
+        } else {
+            // Clearing a mark that is not needed any more fails harmlessly: the record is taken again, and the take is the same.
+            drop(sync_capture::retake_clear(self.store, vault, record));
+            Ok(())
+        }
+    }
+
+    /// Takes into the store the records a round brought into the log of `collection` (the Vault's adapter noted each as the layer
+    /// applied it, with what it decided): in the order they arrived, each as `receive` takes a record. One that the store cannot
+    /// take yet is noted for [`Taker::retake`]. Run it outside the layer's own step: the log is the store's connection.
+    pub fn take_arrived(&self, collection: &str, now_ms: i64) -> Result<Vec<(String, Result<Effect, String>)>, String> {
+        let mut out = Vec::new();
+        for a in sync_capture::arrived_pending(self.store, collection)? {
+            let rec = log::get(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), collection, &a.origin, a.seq).map_err(|e| e.to_string())?;
+            let Some(rec) = rec else {
+                sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
+                continue;
+            };
+            let won = if a.how == "won" { a.kept.clone() } else { None };
+            let result = match a.how.as_str() {
+                "lost" => self.keep_incoming(&rec, a.kept.as_deref().unwrap_or_default(), now_ms),
+                _ => self.current(&rec, won.as_deref(), false, now_ms),
+            };
+            self.note_for_retake(&rec.header, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), won.as_deref())?;
+            sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
+            out.push((rec.header.record.clone(), result));
+        }
+        Ok(out)
     }
 
     /// Takes again the records of `vault` that the log holds and the store did not take (an error, a key not here yet, a kind

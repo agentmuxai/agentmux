@@ -281,6 +281,24 @@ pub fn check(mode: GateMode, block_id: &str, method: &str, path: &str, body: &[u
     }
 }
 
+static ENFORCING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Record the mode the setting names now, for the code that builds an agent's command line and has no settings to read.
+pub fn note_mode(mode: GateMode) {
+    ENFORCING.store(mode == GateMode::Enforce, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the gate was last seen on `enforce`.
+pub fn enforcing() -> bool {
+    ENFORCING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What the agent list says of the gate for an agent on `provider`: `muxapi_only` when the gate is on and the provider's own tools are
+/// not covered (only Claude Code's are, section 4A of the spec), else none.
+pub fn scope_of(mode: GateMode, provider: &str) -> Option<&'static str> {
+    (mode != GateMode::Off && !provider.eq_ignore_ascii_case("claude")).then_some("muxapi_only")
+}
+
 /// What the gate does with a harness tool the agent in `block_id` is about to run (`digest` identifies the call, `summary` is it in
 /// words for the person): whether the call is refused. Under `shadow` it is only counted; under `enforce` it is put on the agent's
 /// panel unless the person allowed this very call.
@@ -300,19 +318,36 @@ pub fn check_harness(mode: GateMode, block_id: &str, tool: &str, digest: &str, s
     true
 }
 
+/// What the hook is told under `enforce` when the call is from a caller AgentMux cannot place as an agent here: it cannot tell whether
+/// that agent waits for the person, so the call is not made until it can.
+pub const UNPLACED: &str = "AgentMux could not tell which agent this call is from; retry";
+
+/// Whether a check of one of the agent's own tools from a caller that names no agent known here is refused: under `enforce` it is, as
+/// the answer cannot be told from "this agent needs the person"; under `shadow` it is counted as one that would be.
+pub fn unplaced_harness(mode: GateMode, tool: &str) -> bool {
+    let Some(row) = harness_row(tool).filter(|_| mode != GateMode::Off) else { return false };
+    let count = bump(&format!("{row}|unplaced"));
+    if count.is_power_of_two() {
+        let what = if mode == GateMode::Enforce { "refused" } else { "would refuse" };
+        tracing::warn!(row, count, "[gate] {what} a call of an agent AgentMux cannot place");
+    }
+    mode == GateMode::Enforce
+}
+
+fn bump(key: &str) -> u64 {
+    let mut guard = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let count = guard.get_or_insert_with(HashMap::new).entry(key.to_string()).or_insert(0);
+    *count += 1;
+    *count
+}
+
 /// How many times each row was refused or would have been, by the source of the mark.
 static COUNTS: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 
 /// Count a refusal, and write one `[gate]` line for the first and then for each power of two: the tool and action and the source of
 /// the mark, never the arguments.
 pub fn note_refusal(row: &str, mark: &Mark, enforced: bool) {
-    let key = format!("{row}|{}", mark.from);
-    let count = {
-        let mut guard = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
-        let count = guard.get_or_insert_with(HashMap::new).entry(key).or_insert(0);
-        *count += 1;
-        *count
-    };
+    let count = bump(&format!("{row}|{}", mark.from));
     if count.is_power_of_two() {
         let what = if enforced { "refused" } else { "would refuse" };
         tracing::warn!(row, from = %mark.from, trust = %mark.trust, count, "[gate] {what} a call of an agent that needs the person");

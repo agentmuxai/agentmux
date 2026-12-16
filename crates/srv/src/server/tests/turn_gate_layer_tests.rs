@@ -213,3 +213,38 @@ async fn the_hooks_question_of_a_caller_that_names_no_agent_is_allowed() {
     let answer = ask(&state, None, r#"{"tool":"Write"}"#).await;
     assert_eq!(answer["verdict"], "allow");
 }
+
+fn enforcing(state: &AppState) {
+    let mut settings = state.config_watcher.get_settings();
+    settings.extra.insert(turn_gate::SETTING.to_string(), serde_json::Value::String("enforce".to_string()));
+    state.config_watcher.update_settings(settings);
+}
+
+#[tokio::test]
+async fn under_enforce_the_hooks_question_of_a_caller_no_agent_here_owns_is_refused_and_a_free_tool_is_not() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::TempDir::new().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let state = test_state();
+    enforcing(&state);
+    let answer = ask(&state, None, r#"{"tool":"Write"}"#).await;
+    assert_eq!(answer, serde_json::json!({ "verdict": "refuse", "enforcing": true, "reason": turn_gate::UNPLACED }));
+    let token_of_no_agent = ask(&state, Some("gate-layer-uid-nobody"), r#"{"tool":"Bash"}"#).await;
+    assert_eq!(token_of_no_agent["verdict"], "refuse", "a token that is no agent here");
+    assert_eq!(ask(&state, None, r#"{"tool":"Read"}"#).await["verdict"], "allow", "a tool the gate does not hold");
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+}
+
+#[tokio::test]
+async fn an_agent_that_is_placed_and_not_marked_is_allowed_under_enforce_and_one_that_is_marked_is_refused_in_words() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::TempDir::new().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let state = state_with_agent("gate-layer-uid-12", "gate-layer-block-12");
+    enforcing(&state);
+    assert_eq!(ask(&state, Some("gate-layer-uid-12"), r#"{"tool":"Bash","digest":"d"}"#).await["verdict"], "allow");
+    turn_gate::mark("gate-layer-block-12", "a-sender", "network-claimed", "m12", agentmux_common::time::now_ms_u64());
+    let refused = ask(&state, Some("gate-layer-uid-12"), r#"{"tool":"Bash","digest":"d"}"#).await;
+    assert_eq!((refused["verdict"].as_str(), refused["reason"].as_str()), (Some("refuse"), Some(turn_gate::NEEDS_PERSON)));
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+}

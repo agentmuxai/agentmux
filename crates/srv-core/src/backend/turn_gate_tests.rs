@@ -215,3 +215,12 @@ fn a_refused_harness_call_waits_on_the_panel_and_an_allow_lets_that_call_through
     assert!(check_harness(GateMode::Enforce, block, "Write", "digest-2", "Write file_path=/b", 32), "another call");
     assert!(mark_of(block).is_some(), "an allow does not lift the mark");
 }
+
+#[test]
+fn only_claude_code_has_its_own_tools_covered_and_only_while_the_gate_is_on() {
+    assert_eq!(scope_of(GateMode::Shadow, "codex"), Some("muxapi_only"));
+    assert_eq!(scope_of(GateMode::Enforce, "gemini"), Some("muxapi_only"));
+    assert_eq!(scope_of(GateMode::Enforce, "claude"), None);
+    assert_eq!(scope_of(GateMode::Shadow, "Claude"), None);
+    assert_eq!(scope_of(GateMode::Off, "codex"), None, "the gate is off");
+}

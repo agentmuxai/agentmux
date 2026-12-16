@@ -262,6 +262,11 @@ pub struct AgentListEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub route_cost_usd: Option<f64>,
+    /// `muxapi_only` when the turn gate (docs/specs/SPEC_SENSITIVE_JEKT_TURN_GATE_2026_11_26.md section 4A) is on and this agent's
+    /// own tools are not covered by it, only its MuxAPI calls. Absent when the gate is off or the agent's tools are covered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gate: Option<String>,
 }
 
 /// Response from agent.list.

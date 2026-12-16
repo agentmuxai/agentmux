@@ -799,7 +799,7 @@ fn register_agent_status(engine: &Arc<WshRpcEngine>, state: &AppState) {
 }
 
 /// The agents of `agent.list`: every agent block in a tab or parked (a parked one has an empty `tab_id`).
-pub(crate) fn agent_list_entries(mstore: &Store) -> Result<Vec<AgentListEntry>, String> {
+pub(crate) fn agent_list_entries(mstore: &Store, gate: crate::backend::turn_gate::GateMode) -> Result<Vec<AgentListEntry>, String> {
     let mut agents = Vec::new();
     for (block, tab) in super::agent_block::blocks_in_tabs_or_parked(mstore)? {
         let agent_id = obj::meta_get_string(&block.meta, "agentId", "");
@@ -812,19 +812,22 @@ pub(crate) fn agent_list_entries(mstore: &Store) -> Result<Vec<AgentListEntry>, 
             .unwrap_or_else(|| "init".to_string());
         let session_id = block.meta.get("agent:sessionid").and_then(|v| v.as_str()).map(|s| s.to_string());
         let route_cost_usd = crate::backend::model_gateway::spend::session_usd(&agent_id);
-        agents.push(AgentListEntry { block_id: block.oid.clone(), tab_id: tab.unwrap_or_default(), agent_id, provider, status, session_id, route_cost_usd });
+        let gate = crate::backend::turn_gate::scope_of(gate, &provider).map(str::to_string);
+        agents.push(AgentListEntry { block_id: block.oid.clone(), tab_id: tab.unwrap_or_default(), agent_id, provider, status, session_id, route_cost_usd, gate });
     }
     Ok(agents)
 }
 
 fn register_agent_list(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let mstore = state.mstore.clone();
+    let state = state.clone();
 
     // No argument: `Value` takes whatever the caller sends.
     engine.register_typed(COMMAND_AGENT_LIST, move |_data: serde_json::Value, _ctx| {
         let mstore = mstore.clone();
+        let state = state.clone();
         async move {
-                let agents = agent_list_entries(&mstore).map_err(|e| format!("agent.list: {e}"))?;
+                let agents = agent_list_entries(&mstore, crate::server::turn_gate_layer::mode(&state)).map_err(|e| format!("agent.list: {e}"))?;
 
                 Ok(AgentListResult { agents })
         }

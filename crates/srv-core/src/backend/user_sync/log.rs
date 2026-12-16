@@ -354,6 +354,19 @@ fn point_state(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// One record of the log as it was written: by the machine that wrote it and its number there, whether or not it is the
+/// record's current state.
+pub fn get(conn: &Connection, collection: &str, origin: &str, seq: u64) -> rusqlite::Result<Option<Record>> {
+    conn.query_row(
+        "SELECT collection, record, wall_ms, counter, machine, origin, seq, epoch, tombstone, size,
+                base_wall, base_counter, base_machine, sig, body
+         FROM db_sync_log WHERE collection = ?1 AND origin = ?2 AND seq = ?3",
+        params![collection, origin, seq as i64],
+        record_of,
+    )
+    .optional()
+}
+
 /// A record's current state, as a whole record.
 pub fn current(conn: &Connection, collection: &str, record: &str) -> rusqlite::Result<Option<Record>> {
     conn.query_row(

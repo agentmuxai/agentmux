@@ -25,7 +25,9 @@ use super::sync_record::{stays_here, EntryBody, Profiles};
 use super::sync_store::links_of;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
+use super::sync_merge::{Decision, Side};
 use crate::backend::user_sync::log::{self, Signer};
+use crate::backend::user_sync::record::Header;
 use crate::backend::user_sync::seal::KeyRing;
 
 /// The kind of a Vault's collection.
@@ -48,6 +50,17 @@ const SCHEMA: &str = "
         -- Why the other side of a conflict was kept, when the record won one: the retake keeps it the same way.
         kept   TEXT,
         PRIMARY KEY (vault, record)
+    );
+    -- Records a round brought into the log that the store has not taken yet, with what the layer decided about each: noted by the
+    -- Vault's adapter as the layer applies the record, taken into the store by `Taker::take_arrived`.
+    CREATE TABLE IF NOT EXISTS db_sync_vault_arrived (
+        collection TEXT NOT NULL,
+        origin     TEXT NOT NULL,
+        seq        INTEGER NOT NULL,
+        -- applied: the record follows on; won: a conflict this record won; lost: a conflict this record lost.
+        how        TEXT NOT NULL,
+        kept       TEXT,
+        PRIMARY KEY (collection, origin, seq)
     );
     -- Records this machine no longer writes an entry under (it follows another machine's, see `sync_take`): ended with a
     -- tombstone by the next capture.
@@ -118,6 +131,47 @@ pub(super) fn mark_seen(store: &Store, row: &VaultRow, record: &str, key: &Key, 
 pub(super) fn retake_mark(store: &Store, vault: &str, record: &str, kept: Option<&str>) -> Result<(), String> {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
     conn.execute("INSERT OR IGNORE INTO db_sync_vault_retake (vault, record, kept) VALUES (?1, ?2, ?3)", params![vault, record, kept]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Notes what the layer decided about a record it has just applied, so the store takes it ([`Taker::take_arrived`]). Written over
+/// the layer's own connection, as the layer applies the record; a record the layer kept the older side of is not noted. A note
+/// that cannot be written is logged: the next full look at the log is what finds the record then.
+pub(super) fn arrived_mark(conn: &Connection, h: &Header, decision: &Decision) {
+    let (how, kept) = match decision {
+        Decision::KeptLocal => return,
+        Decision::Applied => ("applied", None),
+        Decision::Conflict { current: Side::Incoming, kept, .. } => ("won", Some(kept.label())),
+        Decision::Conflict { current: Side::Local, kept, .. } => ("lost", Some(kept.label())),
+    };
+    if let Err(e) = conn.execute(
+        "INSERT OR REPLACE INTO db_sync_vault_arrived (collection, origin, seq, how, kept) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![h.collection, h.origin, h.seq as i64, how, kept],
+    ) {
+        tracing::warn!(collection = %h.collection, record = %h.record, error = %e, "vault sync: a record that arrived could not be noted for the store");
+    }
+}
+
+/// What the layer decided about a record that arrived and the store has not taken.
+pub(super) struct Arrived {
+    pub origin: String,
+    pub seq: u64,
+    pub how: String,
+    pub kept: Option<String>,
+}
+
+/// The records of `collection` that arrived and are not taken yet, in the order they were noted.
+pub(super) fn arrived_pending(store: &Store, collection: &str) -> Result<Vec<Arrived>, String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    let mut stmt = conn.prepare("SELECT origin, seq, how, kept FROM db_sync_vault_arrived WHERE collection = ?1 ORDER BY rowid").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map(params![collection], |r| Ok(Arrived { origin: r.get(0)?, seq: r.get::<_, i64>(1)? as u64, how: r.get(2)?, kept: r.get(3)? })).map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+/// A record that arrived is taken, or is not going to be.
+pub(super) fn arrived_clear(store: &Store, collection: &str, origin: &str, seq: u64) -> Result<(), String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    conn.execute("DELETE FROM db_sync_vault_arrived WHERE collection = ?1 AND origin = ?2 AND seq = ?3", params![collection, origin, seq as i64]).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -206,6 +260,23 @@ struct Pending {
 /// Writes what changed in `vault_id`'s entries into its collection. `key` is this machine's own key, which opens the
 /// entries' values; `ring` holds the Vault's keys; `profiles` names the person's browser profiles here.
 pub fn capture(store: &Store, signer: &mut Signer, vault_id: &str, ring: &KeyRing, key: &Key, profiles: &dyn Profiles, now_ms: i64) -> Result<Captured, String> {
+    let prepared = prepare(store, vault_id, key, profiles)?;
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    write_prepared(&conn, signer, ring, &prepared, now_ms)
+}
+
+/// What a capture reads from the store before it writes the log: the log is the store's own connection, so a step that holds
+/// the log (the sync layer's own) reads this first, outside it, and then writes it with [`write_prepared`].
+pub struct Prepared {
+    collection: String,
+    more: kinds::Reads,
+    rows: Vec<VaultRow>,
+    here: std::collections::HashSet<String>,
+    pending: Vec<Pending>,
+}
+
+/// The reading half of [`capture`]: `vault_id`'s entries, with the bodies to be written, read now.
+pub fn prepare(store: &Store, vault_id: &str, key: &Key, profiles: &dyn Profiles) -> Result<Prepared, String> {
     // Everything that reads the store comes first: the connection is the store's own, and is taken only after. The lines and
     // grants are read before the entries, so a line is never read for an entry that was made after the entries were.
     // The Vault's entries are read by its id; the log, and what is noted of the records in it, name its collection.
@@ -214,7 +285,7 @@ pub fn capture(store: &Store, signer: &mut Signer, vault_id: &str, ring: &KeyRin
     let all: Vec<_> = store.vault_list().map_err(|e| e.to_string())?.into_iter().filter(|r| r.vault_id == vault_id).collect();
     // An archived entry is not written or ended: archive is this machine's, so what it holds for other machines stays as it is.
     let archived = store.vault_archived_in(vault_id).map_err(|e| e.to_string())?;
-    let here: std::collections::HashSet<&str> = all.iter().map(|r| r.id.as_str()).chain(archived.iter().map(String::as_str)).collect();
+    let here: std::collections::HashSet<String> = all.iter().map(|r| r.id.clone()).chain(archived.iter().cloned()).collect();
     let rows: Vec<_> = all.iter().filter(|r| !stays_here(r, profiles)).cloned().collect();
     let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
     let link_of = super::link_ids(store, &ids)?;
@@ -231,9 +302,16 @@ pub fn capture(store: &Store, signer: &mut Signer, vault_id: &str, ring: &KeyRin
         let hash = digest(key, &body);
         pending.push(Pending { entry_id: row.id.clone(), record: record.clone(), body, hash });
     }
-    let now_here: std::collections::HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    Ok(Prepared { collection, more, rows, here, pending })
+}
 
-    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+/// The writing half of [`capture`]: what [`prepare`] read, written into the log over `conn`, the log's own connection.
+pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, prepared: &Prepared, now_ms: i64) -> Result<Captured, String> {
+    let Prepared { collection, more, rows, here, pending } = prepared;
+    let collection: &str = collection.as_str();
+    let (more, rows, pending) = (more, rows.as_slice(), pending.as_slice());
+    let here: std::collections::HashSet<&str> = here.iter().map(String::as_str).collect();
+    let now_here: std::collections::HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
     let mut out = Captured::default();
     log::ensure_collection(&conn, &collection, KIND, now_ms).map_err(|e| e.to_string())?;
     // Records that an entry has left for another machine's: ended once.
@@ -245,7 +323,7 @@ pub fn capture(store: &Store, signer: &mut Signer, vault_id: &str, ring: &KeyRin
         }
         conn.execute("DELETE FROM db_sync_vault_ended WHERE vault = ?1 AND record = ?2", params![collection, record]).map_err(|e| e.to_string())?;
     }
-    for p in &pending {
+    for p in pending {
         let seen = seen_of(&conn, &p.entry_id).map_err(|e| e.to_string())?;
         if seen.as_ref().is_some_and(|s| s.vault == collection && s.record == p.record && s.hash == p.hash) {
             continue;
@@ -265,7 +343,7 @@ pub fn capture(store: &Store, signer: &mut Signer, vault_id: &str, ring: &KeyRin
         .map_err(|e| e.to_string())?;
     }
     let records: std::collections::HashMap<String, String> = pending.iter().map(|p| (p.entry_id.clone(), p.record.clone())).collect();
-    let wrote = kinds::write(&conn, signer, &collection, ring, &more, &rows, &records, &here, now_ms)?;
+    let wrote = kinds::write(&conn, signer, &collection, ring, more, rows, &records, &here, now_ms)?;
     out.lines = wrote.lines;
     out.grants = wrote.grants;
     out.tombstoned += wrote.tombstoned;
