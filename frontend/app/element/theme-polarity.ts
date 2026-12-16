@@ -13,7 +13,7 @@
 
 import { createMemo, createRoot, type Accessor } from "solid-js";
 
-import type { PaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import type { PaneTabVisibility } from "@/app/store/pane-tab-visibility";
 import { isLightTheme } from "@/app/menu/base-menus";
 import { themeForSurface } from "@/app/store/surface-theme";
 import { settledWindowTheme } from "@/app/store/window-appearance";

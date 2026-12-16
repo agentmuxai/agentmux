@@ -11,7 +11,8 @@
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
 import { isSectionMeta, movedMeta, retiredSection, sectionKeyOf } from "@/app/store/pane-sections";
 import { isLightTheme } from "@/app/menu/base-menus";
-import { activeThemeId, scopeTokenValue, themeTokens } from "@/app/themes/theme-tokens";
+import { scopeTokenValue, themeTokens } from "@/app/themes/theme-tokens";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { StatusLook, StatusTone } from "./widget-panes";
 
@@ -56,8 +57,6 @@ export interface BridgeHost {
     hostName?(): string;
     /** The element the colors of the widget are resolved on: the frame of its pane. Without one they are the app's. */
     themeScope?(): Element | undefined;
-    /** The settled theme id the app colors come from; without it the `<html>` attribute's theme is used. */
-    themeId?(): string;
     /** A method srv answers (storage, net, agents), through the pane's
      *  session; throws a `BridgeError` when srv refuses it. */
     srv?(method: string, params: Record<string, unknown>): Promise<unknown>;
@@ -113,7 +112,7 @@ export function bridgeTheme(
     scope?: Element,
     themeId?: string
 ): { mode: "dark" | "light"; vars: Record<string, string> } {
-    const theme = themeId ?? activeThemeId();
+    const theme = themeId ?? settledWindowTheme();
     const appTokens = themeTokens(theme);
     const token = (name: string, fallback: string): string => {
         if (scope) {
@@ -233,7 +232,7 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
             widget: { id: pkg.id, version: pkg.version, pane: pane.name },
             agentmux: { version: host.agentmuxVersion?.() ?? "", host: host.hostName?.() ?? "" },
             permissions: pkg.granted,
-            theme: bridgeTheme(pkg, host.themeScope?.(), host.themeId?.()),
+            theme: bridgeTheme(pkg, host.themeScope?.()),
             meta,
             visibility: ctx.visibility(),
             focused: ctx.isFocused(),
@@ -344,7 +343,7 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
             return ok();
         }
         case "theme.get":
-            return ok(bridgeTheme(pkg, host.themeScope?.(), host.themeId?.()));
+            return ok(bridgeTheme(pkg, host.themeScope?.()));
         case "panes.open": {
             if (!str(p.view, 200)) return fail(ERR.INVALID_PARAMS, "panes.open needs { view }");
             // A section that moved opens where it lives now (`panes.open("warden", { "warden:section": "kanban" })`, or Warden's Vault, History, Audit and Host).

@@ -5,7 +5,7 @@
 
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
-import type { PaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import type { PaneTabVisibility } from "@/app/store/pane-tab-visibility";
 import { markWindowThemeSettled, settledWindowTheme } from "./window-appearance";
 import { themeForSurface } from "./surface-theme";
 

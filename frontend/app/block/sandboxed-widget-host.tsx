@@ -18,7 +18,6 @@ import { createEffect, createRoot, createSignal, on, onCleanup, Show, type Acces
 import type { PaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import { getPaneScope } from "@/app/backdrop/scope";
 import { themeForSurface } from "@/app/store/surface-theme";
-import { settledWindowTheme } from "@/app/store/window-appearance";
 import { Button } from "@/app/element/ui";
 import { createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/store/block-layout-actions";
 import { pushNotification } from "@/app/store/flash-notifications";
@@ -208,7 +207,6 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         agentmuxVersion: () => UI_VERSION,
         hostName: () => getHostName(),
         themeScope: () => iframe?.closest("[data-backdrop]") ?? undefined,
-        themeId: () => settledWindowTheme(),
         srv: async (method, params) => {
             const token = await sessionToken();
             try {
@@ -297,9 +295,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
     const unsubscribeStorage = onMuxEvent(WpsEvent.WidgetStorage, (data) => {
         if (state.ready && data.id === pkg.id && pkg.granted.includes("storage")) notify("storage", { keys: data.keys });
     });
-    const stopTheme = followTheme(ctx.blockId, ctx.visibility, (theme) => {
-        if (state.ready) notify("theme", bridgeTheme(pkg, host.themeScope?.(), theme));
-    });
+    const stopTheme = followTheme(ctx.blockId, ctx.visibility, (theme) => state.ready && notify("theme", bridgeTheme(pkg, host.themeScope?.(), theme)));
 
     const src = (): string =>
         `${getWebServerEndpoint()}${pkg.files_url}${pane.entry}?pane=${encodeURIComponent(crypto.randomUUID())}`;

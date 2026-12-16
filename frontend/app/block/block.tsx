@@ -667,7 +667,6 @@ function Block(props: BlockProps): JSX.Element {
     // mounting entirely on its own and depends on nothing here — see the
     // deadlock note above, which is exactly what happens if that is blurred.
     onCleanup(registerPaneMounted(props.nodeModel.blockId));
-    const surfaceVisibility = usePaneTabVisibility(props.nodeModel.blockId);
     const windowTabDisplayed = useWindowTabDisplayed();
     const readiness = createPaneReadiness({
         label: `block:${props.nodeModel.blockId.substring(0, 8)}`,
@@ -799,7 +798,7 @@ function Block(props: BlockProps): JSX.Element {
     // graph, which may be half-flushed.
     const viewTypeStr = createMemo(() => blockData()?.meta?.view);
     return (
-        <PaneSurfaceVisibilityProvider value={surfaceVisibility}>
+        <PaneSurfaceVisibilityScope blockId={props.nodeModel.blockId}>
             <Show when={ready()}>
                 <BlockErrorBoundary
                     blockId={props.nodeModel.blockId}
@@ -828,8 +827,14 @@ function Block(props: BlockProps): JSX.Element {
                 render as the real content appearing), so the cover never sits
                 in normal flow alongside that content, even for one frame. */}
             <PaneLoadingCover phase={coverPhase} overlay={ready} />
-        </PaneSurfaceVisibilityProvider>
+        </PaneSurfaceVisibilityScope>
     );
+}
+
+/** Provides a pane's own visibility to its JS theme consumers (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.5). */
+function PaneSurfaceVisibilityScope(props: { blockId: string; children: JSX.Element }): JSX.Element {
+    const visibility = usePaneTabVisibility(props.blockId);
+    return <PaneSurfaceVisibilityProvider value={visibility}>{props.children}</PaneSurfaceVisibilityProvider>;
 }
 
 export { Block };

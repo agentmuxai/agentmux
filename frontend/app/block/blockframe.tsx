@@ -588,10 +588,8 @@ function BackendTag(props: { back?: string; preview?: boolean }): JSX.Element {
 }
 
 function BlockFrame_Header(
-    props: BlockFrameProps & { changeConnModalAtom: util.SignalAtom<boolean>; error?: Error; blockId: Accessor<string> }
+    props: BlockFrameProps & { changeConnModalAtom: util.SignalAtom<boolean>; error?: Error; blockId: Accessor<string>; surfaceTheme: Accessor<string> }
 ): JSX.Element {
-    // The pane's gated theme: a hidden window tab's header re-tints on show, not on the settle (§4.5).
-    const surfaceTheme = useSurfaceTheme();
     // `getMuxObjectAtom`-in-a-memo, not `useMuxObjectValue`: the latter
     // ref-counts through onCleanup tied to THIS component's mount, and never
     // re-subscribes if `props.blockId()` later points at a different oref —
@@ -747,7 +745,7 @@ function BlockFrame_Header(
     // that region — see block.scss .block-frame-default-header--has-summary.
     const hasSummary = createMemo(() => props.error != null || splitHeaderElems().inline.length > 0);
     const headerBackdrop = useResolvedBackdrop(() => (supportsBackdrop(blockData()?.meta?.view) ? { backdrop: blockData()?.meta?.backdrop, bg: blockData()?.meta?.bg } : {}));
-    const headerStyle = createMemo<JSX.CSSProperties>(() => (headerBackdrop() ? BACKDROP_HEADER_STYLE : plainHeaderStyle(blockData()?.meta, props.headerBgOverride, isLightTheme(surfaceTheme()))));
+    const headerStyle = createMemo<JSX.CSSProperties>(() => (headerBackdrop() ? BACKDROP_HEADER_STYLE : plainHeaderStyle(blockData()?.meta, props.headerBgOverride, isLightTheme(props.surfaceTheme()))));
 
     return (
         <div
@@ -1250,6 +1248,8 @@ function createFrameHeaders(
     // caller (PR 3) will pass nodeModel.activeBlockId instead, to track a
     // switch without this header remounting.
     const headerBlockId: Accessor<string> = () => nodeModel.blockId;
+    // The pane's gated theme: a hidden window tab's header re-tints on show, not on the settle (§4.5).
+    const surfaceTheme = useSurfaceTheme();
     // Each header is built under a handler that names the pane and "chrome" in the log for a throw in it.
     const headerElem = catchPaneErrors(nodeModel.blockId, "chrome", () => (
         <BlockFrame_Header
@@ -1257,6 +1257,7 @@ function createFrameHeaders(
             connBtnRef={connBtnRef}
             changeConnModalAtom={changeConnModalAtom}
             blockId={headerBlockId}
+            surfaceTheme={surfaceTheme}
         />
     ));
     const headerElemNoView = catchPaneErrors(nodeModel.blockId, "chrome", () => (
@@ -1266,6 +1267,7 @@ function createFrameHeaders(
             changeConnModalAtom={changeConnModalAtom}
             viewModel={null}
             blockId={headerBlockId}
+            surfaceTheme={surfaceTheme}
         />
     ));
     return { headerElem, headerElemNoView };

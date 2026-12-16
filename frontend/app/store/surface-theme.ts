@@ -14,7 +14,7 @@
 
 import { createContext, createMemo, useContext, untrack, type Accessor } from "solid-js";
 
-import type { PaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import type { PaneTabVisibility } from "./pane-tab-visibility";
 import { settledWindowTheme } from "./window-appearance";
 
 /**

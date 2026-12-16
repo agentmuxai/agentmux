@@ -120,7 +120,6 @@ class TermViewModel {
         this.termMode = createMemo(() => this.meta()?.["term:mode"] ?? "term");
 
         this.isRestarting = createSignalAtom(false);
-
         this.viewName = createMemo(() => termViewName(this.meta()));
 
         this.isCmdController = createMemo(() => this.meta()?.controller == "cmd");
