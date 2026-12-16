@@ -200,6 +200,10 @@ pub fn clear(block_id: &str) -> bool {
 /// An input reached the agent in `block_id`: the person's own, typed in the agent's pane or sent to every pane from the Swarm, lifts
 /// the mark. Nothing else does (the agent's reply, another agent's message, a schedule's fire, the person's message from a Chat pane).
 pub fn person_spoke(block_id: &str, from: &MessageOrigin) {
+    // Two agents' exchange (`exchange_limit`) starts again when a person speaks to either, in a Chat conversation too.
+    if from.turn_origin() == TurnOrigin::User {
+        crate::backend::exchange_limit::person_spoke(block_id);
+    }
     if from.turn_origin() == TurnOrigin::User && !from.is_chat_user() && clear(block_id) {
         tracing::info!(block_id, "[gate] mark lifted: the person spoke in the agent's pane");
     }

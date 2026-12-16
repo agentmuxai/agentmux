@@ -1730,6 +1730,18 @@
           "description": "Refuse a message that is only an acknowledgement (\"ok\", \"thanks\", \"on it\") to an agent that wrote to the sender in the last 30 minutes, since every message starts a turn that reads the recipient's whole context.",
           "x-section": "Agents"
         },
+        "message:exchange_limit_max": {
+          "type": "integer",
+          "default": 12,
+          "description": "The most messages that ask for an answer two agents may send each other in the window, with no person's message, Kanban action or leader's message in between; the next one is refused and both leaders are told. 0 turns the limit off.",
+          "x-section": "Agents"
+        },
+        "message:exchange_limit_window_minutes": {
+          "type": "integer",
+          "default": 15,
+          "description": "The window, in minutes, for message:exchange_limit_max.",
+          "x-section": "Agents"
+        },
         "agents:always_available": {
           "default": true,
           "description": "Closing an agent's pane no longer stops the agent: it keeps running and can still be messaged, until the idle and cap limits below stop it. Off by false, \"false\", \"off\", \"no\", \"0\" or 0.",

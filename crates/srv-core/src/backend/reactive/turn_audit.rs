@@ -12,6 +12,12 @@ pub(super) fn turn_in_flight(block_id: &str) -> bool {
 }
 
 impl Handler {
+    /// A message was refused because its pair had exchanged too many (`backend::exchange_limit`): an entry with outcome
+    /// `exchange_limit`. `why` names the numbers, never the message.
+    pub(super) fn log_exchange_limit(&mut self, source_agent: &str, target_agent: &str, request_id: &str, why: &str) {
+        self.log_audit(Some(source_agent), target_agent, "", "", false, Some(why), request_id, Some("exchange_limit"), None);
+    }
+
     /// A reply that said nothing was refused before delivery (`backend::ack_policy`): an entry with outcome
     /// `ack_refused`, so the Audit counts the turns it saved.
     pub(super) fn log_ack_refused(&mut self, source_agent: &str, target_agent: &str, request_id: &str, why: &str) {
@@ -20,6 +26,11 @@ impl Handler {
 }
 
 impl ReactiveHandler {
+    /// See [`Handler::log_exchange_limit`].
+    pub fn log_exchange_limit(&self, source_agent: &str, target_agent: &str, request_id: &str, why: &str) {
+        self.inner.lock().log_exchange_limit(source_agent, target_agent, request_id, why);
+    }
+
     /// See [`Handler::log_ack_refused`].
     pub fn log_ack_refused(&self, source_agent: &str, target_agent: &str, request_id: &str, why: &str) {
         self.inner.lock().log_ack_refused(source_agent, target_agent, request_id, why);

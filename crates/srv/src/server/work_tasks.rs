@@ -116,6 +116,10 @@ pub(crate) fn text_too_long(what: &str, text: &str) -> Option<String> {
 
 /// One line of history; a failure to write it is logged, never the caller's.
 pub(super) fn record(state: &AppState, work_id: &str, actor: &str, actor_kind: &str, kind: &str, from: &str, to: &str, body: &str) {
+    // An agent's own action on a task starts the counts of its message exchanges again (`backend::exchange_limit`).
+    if actor_kind == "agent" {
+        super::jekt_exchange::task_action(state, actor);
+    }
     let ev = WorkEvent {
         id: 0,
         work_id: work_id.to_string(),
