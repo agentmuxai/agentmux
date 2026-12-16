@@ -6,6 +6,7 @@ import { isWindows } from "@/util/platformutil";
 import { fireAndForget } from "@/util/util";
 import { createFloaterFade, createHeaderFlash, createHeldTarget } from "./redock-ghost-state";
 import { containerRectOf } from "@/layout/lib/containerRect";
+import { guideIn } from "@/layout/lib/dropGuides";
 
 /** DropDirection.Center: the floater joins the hovered pane's tabs (types.ts; the host's `dir` 8). */
 const CENTER = 8;
@@ -27,8 +28,8 @@ const CENTER = 8;
  *      the host holds no target and the floater stays floating. Where the pointer is on a pane's
  *      header the floater would join that pane's tabs, and the header takes the same flash a tab dragged onto it
  *      takes (`pane-header--foreign-hover`); over a body, off the guides, there is neither a drop nor a flash.
- *   4. While a drop is shown (a guide or a header under the pointer) the floater's own window is made see-through, so
- *      the guide shows through it; off the guides it is opaque again.
+ *   4. While a drop is shown (a guide or a header under the pointer), or the guides are up for the pointer to find a
+ *      spot, the floater's own window is made see-through, so the guides show through it; off the guides it is opaque again.
  */
 export function installFloatingRedockHoverListener(): void {
     const myLabel = new URLSearchParams(window.location.search).get("windowLabel") || "main";
@@ -112,13 +113,13 @@ export function installFloatingRedockHoverListener(): void {
                 const armedDrop = pill.armed;
                 const leaf = armedDrop && model.leafs().find((l) => l.id === armedDrop.targetId);
                 const blockId = leaf?.data?.blockId;
-                // Over a guide the floater turns see-through so the guide shows; anywhere else it stays as it is.
+                // See-through over a guide, and while the guides are up for the pointer to find a spot; else opaque.
                 if (armedDrop && blockId) {
                     store(blockId, armedDrop.direction);
                     fade(payload.source_label ?? null);
                 } else {
                     store(null, null);
-                    fade(null);
+                    fade(guideIn(model) ? (payload.source_label ?? null) : null);
                 }
                 return;
             }
