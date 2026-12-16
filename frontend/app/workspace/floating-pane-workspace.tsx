@@ -51,7 +51,8 @@ import * as MOS from "@/store/mos";
 import { isFloaterHeaderMovePress } from "./floater-header-press";
 import { closeFloaterAfterRedock, closeFloaterIfEmpty, tabIsEmpty } from "./floater-close";
 import { holdRedock, redockInProgress } from "./floating-redock-guard";
-import { floaterPaneBlockId, floaterPanes, redockFloaterPane } from "./floater-panes";
+import { floaterPaneBlockId, floaterPanes, floaterViews, redockFloaterPane } from "./floater-panes";
+import { createFloaterEdgeHold } from "./floater-edge-hold";
 import { Show, createEffect, createMemo, onCleanup, onMount, type JSX } from "solid-js";
 
 import { createRedockArming, type RedockArming } from "./redock-arming";
@@ -275,12 +276,13 @@ const clearEdgeCursor = (): void => {
 
 // Coalesce moves the same way the header MOVE does: one IPC in
 // flight at a time, last position wins (no timers/RAF).
-function createRectSender(label: string): (r: { x: number; y: number; width: number; height: number }) => void {
+function createRectSender(label: string, onSent: () => void): (r: { x: number; y: number; width: number; height: number }) => void {
     let rectInFlight = false;
     let pendingRect: { x: number; y: number; width: number; height: number } | null = null;
     const sendRect = (r: { x: number; y: number; width: number; height: number }): void => {
         if (rectInFlight) { pendingRect = r; return; }
         rectInFlight = true;
+        onSent();
         getApi().windows.setRect(label, r)
             .catch(() => {})
             .finally(() => {
@@ -328,13 +330,15 @@ async function fetchStartRect(
 // resizing: its pointer id, or null when the button is up. A release that comes before the rect (the IPC takes
 // tens of ms under load) must not leave the resize on: it would follow the pointer, button up, and shrink the
 // window to its minimum the moment the pointer left it.
-function installEdgeResize(label: string): void {
+function installEdgeResize(label: string, tabId: () => string | undefined): void {
     let resizing = false;
     let pressedPointer: number | null = null;
     let dir = 0;
     let startX = 0, startY = 0; // screen px at pointerdown
     let startRect = { x: 0, y: 0, w: 0, h: 0 }; // physical px (Windows) / DIP (macOS, Linux)
-    const sendRect = createRectSender(label);
+    // The page keeps its size while an edge is dragged and the border follows the pointer (floater-edge-hold.ts).
+    const hold = createFloaterEdgeHold(() => floaterViews(tabId() ?? ""));
+    const sendRect = createRectSender(label, hold.rectSent);
 
     const onPointerDown = (e: PointerEvent): void => {
         if (e.button !== 0) return;
@@ -376,6 +380,7 @@ function installEdgeResize(label: string): void {
         resizing = false;
         pressedPointer = null;
         clearEdgeCursor();
+        hold.end();
     };
 
     const onPointerMove = (e: PointerEvent): void => {
@@ -392,6 +397,7 @@ function installEdgeResize(label: string): void {
             return;
         }
         showDragCursor(dir);
+        hold.begin(dir);
         // screenX/Y are CSS px. Windows: rect is physical px → scale by DPR.
         // macOS / Linux: rect is DIP (1 CSS px == 1 DIP) → scale 1:1.
         // posScale() encodes this: DPR on Windows, 1 elsewhere (mirrors drag).
@@ -422,6 +428,11 @@ function installEdgeResize(label: string): void {
         ["pointerup", onPointerUp],
         ["pointercancel", onPointerEnd],
     ];
+    listenOnDocument(listeners);
+}
+
+// The listeners are on the document, in the capture phase; they and the resize cursor go with the owner.
+function listenOnDocument(listeners: [string, (e: PointerEvent) => void][]): void {
     for (const [type, fn] of listeners) document.addEventListener(type, fn as EventListener, true);
     onCleanup(() => {
         for (const [type, fn] of listeners) document.removeEventListener(type, fn as EventListener, true);
@@ -1156,7 +1167,7 @@ function onWin32MaximizedPressMove(s: FloaterDragState, env: FloaterEnv, e: Mous
  *  the host events, the dblclick maximize. Call inside onMount; the cleanups ride on its owner. */
 function installFloaterWindowDrag(env: FloaterEnv): void {
     const s = createDragState();
-    if (env.label.startsWith("floating-")) installEdgeResize(env.label);
+    if (env.label.startsWith("floating-")) installEdgeResize(env.label, env.tabId);
 
     const stopCancelListener = listenDragCancelled(s, env);
     const stopEndedListener = listenDragEnded(s, env);
