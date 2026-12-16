@@ -312,8 +312,8 @@
         "display:order": 3,
         "display:pinned": true,
         "icon": "brain",
-        "label": "Memory",
-        "description": "Global and Personal Memory and Skills: what agents know and carry",
+        "label": "Mind",
+        "description": "Memory, Dreams, History and Skills: what agents know and carry",
         "blockdef": {
             "meta": {
                 "view": "memory"

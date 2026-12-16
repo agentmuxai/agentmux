@@ -627,7 +627,7 @@
     // Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy
     // them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a
     // model and queued dreams wait. A dream only proposes: nothing changes until you apply it
-    // in the Memory pane.
+    // in the Mind pane.
     // "dreams:enabled": false,
 
     // The model a Dreams pass runs on. It runs on the sign-in of the agent whose memory it
@@ -635,7 +635,7 @@
     // "dreams:model": "claude-sonnet-5-5",
 
     // The most tokens one Dreams pass reads. The prompt is counted at the measured rate of
-    // memory text; notes that do not fit are left out of the pass, and its entry in the Memory
+    // memory text; notes that do not fit are left out of the pass, and its entry in the Mind
     // pane says which.
     // "dreams:maxtokens": 120000,
 
@@ -1413,6 +1413,6 @@
     // agentpicker:sortby: The order you last chose in the agent picker. Kept by AgentMux.
     // agentcreate:lastruntime: The runtime you last chose yourself in the new-agent form, which
     // the form preselects next time. Kept by AgentMux.
-    // nativememory:sortby: The order you last chose in the Memory pane's agent list. Kept by
+    // nativememory:sortby: The order you last chose in the Mind pane's agent list. Kept by
     // AgentMux.
 }

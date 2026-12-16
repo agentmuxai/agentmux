@@ -22,7 +22,7 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | Open Audit: Conversations | ⇧⌘O then H | Ctrl+Shift+O then H |
 | Open System Info | ⇧⌘O then I | Ctrl+Shift+O then I |
 | Connectors | ⇧⌘O then C | Ctrl+Shift+O then C |
-| Memory | ⇧⌘O then M | Ctrl+Shift+O then M |
+| Mind | ⇧⌘O then M | Ctrl+Shift+O then M |
 | Close dialog or find bar | Esc | Esc |
 
 ## Tabs & windows
