@@ -361,6 +361,8 @@ fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_
     assert!(b.store.vault_list().unwrap().is_empty(), "so are its entries");
     assert_eq!(b.records(&collection), 0, "the log holds nothing of it");
     assert!(list(&b.store.conn().lock().unwrap()).unwrap().is_empty());
+    let keys: i64 = b.store.conn().lock().unwrap().query_row("SELECT COUNT(*) FROM db_sync_keys WHERE collection = ?1", [&collection], |r| r.get(0)).unwrap();
+    assert_eq!(keys, 0, "nothing is left here that opens a later round");
     let offered = Offer { collection: collection.clone(), kind: "vault".into(), name: "Work".into() };
     assert!(!b.step(false, |ctx| wants(ctx, &offered)), "it is not taken again by itself");
     assert_eq!(b.pass(NOW + 3), Pass::default(), "a pass finds nothing to do");

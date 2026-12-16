@@ -125,6 +125,7 @@ Plain words, shown at the step, not in a help page. No "zero knowledge" or "mili
 - **Adding a computer to a cloud Vault:** "Check that this code is the same on both screens: 482 913. If it is not, someone is trying to join; choose Cancel. A computer that is not yours gets every value in this Vault."
 - **A hosted workspace or AgentMux Web:** "This Vault cannot be opened here. Opening it would put its key in memory on a computer that is not yours. Use one of your own computers, or ask the owner of this workspace to run it on yours." (The default is refused; see section 7.)
 - **A Vault arrived from another computer:** "Work arrived from gamerlove. Agents on this computer cannot use it until you allow them. [Allow agents] [Stop syncing on this computer]"
+- **Stopping sync on this computer:** "This computer deletes its copy of Work and its keys, and does not take it again. Your other computers still list this one until you remove it there; removing it there is what cuts it off. [Stop syncing] [Cancel]"
 - **Turning sync off:** "Syncing stops now. The locked copy stays in AgentMux Cloud until you delete it, and anyone with a key to this Vault could still open it. [Leave it] [Delete the cloud copy] Deleting is a request to AgentMux; this computer cannot check that it was done."
 
 ## 7. Requirements that make the guarantee true
