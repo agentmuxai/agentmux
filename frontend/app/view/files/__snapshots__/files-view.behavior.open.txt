@@ -1,7 +1,7 @@
 model.navigate("/home/a/src")
 openInEditor(/home/a/a.md)
 openWithOs(/home/a/pic.png, b1)
-dialog: Run run.exe?run.exe is a program or shortcut. Opening it runs it.CancelRun
+dialog: ConfirmRun run.exe?run.exe is a program or shortcut. Opening it runs it.CancelRun
 cancelled: dialog=false focusOnList=true
 openWithOs(/home/a/run.exe, b1)
 confirmed: dialog=false focusOnList=true

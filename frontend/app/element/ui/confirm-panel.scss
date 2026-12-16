@@ -18,6 +18,9 @@
     border-left: 4px solid var(--prompt-edge);
     background: var(--prompt-surface);
     overflow: hidden;
+    // In the request dock (a column that scrolls) a tall panel keeps its height and the dock scrolls; without this the
+    // `overflow: hidden` above let it shrink and cut the buttons off at 260px.
+    flex-shrink: 0;
 
     // Focus lands on the panel when it opens: it is a place, not a control, so no ring around the whole of it.
     &:focus {
