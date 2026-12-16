@@ -37,12 +37,13 @@ pub(crate) enum Kind {
     Handoff,
     Approval,
     /// The page tried to leave the sites the pane is limited to
-    /// (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §4).
+    /// (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §4). No longer raised: such a page now goes
+    /// ahead and the agent is told (`browser_allowlist::went_ahead`).
     Navigation,
     /// The agent asks to act without asking for a while
     /// (SPEC_BROWSER_PANE_BYPASS_2026_10_16.md §6).
     Bypass,
-    /// The page's own confirm or "Leave site?" box
+    /// The page's own confirm box (a "Leave site?" is never asked: it is answered Leave)
     /// (SPEC_BROWSER_PANE_NATIVE_DIALOGS_2026_10_17.md §5).
     Dialog,
     /// The agent typed a line in a web terminal and the person's grant says to

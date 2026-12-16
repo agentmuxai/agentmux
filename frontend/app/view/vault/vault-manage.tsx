@@ -12,6 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import type { VaultAgents } from "@/types/rpc/VaultAgents";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import { createAsyncAction } from "./vault-action";
+import { VaultSharingSection } from "./vault-sharing";
 import { VaultSigninVaults } from "./vault-signin-vaults";
 import { createVault, updateVault } from "./vault-store";
 
@@ -100,6 +101,7 @@ export function VaultManagePanel(props: { vault: VaultInfo | null; onDone: (crea
             <p class="warden-manager-dim">{t("vault.vaults.about")}</p>
             <VaultEditor vault={props.vault} onDone={props.onDone} />
             <Show when={props.vault}>
+                <VaultSharingSection vaultId={props.vault?.id ?? ""} />
                 <VaultSigninVaults />
             </Show>
         </section>

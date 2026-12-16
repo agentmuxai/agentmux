@@ -554,16 +554,24 @@ pub struct Imported {
     pub id: String,
     pub label: String,
     pub vault: String,
+    /// The site the agent asked for on a new login: not set. A value another service gave is not typed into a place of the
+    /// agent's choosing, so the caller files the site as a sensitive request (`vault_place_add`), like any site of another domain.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<super::inspect::Held>,
 }
 
 /// Puts `value` in: a new entry, or the main value of the one named, whose old value is kept 7 days as a version. The
 /// `imported` line goes in with the agent's reason and references; it holds no value.
 pub fn store_value(store: &Store, plan: &Plan, value: &Zeroizing<String>, username: Option<&Zeroizing<String>>, agent: &str) -> Result<Imported, String> {
+    let mut held = Vec::new();
     let (id, label) = match &plan.target {
         Target::New { kind, part, label, fields, vault_id } => {
             let mut parts = Parts::default();
             parts.0.insert(part.to_string(), value.to_string());
             let mut fields = fields.clone();
+            if let Some(site) = fields.remove(super::signins::SITE).filter(|v| !v.is_empty()) {
+                held.push(super::inspect::Held { field: super::signins::SITE.to_string(), value: site });
+            }
             // A login's user name is a plain field of the entry, the one the Vault pane shows to the person.
             if let Some(user) = username {
                 fields.insert(super::signins::USERNAME.to_string(), user.to_string());
@@ -580,11 +588,7 @@ pub fn store_value(store: &Store, plan: &Plan, value: &Zeroizing<String>, userna
     note(store, plan, &id, &label, agent, "done");
     // Nobody was asked, so the value is the agent's until the person has seen it (`agent_set`).
     super::agent_set::mark(store, &id, agent);
-    if matches!(&plan.target, Target::New { kind: "login", fields, .. } if fields.contains_key(super::signins::SITE)) {
-        // A site the agent chose, too: a use there never goes ahead on silence either (R9).
-        super::agent_set::mark_site(store, &id, agent);
-    }
-    Ok(Imported { id, label, vault: plan.vault_name.clone() })
+    Ok(Imported { id, label, vault: plan.vault_name.clone(), held })
 }
 
 fn replace_main(store: &Store, id: &str, created_at: i64, part: &str, value: &Zeroizing<String>, agent: &str) -> Result<(), String> {

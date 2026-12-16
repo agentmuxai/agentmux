@@ -620,7 +620,7 @@ describe("the Vault pane's changes strip", () => {
                 target: "", reason: "", seen: false, undo: "remove", replaces_yours: false,
             },
         ];
-        vaultInfos = [{ id: "personal", name: "Personal", agents: { mode: "all" }, entries: 1 }, { id: "work", name: "Work", agents: { mode: "all" }, entries: 1 }];
+        vaultInfos = [{ id: "personal", name: "Personal", agents: { mode: "all" }, entries: 1, label: "Personal", sharing: null }, { id: "work", name: "Work", agents: { mode: "all" }, entries: 1, label: "Work", sharing: null }];
         setBlockMeta({ "vault:vault": "personal" });
         renderVault();
         fireEvent.click(await screen.findByRole("button", { name: "Review" }));

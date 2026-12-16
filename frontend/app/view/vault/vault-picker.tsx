@@ -13,6 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import { errorText } from "./vault-action";
 import { VaultManagePanel } from "./vault-manage";
+import { VaultArrivalCards } from "./vault-sharing";
 import { deleteVault, vaultList } from "./vault-store";
 import { agentsSummary, ALL_VAULTS } from "./vault-vaults";
 
@@ -26,7 +27,7 @@ function createVaultsRow(props: { value: string; onChange: (id: string) => void 
     const chosen = createMemo(() => vaultList().find((v) => v.id === props.value) ?? (vaultList().length === 1 ? vaultList()[0] : undefined));
     const options = createMemo<SelectOption[]>(() => [
         ...(vaultList().length > 1 ? [{ value: ALL_VAULTS, label: t("vault.vaults.all") }] : []),
-        ...vaultList().map((v) => ({ value: v.id, label: `${v.name} (${v.entries})` })),
+        ...vaultList().map((v) => ({ value: v.id, label: `${v.label} (${v.entries})` })),
     ]);
     const done = (created?: string) => {
         setEditing(undefined);
@@ -72,6 +73,7 @@ export function VaultPicker(props: { value: string; onChange: (id: string) => vo
                 </Button>
                 {props.extra}
             </div>
+            <VaultArrivalCards />
             <Show when={s.error()}>
                 <div class="warden-manager-error vault-problem" role="alert">
                     {s.error()}

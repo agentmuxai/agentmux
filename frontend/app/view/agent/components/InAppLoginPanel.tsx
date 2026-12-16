@@ -19,6 +19,7 @@ import { t } from "@/app/i18n/i18n";
 import "./InAppLoginPanel.scss";
 import { userCodeOf } from "../flows/device-code";
 import { AuthorizeStep, LoginActions, PasteStep } from "./InAppLoginPanelParts";
+import { LoginKeyEntry } from "./InAppLoginKeyEntry";
 import {
     createLoginPaste,
     phaseText,
@@ -30,13 +31,20 @@ export type { InAppLoginPanelProps, InAppLoginPhase };
 
 export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
     const s = createLoginPaste(p);
+    // The provider the person signs in to, never the harness that runs the sign-in.
+    const who = () => p.subject?.label ?? p.providerLabel;
 
     return (
         <div class="in-app-login-waiting">
             <div class="in-app-login-waiting-title">
-                {t("inAppLogin.signInTo", { provider: p.providerLabel })}
+                {t("inAppLogin.signInTo", { provider: who() })}
             </div>
-            <div class="in-app-login-hint">{phaseText(p.phase, p.providerLabel)}</div>
+            <Show when={p.subject}>
+                <div class="in-app-login-via">{t("login.viaHarness", { harness: p.subject?.harness ?? "" })}</div>
+            </Show>
+            <div class="in-app-login-hint">
+                {p.subject?.keyOnly ? t("login.keyOnlyHint", { provider: who() }) : phaseText(p.phase, who())}
+            </div>
             {/* reagent P1 on PR #2410: gate on phase too, not just authUrl's
                 presence. "Use terminal instead" kills the tier-1 login child
                 (cancelCliLogin) and moves phase to "fallback"/"terminal-
@@ -50,7 +58,7 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
                 login runs in the separately-opened terminal instead. */}
             <Show
                 when={
-                    p.phase === "starting" || p.phase === "waiting-authorize"
+                    !p.subject?.keyOnly && (p.phase === "starting" || p.phase === "waiting-authorize")
                         ? p.authUrl
                         : undefined
                 }
@@ -63,6 +71,9 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
                         </Show>
                     </>
                 )}
+            </Show>
+            <Show when={p.subject && p.keyEntry && (p.phase === "starting" || p.phase === "waiting-authorize")}>
+                <LoginKeyEntry subject={p.subject!} {...p.keyEntry!} />
             </Show>
             <LoginActions p={p} />
         </div>

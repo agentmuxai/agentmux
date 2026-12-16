@@ -12,7 +12,7 @@
 //! one step at a time (never across a call to the peer), so this machine keeps answering the peer's own requests
 //! while its round is running.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,29 +21,51 @@ use serde_json::{json, Value};
 use tokio::runtime::Handle;
 
 use super::op::{OpStatus, RemoteOpResult};
-use super::sync_ops::{self, HelloAns};
+use super::sync_ops::{self, HelloAns, OffersAns};
 use super::{enabled, fleet_sync, send};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::members::Kind;
-use crate::backend::user_sync::ops::{self, Ctx, Held, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
+use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::{chain_store, log};
+use crate::backend::vault::seal;
+use crate::backend::vault::sharing::{self, Offer};
+use crate::backend::vault::sync_capture;
+use crate::server::reactive::lan_continuity::instance_trust;
 use crate::server::AppState;
 
 /// How often this machine checks whether it has something new for its peers.
 const TICK: Duration = Duration::from_secs(15);
 /// A peer is synced again after this long even if nothing here changed, to heal a lost push.
 const RESYNC: Duration = Duration::from_secs(10 * 60);
+/// A machine on the LAN is asked what Vaults it offers when it appears, when it says it has something (`knock`), and
+/// otherwise this often.
+const OFFER_EVERY: Duration = Duration::from_secs(5 * 60);
 /// A peer that failed is left alone this long.
 const RETRY: Duration = Duration::from_secs(5 * 60);
 const REASON: &str = "sync layer";
 
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// The machines that said they offer something: asked at the next look, whenever they were last asked.
+static KNOCKS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// A machine proven to be the person's own says it offers a Vault: it is asked now, not at the next five-minute look.
+pub(super) fn knock(install_id: &str) {
+    if let Ok(mut knocks) = KNOCKS.lock() {
+        if !knocks.iter().any(|k| k == install_id) && knocks.len() < 64 {
+            knocks.push(install_id.to_string());
+        }
+    }
+    WAKE.notify_one();
+}
+
+fn knocked(install_id: &str) -> bool {
+    KNOCKS.lock().map(|mut knocks| knocks.iter().position(|k| k == install_id).map(|at| knocks.remove(at)).is_some()).unwrap_or(false)
+}
 
 /// Wakes the loop now: something here changed a collection, so its peers should hear of it within a second instead of
 /// at the next tick.
-#[allow(dead_code)]
 pub(crate) fn wake() {
     WAKE.notify_one();
 }
@@ -87,7 +109,15 @@ pub(super) struct Last {
 /// Start the loop. Does nothing while remote operations are off.
 pub(crate) fn install(state: AppState) {
     tokio::spawn(async move {
-        let mut last: HashMap<(String, String), Last> = HashMap::new();
+        // What the last round with each peer left behind, one map for each store a collection can live in.
+        let stores = sync_ops::stores(&state);
+        let mut last: Vec<HashMap<(String, String), Last>> = stores.iter().map(|_| HashMap::new()).collect();
+        // When each machine on the LAN was last asked what Vaults it offers.
+        let mut asked: HashMap<String, Instant> = HashMap::new();
+        // The collections a round with a peer has finished in since this machine started: a Vault's changes are written into its log only
+        // after one, so a machine restored from a backup does not write over sequences its peers hold.
+        let mut verified: BTreeSet<String> = BTreeSet::new();
+        let mut contacted: BTreeSet<(String, String)> = BTreeSet::new();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -96,7 +126,26 @@ pub(crate) fn install(state: AppState) {
                 _ = WAKE.notified() => {}
             }
             if enabled(&state) {
-                sync_once(&state, &mut last).await;
+                // Vault sync is off unless the person turned it on: then no Vault is looked at, offered or taken.
+                let vaults = sync_ops::vault_sync_on(&state);
+                // What changed in the shared Vaults is written into the log before the rounds, so they carry it; what the rounds bring
+                // is taken into the Vaults after them.
+                if vaults && super::vault_share::pass(&state, false, &verified).await {
+                    WAKE.notify_one();
+                }
+                for (store, last) in stores.iter().zip(last.iter_mut()) {
+                    // A store that holds no collection is left alone: the shared store is always looked at, as before.
+                    if Arc::ptr_eq(store, &state.id_store) || sync_ops::has_sync_tables(store) {
+                        sync_once(&state, store, last, &mut contacted, &mut verified).await;
+                    }
+                }
+                // A change the pass writes here reaches the peers at the next look, which this makes the next moment.
+                if vaults && super::vault_share::pass(&state, true, &verified).await {
+                    WAKE.notify_one();
+                }
+                if vaults {
+                    take_offers(&state, &mut asked).await;
+                }
             }
         }
     });
@@ -114,7 +163,7 @@ fn plans(store: &Store, wan: &WanIdentityStore) -> Result<Vec<Plan>, String> {
     if !any {
         return Ok(Vec::new());
     }
-    sync_ops::with_ctx(store, wan, None, |ctx: &mut Ctx| {
+    sync_ops::with_ctx(store, wan, false, |ctx: &mut Ctx| {
         if !ctx.active {
             return Vec::new();
         }
@@ -189,10 +238,13 @@ fn seen_on_lan(state: &AppState) -> Vec<Seen> {
         .collect()
 }
 
-async fn sync_once(state: &AppState, last: &mut HashMap<(String, String), Last>) {
+/// `contacted` holds the (collection, machine) pairs a round has finished for since this machine started; a collection is in `verified`
+/// while a round has finished for every member of it that is on the LAN now, so a restored machine does not write before it has heard
+/// from each peer that may hold more of its own records than it does. A member that appears later takes it out again until it has been heard.
+async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(String, String), Last>, contacted: &mut BTreeSet<(String, String)>, verified: &mut BTreeSet<String>) {
     let Some(slug) = fleet_sync::signer(state) else { return };
     let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return };
-    let store = state.id_store.clone();
+    let store = store.clone();
     let planned = {
         let (store, wan) = (store.clone(), wan.clone());
         match tokio::task::spawn_blocking(move || plans(&store, &wan)).await {
@@ -204,9 +256,13 @@ async fn sync_once(state: &AppState, last: &mut HashMap<(String, String), Last>)
             Err(_) => return,
         }
     };
+    // A Vault's collection is not synced while Vault sync is off, nor before this run has read the Vault key.
+    let vaults = sync_ops::vault_sync_on(state) && seal::cached().is_some();
+    let planned: Vec<Plan> = planned.into_iter().filter(|p| vaults || p.kind != sync_capture::KIND).collect();
     last.retain(|(collection, _), _| planned.iter().any(|p| &p.collection == collection));
     let now = Instant::now();
-    for target in targets(&planned, &seen_on_lan(state)) {
+    let all_targets = targets(&planned, &seen_on_lan(state));
+    for target in &all_targets {
         let key = (target.collection.clone(), target.machine.clone());
         if !due(last.get(&key), &target.fingerprint, now) {
             continue;
@@ -214,7 +270,10 @@ async fn sync_once(state: &AppState, last: &mut HashMap<(String, String), Last>)
         let done = run_round(state.clone(), store.clone(), wan.clone(), slug.clone(), target.clone()).await;
         match done {
             Some(r) => {
-                report(&target, &r);
+                report(target, &r);
+                if matches!(r.ended, Ended::Synced) {
+                    contacted.insert((target.collection.clone(), target.machine.clone()));
+                }
                 last.insert(key, remember(&r, &target.fingerprint, Instant::now()));
             }
             None => {
@@ -222,11 +281,85 @@ async fn sync_once(state: &AppState, last: &mut HashMap<(String, String), Last>)
             }
         }
     }
+    for plan in &planned {
+        let members: Vec<&Target> = all_targets.iter().filter(|t| t.collection == plan.collection).collect();
+        if !members.is_empty() && members.iter().all(|t| contacted.contains(&(t.collection.clone(), t.machine.clone()))) {
+            verified.insert(plan.collection.clone());
+        } else {
+            verified.remove(&plan.collection);
+        }
+    }
+}
+
+/// Tells each machine on the LAN that is proven to be the person's own that this machine has a Vault to offer, so that it asks
+/// now (`sync.offers` with a knock; nothing is in the answer that it did not already give).
+pub(crate) async fn knock_peers(state: &AppState) {
+    let Some(slug) = fleet_sync::signer(state) else { return };
+    for peer in seen_on_lan(state) {
+        if peer.install_id.is_empty() || !sync_ops::proves_the_person(&instance_trust(state, &peer.install_id).await) {
+            continue;
+        }
+        // A machine that does not answer asks at its next look.
+        drop(send::call(state, &slug, &peer.host, "sync.offers", json!({ "knock": true }), REASON).await);
+    }
+}
+
+/// Asks each machine on the LAN that is proven to be the person's own which Vaults it offers (`sync.offers`), and joins the
+/// ones this machine takes. A machine that is only on the same network is never asked: it proves nothing.
+async fn take_offers(state: &AppState, asked: &mut HashMap<String, Instant>) {
+    let Some(slug) = fleet_sync::signer(state) else { return };
+    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return };
+    let store = state.identity_store.clone();
+    let now = Instant::now();
+    for peer in seen_on_lan(state) {
+        if peer.install_id.is_empty() {
+            continue;
+        }
+        // A machine that knocked is asked whenever it was last asked; reading the knock takes it.
+        let due = knocked(&peer.install_id) || asked.get(&peer.install_id).is_none_or(|at| now.duration_since(*at) >= OFFER_EVERY);
+        if !due {
+            continue;
+        }
+        asked.insert(peer.install_id.clone(), now);
+        if !sync_ops::proves_the_person(&instance_trust(state, &peer.install_id).await) {
+            continue;
+        }
+        let Ok(OffersAns { offers }) = answer_of::<OffersAns>(send::call(state, &slug, &peer.host, "sync.offers", json!({}), REASON).await) else { continue };
+        for offer in offers {
+            join_offered(state, &store, &wan, &slug, &peer, offer).await;
+        }
+    }
+}
+
+/// Joins one Vault `peer` offers, if this machine takes it: asks to join, and on being added takes the chain and the keys and
+/// makes the Vault here.
+async fn join_offered(state: &AppState, store: &Arc<Store>, wan: &Arc<WanIdentityStore>, slug: &str, peer: &Seen, offer: Offer) {
+    let here = crate::backend::reactive::registry::local_host_label();
+    let subject = {
+        let (store, wan, offer) = (store.clone(), wan.clone(), offer.clone());
+        match tokio::task::spawn_blocking(move || sync_ops::with_ctx(&store, &wan, false, |ctx| sharing::wants(ctx, &offer).then(|| sharing::me(ctx, &here)).flatten())).await {
+            Ok(Ok(Some(subject))) => subject,
+            _ => return,
+        }
+    };
+    let Ok(params) = serde_json::to_value(JoinReq { collection: offer.collection.clone(), subject }) else { return };
+    // A join that waits for a person is left: this machine asks again on the next look.
+    let Ok(Joined::Added { entries, keys }) = answer_of::<Joined>(send::call(state, slug, &peer.host, "sync.join", params, REASON).await) else { return };
+    let (store, wan, from, label) = (store.clone(), wan.clone(), peer.install_id.clone(), peer.host.split('/').next().unwrap_or_default().to_string());
+    let vault = offer.collection.clone();
+    let arrived = tokio::task::spawn_blocking(move || sync_ops::with_ctx(&store, &wan, false, |ctx| sharing::arrive(ctx, &from, &label, &offer, entries, keys))).await;
+    match arrived {
+        Ok(Ok(Ok(_))) => tracing::info!(vault = %vault, peer = %peer.host, "sync: a Vault from another machine arrived, with no agent allowed"),
+        Ok(Ok(Err(e))) => tracing::warn!(vault = %vault, peer = %peer.host, error = %e, "sync: a Vault from another machine did not arrive"),
+        _ => {}
+    }
 }
 
 fn report(target: &Target, r: &Round) {
     if let Ended::Removed { by } = &r.ended {
         tracing::warn!(collection = %target.collection, peer = %target.host, removed_by = %by, "sync: this machine was removed from a collection");
+    } else if r.rewound {
+        tracing::warn!(collection = %target.collection, peer = %target.host, "sync: the peer holds more of this machine's own records than this machine does; it looks restored from a backup");
     } else if r.changed() {
         tracing::info!(collection = %target.collection, peer = %target.host, pulled = r.pulled, pushed = r.pushed, entries = r.entries_taken + r.entries_given, keys = r.keys_taken, "sync: a round with another machine");
     } else if !matches!(r.ended, Ended::Synced) {
@@ -239,10 +372,10 @@ fn report(target: &Target, r: &Round) {
 async fn run_round(state: AppState, store: Arc<Store>, wan: Arc<WanIdentityStore>, slug: String, target: Target) -> Option<Round> {
     let handle = Handle::current();
     tokio::task::spawn_blocking(move || {
-        let adapter = sync_ops::adapter_for(&target.kind)?;
+        let source = sync_ops::source_for(&target.kind)?;
         let mut mine = Mine { store: &store, wan: &wan };
         let mut peer = Peer { state, slug, host: target.host, handle };
-        Some(round::sync_collection(&mut mine, &mut peer, &target.collection, adapter.as_ref()))
+        Some(round::sync_collection(&mut mine, &mut peer, &target.collection, source.as_ref()))
     })
     .await
     .ok()
@@ -256,7 +389,7 @@ struct Mine<'a> {
 
 impl Session for Mine<'_> {
     fn with<R>(&mut self, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
-        sync_ops::with_ctx(self.store, self.wan, None, f).map_err(|e| e.message)
+        sync_ops::with_ctx(self.store, self.wan, false, f).map_err(|e| e.message)
     }
 }
 

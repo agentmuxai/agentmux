@@ -230,7 +230,7 @@ fn a_pull_answer_is_capped_in_records_and_in_bytes_and_the_asker_refuses_one_ove
     over.records.push(over.records[0].clone());
     assert_eq!(ops::check_pull_answer(&over, 10), Err(OpError::TooBig));
     let huge = a.write_bytes(C, "huge", &vec![1u8; 1024 * 1024]);
-    let alone = super::ops::PullAns { records: vec![huge], more: false, epoch: 0, n: 3 };
+    let alone = super::ops::PullAns { records: vec![huge], more: false, epoch: 0, n: 3, floors: Default::default(), floor_proof: None };
     assert_eq!(ops::check_pull_answer(&alone, 10), Ok(()), "one large record goes alone");
 }
 
@@ -291,12 +291,15 @@ fn a_join_without_a_person_needs_the_policy_the_kind_and_a_proven_caller() {
     a.proven = false;
     let req = JoinReq { collection: C.into(), subject: b.subject.clone() };
     assert_eq!(ops::join(&mut a.ctx(), &b.id, &req), Ok(Joined::Pending), "not proven: a person confirms");
-    a.proven = true;
-    // A Vault never joins without a person yet, whatever its policy says.
+    // A Vault joins without a person under the same three conditions as a board: its policy, its kind and a proven caller.
     a.found("vault.1", "vault", Policy::AutoProven);
     let vault = JoinReq { collection: "vault.1".into(), subject: b.subject.clone() };
-    assert_eq!(ops::join(&mut a.ctx(), &b.id, &vault), Ok(Joined::Pending));
+    assert_eq!(ops::join(&mut a.ctx(), &b.id, &vault), Ok(Joined::Pending), "not proven: a person confirms, a Vault included");
     assert_eq!(a.chains["vault.1"].entries.len(), 1);
+    a.proven = true;
+    let Ok(Joined::Added { entries, .. }) = ops::join(&mut a.ctx(), &b.id, &vault) else { panic!("a proven machine joins a Vault at once") };
+    assert_eq!(entries.len(), 2);
+    assert_eq!(a.chains["vault.1"].entries.len(), 2);
     // A join for another machine than the caller is refused.
     let c = node(3);
     let other = JoinReq { collection: C.into(), subject: c.subject.clone() };
@@ -700,7 +703,7 @@ fn every_request_and_answer_survives_json_and_a_record_still_verifies_after_it()
 
 #[test]
 fn a_refusal_carries_a_code_of_its_own_and_a_batch_at_its_largest_fits_the_wire_limit() {
-    let all = [OpError::NotActive, OpError::NotMember, OpError::TooBig, OpError::Bad, OpError::NoKey, OpError::Db("x".into())];
+    let all = [OpError::NotActive, OpError::NotMember, OpError::Locked, OpError::TooBig, OpError::Bad, OpError::NoKey, OpError::Db("x".into())];
     let mut codes: Vec<&str> = all.iter().map(|e| e.code()).collect();
     codes.sort();
     codes.dedup();

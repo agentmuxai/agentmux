@@ -38,6 +38,11 @@ pub(crate) const SETTING_MAX_TOKENS: &str = "dreams:maxtokens";
 pub(crate) const SETTING_MODE: &str = "dreams:mode";
 /// `cli` (the machine's login to the provider's CLI, v1) or `bedrock` (our private route).
 pub(crate) const SETTING_ROUTE: &str = "dreams:route";
+/// The memories a person put back on review first (SPEC_DREAMS_V2 §2.4): an agent's id (Global Memory's own id, `global`, is read the same way once it has a pass). A
+/// pass of one of them runs both checks and then waits for the person, whatever `dreams:mode` says; it can only make a pass
+/// stricter, never apply one that the mode would hold.
+pub(crate) const SETTING_REVIEW_FIRST: &str = "dreams:reviewfirst";
+
 /// The checker's model: a model of the Bedrock route from another maker than the proposer's.
 pub(crate) const SETTING_CHECK_MODEL: &str = "dreams:checkmodel";
 
@@ -86,6 +91,8 @@ pub(crate) struct Settings {
     pub mode: Option<Mode>,
     pub via: Via,
     pub check_model: String,
+    /// The memories on review first (`SETTING_REVIEW_FIRST`).
+    pub review_first: Vec<String>,
     /// What is true of the machine now (set by the loop each round, never a setting): the person using it, the load.
     pub live: Live,
 }
@@ -107,6 +114,7 @@ impl Default for Settings {
             mode: None,
             via: Via::Cli,
             check_model: BEDROCK_CHECKER.to_string(),
+            review_first: Vec::new(),
             live: Live::default(),
         }
     }
@@ -136,6 +144,11 @@ pub(crate) fn settings_from_extra_with(extra: &std::collections::HashMap<String,
         },
         via,
         check_model: text(SETTING_CHECK_MODEL).unwrap_or(d.check_model),
+        review_first: extra
+            .get(SETTING_REVIEW_FIRST)
+            .and_then(|v| v.as_array())
+            .map(|ids| ids.iter().filter_map(|v| v.as_str()).map(str::trim).filter(|id| !id.is_empty()).map(str::to_string).collect())
+            .unwrap_or_default(),
         live: Live::default(),
     }
 }
@@ -340,7 +353,8 @@ where
             dream: d,
             agent_mid_turn: false,
             memory_changed: memory_changed_or_assume(state, &d.agent_id),
-            new_session_text: false,
+            // A lessons pass has new text to read whatever the memory did: its sessions are the entries found since.
+            new_session_text: d.trigger_kind == trigger::LESSONS,
             conflict_copies: files.iter().filter(|f| f.name.contains("__conflict_")).count(),
             memory_bytes: files.iter().map(|f| f.text.len() as u64).sum(),
             spent_today_micro_usd: spend.of(&d.agent_id),
@@ -355,6 +369,12 @@ where
     }
     let Some(i) = pick(&candidates, &signals) else { return Ok(None) };
     let (dream, _dir, files) = &facts[i];
+    // Lessons read conversations: only the private cloud route may see them (§4.3), so one without its key waits.
+    if dream.trigger_kind == trigger::LESSONS && !super::dream_history::private_route_ready(state) {
+        let why = super::dream_lessons::HELD_ROUTE.to_string();
+        let _ = state.id_store.dream_move(&dream.id, dstate::QUEUED, dstate::HELD, &why, "", now_ms);
+        return Ok(Some((dream.id.clone(), End::Held(why))));
+    }
     let sessions = match read_scope_sessions(state, dream) {
         ScopedSessions::Sessions(sessions) => sessions,
         ScopedSessions::Held(why) => {
@@ -377,6 +397,12 @@ enum ScopedSessions {
 /// and tool output never is. A private domain's pass has no local model in this build, so it is refused here in code
 /// before any call and never sent to a cloud route (SPEC_MOVE_IN §10.2, §11).
 fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
+    if dream.trigger_kind == trigger::LESSONS {
+        return match super::dream_lessons::read_sources(state, dream) {
+            Ok(sources) => ScopedSessions::Sessions(sources),
+            Err(why) => ScopedSessions::Held(why),
+        };
+    }
     if dream.scope.trim().is_empty() {
         return ScopedSessions::Sessions(Vec::new());
     }
@@ -418,11 +444,17 @@ where
     K: FnOnce(String, String) -> KFut,
     KFut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
+    let lessons = dream.trigger_kind == trigger::LESSONS;
+    // Lessons read conversations: they go to the private cloud route whatever route the notes' own dreams use (§4.3).
+    let (via, model) = match (lessons, settings.via) {
+        (true, Via::Cli) => (Via::Bedrock, BEDROCK_PROPOSER.to_string()),
+        _ => (settings.via, settings.model.clone()),
+    };
     let (config_dir, unusable) = match account(&dream.agent_id) {
         DreamAccount::Dir(dir) => (Some(dir), None),
         DreamAccount::Default => (None, None),
         // Only a call on the agent's own sign-in needs the account: the private route uses the route's key.
-        DreamAccount::Unresolved(why) => (None, (settings.via == Via::Cli).then_some(why)),
+        DreamAccount::Unresolved(why) => (None, (via == Via::Cli).then_some(why)),
     };
     let pass = Pass {
         dream_id: &dream.id,
@@ -430,16 +462,22 @@ where
         files: &files,
         sessions: &sessions,
         protected: &[],
-        caps: Caps { max_input_tokens: settings.max_tokens, ..Caps::default() },
+        caps: if lessons {
+            Caps { max_input_tokens: settings.max_tokens, max_ops: super::dream_lessons::MAX_OPS, ..Caps::default() }
+        } else {
+            Caps { max_input_tokens: settings.max_tokens, ..Caps::default() }
+        },
         max_file_bytes: crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize,
+        lessons,
     };
-    let route = Call { model: settings.model.clone(), config_dir, via: settings.via, agent_id: dream.agent_id.clone() };
+    let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let agent = dream.agent_id.clone();
     let checker = second.map(|s| Checker {
         proposer_family: s.proposer_family,
         checker_family: s.checker_family,
         model: s.model,
-        autonomous: s.autonomous,
+        // A memory the person put back on review first still gets both checks, and then waits for them.
+        autonomous: s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id),
         call: move |prompt: String| (s.call)(agent, prompt),
     });
     let end = run_with(

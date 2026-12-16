@@ -201,6 +201,7 @@
 /api/v1/agent/supervisor	open
 /api/v1/agent/takeover	open
 /api/v1/agent/tool-chunk	open
+/api/v1/agent/turn-gate/check	open
 /api/v1/agent/unhide	open
 /api/v1/agent/update	open
 /api/v1/agent/watch	open
@@ -213,6 +214,7 @@
 /api/v1/app/update-status	open
 /api/v1/app/workspace	open
 /api/v1/askpass	open
+/api/v1/assistants/x	open
 /api/v1/attachments/upload	open
 /api/v1/attachments/x/x	open
 /api/v1/aws/credentials	open

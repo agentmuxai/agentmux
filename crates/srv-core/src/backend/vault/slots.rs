@@ -100,6 +100,7 @@ pub fn what(kind: &Kind, part: &str) -> String {
         ("bank-account", "routing") => "bank routing number".to_string(),
         ("bank-account", _) => "bank account number".to_string(),
         ("login", "username") => "user name".to_string(),
+        ("login", "totp") => "one-time code".to_string(),
         _ => kind_label.to_string(),
     }
 }

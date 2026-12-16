@@ -182,14 +182,23 @@ function MergePanel(props: { person: Person; host: PeopleSectionHost; onClose: (
     const target = () => personById(into() || null);
     return (
         <div class="person-panel">
-            <Select
-                density="compact"
-                ariaLabel={t("people.merge.pick")}
-                value={into()}
-                onChange={setInto}
-                options={[{ value: "", label: t("people.merge.choose") }, ...others().map((p) => ({ value: p.person_id, label: personName(p) }))]}
-            />
-            <Show when={target()} fallback={<Button density="compact" onClick={props.onClose}>{t("people.cancel")}</Button>}>
+            <div class="person-pick">
+                <span class="person-pick-title">{t("people.merge.pick")}</span>
+                <Select
+                    ariaLabel={t("people.merge.pick")}
+                    value={into()}
+                    onChange={setInto}
+                    options={[{ value: "", label: t("people.merge.choose") }, ...others().map((p) => ({ value: p.person_id, label: personName(p) }))]}
+                />
+                <Show when={!target()}>
+                    <div class="person-pick-actions">
+                        <Button density="compact" onClick={props.onClose}>
+                            {t("people.cancel")}
+                        </Button>
+                    </div>
+                </Show>
+            </div>
+            <Show when={target()}>
                 {(chosen) => (
                     <ConfirmPanel
                         title={t("people.merge.title", { from: personName(props.person), into: personName(chosen()) })}

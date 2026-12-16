@@ -4,10 +4,10 @@
 /**
  * Characterisation tests for TabContent: what a tab renders (not found, the empty-tab identity panel,
  * the tile layout inside the tab's modal layer), the empty-tab widget menu, and what the layout's
- * close hooks do (`onNodeDelete`, and `beforeNodeDelete` with its busy-agent and "Leave site?"
+ * close hooks do (`onNodeDelete`, and `beforeNodeDelete` with its busy-agent
  * prompts, parked agents, the shutdown log and the person-close note). They pin today's behaviour
  * (written against the unsplit component) so it can be split into named pieces without changing it.
- * The layout, the chrome, the stores, srv and the host API are mocked; the pane-close and leave
+ * The layout, the chrome, the stores, srv and the host API are mocked; the pane-close
  * logic, the prompt queues and the DOM are real.
  */
 
@@ -33,12 +33,10 @@ type Parked = { agentId: string; name: string };
 const h = vi.hoisted(() => ({
     tile: null as null | { contents: unknown; tabAtom: unknown; getCursorPoint: unknown },
     // The questions asked in a pane (`askInPane`), oldest first, as the tests read and answer them.
-    asked: [] as { kind: "busy" | "leave"; blockId: string; props: Record<string, unknown>; resolve: (close: boolean) => void }[],
+    asked: [] as { kind: "busy"; blockId: string; props: Record<string, unknown>; resolve: (close: boolean) => void }[],
     confirms: null as unknown as {
         busy: () => { busy: { blockId: string; name: string; turnActive: boolean; processCount: number }[] } | null;
-        leave: () => { leaving: { blockId: string; site: string }[] } | null;
         answerBusy: (close: boolean) => void;
-        answerLeave: (close: boolean) => void;
     },
     tabs: () => ({}) as Record<string, unknown>,
     settings: () => ({}) as Record<string, unknown>,
@@ -70,8 +68,8 @@ const h = vi.hoisted(() => ({
 }));
 
 // What the old tab-level prompts exposed: the oldest open question of each kind, and a way to answer it.
-const askedOf = (kind: "busy" | "leave") => h.asked.find((q) => q.kind === kind);
-const answerOldest = (kind: "busy" | "leave", close: boolean) => {
+const askedOf = (kind: "busy") => h.asked.find((q) => q.kind === kind);
+const answerOldest = (kind: "busy", close: boolean) => {
     const q = askedOf(kind);
     if (!q) return;
     h.asked.splice(h.asked.indexOf(q), 1);
@@ -79,9 +77,7 @@ const answerOldest = (kind: "busy" | "leave", close: boolean) => {
 };
 h.confirms = {
     busy: () => (askedOf("busy")?.props as ReturnType<typeof h.confirms.busy>) ?? null,
-    leave: () => (askedOf("leave")?.props as ReturnType<typeof h.confirms.leave>) ?? null,
     answerBusy: (close) => answerOldest("busy", close),
-    answerLeave: (close) => answerOldest("leave", close),
 };
 
 vi.mock("@/layout/index", () => ({}));
@@ -108,10 +104,9 @@ vi.mock("@/app/tab/pane-leaf-chrome", () => ({
 }));
 vi.mock("@/app/tab/pane-close-confirms", () => ({
     CloseBusyConfirm: () => null,
-    LeaveSiteConfirm: () => null,
     askInPane: (_tabId: string, blockId: string, source: string, _subject: string[], _Component: unknown, props: Record<string, unknown>) =>
         new Promise<boolean>((resolve) =>
-            h.asked.push({ kind: source === "close-busy" ? "busy" : "leave", blockId, props, resolve })
+            h.asked.push({ kind: "busy", blockId, props, resolve })
         ),
 }));
 vi.mock("@/element/ModalLayer", () => ({
@@ -539,7 +534,6 @@ describe("TabContent beforeNodeDelete", () => {
         expect(h.processList).not.toHaveBeenCalled();
         expect(h.closeWithShutdownLog).not.toHaveBeenCalled();
         expect(h.confirms!.busy()).toBeNull();
-        expect(h.confirms!.leave()).toBeNull();
     });
 
     it("refuses without asking anything when the pane is already closing under its log", async () => {
@@ -728,9 +722,7 @@ describe("TabContent beforeNodeDelete", () => {
 
         it("ignores an answer when no prompt is open", () => {
             expect(() => h.confirms!.answerBusy(true)).not.toThrow();
-            expect(() => h.confirms!.answerLeave(true)).not.toThrow();
             expect(h.confirms!.busy()).toBeNull();
-            expect(h.confirms!.leave()).toBeNull();
         });
     });
 
@@ -738,135 +730,56 @@ describe("TabContent beforeNodeDelete", () => {
         beforeEach(() => {
             mountWithPanes();
             setBlock("w1", { view: "browser", url: "https://portal.azure.com/x" });
+            // A page that would show "Leave site?": the close never asks, whatever the page says.
             h.hibernationCheck = vi.fn(async () => ({ leave_prompt: true }));
         });
 
-        it("asks 'Leave site?' in its own dialog naming the site", async () => {
-            const pending = contents().beforeNodeDelete(layoutData("w1"));
-            await flush();
-            expect(h.confirms!.leave()).toMatchObject({ leaving: [{ blockId: "w1", site: "portal.azure.com" }] });
-            expect(h.hibernationCheck).toHaveBeenCalledWith("w1");
-            h.confirms!.answerLeave(true);
-            expect(await pending).toBe(true);
-            expect(h.confirms!.leave()).toBeNull();
+        it("closes at once, never asking 'Leave site?' and never checking the page", async () => {
+            const ok = await contents().beforeNodeDelete(layoutData("w1"));
+            expect(ok).toBe(true);
+            expect(h.asked).toHaveLength(0);
+            expect(h.hibernationCheck).not.toHaveBeenCalled();
         });
 
         it("notes the person's close of a browser pane once it is going ahead", async () => {
-            const pending = contents().beforeNodeDelete(layoutData("w1", "t1b"));
-            await flush();
-            h.confirms!.answerLeave(true);
-            await pending;
+            await contents().beforeNodeDelete(layoutData("w1", "t1b"));
             expect(takePersonClose("w1")).toBe(true);
             expect(takePersonClose("t1b")).toBe(false);
         });
 
-        it("keeps the pane open with a notice naming the site when answered no", async () => {
-            const pending = contents().beforeNodeDelete(layoutData("w1"));
-            await flush();
-            h.confirms!.answerLeave(false);
-            expect(await pending).toBe(false);
-            expect(h.pushNotification.mock.calls[0][0]).toMatchObject({
-                title: "Not closed",
-                message: "portal.azure.com may have unsaved changes.",
-                type: "info",
-            });
-            expect(takePersonClose("w1")).toBe(false);
-        });
-
-        it("does not ask when the page would not prompt", async () => {
-            h.hibernationCheck = vi.fn(async () => ({ leave_prompt: false }));
-            const ok = await contents().beforeNodeDelete(layoutData("w1"));
-            expect(ok).toBe(true);
-            expect(h.confirms!.leave()).toBeNull();
-        });
-
-        it("does not ask when the host cannot check", async () => {
-            h.hibernationCheck = undefined;
-            const ok = await contents().beforeNodeDelete(layoutData("w1"));
-            expect(ok).toBe(true);
-            expect(h.confirms!.leave()).toBeNull();
-        });
-
-        it("only takes a literal true for 'would prompt'", async () => {
-            h.hibernationCheck = vi.fn(async () => ({}));
-            const ok = await contents().beforeNodeDelete(layoutData("w1"));
-            expect(ok).toBe(true);
-            expect(h.confirms!.leave()).toBeNull();
-        });
-
-        it("names the page 'this page' when its address is not a URL", async () => {
-            setBlock("w1", { view: "browser" });
-            const pending = contents().beforeNodeDelete(layoutData("w1"));
-            await flush();
-            expect(h.confirms!.leave()!.leaving[0].site).toBe("this page");
-            h.confirms!.answerLeave(true);
-            await pending;
-        });
-
         it("counts a browser pane through the view aliases", async () => {
             setBlock("w3", { view: "webpane", url: "https://example.net/" });
-            const pending = contents().beforeNodeDelete(layoutData("w3"));
-            await flush();
-            expect(h.hibernationCheck).toHaveBeenCalledWith("w3");
-            expect(h.confirms!.leave()!.leaving[0].site).toBe("example.net");
-            h.confirms!.answerLeave(true);
-            expect(await pending).toBe(true);
+            expect(await contents().beforeNodeDelete(layoutData("w3"))).toBe(true);
+            expect(h.asked).toHaveLength(0);
             expect(takePersonClose("w3")).toBe(true);
         });
 
-        it("does not check blocks that are not browsers", async () => {
+        it("does not note a block that is not a browser", async () => {
             setBlock("t1b", { view: "term" });
             await contents().beforeNodeDelete(layoutData("t1b"));
-            expect(h.hibernationCheck).not.toHaveBeenCalled();
+            expect(takePersonClose("t1b")).toBe(false);
         });
 
-        it("hands the layout's asking hook the leave answer too", async () => {
+        it("hands the layout's asking hook nothing: no question is open", async () => {
             const asking = vi.fn<(answer: Promise<boolean>) => Promise<boolean>>(async () => true);
             const ok = await contents().beforeNodeDelete(layoutData("w1"), { asking });
-            expect(asking).toHaveBeenCalledTimes(1);
+            expect(asking).not.toHaveBeenCalled();
             expect(ok).toBe(true);
         });
 
-        it("queues two leave prompts and answers them in order", async () => {
-            setBlock("w2", { view: "browser", url: "https://example.org/" });
-            const first = contents().beforeNodeDelete(layoutData("w1"));
-            await flush();
-            const second = contents().beforeNodeDelete(layoutData("w2"));
-            await flush();
-            expect(h.confirms!.leave()!.leaving[0].site).toBe("portal.azure.com");
-            h.confirms!.answerLeave(true);
-            expect(await first).toBe(true);
-            expect(h.confirms!.leave()!.leaving[0].site).toBe("example.org");
-            h.confirms!.answerLeave(false);
-            expect(await second).toBe(false);
-        });
-
-        it("asks about busy agents first and the page only after that is answered yes", async () => {
+        it("asks about busy agents only; the page never adds a question", async () => {
             setBlock("a1", { view: "agent", agentName: "Posa" });
             h.controllerStatus.mockResolvedValue({ turn_active: true });
             const pending = contents().beforeNodeDelete(layoutData("a1", "w1"));
             await flush();
             expect(h.confirms!.busy()).not.toBeNull();
-            expect(h.confirms!.leave()).toBeNull();
-            expect(h.hibernationCheck).not.toHaveBeenCalled();
+            expect(h.asked).toHaveLength(1);
             h.confirms!.answerBusy(true);
             await flush();
-            expect(h.confirms!.leave()).not.toBeNull();
-            h.confirms!.answerLeave(true);
+            expect(h.asked).toHaveLength(0);
             expect(await pending).toBe(false);
             expect(h.closeWithShutdownLog).toHaveBeenCalledTimes(1);
             expect(takePersonClose("w1")).toBe(false);
-        });
-
-        it("does not ask about the page when the busy answer was no", async () => {
-            setBlock("a1", { view: "agent", agentName: "Posa" });
-            h.controllerStatus.mockResolvedValue({ turn_active: true });
-            const pending = contents().beforeNodeDelete(layoutData("a1", "w1"));
-            await flush();
-            h.confirms!.answerBusy(false);
-            expect(await pending).toBe(false);
-            expect(h.hibernationCheck).not.toHaveBeenCalled();
-            expect(h.confirms!.leave()).toBeNull();
         });
     });
 
@@ -960,13 +873,13 @@ describe("where a pane's close questions are asked", () => {
         expect(h.asked.map((q) => [q.kind, q.blockId])).toEqual([["busy", "a1"]]);
     });
 
-    it("asks a browser pane's leave question in that pane", async () => {
+    it("asks a browser pane nothing, whatever its page would do", async () => {
         mountWithPanes();
         setBlock("w1", { view: "browser" });
         h.hibernationCheck = vi.fn(async () => ({ leave_prompt: true }));
-        void contents().beforeNodeDelete(layoutData("w1"));
+        await contents().beforeNodeDelete(layoutData("w1"));
         await flush();
-        expect(h.asked.map((q) => [q.kind, q.blockId])).toEqual([["leave", "w1"]]);
+        expect(h.asked).toEqual([]);
     });
 
     it("asks two panes closed together at once, each in its own pane, not one behind the other", async () => {

@@ -382,6 +382,9 @@ declared_routes! {
     // The Chat tool: an agent lists, reads, posts to and reacts in the conversations it is a member of, as the agent its token
     // names (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 4.2). `chat_agent.rs`.
     POST "/api/v1/chat/:action", Always => chat_agent::handle_chat;
+    // The Assistants tool: an agent lists the connected assistants and narrows, pauses or ends one, or asks for more for it;
+    // giving one more is the person's alone (SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md D7). `assistant_agent.rs`.
+    POST "/api/v1/assistants/:action", Always => assistant_agent::handle_assistants;
     // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
     POST "/api/v1/ui/zoom/:action", Always => zoom::handle_zoom;
     // The Notify tool: an agent sends a note to the person's phone, sealed to it (`muxbus::push_notify`).
@@ -787,6 +790,8 @@ declared_routes! {
     // agent whose Personal Memory is delivered.
     POST "/api/v1/agent/memory/session-start/part", Never => memory_delivery_handlers::handle_session_start_part;
     POST "/api/v1/agent/memory/session-start/ack", Never => memory_delivery_handlers::handle_session_start_ack;
+    // An agent's own tools (a shell, a write, a fetch) ask the turn gate before they run: called by `agentmux-bashwrap gate`.
+    POST "/api/v1/agent/turn-gate/check", Never => super::turn_gate_layer::handle_check;
     GET "/api/v1/agent/preset/list" => handle_agent_preset_list;
     GET "/api/v1/agent/preset/get" => handle_agent_preset_get;
     GET "/api/v1/agent/identity/accounts" => handle_agent_identity_accounts;

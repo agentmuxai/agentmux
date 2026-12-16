@@ -228,11 +228,9 @@ function HandoffCheck(props: { handoff: ReturnType<typeof useHandoffDone>; answe
     );
 }
 
-/** The sentence a page's dialog starts with: asking to leave or asking something, and after whose action if an agent's. */
+/** The sentence a page's dialog starts with: asking something, and after whose action if an agent's. */
 function dialogKey(a: BrowserAttention): string {
-    const leave = a.dialogKind === "beforeunload";
-    if (a.agent) return leave ? "browser.attention.dialogLeaveAfter" : "browser.attention.dialogAskAfter";
-    return leave ? "browser.attention.dialogLeave" : "browser.attention.dialogAsk";
+    return a.agent ? "browser.attention.dialogAskAfter" : "browser.attention.dialogAsk";
 }
 
 /** The sentence that says who wants what (the class icon is in the header above it). */

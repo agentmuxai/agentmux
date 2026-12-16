@@ -16,13 +16,32 @@ use super::sync_activity;
 use super::sync_grant;
 use super::sync_merge::{self, Change, Decision, Held, Side as Chose};
 use super::sync_seal::Version;
-use crate::backend::user_sync::adapter::{Adapter, Merge, Side};
+use super::versions::PENDING;
+use crate::backend::user_sync::adapter::{Adapter, AdapterSource, Merge, Side};
 use crate::backend::user_sync::record::Header;
 
 /// Whether an entry is being rotated on this machine: a new value is waiting to be confirmed, and no sync may overwrite
 /// it (spec 6.3). The Vault's store answers this; the layer does not know.
 pub trait Rotations {
     fn rotating(&self, record: &str) -> bool;
+}
+
+/// The Vault's rotations as the store holds them, read over the layer's own connection (the log is the store's connection, so
+/// a step that holds it cannot ask the store again): an entry is rotating while one of its versions waits to be confirmed.
+/// A record names its entry by a link id. A read that fails counts as rotating, so nothing is written over an entry whose
+/// state is not known.
+pub struct SqlRotations<'a>(pub &'a Connection);
+
+impl Rotations for SqlRotations<'_> {
+    fn rotating(&self, record: &str) -> bool {
+        self.0
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM db_vault_versions WHERE state = ?2 AND entry_id IN                  (SELECT entry_id FROM db_vault_link_ids WHERE link_id = ?1 UNION SELECT entry_id FROM db_vault_link_aliases WHERE link_id = ?1))",
+                params![record, PENDING],
+                |r| r.get(0),
+            )
+            .unwrap_or(true)
+    }
 }
 
 /// What a record of a Vault's collection is, by its id. One collection holds all three, and each has its own rule.
@@ -52,6 +71,29 @@ impl Kind {
 pub struct VaultAdapter<'a> {
     pub conn: &'a Connection,
     pub rotations: &'a dyn Rotations,
+}
+
+/// Where a round gets the Vault's adapter: built over the connection of the step that needs it, with the rotations read
+/// from the same connection. This is what the loop and the `sync.push` handler use for a collection of the Vault's kind.
+pub struct VaultSource;
+
+impl AdapterSource for VaultSource {
+    fn with(&self, conn: &Connection, f: &mut dyn FnMut(&dyn Adapter)) {
+        f(&Noting(VaultAdapter { conn, rotations: &SqlRotations(conn) }))
+    }
+}
+
+/// The Vault's adapter in a round: what it decides about a record that is applied is noted, in the same step, for the store to
+/// take ([`super::sync_take::Taker::take_arrived`]), because the layer is told only `Merge` and a record it holds is never
+/// sent again.
+struct Noting<'a>(VaultAdapter<'a>);
+
+impl Adapter for Noting<'_> {
+    fn merge(&self, local: Option<&Header>, incoming: &Header) -> Merge {
+        let decision = self.0.decide(local, incoming);
+        super::sync_capture::arrived_mark(self.0.conn, incoming, &decision);
+        merge_of(&decision)
+    }
 }
 
 /// Every version of `record` this machine knows, from any origin: the ones its log holds, and the ones those say they
@@ -90,7 +132,8 @@ impl VaultAdapter<'_> {
                     versions.push(v);
                 }
             }
-            Held { versions, deleted: l.tombstone, pending_rotation: self.rotations.rotating(&l.record), tags: Vec::new() }
+            let deleted_base = if l.tombstone { l.base.clone() } else { None };
+            Held { versions, deleted: l.tombstone, deleted_base, pending_rotation: self.rotations.rotating(&l.record), tags: Vec::new() }
         });
         let change = Change { version: incoming.version.clone(), base: incoming.base.clone(), tags: (!incoming.tombstone).then(Vec::new) };
         sync_merge::merge(held.as_ref(), &change)
@@ -115,3 +158,7 @@ impl Adapter for VaultAdapter<'_> {
 #[cfg(test)]
 #[path = "sync_adapter_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sync_source_tests.rs"]
+mod source_tests;

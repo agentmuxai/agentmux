@@ -12,6 +12,7 @@
 import { __resetDispatchLog, getRecentDispatches } from "@/app/store/command-source";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loginSubjectOf } from "../flows/login-subject";
 
 const hub = vi.hoisted(() => ({
     meta: {} as Record<string, unknown>,
@@ -431,6 +432,27 @@ describe("the pane's own login", () => {
                 expect(a.cliPath).toBe("/cli/bin/pi");
                 expect(a.provider).toMatchObject({ authLoginCommand: ["auth", "login", "--no-browser", "anthropic"], requiresLoginTty: true });
                 expect(a.skipTier1).toBe(false);
+            });
+        });
+
+        it("a pick with only a key (OpenRouter) runs no login: the panel's key box is the flow, and Cancel ends it", async () => {
+            const keyOnly = { id: "openrouter", label: "OpenRouter", program: "pi", loginArgs: [], checkArgs: [], apiKeyService: "openrouter", keyOnly: true };
+            hub.provider = claude({ id: "pi", loginChoices: [keyOnly, ...(pi().loginChoices as unknown[])], headlessLoginUrlUnsupported: true });
+            hub.menus.length = 0;
+            hub.logInAndConfirm.mockClear();
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin({ event: click });
+                hub.menus[0][0].click!();
+                await flush();
+                expect(hub.logInAndConfirm).not.toHaveBeenCalled();
+                expect(loginSubjectOf(BLOCK)()).toMatchObject({ label: "OpenRouter", apiKeyService: "openrouter", keyOnly: true });
+                // Cancel can come from another use of the hook in the pane than the one that began the login.
+                mk().status.cancelLogin();
+                // A restart of the flow clears the cancelled flag at once: the wait must not depend on it.
+                status.resetCancelled();
+                await flush();
+                expect(loginSubjectOf(BLOCK)()).toBeNull();
             });
         });
 

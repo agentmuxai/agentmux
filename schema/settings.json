@@ -317,7 +317,7 @@
         "nativememory:sortby": {
           "type": "string",
           "enum": ["tokens", "name", "count", "provider"],
-          "description": "The order you last chose in the Memory pane's agent list. Kept by AgentMux.",
+          "description": "The order you last chose in the Mind pane's agent list. Kept by AgentMux.",
           "x-section": "Remembered choices",
           "x-nodefault": "unset until you choose one"
         },
@@ -709,6 +709,12 @@
           "type": "boolean",
           "default": true,
           "description": "Carry out typed requests from agents on other proven machines (account moves, version and health reads, and the operations that follow). Default true (absent means on); set false to refuse every one. See docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md.",
+          "x-section": "Network"
+        },
+        "network:vault_sync": {
+          "type": "boolean",
+          "default": false,
+          "description": "Share Vaults with your other machines on this network. Off by default: while it is off no Vault is shared, offered or taken on this computer and the Vault pane has no sharing switch. Only you change it. See docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md.",
           "x-section": "Network"
         },
         "jekt:tokenless_sends": {
@@ -1291,7 +1297,7 @@
         "dreams:enabled": {
           "type": "boolean",
           "default": false,
-          "description": "Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a model and queued dreams wait. A dream only proposes: nothing changes until you apply it in the Memory pane.",
+          "description": "Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a model and queued dreams wait. A dream only proposes: nothing changes until you apply it in the Mind pane.",
           "x-section": "Agents"
         },
         "dreams:model": {
@@ -1303,7 +1309,7 @@
         "dreams:maxtokens": {
           "type": "integer",
           "default": 120000,
-          "description": "The most tokens one Dreams pass reads. The prompt is counted at the measured rate of memory text; notes that do not fit are left out of the pass, and its entry in the Memory pane says which.",
+          "description": "The most tokens one Dreams pass reads. The prompt is counted at the measured rate of memory text; notes that do not fit are left out of the pass, and its entry in the Mind pane says which.",
           "x-section": "Agents"
         },
         "dreams:mode": {
@@ -1324,6 +1330,21 @@
           "type": "boolean",
           "default": false,
           "description": "Let Dreams also read an agent's finished conversations and write what they show (decisions, outcomes, open questions, facts) into a separate history layer, never into the memory notes. Needs Dreams on and AgentMux's private cloud route; the conversation text is sent only to that route, with secrets removed. Off by default.",
+          "x-section": "Agents"
+        },
+        "dreams:reviewfirst": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents whose Dreams passes wait for you even when Dreams apply on their own (the mode above): each of these agents' passes runs both checks and then waits with the checker's verdicts shown. List an agent by its id; it is set in Dreams, under how a dream is applied. Empty: none.",
+          "x-section": "Agents"
+        },
+        "dreams:lessons": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let Dreams turn what the history layer found into lessons for an agent's memory notes: a nightly pass reads the few messages the history entries stand on and proposes a note only for something that recurred, a mistake not to repeat or a standing preference you stated. It can only add a note or rewrite one, and it goes through the same checks as any dream. Needs Dreams and history dreaming on and the private cloud route available (AgentMux Cloud connected); the text is sent only to that route, with secrets removed, whichever route the notes' own dreams use. Off by default.",
           "x-section": "Agents"
         },
         "dreams:checkmodel": {

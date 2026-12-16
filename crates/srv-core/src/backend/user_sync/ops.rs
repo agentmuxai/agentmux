@@ -18,10 +18,11 @@ use serde::{Deserialize, Serialize};
 
 use super::adapter::Adapter;
 use super::chain_store;
+use super::floor;
 use super::hlc::Clock;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken};
-use super::record::{Record, MAX_RECORD_BYTES};
+use super::record::{FloorProof, Record, MAX_RECORD_BYTES};
 use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
@@ -41,8 +42,9 @@ pub const MAX_ENTRIES: usize = 16;
 pub const MAX_PENDING: usize = 16;
 /// How long a join waits for a person before it is dropped (the machine asks again).
 pub const PENDING_TTL_MS: i64 = 24 * 60 * 60 * 1000;
-/// Kinds of collection whose joins may go ahead without a person confirming (a Vault never does yet).
-pub const AUTO_JOIN_KINDS: [&str; 1] = ["kanban"];
+/// Kinds of collection whose joins may go ahead without a person confirming, when the caller is proven (the account, or a
+/// pairing as the person's own machine: never a pin's age).
+pub const AUTO_JOIN_KINDS: [&str; 2] = ["kanban", "vault"];
 
 /// The most bytes of JSON params a sync op takes: a batch at its largest as base64, its headers, and what is around
 /// them. A record too large for a push is pulled by the peer instead (an answer is not held to this).
@@ -57,6 +59,8 @@ pub enum OpError {
     NotActive,
     /// The caller is not a member of the collection, or this machine does not hold it.
     NotMember,
+    /// This machine has not read its Vault key yet: it cannot serve a Vault's collection until it has. Not a removal: the caller asks again later.
+    Locked,
     /// A request or an answer over a cap.
     TooBig,
     /// A request that is not what it says (a join for another machine, an entry that does not sign or extend).
@@ -72,6 +76,7 @@ impl OpError {
         match self {
             OpError::NotActive => "not_active",
             OpError::NotMember => "not_member",
+            OpError::Locked => "locked",
             OpError::TooBig => "too_big",
             OpError::Bad => "bad_request",
             OpError::NoKey => "no_key",
@@ -92,9 +97,8 @@ pub struct Me<'a> {
     pub private: &'a [u8; 32],
 }
 
-/// Whether a machine asking to join is proven enough for a join without a person: pinned here for at least a minimum
-/// age, listed in the account's directory, and hosted by an install whose certificate chain is the one remote writes
-/// already require. The transport supplies it.
+/// Whether a machine asking to join is proven enough for a join without a person: the account's directory lists its
+/// install, or it was paired as the person's own machine (never a pin's age). The transport supplies it.
 pub trait Proof {
     fn auto_proven(&self, machine: &str) -> bool;
 }
@@ -228,6 +232,41 @@ pub fn hello(ctx: &Ctx, caller: &str, collections: &[String]) -> Result<Vec<Held
     Ok(out)
 }
 
+/// A collection this machine would take the caller into at once, were it to ask.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offered {
+    pub collection: String,
+    pub kind: String,
+}
+
+/// `sync.offers`: the collections of a kind that joins without a person, which this machine is a member of, and the caller
+/// is not. Only for a caller that is proven to be the person's own machine: to any other, the answer is empty, as if there
+/// were none. A machine that was a member and was removed is not offered the collection again.
+pub fn offers(ctx: &Ctx, caller: &str) -> Result<Vec<Offered>, OpError> {
+    gate(ctx)?;
+    if !ctx.proof.auto_proven(caller) {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for (collection, chain) in ctx.chains.iter() {
+        let Ok(state) = chain.state(collection) else { continue };
+        if state.policy != Policy::AutoProven || !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
+            continue;
+        }
+        if !matches!(standing(ctx, collection, caller), Standing::Stranger) {
+            continue;
+        }
+        let kind = kind_of(ctx.conn, collection)?;
+        if AUTO_JOIN_KINDS.contains(&kind.as_str()) {
+            out.push(Offered { collection: collection.clone(), kind });
+        }
+        if out.len() >= MAX_NAMES {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullReq {
     pub collection: String,
@@ -242,6 +281,13 @@ pub struct PullAns {
     pub more: bool,
     pub epoch: u32,
     pub n: u64,
+    /// For an origin whose older records were let go of here, the sequence up to which that was done (see `floor`). A peer that does not know the
+    /// field takes the records as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub floors: Vector,
+    /// For the asker's own origin, the signed header of its last record this machine let go of, in place of a number (see `floor`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor_proof: Option<FloorProof>,
 }
 
 /// `sync.pull`: the records the caller lacks, capped in count and bytes.
@@ -250,12 +296,15 @@ pub fn pull(ctx: &Ctx, caller: &str, req: &PullReq) -> Result<PullAns, OpError> 
     if req.vector.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
+    // What the caller asks with is what it holds: that is what lets this machine let go of what it no longer needs.
+    floor::record_ack(ctx.conn, &req.collection, caller, &req.vector, ctx.now_ms)?;
     let cap = req.limit.clamp(1, MAX_BATCH_RECORDS);
     let mut records = log::since(ctx.conn, &req.collection, &req.vector, cap + 1)?;
     let mut more = records.len() > cap;
     records.truncate(cap);
     more |= cap_bytes(&mut records);
-    Ok(PullAns { records, more, epoch: state.epoch, n: state.n })
+    let (floors, floor_proof) = floor::floors_for(ctx.conn, &req.collection, &records, caller)?;
+    Ok(PullAns { records, more, epoch: state.epoch, n: state.n, floors, floor_proof })
 }
 
 /// Cuts a batch to the byte cap (a first record always stays): whether anything was cut.
@@ -671,7 +720,8 @@ pub fn found(conn: &Connection, chains: &mut BTreeMap<String, Chain>, keys: &dyn
     log::ensure_collection(conn, collection, kind, now_ms)?;
     let first = Entry::sign(private, collection, 1, None, Change::Found { member: me.clone(), policy }, &me.id).ok_or(OpError::Bad)?;
     let chain = Chain::from_entries(collection, vec![first]).map_err(|_| OpError::Bad)?;
-    chain_store::save(conn, collection, &chain)?;
+    // A savepoint, not a transaction of its own: a caller may keep the collection and what goes with it as one change.
+    atomically(conn, |c| Ok(chain_store::save_in(c, collection, &chain)?))?;
     chains.insert(collection.to_string(), chain);
     Ok(())
 }

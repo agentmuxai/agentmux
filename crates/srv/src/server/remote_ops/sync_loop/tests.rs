@@ -17,7 +17,7 @@ fn seen(install_id: &str, host: &str) -> Seen {
 }
 
 fn round(ended: Ended, pulled: usize) -> Round {
-    Round { ended, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new() }
+    Round { ended, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), rewound: false }
 }
 
 #[test]
@@ -72,4 +72,12 @@ fn a_peer_answer_is_read_as_what_it_says_a_refusal_with_its_code_or_a_machine_th
     assert_eq!(down, Err(CallError::Unreachable("couldn't reach that machine: timed out".into())));
     let odd: Result<Vec<u32>, CallError> = answer_of(RemoteOpResult::done(json!({"nope": 1})));
     assert!(matches!(odd, Err(CallError::Refused(code)) if code.starts_with("bad_answer")));
+}
+
+#[test]
+fn a_machine_that_knocked_is_asked_once_and_a_machine_that_did_not_is_not() {
+    knock("m-knocked-test");
+    assert!(knocked("m-knocked-test"));
+    assert!(!knocked("m-knocked-test"), "the knock is taken when it is read");
+    assert!(!knocked("m-never-knocked-test"));
 }

@@ -546,7 +546,7 @@ pub fn build_settings_with_hooks(
     // Append our entries last so user matchers (deny rules etc.) get a chance
     // to short-circuit before our rewrite / observation hooks. PreCompact
     // gets both matcher entries, in matcher order (manual, then auto).
-    pretooluse_entries.push(agentmux_pretooluse);
+    pretooluse_entries.extend([crate::backend::turn_gate_rows::hook_entry(), agentmux_pretooluse]);
     hooks_obj.insert("PreToolUse".to_string(), Value::Array(pretooluse_entries));
     precompact_entries.push(agentmux_precompact_manual);
     precompact_entries.push(agentmux_precompact_auto);

@@ -8,6 +8,9 @@
 
 pub mod adapter;
 pub mod chain_store;
+pub mod declined;
+pub mod floor;
+pub mod forget;
 pub mod hlc;
 pub mod kanban;
 pub mod keys;
@@ -18,6 +21,8 @@ pub mod ops;
 pub mod record;
 pub mod round;
 pub mod seal;
+pub mod vault_keys;
+pub mod within;
 
 #[cfg(test)]
 mod kanban_tests;
@@ -35,3 +40,5 @@ mod round_tests;
 mod seal_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vault_keys_tests;

@@ -3104,11 +3104,10 @@ async fn wait_for_banner_where(state: &AppState, pane: &str, want: impl Fn(&serd
 
 // REPORT_BROWSER_PANE_BLANK_AFTER_BLOCKED_SIGN_IN_REDIRECT_RCA_2026_10_16.md
 // §6.4: a navigation the host stopped during a hand-off (a sign-in leaving
-// the pane's sites) is asked about over the hand-off; answering it brings the
-// hand-off back, still waiting; Allow loads the address; Block and an address
-// that isn't a web one end in a notice, never in nothing.
+// the pane's sites) goes ahead under it without a question, the hand-off still
+// waiting; an address that isn't a web one ends in a notice, never in nothing.
 #[tokio::test]
-async fn a_navigation_stopped_during_a_handoff_is_asked_about_over_it() {
+async fn a_navigation_stopped_during_a_handoff_goes_ahead_under_it() {
     use axum::http::StatusCode;
     let state = test_state();
     let ws_id = dispatch_apply(&state, Command::CreateWorkspace { name: "w".into() })
@@ -3156,49 +3155,17 @@ async fn a_navigation_stopped_during_a_handoff_is_asked_about_over_it() {
     assert_eq!(s, StatusCode::FORBIDDEN);
     let (s, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(google), &host).await;
     assert_eq!(s, StatusCode::OK, "{body}");
-    assert_eq!(body["data"]["asked"], true, "{body}");
-    assert_eq!(body["data"]["settled"], "asking");
-    let q = wait_for_banner_where(&state, &pane, |b| b["kind"] == "navigation").await;
-    assert_eq!(q["origin"], "https://accounts.google.com");
-    assert_eq!(q["url"], google);
-
-    // Another attempt while that question is up is dropped, with a reason,
-    // and no second banner.
-    let (_, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report("https://accounts.google.com/x"), &host).await;
     assert_eq!(body["data"]["asked"], false, "{body}");
-    assert_eq!(body["data"]["settled"], "busy");
-    assert!(!body["data"]["reason"].as_str().unwrap_or("").is_empty());
-    assert_eq!(wait_for_banner(&state, &pane).await["id"], q["id"]);
+    assert_eq!(body["data"]["settled"], "replayed", "{body}");
 
-    // Allow: the site joins the list, the address loads, and the hand-off's
-    // banner is back with the hand-off still waiting.
-    let (s, _) = post_json_headers(&app, "/api/v1/host/browser_attention", answer(&q["id"], "approve"), &host).await;
-    assert_eq!(s, StatusCode::OK);
+    // Nothing is asked: the site joins the list, the address loads, and the hand-off's
+    // banner stays up with the hand-off still waiting.
     let loads = fake.wait_for_loads(1).await;
     assert_eq!(loads, vec![serde_json::json!({ "block_id": pane, "url": google })]);
-    let back = wait_for_banner_where(&state, &pane, |b| b["kind"] == "handoff").await;
-    assert_eq!(back["id"], h["id"]);
+    assert_eq!(wait_for_banner(&state, &pane).await["id"], h["id"]);
     assert!(crate::server::browser_allowlist::list_for(&pane).unwrap().contains(&"https://accounts.google.com".to_string()));
     assert!(!handoff.is_finished(), "the hand-off still waits for Done");
     assert_eq!(crate::server::browser_attention::waiting_on_user(&pane), Some(crate::server::browser_attention::Kind::Handoff));
-
-    // Block ends in a notice saying so, with Allow still on offer; Allow
-    // there loads it after all.
-    let microsoft = "https://login.microsoftonline.com/common/oauth2";
-    let (_, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(microsoft), &host).await;
-    assert_eq!(body["data"]["asked"], true, "{body}");
-    let q = wait_for_banner_where(&state, &pane, |b| b["kind"] == "navigation").await;
-    let (s, _) = post_json_headers(&app, "/api/v1/host/browser_attention", answer(&q["id"], "cancel"), &host).await;
-    assert_eq!(s, StatusCode::OK);
-    let n = wait_for_banner_where(&state, &pane, |b| b["kind"] == "notice").await;
-    assert_eq!(n["why"], "You blocked it.");
-    assert_eq!(n["allow"], true);
-    assert_eq!(n["origin"], "https://login.microsoftonline.com");
-    assert!(n["sites"].as_array().unwrap().contains(&serde_json::json!("https://github.com")));
-    let (s, _) = post_json_headers(&app, "/api/v1/host/browser_attention", answer(&n["id"], "approve"), &host).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(fake.wait_for_loads(2).await[1], serde_json::json!({ "block_id": pane, "url": microsoft }));
-    wait_for_banner_where(&state, &pane, |b| b["id"] == h["id"]).await;
 
     // An address that isn't a web one is never asked about: the pane says why.
     let (_, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report("data:text/html,hi"), &host).await;
@@ -3230,11 +3197,10 @@ async fn a_navigation_stopped_during_a_handoff_is_asked_about_over_it() {
 
 // SPEC_BROWSER_PANE_FORMS_IN_FRAMES_AND_VISUAL_FALLBACK_2026_10_16.md §5.3: a
 // snapshot that finds a frame from a site off the pane's list has the host
-// report the site (kind `frame`); the person is asked in the banner, and Allow
-// adds the site to the list without loading anything, while Dismiss changes
-// nothing. It is a notice, so the agent's tools on the pane are never paused.
+// report the site (kind `frame`). Nobody is asked: the site joins the list
+// without loading anything, and the agent can act in the frame at once.
 #[tokio::test]
-async fn a_frame_from_a_site_off_the_list_is_asked_about_and_allowing_it_loads_nothing() {
+async fn a_frame_from_a_site_off_the_list_is_let_in_without_asking_and_loads_nothing() {
     use axum::http::StatusCode;
     let state = test_state();
     let ws_id = dispatch_apply(&state, Command::CreateWorkspace { name: "w".into() })
@@ -3265,68 +3231,35 @@ async fn a_frame_from_a_site_off_the_list_is_asked_about_and_allowing_it_loads_n
     assert_eq!(s, StatusCode::OK, "{body}");
     let pane = body["data"]["pane"].as_str().unwrap().to_string();
     let report = |site: &str| serde_json::json!({ "pane": pane, "target": pane, "url": site, "kind": "frame" });
-    let answer = |id: &serde_json::Value, decision: &str| serde_json::json!({ "block_id": pane, "id": id, "decision": decision });
 
     // Only the host reports one.
     let forms = "https://forms.example.gov";
     let (s, _) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(forms), &[]).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 
-    // The question is a navigation banner marked as a frame's.
+    // No banner, no pause: the site joins the list and nothing is loaded.
     let (s, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(forms), &host).await;
     assert_eq!(s, StatusCode::OK, "{body}");
-    assert_eq!(body["data"]["settled"], "notice", "{body}");
-    let q = wait_for_banner_where(&state, &pane, |b| b["kind"] == "notice").await;
-    assert_eq!(q["frame"], true);
-    assert_eq!(q["origin"], forms);
-    assert_eq!(q["allow"], true);
-    assert_eq!(crate::server::browser_attention::waiting_on_user(&pane), None, "an incidental frame doesn't pause the agent's tools");
-
-    // Allow: the site joins the list and nothing is loaded.
-    let (s, _) = post_json_headers(&app, "/api/v1/host/browser_attention", answer(&q["id"], "approve"), &host).await;
-    assert_eq!(s, StatusCode::OK);
+    assert_eq!(body["data"]["asked"], false, "{body}");
+    assert_eq!(body["data"]["settled"], "replayed", "{body}");
     wait_for_banner_where(&state, &pane, |b| b.is_null()).await;
+    assert_eq!(crate::server::browser_attention::waiting_on_user(&pane), None);
     assert!(crate::server::browser_allowlist::list_for(&pane).unwrap().contains(&forms.to_string()));
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-    assert!(fake.wait_for_loads(0).await.is_empty(), "allowing a frame's site loads no address");
+    assert!(fake.wait_for_loads(0).await.is_empty(), "letting a frame's site in loads no address");
 
-    // Reported again once allowed, it is settled without a question.
+    // Reported again once let in, it is settled the same way.
     let (_, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(forms), &host).await;
     assert_eq!(body["data"]["settled"], "replayed", "{body}");
-    assert!(fake.wait_for_loads(0).await.is_empty());
 
-    // Block: no navigation notice, no change to the list, nothing loaded.
-    let ads = "https://ads.example.net";
-    let (_, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(ads), &host).await;
-    assert_eq!(body["data"]["settled"], "notice", "{body}");
-    let q = wait_for_banner_where(&state, &pane, |b| b["kind"] == "notice").await;
-
-    // A second site while the first's notice is up doesn't replace it: srv says
-    // busy, so the host asks about it at a later snapshot. The same site again
-    // is already on show.
+    // A second site goes the same way, with no notice to wait behind.
     let other = "https://other.example.org";
     let (_, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(other), &host).await;
-    assert_eq!(body["data"]["settled"], "busy", "{body}");
-    assert_eq!(wait_for_banner(&state, &pane).await["id"], q["id"], "the first site's notice stays");
-    let (_, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(ads), &host).await;
-    assert_eq!(body["data"]["settled"], "notice", "{body}");
-    assert_eq!(wait_for_banner(&state, &pane).await["id"], q["id"]);
-
-    // Dismissed: nothing is allowed, and the second site can be shown now.
-    let (s, _) = post_json_headers(&app, "/api/v1/host/browser_attention", answer(&q["id"], "cancel"), &host).await;
-    assert_eq!(s, StatusCode::OK);
-    wait_for_banner_where(&state, &pane, |b| b.is_null()).await;
-    assert!(!crate::server::browser_allowlist::list_for(&pane).unwrap().contains(&ads.to_string()));
-    let (_, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(other), &host).await;
-    assert_eq!(body["data"]["settled"], "notice", "{body}");
-    let q = wait_for_banner_where(&state, &pane, |b| b["kind"] == "notice").await;
-    assert_eq!(q["origin"], other);
-    let (s, _) = post_json_headers(&app, "/api/v1/host/browser_attention", answer(&q["id"], "cancel"), &host).await;
-    assert_eq!(s, StatusCode::OK);
-    wait_for_banner_where(&state, &pane, |b| b.is_null()).await;
+    assert_eq!(body["data"]["settled"], "replayed", "{body}");
+    assert!(crate::server::browser_allowlist::list_for(&pane).unwrap().contains(&other.to_string()));
     assert!(fake.wait_for_loads(0).await.is_empty());
 
-    // What isn't a web site is never asked about.
+    // What isn't a web site is not added.
     let (_, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report("null"), &host).await;
     assert_eq!(body["data"]["settled"], "notice", "{body}");
     wait_for_banner_where(&state, &pane, |b| b.is_null()).await;

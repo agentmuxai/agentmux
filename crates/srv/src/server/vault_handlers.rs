@@ -96,6 +96,8 @@ pub(crate) fn publish(state: &AppState) {
 
 /// [`publish`] without the sign-in pages: for a change to an entry no sign-in page lists (an account's key).
 pub(crate) fn publish_change(broker: &crate::backend::mps::Broker) {
+    // A shared Vault's change is written into the sync log and offered to the person's other machines now.
+    super::remote_ops::sync_loop::wake();
     let event = crate::backend::mps_events::VaultEvent {
         requests: requests::requests().list(),
         uses: crate::backend::vault::uses::uses().list(),
@@ -283,6 +285,25 @@ fn audit_shot_json(file: &str) -> Result<Value, String> {
     Ok(json!({ "png_base64": base64::engine::general_purpose::STANDARD.encode(png) }))
 }
 
+/// The person turns a Vault on for their other machines on this network (`share_lan`), or stops this machine taking part in one
+/// (`stop_sync`: a Vault that arrived loses its copy here), or takes another machine out of one (`sync_remove_machine`: a new key it is never
+/// given, and the entries it could read). The person's own act, never an agent's.
+fn lan_op(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), String> {
+    let vault_id = text_arg(body, "id");
+    let vault_id = vault_id.as_str();
+    if op == "share_lan" {
+        super::remote_ops::vault_share::turn_on_lan(state, vault_id)?;
+        return Ok((json!({}), true));
+    }
+    if op == "sync_remove_machine" {
+        let done = super::remote_ops::vault_share::remove_machine(state, vault_id, &text_arg(body, "machine"))?;
+        let held: Vec<Value> = done.held.iter().map(|h| json!({ "id": h.id, "label": h.label })).collect();
+        return Ok((json!({ "machine": done.name, "epoch": done.epoch, "held": held }), true));
+    }
+    let stopped = super::remote_ops::vault_share::stop_syncing(state, vault_id)?;
+    Ok((json!({ "entries_deleted": stopped.entries_deleted }), true))
+}
+
 /// The host ops on Vaults and on an entry's earlier values.
 fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), String> {
     let store: &crate::backend::storage::store::Store = &state.identity_store;
@@ -303,6 +324,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             vault::vaults::move_entry(store, &s("id"), &s("vault_id"))?;
             Ok((json!({}), true))
         }
+        "share_lan" | "stop_sync" | "sync_remove_machine" => lan_op(state, op, &body),
         // The person shares a login with an agent's own browser profile, or stops (spec section 5). The agent is
         // named by its permanent uid, `*` for every agent.
         "share_add" => {
@@ -408,6 +430,18 @@ type Store = crate::backend::storage::store::Store;
 /// What an operation answers: the data, and whether it changed what the panes show.
 type OpResult = Result<(Value, bool), String>;
 
+/// One part's value for Reveal and Copy, after the host's pass. The part `code` is a login's one-time code of this moment, with
+/// the seconds left in its step, never the key.
+fn op_reveal(store: &Store, body: &Value) -> Result<(Value, bool), String> {
+    let (id, part, action) = (text_arg(body, "id"), text_arg(body, "part"), text_arg(body, "action"));
+    if part == vault::CODE_PART {
+        let (code, left) = vault::reveal_code(store, &id, &action)?;
+        return Ok((json!({ "value": code.as_str(), "left_secs": left }), true));
+    }
+    let value = vault::reveal(store, &id, &part, &action)?;
+    Ok((json!({ "value": value.as_str() }), true))
+}
+
 /// A string field of an operation's body, empty when it is not there.
 fn text_arg(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
@@ -416,7 +450,7 @@ fn text_arg(body: &Value, key: &str) -> String {
 /// One operation of the pane's route, by name.
 fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
     match op {
-        "list" => op_list(store),
+        "list" => op_list(state, store),
         "create" => op_create(store, body),
         "update" => {
             let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
@@ -425,10 +459,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         }
         // One part's value, for Reveal and Copy. The host asks only after
         // the OS has confirmed the person.
-        "reveal" => {
-            let value = vault::reveal(store, &text_arg(&body, "id"), &text_arg(&body, "part"), &text_arg(&body, "action"))?;
-            Ok((json!({ "value": value.as_str() }), true))
-        }
+        "reveal" => op_reveal(store, &body),
         // A pass: the person has just confirmed it is them, for this entry, part and use. Spent by the
         // `reveal` (or the unencrypted export) that follows, once, within 30 seconds.
         "pass" => {
@@ -448,7 +479,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::delete(store, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
             Ok((json!({}), true))
         }
-        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
+        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_lan" | "stop_sync" | "sync_remove_machine" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
         "requests" => {
             crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
@@ -466,6 +497,16 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "hold_use" => hold_use(&body),
         "grants" => op_grants(store),
         "revoke_grant" => op_revoke_grant(store, &body),
+        // The agents that have used the Vault lately, and the person's switch for each (the window's, never an agent's).
+        "agent_use_list" => Ok((json!({ "agents": vault::agent_off::list(store, agentmux_common::time::now_ms()) }), false)),
+        "agent_use_off" => {
+            vault::agent_off::turn_off(store, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"), agentmux_common::time::now_ms())?;
+            Ok((json!({}), true))
+        }
+        "agent_use_on" => {
+            vault::agent_off::turn_on(store, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"))?;
+            Ok((json!({}), true))
+        }
         "on_screen" => op_on_screen(store, &body),
         "activity" => {
             let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(200);
@@ -502,13 +543,13 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
     }
 }
 
-fn op_list(store: &Store) -> OpResult {
+fn op_list(state: &AppState, store: &Store) -> OpResult {
     crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
     let (entries, problem) = vault::list_for_pane(store)?;
     Ok((
         json!({
             "entries": entries,
-            "vaults": vault::vaults::list(store)?,
+            "vaults": vault::vaults::list_for(store, super::remote_ops::vault_share::own_machine(state).as_deref())?,
             "signin_vaults": vault::vaults::signin_vaults(store)?,
             "problem": problem,
             "requests": requests::requests().list(),

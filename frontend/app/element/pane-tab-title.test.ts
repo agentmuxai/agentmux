@@ -41,7 +41,7 @@ describe("a restored tab that has not mounted", () => {
         expect(describePaneTab(restored("swarm", { "swarm:section": "broadcast" })).label).toBe("Swarm");
         expect(describePaneTab(restored("swarm", {})).label).toBe("Swarm");
         expect(describePaneTab(restored("connectors", { "connectors:section": "mcp" })).label).toBe("Connectors · MCP servers");
-        expect(describePaneTab(restored("memory", { "memory:section": "skills" })).label).toBe("Memory · Skills");
+        expect(describePaneTab(restored("memory", { "memory:section": "skills" })).label).toBe("Mind · Skills");
     });
 
     it("names Files after its folder, Tower after its view, and Identity", () => {

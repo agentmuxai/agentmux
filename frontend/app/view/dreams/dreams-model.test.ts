@@ -21,6 +21,8 @@ import {
     listOf,
     nextCursor,
     OPS,
+    reviewFirstOf,
+    withReviewFirst,
     sizeChange,
     skippedWhy,
     STATES,
@@ -51,7 +53,7 @@ describe("the names a dream's record is shown under", () => {
             "held",
             "failed",
         ]);
-        expect(TRIGGERS.map((s) => s.id)).toEqual(["compaction", "idle", "built_up", "nightly", "person"]);
+        expect(TRIGGERS.map((s) => s.id)).toEqual(["compaction", "idle", "built_up", "nightly", "person", "lessons"]);
         expect(OPS.map((s) => s.id)).toEqual(["add", "merge", "rewrite", "remove"]);
     });
 
@@ -203,5 +205,20 @@ describe("what the checks said", () => {
         expect(shownMode("off", true)).toBe("off");
         expect(shownMode("review", false)).toBe("review");
         expect(shownMode("autonomous", false)).toBe("autonomous");
+    });
+});
+
+describe("the agents on review first", () => {
+    it("reads only ids from the setting", () => {
+        expect(reviewFirstOf(undefined)).toEqual([]);
+        expect(reviewFirstOf("a1")).toEqual([]);
+        expect(reviewFirstOf([" a1 ", "", 7, null, "global"])).toEqual(["a1", "global"]);
+    });
+
+    it("adds an id once and removes it, leaving the others in their order", () => {
+        expect(withReviewFirst(["a", "b"], "c", true)).toEqual(["a", "b", "c"]);
+        expect(withReviewFirst(["a", "b"], "a", true)).toEqual(["b", "a"]);
+        expect(withReviewFirst(["a", "b", "c"], "b", false)).toEqual(["a", "c"]);
+        expect(withReviewFirst(["a"], "z", false)).toEqual(["a"]);
     });
 });

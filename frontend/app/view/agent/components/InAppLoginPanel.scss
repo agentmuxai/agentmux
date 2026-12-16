@@ -136,8 +136,8 @@
     user-select: text;
 }
 
-.in-app-login-url-input {
-    flex: 1 1 8em;
+.in-app-login-url-input,
+.in-app-login-key-input {
     min-width: 0;
     padding: var(--space-2) var(--space-3);
     background-color: var(--tint-2);
@@ -150,5 +150,49 @@
     &:focus {
         outline: 1px solid var(--accent-color);
         outline-offset: -1px;
+    }
+}
+
+// The paste box sits in a row, where its flex-basis is a width. The key box sits in a Field's column, where one would be its height.
+.in-app-login-url-input {
+    flex: 1 1 8em;
+}
+
+// The harness that runs the sign-in: secondary detail under the provider's name.
+.in-app-login-via {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+// An API key in place of the browser sign-in: the box with Save beside it, wrapping under it when the pane is narrow.
+.in-app-login-key {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.in-app-login-key-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-2);
+    width: 100%;
+    min-width: 0;
+
+    > :first-child {
+        flex: 1 1 12em;
+        min-width: 0;
+    }
+
+    // The Field's compact box starts one step below its own top; Save starts level with the box, not the Field.
+    > button {
+        margin-top: var(--space-1);
+    }
+
+    button {
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
 }

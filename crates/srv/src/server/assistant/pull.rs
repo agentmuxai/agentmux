@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::entry::{parse_list, Entry};
-use super::gate::{ensure_board, run, Answer};
+use super::gate::{ensure_board, run, seed_first_task, Answer};
 use crate::server::AppState;
 
 /// The audit entry's action for a call an assistant made.
@@ -59,10 +59,17 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
     if listed_at.map_or(true, |t| t.elapsed() >= LIST_EVERY) {
         let Some(body) = get_text(state, &format!("{base}/api/assistant/v1/connections"), &token).await else { return };
         *entries = parse_list(&body);
+        super::roster::remember(entries);
         *listed_at = Some(Instant::now());
         for entry in entries.iter().filter(|e| e.active()) {
-            if let Err(why) = ensure_board(state, entry) {
-                tracing::warn!(connection = %entry.id, error = %why, "assistant: a connection's board could not be made");
+            match ensure_board(state, entry) {
+                Ok(true) => {
+                    if let Err(why) = seed_first_task(state, entry) {
+                        tracing::warn!(connection = %entry.id, error = %why, "assistant: a new board's first task could not be made");
+                    }
+                }
+                Ok(false) => {}
+                Err(why) => tracing::warn!(connection = %entry.id, error = %why, "assistant: a connection's board could not be made"),
             }
         }
     }
@@ -78,7 +85,7 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
         let connection_id = call.pointer("/connection/id").and_then(Value::as_str).unwrap_or("");
         let tool = call.get("tool").and_then(Value::as_str).unwrap_or("");
         let args = call.get("arguments").cloned().unwrap_or(Value::Null);
-        let entry = entries.iter().find(|e| e.id == connection_id).cloned();
+        let entry = entries.iter().find(|e| e.id == connection_id).cloned().map(|e| e.with_scopes_of(call));
         let answer = match &entry {
             Some(entry) => run(state, entry, tool, &args).await,
             None => {
@@ -93,7 +100,7 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
 }
 
 /// What the audit keeps of a word the assistant wrote: letters, digits and a few separators, at most 40.
-fn clip(word: &str) -> String {
+pub(super) fn clip(word: &str) -> String {
     word.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')).take(40).collect()
 }
 

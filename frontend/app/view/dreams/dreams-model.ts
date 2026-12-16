@@ -45,6 +45,7 @@ export const TRIGGERS: readonly Named[] = [
     { id: "built_up", labelKey: "memory.dreams.trigger.builtUp" },
     { id: "nightly", labelKey: "memory.dreams.trigger.nightly" },
     { id: "person", labelKey: "memory.dreams.trigger.person" },
+    { id: "lessons", labelKey: "memory.dreams.trigger.lessons" },
 ];
 
 /** Why a held dream waits (spec §5). A reason not listed here is shown as it was recorded. */
@@ -230,6 +231,18 @@ export function shownMode(setting: DreamMode, secondModel: boolean | null): Excl
     return secondModel === true ? "autonomous" : "off";
 }
 
+
+/** The agents put back on review first (the `dreams:reviewfirst` setting): their ids, nothing else in the list. */
+export function reviewFirstOf(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return value.filter((v): v is string => typeof v === "string").map((v) => v.trim()).filter((v) => v !== "");
+}
+
+/** The list with `id` on it (`on`) or off it, the others unchanged and in their order. */
+export function withReviewFirst(list: readonly string[], id: string, on: boolean): string[] {
+    const rest = list.filter((x) => x !== id);
+    return on ? [...rest, id] : rest;
+}
 
 /** The agents a dream can be asked for: not the templates (`is_seeded`), which have no memory of their own. */
 export function dreamableAgents<T extends { is_seeded: number }>(defs: readonly T[]): T[] {

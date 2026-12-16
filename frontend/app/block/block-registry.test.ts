@@ -28,7 +28,7 @@ const OLD_ICONS: Record<string, string> = {
 };
 const OLD_LABELS: Record<string, string> = {
     agent: "Agent", browser: "Browser", drone: "Drone", editor: "Editor", help: "Help", identity: "Identity",
-    memory: "Memory", swarm: "Swarm", sysinfo: "Sysinfo", term: "Terminal",
+    swarm: "Swarm", sysinfo: "Sysinfo", term: "Terminal",
 };
 
 // Deliberate differences since the tables: "cpuplot" is sysinfo under an older
@@ -42,7 +42,7 @@ const NEW_ICONS: Record<string, string> = {
     shortcuts: "shapes", memory: "brain", identity: "user", toolchain: "wrench", settings: "cog",
 };
 const NEW_LABELS: Record<string, string> = {
-    cpuplot: "Sysinfo", warden: "Jobs", connectors: "Connectors", shortcuts: "Shortcuts", toolchain: "Toolchain", settings: "Settings",
+    cpuplot: "Sysinfo", warden: "Jobs", connectors: "Connectors", shortcuts: "Shortcuts", toolchain: "Toolchain", settings: "Settings", memory: "Mind",
 };
 
 describe("built-in pane tabs (block-registry.ts)", () => {

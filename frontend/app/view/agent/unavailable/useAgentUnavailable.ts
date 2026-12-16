@@ -39,6 +39,7 @@ import { cloudProjectEnv, isCloudProjectId, routeChosenByHand, withCloudProject 
 import type { LogFn } from "../../../agent-model/types";
 import type { UseAgentControllerStatus } from "../hooks/useAgentControllerStatus";
 import type { useOfflineInput } from "../offline/useOfflineInput";
+import type { FailedTurnRecovery } from "../offline/failed-turn";
 import type { SpendCard } from "../spend-stopped";
 import { raisedCap, resetSpendToday, setSpendCap } from "../spend-stopped";
 import { paneModelApiService, serviceReachability } from "../offline/offline-input";
@@ -105,6 +106,13 @@ export interface UseAgentUnavailableOptions {
     verdict: () => FailureVerdict | null;
     /** Re-run the turn that failed (the failure row's Retry). */
     retryLastTurn: () => void;
+    /**
+     * The pane's failed-turn recovery for a tracked network failure: Retry now goes through it —
+     * busy-guarded, with the retry mark persisted before sending — and falls back to
+     * `retryLastTurn` only when it has no turn to retry. Optional so callers without a recovery
+     * (tests) keep the plain re-send.
+     */
+    recovery?: Pick<FailedTurnRecovery, "retry" | "retryBusy">;
     /** Stops the running turn (`Stop retrying`). */
     onStop: () => void;
     log: LogFn;
@@ -428,6 +436,23 @@ function switchToCandidate(opts: UseAgentUnavailableOptions, d: UnavailableDescr
     if (target) opts.account.switchToAccount(target);
 }
 
+/**
+ * "Retry now": a failed turn goes again; a connectivity-only offline state has no turn to re-send,
+ * so it lifts the hold and lets what waits go out (never an answered message). A tracked failed
+ * turn is retried through the recovery, as the failure row's Retry does (`useAgentFailure.doRetry`):
+ * a retry already in flight sends nothing more, and the recovery persists its mark before sending.
+ * Only a turn it does not track falls back to the plain re-send.
+ */
+function retryNow(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
+    const failure = opts.paneModel.state.failure;
+    if (d.kind === "api_offline" && (failure == null || failure.turnAttempted === false)) {
+        void opts.offline.sendNow();
+        return;
+    }
+    if (opts.recovery?.retryBusy()) return;
+    if (!opts.recovery?.retry()) opts.retryLastTurn();
+}
+
 /** What each action id does; the one switch every panel button goes through. */
 function actOn(
     acts: UnavailableActs,
@@ -489,14 +514,9 @@ function actOn(
             acts.setRefused(undefined);
             void resetSpendToday(opts.blockId).catch((e) => acts.setRefused(reasonOf(e)));
             return;
-        case "retry_now": {
-            // A failed turn goes again; a connectivity-only offline state has no turn to re-send,
-            // so Retry now lifts the hold and lets what waits go out (never an answered message).
-            const failure = opts.paneModel.state.failure;
-            if (d.kind === "api_offline" && (failure == null || failure.turnAttempted === false)) void opts.offline.sendNow();
-            else opts.retryLastTurn();
+        case "retry_now":
+            retryNow(opts, d);
             return;
-        }
         case "stop_retrying":
             opts.onStop();
             return;

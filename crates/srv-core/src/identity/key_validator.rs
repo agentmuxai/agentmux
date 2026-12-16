@@ -75,6 +75,7 @@ pub async fn validate(provider: &str, key: &str) -> ValidationOutcome {
         "google" => google(key, tail).await,
         "openai" => openai(key, tail).await,
         "anthropic" => anthropic(key, tail).await,
+        "openrouter" => openrouter(key, tail).await,
         "slack" => slack(key, tail).await,
         other => ValidationOutcome::invalid(
             tail,
@@ -197,6 +198,28 @@ async fn anthropic(key: &str, tail: String) -> ValidationOutcome {
     }
 }
 
+/// OpenRouter's model list is public, so it cannot tell a good key from a bad one: the key's own record can. Its `label` can hold
+/// part of the key, so nothing from the reply is kept.
+async fn openrouter(key: &str, tail: String) -> ValidationOutcome {
+    let resp = match client()
+        .get("https://openrouter.ai/api/v1/key")
+        .header("Authorization", format!("Bearer {key}"))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return ValidationOutcome::invalid(tail, format!("network error: {e}")),
+    };
+    openrouter_outcome(resp.status().as_u16(), tail)
+}
+
+fn openrouter_outcome(status: u16, tail: String) -> ValidationOutcome {
+    if !(200..300).contains(&status) {
+        return ValidationOutcome::invalid(tail, format!("OpenRouter rejected the key ({status})"));
+    }
+    ValidationOutcome { valid: true, metadata: json!({}), masked_tail: tail, error: None }
+}
+
 async fn slack(key: &str, tail: String) -> ValidationOutcome {
     let resp = match client()
         .post("https://slack.com/api/auth.test")
@@ -239,6 +262,14 @@ mod tests {
     fn short_keys_fully_masked_no_tail_leak() {
         assert_eq!(masked_tail("ab"), "••••");
         assert_eq!(masked_tail("abcd"), "••••");
+    }
+
+    #[test]
+    fn openrouter_takes_the_key_its_record_answers_for_and_keeps_nothing_of_the_reply() {
+        let ok = openrouter_outcome(200, "t".into());
+        assert!(ok.valid && ok.metadata == json!({}) && ok.error.is_none());
+        let refused = openrouter_outcome(401, "t".into());
+        assert!(!refused.valid && refused.error.unwrap().contains("401"));
     }
 
     #[test]

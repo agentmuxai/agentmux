@@ -140,6 +140,7 @@ pub(crate) fn layer(state: &AppState, agent_id: &str, topic: Option<&str>) -> Re
     Ok(json!({
         "agent": { "id": agent.id, "name": agent.name },
         "history_on": on,
+        "lessons_on": super::dream_lessons::enabled(&state.config_watcher.get_settings().extra),
         "dreams_on": settings(state).enabled,
         "route_ready": private_route_ready(state),
         "topics": topic_index(&topics, &all),
@@ -196,6 +197,12 @@ pub(crate) async fn tick(state: &AppState, round: &Settings, now_ms: i64) {
             Ok(Run::Ended(end)) => {
                 tracing::info!(agent = %agent.id, ?end, "dream history: pass ended");
                 mark_turn(&agent.id, today.day);
+                // Lessons come after the history pass of the same night (v2 §7.3), when the person turned them on.
+                match super::dream_lessons::queue_after_history(state, &agent.id, now_ms) {
+                    Ok(Some(dream)) => tracing::info!(agent = %agent.id, %dream, "dream lessons: queued"),
+                    Ok(None) => {}
+                    Err(e) => tracing::debug!(agent = %agent.id, "dream lessons: not queued: {e}"),
+                }
                 return;
             }
             // Held or failed: another agent may still have its pass this round, and this one is tried again.

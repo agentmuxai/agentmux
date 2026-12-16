@@ -45,15 +45,15 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://connectors` | Connectors |
-| `agentmux://connectors/<section>#<id>` | `accounts` (Accounts), `mcp` (MCP servers), `remotes` (Remotes) |
+| `agentmux://connectors/<section>#<id>` | `accounts` (Accounts), `mcp` (MCP servers), `remotes` (Remotes), `assistants` (Assistants) |
 
-## Memory (`memory`)
+## Mind (`memory`)
 
 Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
-| `agentmux://memory` | Memory |
+| `agentmux://memory` | Mind |
 | `agentmux://memory/<section>?agent=<id>` | `global` (Global), `personal` (Personal), `dreams` (Dreams), `history` (History), `metrics` (Metrics), `skills` (Skills). An agent may name only itself |
 
 ## Kanban (`kanban`)

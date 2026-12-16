@@ -58,6 +58,12 @@ Two stages, so the model is spent where judgment is needed and sees only what it
 
 **3.4 What a leader does.** A leader is a receiver like any other, for the area it leads. The reverse case (a leader looking for a result that two workers hold in their reports) is served by a **pointer offer** from each worker to the leader: the leader's memory gains "result of X: see Worker A, note name", and the leader's pass keeps or refuses it like any offer.
 
+**3.5 Two destinations: a specialist, or Global Memory.** Pollination and the Dreams Global step are one routing step. Each lesson a dream finds goes one of two ways:
+- **Specialist knowledge** is offered to the agent whose seat area it matches, as §3.1 to §3.4 say.
+- **A general lesson** is proposed as an entry of Global Memory, through the Dreams Global path (Dreams v2 §2.5) and no other: that path is the only way anything is written to Global Memory. The person approves each entry; it is never applied on its own (Dreams v2 §2.5 keeps Global review-first until its disclosure scan exists).
+
+The bar for "general" is high. It holds only when the lesson showed up in the work of two or more agents, or when not knowing it cost real time. Anything less goes to the specialist, or to the leader when no seat matches. An entry proposed this way carries the "share with limited providers" mark of the privacy-level spec, off by default, so a person chooses before it reaches a provider with a lower privacy level. The Pollination tab in Mind shows both kinds: offers between agents, and entries proposed for Global Memory. Adding an entry is the one thing the Global Memory tidy pass never does (Dreams v2 §2.5); an entry proposed by this routing is the only addition, and it is a proposal for a person, not a write.
+
 ## 4. Offers: the record
 
 An offer is a row in srv's store, never a file in either memory. It holds: an id; the source and receiver (agent uids); the source note's name and the version id it was copied from; the text and its hash; the kind (`fact` or `pointer`); the intent (`share` or `hand over`); the proposer's reason, marked as the source's claim; the source's dream and operation; the receiver's dream and operation once decided; the state; the receipt.

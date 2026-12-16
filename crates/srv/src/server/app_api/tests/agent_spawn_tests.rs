@@ -568,10 +568,24 @@ async fn agent_list_includes_a_parked_agent_with_an_empty_tab() {
     let block = new_block(&state, &tab, json!({ "view": "agent", "agentId": "a-listed", "agentProvider": "claude" })).await;
     crate::sagas::park_agents_tests::dispatch_apply(&state, agentmux_common::ipc::Command::ParkBlock { tab_id: tab.clone(), block_id: block.clone() }).await;
 
-    let listed = crate::server::app_api::agent_io::agent_list_entries(&state.mstore).unwrap();
+    let listed = crate::server::app_api::agent_io::agent_list_entries(&state.mstore, crate::backend::turn_gate::GateMode::Off).unwrap();
 
     let entry = listed.iter().find(|e| e.block_id == block).expect("the parked agent is listed");
     assert_eq!((entry.agent_id.as_str(), entry.tab_id.as_str()), ("a-listed", ""));
+}
+
+/// `agent.list` says `muxapi_only` for an agent whose own tools the turn gate does not cover, while the gate is on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_list_says_which_agents_the_turn_gate_covers_only_by_muxapi() {
+    use crate::backend::turn_gate::GateMode;
+    let state = test_state();
+    let (_, tab, _) = seed_leader(&state, "claude", "host", json!({})).await;
+    let other = new_block(&state, &tab, json!({ "view": "agent", "agentId": "a-gate-codex", "agentProvider": "codex" })).await;
+    let claude = new_block(&state, &tab, json!({ "view": "agent", "agentId": "a-gate-claude", "agentProvider": "claude" })).await;
+    let gate_of = |mode, block: &str| crate::server::app_api::agent_io::agent_list_entries(&state.mstore, mode).unwrap().into_iter().find(|e| e.block_id == block).unwrap().gate;
+    assert_eq!(gate_of(GateMode::Shadow, &other).as_deref(), Some("muxapi_only"));
+    assert_eq!(gate_of(GateMode::Shadow, &claude), None);
+    assert_eq!(gate_of(GateMode::Off, &other), None);
 }
 
 /// A worker whose pane was closed with `agents:always_available` on is parked, not gone: its leader still lists it.

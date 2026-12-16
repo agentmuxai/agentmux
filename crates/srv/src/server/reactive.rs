@@ -489,6 +489,10 @@ pub(crate) async fn deliver(
     caller_uid: &str,
     mut req: InjectionRequest,
 ) -> serde_json::Value {
+    // A connected assistant is not an agent here: its leader's answer goes to its inbox, nowhere else (assistant/mail.rs).
+    if crate::backend::reactive::sanitize::is_assistant_address(&req.target_agent) {
+        return super::assistant::reply_to_assistant(state, caller_uid, req).await;
+    }
     let mut replay = match admit(state, auth_via, caller_uid, &mut req).await {
         Ok(replay) => replay,
         Err(answer) => return flow_notes::noted(state, &req, answer),
@@ -574,6 +578,8 @@ async fn admit(
     }
     // What the sending agent asked of the message (kind, reply, times) is settled, and refused when the Jekt v2 draft does not allow it.
     if let Some(refused) = super::jekt_terms::settle_terms(auth_via, req) { return Err(refused); }
+    // An agent that needs the person (`turn_gate`) may reach its lead, the front door and whoever messaged it; the rest waits for the person.
+    if let Some(held) = super::turn_gate_layer::hold_send(state, caller_uid, req) { return Err(held); }
     // A reply that says nothing starts a turn for nothing (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md §6).
     if let Some(refused) = super::jekt_ack::refuse_empty_reply(state, auth_via, req) {
         return Err(refused);

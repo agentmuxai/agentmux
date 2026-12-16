@@ -1,0 +1,216 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Connectors, Assistants (docs/specs/SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md, 2A step 1 and 6): the assistants
+// the person has connected, one row each with its status and what it may do, and Pause, Resume and End connection on the
+// row. A confirm to end a connection is a panel under the row, not a modal. Switching a scope on is the person's consent,
+// so it is made here, by the person's click; an agent that wants more can only ask, and the ask waits on the row.
+
+import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
+
+import { tip } from "@/app/element/tip";
+import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, StatusDot, Switch } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
+import "@/app/view/identity/identity-view.scss";
+import type { AssistantRow } from "@/types/rpc/AssistantRow";
+import { ageOf, ASSISTANT_SCOPES, createAssistantsModel, scopeLabel, scopesWith, type AssistantsModel } from "./assistants-model";
+import { Address, ConnectCard } from "./assistants-connect";
+import "./assistants.scss";
+
+/** The scopes a connection holds that this build can switch, never fewer than one stays on. */
+function lastOne(row: AssistantRow, id: string): boolean {
+    return row.scopes.length <= 1 && row.scopes.includes(id);
+}
+
+function ScopeSwitches(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
+    return (
+        <div class="assistants-scopes" role="group" aria-label={t("connectors.assistants.scopes")}>
+            <For each={ASSISTANT_SCOPES}>
+                {(s) => (
+                    <Field label={s.label()} description={s.tip()} layout="compact">
+                        <Switch
+                            checked={props.row.scopes.includes(s.id)}
+                            disabled={props.m.busy() === props.row.id || lastOne(props.row, s.id)}
+                            onChange={(on) => void props.m.setScopes(props.row.id, scopesWith(props.row.scopes, s.id, on))}
+                        />
+                    </Field>
+                )}
+            </For>
+            <Show when={props.row.scopes.length <= 1}>
+                <p class="assistants-note">{t("connectors.assistants.lastScope")}</p>
+            </Show>
+        </div>
+    );
+}
+
+/** A public-only assistant (Grok, Meta Muse) sees nothing until the person says its board holds public work only. */
+function PublicMark(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
+    return (
+        <div class="assistants-public">
+            <Field label={t("connectors.assistants.public.label")} description={t("connectors.assistants.public.tip", { name: props.row.name })} layout="compact">
+                <Switch
+                    checked={props.row.public}
+                    disabled={props.m.busy() === props.row.id}
+                    onChange={(on) => void props.m.setPublic(props.row.id, on)}
+                />
+            </Field>
+            <Show when={!props.row.public}>
+                <p class="assistants-note">{t("connectors.assistants.public.closed", { name: props.row.name })}</p>
+            </Show>
+        </div>
+    );
+}
+
+function Wanted(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
+    const allow = () => {
+        const all = props.row.wanted.reduce((now, id) => scopesWith(now, id, true), props.row.scopes);
+        return props.m.setScopes(props.row.id, all);
+    };
+    return (
+        <Notice
+            title={t("connectors.assistants.wanted.title", { name: props.row.name })}
+            actions={
+                <>
+                    <Button tone="accent" density="compact" disabled={props.m.busy() === props.row.id} onClick={() => allow()}>
+                        {t("connectors.assistants.wanted.allow")}
+                    </Button>
+                    <Button density="compact" disabled={props.m.busy() === props.row.id} onClick={() => props.m.dismiss(props.row.id)}>
+                        {t("connectors.assistants.wanted.dismiss")}
+                    </Button>
+                </>
+            }
+        >
+            {t("connectors.assistants.wanted.body", { what: props.row.wanted.map(scopeLabel).join(", ") })}
+        </Notice>
+    );
+}
+
+function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
+    const [scopesOpen, setScopesOpen] = createSignal(false);
+    const [ending, setEnding] = createSignal(false);
+    const paused = () => props.row.status === "paused";
+    const busy = () => props.m.busy() === props.row.id;
+    const used = () =>
+        props.row.last_used_at == null
+            ? t("connectors.assistants.neverUsed")
+            : t("connectors.assistants.lastUsed", { age: ageOf(props.row.last_used_at, Date.now()) });
+    return (
+        <li class="assistants-row" data-assistant={props.row.id} data-status={props.row.status}>
+            <div class="assistants-head">
+                <StatusDot
+                    tone={paused() ? "warn" : "ok"}
+                    label={paused() ? t("connectors.assistants.status.paused") : t("connectors.assistants.status.active")}
+                />
+                <span class="assistants-name">{props.row.name}</span>
+                <Pill tone={paused() ? "warn" : "ok"}>
+                    {paused() ? t("connectors.assistants.status.paused") : t("connectors.assistants.status.active")}
+                </Pill>
+                <span class="assistants-meta">{used()}</span>
+            </div>
+            <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
+            <Show when={props.row.public_only}>
+                <PublicMark row={props.row} m={props.m} />
+            </Show>
+            <Show when={props.row.wanted.length > 0}>
+                <Wanted row={props.row} m={props.m} />
+            </Show>
+            <div class="assistants-actions">
+                <Button density="compact" pressed={scopesOpen()} aria-expanded={scopesOpen()} onClick={() => setScopesOpen(!scopesOpen())}>
+                    {t("connectors.assistants.scopes")}
+                </Button>
+                <Show
+                    when={paused()}
+                    fallback={
+                        <Button density="compact" disabled={busy()} onClick={() => props.m.pause(props.row.id)} {...tip(t("connectors.assistants.pauseTip"))}>
+                            {t("connectors.assistants.pause")}
+                        </Button>
+                    }
+                >
+                    <Button density="compact" tone="accent" disabled={busy()} onClick={() => props.m.resume(props.row.id)}>
+                        {t("connectors.assistants.resume")}
+                    </Button>
+                </Show>
+                <Button density="compact" tone="danger" disabled={busy() || ending()} onClick={() => setEnding(true)}>
+                    {t("connectors.assistants.revoke")}
+                </Button>
+            </div>
+            <Show when={scopesOpen()}>
+                <ScopeSwitches row={props.row} m={props.m} />
+            </Show>
+            <Show when={ending()}>
+                <ConfirmPanel
+                    destructive
+                    title={t("connectors.assistants.revokeConfirm.title", { name: props.row.name })}
+                    confirmLabel={t("connectors.assistants.revokeConfirm.confirm")}
+                    cancelLabel={t("connectors.assistants.revokeConfirm.cancel")}
+                    onConfirm={async () => {
+                        // A connection that could not be ended keeps its panel; the reason is in the error above the list.
+                        if (await props.m.revoke(props.row.id)) setEnding(false);
+                    }}
+                    onCancel={() => setEnding(false)}
+                >
+                    {t("connectors.assistants.revokeConfirm.body")}
+                </ConfirmPanel>
+            </Show>
+        </li>
+    );
+}
+
+export function AssistantsSection(props: { visible: () => boolean }): JSX.Element {
+    // The ids the list had when the connect card opened: one that is not among them is the assistant that just connected.
+    const [connecting, setConnecting] = createSignal<string[] | null>(null);
+    const m = createAssistantsModel(props.visible, () => connecting() !== null);
+    const rows = () => m.list()?.assistants ?? [];
+    createEffect(
+        on(
+            () => rows().map((r) => r.id),
+            (ids) => {
+                const before = connecting();
+                if (before && ids.some((id) => !before.includes(id))) setConnecting(null);
+            }
+        )
+    );
+    return (
+        <div class="identity-view accounts-manager">
+            <div class="identity-body accounts-manager-body">
+                <section class="ui-card-section ui-density-compact connectors-section assistants" aria-label={t("connectors.assistants.title")}>
+                    <SectionHeader title={t("connectors.assistants.title")} count={rows().length > 0 ? rows().length : undefined}>
+                        <Show when={m.list() && connecting() === null}>
+                            <Button tone="accent" density="compact" icon="plus" onClick={() => setConnecting(rows().map((r) => r.id))}>
+                                {t("connectors.assistants.connect.open")}
+                            </Button>
+                        </Show>
+                        <Button density="compact" icon="rotate" onClick={() => m.refresh()}>
+                            {t("connectors.assistants.refresh")}
+                        </Button>
+                    </SectionHeader>
+                    <Show when={m.error()}>
+                        <Notice tone="warning">{m.error()}</Notice>
+                    </Show>
+                    <Show when={m.list()} fallback={<Show when={!m.error()}><EmptyState loading /></Show>}>
+                        {(list) => (
+                            <>
+                                <Show when={connecting() !== null}>
+                                    <ConnectCard url={list().mcp_url} onClose={() => setConnecting(null)} />
+                                </Show>
+                                <Show
+                                    when={rows().length > 0}
+                                    fallback={<EmptyState title={t("connectors.assistants.empty.title")}>{t("connectors.assistants.empty.body")}</EmptyState>}
+                                >
+                                    <ul class="assistants-list">
+                                        <For each={rows()}>{(row) => <Row row={row} m={m} />}</For>
+                                    </ul>
+                                </Show>
+                                <Show when={connecting() === null}>
+                                    <Address url={list().mcp_url} />
+                                </Show>
+                            </>
+                        )}
+                    </Show>
+                </section>
+            </div>
+        </div>
+    );
+}
+
+AssistantsSection.displayName = "AssistantsSection";

@@ -627,7 +627,7 @@
     // Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy
     // them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a
     // model and queued dreams wait. A dream only proposes: nothing changes until you apply it
-    // in the Memory pane.
+    // in the Mind pane.
     // "dreams:enabled": false,
 
     // The model a Dreams pass runs on. It runs on the sign-in of the agent whose memory it
@@ -635,7 +635,7 @@
     // "dreams:model": "claude-sonnet-5-5",
 
     // The most tokens one Dreams pass reads. The prompt is counted at the measured rate of
-    // memory text; notes that do not fit are left out of the pass, and its entry in the Memory
+    // memory text; notes that do not fit are left out of the pass, and its entry in the Mind
     // pane says which.
     // "dreams:maxtokens": 120000,
 
@@ -655,6 +655,21 @@
     // the memory notes. Needs Dreams on and AgentMux's private cloud route; the conversation
     // text is sent only to that route, with secrets removed. Off by default.
     // "dreams:history": false,
+
+    // Agents whose Dreams passes wait for you even when Dreams apply on their own (the mode
+    // above): each of these agents' passes runs both checks and then waits with the checker's
+    // verdicts shown. List an agent by its id; it is set in Dreams, under how a dream is
+    // applied. Empty: none.
+    // "dreams:reviewfirst": [],
+
+    // Let Dreams turn what the history layer found into lessons for an agent's memory notes: a
+    // nightly pass reads the few messages the history entries stand on and proposes a note only
+    // for something that recurred, a mistake not to repeat or a standing preference you stated.
+    // It can only add a note or rewrite one, and it goes through the same checks as any dream.
+    // Needs Dreams and history dreaming on and the private cloud route available (AgentMux
+    // Cloud connected); the text is sent only to that route, with secrets removed, whichever
+    // route the notes' own dreams use. Off by default.
+    // "dreams:lessons": false,
 
     // The model that checks a Dreams pass, on the private cloud route. It must be from another
     // maker than the model that proposed the pass, or the pass is held.
@@ -1194,6 +1209,11 @@
     // to refuse every one. See docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md.
     // "network:remote_ops": true,
 
+    // Share Vaults with your other machines on this network. Off by default: while it is off no
+    // Vault is shared, offered or taken on this computer and the Vault pane has no sharing
+    // switch. Only you change it. See docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md.
+    // "network:vault_sync": false,
+
     // Let a program on this computer send an agent a message without a token (agentmux jekt
     // send with no --token-file), as a shell script or a tmux helper does: AgentMux labels it
     // unproven, at the info tier, and never starts a stopped agent for it. Default true (absent
@@ -1413,6 +1433,6 @@
     // agentpicker:sortby: The order you last chose in the agent picker. Kept by AgentMux.
     // agentcreate:lastruntime: The runtime you last chose yourself in the new-agent form, which
     // the form preselects next time. Kept by AgentMux.
-    // nativememory:sortby: The order you last chose in the Memory pane's agent list. Kept by
+    // nativememory:sortby: The order you last chose in the Mind pane's agent list. Kept by
     // AgentMux.
 }

@@ -4,7 +4,7 @@
 use serde_json::json;
 
 use super::entry::{parse_list, Entry};
-use super::gate::{ensure_board, run, UNTRUSTED_NOTE};
+use super::gate::{ensure_board, run, seed_first_task, UNTRUSTED_NOTE};
 use crate::server::tests::test_state;
 
 fn entry(scopes: &[&str], status: &str) -> Entry {
@@ -14,6 +14,8 @@ fn entry(scopes: &[&str], status: &str) -> Entry {
         vendor: "claude".into(),
         scopes: scopes.iter().map(|s| s.to_string()).collect(),
         status: status.into(),
+        created_at: 0,
+        last_used_at: None,
     }
 }
 
@@ -85,6 +87,20 @@ async fn the_board_is_made_once_and_an_empty_one_lists_with_the_untrusted_note()
     assert!(answer.text.starts_with(UNTRUSTED_NOTE));
     assert!(answer.text.contains("\"count\":0"));
     assert!(answer.text.contains("assistant-ef123456"));
+}
+
+#[tokio::test]
+async fn a_new_board_says_what_it_is_in_its_first_task_and_only_once() {
+    let state = test_state();
+    let e = entry(&["tasks"], "active");
+    assert!(ensure_board(&state, &e).unwrap(), "the first call makes the board");
+    seed_first_task(&state, &e).expect("seeded");
+    assert!(!ensure_board(&state, &e).unwrap(), "a second call finds it");
+    let answer = run(&state, &e, "Tasks", &json!({ "action": "list" })).await;
+    assert!(answer.text.contains("\"count\":1"), "{}", answer.text);
+    assert!(answer.text.contains("Start here: how this board works") && answer.text.contains("may work from"), "{}", answer.text);
+    // It names the connection, and it is a task the assistant can read like any other.
+    assert!(answer.text.contains(&e.name));
 }
 
 #[tokio::test]
@@ -267,4 +283,244 @@ async fn a_task_waiting_for_an_answer_still_counts_as_held_and_can_only_be_noted
         assert!(a.is_error && a.text.contains("waiting for the person's answer"), "{args}: {}", a.text);
     }
     assert!(!run(&state, &e, "Tasks", &json!({ "action": "update", "id": ids[0], "note": "still here" })).await.is_error);
+}
+
+#[test]
+fn a_call_carries_the_scopes_cloud_holds_now() {
+    let call = json!({ "id": "c1", "connection": { "id": "conn_AbCdEf123456", "scopes": ["tasks"] }, "tool": "Tasks", "arguments": {} });
+    let e = entry(&["tasks", "tasks:write"], "active").with_scopes_of(&call);
+    assert!(e.holds("tasks") && !e.holds("tasks:write"));
+    // A call that carries none leaves the list's.
+    let bare = entry(&["tasks", "tasks:write"], "active").with_scopes_of(&json!({ "id": "c2" }));
+    assert!(bare.holds("tasks:write"));
+}
+
+#[tokio::test]
+async fn revoking_gives_back_what_the_assistant_held_and_only_that() {
+    let state = test_state();
+    let e = entry(&["tasks", "tasks:write"], "active");
+    let mine = file_task(&state, &e, "Mine one");
+    let asked = file_task(&state, &e, "Mine two");
+    let other = other_entry();
+    let theirs = file_task(&state, &other, "Theirs");
+    for (who, n) in [(&e, &mine), (&e, &asked), (&other, &theirs)] {
+        assert!(!run(&state, who, "Tasks", &json!({ "action": "claim", "id": n })).await.is_error);
+    }
+    // One of them waits for the person's answer.
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "ask", "id": asked, "question": "which?" })).await.is_error);
+
+    super::manage::give_back_tasks(&state, &e, &super::manage::Who::Person("operator".into()));
+
+    let listed = |who: &Entry, st: &str| {
+        let args = json!({ "action": "list", "state": st });
+        let who = who.clone();
+        let state = &state;
+        async move { run(state, &who, "Tasks", &args).await.text }
+    };
+    assert!(listed(&e, "open").await.contains("\"count\":2"));
+    assert!(listed(&e, "claimed").await.contains("\"count\":0"));
+    assert!(listed(&e, "blocked").await.contains("\"count\":0"));
+    // Another connection's task is not touched.
+    assert!(listed(&other, "claimed").await.contains("\"count\":1"));
+}
+
+// ── public-only vendors ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_public_only_assistant_sees_nothing_until_the_person_marks_its_board() {
+    let state = test_state();
+    let mut e = entry(&["tasks", "tasks:write"], "active");
+    e.vendor = "grok".into();
+    e.name = "Grok".into();
+    e.id = "conn_GateTest9876".into();
+    ensure_board(&state, &e).unwrap();
+    let list = json!({ "action": "list" });
+    let shut = run(&state, &e, "Tasks", &list).await;
+    assert!(shut.is_error && shut.text.contains("public work only") && shut.text.contains("Connectors, Assistants"), "{}", shut.text);
+    assert!(!shut.text.contains("count"), "no task, not even a count, is shown");
+    assert!(run(&state, &e, "Tasks", &json!({ "action": "claim", "id": "1" })).await.is_error);
+    super::public_mark::set_marked(&e.id, true).unwrap();
+    assert!(!run(&state, &e, "Tasks", &list).await.is_error, "marked, it reads its board");
+    super::public_mark::set_marked(&e.id, false).unwrap();
+    assert!(run(&state, &e, "Tasks", &list).await.is_error, "the mark taken away closes it again");
+    // Another vendor is not held to it.
+    let open = entry(&["tasks"], "active");
+    ensure_board(&state, &open).unwrap();
+    assert!(!run(&state, &open, "Tasks", &list).await.is_error);
+}
+
+// ── Memory and Presence ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn memory_is_read_only_scoped_and_refuses_any_other_memory() {
+    let state = test_state();
+    let none = entry(&["tasks"], "active");
+    for scope in ["personal", "brief"] {
+        let r = run(&state, &none, "Memory", &json!({ "action": "read", "scope": scope })).await;
+        assert!(r.is_error && r.text.contains("scope memory:"), "{scope}: {}", r.text);
+    }
+    let own = entry(&["memory:own", "memory:brief"], "active");
+    for args in [
+        json!({ "action": "write", "scope": "personal" }),
+        json!({ "action": "read", "scope": "global" }),
+        json!({ "action": "read", "scope": "personal", "path": "../x" }),
+        json!({ "action": "read", "scope": "brief", "path": "x" }),
+        json!({ "action": "read", "scope": "personal", "agent": "someone" }),
+        json!("read"),
+    ] {
+        assert!(run(&state, &own, "Memory", &args).await.is_error, "{args}");
+    }
+    // The own folder of a connection that has none yet is an empty list, not an error.
+    let listed = run(&state, &own, "Memory", &json!({ "action": "read", "scope": "personal" })).await;
+    assert!(!listed.is_error && listed.text.contains("\"notes\""), "{}", listed.text);
+    // The brief is not set up in a test computer: said plainly, nothing invented.
+    let brief = run(&state, &own, "Memory", &json!({ "action": "read", "scope": "brief" })).await;
+    assert!(brief.is_error && brief.text.contains("not set up"), "{}", brief.text);
+}
+
+#[tokio::test]
+async fn presence_sets_one_status_line_with_the_status_scope_only() {
+    let state = test_state();
+    let mut e = entry(&["status"], "active");
+    e.id = "conn_PresenceT1234".into();
+    let set = |line: &str, st: Option<&str>| {
+        let mut a = json!({ "action": "status", "line": line });
+        if let Some(st) = st {
+            a["state"] = json!(st);
+        }
+        a
+    };
+    assert!(!run(&state, &e, "Presence", &set("Reading task 12", Some("working"))).await.is_error);
+    assert!(!run(&state, &e, "Presence", &set("Done: task 12", None)).await.is_error, "the state defaults to working");
+    for bad in [set("", None), set("a\nb", None), set("ok", Some("sleeping")), json!({ "action": "status", "line": "ok", "extra": 1 }), json!({ "action": "clear" })] {
+        assert!(run(&state, &e, "Presence", &bad).await.is_error, "{bad}");
+    }
+    let other = entry(&["tasks"], "active");
+    assert!(run(&state, &other, "Presence", &set("Reading", None)).await.is_error, "without the status scope it is refused");
+}
+
+#[tokio::test]
+async fn a_public_only_assistant_reads_no_memory_but_the_brief_even_when_marked() {
+    let state = test_state();
+    let mut e = entry(&["memory:own", "memory:brief"], "active");
+    e.vendor = "muse".into();
+    e.name = "Meta Muse".into();
+    e.id = "conn_MemoryPub5555".into();
+    super::public_mark::set_marked(&e.id, true).unwrap();
+    let own = run(&state, &e, "Memory", &json!({ "action": "read", "scope": "personal" })).await;
+    assert!(own.is_error && own.text.contains("no memory but the brief"), "{}", own.text);
+    // The brief is the one memory it may read; in a test computer it is not set up, which is a different refusal.
+    let brief = run(&state, &e, "Memory", &json!({ "action": "read", "scope": "brief" })).await;
+    assert!(brief.is_error && brief.text.contains("not set up"), "{}", brief.text);
+    super::public_mark::set_marked(&e.id, false).unwrap();
+}
+
+#[test]
+fn the_first_task_reads_as_plain_sentences() {
+    let (title, text) = super::gate::first_task(&entry(&["tasks"], "active"));
+    assert_eq!(title, "Start here: how this board works");
+    assert!(!text.contains("  "), "no run of spaces: {text}");
+    assert!(text.contains("Claude may work from") && text.ends_with("once you have read it."));
+}
+
+fn seated_state() -> (crate::server::AppState, tempfile::TempDir) {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(std::sync::Arc::new(crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+    (state, dir)
+}
+
+fn agent_of(state: &crate::server::AppState, name: &str, role: &str) -> crate::backend::storage::AgentDefinition {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = crate::backend::storage::agents::test_agent_def(&id, name, "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.agent_seat_set(&id, Some(&crate::registry::AgentSeat { role: role.into(), lead: None, ..Default::default() })).unwrap();
+    state.mstore.agent_def_get(&id).unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn messaging_needs_its_scope_takes_only_its_arguments_and_reaches_only_the_leader() {
+    let (state, _keep) = seated_state();
+    let mut e = entry(&["message:leader"], "active");
+    e.id = "conn_MailGate1234".into();
+    let send = |extra: serde_json::Value| {
+        let mut a = json!({ "action": "send", "message": "Done: the PR is open" });
+        for (k, v) in extra.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        a
+    };
+    let no_scope = entry(&["tasks"], "active");
+    assert!(run(&state, &no_scope, "Message", &send(json!({}))).await.is_error, "without message:leader it is refused");
+    for bad in [send(json!({ "to": "someone-else" })), send(json!({ "kind": "order" })), send(json!({ "extra": 1 })), json!({ "action": "send", "message": "  " }), json!({ "action": "send", "message": "x".repeat(4001) }), json!({ "action": "forward" })] {
+        assert!(run(&state, &e, "Message", &bad).await.is_error, "{bad}");
+    }
+    let none = run(&state, &e, "Message", &send(json!({}))).await;
+    assert!(none.is_error && none.text.contains("no leader"), "{}", none.text);
+    // With a leader on this computer, a leader that is not running is a clear refusal, and the choice is the leader seat's.
+    let lead = agent_of(&state, "Mail-lead", "leader");
+    let _worker = agent_of(&state, "Mail-worker", "worker");
+    let gone = run(&state, &e, "Message", &send(json!({ "kind": "question", "reply": "required" }))).await;
+    assert!(gone.is_error && gone.text.contains(&lead.slug), "{}", gone.text);
+    assert_eq!(super::leader::leader_of(&state, &e.id).as_deref(), Some(lead.slug.as_str()));
+    let inbox = run(&state, &e, "Message", &json!({ "action": "inbox" })).await;
+    assert!(!inbox.is_error && inbox.text.contains("\"count\":0"), "{}", inbox.text);
+}
+
+#[tokio::test]
+async fn an_assistant_sends_thirty_an_hour_and_is_told_so() {
+    let (state, _keep) = seated_state();
+    let mut e = entry(&["message:leader"], "active");
+    e.id = "conn_MailRate1234".into();
+    let _lead = agent_of(&state, "Rate-lead", "leader");
+    let args = json!({ "action": "send", "message": "status" });
+    for _ in 0..30 {
+        let _ = run(&state, &e, "Message", &args).await;
+    }
+    let over = run(&state, &e, "Message", &args).await;
+    assert!(over.is_error && over.text.contains("30 messages in the last hour"), "{}", over.text);
+}
+
+#[tokio::test]
+async fn a_public_only_assistant_that_is_not_marked_cannot_message_either() {
+    let (state, _keep) = seated_state();
+    let mut e = entry(&["message:leader"], "active");
+    e.vendor = "grok".into();
+    e.id = "conn_MailPublic123".into();
+    let _lead = agent_of(&state, "Pub-lead", "leader");
+    let refused = run(&state, &e, "Message", &json!({ "action": "send", "message": "hi" })).await;
+    assert!(refused.is_error && refused.text.contains("public work only"), "{}", refused.text);
+}
+
+#[tokio::test]
+async fn only_the_leader_answers_and_a_claimed_sender_is_no_proof() {
+    use super::mail::{leader_answers, sender_of};
+    use crate::backend::reactive::types::InjectionRequest;
+    let (state, _keep) = seated_state();
+    let lead = agent_of(&state, "Answer-lead", "leader");
+    let other = agent_of(&state, "Answer-other", "worker");
+    let mut e = entry(&["message:leader"], "active");
+    e.id = "conn_MailAnswer123".into();
+    // The leader by the seat; a worker is not it.
+    let from = |uid: &str, claimed: Option<&str>| {
+        let mut req = InjectionRequest { target_agent: format!("assistant:{}", e.id), message: "go ahead".into(), source_agent: claimed.map(str::to_string), ..Default::default() };
+        sender_of(&state, uid, &mut req)
+    };
+    assert_eq!(from(&lead.id, None).unwrap(), lead.slug);
+    assert!(leader_answers(&state, &e, &lead.slug).is_ok());
+    // A worker that writes the leader's name as its own is still the worker.
+    let claimed = from(&other.id, Some(&lead.slug)).unwrap();
+    assert_eq!(claimed, other.slug);
+    let refused = leader_answers(&state, &e, &claimed).unwrap_err();
+    assert!(refused.contains("only") && refused.contains(&lead.slug), "{refused}");
+    // No token, an unknown caller, and a forwarded request give no sender.
+    assert!(from("", Some(&lead.slug)).is_err());
+    assert!(from("not-an-agent", Some(&lead.slug)).is_err());
+    let mut hopped = InjectionRequest { forward_hops: 1, message: "x".into(), ..Default::default() };
+    assert!(sender_of(&state, &lead.id, &mut hopped).is_err());
+    // A public-only vendor is sent nothing until the shared scan is on this path.
+    let mut grok = e.clone();
+    grok.vendor = "grok".into();
+    let refused = leader_answers(&state, &grok, &lead.slug).unwrap_err();
+    assert!(refused.contains("public work only"), "{refused}");
 }

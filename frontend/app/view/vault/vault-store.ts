@@ -302,6 +302,18 @@ export async function revealVaultPart(id: string, part: string, label: string): 
     return res.value;
 }
 
+/** The part name the person's Show code and Copy code use: the one-time code a login's key makes now, not the key. */
+export const CODE_PART = "code";
+
+/** The login's one-time code of this moment and the seconds left in its step, after the person is confirmed. */
+export async function revealVaultCode(id: string, label: string): Promise<{ value: string; left: number | null }> {
+    const relay = getApi()?.approvals?.vaultReveal;
+    if (!relay) throw new Error("Show code needs the AgentMux desktop app.");
+    const res = (await relay({ id, part: CODE_PART, label })) as { value?: string; left_secs?: number };
+    if (typeof res?.value !== "string") throw new Error("AgentMux sent no code.");
+    return { value: res.value, left: typeof res.left_secs === "number" ? res.left_secs : null };
+}
+
 /** Copies one part's value on the host, which clears it later; the value never
  *  reaches this page. Answers how many seconds until it clears. */
 export async function copyVaultPart(id: string, part: string, label: string): Promise<number> {
@@ -393,6 +405,23 @@ export const answerUse = (id: string, decision: UseDecision, typed?: { value: st
 export const holdUse = (id: string) => call<unknown>("hold_use", { id });
 /** Stops an agent filling an entry on a site without asking. */
 export const revokeGrant = (entryId: string, origin: string) => call<unknown>("revoke_grant", { entry_id: entryId, origin });
+/** An agent that has used the Vault in the last week, and the person's switch for it. */
+export interface AgentUse {
+    agent: string;
+    lines: number;
+    entries: number;
+    last_at: number;
+    /** Off for every entry. */
+    off: boolean;
+    /** Off for these entries only. */
+    off_entries: { id: string; label: string }[];
+}
+/** The agents that used the Vault lately, newest first, and the agents the person turned off. */
+export const loadAgentUse = () => call<{ agents: AgentUse[] }>("agent_use_list").then((r) => r.agents);
+/** Stops an agent's next use of the Vault: of every entry, or of `entryId` only. */
+export const turnAgentOff = (agent: string, entryId = "") => call<unknown>("agent_use_off", { agent, entry_id: entryId });
+/** Lets the agent use the Vault again where the person turned it off. */
+export const turnAgentOn = (agent: string, entryId = "") => call<unknown>("agent_use_on", { agent, entry_id: entryId });
 /** The person's pick of the entry a setting reads its key from: the grant that lets srv read it for that setting. */
 export const allowSetting = (entryId: string, setting: string) => call<unknown>("allow_setting", { entry_id: entryId, setting });
 
@@ -629,6 +658,14 @@ const agentsBody = (agents: VaultAgents) =>
     agents.mode === "named" ? { agents: "named", agent_ids: agents.agents } : { agents: agents.mode };
 export const createVault = (name: string, agents: VaultAgents) => call<{ vault: VaultInfo }>("vault_create", { name, ...agentsBody(agents) }).then((r) => r.vault);
 export const updateVault = (id: string, name: string, agents: VaultAgents) => call<unknown>("vault_update", { id, name, ...agentsBody(agents) });
+/** Turns LAN on for a Vault: it is offered to the person's other machines that are proven to be theirs. */
+export const shareLan = (id: string) => call<unknown>("share_lan", { id });
+/** Stops this machine taking part in a shared Vault: a Vault that arrived loses its copy here, one made here stays. */
+export const stopSync = (id: string) => call<unknown>("stop_sync", { id });
+/** What removing a machine from a shared Vault did: the machine's name, the key epoch the Vault is at, and the entries it could read. */
+export type MachineRemoved = { machine: string; epoch: number; held: { id: string; label: string }[] };
+/** Takes another machine out of a shared Vault: a new key it is never given. It keeps what it already has. */
+export const removeMachine = (id: string, machine: string) => call<MachineRemoved>("sync_remove_machine", { id, machine });
 /** Deletes an empty Vault; srv refuses one that still holds entries. */
 export const deleteVault = (id: string) => call<unknown>("vault_delete", { id });
 /** Puts an entry in another Vault. Only the person does this: a move can open a value to more agents. */

@@ -1,0 +1,37 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The status bar's waiting LED: a dot in the theme's attention colour that blinks while any prompt waits on the person,
+// with the number that wait beside it. The blink is the pulse of a status in progress, one breath in --duration-pulse (a
+// little under one a second, so never a flash in the WCAG 2.3.1 sense). The motion policy runs it in every tier
+// (motion.ts); a person who turns the status animations off gets the same dot, lit and still.
+
+@use "../mixins";
+
+.status-waiting-led {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: inherit;
+    font: inherit;
+
+    .status-waiting-led__dot {
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--attention-color);
+        box-shadow: 0 0 6px 1px var(--attention-color);
+        --pulse-min: 0.15;
+        animation: am-pulse var(--duration-pulse) var(--ease-in-out) infinite;
+
+        @include mixins.when-motion-reduced(status) {
+            animation: none;
+        }
+    }
+
+    .status-waiting-led__count {
+        color: var(--attention-color);
+        font-variant-numeric: tabular-nums;
+    }
+}

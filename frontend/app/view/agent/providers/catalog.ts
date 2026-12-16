@@ -341,18 +341,19 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // the link and wait, instead of opening a browser of its own beside the app's. Google is not here: Pi asks it
         // for an API key, not a sign-in. Any other provider is the Pi window's `/login` ("Sign in with terminal").
         get loginChoices() {
-            const choice = (id: string, label: string, enterFirst = false): LoginChoice => ({
+            const choice = (id: string, label: string, more: Partial<LoginChoice> = {}): LoginChoice => ({
                 id,
                 label,
                 program: "pi",
                 loginArgs: ["auth", "login", "--no-browser", id],
                 checkArgs: ["auth", "check", "--provider", id],
-                ...(enterFirst ? { enterFirst } : {}),
+                ...more,
             });
             return [
-                choice("anthropic", t("providerCatalog.piChoice.anthropic")),
-                choice("openai-codex", t("providerCatalog.piChoice.openaiCodex")),
-                choice("github-copilot", t("providerCatalog.piChoice.githubCopilot"), true),
+                choice("anthropic", t("providerCatalog.piChoice.anthropic"), { apiKeyService: "anthropic" }),
+                choice("openai-codex", t("providerCatalog.piChoice.openaiCodex"), { apiKeyService: "openai" }),
+                choice("github-copilot", t("providerCatalog.piChoice.githubCopilot"), { enterFirst: true, signInOnlyVia: "GitHub" }),
+                choice("openrouter", t("providerCatalog.piChoice.openrouter"), { apiKeyService: "openrouter", keyOnly: true }),
             ];
         },
         get terminalLoginHint() { return t("providerCatalog.piLoginHint"); },

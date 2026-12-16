@@ -7,7 +7,7 @@
 //! - **One panel per agent.** The refused calls are kept per block, the same call counted once, and announced as a `turn:gate` event.
 //! - **Allow** lets exactly that call run once: bound to its method, route and body, single use, valid for [`ALLOW_FOR_MS`].
 //!   It does not lift the mark. **Don't allow** drops the call from the panel. **Clear the mark** lifts the whole mark.
-//! - **Only `enforce` asks.** Under `shadow` the gate counts and nothing is announced.
+//! - **Only `enforce` asks.** Under `shadow` the gate counts and nothing waits for the person; the windows are told which agents are marked, so the Swarm can say so, and draw no panel.
 //!
 //! The answer is given only through the window-only command `turn.gate.answer`; nothing in this module trusts who is calling.
 
@@ -32,7 +32,7 @@ const MAX_CALLS: usize = 12;
 /// How much of a call's words the panel shows.
 const SUMMARY_CHARS: usize = 160;
 /// The fields of a call's body that say what it is about; the panel shows these and never the rest.
-const SUMMARY_KEYS: &[&str] = &["agent_id", "agentid", "id", "name", "to", "target", "command", "cmd", "url", "host", "scope", "title"];
+const SUMMARY_KEYS: &[&str] = &["agent_id", "agentid", "id", "name", "to", "target", "command", "cmd", "url", "host", "scope", "title", "file_path", "notebook_path", "query"];
 
 /// One call the gate refused, as the panel draws it.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq, ts_rs::TS)]
@@ -90,6 +90,8 @@ struct Grant {
 struct Panels {
     open: HashMap<String, Vec<Open>>,
     grants: Vec<Grant>,
+    /// Allows of the agent's own tools that were just used: an identical question in the next moments is the same call asked twice.
+    used: Vec<Grant>,
 }
 
 static PANELS: Mutex<Option<Panels>> = Mutex::new(None);
@@ -101,14 +103,15 @@ fn with_panels<T>(f: impl FnOnce(&mut Panels) -> T) -> T {
 /// Where a panel is announced, and whether the gate is asking at all.
 struct Wiring {
     broker: Arc<Broker>,
-    enforcing: Box<dyn Fn() -> bool + Send + Sync>,
+    on: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 static WIRING: OnceLock<Wiring> = OnceLock::new();
 
-/// Announce panels on `broker` from now on, while `enforcing` says the gate is on `enforce`.
-pub fn attach(broker: Arc<Broker>, enforcing: impl Fn() -> bool + Send + Sync + 'static) {
-    let _ = WIRING.set(Wiring { broker, enforcing: Box::new(enforcing) });
+/// Announce panels on `broker` from now on, while `on` says the gate is on (`shadow` or `enforce`): the windows show which agents are
+/// marked in `shadow` too, and draw the panel only under `enforce`.
+pub fn attach(broker: Arc<Broker>, on: impl Fn() -> bool + Send + Sync + 'static) {
+    let _ = WIRING.set(Wiring { broker, on: Box::new(on) });
 }
 
 /// A JSON value as text with every object's keys in order, so two bodies that differ only in the order of their keys are the same.
@@ -151,6 +154,11 @@ pub fn summarize(path: &str, body: &[u8]) -> String {
     words.join(" ").chars().take(SUMMARY_CHARS).collect()
 }
 
+/// Words for the person that a caller wrote about its own call, cut and cleaned as [`summarize`]'s are.
+pub fn clean_words(words: &str) -> String {
+    words.chars().map(|c| if c.is_control() { ' ' } else { c }).take(SUMMARY_CHARS).collect()
+}
+
 /// The panel of the agent in `block_id` as it stands.
 pub fn view(block_id: &str) -> TurnGateView {
     match turn_gate::mark_of(block_id) {
@@ -162,9 +170,9 @@ pub fn view(block_id: &str) -> TurnGateView {
     }
 }
 
-/// Tell the windows how the agent in `block_id` stands now. Nothing unless the gate is on `enforce`.
+/// Tell the windows how the agent in `block_id` stands now. Nothing while the gate is off.
 pub fn announce(block_id: &str) {
-    let Some(wiring) = WIRING.get().filter(|w| (w.enforcing)()) else { return };
+    let Some(wiring) = WIRING.get().filter(|w| (w.on)()) else { return };
     wiring.broker.publish_event::<super::mps_events::TurnGate>(&view(block_id), vec![], REPLAY_EVENTS);
 }
 
@@ -173,6 +181,7 @@ pub fn forget(block_id: &str) {
     with_panels(|p| {
         p.open.remove(block_id);
         p.grants.retain(|g| g.block_id != block_id);
+        p.used.retain(|g| g.block_id != block_id);
     });
     announce(block_id);
 }
@@ -203,6 +212,28 @@ pub fn take_grant(block_id: &str, digest: &str, now_ms: u64) -> bool {
             None => false,
         }
     })
+}
+
+/// How long an Allow of one of the agent's own tools, just used, also covers the identical question: a hook that two settings sources both
+/// name asks twice for one call, and the second must not refuse what the person allowed.
+const SAME_CALL_MS: u64 = 2_000;
+
+/// [`take_grant`] for a question from the hook of the agent's own tools: the Allow is used up by the first, and the identical question
+/// within [`SAME_CALL_MS`] is the same call.
+pub fn take_harness_grant(block_id: &str, digest: &str, now_ms: u64) -> bool {
+    let same = |g: &Grant| g.block_id == block_id && g.digest == digest;
+    let again = with_panels(|p| {
+        p.used.retain(|g| g.until_ms > now_ms);
+        p.used.iter().any(same)
+    });
+    if again {
+        return true;
+    }
+    let taken = take_grant(block_id, digest, now_ms);
+    if taken {
+        with_panels(|p| p.used.push(Grant { block_id: block_id.to_string(), digest: digest.to_string(), until_ms: now_ms + SAME_CALL_MS }));
+    }
+    taken
 }
 
 /// The person's answer to the panel of the agent in `block_id`, about the call `call_id` (not used by Clear). `answered`, or `too_late`

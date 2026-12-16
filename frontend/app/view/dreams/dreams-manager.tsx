@@ -440,12 +440,12 @@ export function DreamsManager(): JSX.Element {
     return (
         <PaneBody class="dreams-manager">
             <SectionHeader title={t("memory.dreams.title")} count={dreams().length} />
-            <p class="dreams-explainer">{t("memory.dreams.explainer")}</p>
-            <DreamControls agents={dreamableAgents(agents())} secondModel={secondModel()} onQueued={() => load()} />
-            <Show when={error()}>
-                <Notice tone="danger">{t("memory.dreams.loadError", { error: error() })}</Notice>
-            </Show>
             <PaneScroll>
+                <p class="dreams-explainer">{t("memory.dreams.explainer")}</p>
+                <DreamControls agents={dreamableAgents(agents())} secondModel={secondModel()} onQueued={() => load()} />
+                <Show when={error()}>
+                    <Notice tone="danger">{t("memory.dreams.loadError", { error: error() })}</Notice>
+                </Show>
                 <Show when={!loading() && dreams().length === 0 && !error()}>
                     <EmptyState icon="moon">{t("memory.dreams.empty")}</EmptyState>
                 </Show>

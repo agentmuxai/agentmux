@@ -102,8 +102,8 @@ fn the_marks_survive_a_restart_through_their_file() {
     let file = dir.path().join("turn_gate_marks.json");
     let mut first = Marks::default();
     first.open(file.clone());
-    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5 }).unwrap().write();
-    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6 }).unwrap().write();
+    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, root: String::new() }).unwrap().write();
+    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6, root: String::new() }).unwrap().write();
     first.clear("b2").1.unwrap().write();
     let mut second = Marks::default();
     second.open(file);
@@ -124,7 +124,7 @@ fn a_file_that_cannot_be_read_leaves_no_marks_and_no_failure() {
 #[test]
 fn a_mark_nobody_lifted_is_dropped_after_a_month() {
     let mut marks = Marks::default();
-    let at = |at_ms| Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms };
+    let at = |at_ms| Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms, root: String::new() };
     marks.set("old", at(1));
     marks.set("recent", at(KEEP_MS));
     marks.set("new", at(KEEP_MS + 5));
@@ -177,4 +177,64 @@ fn a_marked_agents_body_row_is_refused_and_an_unmarked_one_is_not() {
     assert_eq!(check(GateMode::Enforce, "gate-test-unmarked-body", "POST", "/agentmux/work/act", act), Verdict::Allow);
     assert!(needs_body("POST", "/agentmux/work/act") && needs_body("POST", "/api/v1/agent/remote/op"));
     assert!(!needs_body("POST", "/api/v1/agent/delete"));
+}
+
+#[test]
+fn the_agents_own_tools_that_do_what_a_gated_call_does_are_rows_and_the_rest_are_free() {
+    for tool in ["Bash", "PowerShell", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"] {
+        assert!(harness_row(tool).is_some(), "{tool}");
+    }
+    for free in ["Read", "Grep", "Glob", "TodoWrite", "Task", "mcp__agentmux__Message"] {
+        assert_eq!(harness_row(free), None, "{free}");
+    }
+    let matcher = harness_matcher();
+    assert!(matcher.starts_with("^(") && matcher.ends_with(")$") && matcher.contains("Write|Edit"), "{matcher}");
+}
+
+#[test]
+fn a_marked_agents_harness_call_is_refused_on_enforce_counted_on_shadow_and_ignored_when_off() {
+    proven_not("gate-test-harness");
+    assert!(check_harness(GateMode::Enforce, "gate-test-harness", "Bash", "d1", "Bash command=ls", 10));
+    assert!(!check_harness(GateMode::Shadow, "gate-test-harness", "Bash", "d1", "Bash command=ls", 10));
+    assert!(!check_harness(GateMode::Off, "gate-test-harness", "Bash", "d1", "Bash command=ls", 10));
+    assert!(!check_harness(GateMode::Enforce, "gate-test-harness", "Read", "d2", "Read", 10), "a free tool");
+    assert!(!check_harness(GateMode::Enforce, "gate-test-harness-unmarked", "Bash", "d1", "Bash command=ls", 10), "an agent no message marked");
+}
+
+#[test]
+fn a_refused_harness_call_waits_on_the_panel_and_an_allow_lets_that_call_through_once() {
+    use crate::backend::turn_gate_panel as panel;
+    proven_not("gate-test-harness-allow");
+    let block = "gate-test-harness-allow";
+    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 10));
+    let calls = panel::view(block).calls;
+    assert_eq!((calls.len(), calls[0].row.as_str(), calls[0].summary.as_str()), (1, "Harness.write", "Write file_path=/a"));
+    assert_eq!(panel::answer(block, panel::Answer::Allow, &calls[0].id, 20), "answered");
+    assert!(!check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 30), "the call the person allowed");
+    assert!(!check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 31), "the same question again at once is the same call");
+    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 30 + 5_000), "once");
+    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-2", "Write file_path=/b", 32), "another call");
+    assert!(mark_of(block).is_some(), "an allow does not lift the mark");
+}
+
+#[test]
+fn only_claude_code_has_its_own_tools_covered_and_only_while_the_gate_is_on() {
+    assert_eq!(scope_of(GateMode::Shadow, "codex"), Some("muxapi_only"));
+    assert_eq!(scope_of(GateMode::Enforce, "gemini"), Some("muxapi_only"));
+    assert_eq!(scope_of(GateMode::Enforce, "claude"), None);
+    assert_eq!(scope_of(GateMode::Shadow, "Claude"), None);
+    assert_eq!(scope_of(GateMode::Off, "codex"), None, "the gate is off");
+}
+
+#[test]
+fn an_allow_of_an_own_tool_covers_the_same_question_asked_twice_and_not_another_call() {
+    use crate::backend::turn_gate_panel as panel;
+    let block = "gate-test-twice";
+    mark(block, "a-sender", "network-claimed", "m-twice", agentmux_common::time::now_ms_u64());
+    assert!(check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 10));
+    let id = panel::view(block).calls[0].id.clone();
+    assert_eq!(panel::answer(block, panel::Answer::Allow, &id, 20), "answered");
+    assert!(!check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 30), "the hook the settings and the command line both name");
+    assert!(!check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 31), "and a third question in the same moment");
+    assert!(check_harness(GateMode::Enforce, block, "Bash", "d-2", "Bash command=pwd", 32), "another call is not covered");
 }

@@ -8,8 +8,11 @@
 //! into a code field in the page's own frame, and only if that frame is of exactly the origin the login is saved for
 //! (`browser_api/totp_fill.rs`). The agent is told `typed` or why not: never the seed or the digits.
 //!
-//! The person is asked each time (the one-time code of a sign-in is still theirs to allow), and there is no "Always". A code is typed once for each time step of its period in a pane: a second use in the same step
-//! is refused, so a page cannot have the agent type one code twice.
+//! A code goes ahead on the agent's reason with no card, as a password does (docs/specs/SPEC_VAULT_AUTHENTICATOR_CODES_AND_PASSKEYS_2026_12_16.md
+//! §4.1): within the agent's pace for uses and the login's own pace for codes, recorded in the login's history before it is
+//! typed, and only into a code field of the exact site the login is saved for. A login the person tagged `person-only` (or
+//! `master`) still asks every time, there is no "Always", and silence is a no. A code is typed once for each time step of its
+//! period in a pane: a second use in the same step is refused, so a page cannot have the agent type one code twice.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -54,6 +57,8 @@ struct Target {
     label: String,
     user: String,
     created: i64,
+    /// The person keeps this login behind a card for every use: it asks, and silence is a no.
+    held_back: bool,
     /// The login's last change: a change while the person is asked ends the request.
     updated: i64,
     shared: bool,
@@ -91,7 +96,8 @@ async fn target(state: &AppState, a: &Ask<'_>, entry: &str) -> Result<Target, Re
         };
         let saved = signins::fields_of(&row).get(signins::PROFILE).cloned().unwrap_or_default();
         let shared = saved != profile;
-        Ok(Target { entry: entry_id, origin, label: row.label.clone(), user: signins::mask(&user), created: row.created_at, updated: row.updated_at, shared })
+        let held_back = vault::no_card::holds_back(&store, &entry_id);
+        Ok(Target { entry: entry_id, origin, label: row.label.clone(), user: signins::mask(&user), created: row.created_at, held_back, updated: row.updated_at, shared })
     })
     .await;
     match found {
@@ -119,14 +125,15 @@ fn question(a: &Ask<'_>, t: &Target) -> UseRequest {
         kind: "login".to_string(),
         signin: true,
         shared: t.shared,
-        silence_is_no: true,
+        // Only a login the person holds back is asked about; any other goes ahead on the agent's reason (`no_card`).
+        silence_is_no: t.held_back,
         requested_ms: agentmux_common::time::now_ms_u64(),
         ..Default::default()
     }
 }
 
-/// The yes: the person answers the card, and silence is a no: a one-time code is the person's step.
-/// `Ok(true)` when nobody answered it and it went ahead.
+/// The way the use goes ahead: on the agent's reason with no card, or on the person's yes when the login is held back (silence
+/// is a no then). `Ok(true)` when nobody answered a card and it went ahead.
 async fn approved(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<bool, Response> {
     let headline = format!("{} wants to type a one-time code for {}", a.agent, t.origin);
     let (ended, _) = super::vault_ask::ask(state, a.block_id, question(a, t), ANSWER_WAIT, &headline).await;
@@ -134,11 +141,11 @@ async fn approved(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<bool, Res
         let code = if ended == vault::uses::Ended::NoAnswer { StatusCode::REQUEST_TIMEOUT } else { StatusCode::FORBIDDEN };
         return Err(refuse(state, a, code, ended.refusal("no code was typed")));
     }
-    // The question never goes ahead on silence; if it ever did, nobody said yes and nothing is typed.
-    if ended == vault::uses::Ended::WentAhead {
+    // A login held back never goes ahead on silence; if it ever did, nobody said yes and nothing is typed.
+    if ended == vault::uses::Ended::WentAhead && t.held_back {
         return Err(refuse(state, a, StatusCode::FORBIDDEN, "nobody answered, so no code was typed"));
     }
-    Ok(false)
+    Ok(ended == vault::uses::Ended::WentAhead)
 }
 
 /// Whether the login holds a seed that makes codes, without making one.
@@ -169,6 +176,12 @@ async fn make_code(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<(zeroize
     let key = (a.block_id.to_string(), t.entry.clone());
     if LAST.lock().insert(key, step) == Some(step) {
         return Err(refuse(state, a, StatusCode::CONFLICT, format!("a code for this sign-in was already typed in this pane in this step: if the page refused it, wait {left} seconds for the next step and try again")));
+    }
+    // The login's own pace for codes: the same step in a pane is refused above and costs nothing.
+    let now = agentmux_common::time::now_ms();
+    if let Err(why) = vault::code_pace::code_pace().admit(&t.entry, now) {
+        LAST.lock().remove(&(a.block_id.to_string(), t.entry.clone()));
+        return Err(refuse(state, a, StatusCode::TOO_MANY_REQUESTS, why));
     }
     Ok((code, step))
 }

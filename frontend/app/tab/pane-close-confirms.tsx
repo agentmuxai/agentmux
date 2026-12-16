@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The two questions asked before a PANE closes: it still has busy agents, or its page would ask "Leave site?".
-// They are about that pane alone, so each is a pane modal: it covers the pane being closed and nothing else,
+// The question asked before a PANE closes: it still has busy agents. (A browser pane's "Leave site?" is never
+// asked: the close goes ahead.) It is about that pane alone, so it is a pane modal: it covers the pane being closed and nothing else,
 // and every other pane, the tab bar and the window stay usable while it waits. (Closing a TAB is the one close
 // that stays tab-wide: `tab-close-confirm-modal.tsx`.)
 // docs/specs/SPEC_PANE_MODALS_NOT_WINDOW_MODALS_2026_11_02.md row 10.
@@ -14,12 +14,11 @@ import type { JSX } from "solid-js";
 import { ConfirmModal } from "@/app/element/confirm-modal";
 import { openPaneModal, paneRequests, type PaneRequestProps } from "@/app/store/pane-requests";
 import { describeBusyMember, type BusyMember } from "@/app/tab/pane-close-guard";
-import { describeLeave, type LeavePrompt } from "@/app/view/browser/leave-prompt";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 
 type Answer = { onAnswer: (close: boolean) => void } & PaneRequestProps;
 
-/** Answering either question closes its modal, then tells whoever asked. */
+/** Answering the question closes its modal, then tells whoever asked. */
 const answerOf = (props: Answer) => (close: boolean) => {
     props.close();
     props.onAnswer(close);
@@ -45,23 +44,6 @@ export function CloseBusyConfirm(props: { busy: BusyMember[] } & Answer): JSX.El
     );
 }
 
-export function LeaveSiteConfirm(props: { leaving: LeavePrompt[] } & Answer): JSX.Element {
-    const answer = answerOf(props);
-    return (
-        <ConfirmModal
-            open={true}
-            scope="pane"
-            title={t("paneClose.title")}
-            description={describeLeave(props.leaving)}
-            confirmLabel={t("paneClose.closeAnyway")}
-            cancelLabel={t("paneClose.keepOpen")}
-            destructive
-            onConfirm={() => answer(true)}
-            onCancel={() => answer(false)}
-        />
-    );
-}
-
 /** The block the pane that holds `blockId` shows: a pane draws (and hosts the modals of) its active tab only. */
 function shownBlockOf(tabId: string, blockId: string): string {
     const data = getLayoutModelForTabById(tabId)?.getNodeByBlockId(blockId)?.data;
@@ -80,7 +62,7 @@ const asking = new Map<string, Promise<boolean>>();
 export function askInPane<P extends object>(
     tabId: string,
     blockId: string,
-    source: "close-busy" | "close-leave",
+    source: "close-busy",
     subject: string[],
     Component: (props: P & Answer) => JSX.Element,
     props: P

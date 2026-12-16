@@ -175,6 +175,7 @@ describe("launch-phase-state: login steps → footer phase", () => {
         ["relogin", { step: "provider-login", linkCapture: false }, { kind: "opening-login-terminal" }],
         ["relogin", { step: "fallback" }, { kind: "opening-login-terminal" }],
         ["relogin", { step: "awaiting-completion", deadlineMs: 42 }, { kind: "waiting-for-login-completion", deadlineMs: 42 }],
+        ["relogin", { step: "awaiting-key" }, { kind: "first-login" }],
         ["terminal", { step: "resolving-cli" }, { kind: "resolving-cli" }],
         ["terminal", { step: "cli-ready" }, { kind: "opening-login-terminal" }],
         ["terminal", { step: "provider-login", linkCapture: false }, { kind: "opening-login-terminal" }],

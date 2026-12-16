@@ -87,10 +87,9 @@ export function attentionLook(a: BrowserAttention): AttentionLook {
             return { promptClass: cls("browser.take"), density: "comfortable", yes: "Allow", answer: "approve", no: "Not now" };
         // The page's own question (SPEC_BROWSER_PANE_NATIVE_DIALOGS_2026_10_17.md §4.4):
         // the browser's own words for it.
+        // (A page's "Leave site?" is never asked: the host answers it Leave.)
         case "dialog":
-            return a.dialogKind === "beforeunload"
-                ? { promptClass: cls("browser.dialog"), density: "comfortable", yes: "Leave", answer: "approve", no: "Stay" }
-                : { promptClass: cls("browser.dialog"), density: "comfortable", yes: "OK", answer: "approve", no: "Cancel" };
+            return { promptClass: cls("browser.dialog"), density: "comfortable", yes: "OK", answer: "approve", no: "Cancel" };
         // A committing click the agent made (it submits, sends or deletes): it acts as the person, so it is a Confirm.
         case "approval":
             return { promptClass: cls("browser.approval"), density: "comfortable", yes: "Approve", answer: "approve", no: "Cancel" };

@@ -41,7 +41,7 @@
 import { t } from "@/app/i18n/i18n";
 import { isLinux, isMacOS, isWindows } from "@/util/platformutil";
 import { isNativeWayland } from "@/app/host/window-system";
-import { FLOATER_EDGE_NONE, FLOATER_RESIZE_CURSORS, floaterEdgeDirection, isFloaterBandControl } from "@/app/workspace/floater-resize";
+import { FLOATER_RESIZE_CURSORS, floaterEdgeDirectionOver, isFloaterBandControl, swallowNextClick } from "@/app/workspace/floater-resize";
 import { ErrorBoundary } from "@/app/element/errorboundary";
 import { CenteredDiv } from "@/app/element/quickelems";
 import { ModalsRenderer } from "@/app/modals/modalsrenderer";
@@ -51,7 +51,8 @@ import * as MOS from "@/store/mos";
 import { isFloaterHeaderMovePress } from "./floater-header-press";
 import { closeFloaterAfterRedock, closeFloaterIfEmpty, tabIsEmpty } from "./floater-close";
 import { holdRedock, redockInProgress } from "./floating-redock-guard";
-import { floaterPaneBlockId, floaterPanes, redockFloaterPane } from "./floater-panes";
+import { floaterPaneBlockId, floaterPanes, floaterViews, redockFloaterPane } from "./floater-panes";
+import { createFloaterEdgeHold } from "./floater-edge-hold";
 import { Show, createEffect, createMemo, onCleanup, onMount, type JSX } from "solid-js";
 
 import { createRedockArming, type RedockArming } from "./redock-arming";
@@ -220,9 +221,7 @@ const EDGE_RESIZE_MIN_H = 140;
 // depths, its corners and the cursor for each direction are in
 // floater-resize.ts.
 const edgeDirection = (e: PointerEvent): number =>
-    isFloaterBandControl(e.target)
-        ? FLOATER_EDGE_NONE
-        : floaterEdgeDirection(e.clientX, e.clientY, window.innerWidth, window.innerHeight);
+    floaterEdgeDirectionOver(e.clientX, e.clientY, window.innerWidth, window.innerHeight, isFloaterBandControl(e.target));
 // The resize cursor. The band is invisible, so the cursor is the only sign it is there.
 //
 // Hovering the band sets it on the one element under the pointer (inline, `!important`, so the
@@ -275,12 +274,13 @@ const clearEdgeCursor = (): void => {
 
 // Coalesce moves the same way the header MOVE does: one IPC in
 // flight at a time, last position wins (no timers/RAF).
-function createRectSender(label: string): (r: { x: number; y: number; width: number; height: number }) => void {
+function createRectSender(label: string, onSent: () => void): (r: { x: number; y: number; width: number; height: number }) => void {
     let rectInFlight = false;
     let pendingRect: { x: number; y: number; width: number; height: number } | null = null;
     const sendRect = (r: { x: number; y: number; width: number; height: number }): void => {
         if (rectInFlight) { pendingRect = r; return; }
         rectInFlight = true;
+        onSent();
         getApi().windows.setRect(label, r)
             .catch(() => {})
             .finally(() => {
@@ -328,20 +328,22 @@ async function fetchStartRect(
 // resizing: its pointer id, or null when the button is up. A release that comes before the rect (the IPC takes
 // tens of ms under load) must not leave the resize on: it would follow the pointer, button up, and shrink the
 // window to its minimum the moment the pointer left it.
-function installEdgeResize(label: string): void {
+function installEdgeResize(label: string, tabId: () => string | undefined): void {
     let resizing = false;
+    let moved = false; // the pointer moved during this resize: its release is not a click
     let pressedPointer: number | null = null;
     let dir = 0;
     let startX = 0, startY = 0; // screen px at pointerdown
     let startRect = { x: 0, y: 0, w: 0, h: 0 }; // physical px (Windows) / DIP (macOS, Linux)
-    const sendRect = createRectSender(label);
+    // The page keeps its size while an edge is dragged and the border follows the pointer (floater-edge-hold.ts).
+    const hold = createFloaterEdgeHold(() => floaterViews(tabId() ?? ""));
+    const sendRect = createRectSender(label, hold.rectSent);
 
     const onPointerDown = (e: PointerEvent): void => {
         if (e.button !== 0) return;
         const d = edgeDirection(e);
         if (d === 0) return;
-        // Win the event over the header-drag + content handlers, and
-        // stop text selection.
+        // Win the event over the header-drag and content handlers, and stop text selection.
         e.preventDefault();
         e.stopImmediatePropagation();
         dir = d;
@@ -368,14 +370,17 @@ function installEdgeResize(label: string): void {
         }).catch(abandon);
     };
 
-    // The resize is over: the button came up, or the pointer was cancelled, or a move shows no button down (the
-    // release never reached the page). Not on `lostpointercapture` or a blur: a live re-render replaces the
-    // element holding the capture mid-drag, and the window blurs when the host moves focus.
+    // The resize is over: the button came up, the pointer was cancelled, or a move shows no button down. Not on
+    // `lostpointercapture` or a blur: a re-render replaces the capturing element mid-drag, and the host moves focus.
     const endResize = (pointerId?: number): void => {
         if (pointerId !== undefined && pressedPointer !== null && pointerId !== pressedPointer) return;
         resizing = false;
         pressedPointer = null;
         clearEdgeCursor();
+        hold.end();
+        // A drag that began on a header control (Close) must not click it on release; a press that never moved does.
+        if (moved) swallowNextClick();
+        moved = false;
     };
 
     const onPointerMove = (e: PointerEvent): void => {
@@ -384,17 +389,16 @@ function installEdgeResize(label: string): void {
             showHoverCursor(edgeDirection(e), e.target);
             return;
         }
-        // A move with no button down is not part of the drag: the release never reached the page (it went to a
-        // native child window over it, or outside the window), so the resize ends here instead of following the
-        // pointer on.
+        // A move with no button down: the release never reached the page (a native child window or the outside
+        // took it), so the resize ends here instead of following the pointer on.
         if (e.buttons === 0) {
             endResize();
             return;
         }
         showDragCursor(dir);
-        // screenX/Y are CSS px. Windows: rect is physical px → scale by DPR.
-        // macOS / Linux: rect is DIP (1 CSS px == 1 DIP) → scale 1:1.
-        // posScale() encodes this: DPR on Windows, 1 elsewhere (mirrors drag).
+        moved = true;
+        hold.begin(dir);
+        // screenX/Y are CSS px; posScale() is the DPR on Windows (physical px), 1 on macOS and Linux (DIP).
         const dx = Math.round((e.screenX - startX) * posScale());
         sendRect(edgeResizeRect(startRect, dir, dx, Math.round((e.screenY - startY) * posScale())));
     };
@@ -422,6 +426,11 @@ function installEdgeResize(label: string): void {
         ["pointerup", onPointerUp],
         ["pointercancel", onPointerEnd],
     ];
+    listenOnDocument(listeners);
+}
+
+// The listeners are on the document, in the capture phase; they and the resize cursor go with the owner.
+function listenOnDocument(listeners: [string, (e: PointerEvent) => void][]): void {
     for (const [type, fn] of listeners) document.addEventListener(type, fn as EventListener, true);
     onCleanup(() => {
         for (const [type, fn] of listeners) document.removeEventListener(type, fn as EventListener, true);
@@ -1156,7 +1165,7 @@ function onWin32MaximizedPressMove(s: FloaterDragState, env: FloaterEnv, e: Mous
  *  the host events, the dblclick maximize. Call inside onMount; the cleanups ride on its owner. */
 function installFloaterWindowDrag(env: FloaterEnv): void {
     const s = createDragState();
-    if (env.label.startsWith("floating-")) installEdgeResize(env.label);
+    if (env.label.startsWith("floating-")) installEdgeResize(env.label, env.tabId);
 
     const stopCancelListener = listenDragCancelled(s, env);
     const stopEndedListener = listenDragEnded(s, env);

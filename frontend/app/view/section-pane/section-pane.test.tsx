@@ -15,6 +15,9 @@ import { setPlatform } from "@/util/platformutil";
 vi.mock("@/app/view/connectors/connectors-list", () => ({
     ConnectorsList: () => <div data-testid="accounts-manager" />,
 }));
+vi.mock("@/app/view/connectors/assistants/assistants-section", () => ({
+    AssistantsSection: () => <div data-testid="assistants-section" />,
+}));
 vi.mock("@/app/view/global-bundle/global-bundle-manager", () => ({
     GlobalBundleManager: () => <div data-testid="global-bundle-manager" />,
 }));
@@ -114,9 +117,9 @@ afterEach(() => {
 });
 
 describe("Connectors pane", () => {
-    it("has the sections Accounts, MCP servers and Remotes, on Accounts by default", () => {
+    it("has the sections Accounts, MCP servers, Remotes and Assistants, on Accounts by default", () => {
         const { container, title } = mount(connectorsPaneTab);
-        expect(tabLabels(container)).toEqual(["Accounts", "MCP servers", "Remotes"]);
+        expect(tabLabels(container)).toEqual(["Accounts", "MCP servers", "Remotes", "Assistants"]);
         expect(visiblePane(container)).toBe("accounts-manager");
         expect(title()).toBe("Connectors · Accounts");
     });
@@ -174,12 +177,12 @@ describe("Connectors → Remotes", () => {
     });
 });
 
-describe("Memory pane", () => {
+describe("Mind pane (view id memory)", () => {
     it("has the sections Global, Personal, Dreams, History, Metrics and Skills, on Global by default (the instruction sets live in Settings)", () => {
         const { container, title } = mount(memoryPaneTab);
         expect(tabLabels(container)).toEqual(["Global", "Personal", "Dreams", "History", "Metrics", "Skills"]);
         expect(visiblePane(container)).toBe("global-bundle-manager");
-        expect(title()).toBe("Memory · Global");
+        expect(title()).toBe("Mind · Global");
     });
 
     it.each([

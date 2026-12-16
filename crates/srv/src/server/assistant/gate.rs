@@ -45,15 +45,35 @@ impl Answer {
     }
 }
 
-/// Makes the connection's board if there is none yet. Idempotent.
-pub(crate) fn ensure_board(state: &AppState, entry: &Entry) -> Result<(), String> {
+/// Makes the connection's board if there is none yet; true when this call made it. Idempotent.
+pub(crate) fn ensure_board(state: &AppState, entry: &Entry) -> Result<bool, String> {
     let slug = entry.board_slug();
     let now = agentmux_common::time::now_ms();
     if state.work_store.work_board_resolve(Some(&slug), now).is_ok() {
-        return Ok(());
+        return Ok(false);
     }
     let edit = BoardEdit { name: Some(entry.board_name()), slug: Some(slug), ..Default::default() };
-    state.work_store.work_board_create(&edit, &entry.actor(), now).map(|_| ()).map_err(|e| format!("could not make the board: {e}"))
+    state.work_store.work_board_create(&edit, &entry.actor(), now).map(|_| true).map_err(|e| format!("could not make the board: {e}"))
+}
+
+/// The first task of a new board: it says what the board is, so the person who opens it and the assistant that lists it both
+/// learn how it works from the board itself.
+pub(crate) fn first_task(entry: &Entry) -> (String, String) {
+    let name = entry.name.trim();
+    (
+        "Start here: how this board works".to_string(),
+        format!(
+            "This board is the one {name} may work from. Move a task here to give it to {name}; {name} sees only the tasks on this board, and what it writes is marked as from it. You can pause it, take away what it may do or end the connection in Connectors, Assistants. Mark this task done once you have read it."
+        ),
+    )
+}
+
+/// Puts the first task on the connection's board. Called once, when the board has just been made.
+pub(crate) fn seed_first_task(state: &AppState, entry: &Entry) -> Result<(), String> {
+    let now = agentmux_common::time::now_ms();
+    let board = state.work_store.work_board_resolve(Some(&entry.board_slug()), now).map_err(|e| format!("could not read the board: {e}"))?;
+    let (title, payload) = first_task(entry);
+    crate::server::work_queue::enqueue_seeded(state, &board, &title, &payload, "", "", "", now).map(|_| ())
 }
 
 /// Runs one call. `tool` and `args` are the assistant's, unchecked.
@@ -61,8 +81,19 @@ pub(crate) async fn run(state: &AppState, entry: &Entry, tool: &str, args: &Valu
     if !entry.active() {
         return Answer::refused("this connection is not active");
     }
+    if entry.public_only() && !super::public_mark::is_marked(&entry.id) {
+        // Enforced here, not advised: what it reads goes to a vendor whose data terms nobody has read, so it sees nothing until
+        // the person has said the board holds public work only.
+        return Answer::refused(format!(
+            "{} may work on public work only, and its board has not been marked as holding that. Nothing was shown. The person marks it in Connectors, Assistants, once every task on the board is fine to be public.",
+            entry.name.trim()
+        ));
+    }
     match tool {
         "Tasks" => tasks(state, entry, args).await,
+        "Memory" => super::memory_read::run(state, entry, args),
+        "Presence" => presence(entry, args),
+        "Message" => super::mail::run(state, entry, args),
         other => Answer::refused(format!("no tool named {}", other.chars().take(40).collect::<String>())),
     }
 }
@@ -91,6 +122,29 @@ async fn tasks(state: &AppState, entry: &Entry, args: &Value) -> Answer {
         Some("ask") => write::ask(state, entry, id_of(args), args),
         Some(other) => Answer::refused(format!("no action named {}; the actions are list, get, claim, update, complete, release and ask", other.chars().take(40).collect::<String>())),
         None => Answer::refused("an action is required: list, get, claim, update, complete, release or ask"),
+    }
+}
+
+/// `Presence status`: the connection's status line, shown beside it in Agents list.
+fn presence(entry: &Entry, args: &Value) -> Answer {
+    if !entry.holds("status") {
+        return Answer::refused("the status line needs the scope status, which this connection was not given");
+    }
+    let Some(args) = args.as_object() else { return Answer::refused("arguments must be an object") };
+    if let Some(key) = args.keys().find(|k| !matches!(k.as_str(), "action" | "line" | "state")) {
+        return Answer::refused(format!("no argument named {}", key.chars().take(40).collect::<String>()));
+    }
+    if args.get("action").and_then(Value::as_str) != Some("status") {
+        return Answer::refused("the only action is status");
+    }
+    let state = args.get("state").and_then(Value::as_str).unwrap_or("working");
+    if !super::roster::STATES.contains(&state) {
+        return Answer::refused("state must be one of working, blocked, waiting, done");
+    }
+    let line = args.get("line").and_then(Value::as_str).unwrap_or("");
+    match super::roster::set_status(&entry.id, line, state, agentmux_common::time::now_ms()) {
+        Ok(()) => Answer::ok(format!("Status set: {state}.")),
+        Err(why) => Answer::refused(why),
     }
 }
 

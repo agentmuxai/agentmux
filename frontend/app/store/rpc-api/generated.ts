@@ -70,6 +70,10 @@ import type { AppSkillsCatalog } from "@/types/rpc/AppSkillsCatalog";
 import type { AppSkillsHere } from "@/types/rpc/AppSkillsHere";
 import type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
 import type { AskSideQuestionResult } from "@/types/rpc/AskSideQuestionResult";
+import type { AssistantActReq } from "@/types/rpc/AssistantActReq";
+import type { AssistantDone } from "@/types/rpc/AssistantDone";
+import type { AssistantList } from "@/types/rpc/AssistantList";
+import type { AssistantScopesReq } from "@/types/rpc/AssistantScopesReq";
 import type { AttachmentsCopyToWorkdirResult } from "@/types/rpc/AttachmentsCopyToWorkdirResult";
 import type { AttachmentsInfoResult } from "@/types/rpc/AttachmentsInfoResult";
 import type { AttachmentsIngestResult } from "@/types/rpc/AttachmentsIngestResult";
@@ -542,6 +546,7 @@ import type { LayoutIntentResult } from "@/types/rpc/LayoutIntentResult";
 import type { LayoutOpenResult } from "@/types/rpc/LayoutOpenResult";
 import type { LayoutPreviewResult } from "@/types/rpc/LayoutPreviewResult";
 import type { LayoutSaveResult } from "@/types/rpc/LayoutSaveResult";
+import type { ListAssistantsReq } from "@/types/rpc/ListAssistantsReq";
 import type { ListDroneApprovalsReq } from "@/types/rpc/ListDroneApprovalsReq";
 import type { ListDronesReq } from "@/types/rpc/ListDronesReq";
 import type { ListEditorDirReq } from "@/types/rpc/ListEditorDirReq";
@@ -1217,6 +1222,14 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AskSideQuestionResult> {
     return client.rpcCall("asksidequestion", data, opts);
+  },
+  // command "assistantact"
+  AssistantActCommand(client: RpcClient, data: AssistantActReq, opts?: RpcOpts): Promise<AssistantDone> {
+    return client.rpcCall("assistantact", data, opts);
+  },
+  // command "assistantscopes"
+  AssistantScopesCommand(client: RpcClient, data: AssistantScopesReq, opts?: RpcOpts): Promise<AssistantDone> {
+    return client.rpcCall("assistantscopes", data, opts);
   },
   // command "attachments.cancel"
   AttachmentsCancelCommand(client: RpcClient, data: CommandAttachmentsCancelData, opts?: RpcOpts): Promise<any> {
@@ -2258,6 +2271,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<Array<AgentIdentityLink>> {
     return client.rpcCall("listallagentidentities", data ?? {}, opts);
+  },
+  // command "listassistants"
+  ListAssistantsCommand(client: RpcClient, data?: ListAssistantsReq | null, opts?: RpcOpts): Promise<AssistantList> {
+    return client.rpcCall("listassistants", data, opts);
   },
   // command "listbackgroundtasks"
   ListBackgroundTasksCommand(

@@ -222,15 +222,44 @@ impl Taker<'_> {
         };
         // The log holds the record now. What the store could not take of it is noted, so a record that is never sent again is
         // still taken; what it took, or is not going to, is not.
-        let (vault, record) = (&h.collection, &h.record);
-        match &result {
-            Err(_) | Ok(Taken { effect: Effect::Deferred(_), .. }) => {
-                sync_capture::retake_mark(self.store, vault, record, lost.as_deref()).map_err(|e| format!("the log holds the record, and it could not be noted for `retake`: {e}"))?;
-            }
-            // Clearing a mark that is not needed any more fails harmlessly: the record is taken again, and the take is the same.
-            Ok(_) => drop(sync_capture::retake_clear(self.store, vault, record)),
-        }
+        self.note_for_retake(h, matches!(&result, Err(_) | Ok(Taken { effect: Effect::Deferred(_), .. })), lost.as_deref())?;
         result.map_err(|e| format!("{e}: the log holds the record, and `retake` takes it again"))
+    }
+
+    /// The log holds the record now. What the store could not take of it (`again`) is noted, so a record that is never sent again
+    /// is still taken; what it took, or is not going to, is not.
+    fn note_for_retake(&self, h: &Header, again: bool, lost: Option<&str>) -> Result<(), String> {
+        let (vault, record) = (&h.collection, &h.record);
+        if again {
+            sync_capture::retake_mark(self.store, vault, record, lost).map_err(|e| format!("the log holds the record, and it could not be noted for `retake`: {e}"))
+        } else {
+            // Clearing a mark that is not needed any more fails harmlessly: the record is taken again, and the take is the same.
+            drop(sync_capture::retake_clear(self.store, vault, record));
+            Ok(())
+        }
+    }
+
+    /// Takes into the store the records a round brought into the log of `collection` (the Vault's adapter noted each as the layer
+    /// applied it, with what it decided): in the order they arrived, each as `receive` takes a record. One that the store cannot
+    /// take yet is noted for [`Taker::retake`]. Run it outside the layer's own step: the log is the store's connection.
+    pub fn take_arrived(&self, collection: &str, now_ms: i64) -> Result<Vec<(String, Result<Effect, String>)>, String> {
+        let mut out = Vec::new();
+        for a in sync_capture::arrived_pending(self.store, collection)? {
+            let rec = log::get(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), collection, &a.origin, a.seq).map_err(|e| e.to_string())?;
+            let Some(rec) = rec else {
+                sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
+                continue;
+            };
+            let won = if a.how == "won" { a.kept.clone() } else { None };
+            let result = match a.how.as_str() {
+                "lost" => self.keep_incoming(&rec, a.kept.as_deref().unwrap_or_default(), now_ms),
+                _ => self.current(&rec, won.as_deref(), false, now_ms),
+            };
+            self.note_for_retake(&rec.header, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), won.as_deref())?;
+            sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
+            out.push((rec.header.record.clone(), result));
+        }
+        Ok(out)
     }
 
     /// Takes again the records of `vault` that the log holds and the store did not take (an error, a key not here yet, a kind
@@ -324,11 +353,38 @@ impl Taker<'_> {
         }
     }
 
+    /// An entry that is in another Vault here, met by a record of this one. That Vault's own record of it says what this record is: live and
+    /// later than it, the record is the entry's past (the source Vault's, taken after the destination's) and does not move it back; earlier, or
+    /// ended, it is the entry's move into this Vault. A Vault that is not shared has no record of the entry at all, and nothing another
+    /// machine writes moves an entry out of it; a shared one that has not told of the entry yet is waited for. `None` lets the move go on.
+    fn moves_in(&self, old: &VaultRow, h: &Header) -> Result<Option<Effect>, String> {
+        let store = self.store;
+        let there_collection = super::sharing::collection_of(store, &old.vault_id);
+        let own_record = sync_capture::identity_of(store, &old.id)?.map(|(_, record)| record);
+        let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        if log::collection_epoch(&conn, &there_collection).map_err(|e| e.to_string())?.is_none() {
+            return Ok(Some(Effect::Skipped("the entry is in a Vault here that is not shared: a record of another Vault does not move it".to_string())));
+        }
+        let mut there = log::current(&conn, &there_collection, &h.record).map_err(|e| e.to_string())?;
+        if there.is_none() {
+            if let Some(record) = own_record.filter(|r| *r != h.record) {
+                there = log::current(&conn, &there_collection, &record).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(match there {
+            Some(t) if !t.header.tombstone && t.header.version > h.version => Some(Effect::None),
+            Some(_) => None,
+            None => Some(Effect::Deferred("the Vault the entry is in here has not told of it yet".to_string())),
+        })
+    }
+
     /// One try at writing `body` as the entry's value. `None` if the entry changed here between the read and the write.
     fn write(&self, rec: &Record, body: &EntryBody, lost: Option<&str>, now_ms: i64) -> Result<Option<Effect>, String> {
         let _writing = super::write_lock();
         let h = &rec.header;
         let store = self.store;
+        // What an entry here names is the Vault's id on this machine, which is not always its collection's.
+        let local_vault = super::sharing::vault_of(store, &h.collection);
         let mut ids = vec![h.record.clone()];
         ids.extend(body.link_ids.iter().filter(|i| **i != h.record).cloned());
         let existing = match self.find(&ids)? {
@@ -336,13 +392,8 @@ impl Taker<'_> {
             Found::One(id) => store.vault_get_any(&id).map_err(|e| e.to_string())?,
             Found::Two => return Ok(Some(Effect::Deferred("its ids belong to two entries here".to_string()))),
         };
-        // The entry is in another Vault here, and that Vault's record of it is live and later than this one: this record is the
-        // entry's past (the source Vault's, taken after the destination's), and does not move it back.
-        if let Some(old) = existing.as_ref().filter(|r| r.vault_id != h.collection) {
-            let there = log::current(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), &old.vault_id, &h.record).map_err(|e| e.to_string())?;
-            if there.is_some_and(|t| !t.header.tombstone && t.header.version > h.version) {
-                return Ok(Some(Effect::None));
-            }
+        if let Some(stop) = existing.as_ref().filter(|r| r.vault_id != local_vault).map(|old| self.moves_in(old, h)).transpose()?.flatten() {
+            return Ok(Some(stop));
         }
         // One entry is one record. An entry that is written under another record than this one has two: the smaller id's is
         // the one every machine follows, so the larger's is not taken (it names the entry's ids, so a link made from it
@@ -371,7 +422,7 @@ impl Taker<'_> {
             return Ok(Some(Effect::Deferred("its id is held by another entry here".to_string())));
         }
         let sealed = seal::seal(self.key, &entry_id, &Parts(body.parts.clone()))?;
-        let mut row = body.into_row(&entry_id, &h.collection, sealed, existing.as_ref(), self.profiles);
+        let mut row = body.into_row(&entry_id, &local_vault, sealed, existing.as_ref(), self.profiles);
         let machine = h.version.machine.as_str();
         // This machine's own larger record is left for the smaller: if what the entry holds here is not what that record
         // says, this machine's value is kept beside it as a version of its own, as for a change made at the same time.
@@ -455,7 +506,7 @@ impl Taker<'_> {
         let Some(id) = self.store.vault_entry_of_link(&h.record).map_err(|e| e.to_string())? else { return Ok(Effect::None) };
         let Some(row) = self.store.vault_get_any(&id).map_err(|e| e.to_string())? else { return Ok(Effect::None) };
         // An entry that moved to another Vault is not deleted by its old Vault's tombstone.
-        if row.vault_id != h.collection {
+        if row.vault_id != super::sharing::vault_of(self.store, &h.collection) {
             return Ok(Effect::None);
         }
         // Nor by the end of a record it is no longer written under (it follows another's, see `write`).

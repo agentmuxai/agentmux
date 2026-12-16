@@ -160,6 +160,13 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+
+    // A selector never grows past the pane: a long label (an agent's name, the mode's long one) is cut inside the selector
+    // instead of the selector running past the pane's edge at a narrow width or a high zoom.
+    select {
+        max-width: 100%;
+        min-width: 0;
+    }
 }
 
 .dreams-control-label {

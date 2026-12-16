@@ -46,6 +46,8 @@ export interface HistoryAnswer {
     agent: { id: string; name: string };
     /** The person turned history dreaming on. */
     history_on: boolean;
+    /** The person turned lessons on: the history dream may propose lessons for the memory notes. */
+    lessons_on: boolean;
     dreams_on: boolean;
     /** The private cloud route can be called. */
     route_ready: boolean;
@@ -81,6 +83,7 @@ export function parseLayer(raw: Record<string, unknown>): HistoryAnswer {
     return {
         agent: { id: String(agent.id ?? ""), name: String(agent.name ?? agent.id ?? "") },
         history_on: raw.history_on === true,
+        lessons_on: raw.lessons_on === true,
         dreams_on: raw.dreams_on === true,
         route_ready: raw.route_ready === true,
         topics: list(raw.topics).map((t) => ({

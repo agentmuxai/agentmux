@@ -111,11 +111,30 @@ impl PersistentSubprocessController {
         // the terminalSequence hooks path — see spec §2.5 and the future
         // SPEC_AGENT_HOOKS_TERMINAL_SEQUENCE spec.
 
+        // Each line is written to disk (the transcript, its shared copy, the audit): that is blocking I/O, which
+        // on a runtime worker holds the worker, and every agent's reader holds one while a volume is frozen
+        // (a shadow-copy snapshot), until the runtime runs nothing. So the lines go, in order, to one blocking
+        // task that owns the reader; this task only reads the pipe.
+        let block_id = reader.block_id_read.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let worker = tokio::task::spawn_blocking(move || {
+            while let Some(line) = rx.blocking_recv() {
+                reader.handle_line(line);
+            }
+        });
         while let Ok(Some(line)) = lines.next_line().await {
-            reader.handle_line(line);
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+        drop(tx);
+        if let Err(e) = worker.await {
+            if e.is_panic() {
+                std::panic::resume_unwind(e.into_panic());
+            }
         }
 
-        tracing::info!(block_id = %reader.block_id_read, "persistent stdout reader finished");
+        tracing::info!(block_id = %block_id, "persistent stdout reader finished");
     }
 }
 

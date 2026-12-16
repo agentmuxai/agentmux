@@ -85,6 +85,8 @@ fn without_card(state: &AppState, request: &UseRequest) -> Option<Ended> {
         Verdict::Card => None,
         Verdict::NeedsReason => Some(Ended::NeedsReason),
         Verdict::OverPace(_, minutes) => Some(Ended::OverPace(minutes)),
+        Verdict::WrongPlace => Some(Ended::WrongPlace),
+        Verdict::Off => Some(Ended::Off),
         Verdict::Go => {
             // A share is recorded by its handler once it is made (its own "asked to be given it" line).
             if !request.share {

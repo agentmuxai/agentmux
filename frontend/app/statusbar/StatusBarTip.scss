@@ -32,3 +32,8 @@
     pointer-events: none;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
+
+// A tip's explanation may list lines (the waiting LED's: one for each prompt); its single line breaks are kept.
+.status-bar-tip-balloon .tip-body {
+    white-space: pre-line;
+}

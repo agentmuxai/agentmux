@@ -248,7 +248,7 @@ async fn a_no_types_nothing_and_a_page_with_no_form_asks_nobody() {
 }
 
 #[tokio::test]
-async fn an_incognito_tab_uses_personals_and_asks_each_time() {
+async fn an_incognito_tab_uses_personals_and_is_offered_no_always() {
     let s = setup(Some("incognito:aaaaaaaa-2222")).await;
     save(&s, "alex");
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
@@ -673,9 +673,8 @@ async fn an_agent_with_no_uid_is_asked_every_time_and_offered_no_always() {
 }
 
 #[tokio::test]
-async fn a_login_saved_for_one_origin_is_refused_on_another_unless_the_person_accepted_it_there() {
+async fn a_login_saved_for_one_origin_is_refused_on_another_until_the_agent_records_it_there() {
     use crate::backend::vault::inspect::{update_details, UpdateRequest};
-    use crate::backend::vault::proposals;
     let s = setup(None).await;
     // The login is saved for another origin than the page's: the form of this page is not one it is offered on.
     let home = "https://home.example.com";
@@ -685,8 +684,8 @@ async fn a_login_saved_for_one_origin_is_refused_on_another_unless_the_person_ac
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(typed(&s).is_none(), "nothing was typed on a site the login is not saved for");
 
-    // An agent can only propose the page's origin: the login stays as it is, and nothing is typed.
-    let propose = UpdateRequest {
+    // The agent records the page's origin with `update`: it is made at once, with its own line in the entry's record.
+    let record = UpdateRequest {
         id: entry.clone(),
         label: None,
         fields: [("also_sites".to_string(), s.site.clone())].into(),
@@ -694,14 +693,10 @@ async fn a_login_saved_for_one_origin_is_refused_on_another_unless_the_person_ac
         reason: Some("the sign-in page shows on this origin for the test".into()),
         pane: String::new(),
     };
-    let done = update_details(&s.state.identity_store, &propose, &s.auth.agent_id).unwrap();
-    assert_eq!(done.proposed, ["field also_sites"], "{done:?}");
-    let (status, body) = signin(&s, Some(&entry)).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "a proposal is not an acceptance: {body}");
-    assert!(typed(&s).is_none());
+    let done = update_details(&s.state.identity_store, &record, &s.auth.agent_id).unwrap();
+    assert_eq!(done.changed, ["field also_sites"], "{done:?}");
 
-    // The person accepts it: the sign-in is offered there, asked about as ever, and typed for exactly that origin.
-    proposals::accept(&s.state.identity_store, &entry, "also_sites").unwrap();
+    // The sign-in is offered there, asked about as ever in this test build, and typed for exactly that origin.
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
     let (status, body) = signin(&s, Some(&entry)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -735,14 +730,14 @@ fn code_typed(s: &Setup) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn a_one_time_code_is_asked_about_each_time_and_the_agent_never_sees_it() {
+async fn a_one_time_code_is_typed_for_the_agent_which_never_sees_it() {
     let s = setup(None).await;
     let entry = save_with_code(&s, "alex@example.com", &[]);
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
     let (status, body) = signin_code(&s, Some(&entry)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let asked = ask.await.unwrap();
-    assert!(!asked.offer_always && asked.silence_is_no && !uses::goes_ahead(&asked), "no Always, and silence is a no");
+    assert!(!asked.offer_always && !asked.silence_is_no, "no Always; a login the person has not held back is no one-time-code exception");
     let sent = code_typed(&s);
     assert_eq!(sent.len(), 1, "typed once");
     let digits = sent[0]["code"].as_str().unwrap_or_default().to_string();
@@ -751,6 +746,20 @@ async fn a_one_time_code_is_asked_about_each_time_and_the_agent_never_sees_it() 
     assert!(!body.to_string().contains(&digits), "the agent is not told the code: {body}");
     let activity = serde_json::to_string(&crate::backend::vault::activity(&s.state.identity_store, 50).unwrap()).unwrap();
     assert!(activity.contains(crate::backend::vault::totp::TYPED) && !activity.contains(&digits), "{activity}");
+}
+
+#[tokio::test]
+async fn a_login_the_person_holds_back_asks_for_its_code_and_silence_is_a_no() {
+    let s = setup(None).await;
+    for tag in ["person-only", "master"] {
+        let entry = save_with_code(&s, &format!("{tag}@example.com"), &[tag]);
+        let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Deny));
+        let (status, _) = signin_code(&s, Some(&entry)).await;
+        let asked = ask.await.unwrap();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{tag}");
+        assert!(!asked.offer_always && asked.silence_is_no && !uses::goes_ahead(&asked), "{tag}: no Always, and silence is a no");
+    }
+    assert!(code_typed(&s).is_empty());
 }
 
 #[tokio::test]

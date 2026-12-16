@@ -50,5 +50,15 @@
         flex-wrap: wrap;
         justify-content: flex-end;
         gap: var(--space-1-5);
+
+        // A long label (a translation, or a 200% pane zoom in a 260px pane) wraps inside its button instead of making the
+        // button wider than the panel, which cut its left edge off.
+        > .ui-button {
+            max-width: 100%;
+            min-width: 0;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            text-align: center;
+        }
     }
 }

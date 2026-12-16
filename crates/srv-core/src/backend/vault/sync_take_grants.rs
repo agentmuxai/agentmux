@@ -45,7 +45,8 @@ impl Taker<'_> {
             None => None,
         };
         // An entry that is not here, or is in another Vault here, may yet arrive (or move) here.
-        let Some(row) = row.filter(|r| r.vault_id == vault) else {
+        let local_vault = super::sharing::vault_of(store, vault);
+        let Some(row) = row.filter(|r| r.vault_id == local_vault) else {
             kinds::wait_grant(store, vault, record, &body.entry_id)?;
             return Ok(Effect::Skipped("a grant waits until its entry is here".to_string()));
         };
@@ -66,12 +67,13 @@ impl Taker<'_> {
     fn revoke(&self, rec: &Record) -> Result<Effect, String> {
         let h = &rec.header;
         let mut ended = None;
+        let local_vault = super::sharing::vault_of(self.store, &h.collection);
         for (entry, origin, _) in self.store.vault_grant_rows().map_err(|e| e.to_string())? {
             // A grant that is not a site's is never written, so no record ends it.
             if !kinds::is_site(&origin) {
                 continue;
             }
-            let in_vault = self.store.vault_get_any(&entry).map_err(|e| e.to_string())?.is_some_and(|r| r.vault_id == h.collection);
+            let in_vault = self.store.vault_get_any(&entry).map_err(|e| e.to_string())?.is_some_and(|r| r.vault_id == local_vault);
             if in_vault && links_of(self.store, &entry)?.ids().iter().any(|id| sync_grant::record_id(id, &origin) == h.record) {
                 self.store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())?;
                 ended = Some(entry);

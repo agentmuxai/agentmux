@@ -65,6 +65,11 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ("POST", "/agentmux/work/:id/accept", "Tasks.accept"),
     ("POST", "/agentmux/work/:id/send_back", "Tasks.send_back"),
     ("POST", "/api/v1/drone/fire", "Drone.fire"),
+    ("POST", "/api/v1/assistants/pause", "Assistants.pause"),
+    ("POST", "/api/v1/assistants/resume", "Assistants.resume"),
+    ("POST", "/api/v1/assistants/revoke", "Assistants.revoke"),
+    ("POST", "/api/v1/assistants/scopes", "Assistants.scopes"),
+    ("POST", "/api/v1/assistants/ask_scopes", "Assistants.ask_scopes"),
     ("POST", "/api/v1/drone/run", "Drone.run"),
     ("POST", "/api/v1/drone/create", "Drone.create"),
     ("POST", "/api/v1/drone/update", "Drone.update"),
@@ -143,7 +148,71 @@ pub const SAME_CALL: &[(&str, &str)] = &[
     ("Terminal.run", "Terminal.type"),
     ("Schedule.pause", "Schedule.update"),
     ("Schedule.resume", "Schedule.update"),
+    ("Message.send", "Message.first_contact"),
 ];
+
+/// The rows of a send, which the signed send route holds (`turn_gate_send`): that route checks the sender's signature and not an agent
+/// token, so it is not in [`ROWS`]. A marked agent's send to its lead, the front door or an agent that messaged it is free; the others
+/// are these.
+pub const SEND_ROWS: &[&str] = &["Message.first_contact", "Message.broadcast", "Message.files"];
+
+/// The tools an agent's own harness runs (Claude Code), with the row each is: a shell, a write of a file and a fetch do what a gated
+/// MuxAPI call does. Read, Grep, Glob and the agent's own planning and task-list tools are on no row, so they are free.
+pub const HARNESS_TOOLS: &[(&str, &str)] = &[
+    ("Bash", "Harness.shell"),
+    ("PowerShell", "Harness.shell"),
+    ("Write", "Harness.write"),
+    ("Edit", "Harness.write"),
+    ("MultiEdit", "Harness.write"),
+    ("NotebookEdit", "Harness.write"),
+    ("WebFetch", "Harness.web"),
+    ("WebSearch", "Harness.web"),
+];
+
+/// The row of a harness tool, or none when the tool is free.
+pub fn harness_row(tool: &str) -> Option<&'static str> {
+    HARNESS_TOOLS.iter().find(|(name, _)| *name == tool).map(|(_, row)| *row)
+}
+
+/// The matcher of the PreToolUse hook that asks the gate: every harness tool on a row, and no other.
+pub fn harness_matcher() -> String {
+    format!("^({})$", HARNESS_TOOLS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join("|"))
+}
+
+/// The `PreToolUse` hook entry of an agent's settings for those tools: it asks srv whether this agent may make the call now. Written while
+/// the gate is on `enforce`, it says so in its own command (`--enforcing`), so a hook that gets no answer refuses the call without
+/// relying on a file the agent's own tools could have deleted.
+pub fn hook_entry() -> serde_json::Value {
+    hook_entry_for(super::turn_gate::enforcing())
+}
+
+pub fn hook_entry_for(enforcing: bool) -> serde_json::Value {
+    serde_json::json!({
+        "matcher": harness_matcher(),
+        "hooks": [{ "type": "command", "command": if enforcing { "agentmux-bashwrap gate --enforcing" } else { "agentmux-bashwrap gate" } }]
+    })
+}
+
+/// A Claude turn in a container is given the gate's hook on its own command line while the gate is on `enforce`: the container's
+/// `.claude/settings.json` is written once, when the agent opens, and the agent can edit it in an unmarked turn, so the file alone
+/// does not keep the hook there for the marked one. Claude runs a hook that two sources name once, so the file's entry is not doubled.
+/// A turn that already names `--settings` is left as it is.
+pub fn with_hook_flag(meta: &crate::backend::obj::MetaMapType, args: Vec<String>) -> Vec<String> {
+    with_hook_flag_if(super::turn_gate::enforcing(), meta, args)
+}
+
+fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, mut args: Vec<String>) -> Vec<String> {
+    let provider = super::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(meta, "agentProvider", ""));
+    if !enforcing || args.is_empty() || provider != "claude" || !super::runtime_adapter::RuntimeKind::of_block_meta(meta).is_container() {
+        return args;
+    }
+    if super::agent_runtime::flag_value(&args, &["--settings"]).is_some() || args.iter().any(|a| a.starts_with("--settings=")) {
+        return args;
+    }
+    args.push("--settings".to_string());
+    args.push(serde_json::json!({ "hooks": { "PreToolUse": [hook_entry_for(true)] } }).to_string());
+    args
+}
 
 /// Every MuxAPI tool action the gate refuses to a marked agent. A tool with no `action` has the one action `call`.
 pub const GATED: &[(&str, &[&str])] = &[
@@ -159,7 +228,7 @@ pub const GATED: &[(&str, &[&str])] = &[
     ("Identity", &["aws_grant", "switch", "signin"]),
     ("Skills", &["upsert", "delete", "bind", "unbind"]),
     ("Agents", &["delete", "set_seat", "env_set", "update", "update_container", "set_container_limits", "rotate_token", "migrate_ids", "stop", "spawn", "create", "import", "bring_back", "move", "ask_go_ahead", "ask_pin_change", "retire", "retire_keep", "retire_now", "retire_restore"]),
-    ("Message", &["broadcast", "bulletin", "quota_mode"]),
+    ("Message", &["send", "broadcast", "bulletin", "quota_mode"]),
     ("App", &["upgrade", "history_reclaim"]),
     ("Desktop", &["request", "click", "type", "key", "drag"]),
     ("Sensitive", &["approve"]),
@@ -167,6 +236,7 @@ pub const GATED: &[(&str, &[&str])] = &[
     ("Google", &["connect", "grant", "ungrant", "disconnect"]),
     ("MoveIn", &["run", "undo"]),
     ("Supervisor", &["set_mode", "mute", "limits"]),
+    ("Assistants", &["pause", "resume", "revoke", "scopes", "ask_scopes"]),
     ("Gmail", &["send_draft", "trash_thread"]),
 ];
 
@@ -187,7 +257,7 @@ pub const FREE: &[(&str, &[&str])] = &[
     ("Identity", &["presets", "preset", "accounts", "validate", "check_limits", "aws_grants", "install_card"]),
     ("Skills", &["list", "get", "reach", "record"]),
     ("Agents", &["list", "status", "conversations", "transcript", "open", "workers", "routes", "start", "detach", "watch", "search_history", "context", "compact", "fresh", "ready", "env_get", "ask_service", "pins", "rename", "bundles", "hide", "unhide", "message_stats", "container_caches", "mute_quiet", "export", "move_status", "retired"]),
-    ("Message", &["send", "inbox", "peek", "post", "read", "read_bulletin", "receipt"]),
+    ("Message", &["inbox", "peek", "post", "read", "read_bulletin", "receipt"]),
     ("App", &["version", "health", "network", "logs", "disk", "record", "workspace", "keep_running"]),
     ("Desktop", &["apps", "look", "scroll", "wait", "release"]),
     ("Sensitive", &["request", "deny", "cancel", "status", "list"]),
@@ -197,7 +267,8 @@ pub const FREE: &[(&str, &[&str])] = &[
     ("Zoom", &["get", "set", "reset", "undo", "fit", "check"]),
     ("Notify", &["send"]),
     ("MoveIn", &["inventory", "plan", "status"]),
-    ("Supervisor", &["status", "decisions"]),
+    ("Supervisor", &["status", "decisions", "health"]),
+    ("Assistants", &["list"]),
     ("Calendar", &["list_calendars", "list_events", "search_events", "free_busy"]),
     ("Drive", &["pick_files", "search_files", "get_file_metadata", "read_file_content"]),
     ("Gmail", &["search_threads", "get_thread", "list_labels", "create_draft", "update_draft", "label_thread"]),

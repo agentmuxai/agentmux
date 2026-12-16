@@ -1081,6 +1081,12 @@ pub const COMMAND_DREAM_REVERT: &str = "agent:memory:dream_revert";
 pub const CLIENT_TYPE_CONN_SERVER: &str = "connserver";
 pub const CLIENT_TYPE_BLOCK_CONTROLLER: &str = "blockcontroller";
 
+// ---- Connected assistants (Connectors, Assistants) ----
+
+pub const COMMAND_LIST_ASSISTANTS: &str = "listassistants";
+pub const COMMAND_ASSISTANT_ACT: &str = "assistantact";
+pub const COMMAND_ASSISTANT_SCOPES: &str = "assistantscopes";
+
 // ---- Tool store commands ----
 
 pub const COMMAND_GET_TOOL_STATUS: &str = "gettoolstatus";

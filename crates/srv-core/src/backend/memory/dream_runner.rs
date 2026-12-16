@@ -72,6 +72,8 @@ pub struct Pass<'a> {
     pub caps: Caps,
     /// The most a written file may hold, in bytes.
     pub max_file_bytes: usize,
+    /// A lessons pass (spec §5.6): the sessions are places the history layer picked, and only adds and rewrites are allowed.
+    pub lessons: bool,
 }
 
 /// Where the dream is when `run` returns.
@@ -192,6 +194,7 @@ where
         files: pass.files,
         sessions: pass.sessions,
         protected: pass.protected,
+        lessons: pass.lessons,
     };
     let built = match dream_prompt::build(&input, &pass.caps) {
         Ok(b) => b,
@@ -239,6 +242,7 @@ where
         protected: pass.protected,
         max_file_bytes: pass.max_file_bytes,
         max_ops: pass.caps.max_ops,
+        lessons: pass.lessons,
     };
     let checked = dream_proposal::validate(&answer.text, pass.dream_id, &ctx)
         .and_then(|outcome| dream_invariants::apply_rules(outcome, &built.included, &omitted));

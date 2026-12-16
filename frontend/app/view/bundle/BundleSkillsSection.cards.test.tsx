@@ -113,7 +113,7 @@ describe("the skills a bundle holds", () => {
         fireEvent.click(card("pdf-extraction"));
         expect(await screen.findByText("Extract the text.")).toBeTruthy();
         expect(
-            screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "A global skill: edit it in Memory > Skills."),
+            screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "A global skill: edit it in Mind > Skills."),
         ).toBeTruthy();
         // Another card takes the details over.
         fireEvent.click(card("other"));

@@ -201,6 +201,7 @@
 /api/v1/agent/supervisor	everyone	open
 /api/v1/agent/takeover	everyone	open
 /api/v1/agent/tool-chunk	everyone	open
+/api/v1/agent/turn-gate/check	everyone	open
 /api/v1/agent/unhide	everyone	open
 /api/v1/agent/update	everyone	open
 /api/v1/agent/watch	everyone	open
@@ -213,6 +214,7 @@
 /api/v1/app/update-status	everyone	open
 /api/v1/app/workspace	everyone	open
 /api/v1/askpass	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/assistants/x	everyone	open
 /api/v1/attachments/upload	everyone	open
 /api/v1/attachments/x/x	everyone	open
 /api/v1/aws/credentials	everyone	open

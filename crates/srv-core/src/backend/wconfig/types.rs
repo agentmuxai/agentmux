@@ -405,6 +405,12 @@ pub struct SettingsType {
     #[serde(rename = "network:remote_ops", default, skip_serializing_if = "Option::is_none")]
     pub network_remote_ops: Option<bool>,
 
+    /// Whether this machine shares Vaults with the person's other machines on the LAN
+    /// (SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md). Absent or `false` means off: no Vault gets a collection or a key,
+    /// none is offered or taken, and the Vault pane has no sharing switch.
+    #[serde(rename = "network:vault_sync", default, skip_serializing_if = "is_false")]
+    pub network_vault_sync: bool,
+
     // -- Jekt settings --
     /// Whether a program on this computer may send a message to an agent here without a token (`agentmux jekt send`
     /// with no `--token-file` or `--token-fd`): on by default (SPEC_TMUX_SUPPORT_2026_12_05.md §7.2), because that

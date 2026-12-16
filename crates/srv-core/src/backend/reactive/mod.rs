@@ -40,6 +40,8 @@ mod reagent_sig_tests;
 mod wan_check_tests;
 #[cfg(test)]
 mod newer_peer_tests;
+#[cfg(test)]
+mod turn_gate_carry_tests;
 
 
 // ---- Constants ----

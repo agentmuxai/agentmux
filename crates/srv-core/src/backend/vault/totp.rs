@@ -163,6 +163,31 @@ pub fn code(part: &str, unix_secs: u64) -> Result<Zeroizing<String>, String> {
     Totp::parse(part)?.code_at(unix_secs)
 }
 
+/// A code with fewer seconds than this left in its step is not given to a command: it would be refused by the time the
+/// command has sent it.
+pub const MIN_SECONDS_LEFT: u64 = 3;
+
+/// How long to wait for the next step, in ms, when a code made at `unix_ms` would have under [`MIN_SECONDS_LEFT`] seconds
+/// left; `None` when it has enough. A step shorter than the minimum is used as it is: waiting would never help.
+pub fn wait_for_next_step(period: u64, unix_ms: u64) -> Option<u64> {
+    if period <= MIN_SECONDS_LEFT {
+        return None;
+    }
+    let left_ms = period * 1000 - unix_ms % (period * 1000);
+    (left_ms < MIN_SECONDS_LEFT * 1000).then_some(left_ms + 200)
+}
+
+/// The code `part` gives now, for a command: made when the command starts, after waiting for the next step when this one is
+/// nearly over. Blocks for at most [`MIN_SECONDS_LEFT`] seconds, so call it from a blocking task.
+pub fn code_for_command(part: &str) -> Result<Zeroizing<String>, String> {
+    let seed = Totp::parse(part)?;
+    let now_ms = agentmux_common::time::now_ms() as u64;
+    if let Some(wait) = wait_for_next_step(seed.period(), now_ms) {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+    }
+    seed.code_at(agentmux_common::time::now_ms() as u64 / 1000)
+}
+
 #[cfg(test)]
 #[path = "totp_tests.rs"]
 mod tests;

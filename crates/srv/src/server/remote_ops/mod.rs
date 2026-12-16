@@ -39,6 +39,14 @@ mod upgrade_watch;
 pub(crate) mod send;
 pub(crate) mod signin_ops;
 pub(crate) mod sync_loop;
+pub(crate) mod vault_share;
+
+/// An op that is read, from both sides, with no audit row: a read of the Audit, which asks again every few seconds while it
+/// is shown, and the question of what Vaults a machine offers (`sync.offers`), which a machine asks of each of the person's
+/// others every few minutes and which changes nothing. The joins, membership changes and record pushes it leads to are audited.
+pub(super) fn leaves_no_audit_row(op: &str) -> bool {
+    op == crate::backend::audit_query::peers::QUERY_OP || op == "sync.offers"
+}
 mod sync_ops;
 pub(crate) mod tasks;
 mod zoom_ops;
@@ -218,6 +226,7 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         "agent.move.status" => Op::write(|state, caller, params| Box::pin(move_ops::status(state, caller, params))),
         "agent.move.abort" => Op::write(|state, caller, params| Box::pin(move_ops::abort(state, caller, params))),
         "sync.hello" => Op::write(|state, caller, params| Box::pin(sync_ops::hello(state, caller, params))),
+        "sync.offers" => Op::write(|state, caller, params| Box::pin(sync_ops::offers(state, caller, params))),
         "sync.pull" => Op::write(|state, caller, params| Box::pin(sync_ops::pull(state, caller, params))),
         "sync.push" => Op::write(|state, caller, params| Box::pin(sync_ops::push(state, caller, params))).with_max_params(crate::backend::user_sync::ops::MAX_WIRE_BYTES),
         "sync.members" => Op::write(|state, caller, params| Box::pin(sync_ops::members(state, caller, params))).with_max_params(crate::backend::user_sync::ops::MAX_WIRE_BYTES),

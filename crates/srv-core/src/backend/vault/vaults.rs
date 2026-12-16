@@ -41,6 +41,38 @@ pub struct VaultInfo {
     pub name: String,
     pub agents: VaultAgents,
     pub entries: u32,
+    // What the pane lists it as: the name, and which machine it is when another Vault of that name came from another machine.
+    pub label: String,
+    // Whether it is shared with the person's other machines, and where it came from; none for a Vault that stays on this machine.
+    pub sharing: Option<VaultSharing>,
+}
+
+/// How a Vault is shared with the person's other machines on the network.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct VaultSharing {
+    // The tier (the Vault spec's section 7): `lan`.
+    pub tier: String,
+    // `origin` for a Vault made here, `replica` for one that arrived from another machine.
+    pub role: String,
+    // The machine a replica came from, as the person knows it; empty for an origin.
+    pub from: String,
+    // The machines that are in the Vault now (this one too), for the list the person removes one from.
+    pub machines: Vec<MachineLine>,
+    // This machine was in the Vault and has been removed from it: it keeps what it had and receives nothing after.
+    pub removed: bool,
+}
+
+/// A machine that is in a shared Vault.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct MachineLine {
+    // Its install id.
+    pub id: String,
+    // What it calls itself.
+    pub name: String,
+    // It is this machine, which is stopped with Stop syncing and never removed.
+    pub here: bool,
 }
 
 pub fn agents_of(row: &VaultInfoRow) -> VaultAgents {
@@ -116,13 +148,32 @@ pub fn resolve(store: &Store, which: &str, agent: Option<Option<&str>>) -> Resul
 
 /// Every Vault, with how many entries it holds.
 pub fn list(store: &Store) -> Result<Vec<VaultInfo>, String> {
+    list_for(store, None)
+}
+
+/// [`list`], knowing which machine this is (its install id), so the machines of a shared Vault say which one is here and whether this
+/// one was removed.
+pub fn list_for(store: &Store, me: Option<&str>) -> Result<Vec<VaultInfo>, String> {
     let entries = store.vault_list().map_err(|e| e.to_string())?;
-    Ok(store
-        .vaults()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|v| VaultInfo { entries: entries.iter().filter(|e| e.vault_id == v.id).count() as u32, agents: agents_of(&v), id: v.id, name: v.name })
+    let shared = super::sharing::list_if_any(store)?;
+    let rows = store.vaults().map_err(|e| e.to_string())?;
+    // A Vault whose name another machine's Vault of the same name came with ("Work (from maple-laptop)") says which it is.
+    let came_from_elsewhere = |name: &str| rows.iter().any(|o| o.name.starts_with(&format!("{name} (from ")) && shared.iter().any(|s| s.vault_id == o.id && s.role == super::sharing::Role::Replica));
+    Ok(rows
+        .iter()
+        .map(|v| {
+            let sharing = shared.iter().find(|s| s.vault_id == v.id).map(|s| sharing_line(store, s, me));
+            let label = if sharing.as_ref().is_none_or(|s| s.role == "origin") && came_from_elsewhere(&v.name) { format!("{} (this machine)", v.name) } else { v.name.clone() };
+            VaultInfo { entries: entries.iter().filter(|e| e.vault_id == v.id).count() as u32, agents: agents_of(v), id: v.id.clone(), name: v.name.clone(), label, sharing }
+        })
         .collect())
+}
+
+fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) -> VaultSharing {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    let machines = super::sharing_remove::machines(&conn, &s.collection).into_iter().map(|m| MachineLine { here: me == Some(m.id.as_str()), id: m.id, name: m.name }).collect();
+    let removed = me.is_some_and(|me| super::sharing_remove::was_removed(&conn, &s.collection, me));
+    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), machines, removed }
 }
 
 fn clean_name(store: &Store, name: &str, besides: Option<&str>) -> Result<String, String> {
@@ -165,7 +216,7 @@ pub fn create(store: &Store, name: &str, agents: VaultAgents) -> Result<VaultInf
     let row = VaultInfoRow { id: id.clone(), name: name.clone(), agents: mode.into(), agent_ids: ids, position: 0, created_at: agentmux_common::time::now_ms() };
     store.vault_add(&row).map_err(|e| e.to_string())?;
     record(store, "", &name, PERSON, "created a Vault", &name, "done");
-    Ok(VaultInfo { id, name, agents, entries: 0 })
+    Ok(VaultInfo { id, label: name.clone(), name, agents, entries: 0, sharing: None })
 }
 
 /// Renames a Vault and sets who may use it.
