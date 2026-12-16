@@ -79,7 +79,20 @@ pub struct VaultSource;
 
 impl AdapterSource for VaultSource {
     fn with(&self, conn: &Connection, f: &mut dyn FnMut(&dyn Adapter)) {
-        f(&VaultAdapter { conn, rotations: &SqlRotations(conn) })
+        f(&Noting(VaultAdapter { conn, rotations: &SqlRotations(conn) }))
+    }
+}
+
+/// The Vault's adapter in a round: what it decides about a record that is applied is noted, in the same step, for the store to
+/// take ([`super::sync_take::Taker::take_arrived`]), because the layer is told only `Merge` and a record it holds is never
+/// sent again.
+struct Noting<'a>(VaultAdapter<'a>);
+
+impl Adapter for Noting<'_> {
+    fn merge(&self, local: Option<&Header>, incoming: &Header) -> Merge {
+        let decision = self.0.decide(local, incoming);
+        super::sync_capture::arrived_mark(self.0.conn, incoming, &decision);
+        merge_of(&decision)
     }
 }
 
