@@ -20,7 +20,7 @@ import { getPlatform } from "@/util/platformutil";
 import { vaultKind } from "./vault-kinds";
 import { AskPanel, askingFrom, useConfirmWay, type Asking } from "./vault-confirm-ask";
 import { createRunner } from "./vault-run";
-import { beginConfirm, copyVaultPart, revealVaultPart, type ConfirmUse } from "./vault-store";
+import { beginConfirm, CODE_PART, copyVaultPart, revealVaultCode, revealVaultPart, type ConfirmUse } from "./vault-store";
 
 /** How long a revealed value stays on screen. */
 export const REVEAL_SHOWN_MS = 15_000;
@@ -39,6 +39,8 @@ export const VaultShown = createContext<Accessor<boolean>>(() => true);
 /** One part of the entry: its label, the value (dots until shown), and Reveal or Hide and Copy. */
 function PartRow(props: {
     part: { name: string; label: string };
+    /** A short line after the value (a code's seconds left). */
+    note?: string;
     value: string | undefined;
     revealing: boolean;
     copying: boolean;
@@ -52,6 +54,11 @@ function PartRow(props: {
             <span class="warden-manager-mono vault-reveal-value" data-revealed={props.value ? "" : undefined}>
                 {props.value || "••••••••"}
             </span>
+            <Show when={props.note}>
+                <span class="warden-manager-dim" role="timer">
+                    {props.note}
+                </span>
+            </Show>
             <Show
                 when={props.value}
                 fallback={
@@ -71,10 +78,20 @@ function PartRow(props: {
     );
 }
 
+/** The seconds a code is shown for at most, and the least left in its step worth showing it for. */
+const CODE_MIN_LEFT_MS = 1_000;
+
+/** Whether a login holds a one-time code key, which Show code makes codes from. */
+export const hasCodeKey = (entry: VaultEntryInfo): boolean => entry.kind === "login" && entry.parts_set.includes("totp");
+
 export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () => void }): JSX.Element {
     const entry = props.entry;
     const kind = vaultKind(entry.kind);
-    const parts = (kind?.parts ?? []).filter((p) => entry.parts_set.includes(p.name));
+    // A login with a code key also has "the code it makes now": shown and copied like a part, but never the key itself.
+    const codePart = { name: CODE_PART, label: t("vault.reveal.code") };
+    const parts = [...(kind?.parts ?? []).filter((p) => entry.parts_set.includes(p.name)), ...(hasCodeKey(entry) ? [codePart] : [])];
+    const [codeLeft, setCodeLeft] = createSignal<number | null>(null);
+    let codeTick: ReturnType<typeof setInterval> | undefined;
     const [shown, setShown] = createStore<Record<string, string>>({});
     const { busy, error, notice, setNotice, run } = createRunner();
     const confirmWay = useConfirmWay();
@@ -85,6 +102,10 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
         clearTimeout(timers.get(part));
         timers.delete(part);
         setShown(part, "");
+        if (part === CODE_PART) {
+            clearInterval(codeTick);
+            setCodeLeft(null);
+        }
     };
     // Bumped when the dialog closes: a Reveal still waiting for Windows Hello
     // then finds it changed and shows nothing.
@@ -107,6 +128,19 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
 
     const showValue = async (part: string) => {
         const before = closed;
+        if (part === CODE_PART) {
+            const { value, left } = await revealVaultCode(entry.id, entry.label);
+            if (closed !== before) return;
+            setShown(part, value);
+            // A code stops being shown when its step ends, even before the usual 15 seconds.
+            const ms = Math.max(CODE_MIN_LEFT_MS, Math.min(REVEAL_SHOWN_MS, (left ?? REVEAL_SHOWN_MS / 1000) * 1000));
+            const until = Date.now() + ms;
+            setCodeLeft(Math.ceil(ms / 1000));
+            clearInterval(codeTick);
+            codeTick = setInterval(() => setCodeLeft(Math.max(0, Math.ceil((until - Date.now()) / 1000))), 1000);
+            timers.set(part, setTimeout(() => hide(part), ms));
+            return;
+        }
         const value = await revealVaultPart(entry.id, part, entry.label);
         if (closed !== before) return;
         setShown(part, value);
@@ -160,6 +194,7 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
                         {(p) => (
                             <PartRow
                                 part={p}
+                                note={p.name === CODE_PART && shown[p.name] ? t("vault.reveal.codeLeft", { secs: codeLeft() ?? 0 }) : undefined}
                                 value={shown[p.name]}
                                 revealing={busy() === p.name}
                                 copying={busy() === `copy:${p.name}`}

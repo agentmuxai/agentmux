@@ -121,6 +121,14 @@ fn destination_ok(req: &UseRequest, row: &VaultRow) -> bool {
     origin.is_some_and(|o| service_fits(&recorded, &o))
 }
 
+/// Whether the person keeps this entry behind a card for every use (`person-only` or `master`): a one-time code of it never
+/// goes ahead on silence either.
+pub fn holds_back(store: &Store, entry_id: &str) -> bool {
+    let Ok(Some(row)) = store.vault_get(entry_id) else { return false };
+    let tags = tags_of(&row);
+    has_tag(&tags, PERSON_ONLY_TAG) || has_tag(&tags, MASTER_TAG)
+}
+
 /// Decides `req` (a use an agent asks for) at `now` (ms). Counts it against the agent's pace when it goes ahead.
 pub fn decide(store: &Store, req: &UseRequest, now: i64) -> Verdict {
     if super::agent_off::refuses(store, req) {

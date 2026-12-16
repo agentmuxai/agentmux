@@ -730,14 +730,14 @@ fn code_typed(s: &Setup) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn a_one_time_code_is_asked_about_each_time_and_the_agent_never_sees_it() {
+async fn a_one_time_code_is_typed_for_the_agent_which_never_sees_it() {
     let s = setup(None).await;
     let entry = save_with_code(&s, "alex@example.com", &[]);
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
     let (status, body) = signin_code(&s, Some(&entry)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let asked = ask.await.unwrap();
-    assert!(!asked.offer_always && asked.silence_is_no && !uses::goes_ahead(&asked), "no Always, and silence is a no");
+    assert!(!asked.offer_always && !asked.silence_is_no, "no Always; a login the person has not held back is no one-time-code exception");
     let sent = code_typed(&s);
     assert_eq!(sent.len(), 1, "typed once");
     let digits = sent[0]["code"].as_str().unwrap_or_default().to_string();
@@ -746,6 +746,20 @@ async fn a_one_time_code_is_asked_about_each_time_and_the_agent_never_sees_it() 
     assert!(!body.to_string().contains(&digits), "the agent is not told the code: {body}");
     let activity = serde_json::to_string(&crate::backend::vault::activity(&s.state.identity_store, 50).unwrap()).unwrap();
     assert!(activity.contains(crate::backend::vault::totp::TYPED) && !activity.contains(&digits), "{activity}");
+}
+
+#[tokio::test]
+async fn a_login_the_person_holds_back_asks_for_its_code_and_silence_is_a_no() {
+    let s = setup(None).await;
+    for tag in ["person-only", "master"] {
+        let entry = save_with_code(&s, &format!("{tag}@example.com"), &[tag]);
+        let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Deny));
+        let (status, _) = signin_code(&s, Some(&entry)).await;
+        let asked = ask.await.unwrap();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{tag}");
+        assert!(!asked.offer_always && asked.silence_is_no && !uses::goes_ahead(&asked), "{tag}: no Always, and silence is a no");
+    }
+    assert!(code_typed(&s).is_empty());
 }
 
 #[tokio::test]

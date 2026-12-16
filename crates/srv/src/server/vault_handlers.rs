@@ -440,6 +440,11 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         // One part's value, for Reveal and Copy. The host asks only after
         // the OS has confirmed the person.
         "reveal" => {
+            // The person's one-time code of a login: the code of this moment, and how long it has left.
+            if text_arg(&body, "part") == vault::CODE_PART {
+                let (code, left) = vault::reveal_code(store, &text_arg(&body, "id"), &text_arg(&body, "action"))?;
+                return Ok((json!({ "value": code.as_str(), "left_secs": left }), true));
+            }
             let value = vault::reveal(store, &text_arg(&body, "id"), &text_arg(&body, "part"), &text_arg(&body, "action"))?;
             Ok((json!({ "value": value.as_str() }), true))
         }
