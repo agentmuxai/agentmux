@@ -38,6 +38,9 @@ fn the_opt_out_and_the_received_mark_are_read_through_quotes_and_leading_blank_s
     assert!(matches!(never("  pollinate: \"False\"\n"), Verdict::Never(_)));
     assert!(matches!(never("  pollinate: maybe\n"), Verdict::Never(_)));
     assert!(matches!(never("  pollinate: ''\n"), Verdict::Never(_)));
+    assert!(matches!(never("  pollinate:\n"), Verdict::Never(_)), "a key with no value");
+    assert!(matches!(never("  pollinate: \"\"\n"), Verdict::Never(_)));
+    assert!(matches!(never("  pollinate:   \n"), Verdict::Never(_)));
     assert_eq!(classify("a.md", &note("project", "  pollinate: true\n", "Share it.")), Verdict::Offer(Kind::Fact));
     let padded = format!("\n  \n{}", note("project", "  pollinate: false\n", "Keep it here."));
     assert!(matches!(classify("a.md", &padded), Verdict::Never(w) if w.contains("not to be offered")));

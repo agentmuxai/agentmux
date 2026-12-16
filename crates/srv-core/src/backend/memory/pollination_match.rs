@@ -17,7 +17,6 @@
 use std::collections::BTreeSet;
 
 use super::dream_proposal::risk_flags;
-use super::fit::frontmatter_value;
 use super::native_files::parse_frontmatter_type;
 
 /// The longest note an offer carries whole, in characters (a longer one is never cut: it becomes a pointer).
@@ -47,11 +46,21 @@ pub enum Verdict {
     Never(&'static str),
 }
 
-/// A frontmatter value read the way `parse_frontmatter_type` reads the type: leading blank space before the block is allowed and
-/// either kind of quote is taken off. `Some("")` is a key that is there with nothing in it.
+/// A frontmatter value read the way `parse_frontmatter_type` reads the type: blank space before the block is allowed, the key may
+/// be nested, and either kind of quote is taken off. `Some("")` is a key that is there with nothing in it: unlike
+/// `fit::frontmatter_value`, a key with no value is still found, because the opt-out must not be lost to an empty value.
 fn front(text: &str, key: &str) -> Option<String> {
-    let value = frontmatter_value(text.trim_start(), key)?;
-    Some(value.trim_matches(['"', '\'']).trim().to_string())
+    let rest = text.trim_start().strip_prefix("---")?.strip_prefix(['\r', '\n'])?;
+    let prefix = format!("{key}:");
+    for line in rest.lines() {
+        if line.trim_end() == "---" {
+            return None;
+        }
+        if let Some(value) = line.trim_start().strip_prefix(prefix.as_str()) {
+            return Some(value.trim().trim_matches(['"', '\'']).trim().to_string());
+        }
+    }
+    None
 }
 
 /// What kind of offer a note may be, or why it may not be one.
