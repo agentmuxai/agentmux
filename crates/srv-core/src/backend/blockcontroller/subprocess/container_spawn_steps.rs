@@ -21,8 +21,9 @@ pub(super) struct Turn {
     cm_for_drain: ContainerManager,
     container_name_for_drain: String,
     base_cmd_for_drain: Vec<String>,
-    /// What `pkill -f` matches to interrupt the CLI.
-    kill_pattern: String,
+    /// This turn's prompt path inside the container, which names its wrapper there (`ContainerManager::signal_turn`);
+    /// empty until the prompt is uploaded, and then there is nothing to signal.
+    prompt_path: String,
     /// The CLI's argv (taken when the exec opens).
     cmd: Vec<String>,
     container_env: Vec<(String, String)>,
@@ -121,6 +122,7 @@ pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwL
     // uploaded file, and only that file's PATH travels in argv (see
     // `container_turn_exec`). Dropping it immediately keeps no handle
     // on a write half that can never be closed anyway.
+    turn.prompt_path = prompt_path_for_kill.clone();
     let crate::backend::container::ExecSession { exec_id, input, output } = exec_session;
     drop(input);
     let read = turn.read_output(output, &mut kill_rx, &prompt_path_for_kill).await;
@@ -201,11 +203,6 @@ impl SubprocessController {
         let container_name_for_drain = container_name.clone();
         let base_cmd_for_drain = base_cmd.clone();
 
-        // Command name to pkill if the turn is interrupted (see
-        // `interrupt`). base_cmd[0] is the container-local CLI (e.g.
-        // `claude`); -f matches its full cmdline inside the container.
-        let kill_pattern = base_cmd.first().cloned().unwrap_or_else(|| "claude".to_string());
-
         // Clone all self fields needed by the inner tokio::spawn so we don't
         // borrow `self` across the async boundary (which would make the future
         // non-'static and break tokio::spawn).
@@ -233,7 +230,7 @@ impl SubprocessController {
             cm_for_drain,
             container_name_for_drain,
             base_cmd_for_drain,
-            kill_pattern,
+            prompt_path: String::new(),
             cmd,
             container_env,
             inner_arc,
@@ -574,28 +571,29 @@ impl Turn {
         }
     }
 
+    /// Signal this turn's CLI in the container, TERM or KILL. Nothing to signal before the prompt was uploaded.
+    async fn signal_cli(&self, force: bool) -> Result<(), ContainerError> {
+        if self.prompt_path.is_empty() {
+            return Ok(());
+        }
+        self.cm.signal_turn(&self.container_name, &self.prompt_path, force).await
+    }
+
     /// A stop arrived mid-turn: interrupt the CLI inside the container and remove its prompt.
     async fn interrupt(&self, force: bool, prompt_path_for_kill: &str) {
         let block_id = &self.block_id;
         let cm = &self.cm;
         let container_name = &self.container_name;
-        let kill_pattern = &self.kill_pattern;
-        tracing::info!(block_id = %block_id, force, "container turn interrupt — pkill in container");
+        tracing::info!(block_id = %block_id, force, "container turn interrupt: signalling this turn's CLI in the container");
         // Best-effort: actually terminate the in-container process.
         // Even if this fails (e.g. no procps on an old image), we
         // still break + finalize so AgentMux honours the stop.
-        if let Err(e) = cm.signal_exec_process(container_name, kill_pattern, force).await {
-            tracing::warn!(block_id = %block_id, error = %e, "container interrupt pkill failed");
+        if let Err(e) = self.signal_cli(force).await {
+            tracing::warn!(block_id = %block_id, error = %e, "container interrupt signal failed");
         }
-        // The wrapper carries the `rm -f`, and `pkill -f
-        // <cli>` matches the wrapper too -- its argv contains
-        // the CLI name as an argument -- so the shell dies
-        // alongside the CLI and its cleanup never runs. An
-        // interrupted turn would otherwise leave a mode-0600
-        // prompt, possibly holding a pasted secret, in a
-        // container that outlives the turn (codex P2,
-        // PR #2883). Clean up from out here, where nothing was
-        // killed.
+        // The wrapper carries the `rm -f` and is left alive, so it removes the prompt when the CLI is gone. A CLI that
+        // ignores the signal keeps the wrapper too, and a prompt that may hold a pasted secret must not outlive the turn
+        // in a container that does (#2883): it is removed from out here as well. The CLI has the file open as its stdin.
         cm.remove_turn_prompt(container_name, prompt_path_for_kill).await;
     }
 
@@ -641,7 +639,7 @@ impl Turn {
         let waits = self.inner_arc.lock().unwrap().pass.exit_waits;
         for (round, wait) in waits.into_iter().enumerate() {
             if round > 0 {
-                if let Err(e) = self.cm.signal_exec_process(&self.container_name, &self.kill_pattern, true).await {
+                if let Err(e) = self.signal_cli(true).await {
                     tracing::warn!(block_id = %self.block_id, error = %e, "container exec kill after a yield failed");
                 }
             }

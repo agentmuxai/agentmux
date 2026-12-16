@@ -50,6 +50,16 @@ fn unique(tag: &str) -> String {
     format!("agentmux-test-ct-{tag}-{}", uuid::Uuid::new_v4().simple())
 }
 
+/// Where the nth turn's prompt was put in the container, which is how its wrapper is named there.
+fn prompt_path(fake: &FakeDocker, n: usize) -> String {
+    format!("/tmp/{}", fake.uploads()[n].0)
+}
+
+/// The signals sent into the container so far, in order: `(signal, the prompt path of the turn it named)`.
+fn signalled(fake: &FakeDocker) -> Vec<(String, String)> {
+    fake.execs(Kind::Interrupt).into_iter().map(|e| (e.0[4].clone(), e.0[5].clone())).collect()
+}
+
 async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !ready() {
@@ -307,8 +317,12 @@ async fn stopping_a_running_turn_interrupts_the_cli_and_removes_the_prompt() {
     ctrl.stop_subprocess(false).expect("the stop is accepted");
     assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), -1), "an interrupted turn is not reported as idle");
     let interrupt = &fake.execs(Kind::Interrupt)[0].0;
-    assert_eq!(interrupt, &["pkill", "-TERM", "-f", "claude"]);
-    let path = format!("/tmp/{}", fake.uploads()[0].0);
+    // The signal names this turn's own wrapper by its prompt path, never the CLI's name, which every turn and the
+    // tool's own shell in the container share.
+    let path = prompt_path(&fake, 0);
+    assert_eq!(signalled(&fake), [("-TERM".to_string(), path.clone())]);
+    assert_eq!(&interrupt[..3], ["sh", "-c", crate::backend::container::SIGNAL_TURN_SCRIPT]);
+    assert!(!interrupt.join(" ").contains("claude"), "no name to match: {interrupt:?}");
     assert_eq!(fake.execs(Kind::RemovePrompt)[0].0.last(), Some(&path), "the killed wrapper cannot clean up, so this does");
     let labels = fake.labels();
     assert!(!labels.contains(&"inspect".to_string()), "{labels:?}");
@@ -324,7 +338,7 @@ async fn a_forced_stop_kills_instead_of_terminating() {
     wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
     ctrl.stop_subprocess(true).unwrap();
     assert_eq!(wait_done(&ctrl).await.1, -1);
-    assert_eq!(fake.execs(Kind::Interrupt)[0].0, ["pkill", "-KILL", "-f", "claude"]);
+    assert_eq!(signalled(&fake), [("-KILL".to_string(), prompt_path(&fake, 0))]);
 }
 
 #[tokio::test]
@@ -582,11 +596,11 @@ async fn a_message_waiting_behind_a_command_in_the_background_is_delivered_after
     ctrl.spawn_container_turn(cm, name, cli(), config("the answer you waited for")).unwrap();
 
     wait_for("the waiting message to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
-    assert_eq!(fake.execs(Kind::Interrupt)[0].0, ["pkill", "-TERM", "-f", "claude"], "ended like a stop, not killed");
+    assert_eq!(signalled(&fake), [("-TERM".to_string(), prompt_path(&fake, 0))], "the ended turn's own CLI, like a stop, not killed");
     let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
     assert_eq!(texts[0], "start the build");
     assert!(texts[1].starts_with("the answer you waited for"), "{texts:?}");
-    assert!(texts[1].contains("AgentMux ended it so that this message could reach you"), "the agent is told its command was ended: {texts:?}");
+    assert!(texts[1].contains("AgentMux ended your turn so that this message could reach you"), "the agent is told its command was ended: {texts:?}");
     assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), 0));
     let inner = ctrl.inner.lock().unwrap();
     assert!(inner.pending_messages.is_empty() && inner.held_after_stop.is_empty());
@@ -654,7 +668,7 @@ async fn an_urgent_message_behind_a_turn_that_has_gone_silent_is_delivered_with_
     ctrl.spawn_container_turn(cm, name, cli(), urgent("the answer you waited for")).unwrap();
 
     wait_for("the urgent message to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
-    assert_eq!(fake.execs(Kind::Interrupt)[0].0, ["pkill", "-TERM", "-f", "claude"], "ended like a stop, not killed");
+    assert_eq!(signalled(&fake), [("-TERM".to_string(), prompt_path(&fake, 0))], "the ended turn's own CLI, like a stop, not killed");
     let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
     assert_eq!(texts.len(), 2, "delivered once: {texts:?}");
     assert!(texts[1].starts_with(&format!("{URGENT_MARKER}\nthe answer you waited for\n[/JEKT]")), "the marker comes first, unchanged: {texts:?}");
@@ -762,8 +776,8 @@ async fn nothing_runs_on_the_session_while_the_ended_exec_is_still_alive() {
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("waits")).unwrap();
 
     wait_for("the KILL", || fake.execs(Kind::Interrupt).len() == 2).await;
-    let kinds: Vec<Vec<String>> = fake.execs(Kind::Interrupt).into_iter().map(|e| e.0).collect();
-    assert_eq!(kinds, [["pkill", "-TERM", "-f", "claude"], ["pkill", "-KILL", "-f", "claude"]], "TERM first, then KILL");
+    let path = prompt_path(&fake, 0);
+    assert_eq!(signalled(&fake), [("-TERM".to_string(), path.clone()), ("-KILL".to_string(), path)], "TERM first, then KILL, both at the same turn");
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert!(ctrl.turn_in_flight(), "the session is still held");
     ctrl.spawn_container_turn(cm, name, cli(), config("sent meanwhile")).unwrap();
@@ -787,7 +801,7 @@ async fn the_note_goes_with_the_first_message_that_is_not_a_compaction() {
     wait_for("both to run", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
     let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
     assert_eq!(texts[1], "/compact", "the compaction runs first and carries no note");
-    assert!(texts[2].contains("AgentMux ended it so that this message could reach you"), "{texts:?}");
+    assert!(texts[2].contains("AgentMux ended your turn so that this message could reach you"), "{texts:?}");
 }
 
 #[tokio::test]
