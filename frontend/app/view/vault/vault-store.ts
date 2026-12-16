@@ -410,6 +410,20 @@ export const loadAgentUse = () => call<{ agents: AgentUse[] }>("agent_use_list")
 export const turnAgentOff = (agent: string, entryId = "") => call<unknown>("agent_use_off", { agent, entry_id: entryId });
 /** Lets the agent use the Vault again where the person turned it off. */
 export const turnAgentOn = (agent: string, entryId = "") => call<unknown>("agent_use_on", { agent, entry_id: entryId });
+/** A use of the Vault that stands out: an agent's first use of an entry, a burst of uses, or a use from another host. */
+export interface UseNotice {
+    kind: "first" | "burst" | "host";
+    agent: string;
+    entry_id: string;
+    label: string;
+    at: number;
+    /** The other host (a host notice), or how many uses (a burst). */
+    detail: string;
+}
+/** The notices of the last week the person has not said are fine, newest first. */
+export const loadUseNotices = () => call<{ notices: UseNotice[] }>("notice_list").then((r) => r.notices);
+/** "This is fine": hides one kind of notice about an agent and an entry until something newer stands out. */
+export const noticeIsFine = (n: Pick<UseNotice, "agent" | "entry_id" | "kind">) => call<unknown>("notice_fine", { agent: n.agent, entry_id: n.entry_id, kind: n.kind });
 /** The person's pick of the entry a setting reads its key from: the grant that lets srv read it for that setting. */
 export const allowSetting = (entryId: string, setting: string) => call<unknown>("allow_setting", { entry_id: entryId, setting });
 

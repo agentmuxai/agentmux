@@ -206,6 +206,16 @@ fn op_key_restore(state: &AppState, store: &Store, body: &Value) -> OpResult {
 }
 
 /// Who may use a Vault, from a host op's body: `agents` is `all`, `none`, or `named` with `agent_ids`.
+/// The person's notices on unusual use: the list, and "This is fine" for one kind about an agent and an entry.
+fn op_notice(store: &Store, op: &str, body: &Value) -> OpResult {
+    let now = agentmux_common::time::now_ms();
+    if op == "notice_list" {
+        return Ok((json!({ "notices": vault::notices::list(store, now) }), false));
+    }
+    vault::notices::fine(store, &text_arg(body, "agent"), &text_arg(body, "entry_id"), &text_arg(body, "kind"), now)?;
+    Ok((json!({}), true))
+}
+
 fn vault_agents(body: &Value) -> Result<vault::vaults::VaultAgents, String> {
     use vault::vaults::VaultAgents;
     match body.get("agents").and_then(Value::as_str).unwrap_or("all") {
@@ -490,6 +500,8 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::agent_off::turn_on(store, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"))?;
             Ok((json!({}), true))
         }
+        // Uses that stand out, and the person's "This is fine" for one (the window's, never an agent's).
+        "notice_list" | "notice_fine" => op_notice(store, op, &body),
         "on_screen" => op_on_screen(store, &body),
         "activity" => {
             let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(200);
