@@ -22,10 +22,12 @@ use tokio::runtime::Handle;
 
 use super::op::{OpStatus, RemoteOpResult};
 use super::sync_ops::{self, HelloAns, OffersAns};
+use super::sync_rewind;
 use super::{enabled, fleet_sync, send};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::members::Kind;
+use crate::backend::user_sync::rewind::Marks;
 use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::{chain_store, log};
@@ -118,6 +120,9 @@ pub(crate) fn install(state: AppState) {
         // after one, so a machine restored from a backup does not write over sequences its peers hold.
         let mut verified: BTreeSet<String> = BTreeSet::new();
         let mut contacted: BTreeSet<(String, String)> = BTreeSet::new();
+        // What this machine last kept of its own records, outside the data folder (`user_sync::rewind`): a collection whose log is not
+        // behind it may be written to without every member having been heard.
+        let mut marks: Option<Marks> = None;
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -128,9 +133,10 @@ pub(crate) fn install(state: AppState) {
             if enabled(&state) {
                 // Vault sync is off unless the person turned it on: then no Vault is looked at, offered or taken.
                 let vaults = sync_ops::vault_sync_on(&state);
+                let clean = sync_rewind::clean(&state, &stores, &verified, &mut marks).await;
                 // What changed in the shared Vaults is written into the log before the rounds, so they carry it; what the rounds bring
                 // is taken into the Vaults after them.
-                if vaults && super::vault_share::pass(&state, false, &verified).await {
+                if vaults && super::vault_share::pass(&state, false, &verified.union(&clean).cloned().collect()).await {
                     WAKE.notify_one();
                 }
                 for (store, last) in stores.iter().zip(last.iter_mut()) {
@@ -140,7 +146,7 @@ pub(crate) fn install(state: AppState) {
                     }
                 }
                 // A change the pass writes here reaches the peers at the next look, which this makes the next moment.
-                if vaults && super::vault_share::pass(&state, true, &verified).await {
+                if vaults && super::vault_share::pass(&state, true, &verified.union(&clean).cloned().collect()).await {
                     WAKE.notify_one();
                 }
                 if vaults {
