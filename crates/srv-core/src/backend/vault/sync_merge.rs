@@ -35,6 +35,9 @@ pub struct Held {
     /// deleted record. Empty when the machine has never heard of the record.
     pub versions: Vec<Version>,
     pub deleted: bool,
+    /// What the delete that is current here had seen: the version it replaced. A value newer than that was not seen by it, so the value wins
+    /// over it; `None` for a record that is not deleted (or a delete of which nothing is known), over which any value wins.
+    pub deleted_base: Option<Version>,
     /// A rotation is under way here: its new value is waiting to be confirmed, and no sync may overwrite it.
     pub pending_rotation: bool,
     /// The current value's tags.
@@ -132,11 +135,12 @@ pub fn merge(held: Option<&Held>, change: &Change) -> Decision {
         };
     }
     // Not on top of what this machine holds: made apart from it, or after versions this machine has not been sent yet.
-    // The later version is the current one, whatever the two are (a value or a delete), so every machine reaches the same
-    // answer in whatever order the records arrive, and the other is kept as a version for the person. Which came after
-    // which on the wall clock is not what decides it, only the versions: a late ancestor is older than what is held and
-    // never replaces it, and a record that is on top of one this machine has not been sent yet (a restore after a delete,
-    // edited again) ends current when the earlier ones arrive, because it is the latest.
+    // Two values: the later version is the current one, so every machine reaches the same answer in whatever order the records
+    // arrive, and the other is kept as a version for the person. Which came after which on the wall clock is not what decides it,
+    // only the versions: a late ancestor is older than what is held and never replaces it, and a record that is on top of one this
+    // machine has not been sent yet (a restore after a delete, edited again) ends current when the earlier ones arrive, because it is
+    // the latest. A value against a delete: a delete removes what it had seen and no more, so a value newer than that wins (a change
+    // made apart from a removal is never lost to it), and what the delete had seen stays removed, whichever arrives first.
     let incoming_later = change.version > *current;
     let rotating = h.pending_rotation && !h.deleted;
     let side = if rotating || !incoming_later { Side::Local } else { Side::Incoming };
@@ -160,6 +164,15 @@ pub fn merge(held: Option<&Held>, change: &Change) -> Decision {
         }
         // A delete against a value: the later is current, and the other is kept.
         (deleted_here, _) => {
+            let side = if rotating {
+                Side::Local
+            } else if deleted_here {
+                if h.deleted_base.as_ref().is_none_or(|seen| change.version > *seen) { Side::Incoming } else { Side::Local }
+            } else if change.base.as_ref().is_some_and(|seen| seen >= current) {
+                Side::Incoming
+            } else {
+                Side::Local
+            };
             let kept = match (side, deleted_here) {
                 (Side::Local, false) if rotating => Kept::DeleteWaitsForRotation { machine: incoming_machine },
                 // Here a value, a delete arrives and is older: the delete is the one kept.
