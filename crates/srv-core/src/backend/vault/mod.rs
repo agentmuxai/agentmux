@@ -42,6 +42,7 @@ pub mod login_tags;
 pub mod no_card;
 pub mod pace;
 pub mod pass;
+pub mod passkeys;
 pub mod proposals;
 pub mod qr_read;
 pub mod plain_export;
@@ -420,7 +421,10 @@ pub(crate) fn resettle_card(store: &Store, id: &str) -> Result<(), String> {
 
 /// A part as a fill or a command asks for it: a card's older `expiry` is read from its month and year when it has no such part.
 fn part_of(kind: &str, parts: &Parts, part: &str) -> Option<String> {
-    if kind == card::KIND {
+    if kind == passkeys::KIND {
+        // A passkey's key is never given out: a use of it is `Browser` `passkey`, which hands it to the browser only.
+        None
+    } else if kind == card::KIND {
         card::part_value(parts, part)
     } else {
         parts.get(part).map(str::to_string)
@@ -976,6 +980,9 @@ fn command_target_now(store: &Store, vault: &str, agent: Option<&str>) -> Result
     let (id, part) = slots::split(vault);
     let row = usable_entry(store, id, agent)?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {id} has an unknown kind"))?;
+    if kind.name == passkeys::KIND {
+        return Err(format!("{} is a passkey: its key is never given to a command, the browser uses it with Browser passkey", row.label));
+    }
     let part = match part {
         None => kind.parts[0],
         Some(p) => *kind.parts.iter().find(|x| **x == p).ok_or_else(|| format!("{} has no part {p:?}; its parts are {}", row.label, kind.parts.join(", ")))?,

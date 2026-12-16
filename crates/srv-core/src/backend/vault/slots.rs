@@ -36,6 +36,9 @@ pub fn fillable_part(kind: &'static Kind, part: Option<&str>) -> Result<&'static
             _ => Err("a login's password and one-time code aren't filled from the Vault: the person types them (agents never fill a password); only its user name can be, as \"<id>.username\", and Browser signin signs in with the whole login".into()),
         };
     }
+    if kind.name == "passkey" {
+        return Err("a passkey's key is never filled: Browser passkey lets the page's own passkey button use it".into());
+    }
     let wanted = part.unwrap_or(kind.parts[0]);
     kind.parts
         .iter()

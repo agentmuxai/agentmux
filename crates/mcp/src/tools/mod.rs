@@ -152,6 +152,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("BrowserRequestValue", "Browser with action \"request_value\""),
     ("BrowserCapture", "Browser with action \"capture\""),
     ("BrowserSignin", "Browser with action \"signin\""),
+    ("BrowserPasskey", "Browser with action \"passkey\""),
     ("BrowserGeneratePassword", "Browser with action \"generate_password\""),
     ("BrowserSelect", "Browser with action \"select\""),
     ("BrowserCheck", "Browser with action \"check\""),

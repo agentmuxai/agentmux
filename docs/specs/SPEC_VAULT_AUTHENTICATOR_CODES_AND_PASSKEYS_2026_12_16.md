@@ -1,6 +1,6 @@
 # Spec: Vault authenticator codes (bring them in every common way, generate them for use) and passkeys (a built-in authenticator in the Browser pane)
 
-**Status:** active — approved with every decision taken as recommended. Shipped: a replaced code key is kept 7 days (PR #10274); slice 1, code generation (PR #10289); slice 2a, import by file (`add_code`, the QR reader, the Aegis, 2FAS and `otpauth` readers, the checks at every door, the duplicate rules); slice 2b, `Browser capture` into a login's code key (the key as text, or read out of a QR picture). Remaining: slice 2c (the pane takes the same files and asks for the password of an encrypted backup), slice 3 (passkeys, prove and register), slice 4 (passkey import). Verified 2026-12-16.
+**Status:** active — approved with every decision taken as recommended. Shipped: a replaced code key is kept 7 days (PR #10274); slice 1, code generation (PR #10289); slice 2a, import by file (`add_code`, the QR reader, the Aegis, 2FAS and `otpauth` readers, the checks at every door, the duplicate rules); slice 2b, `Browser capture` into a login's code key (the key as text, or read out of a QR picture); slice 2c, the pane takes the same files and asks for the password of an encrypted backup. Slice 3 (passkeys, prove and register) is in review: the `passkey` kind, `Browser passkey` with modes `signin`, `register` and `result`, the pane's authenticator; the first test of the route is a real run on a testbed. Remaining: slice 4 (passkey import). Verified 2026-12-16.
 **Area:** Vault, Browser pane
 
 ## 1. Goal and non-goals

@@ -79,6 +79,7 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/drone/replay", "Drone.replay"),
     ("POST", "/api/v1/agent/desktop/authorize", "Desktop.request"),
     ("POST", "/api/v1/ui/browser/signin", "Browser.signin"),
+    ("POST", "/api/v1/ui/browser/passkey", "Browser.passkey"),
     ("POST", "/api/v1/ui/browser/eval", "Browser.eval"),
     ("POST", "/api/v1/ui/browser/request_bypass", "Browser.request_auto_approve"),
     ("POST", "/api/v1/sensitive/approve", "Sensitive.approve"),

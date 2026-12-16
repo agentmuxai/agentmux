@@ -31,6 +31,10 @@ describe("an entry's subtitle", () => {
         expect(entrySubtitle(entry("login", { site: "https://shop.example.com" }))).toBe("shop.example.com");
     });
 
+    it("is a passkey's user name and the host of its site, as a login's is", () => {
+        expect(entrySubtitle(entry("passkey", { username: "pat", site: "https://accounts.example.com/login" }))).toBe("pat · accounts.example.com");
+    });
+
     it("is an API key's service and variable name", () => {
         expect(entrySubtitle(entry("api-key", { service: "Stripe", env_name: "STRIPE_API_KEY" }))).toBe("Stripe · STRIPE_API_KEY");
     });
