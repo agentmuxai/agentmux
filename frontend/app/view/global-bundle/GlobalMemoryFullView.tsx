@@ -173,7 +173,7 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
                             )}
                         </Show>
                         <Show when={!isSystem()}>
-                            <span class="memory-editor-share" title={t("globalMemory.full.shareTip")}>
+                            <span class="memory-editor-share" {...tip(t("globalMemory.full.shareTip"))}>
                                 <Switch
                                     density="compact"
                                     ariaLabel={t("globalMemory.full.shareAria")}
