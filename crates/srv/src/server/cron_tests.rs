@@ -694,6 +694,7 @@ async fn manual_once_and_every_triggers() {
 /// resumes; an Approval on the path lets it through.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_drone_job_that_breaks_the_rule_of_two_is_not_turned_on() {
+    use crate::drone::access::DroneAccessStore;
     let (state, owner, _) = state();
     let post = json!({ "kind": "api", "method": "POST", "url": "https://api.example.com/comments", "body": "{{trigger.title}}" });
     let graph = |nodes: Vec<Value>, edges: Vec<Value>| -> crate::drone::types::DroneDefinition {
@@ -703,6 +704,7 @@ async fn a_drone_job_that_breaks_the_rule_of_two_is_not_turned_on() {
     let mut risky = post.clone();
     risky["id"] = json!("post");
     let drone = crate::server::drone_handlers::upsert_drone(&state, graph(vec![risky], vec![])).unwrap();
+    state.id_store.access_set_owner(&drone.id, "jobs-owner", 1).unwrap();
     let make = |extra: Value| definition(json!({ "trigger": { "kind": "manual" }, "action": { "kind": "drone", "drone_id": drone.id } })).as_object().cloned().map(|mut m| { m.extend(extra.as_object().unwrap().clone()); Value::Object(m) }).unwrap();
 
     let (status, v) = send(&state, Method::POST, Some(&owner), "/agentmux/jobs", Some(make(json!({})))).await;
@@ -721,7 +723,9 @@ async fn a_drone_job_that_breaks_the_rule_of_two_is_not_turned_on() {
     ok["id"] = json!("ok");
     let mut fixed = graph(vec![ok, json!({ "id": "post", "kind": "api", "method": "POST", "url": "https://api.example.com/comments", "body": "{{trigger.title}}" })], vec![json!({ "id": "e1", "source": "ok", "target": "post" })]);
     fixed.id = drone.id.clone();
+    let fixed_hash = crate::drone::versions::graph_hash(&fixed.graph);
     crate::server::drone_handlers::upsert_drone(&state, fixed).unwrap();
+    state.id_store.approval_set(&drone.id, "uid-jobs-owner", &fixed_hash, 0).unwrap();
     let (status, v) = send(&state, Method::PATCH, Some(&owner), &uri, Some(json!({ "action": "resume" }))).await;
     assert_eq!(status, StatusCode::OK, "{v}");
     // The job is on now: saving the risky graph again is refused, and the saved one stays.
