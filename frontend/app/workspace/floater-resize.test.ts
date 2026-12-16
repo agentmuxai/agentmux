@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // @vitest-environment jsdom
 
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     FLOATER_BROWSER_EDGE_INSET,
+    FLOATER_CLICK_SWALLOW_MS,
     FLOATER_CORNER_RESIZE_SIZE,
     FLOATER_EDGE_BOTTOM,
     FLOATER_EDGE_BOTTOM_LEFT,
@@ -21,6 +24,9 @@ import {
     FLOATER_TOP_RESIZE_BORDER,
     floaterEdgeDirection,
     isFloaterBandControl,
+    floaterEdgeDirectionOver,
+    FLOATER_CORNER_OVER_CONTROL,
+    swallowNextClick,
 } from "./floater-resize";
 
 const W = 800;
@@ -108,5 +114,83 @@ describe("the floater resize band", () => {
         const el = (id: string) => document.getElementById(id);
         for (const id of ["places", "label", "tool", "foot"]) expect(isFloaterBandControl(el(id))).toBe(false);
         expect(isFloaterBandControl(el("close"))).toBe(true);
+    });
+    it("lets a top corner's square win over a header control, and nothing else", () => {
+        const w = 600, h = 400;
+        const c = FLOATER_CORNER_OVER_CONTROL;
+        // The very corner of the window starts a resize even with Close under it.
+        expect(floaterEdgeDirectionOver(w - 6, 3, w, h, true)).toBe(FLOATER_EDGE_TOP_RIGHT);
+        expect(floaterEdgeDirectionOver(w - c, c, w, h, true)).toBe(FLOATER_EDGE_TOP_RIGHT);
+        expect(floaterEdgeDirectionOver(c, c, w, h, true)).toBe(FLOATER_EDGE_TOP_LEFT);
+        // One px past the square, a control is a click on the control.
+        expect(floaterEdgeDirectionOver(w - c - 1, 3, w, h, true)).toBe(FLOATER_EDGE_NONE);
+        expect(floaterEdgeDirectionOver(w - 6, c + 1, w, h, true)).toBe(FLOATER_EDGE_NONE);
+        // Not at a top corner, a control keeps its whole target: the sides and the bottom corners.
+        expect(floaterEdgeDirectionOver(w - 2, h / 2, w, h, true)).toBe(FLOATER_EDGE_NONE);
+        expect(floaterEdgeDirectionOver(w - 2, h - 2, w, h, true)).toBe(FLOATER_EDGE_NONE);
+    });
+
+    it("is floaterEdgeDirection where no control is under the point", () => {
+        const w = 600, h = 400;
+        for (const [x, y] of [[w - 6, 3], [w - 30, 3], [2, h / 2], [w / 2, h - 2], [w / 2, h / 2]]) {
+            expect(floaterEdgeDirectionOver(x, y, w, h, false)).toBe(floaterEdgeDirection(x, y, w, h));
+        }
+    });
+});
+
+describe("swallowNextClick", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        document.body.innerHTML = "";
+    });
+    function closeButton(): { button: HTMLButtonElement; clicks: () => number } {
+        const button = document.createElement("button");
+        document.body.append(button);
+        let n = 0;
+        button.addEventListener("click", () => n++);
+        return { button, clicks: () => n };
+    }
+
+    it("drops the click that follows a resize's release, and only that one", () => {
+        const { button, clicks } = closeButton();
+        swallowNextClick();
+        button.click();
+        expect(clicks()).toBe(0);
+        button.click();
+        expect(clicks()).toBe(1);
+    });
+
+    it("lets a click through once its time has passed (the release came outside the window)", () => {
+        vi.useFakeTimers();
+        const { button, clicks } = closeButton();
+        swallowNextClick();
+        vi.advanceTimersByTime(FLOATER_CLICK_SWALLOW_MS + 1);
+        button.click();
+        expect(clicks()).toBe(1);
+    });
+
+    it("lets a click through after the next press", () => {
+        const { button, clicks } = closeButton();
+        swallowNextClick();
+        document.dispatchEvent(new Event("pointerdown"));
+        button.click();
+        expect(clicks()).toBe(1);
+    });
+
+    it("can be removed at once", () => {
+        const { button, clicks } = closeButton();
+        swallowNextClick()();
+        button.click();
+        expect(clicks()).toBe(1);
+    });
+});
+
+// The wiring is in the page code: a resize that moved ends by dropping the click on its release; one that did not move
+// leaves the click alone (a press on Close at the corner that goes nowhere is still a close).
+describe("floater page wiring of the click swallow", () => {
+    const page = readFileSync(resolve(__dirname, "floating-pane-workspace.tsx"), "utf8");
+    it("swallows the release click only after a move", () => {
+        expect(page).toMatch(/moved = true;/);
+        expect(page).toMatch(/if \(moved\) swallowNextClick\(\);\s*moved = false;/);
     });
 });
