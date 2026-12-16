@@ -43,7 +43,7 @@ export interface PaneSections {
     swarm: "supervisor" | "broadcast";
     warden: "jobs";
     vault: "personal" | "cards" | "api-keys" | "logins" | "notes" | "kept" | "activity";
-    connectors: "accounts" | "mcp" | "remotes";
+    connectors: "accounts" | "mcp" | "remotes" | "assistants";
     audit: "events" | "conversations" | "typed" | "storage";
     memory: "global" | "personal" | "dreams" | "history" | "metrics" | "skills";
     settings: "appearance" | "animations" | "window" | "browser" | "terminal" | "keyboard" | "sounds" | "notifications" | "recording" | "devices" | "widgets" | "agents" | "supervisor" | "kanban" | "advanced";
