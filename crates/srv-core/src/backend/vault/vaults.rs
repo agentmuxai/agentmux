@@ -57,6 +57,22 @@ pub struct VaultSharing {
     pub role: String,
     // The machine a replica came from, as the person knows it; empty for an origin.
     pub from: String,
+    // The machines that are in the Vault now (this one too), for the list the person removes one from.
+    pub machines: Vec<MachineLine>,
+    // This machine was in the Vault and has been removed from it: it keeps what it had and receives nothing after.
+    pub removed: bool,
+}
+
+/// A machine that is in a shared Vault.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct MachineLine {
+    // Its install id.
+    pub id: String,
+    // What it calls itself.
+    pub name: String,
+    // It is this machine, which is stopped with Stop syncing and never removed.
+    pub here: bool,
 }
 
 pub fn agents_of(row: &VaultInfoRow) -> VaultAgents {
@@ -132,6 +148,12 @@ pub fn resolve(store: &Store, which: &str, agent: Option<Option<&str>>) -> Resul
 
 /// Every Vault, with how many entries it holds.
 pub fn list(store: &Store) -> Result<Vec<VaultInfo>, String> {
+    list_for(store, None)
+}
+
+/// [`list`], knowing which machine this is (its install id), so the machines of a shared Vault say which one is here and whether this
+/// one was removed.
+pub fn list_for(store: &Store, me: Option<&str>) -> Result<Vec<VaultInfo>, String> {
     let entries = store.vault_list().map_err(|e| e.to_string())?;
     let shared = super::sharing::list_if_any(store)?;
     let rows = store.vaults().map_err(|e| e.to_string())?;
@@ -140,11 +162,18 @@ pub fn list(store: &Store) -> Result<Vec<VaultInfo>, String> {
     Ok(rows
         .iter()
         .map(|v| {
-            let sharing = shared.iter().find(|s| s.vault_id == v.id).map(|s| VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone() });
+            let sharing = shared.iter().find(|s| s.vault_id == v.id).map(|s| sharing_line(store, s, me));
             let label = if sharing.as_ref().is_none_or(|s| s.role == "origin") && came_from_elsewhere(&v.name) { format!("{} (this machine)", v.name) } else { v.name.clone() };
             VaultInfo { entries: entries.iter().filter(|e| e.vault_id == v.id).count() as u32, agents: agents_of(v), id: v.id.clone(), name: v.name.clone(), label, sharing }
         })
         .collect())
+}
+
+fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) -> VaultSharing {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    let machines = super::sharing_remove::machines(&conn, &s.collection).into_iter().map(|m| MachineLine { here: me == Some(m.id.as_str()), id: m.id, name: m.name }).collect();
+    let removed = me.is_some_and(|me| super::sharing_remove::was_removed(&conn, &s.collection, me));
+    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), machines, removed }
 }
 
 fn clean_name(store: &Store, name: &str, besides: Option<&str>) -> Result<String, String> {

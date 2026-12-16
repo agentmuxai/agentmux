@@ -14,6 +14,7 @@ import type { VaultInfo } from "@/types/rpc/VaultInfo";
 const [vaults, setVaults] = createSignal<VaultInfo[]>([]);
 const shareLan = vi.fn<(id: string) => Promise<unknown>>();
 const stopSync = vi.fn<(id: string) => Promise<unknown>>();
+const removeMachine = vi.fn<(id: string, machine: string) => Promise<unknown>>();
 const [sharingSetting, setSharingSetting] = createSignal<boolean | undefined>(true);
 vi.mock("@/app/store/global", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/global")>()),
@@ -24,24 +25,25 @@ vi.mock("./vault-store", () => ({
     vaultList: () => vaults(),
     shareLan: (id: string) => shareLan(id),
     stopSync: (id: string) => stopSync(id),
+    removeMachine: (id: string, machine: string) => removeMachine(id, machine),
     updateVault: (id: string, name: string, agents: unknown) => updateVault(id, name, agents),
 }));
 
 import { VaultArrivalCards, VaultSharingSection, arrivedName } from "./vault-sharing";
 
 const here: VaultInfo = { id: "vault-w", name: "Work", agents: { mode: "all" }, entries: 2, label: "Work", sharing: null };
-const shared: VaultInfo = { ...here, sharing: { tier: "lan", role: "origin", from: "" } };
+const shared: VaultInfo = { ...here, sharing: { tier: "lan", role: "origin", from: "", machines: [], removed: false } };
 const arrived: VaultInfo = {
     id: "vault-r",
     name: "Work (from maple-laptop)",
     agents: { mode: "none" },
     entries: 2,
     label: "Work (from maple-laptop)",
-    sharing: { tier: "lan", role: "replica", from: "maple-laptop" },
+    sharing: { tier: "lan", role: "replica", from: "maple-laptop", machines: [], removed: false },
 };
 
 beforeEach(() => {
-    for (const f of [shareLan, stopSync, updateVault]) f.mockReset().mockResolvedValue({});
+    for (const f of [shareLan, stopSync, updateVault, removeMachine]) f.mockReset().mockResolvedValue({});
     setVaults([]);
     setSharingSetting(true);
 });
@@ -141,5 +143,76 @@ describe("the card for a Vault that arrived", () => {
         setVaults([shared, { ...arrived, agents: { mode: "all" } }]);
         render(() => <VaultArrivalCards />);
         expect(screen.queryByText(/arrived from/)).toBeNull();
+    });
+});
+
+describe("the machines in a shared Vault", () => {
+    const two: VaultInfo = {
+        ...shared,
+        sharing: {
+            tier: "lan",
+            role: "origin",
+            from: "",
+            removed: false,
+            machines: [
+                { id: "aaaa1111bbbb", name: "maple-laptop", here: true },
+                { id: "3fa91c27d0aa", name: "studio-pc", here: false },
+            ],
+        },
+    };
+
+    it("lists them, says which is here, and offers Remove only for another machine", () => {
+        setVaults([two]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByText("maple-laptop (aaaa1111), this computer")).toBeTruthy();
+        expect(screen.getByText("studio-pc (3fa91c27)")).toBeTruthy();
+        expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+    });
+
+    it("asks first, says what the machine keeps, and removes it only when the person confirms, then lists what it could read", async () => {
+        removeMachine.mockResolvedValue({ machine: "studio-pc", epoch: 1, held: [{ id: "e1", label: "Invoice provider key" }, { id: "e2", label: "Mail login" }] });
+        setVaults([two]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+        expect(screen.getByText("Remove studio-pc (3fa91c27) from Work?")).toBeTruthy();
+        expect(screen.getByText(/new key that studio-pc \(3fa91c27\) is never given/)).toBeTruthy();
+        expect(screen.getByText(/It keeps what it already has/)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(removeMachine).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+        const buttons = screen.getAllByRole("button", { name: "Remove" });
+        fireEvent.click(buttons[buttons.length - 1]);
+        await waitFor(() => expect(removeMachine).toHaveBeenCalledWith("vault-w", "3fa91c27d0aa"));
+        await waitFor(() => expect(screen.getByText("studio-pc (3fa91c27) was removed from Work")).toBeTruthy());
+        expect(screen.getByText(/It keeps the 2 entries it could read here/)).toBeTruthy();
+        expect(screen.getByText("Invoice provider key")).toBeTruthy();
+        expect(screen.getByText("Mail login")).toBeTruthy();
+    });
+
+    it("shows the reason when the host refuses a removal", async () => {
+        removeMachine.mockRejectedValue(new Error("this machine is catching up with the others: try again in a minute"));
+        setVaults([two]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+        const buttons = screen.getAllByRole("button", { name: "Remove" });
+        fireEvent.click(buttons[buttons.length - 1]);
+        await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("catching up"));
+    });
+
+    it("lists nothing when no other machine is in the Vault, and tells a machine that was removed so", () => {
+        setVaults([shared]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.queryByText("Machines in Work")).toBeNull();
+        cleanup();
+        setVaults([{ ...arrived, sharing: { tier: "lan", role: "replica", from: "maple-laptop", machines: [], removed: true } }]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        expect(screen.getByText(/This computer was removed from Work\. It keeps what it had and receives nothing new/)).toBeTruthy();
+    });
+
+    it("says in the question to stop that stopping does not cut this computer off", () => {
+        setVaults([shared]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        fireEvent.click(screen.getByRole("switch", { name: "Share with my other machines on this network" }));
+        expect(screen.getByText(/does not remove this computer from Work on your other computers, and does not change its key/)).toBeTruthy();
     });
 });
