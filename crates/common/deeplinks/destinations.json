@@ -172,6 +172,7 @@
                                 { "id": "global", "label": "deeplinks.places.memory.global" },
                                 { "id": "personal", "label": "deeplinks.places.memory.personal" },
                                 { "id": "dreams", "label": "deeplinks.places.memory.dreams" },
+                                { "id": "history", "label": "deeplinks.places.memory.history" },
                                 { "id": "metrics", "label": "deeplinks.places.memory.metrics" },
                                 { "id": "skills", "label": "deeplinks.places.memory.skills" }
                             ]
