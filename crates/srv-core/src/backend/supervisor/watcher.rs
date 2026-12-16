@@ -169,6 +169,8 @@ pub struct Supervisor {
     budget: Mutex<pacing::Budget>,
     /// The fleet-budget notice went out and the budget hasn't had room since: say it once.
     budget_noticed: std::sync::atomic::AtomicBool,
+    /// Runs of turns that were not judged, per pane: the lead is told when one reaches two (`lead_note`).
+    no_verdicts: Mutex<super::lead_note::Streaks>,
     /// Each pane's latest completed turn, for the decision log.
     last_turn: Mutex<HashMap<String, u64>>,
     /// What each pane's last judgement ran on, for the decision log.
@@ -199,6 +201,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         seen: Mutex::default(),
         budget: Mutex::default(),
         budget_noticed: Default::default(),
+        no_verdicts: Mutex::default(),
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
         logged: Mutex::default(),
@@ -408,7 +411,7 @@ impl Supervisor {
     /// Whether a judge may be asked about this turn now, and which: one that exists (`supervisor:judge`), inside the daily
     /// caps and the hourly budget. When not, the pane is paused with the reason, and the person told once.
     pub(super) async fn admit_judge(
-        &self,
+        self: &Arc<Self>,
         block_id: &str,
         generation: u64,
         block: &Block,
@@ -423,6 +426,11 @@ impl Supervisor {
         let repeat = state.status == SupervisorStatus::Paused && state.reason == why;
         policy::apply_pause(state, &why, facts);
         self.save(block_id, generation, state);
+        if why.starts_with(pacing::BUDGET_REACHED) {
+            let hourly = settings::SupervisorSettings::current().hourly;
+            let wait = self.budget.lock().unwrap_or_else(|e| e.into_inner()).wait_for_room(facts.now_ms, hourly);
+            self.retry_when_budget_frees(block_id, generation, wait);
+        }
         if notify && !repeat {
             self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
         }
@@ -456,7 +464,9 @@ impl Supervisor {
             outcome = judge::judge(&self.mstore, block_id, generation, turn, used).await;
         }
         let ms = started.elapsed().as_millis() as u64;
-        Some(match self.note_judgement(block_id, outcome, used, ms)? {
+        let judged = self.note_judgement(block_id, outcome, used, ms)?;
+        self.count_judgement(block_id, judged.is_ok(), judged.as_ref().err().map_or("", String::as_str));
+        Some(match judged {
             Ok(j) => (Some(j), String::new(), generation),
             Err(why) => (None, why, generation),
         })
@@ -724,7 +734,7 @@ impl Supervisor {
     /// The end of a continuation's wait: send it unless something has taken the pane over.
     #[allow(clippy::too_many_arguments)]
     async fn continue_after_wait(
-        &self,
+        self: &Arc<Self>,
         block_id: &str,
         generation: u64,
         mode: SupervisorMode,
@@ -782,7 +792,7 @@ impl Supervisor {
     /// in `state` and the pane's meta, and send the notice its group allows.
     #[allow(clippy::too_many_arguments)]
     async fn conclude(
-        &self,
+        self: &Arc<Self>,
         block_id: &str,
         generation: u64,
         state: &mut SupervisorState,
@@ -811,6 +821,7 @@ impl Supervisor {
                     repeat_budget_notice = self.budget_noticed.swap(true, std::sync::atomic::Ordering::Relaxed);
                     let sent = self.budget.lock().unwrap_or_else(|e| e.into_inner()).sent_in_hour(facts.now_ms);
                     action = Action::Pause(pacing::budget_reached(sent, hourly, wait_ms));
+                    self.retry_when_budget_frees(block_id, generation, Some(wait_ms));
                 }
                 Ok(ticket) => {
                     self.budget_noticed.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -842,6 +853,49 @@ impl Supervisor {
                 }
             }
             Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) => self.notify_finished(block_id, trigger),
+        }
+    }
+
+    /// Note whether a judgement of the pane gave a verdict; at the second turn in a row with none, tell the pane's lead why
+    /// (the agent stopped as usual, and nothing else says so).
+    fn count_judgement(&self, block_id: &str, gave_verdict: bool, why: &str) {
+        let tell = self.no_verdicts.lock().unwrap_or_else(|e| e.into_inner()).note(block_id, gave_verdict);
+        if !tell {
+            return;
+        }
+        if let Some(block) = self.block(block_id) {
+            let (mstore, why) = (self.mstore.clone(), why.to_string());
+            // The note's delivery reads the store and the registry: off the async workers.
+            tokio::task::spawn_blocking(move || super::lead_note::tell(&mstore, &block, &why));
+        }
+    }
+
+    /// A turn the fleet budget stopped is not lost: when the budget has room again (`wait_ms` from now; `None` is now), it is
+    /// judged once more, if nothing has taken the pane over since. In memory: a restart drops the wait, and the pane keeps
+    /// saying why it stopped.
+    fn retry_when_budget_frees(self: &Arc<Self>, block_id: &str, generation: u64, wait_ms: Option<u64>) {
+        let sup = self.clone();
+        let block_id = block_id.to_string();
+        let wait = std::time::Duration::from_millis(wait_ms.unwrap_or(0).saturating_add(pacing::BUDGET_RETRY_MARGIN_MS));
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            sup.judge_after_budget_pause(&block_id, generation).await;
+        });
+    }
+
+    /// The end of a budget pause's wait: judge the turn again unless a newer turn, a mode change or the user took the pane
+    /// over, or it no longer stands at that pause. With no trigger and no steps, as a mode change's judgement is: the turn
+    /// was already counted when it first ended (its no-progress step, its reply for the same-reply check), and counting it
+    /// again would stop the continuation the budget only delayed.
+    async fn judge_after_budget_pause(self: &Arc<Self>, block_id: &str, generation: u64) {
+        if !settings::enabled() || !self.is_current(block_id, generation) || turn_active(block_id) {
+            return;
+        }
+        let Some(block) = self.block(block_id) else { return };
+        let at_pause = SupervisorState::from_meta(&block.meta)
+            .is_some_and(|s| s.status == SupervisorStatus::Paused && s.reason.starts_with(pacing::BUDGET_REACHED));
+        if at_pause {
+            self.evaluate(block_id, None, 0, true).await;
         }
     }
 
@@ -1065,6 +1119,7 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         seen: Mutex::default(),
         budget: Mutex::default(),
         budget_noticed: Default::default(),
+        no_verdicts: Mutex::default(),
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
         logged: Mutex::default(),
