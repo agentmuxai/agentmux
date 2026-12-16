@@ -319,6 +319,7 @@ pub(crate) mod vault_source;
 pub(crate) mod browser_caller_lookup;
 pub(crate) mod browser_capture;
 pub(crate) mod browser_capture_card;
+mod browser_capture_code;
 mod browser_capture_read;
 mod browser_capture_shape;
 pub(crate) mod browser_vault_fill;

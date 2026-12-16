@@ -140,7 +140,7 @@ async fn add(state: &AppState, agent: &str, pane: &str, file: Option<String>, bo
     let own_profile = uid.as_deref().map(|uid| format!("profile:{}", crate::backend::browser_profiles_store::agent_profile_id(uid)));
     let reason = history::require_reason(body.reason.as_deref()).unwrap_or_default();
     let token_in = body.token.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
-    let ask = Ask { agent: agent.to_string(), reason: reason.clone(), own_profile: own_profile.clone(), entry: body.entry, site: body.site, username: body.username, label: body.label, token: body.token, place: body.place, duplicate: body.duplicate };
+    let ask = Ask { agent: agent.to_string(), reason: reason.clone(), own_profile: own_profile.clone(), entry: body.entry, site: body.site, username: body.username, label: body.label, token: body.token, place: body.place, duplicate: body.duplicate, page: None };
     let store = state.identity_store.clone();
     let who = agent.to_string();
     let outcome = tokio::task::spawn_blocking(move || {
