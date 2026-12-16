@@ -173,6 +173,21 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
+/// A stand-in for AgentMux Cloud in the tests of this file: what it lists, and what was posted to it.
+#[cfg(test)]
+pub(super) mod fake_cloud {
+    use super::{Entry, Value};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    pub(in super::super) struct Cloud {
+        pub entries: Vec<Entry>,
+        /// (connection id, what was posted: pause, resume, revoke or scopes, body)
+        pub posted: Vec<(String, String, Value)>,
+    }
+    pub(in super::super) static CLOUD: Mutex<Option<Cloud>> = Mutex::new(None);
+}
+
 async fn cloud(state: &AppState) -> Result<(String, String), String> {
     let scheduler = crate::broker::get_global().ok_or("UNAVAILABLE: AgentMux Cloud is not reachable from here")?;
     let token = crate::muxbus::cloud_subscriber::load_valid_token(&state.id_store, &scheduler)
@@ -182,6 +197,10 @@ async fn cloud(state: &AppState) -> Result<(String, String), String> {
 }
 
 async fn list_entries(state: &AppState) -> Result<Vec<Entry>, String> {
+    #[cfg(test)]
+    if let Some(fake) = fake_cloud::CLOUD.lock().unwrap().as_ref() {
+        return Ok(fake.entries.clone());
+    }
     let (base, token) = cloud(state).await?;
     let res = state
         .http_client
@@ -199,6 +218,11 @@ async fn list_entries(state: &AppState) -> Result<Vec<Entry>, String> {
 }
 
 async fn post_cloud(state: &AppState, id: &str, what: &str, body: Value) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(fake) = fake_cloud::CLOUD.lock().unwrap().as_mut() {
+        fake.posted.push((id.to_string(), what.to_string(), body));
+        return Ok(());
+    }
     let (base, token) = cloud(state).await?;
     let res = state
         .http_client
@@ -438,5 +462,82 @@ mod tests {
         assert_eq!(wanted_of("conn_manage_test"), s(&["tasks:write"]));
         forget_wanted("conn_manage_test");
         assert!(wanted_of("conn_manage_test").is_empty());
+    }
+
+    // The commands of the window and the Assistants tool run through these functions, so what an agent may and may not do
+    // is proved here, with Cloud standing in: what is posted to it is what would change.
+    fn connection(scopes: &[&str]) -> Entry {
+        Entry { id: "conn_ManageTest1".into(), name: "Claude".into(), vendor: "claude".into(), scopes: s(scopes), status: "active".into(), created_at: 0, last_used_at: None }
+    }
+
+    fn with_cloud(entries: Vec<Entry>) {
+        *fake_cloud::CLOUD.lock().unwrap() = Some(fake_cloud::Cloud { entries, posted: Vec::new() });
+        forget_wanted("conn_ManageTest1");
+    }
+
+    fn posted() -> Vec<(String, String, Value)> {
+        fake_cloud::CLOUD.lock().unwrap().as_ref().map(|c| c.posted.clone()).unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn an_agent_narrows_a_connection_through_the_tool_and_cannot_widen_it() {
+        let state = crate::server::tests::test_state();
+        with_cloud(vec![connection(&["tasks", "tasks:write"])]);
+        let id = "conn_ManageTest1";
+
+        // Narrowing goes through, and what reaches Cloud is the narrower set.
+        let done = set_scopes(&state, &agent(), id, &s(&["tasks"])).await.unwrap();
+        assert_eq!(done.by, "agent:loap");
+        assert_eq!(posted(), vec![(id.to_string(), "scopes".to_string(), json!({ "scopes": ["tasks"] }))]);
+
+        // Widening is refused with what to do instead, and nothing is posted.
+        with_cloud(vec![connection(&["tasks"])]);
+        let why = set_scopes(&state, &agent(), id, &s(&["tasks", "tasks:write"])).await.unwrap_err();
+        assert!(why.starts_with("FORBIDDEN") && why.contains("ask_scopes") && why.contains("Connectors, Assistants"), "{why}");
+        assert!(posted().is_empty());
+
+        // The person's own window may widen it.
+        let done = set_scopes(&state, &person(), id, &s(&["tasks", "tasks:write"])).await.unwrap();
+        assert_eq!(done.by, "operator");
+        assert_eq!(posted().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_agent_can_only_ask_for_more_and_the_person_sees_the_ask_on_the_row() {
+        let state = crate::server::tests::test_state();
+        with_cloud(vec![connection(&["tasks"])]);
+        let id = "conn_ManageTest1";
+        ask_scopes(&state, &agent(), id, &s(&["tasks:write", "tasks"])).await.unwrap();
+        assert!(posted().is_empty(), "an ask changes nothing at Cloud");
+        let rows = list(&state, false).await.unwrap();
+        assert_eq!(rows.assistants[0].wanted, s(&["tasks:write"]));
+        assert!(rows.mcp_url.ends_with("/api/assistant/mcp"));
+        // An ask for what it already has is refused; so is putting one away, which is the person's.
+        assert!(ask_scopes(&state, &agent(), id, &s(&["tasks"])).await.is_err());
+        assert!(act(&state, &agent(), id, "dismiss").await.unwrap_err().starts_with("FORBIDDEN"));
+        assert_eq!(wanted_of(id), s(&["tasks:write"]));
+        // The person gives it, and the ask is no longer waiting.
+        set_scopes(&state, &person(), id, &s(&["tasks", "tasks:write"])).await.unwrap();
+        assert!(wanted_of(id).is_empty());
+        // Or puts it away.
+        ask_scopes(&state, &agent(), id, &s(&["status"])).await.unwrap();
+        act(&state, &person(), id, "dismiss").await.unwrap();
+        assert!(wanted_of(id).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_agent_pauses_resumes_and_ends_a_connection_recorded_as_itself() {
+        let state = crate::server::tests::test_state();
+        with_cloud(vec![connection(&["tasks"])]);
+        let id = "conn_ManageTest1";
+        for action in ["pause", "resume", "revoke"] {
+            assert_eq!(act(&state, &agent(), id, action).await.unwrap().by, "agent:loap");
+        }
+        let whats: Vec<String> = posted().into_iter().map(|(_, what, _)| what).collect();
+        assert_eq!(whats, s(&["pause", "resume", "revoke"]));
+        // A connection that is not in the list, and an odd id, are not acted on.
+        assert!(act(&state, &agent(), "conn_Nope", "pause").await.unwrap_err().starts_with("NOT_FOUND"));
+        assert!(act(&state, &agent(), "conn/../x", "pause").await.unwrap_err().starts_with("BAD_REQUEST"));
+        assert!(act(&state, &agent(), id, "erase").await.unwrap_err().starts_with("BAD_REQUEST"));
     }
 }
