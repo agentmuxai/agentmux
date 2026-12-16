@@ -1,0 +1,112 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use serde_json::json;
+
+fn entry(id: &str, name: &str, over: serde_json::Value) -> Bundle {
+    let mut v = json!({ "id": id, "name": name, "is_global": true });
+    v.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+    serde_json::from_value(v).unwrap()
+}
+
+#[test]
+fn a_pass_sees_a_plain_global_entry_and_nothing_the_machine_owns_or_that_is_about_security() {
+    assert!(eligible(&entry("a1", "Naming new agents: a nickname", json!({}))));
+    assert!(!eligible(&entry("a1", "Not global", json!({ "is_global": false }))), "a private bundle is not Global Memory");
+    assert!(!eligible(&entry("operator-config-app-api", "AgentMux Operator Config: MuxAPI", json!({ "is_system": true }))), "the AgentMux-owned tier");
+    assert!(!eligible(&entry("seed-workspace-rules", "Git, PRs and review", json!({}))), "a seeded default is re-seeded at start");
+}
+
+#[test]
+fn security_rules_and_what_is_written_for_outside_readers_are_protected_whatever_their_case() {
+    for name in [
+        "Jekt (agent-to-agent message) security rules, v2",
+        "Brief for outside assistants (Connect an assistant): how an assistant works with this AgentMux",
+        "BRIEF FOR OUTSIDE ASSISTANT",
+        "Credentials, GitHub and AWS: escalate with a reason",
+        "The test account's sign-in is in the Vault",
+        "Public vs private repositories: never publish internal material",
+        "Security notes",
+    ] {
+        assert!(protected(name), "{name}");
+        assert!(!eligible(&entry("x", name, json!({}))), "{name}");
+    }
+    for name in ["Agent seats and how work flows", "Link everything you mention to the operator", "Product names"] {
+        assert!(!protected(name), "{name}");
+    }
+}
+
+#[test]
+fn an_entry_is_a_file_named_after_its_id_and_only_a_plain_id_is_offered() {
+    assert_eq!(file_name("19da501f-503b-455e-b6a9-544c1d69cc23").as_deref(), Some("19da501f-503b-455e-b6a9-544c1d69cc23.md"));
+    assert_eq!(file_name("seed_rules-1").as_deref(), Some("seed_rules-1.md"));
+    for bad in ["", "../x", "a/b", "a b", "a.b", "é"] {
+        assert_eq!(file_name(bad), None, "{bad:?}");
+    }
+    assert_eq!(file_name(&"a".repeat(81)), None);
+    assert_eq!(entry_id("abc-1.md"), Some("abc-1"));
+    assert_eq!(entry_id("abc-1"), None);
+    assert_eq!(entry_id("../x.md"), None);
+    assert_eq!(entry_id(".md"), None);
+}
+
+#[test]
+fn a_file_is_the_title_and_the_instructions_and_a_changed_title_is_refused() {
+    let text = render("Naming agents", "Use a nickname.\n\nNever a product name.");
+    assert_eq!(text, "# Naming agents\n\nUse a nickname.\n\nNever a product name.");
+    assert_eq!(instructions_of(&text, "Naming agents").unwrap(), "Use a nickname.\n\nNever a product name.");
+    assert_eq!(render("Empty", ""), "# Empty");
+    assert_eq!(instructions_of("# Empty", "Empty").unwrap(), "");
+    assert!(instructions_of("# Renamed\n\nUse a nickname.", "Naming agents").is_err(), "a pass never renames an entry");
+    assert!(instructions_of("Use a nickname.", "Naming agents").is_err(), "no title");
+    assert!(instructions_of("# Naming agentsX\n\nUse a nickname.", "Naming agents").is_err(), "a title that only starts like it");
+}
+
+#[test]
+fn quoted_spans_are_the_words_inside_quotation_marks_straight_or_curly_within_a_paragraph() {
+    assert_eq!(quoted_spans(r#"He said "lets go" and “do it now”."#), vec!["lets go", "do it now"]);
+    assert_eq!(quoted_spans("no quotes here"), Vec::<String>::new());
+    assert_eq!(quoted_spans(r#"empty "" is not a span"#), Vec::<String>::new());
+    assert_eq!(quoted_spans("a stray \" mark\n\nand \"a real one\" later"), vec!["a real one"], "a span does not cross a blank line");
+    assert_eq!(quoted_spans("two\nlines \"in one\nquote\" here"), vec!["in one\nquote"], "but may cross a line break");
+}
+
+#[test]
+fn a_rewrite_that_keeps_every_quoted_span_is_allowed() {
+    let old = "The operator said \"no builds on narko, use gamerlove\" on 12-08.\n\nSecond rule \"ask first\".";
+    let new = "Rule one: \"no builds on narko, use gamerlove\" (the operator, 12-08).\n\nSecond rule: \"ask first\".";
+    assert!(check_quotes(old, Some(new)).is_ok());
+    assert!(check_quotes("no quotes at all", Some("anything else")).is_ok());
+}
+
+#[test]
+fn a_rewrite_that_changes_drops_or_paraphrases_a_quoted_span_is_refused() {
+    let old = "The operator said \"no builds on narko, use gamerlove\".";
+    let changed = check_quotes(old, Some("The operator said \"no builds on narko, use charlie\".")).unwrap_err();
+    assert!(changed.contains("1 quoted span") && changed.contains("no builds on narko, use gamerlove"), "{changed}");
+    assert!(check_quotes(old, Some("The operator said not to build on narko.")).is_err(), "paraphrased");
+    assert!(check_quotes(old, Some("The operator said no builds on narko, use gamerlove.")).is_err(), "kept but no longer quoted");
+    assert!(check_quotes(old, Some("The operator said \"no builds on narko\".")).is_err(), "shortened");
+    assert!(check_quotes(old, Some("The operator said “no builds on narko, use gamerlove”.")).is_ok(), "the same words in curly marks are the same words");
+}
+
+#[test]
+fn each_quoted_span_must_be_kept_as_often_as_it_was_there() {
+    let old = "\"ask first\" and again \"ask first\".";
+    assert!(check_quotes(old, Some("\"ask first\".")).is_err(), "one kept of two");
+    assert!(check_quotes(old, Some("\"ask first\" then \"ask first\", plus \"new\".")).is_ok(), "more is fine");
+}
+
+#[test]
+fn removing_an_entry_that_has_quotes_is_refused_and_removing_one_without_is_not() {
+    assert!(check_quotes("The operator said \"lets go\".", None).is_err());
+    assert!(check_quotes("Plain rules, no quotes.", None).is_ok());
+}
+
+#[test]
+fn a_long_lost_span_is_cut_in_what_is_shown() {
+    let long = "w".repeat(100);
+    let e = check_quotes(&format!("\"{long}\""), Some("gone")).unwrap_err();
+    assert!(e.contains(&"w".repeat(60)) && !e.contains(&"w".repeat(61)) && e.contains('…'), "{e}");
+}
