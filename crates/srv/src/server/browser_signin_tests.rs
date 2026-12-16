@@ -248,7 +248,7 @@ async fn a_no_types_nothing_and_a_page_with_no_form_asks_nobody() {
 }
 
 #[tokio::test]
-async fn an_incognito_tab_uses_personals_and_asks_each_time() {
+async fn an_incognito_tab_uses_personals_and_is_offered_no_always() {
     let s = setup(Some("incognito:aaaaaaaa-2222")).await;
     save(&s, "alex");
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
