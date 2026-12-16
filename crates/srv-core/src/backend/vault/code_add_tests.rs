@@ -229,3 +229,21 @@ fn naming_one_login_with_a_file_of_several_accounts_is_refused_and_says_so() {
     let err = run_free(&s, Some(vec![account("A", "x", SEED_A), account("B", "y", SEED_B)]), &a).unwrap_err();
     assert!(err.contains("one account"), "{err}");
 }
+
+#[test]
+fn a_token_call_that_is_refused_as_a_whole_leaves_the_waiting_accounts_where_they_were() {
+    let s = store();
+    let target = login(&s, "Work VPN", &[], "https://vpn.example.net", "me");
+    let out = run_free(&s, Some(vec![account("Acme", "me", SEED_A), account("Beta", "me", SEED_B)]), &ask()).unwrap();
+    let token = out.token.expect("both wait");
+    let mut wrong = ask();
+    wrong.token = Some(token.clone());
+    wrong.entry = Some(target.clone());
+    assert!(run_free(&s, None, &wrong).unwrap_err().contains("one account"));
+    let mut right = ask();
+    right.token = Some(token);
+    right.place = vec![Place { id: "a0".into(), entry: Some(target), ..Place::default() }];
+    let placed = run_free(&s, None, &right).unwrap();
+    assert_eq!(placed.items.iter().map(|i| i.outcome).collect::<Vec<_>>(), ["added", "not placed"]);
+    assert!(placed.token.is_some(), "the account still waiting keeps its token");
+}

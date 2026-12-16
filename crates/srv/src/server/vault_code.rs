@@ -8,7 +8,9 @@
 //! history line (the agent and its reason) are the record. A file whose accounts are all in is deleted. A picture is decoded off
 //! the async workers with a time cap, so a picture that makes the decoder slow can't hold a handler.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use axum::extract::State;
@@ -28,6 +30,15 @@ type Auth = Option<agentmux_common::api_types::UiAutomationAuth>;
 
 /// The longest a picture or file may take to read.
 const READ_CAP: Duration = Duration::from_secs(15);
+/// How long a kept file is remembered for its token (the token itself is kept 15 minutes).
+const FILE_KEPT_MS: i64 = 20 * 60 * 1000;
+
+/// The file whose accounts a token holds, so the call that places the last of them can delete it: token -> (when, path).
+static FILES: LazyLock<Mutex<HashMap<String, (i64, PathBuf)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn files() -> MutexGuard<'static, HashMap<String, (i64, PathBuf)>> {
+    FILES.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
@@ -125,6 +136,7 @@ async fn add(state: &AppState, agent: &str, pane: &str, file: Option<String>, bo
     let uid = state.reactive_handler.get_agent(agent).and_then(|a| a.uid);
     let own_profile = uid.as_deref().map(|uid| format!("profile:{}", crate::backend::browser_profiles_store::agent_profile_id(uid)));
     let reason = history::require_reason(body.reason.as_deref()).unwrap_or_default();
+    let token_in = body.token.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
     let ask = Ask { agent: agent.to_string(), reason: reason.clone(), own_profile: own_profile.clone(), entry: body.entry, site: body.site, username: body.username, label: body.label, token: body.token, place: body.place, duplicate: body.duplicate };
     let store = state.identity_store.clone();
     let who = agent.to_string();
@@ -149,12 +161,28 @@ async fn add(state: &AppState, agent: &str, pane: &str, file: Option<String>, bo
     if changed {
         publish(state);
     }
-    let deleted = match path.filter(|_| outcome.file_is_spent()) {
+    // A call that places accounts a token holds deletes the file those accounts came from, when it places the last of them.
+    let path = path.or_else(|| token_in.as_ref().and_then(|t| files().get(t).map(|(_, p)| p.clone())));
+    let deleted = match path.clone().filter(|_| outcome.file_is_spent()) {
         Some(path) => tokio::task::spawn_blocking(move || std::fs::remove_file(path).is_ok()).await.unwrap_or(false),
         None => false,
     };
+    remember_file(token_in.as_deref(), outcome.token.as_deref(), path.as_ref().filter(|_| !deleted));
     let note = hold_sites(state, agent, uid.as_deref().unwrap_or_default(), &outcome, &reason, own_profile).await;
-    Ok(Json(answer(&outcome, file.is_some(), deleted, note)).into_response())
+    Ok(Json(answer(&outcome, path.is_some(), deleted, note)).into_response())
+}
+
+/// Keeps the path of a file whose accounts still wait under `now_token`, and forgets the one a spent token had.
+fn remember_file(spent_token: Option<&str>, now_token: Option<&str>, path: Option<&PathBuf>) {
+    let at = agentmux_common::time::now_ms();
+    let mut kept = files();
+    kept.retain(|_, (when, _)| at - *when < FILE_KEPT_MS);
+    if let Some(old) = spent_token.filter(|t| Some(*t) != now_token) {
+        kept.remove(old);
+    }
+    if let (Some(token), Some(path)) = (now_token, path) {
+        kept.insert(token.to_string(), (at, path.clone()));
+    }
 }
 
 /// Files each new login's held site as a sensitive request; says what became of them.

@@ -164,12 +164,16 @@ pub type Spend<'a> = &'a mut dyn FnMut(Act) -> Result<(), String>;
 /// one write for `spend`, so a file of many accounts is paced as many.
 pub fn run(store: &Store, found: Option<Vec<Parsed>>, ask: &Ask, spend: Spend) -> Result<Outcome, String> {
     let reason = history::require_reason(Some(&ask.reason))?;
+    let logins: Vec<VaultRow> = inspect::usable(store, Some(&ask.agent))?.into_iter().filter(|r| r.kind == "login").collect();
     let (work, mut items, token) = batch(found, ask)?;
     let names_one_login = [&ask.entry, &ask.site, &ask.username, &ask.label].iter().any(|v| given(v.as_deref()).is_some());
     if names_one_login && work.len() > 1 {
+        // The accounts a token held are put back: a refused call changes nothing.
+        if token.is_some() {
+            keep(token, &ask.agent, work);
+        }
         return Err("entry, site, username and label name one login, so they go with a file of one account: with several, place each by its id (call again with the token and place)".to_string());
     }
-    let logins: Vec<VaultRow> = inspect::usable(store, Some(&ask.agent))?.into_iter().filter(|r| r.kind == "login").collect();
     let alone = work.len() == 1;
     let mut out = Outcome::default();
     let mut left: Vec<Waiting> = Vec::new();
