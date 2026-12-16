@@ -9,7 +9,9 @@
 use super::sync_ops::with_ctx;
 use super::AppState;
 use crate::backend::storage::wan_identity;
-use crate::backend::vault::sharing;
+use crate::backend::user_sync::within::Identity;
+use crate::backend::vault::sync_record::Known;
+use crate::backend::vault::{seal, sharing, sync_pass};
 
 /// Turns LAN on for the Vault `vault_id` (Personal too: its collection gets an id of its own). Refuses a Vault that is not here
 /// or is already shared, and an install that does not hold the computer's sync lock, with a reason the person can read.
@@ -27,4 +29,33 @@ pub(crate) async fn turn_on_lan(state: &AppState, vault_id: &str) -> Result<(), 
     super::sync_loop::wake();
     super::sync_loop::knock_peers(state).await;
     Ok(())
+}
+
+/// One pass of the Vault's side of sync (`sync_pass`): what changed in the shared Vaults goes into the log, and what the rounds
+/// brought into it goes into the Vaults. Whether it changed anything: the loop looks at its peers again when it did. It does
+/// nothing before the Vault key has been read this run (a pass never asks the keychain), or on a machine that shares no Vault.
+pub(crate) async fn pass(state: &AppState) -> bool {
+    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return false };
+    let Some(key) = seal::cached() else { return false };
+    let store = state.identity_store.clone();
+    let done = tokio::task::spawn_blocking(move || -> Result<sync_pass::Pass, String> {
+        let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
+        let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+        let profiles = crate::backend::browser_profiles_store::profiles_file_path().and_then(|p| crate::backend::browser_profiles_store::read_profiles(&p).ok()).unwrap_or_default();
+        sync_pass::run(&store, &id, &key, &Known(&profiles), agentmux_common::time::now_ms())
+    })
+    .await;
+    match done {
+        Ok(Ok(pass)) => {
+            if pass.taken + pass.waiting > 0 || pass.changed() {
+                tracing::debug!(vaults = pass.vaults, taken = pass.taken, waiting = pass.waiting, written = pass.captured.written, ended = pass.captured.tombstoned, "sync: a pass over the shared Vaults");
+            }
+            pass.changed()
+        }
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "sync: a pass over the shared Vaults did not finish");
+            false
+        }
+        Err(_) => false,
+    }
 }

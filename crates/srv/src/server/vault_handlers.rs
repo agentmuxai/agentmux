@@ -96,6 +96,8 @@ pub(crate) fn publish(state: &AppState) {
 
 /// [`publish`] without the sign-in pages: for a change to an entry no sign-in page lists (an account's key).
 pub(crate) fn publish_change(broker: &crate::backend::mps::Broker) {
+    // A shared Vault's change is written into the sync log and offered to the person's other machines now.
+    super::remote_ops::sync_loop::wake();
     let event = crate::backend::mps_events::VaultEvent {
         requests: requests::requests().list(),
         uses: crate::backend::vault::uses::uses().list(),

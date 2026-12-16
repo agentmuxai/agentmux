@@ -64,7 +64,6 @@ fn knocked(install_id: &str) -> bool {
 
 /// Wakes the loop now: something here changed a collection, so its peers should hear of it within a second instead of
 /// at the next tick.
-#[allow(dead_code)]
 pub(crate) fn wake() {
     WAKE.notify_one();
 }
@@ -121,12 +120,16 @@ pub(crate) fn install(state: AppState) {
                 _ = WAKE.notified() => {}
             }
             if enabled(&state) {
+                // What changed in the shared Vaults is written into the log before the rounds, so they carry it; what the rounds bring
+                // is taken into the Vaults after them.
+                super::vault_share::pass(&state).await;
                 for (store, last) in stores.iter().zip(last.iter_mut()) {
                     // A store that holds no collection is left alone: the shared store is always looked at, as before.
                     if Arc::ptr_eq(store, &state.id_store) || sync_ops::has_sync_tables(store) {
                         sync_once(&state, store, last).await;
                     }
                 }
+                super::vault_share::pass(&state).await;
                 take_offers(&state, &mut asked).await;
             }
         }

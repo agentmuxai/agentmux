@@ -23,6 +23,7 @@ use crate::backend::user_sync::round::{sync_collection, CallError, Ended, PeerCa
 use crate::backend::user_sync::within::{within, Identity};
 use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_adapter::VaultSource;
+use crate::backend::vault::sync_pass::{self, Pass};
 use crate::backend::vault::sync_record::Known;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -85,6 +86,18 @@ impl Machine {
         let mut clock = Clock::new(&self.id);
         let mut signer = Signer { machine: &self.id, private: &self.private, clock: &mut clock };
         sync_capture::capture(&self.store, &mut signer, vault, &ring, &seal::test_key(), &Known(&[]), at).unwrap().written
+    }
+
+    /// One pass of the Vault's side of sync: what changed here into the log, and what the rounds brought into the Vault.
+    fn pass(&self, at: i64) -> Pass {
+        let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
+        sync_pass::run(&self.store, &me, &seal::test_key(), &Known(&[]), at).unwrap()
+    }
+
+    /// The label of the entry the Vault `vault` holds as `link`, if it is there.
+    fn label_in(&self, vault: &str, link: &str) -> Option<String> {
+        let id = self.store.vault_entry_of_link(link).unwrap()?;
+        self.store.vault_get_any(&id).unwrap().filter(|r| r.vault_id == vault).map(|r| r.label)
     }
 
     /// How many records of the collection this machine's log holds.
@@ -280,4 +293,49 @@ fn two_vaults_named_alike_arrive_under_names_that_say_where_from() {
     b.add_vault("vault-dddddddddddd", "Work (from gamerlove)");
     let arrival = b_joins(&a, &b, "gamerlove");
     assert_eq!(arrival.name, "Work (from gamerlove) 2", "the name is never one another Vault has");
+}
+
+#[test]
+fn what_a_pass_writes_and_a_round_brings_reaches_the_vault_on_the_other_machine_whatever_was_done() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
+    assert_eq!(a.pass(NOW).captured.written, 1, "the pass writes the entry into the log");
+    let arrival = b_joins(&a, &b, "gamerlove");
+
+    // The round brings the record into b's log, and the next pass puts it in the Vault there.
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.label_in(&arrival.vault_id, &record), None, "a round writes the log, not the Vault");
+    let taken = b.pass(NOW + 1);
+    assert_eq!(taken.taken, 1);
+    assert_eq!(b.label_in(&arrival.vault_id, &record).as_deref(), Some("Invoice provider key"));
+    assert!(!b.pass(NOW + 2).changed(), "what was taken is not written back as a change made here, and is not taken twice");
+
+    // A change on a follows on, as the entry's next value.
+    let mut edited = a.store.vault_get("entry-1").unwrap().unwrap();
+    edited.label = "Invoice provider key (live)".into();
+    a.store.vault_update(&edited).unwrap();
+    assert_eq!(a.pass(NOW + 10).captured.written, 1);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 11).taken, 1);
+    assert_eq!(b.label_in(&arrival.vault_id, &record).as_deref(), Some("Invoice provider key (live)"));
+    assert_eq!(b.pass(NOW + 12).captured.written, 0);
+
+    // A delete on a waits one round on b, in case the entry moved to another Vault, and then removes it.
+    a.store.vault_delete("entry-1").unwrap();
+    assert_eq!(a.pass(NOW + 20).captured.tombstoned, 1);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 21).waiting, 1);
+    assert_eq!(b.pass(NOW + 22).taken, 1);
+    assert_eq!(b.label_in(&arrival.vault_id, &record), None, "the entry is gone from b's Vault");
+}
+
+#[test]
+fn a_machine_that_shares_nothing_does_nothing_in_a_pass_and_makes_no_table() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    a.add_entry("entry-1", "Invoice provider key", WORK);
+    assert_eq!(a.pass(NOW), Pass::default());
+    let made: i64 = a.store.conn().lock().unwrap().query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'db_vault_sharing'", [], |r| r.get(0)).unwrap();
+    assert_eq!(made, 0);
 }
