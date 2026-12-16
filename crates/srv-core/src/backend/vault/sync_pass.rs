@@ -13,6 +13,8 @@
 //! The sync layer's own step holds the store's connection, and the take and the capture read and write the store: so each is
 //! done outside a step, and only the writing of the log is done inside one ([`sync_capture::write_prepared`]).
 
+use std::collections::BTreeSet;
+
 use rusqlite::Connection;
 
 use super::seal::Key;
@@ -21,7 +23,7 @@ use super::sync_capture::{self, Captured};
 use super::sync_record::Profiles;
 use super::sync_take::{Effect, Taker};
 use crate::backend::storage::store::Store;
-use crate::backend::user_sync::log::Signer;
+use crate::backend::user_sync::log::{self, Signer};
 use crate::backend::user_sync::members::Kind;
 use crate::backend::user_sync::seal::KeyRing;
 use crate::backend::user_sync::within::{within, Identity};
@@ -51,6 +53,8 @@ impl Pass {
 struct Member {
     sharing: Sharing,
     ring: KeyRing,
+    /// This machine holds its own writes to the collection (a peer holds more of them than it does).
+    held: bool,
 }
 
 fn has_table(conn: &Connection, name: &str) -> bool {
@@ -76,18 +80,21 @@ fn members(store: &Store, me: &Identity, now_ms: i64) -> Result<Vec<Member>, Str
             let here = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).is_some_and(|st| st.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine));
             if here {
                 let ring = ctx.keys.ring(&s.collection);
-                out.push(Member { sharing: s, ring });
+                let held = log::is_held(ctx.conn, &s.collection);
+                out.push(Member { sharing: s, ring, held });
             }
         }
         Ok(out)
     })?
 }
 
-/// Runs a pass. `key` is this machine's own Vault key, which opens the entries' values; `profiles` names the person's browser
+/// Runs a pass. `verified` names the collections a round with a peer has finished in since this machine started: what changed in a
+/// Vault is not written into its log before that, because a machine restored from a backup would write over sequences its peers
+/// already hold (`None` writes for every shared Vault). `key` is this machine's own Vault key, which opens the entries' values; `profiles` names the person's browser
 /// profiles here. `after_round` says that a round has run since the last pass of its kind: only then are the records the store
 /// could not take yet taken again, so a delete that waits one round (in case its entry moved to another Vault, whose record comes
 /// in a round) has had one. An error is the first one met, and what was done before it stays done.
-pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms: i64, after_round: bool) -> Result<Pass, String> {
+pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms: i64, after_round: bool, verified: Option<&BTreeSet<String>>) -> Result<Pass, String> {
     let shared = members(store, me, now_ms)?;
     let mut pass = Pass { vaults: shared.len(), ..Pass::default() };
     if shared.is_empty() {
@@ -95,8 +102,9 @@ pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now
     }
     // What changed here goes into the log first: the decision about a record that arrived was made against a log that does not
     // hold it, and a change made here is never overwritten by a record that came before it was written down.
+    let writing: Vec<&Member> = shared.iter().filter(|m| !m.held && verified.is_none_or(|v| v.contains(&m.sharing.collection))).collect();
     let mut prepared = Vec::new();
-    for m in &shared {
+    for m in &writing {
         prepared.push(sync_capture::prepare(store, &m.sharing.vault_id, key, profiles)?);
     }
     let written = within(store, me, false, now_ms, |ctx| {
@@ -104,7 +112,7 @@ pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
-        for (p, m) in prepared.iter().zip(&shared) {
+        for (p, m) in prepared.iter().zip(&writing) {
             let mut signer = Signer { machine: ctx.me.id, private: ctx.me.private, clock: ctx.clock };
             out.push(sync_capture::write_prepared(ctx.conn, &mut signer, &m.ring, p, ctx.now_ms)?);
         }

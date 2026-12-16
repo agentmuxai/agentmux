@@ -95,6 +95,12 @@ pub enum Refused {
     Gap { have: u64 },
     /// A head older than the one already accepted.
     Rollback,
+    /// A different record than the one held at this origin and sequence: the origin signed two (it was restored from a backup and wrote
+    /// again, or it is not honest). The one held stays; the refusal is recorded (`forks`).
+    Fork { origin: String, seq: u64 },
+    /// This machine holds its own writes to the collection until it has taken back what its peers hold of them (it looks restored from
+    /// a backup): a new record now would reuse a sequence the peers already hold.
+    Held,
 }
 
 #[derive(Debug)]
@@ -316,6 +322,52 @@ fn have(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<u
     Ok(n.unwrap_or(0) as u64)
 }
 
+const HOLD_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_hold (collection TEXT PRIMARY KEY, since_ms INTEGER NOT NULL)";
+const FORK_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_fork (
+        collection TEXT NOT NULL, origin TEXT NOT NULL, seq INTEGER NOT NULL, held_sig TEXT NOT NULL, got_sig TEXT NOT NULL, seen_ms INTEGER NOT NULL,
+        PRIMARY KEY (collection, origin, seq, got_sig)
+    )";
+
+/// Whether this machine holds its own writes to `collection` (see [`Refused::Held`]). A database that never held any has no table for it.
+pub fn is_held(conn: &Connection, collection: &str) -> bool {
+    conn.query_row("SELECT 1 FROM db_sync_hold WHERE collection = ?1", params![collection], |_| Ok(())).is_ok()
+}
+
+/// Holds this machine's own writes to `collection` until [`release`] (a peer holds more of them than it does).
+pub fn hold(conn: &Connection, collection: &str, now_ms: i64) -> rusqlite::Result<()> {
+    conn.execute(HOLD_TABLE, [])?;
+    conn.execute("INSERT OR IGNORE INTO db_sync_hold (collection, since_ms) VALUES (?1, ?2)", params![collection, now_ms])?;
+    Ok(())
+}
+
+/// Lets this machine write to `collection` again.
+pub fn release(conn: &Connection, collection: &str) -> rusqlite::Result<()> {
+    if conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_sync_hold'", [], |_| Ok(())).is_ok() {
+        conn.execute("DELETE FROM db_sync_hold WHERE collection = ?1", params![collection])?;
+    }
+    Ok(())
+}
+
+/// Records a second record signed for a place the log already holds one: who, where, the signature of each and when it was first seen.
+fn record_fork(conn: &Connection, h: &Header, held_sig: &str, got_sig: &str, now_ms: i64) -> rusqlite::Result<()> {
+    conn.execute(FORK_TABLE, [])?;
+    conn.execute(
+        "INSERT OR IGNORE INTO db_sync_fork (collection, origin, seq, held_sig, got_sig, seen_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![h.collection, h.origin, h.seq as i64, held_sig, got_sig, now_ms],
+    )?;
+    Ok(())
+}
+
+/// The forks recorded for `collection`: the origin, the sequence and when it was first seen, oldest first.
+pub fn forks(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, u64, i64)>> {
+    if conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_sync_fork'", [], |_| Ok(())).is_err() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare("SELECT origin, seq, seen_ms FROM db_sync_fork WHERE collection = ?1 ORDER BY seen_ms, origin, seq")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get(2)?)))?;
+    rows.collect()
+}
+
 /// What this machine holds: the highest sequence of each origin.
 pub fn vector(conn: &Connection, collection: &str) -> rusqlite::Result<Vector> {
     let mut stmt = conn.prepare("SELECT origin, MAX(seq) FROM db_sync_log WHERE collection = ?1 GROUP BY origin")?;
@@ -441,6 +493,9 @@ pub fn append_local_with(
     seal: impl FnOnce(&SealAt) -> Result<Vec<u8>, String>,
 ) -> Result<Record, SyncError> {
     let epoch = collection_epoch(conn, collection)?.ok_or(Refused::UnknownCollection)?;
+    if is_held(conn, collection) {
+        return Err(Refused::Held.into());
+    }
     if let Some(held) = max_version(conn, collection)? {
         signer.clock.raise(&held);
     }
@@ -499,7 +554,14 @@ pub fn apply_remote(
     rec.verify(key).map_err(Refused::Bad)?;
     let held = have(conn, &h.collection, &h.origin)?;
     if h.seq <= held {
-        return Ok(Outcome::Duplicate);
+        // The same record again changes nothing; a different one at a place already held is a fork, refused and recorded.
+        return match get(conn, &h.collection, &h.origin, h.seq)? {
+            Some(stored) if stored.sig != rec.sig => {
+                record_fork(conn, h, &stored.sig, &rec.sig, now_ms)?;
+                Err(Refused::Fork { origin: h.origin.clone(), seq: h.seq }.into())
+            }
+            _ => Ok(Outcome::Duplicate),
+        };
     }
     if h.seq > held + 1 {
         return Err(Refused::Gap { have: held }.into());

@@ -504,3 +504,41 @@ fn a_record_over_the_size_cap_cannot_be_made() {
     };
     assert!(Record::sign(&a.private, header, vec![0; 8]).is_none());
 }
+
+#[test]
+fn a_different_record_at_a_place_already_held_is_refused_and_recorded_and_the_same_one_is_not() {
+    let mut a = machine("a", 1);
+    let b = machine("b", 2);
+    let first = a.write("card", "v1", NOW);
+    let all = pins(&[&a, &b]);
+    let mut clock = Clock::new("b");
+    assert_eq!(log::apply_remote(&b.conn, &first, &all, &mut clock, NOW, &NewestWins).unwrap(), Outcome::Applied);
+    // The same machine, restored from a backup that held nothing, wrote something else at the same place.
+    let mut restored = machine("a", 1);
+    let other = restored.write("card", "v2", NOW + 5);
+    assert_eq!((other.header.origin.as_str(), other.header.seq), ("a", 1));
+    assert_eq!(refused(log::apply_remote(&b.conn, &other, &all, &mut clock, NOW + 10, &NewestWins)), Refused::Fork { origin: "a".into(), seq: 1 });
+    assert_eq!(refused(log::apply_remote(&b.conn, &other, &all, &mut clock, NOW + 20, &NewestWins)), Refused::Fork { origin: "a".into(), seq: 1 });
+    assert_eq!(b.state("card").as_deref(), Some("v1"), "the record held stays");
+    assert_eq!(log::forks(&b.conn, COLLECTION).unwrap(), vec![("a".to_string(), 1, NOW + 10)], "recorded once, when it was first seen");
+    assert_eq!(log::apply_remote(&b.conn, &first, &all, &mut clock, NOW + 30, &NewestWins).unwrap(), Outcome::Duplicate, "the record held is still a duplicate");
+}
+
+#[test]
+fn a_machine_that_holds_its_writes_writes_nothing_until_it_lets_them_go() {
+    let mut a = machine("a", 1);
+    a.write("card", "v1", NOW);
+    log::hold(&a.conn, COLLECTION, NOW).unwrap();
+    assert!(log::is_held(&a.conn, COLLECTION));
+    let mut signer = Signer { machine: &a.id, private: &a.private, clock: &mut a.clock };
+    let held = log::append_local(&a.conn, &mut signer, COLLECTION, "card", b"v2".to_vec(), false, NOW + 1);
+    assert!(matches!(held, Err(SyncError::Refused(Refused::Held))), "{held:?}");
+    log::release(&a.conn, COLLECTION).unwrap();
+    assert!(!log::is_held(&a.conn, COLLECTION));
+    assert_eq!(a.write("card", "v2", NOW + 2).header.seq, 2);
+    // A database that never held anything has no table for it, and asking makes none.
+    let fresh = machine("c", 3);
+    assert!(!log::is_held(&fresh.conn, COLLECTION));
+    log::release(&fresh.conn, COLLECTION).unwrap();
+    assert!(log::forks(&fresh.conn, COLLECTION).unwrap().is_empty());
+}

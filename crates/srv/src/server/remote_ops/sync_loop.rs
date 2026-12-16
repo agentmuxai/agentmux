@@ -12,7 +12,7 @@
 //! one step at a time (never across a call to the peer), so this machine keeps answering the peer's own requests
 //! while its round is running.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -113,6 +113,9 @@ pub(crate) fn install(state: AppState) {
         let mut last: Vec<HashMap<(String, String), Last>> = stores.iter().map(|_| HashMap::new()).collect();
         // When each machine on the LAN was last asked what Vaults it offers.
         let mut asked: HashMap<String, Instant> = HashMap::new();
+        // The collections a round with a peer has finished in since this machine started: a Vault's changes are written into its log only
+        // after one, so a machine restored from a backup does not write over sequences its peers hold.
+        let mut verified: BTreeSet<String> = BTreeSet::new();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -125,17 +128,17 @@ pub(crate) fn install(state: AppState) {
                 let vaults = sync_ops::vault_sync_on(&state);
                 // What changed in the shared Vaults is written into the log before the rounds, so they carry it; what the rounds bring
                 // is taken into the Vaults after them.
-                if vaults && super::vault_share::pass(&state, false).await {
+                if vaults && super::vault_share::pass(&state, false, &verified).await {
                     WAKE.notify_one();
                 }
                 for (store, last) in stores.iter().zip(last.iter_mut()) {
                     // A store that holds no collection is left alone: the shared store is always looked at, as before.
                     if Arc::ptr_eq(store, &state.id_store) || sync_ops::has_sync_tables(store) {
-                        sync_once(&state, store, last).await;
+                        sync_once(&state, store, last, &mut verified).await;
                     }
                 }
                 // A change the pass writes here reaches the peers at the next look, which this makes the next moment.
-                if vaults && super::vault_share::pass(&state, true).await {
+                if vaults && super::vault_share::pass(&state, true, &verified).await {
                     WAKE.notify_one();
                 }
                 if vaults {
@@ -233,7 +236,7 @@ fn seen_on_lan(state: &AppState) -> Vec<Seen> {
         .collect()
 }
 
-async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(String, String), Last>) {
+async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(String, String), Last>, verified: &mut BTreeSet<String>) {
     let Some(slug) = fleet_sync::signer(state) else { return };
     let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return };
     let store = store.clone();
@@ -262,6 +265,9 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
         match done {
             Some(r) => {
                 report(&target, &r);
+                if matches!(r.ended, Ended::Synced) {
+                    verified.insert(target.collection.clone());
+                }
                 last.insert(key, remember(&r, &target.fingerprint, Instant::now()));
             }
             None => {
