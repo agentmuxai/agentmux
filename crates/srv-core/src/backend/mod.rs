@@ -360,6 +360,9 @@ pub mod quiet_remote;
 pub mod urgent_asks;
 /// A turn marked by a message that needs the person cannot make dangerous calls until the person answers.
 pub mod turn_gate;
+/// What the person sees of that, and the answers they give: the calls that wait, Allow once, Don't allow, Clear the mark.
+pub mod turn_gate_panel;
+pub mod turn_gate_rows;
 pub mod note_outbox;
 
 pub use oref::ORef;

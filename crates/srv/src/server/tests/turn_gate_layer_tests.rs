@@ -95,3 +95,53 @@ async fn the_person_speaking_in_the_pane_lifts_it() {
     turn_gate::person_spoke("gate-layer-block-5", &crate::backend::message_origin::MessageOrigin::user());
     assert_eq!(status(app(), Method::POST, "/api/v1/agent/delete").await, StatusCode::OK);
 }
+
+async fn call(app: Router, body: &str) -> StatusCode {
+    let req = Request::builder().method(Method::POST).uri("/api/v1/agent/delete").header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+    app.oneshot(req).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn a_refused_call_waits_on_the_agents_panel_in_words() {
+    let state = state_with_agent("gate-layer-uid-6", "gate-layer-block-6");
+    turn_gate::mark("gate-layer-block-6", "a-sender", "network-claimed", "m6", 1);
+    let app = || router(&state, Some("gate-layer-uid-6"), true);
+    assert_eq!(call(app(), r#"{"agent_id":"korp"}"#).await, StatusCode::FORBIDDEN);
+    assert_eq!(call(app(), r#"{"agent_id":"korp"}"#).await, StatusCode::FORBIDDEN);
+    let view = turn_gate_panel::view("gate-layer-block-6");
+    assert_eq!((view.status, view.from.as_str(), view.trust.as_str()), ("marked", "a-sender", "network-claimed"));
+    assert_eq!(view.calls.len(), 1, "the same call twice is one line");
+    assert_eq!((view.calls[0].row.as_str(), view.calls[0].count), ("Agents.delete", 2));
+    assert!(view.calls[0].summary.contains("agent_id=korp"), "{:?}", view.calls[0]);
+}
+
+#[tokio::test]
+async fn an_allow_lets_that_one_call_through_once_and_not_another() {
+    let state = state_with_agent("gate-layer-uid-7", "gate-layer-block-7");
+    turn_gate::mark("gate-layer-block-7", "a-sender", "network-claimed", "m7", 1);
+    let app = || router(&state, Some("gate-layer-uid-7"), true);
+    assert_eq!(call(app(), r#"{"agent_id":"korp"}"#).await, StatusCode::FORBIDDEN);
+    let id = turn_gate_panel::view("gate-layer-block-7").calls[0].id.clone();
+    assert_eq!(turn_gate_panel::answer("gate-layer-block-7", turn_gate_panel::Answer::Allow, &id, agentmux_common::time::now_ms_u64()), "answered");
+    assert_eq!(call(app(), r#"{"agent_id":"clamk"}"#).await, StatusCode::FORBIDDEN, "a changed argument is another call");
+    assert_eq!(call(app(), r#"{"agent_id":"korp"}"#).await, StatusCode::OK, "the call the person allowed");
+    assert_eq!(call(app(), r#"{"agent_id":"korp"}"#).await, StatusCode::FORBIDDEN, "once");
+    assert!(turn_gate::mark_of("gate-layer-block-7").is_some(), "allow does not lift the mark");
+}
+
+#[tokio::test]
+async fn a_call_too_large_to_show_is_refused_and_listed_nowhere() {
+    let state = state_with_agent("gate-layer-uid-8", "gate-layer-block-8");
+    turn_gate::mark("gate-layer-block-8", "a-sender", "network-claimed", "m8", 1);
+    let big = format!(r#"{{"agent_id":"{}"}}"#, "a".repeat(MAX_BODY + 1));
+    assert_eq!(call(router(&state, Some("gate-layer-uid-8"), true), &big).await, StatusCode::FORBIDDEN);
+    assert!(turn_gate_panel::view("gate-layer-block-8").calls.is_empty());
+}
+
+#[tokio::test]
+async fn in_shadow_nothing_is_put_on_a_panel() {
+    let state = state_with_agent("gate-layer-uid-9", "gate-layer-block-9");
+    turn_gate::mark("gate-layer-block-9", "a-sender", "network-claimed", "m9", 1);
+    assert_eq!(call(router(&state, Some("gate-layer-uid-9"), false), r#"{"agent_id":"korp"}"#).await, StatusCode::OK);
+    assert!(turn_gate_panel::view("gate-layer-block-9").calls.is_empty());
+}

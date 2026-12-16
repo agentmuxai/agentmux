@@ -1944,6 +1944,10 @@
             "method": "TowerSampleCommand"
         },
         {
+            "command": "turn.gate.answer",
+            "method": "TurnGateAnswerCommand"
+        },
+        {
             "command": "unlinkagentidentity",
             "method": "UnlinkAgentIdentityCommand",
             "optionalFields": [

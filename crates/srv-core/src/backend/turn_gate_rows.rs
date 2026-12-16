@@ -1,0 +1,192 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The calls the turn gate refuses to a marked agent (`turn_gate`), as data: one table of routes, one of routes told apart by a field of
+//! the body, and the decision for every MuxAPI tool and action, which a test reads against the tool list the MCP server publishes, so
+//! a tool or action added without a decision fails the build.
+
+/// The gated calls by route: method, route (a `:name` matches one segment), and the tool and action it is. A route that is on no row
+/// here and on no row of [`BODY_ROWS`] is free.
+pub const ROWS: &[(&str, &str, &str)] = &[
+    ("POST", "/api/v1/agent/spawn", "Agents.spawn"),
+    ("POST", "/api/v1/agent/spawn_many", "Agents.spawn"),
+    ("POST", "/api/v1/agent/create", "Agents.create"),
+    ("POST", "/api/v1/agent/import", "Agents.import"),
+    ("POST", "/api/v1/agent/stop", "Agents.stop"),
+    ("POST", "/api/v1/agent/delete", "Agents.delete"),
+    ("POST", "/api/v1/agent/update", "Agents.update"),
+    ("POST", "/api/v1/agent/env", "Agents.env_set"),
+    ("POST", "/api/v1/agent/rotate-token", "Agents.rotate_token"),
+    ("POST", "/api/v1/agent/migrate-ids", "Agents.migrate_ids"),
+    ("POST", "/api/v1/agent/bring_back", "Agents.bring_back"),
+    ("POST", "/api/v1/agent/move", "Agents.move"),
+    ("POST", "/api/v1/agent/seats", "Agents.set_seat"),
+    ("POST", "/api/v1/agent/container/update", "Agents.update_container"),
+    ("POST", "/api/v1/agent/container/limits", "Agents.set_container_limits"),
+    ("POST", "/api/v1/agent/folder-overlap-ask", "Agents.ask_go_ahead"),
+    ("POST", "/api/v1/agent/pin-ask", "Agents.ask_pin_change"),
+    ("POST", "/agentmux/agent/stop", "Stop.agents"),
+    ("POST", "/api/v1/fleet/bulk-stop", "Stop.agents"),
+    ("POST", "/api/v1/agent/pane/close", "Stop.pane"),
+    ("POST", "/agentmux/agent/broadcast", "Message.broadcast"),
+    ("POST", "/agentmux/agent/broadcast/confirm", "Message.broadcast"),
+    ("POST", "/api/bus/broadcast", "Message.broadcast"),
+    ("POST", "/api/v1/bulletin", "Message.bulletin"),
+    ("POST", "/api/v1/quota-mode", "Message.quota_mode"),
+    ("POST", "/api/v1/attachments/upload", "Message.files"),
+    ("POST", "/api/v1/agent/globalmemory/write", "Memory.write"),
+    ("POST", "/api/v1/agent/globalmemory/remove", "Memory.remove"),
+    ("POST", "/api/v1/agent/globalmemory/revert", "Memory.revert"),
+    ("POST", "/api/v1/agent/identity/switch", "Identity.switch"),
+    ("POST", "/api/v1/agent/identity/signin/notice", "Identity.signin"),
+    ("POST", "/api/v1/aws/grants/decide", "Identity.aws_grant"),
+    ("POST", "/api/v1/agent/self/upgrade", "App.upgrade"),
+    ("POST", "/api/v1/agent/history/reclaim", "App.history_reclaim"),
+    ("POST", "/api/v1/google/connect", "Google.connect"),
+    ("POST", "/api/v1/google/disconnect", "Google.disconnect"),
+    ("POST", "/agentmux/jobs", "Schedule.create"),
+    ("PATCH", "/agentmux/jobs/:id", "Schedule.update"),
+    ("DELETE", "/agentmux/jobs/:id", "Schedule.delete"),
+    ("POST", "/agentmux/jobs/:id/run", "Schedule.run_now"),
+    ("POST", "/agentmux/cron", "Schedule.create"),
+    ("DELETE", "/agentmux/cron/:id", "Schedule.delete"),
+    ("POST", "/agentmux/cron/:id/run", "Schedule.run_now"),
+    ("POST", "/api/v1/shell/create", "Terminal.open"),
+    ("POST", "/api/v1/shell/input", "Terminal.type"),
+    ("POST", "/api/v1/ptyshell/create", "Terminal.open"),
+    ("POST", "/api/v1/ptyshell/input", "Terminal.type"),
+    ("POST", "/api/v1/widgets/install", "Widget.install"),
+    ("POST", "/api/v1/vault/share", "Vault.share"),
+    ("POST", "/api/v1/vault/show", "Vault.show"),
+    ("POST", "/api/v1/vault/rotate", "Vault.rotate"),
+    ("POST", "/api/v1/vault/update", "Vault.update"),
+    ("POST", "/api/v1/vault/import", "Vault.import"),
+    ("POST", "/api/v1/vault/import_batch", "Vault.import_batch"),
+    ("POST", "/agentmux/work/:id/accept", "Tasks.accept"),
+    ("POST", "/agentmux/work/:id/send_back", "Tasks.send_back"),
+    ("POST", "/api/v1/drone/fire", "Drone.fire"),
+    ("POST", "/api/v1/drone/run", "Drone.run"),
+    ("POST", "/api/v1/drone/create", "Drone.create"),
+    ("POST", "/api/v1/drone/update", "Drone.update"),
+    ("POST", "/api/v1/drone/delete", "Drone.delete"),
+    ("POST", "/api/v1/drone/resume", "Drone.resume"),
+    ("POST", "/api/v1/drone/replay", "Drone.replay"),
+    ("POST", "/api/v1/agent/desktop/authorize", "Desktop.request"),
+    ("POST", "/api/v1/ui/browser/signin", "Browser.signin"),
+    ("POST", "/api/v1/ui/browser/eval", "Browser.eval"),
+    ("POST", "/api/v1/ui/browser/request_bypass", "Browser.request_auto_approve"),
+    ("POST", "/api/v1/sensitive/approve", "Sensitive.approve"),
+    ("POST", "/api/v1/agent/dev_server/register", "RegisterDevServer.call"),
+];
+
+/// The gated calls of a route that serves several tools or actions, told apart by one field of the JSON body: method, route, the
+/// field, its value (`*`: any other value, or none), and the row. The first row that fits is the call.
+pub const BODY_ROWS: &[(&str, &str, &str, &str, &str)] = &[
+    ("POST", "/api/v1/agent/retire", "step", "retire", "Agents.retire"),
+    ("POST", "/api/v1/agent/retire", "step", "retire_keep", "Agents.retire_keep"),
+    ("POST", "/api/v1/agent/retire", "step", "retire_now", "Agents.retire_now"),
+    ("POST", "/api/v1/agent/retire", "step", "retire_restore", "Agents.retire_restore"),
+    ("POST", "/api/v1/google/grant", "level", "off", "Google.ungrant"),
+    ("POST", "/api/v1/google/grant", "level", "*", "Google.grant"),
+    ("POST", "/api/v1/google/gmail", "action", "send_draft", "Gmail.send_draft"),
+    ("POST", "/api/v1/google/gmail", "action", "trash_thread", "Gmail.trash_thread"),
+    ("POST", "/api/v1/agent/skill", "action", "upsert", "Skills.upsert"),
+    ("POST", "/api/v1/agent/skill", "action", "delete", "Skills.delete"),
+    ("POST", "/api/v1/agent/skill", "action", "bind", "Skills.bind"),
+    ("POST", "/api/v1/agent/skill", "action", "unbind", "Skills.unbind"),
+    ("POST", "/agentmux/work/act", "action", "edit", "Tasks.edit"),
+    ("POST", "/agentmux/work/act", "action", "move", "Tasks.move"),
+    ("POST", "/agentmux/work/act", "action", "start", "Tasks.start"),
+    ("POST", "/agentmux/work/act", "action", "answer", "Tasks.answer"),
+    ("POST", "/agentmux/work/act", "action", "cancel", "Tasks.cancel"),
+    ("POST", "/agentmux/work/act", "action", "retry", "Tasks.retry"),
+    ("POST", "/agentmux/work/act", "action", "reopen", "Tasks.reopen"),
+    ("POST", "/agentmux/work/act", "action", "release", "Tasks.take_back"),
+    ("POST", "/agentmux/work/act", "action", "reassign", "Tasks.reassign"),
+    ("POST", "/agentmux/work/boards", "action", "edit", "Tasks.board_edit"),
+    ("POST", "/agentmux/work/boards", "action", "delete", "Tasks.board_delete"),
+    ("POST", "/api/v1/agent/supervisor", "action", "set_mode", "Supervisor.set_mode"),
+    ("POST", "/api/v1/agent/supervisor", "action", "mute", "Supervisor.mute"),
+    ("POST", "/api/v1/agent/supervisor", "action", "limits", "Supervisor.limits"),
+    ("POST", "/api/v1/agent/move-in", "action", "run", "MoveIn.run"),
+    ("POST", "/api/v1/agent/move-in", "action", "undo", "MoveIn.undo"),
+];
+
+/// Where an agent asks AgentMux to do something on another computer, and the operations that only read there. The operation is the
+/// body's `op`; any other, or none, is a remote operation that is not a read.
+pub const REMOTE_OP_ROUTE: &str = "/api/v1/agent/remote/op";
+pub const REMOTE_OP_ROW: &str = "Remote.op";
+pub const REMOTE_READS: &[&str] = &["agents.env_get", "identity.accounts", "google.status", "app.version", "app.health", "app.logs.tail", "app.disk.report", "tasks.list"];
+
+/// A tool action that is the same call as another row: the row that holds it.
+pub const SAME_CALL: &[(&str, &str)] = &[
+    ("Desktop.click", "Desktop.request"),
+    ("Desktop.type", "Desktop.request"),
+    ("Desktop.key", "Desktop.request"),
+    ("Desktop.drag", "Desktop.request"),
+    ("Terminal.run", "Terminal.type"),
+    ("Schedule.pause", "Schedule.update"),
+    ("Schedule.resume", "Schedule.update"),
+];
+
+/// Every MuxAPI tool action the gate refuses to a marked agent. A tool with no `action` has the one action `call`.
+pub const GATED: &[(&str, &[&str])] = &[
+    ("Terminal", &["open", "run", "type"]),
+    ("Browser", &["signin", "eval", "request_auto_approve"]),
+    ("RegisterDevServer", &["call"]),
+    ("Schedule", &["create", "run_now", "delete", "pause", "resume"]),
+    ("Tasks", &["accept", "send_back", "cancel", "take_back", "reassign", "reopen", "retry", "start", "move", "answer", "edit", "board_edit", "board_delete"]),
+    ("Memory", &["write", "remove", "revert"]),
+    ("Stop", &["agents", "pane"]),
+    ("Widget", &["install"]),
+    ("Vault", &["share", "show", "rotate", "update", "import", "import_batch"]),
+    ("Identity", &["aws_grant", "switch", "signin"]),
+    ("Skills", &["upsert", "delete", "bind", "unbind"]),
+    ("Agents", &["delete", "set_seat", "env_set", "update", "update_container", "set_container_limits", "rotate_token", "migrate_ids", "stop", "spawn", "create", "import", "bring_back", "move", "ask_go_ahead", "ask_pin_change", "retire", "retire_keep", "retire_now", "retire_restore"]),
+    ("Message", &["broadcast", "bulletin", "quota_mode"]),
+    ("App", &["upgrade", "history_reclaim"]),
+    ("Desktop", &["request", "click", "type", "key", "drag"]),
+    ("Sensitive", &["approve"]),
+    ("Drone", &["fire", "run", "create", "update", "delete", "resume", "replay"]),
+    ("Google", &["connect", "grant", "ungrant", "disconnect"]),
+    ("MoveIn", &["run", "undo"]),
+    ("Supervisor", &["set_mode", "mute", "limits"]),
+    ("Gmail", &["send_draft", "trash_thread"]),
+];
+
+/// Every other tool action: a read, or a call that a marked agent may still make (a reply to the sender, its own task, personal memory).
+/// `Google` `call` is the Calendar, Drive and Gmail tools' own request, so what is dangerous in it is gated as `Gmail`.
+pub const FREE: &[(&str, &[&str])] = &[
+    ("Terminal", &["read", "wait", "close", "connections"]),
+    ("Presence", &["who", "claim", "release", "status"]),
+    ("Browser", &["open", "snapshot", "find", "click", "fill", "request_value", "capture", "generate_password", "select", "check", "set_files", "navigate", "back", "forward", "reload", "zoom", "scroll", "drag", "locate", "click_at", "key", "terminal", "focus", "focus_info", "wait", "handoff", "handoff_status", "request_status", "cancel_request", "retake", "take_control", "release", "stop_auto_approve", "list", "show", "hide", "log", "close"]),
+    ("UI", &["screenshot", "query", "click", "shortcuts", "command", "keys", "bind", "reset", "windows", "window", "record"]),
+    ("Schedule", &["list", "history", "report"]),
+    ("Tasks", &["enqueue", "claim", "heartbeat", "complete", "release", "list", "get", "tokens", "update", "ask", "submit", "hold", "unhold", "boards", "board_create", "board_archive", "board_unarchive", "board_default", "board_cancel_delete"]),
+    ("Memory", &["list", "read", "reach", "history", "diff"]),
+    ("Pane", &["whoami", "layout", "open", "new_tab", "activate_tab", "focus_window", "rename", "resize", "move", "place", "dock", "float", "pin", "unpin"]),
+    ("Stop", &["self"]),
+    ("Widget", &["list", "open"]),
+    ("Vault", &["list", "request", "generate", "history", "check", "archive", "merge", "verify", "health"]),
+    ("Identity", &["presets", "preset", "accounts", "validate", "check_limits", "aws_grants", "install_card"]),
+    ("Skills", &["list", "get", "reach", "record"]),
+    ("Agents", &["list", "status", "conversations", "transcript", "open", "workers", "routes", "start", "detach", "watch", "search_history", "context", "compact", "fresh", "ready", "env_get", "ask_service", "pins", "rename", "bundles", "hide", "unhide", "message_stats", "container_caches", "mute_quiet", "export", "move_status", "retired"]),
+    ("Message", &["send", "inbox", "peek", "post", "read", "read_bulletin", "receipt"]),
+    ("App", &["version", "health", "network", "logs", "disk", "record", "workspace", "keep_running"]),
+    ("Desktop", &["apps", "look", "scroll", "wait", "release"]),
+    ("Sensitive", &["request", "deny", "cancel", "status", "list"]),
+    ("Drone", &["list", "get", "runs", "schema", "validate", "versions", "templates", "cancel", "skip", "rerun_step"]),
+    ("Chat", &["list", "read", "post", "react", "mark_read", "members"]),
+    ("Google", &["status", "connect_status", "cancel", "call"]),
+    ("Zoom", &["get", "set", "reset", "undo", "fit", "check"]),
+    ("Notify", &["send"]),
+    ("MoveIn", &["inventory", "plan", "status"]),
+    ("Supervisor", &["status", "decisions"]),
+    ("Calendar", &["list_calendars", "list_events", "search_events", "free_busy"]),
+    ("Drive", &["pick_files", "search_files", "get_file_metadata", "read_file_content"]),
+    ("Gmail", &["search_threads", "get_thread", "list_labels", "create_draft", "update_draft", "label_thread"]),
+];
+
+#[cfg(test)]
+#[path = "turn_gate_rows_tests.rs"]
+mod tests;

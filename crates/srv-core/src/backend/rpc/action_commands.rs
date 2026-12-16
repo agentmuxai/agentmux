@@ -263,6 +263,7 @@ pub const ALWAYS: &[&str] = &[
     "tooldecision",
     "tower.forget",
     "tower.pair",
+    "turn.gate.answer",
     "undoagentendpoint",
     "unlinkagentidentity",
     "updateagent",
