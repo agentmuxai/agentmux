@@ -32,7 +32,7 @@ const MAX_BASE64: usize = 14 * 1024 * 1024;
 
 /// The pixels of a canvas or an `img` as a PNG data URL, drawn in the isolated world, or `fallback` when the page's own
 /// rules (a picture of another site) or the kind of element do not allow it.
-const DRAW: &str = r#"function () {
+const DRAW: &str = r##"function () {
   const el = this.nodeType === 1 ? this : this.parentElement;
   if (!el) return { error: "that element is not on the page" };
   const MAX = 4096, PIXELS = 16000000;
@@ -59,16 +59,16 @@ const DRAW: &str = r#"function () {
     return { fallback: true };
   }
   return { fallback: true };
-}"#;
+}"##;
 
 /// Brings the element into view and says where it is on the page (CSS pixels from the page's top left corner).
-const WHERE: &str = r#"function () {
+const WHERE: &str = r##"function () {
   const el = this.nodeType === 1 ? this : this.parentElement;
   if (!el) return { error: "that element is not on the page" };
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const r = el.getBoundingClientRect();
   return { x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height };
-}"#;
+}"##;
 
 /// `POST /agentmux/browser/capture_qr`.
 pub async fn capture_qr_route(State(state): State<Arc<AppState>>, Json(req): Json<CaptureReq>) -> (axum::http::StatusCode, Json<ApiResponse<Captured>>) {
