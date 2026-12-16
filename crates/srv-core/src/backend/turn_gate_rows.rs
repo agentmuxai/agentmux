@@ -197,7 +197,7 @@ pub const FREE: &[(&str, &[&str])] = &[
     ("Zoom", &["get", "set", "reset", "undo", "fit", "check"]),
     ("Notify", &["send"]),
     ("MoveIn", &["inventory", "plan", "status"]),
-    ("Supervisor", &["status", "decisions"]),
+    ("Supervisor", &["status", "decisions", "health"]),
     ("Calendar", &["list_calendars", "list_events", "search_events", "free_busy"]),
     ("Drive", &["pick_files", "search_files", "get_file_metadata", "read_file_content"]),
     ("Gmail", &["search_threads", "get_thread", "list_labels", "create_draft", "update_draft", "label_thread"]),
