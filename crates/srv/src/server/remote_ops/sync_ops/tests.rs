@@ -392,11 +392,40 @@ async fn while_vault_sync_is_off_a_machine_is_offered_nothing_and_a_knock_is_not
     assert_eq!(offered["offers"], json!([]));
 }
 
-#[test]
-fn while_vault_sync_is_off_a_vault_is_not_turned_on_and_nothing_is_made_for_it() {
+/// Rows in a table of the sync layer in the identity store: none when the table was never made.
+fn sync_rows(state: &AppState, table: &str) -> i64 {
+    let conn = state.identity_store.conn().lock().unwrap();
+    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap_or(0)
+}
+
+/// Every way a Vault's collection or key could start on a computer while Vault sync is off: the person's switch, a Vault made or
+/// changed here, and what a peer can send (an offer, a join, a record, a key request, a chain). None leaves a collection, a key,
+/// a log row or a sharing row; the sync layer's tables are not even made.
+#[tokio::test]
+async fn while_vault_sync_is_off_no_path_makes_a_collection_a_key_or_a_log_row_for_a_vault() {
     let state = with_two_stores();
     set_vault_sync(&state, false);
+    let who = caller(&peer().subject.id);
+    let p = peer();
+    // The person's switch.
     let refused = super::super::vault_share::turn_on_lan(&state, "vault-w").unwrap_err();
     assert!(refused.contains("not turned on"), "{refused}");
-    assert!(!has_sync_tables(&state.identity_store), "no table, no collection and no key was made");
+    // A Vault made here and changed here (a change wakes the loop, which does nothing while this is off).
+    let made = crate::backend::vault::vaults::create(&state.identity_store, "Work", crate::backend::vault::vaults::VaultAgents::All).unwrap();
+    assert!(crate::backend::vault::vaults::list(&state.identity_store).unwrap().iter().any(|v| v.id == made.id));
+    super::super::sync_loop::wake();
+    // What a peer can send for a collection it names, whether or not this machine holds one.
+    assert_eq!(offers(&state, &who, json!({ "knock": true })).await.unwrap()["offers"], json!([]));
+    assert_eq!(hello(&state, &who, json!({ "collections": ["vsync-x"] })).await.unwrap()["held"], json!([]));
+    let ask = json!({ "collection": "vsync-x", "subject": p.subject });
+    assert!(join(&state, &who, ask).await.is_err());
+    assert!(push(&state, &who, json!({ "collection": "vsync-x", "records": [] })).await.is_err());
+    assert!(pull(&state, &who, json!({ "collection": "vsync-x", "vector": {}, "limit": 10 })).await.is_err());
+    assert!(super::keys(&state, &who, json!({ "collection": "vsync-x", "have": [] })).await.is_err());
+    assert!(members(&state, &who, json!({ "collection": "vsync-x", "have_n": 0, "offered": [] })).await.is_err());
+    // Nothing of a Vault's sync exists: no collection, key, log row or sharing row, and the sync layer's tables were never made.
+    assert!(!has_sync_tables(&state.identity_store));
+    for table in ["db_sync_collections", "db_sync_keys", "db_sync_log", "db_vault_sharing"] {
+        assert_eq!(sync_rows(&state, table), 0, "{table}");
+    }
 }
