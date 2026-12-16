@@ -610,8 +610,8 @@ fn a_task_whose_holder_stopped_with_its_pull_request_open_goes_to_review_with_th
     // No claim hands it to another agent as new work.
     assert_eq!(claim(&s, "other", "uid-o").unwrap().id, "plain", "only the reopened task is claimable");
     assert!(claim(&s, "other", "uid-o").is_none());
-    // A reap again changes nothing.
-    assert_eq!(s.work_queue_reap(2_000_000).unwrap().0, 0);
+    // A reap again leaves it where it is (the other task, claimed since, is the one that reopens).
+    s.work_queue_reap(2_000_000).unwrap();
     assert_eq!(s.work_queue_get("open-pr").unwrap().unwrap().state, work_state::REVIEW);
 }
 
