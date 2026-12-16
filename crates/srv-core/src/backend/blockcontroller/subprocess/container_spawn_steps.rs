@@ -292,6 +292,8 @@ impl Turn {
         health_monitor.set_active_turn(true);
         // Each turn runs its own exec: the watchdog's runtime counts from here.
         health_monitor.note_spawned();
+        // An urgent message still waiting behind the queue the last turn left is timed from this turn's start.
+        super::super::yield_to_queue::watch_urgent(&inner_arc, block_id, &health_monitor);
         if let Some(ref b) = broker {
             let status = {
                 let inner = inner_arc.lock().unwrap();

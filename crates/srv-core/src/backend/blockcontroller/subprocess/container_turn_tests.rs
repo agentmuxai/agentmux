@@ -682,6 +682,27 @@ async fn the_messages_waiting_with_an_urgent_one_run_in_the_order_sent_each_once
     assert_eq!(texts[2], format!("{URGENT_MARKER}\nthe urgent one\n[/JEKT]"), "the urgent message is delivered as it came: {texts:?}");
 }
 
+/// An urgent message that waits behind the queue a turn leaves, not behind the turn it was sent during: the first turn ends
+/// by itself, the ordinary message starts a turn that then goes silent, and the urgent one is still delivered.
+#[tokio::test]
+async fn an_urgent_message_still_waiting_when_the_queue_drains_ends_the_next_silent_turn() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn { hold_open: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.inner.lock().unwrap().pass.silence = Duration::from_millis(150);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("first")).unwrap();
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("a long job")).unwrap();
+    ctrl.spawn_container_turn(cm, name, cli(), urgent("the urgent one")).unwrap();
+
+    wait_for("the urgent message to run", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts.len(), 3, "each delivered once: {texts:?}");
+    assert!(texts[1].starts_with("a long job"), "{texts:?}");
+    assert!(texts[2].starts_with(URGENT_MARKER), "{texts:?}");
+    assert_eq!(fake.execs(Kind::Interrupt).len(), 1, "only the silent turn was ended");
+}
+
 /// Only a jekt whose marker (its first line) says urgent counts; the word in a body, or another priority, does not.
 #[test]
 fn only_a_marker_that_says_urgent_makes_a_message_urgent() {

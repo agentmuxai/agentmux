@@ -190,7 +190,8 @@ fn urgent_wait_left(inner: &Arc<Mutex<SubprocessControllerInner>>, health: &Turn
     if g.pass.over || g.kill_tx.is_none() || !g.pending_messages.iter().any(is_urgent) {
         return None;
     }
-    let last = health.last_output_ms().or_else(|| health.spawned_at_ms())?;
+    // The later of the last line and the turn's start: a stamp left by an earlier turn is not this turn's silence.
+    let last = health.last_output_ms().into_iter().chain(health.spawned_at_ms()).max()?;
     let quiet = Duration::from_millis(u64::try_from(agentmux_common::time::now_ms() - last).unwrap_or(0));
     Some(silence.saturating_sub(quiet))
 }
