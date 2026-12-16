@@ -48,6 +48,11 @@ impl Entry {
         format!("assistant-{}", &alnum[start..])
     }
 
+    /// The name the assistant holds a task under: the board's slug, which is its own.
+    pub fn holder(&self) -> String {
+        self.board_slug()
+    }
+
     /// The name the board shows.
     pub fn board_name(&self) -> String {
         format!("Assistant: {}", self.name.trim())

@@ -15,6 +15,7 @@
 
 mod entry;
 mod gate;
+mod write;
 mod pull;
 #[cfg(test)]
 mod tests;
