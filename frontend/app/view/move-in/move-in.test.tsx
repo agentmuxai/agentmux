@@ -196,8 +196,9 @@ describe("MoveInView dry run", () => {
         const scss = fs.readFileSync(path.resolve(__dirname, "move-in.scss"), "utf8");
         expect(scss).toContain("zoom: var(--pane-zoom, 1);");
         expect(scss).toContain("flex: 1 1 auto;");
-        expect(scss).toContain("white-space: nowrap;");
-        // Only the value cells are nowrap; the tool cell may wrap and the table scrolls inside its panel.
+        // No rule keeps a value on one line: the inventory value cells wrap at their spaces (#50137) and the
+        // domain/team flags wrap onto their own lines (#50115), so nothing's min-content holds the pane open.
+        expect(scss).not.toContain("white-space: nowrap;");
         expect(scss).toContain("white-space: normal;");
         expect(scss).toContain("overflow-x: auto;");
         // A failed agent's reason and an undo note carry long folder paths: they wrap inside the panel.
@@ -338,7 +339,7 @@ describe("MoveInView dry run", () => {
         await settle();
         await settle();
         expect((container.querySelector(".move-in-domain-name") as HTMLInputElement).value).toBe("Site");
-        expect(getByText("1 sessions · 1 folders · 1970-01-01 to 1970-01-01")).toBeTruthy();
+        expect(getByText("1 session · 1 folder · 1970-01-01 to 1970-01-01")).toBeTruthy();
         const include = container.querySelector(".move-in-domain-flag input") as HTMLInputElement;
         expect(include.checked).toBe(true);
         fireEvent.click(include);
@@ -369,7 +370,8 @@ describe("MoveInView dry run", () => {
         await settle();
         expect((container.querySelector(".move-in-agent-name") as HTMLInputElement).value).toBe("Webby");
         expect(container.textContent).toContain("1 of 1 chosen");
-        expect(container.textContent).toContain("2 sessions · 1 corrections");
+        expect(container.textContent).toContain("2 sessions · 1 correction");
+        expect(container.textContent).toContain("1 instruction from repeated corrections");
         expect(container.textContent).toContain("always use pnpm for installs");
         expect(container.textContent).toContain("/work/site");
         const include = container.querySelector(".move-in-agent-flag input") as HTMLInputElement;
@@ -381,6 +383,65 @@ describe("MoveInView dry run", () => {
         expect(sent?.edit?.value).toBe(false);
         expect(container.querySelector(".move-in-agent-skipped")).not.toBeNull();
         expect(container.textContent).toContain("0 of 1 chosen");
+    });
+
+    it("shows a team failure in the team section, not only at the top of the pane", async () => {
+        status = { ok: true, inventory: INVENTORY, domains: null, team: null };
+        const grouped = {
+            version: 1,
+            planId: "1-2",
+            updatedMs: 1,
+            domains: [
+                {
+                    id: "d-1",
+                    name: "Site",
+                    key: "/w/site",
+                    folders: ["/w/site"],
+                    sessions: [
+                        { tool: "claude_code", sessionId: "s1", path: "/p", cwd: "/w/site", startedMs: 1, endedMs: 2, messages: 3 },
+                    ],
+                    firstMs: 1,
+                    lastMs: 2,
+                    confidence: "clear",
+                    private: false,
+                    skipped: false,
+                },
+            ],
+        };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? { ok: false, error: "group your work into domains first" }
+                    : u.endsWith("/api/v1/move-in/domains")
+                      ? { ok: true, domains: grouped }
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        const inline = container.querySelector(".move-in-team .move-in-error");
+        expect(inline?.textContent).toContain("group your work into domains first");
+        expect(container.querySelector(".move-in > .move-in-error")).toBeNull();
+        // Grouping fixes the cause, so the stale team failure clears with it — no second Propose needed.
+        fireEvent.click(getByText("Group my work"));
+        await settle();
+        await settle();
+        expect(container.querySelector(".move-in-team .move-in-error")).toBeNull();
+        // A reset and a fresh run start a new plan: the old plan's failure must not reappear in its section.
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        expect(container.querySelector(".move-in-team .move-in-error")).toBeNull();
     });
 
     it("makes the approved agents, opens one in a tab of its own, and undoes what it made", async () => {

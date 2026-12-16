@@ -83,6 +83,25 @@ describe("the Move in summary's narrow layout", () => {
         expect(line.overflowWrap).toBe("anywhere");
     });
 
+    it("puts a domain's folder path on its own line and lets the name field shrink", () => {
+        // #50115: a short folder path beside the Private flag read as one label, and at ~220px the name
+        // field (a flex item with min-width: auto) held the panel open sideways.
+        mount(
+            `<div class="move-in-domain"><input class="move-in-domain-name"><span class="move-in-domain-flags"></span><span class="move-in-path">/work/site</span></div>`,
+        );
+        const path = getComputedStyle(document.querySelector(".move-in-domain .move-in-path")!);
+        const name = getComputedStyle(document.querySelector(".move-in-domain-name")!);
+        expect(path.flexBasis).toBe("100%");
+        expect(name.minWidth).toMatch(/^0(px)?$/);
+        expect(name.maxWidth).toBe("100%");
+        // The Include/Private pair must be able to split in a ~220px pane: nowrap (the old rule) held the
+        // panel open sideways and cut "Private" at the edge.
+        const flags = getComputedStyle(document.querySelector(".move-in-domain-flags")!);
+        expect(flags.flexWrap).toBe("wrap");
+        expect(flags.whiteSpace).toBe("normal");
+        expect(flags.minWidth).toMatch(/^0(px)?$/);
+    });
+
     it("keeps the inventory table inside its wrapper at narrow widths and zoom", () => {
         // #50137: with every cell nowrap the table's min-content width held the pane open sideways on
         // macOS at 700px (worse at zoom 150%). The value cells wrap at their spaces, the tool cell breaks

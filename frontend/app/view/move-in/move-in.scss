@@ -275,6 +275,9 @@
 .move-in-agent-name {
     width: 22ch;
     max-width: 100%;
+    // As flex items the fields cannot shrink below their intrinsic width by default (min-width: auto), so
+    // in a very narrow pane the name field poked past the panel and the pane scrolled sideways (#50115).
+    min-width: 0;
     padding: var(--space-1);
     color: inherit;
     background: var(--main-bg-color);
@@ -283,12 +286,16 @@
     font-weight: 600;
 }
 
-// The two flags read as a pair and wrap together, never split across lines.
+// The two flags read as a pair and wrap together on one line when there is room. In a very narrow pane
+// (~220px at zoom 1.25+) the pair must be allowed to split across lines instead: nowrap held the panel
+// open sideways and cut "Private" at the pane edge (#50115).
 .move-in-domain-flags {
     display: inline-flex;
-    gap: var(--space-2);
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
     align-items: center;
-    white-space: nowrap;
+    min-width: 0;
+    white-space: normal;
 }
 
 .move-in-domain-flag {
@@ -300,6 +307,11 @@
 
 .move-in-domain-flag input {
     margin: 0;
+}
+
+// The folder path goes on its own line, so a short path does not read as one label with the Private flag.
+.move-in-domain .move-in-path {
+    flex-basis: 100%;
 }
 
 // A skipped domain is left out of the team: it stays readable, but it is visibly set aside.

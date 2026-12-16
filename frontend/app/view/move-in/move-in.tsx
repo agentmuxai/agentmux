@@ -444,7 +444,7 @@ function InventoryPanel(props: {
             </div>
             <ProblemsList problems={props.inventory.problems} />
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
-            <DomainsPanel domains={props.domains} onEdited={() => props.team.setState(null)} />
+            <DomainsPanel domains={props.domains} onEdited={() => props.team.reset()} />
             <TeamPanel team={props.team} />
             <Show when={props.team.state() || props.ready.state()}>
                 <ReadyPanel
@@ -499,10 +499,12 @@ async function settling<T>(
     }
 }
 
-/** The map's state and its two calls. */
-function useDomains(planId: () => string, setError: (value: string | null) => void) {
+/** The map's state and its two calls. Its failures stay in its own section (#50115), beside the button that
+ * was pressed, rather than only at the top of the pane where a scrolled reader would not see what failed. */
+function useDomains(planId: () => string) {
     const [state, setState] = createSignal<DomainState | null>(null);
     const [busy, setBusy] = createSignal(false);
+    const [error, setError] = createSignal<string | null>(null);
     const build = async () => {
         setBusy(true);
         setError(null);
@@ -517,19 +519,27 @@ function useDomains(planId: () => string, setError: (value: string | null) => vo
     const edit = async (change: DomainEdit): Promise<boolean> => {
         try {
             setState(await editDomains(planId(), change));
+            setError(null);
             return true;
         } catch (e) {
             setError(String(e instanceof Error ? e.message : e));
             return false;
         }
     };
-    return { state, setState, busy, build, edit };
+    // A new plan (or a reset) starts clean: the old plan's failure must not show inside the new plan's section.
+    const reset = () => {
+        setState(null);
+        setError(null);
+    };
+    return { state, setState, busy, error, build, edit, reset };
 }
 
-/** The team's state and its two calls. */
-function useTeam(planId: () => string, setError: (value: string | null) => void) {
+/** The team's state and its two calls. Like the map, its failures stay in its own section (#50115): proposing
+ * the team before grouping fails here, far below the pane-level error line. */
+function useTeam(planId: () => string) {
     const [state, setState] = createSignal<TeamState | null>(null);
     const [busy, setBusy] = createSignal(false);
+    const [error, setError] = createSignal<string | null>(null);
     const build = async () => {
         setBusy(true);
         setError(null);
@@ -544,13 +554,18 @@ function useTeam(planId: () => string, setError: (value: string | null) => void)
     const edit = async (change: TeamEdit): Promise<boolean> => {
         try {
             setState(await editTeam(planId(), change));
+            setError(null);
             return true;
         } catch (e) {
             setError(String(e instanceof Error ? e.message : e));
             return false;
         }
     };
-    return { state, setState, busy, build, edit };
+    const reset = () => {
+        setState(null);
+        setError(null);
+    };
+    return { state, setState, busy, error, build, edit, reset };
 }
 
 /** The ready step's state and its calls: make the approved agents, open one, and the undo. */
@@ -690,8 +705,8 @@ function usePanelState() {
     const [ingesting, setIngesting] = createSignal(false);
     const [report, setReport] = createSignal<ImportReport | null>(null);
     const summary = useSummaryState(() => inventory()?.planId ?? "", setError);
-    const domains = useDomains(() => inventory()?.planId ?? "", setError);
-    const team = useTeam(() => inventory()?.planId ?? "", setError);
+    const domains = useDomains(() => inventory()?.planId ?? "");
+    const team = useTeam(() => inventory()?.planId ?? "");
     const ready = useReady(() => inventory()?.planId ?? "", setError, summary.applyCreate);
     const dreaming = useDreaming(() => inventory()?.planId ?? "", setError);
     return { stores, setStores, chosen, setChosen, folders, setFolders, folderDraft, setFolderDraft, model, setModel, inventory, setInventory, plan, setPlan, busy, setBusy, error, setError, loaded, setLoaded, ingesting, setIngesting, report, setReport, summary, domains, team, ready, dreaming };
@@ -728,8 +743,8 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         setInventory(answer.inventory);
         s.setPlan(answer.plan);
         // A new plan has its own map; the old plan's ids are not this run's.
-        domains.setState(null);
-        team.setState(null);
+        domains.reset();
+        team.reset();
         ready.setState(null);
         dreaming.reset();
         summary.clear();
@@ -743,8 +758,8 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         setInventory(null);
         s.setPlan(null);
         setReport(null);
-        domains.setState(null);
-        team.setState(null);
+        domains.reset();
+        team.reset();
         ready.setState(null);
         dreaming.reset();
         summary.clear();
@@ -797,7 +812,13 @@ function usePanel(ctx: PaneTabHostContext) {
 
 /** The map: one row per domain, with the evidence, and the edits that need no second pick. */
 function DomainsPanel(props: {
-    domains: { state: () => DomainState | null; busy: () => boolean; build: () => void | Promise<void>; edit: (edit: DomainEdit) => Promise<boolean> };
+    domains: {
+        state: () => DomainState | null;
+        busy: () => boolean;
+        error: () => string | null;
+        build: () => void | Promise<void>;
+        edit: (edit: DomainEdit) => Promise<boolean>;
+    };
     onEdited: () => void;
 }): JSX.Element {
     // A change to the map makes the team proposal describe the old grouping: clear it so the person can
@@ -807,16 +828,27 @@ function DomainsPanel(props: {
         if (ok) props.onEdited();
         return ok;
     };
+    // Grouping successfully also fixes the cause of a team error left by pressing Propose before any domains
+    // existed, so it clears the stale team (and its error) the same way an edit does.
+    const build = async () => {
+        await props.domains.build();
+        if (props.domains.state()) props.onEdited();
+    };
     return (
         <div class="move-in-domains">
             <h2>{t("moveIn.domains.title")}</h2>
+            <Show when={props.domains.error()}>
+                <p class="move-in-error" role="alert">
+                    {t("moveIn.error", { error: props.domains.error() ?? "" })}
+                </p>
+            </Show>
             <Show
                 when={props.domains.state()}
                 fallback={
                     <>
                         <p class="move-in-muted">{t("moveIn.domains.hint")}</p>
                         <div class="move-in-actions">
-                            <Button tone="accent" pending="lock" disabled={props.domains.busy()} onClick={props.domains.build}>
+                            <Button tone="accent" pending="lock" disabled={props.domains.busy()} onClick={build}>
                                 {props.domains.busy() ? t("moveIn.domains.reading") : t("moveIn.domains.run")}
                             </Button>
                         </div>
@@ -860,9 +892,9 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
             />
             <Tag tone={confidenceTone(props.domain.confidence)}>{t("moveIn.domains.confidence." + props.domain.confidence)}</Tag>
             <span class="move-in-muted">
-                {t("moveIn.domains.evidence", {
-                    count: String(props.domain.sessions.length),
-                    folders: String(props.domain.folders.length),
+                {t("moveIn.domains.evidenceSessions", { count: props.domain.sessions.length })} ·{" "}
+                {t("moveIn.domains.evidenceFolders", { count: props.domain.folders.length })} ·{" "}
+                {t("moveIn.domains.evidenceRange", {
                     from: formatDay(props.domain.firstMs),
                     to: formatDay(props.domain.lastMs),
                 })}
@@ -907,6 +939,11 @@ function TeamPanel(props: { team: ReturnType<typeof useTeam> }): JSX.Element {
     return (
         <div class="move-in-team">
             <h2>{t("moveIn.team.title")}</h2>
+            <Show when={props.team.error()}>
+                <p class="move-in-error" role="alert">
+                    {t("moveIn.error", { error: props.team.error() ?? "" })}
+                </p>
+            </Show>
             <Show
                 when={props.team.state()}
                 fallback={
@@ -1287,10 +1324,8 @@ function TeamRow(props: { agent: ProposedAgent; onEdit: (edit: TeamEdit) => Prom
                 {(model) => <Tag tone={props.agent.private ? "warn" : "ok"}>{model()}</Tag>}
             </Show>
             <span class="move-in-muted">
-                {t("moveIn.team.evidence", {
-                    sessions: String(props.agent.sessions.length),
-                    corrections: String(props.agent.instructions.length),
-                })}
+                {t("moveIn.team.evidenceSessions", { count: props.agent.sessions.length })} ·{" "}
+                {t("moveIn.team.evidenceCorrections", { count: props.agent.instructions.length })}
             </span>
             <span class="move-in-path">
                 {props.agent.workspace}
@@ -1298,7 +1333,7 @@ function TeamRow(props: { agent: ProposedAgent; onEdit: (edit: TeamEdit) => Prom
             </span>
             <Show when={props.agent.instructions.length > 0}>
                 <details class="move-in-instructions">
-                    <summary>{t("moveIn.team.instructions", { count: String(props.agent.instructions.length) })}</summary>
+                    <summary>{t("moveIn.team.instructions", { count: props.agent.instructions.length })}</summary>
                     <ul>
                         <For each={props.agent.instructions}>{(instruction) => <li>{instruction.text}</li>}</For>
                     </ul>
