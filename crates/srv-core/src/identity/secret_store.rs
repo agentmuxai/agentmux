@@ -706,6 +706,7 @@ fn run_outcome_message(op: &str, outcome: RunOutcome) -> String {
 pub mod file {
     use super::*;
     use crate::identity::secret_sealing;
+    use super::super::secret_store_lock::writing;
     use sha2::{Digest, Sha256};
     use std::io::Write;
 
@@ -753,7 +754,7 @@ pub mod file {
         // it creates the key and writes it with `put_plain`, so taking that lock inside ours could
         // deadlock the two.
         let vault_key = if secret_sealing::active() { None } else { crate::backend::vault::seal::cached() };
-        let _writing = writing();
+        let _writing = writing(dir)?;
         // Sealed by the way startup found usable (headless srv: `systemd-creds`, or Windows DPAPI) — every entry, the
         // Vault key's included, since neither needs another secret. Else by the Vault key once it has been read; the
         // Vault key's own entry then stays plain, because it is what opens the others and sealing it with itself is
@@ -768,13 +769,6 @@ pub mod file {
             secret.as_bytes().to_vec()
         };
         write_body(dir, &path_for(dir, key), &body)
-    }
-
-    /// Serializes the store's writes (a put, a delete, a sealing pass), so two of them can never
-    /// overwrite one another: the sealing pass reads a file, seals it and renames it back.
-    fn writing() -> std::sync::MutexGuard<'static, ()> {
-        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Write `body` to `path` through a fresh `0600` temp file and a rename.
@@ -805,7 +799,7 @@ pub mod file {
     /// Only a file this store made (named by a SHA-256, as [`name_of`] makes it) is touched, never a temp file a write is
     /// still making. Called once at startup, before anything else reads or writes a secret.
     pub(super) fn seal_plain_system(dir: &Path) -> Result<(usize, Option<String>), String> {
-        let _writing = writing();
+        let _writing = writing(dir)?;
         seal_plain_counting(dir, &secret_sealing::seal_active, &|name, body| secret_sealing::open(&secret_sealing::SystemCreds, name, body))
     }
 
@@ -895,7 +889,7 @@ pub mod file {
     /// Write the Vault key's own entry. It is plain unless systemd-creds can seal it: sealing it with
     /// the Vault key itself is impossible, and creating the key must not read it.
     pub(super) fn put_plain(dir: &Path, key: &str, secret: &str) -> Result<(), String> {
-        let _writing = writing();
+        let _writing = writing(dir)?;
         let body = secret_sealing::seal_active(&name_of(key), secret)?.unwrap_or_else(|| secret.as_bytes().to_vec());
         write_body(dir, &path_for(dir, key), &body)
     }
@@ -940,7 +934,7 @@ pub mod file {
         include_root: bool,
         seal: impl Fn(&str, &str) -> Result<Vec<u8>, String>,
     ) -> Result<(), String> {
-        let _writing = writing();
+        let _writing = writing(dir)?;
         let mut first_error = None;
         for path in plain_paths(dir, include_root) {
             let Ok(bytes) = std::fs::read(&path) else { continue };
@@ -960,7 +954,7 @@ pub mod file {
     }
 
     pub(super) fn delete(dir: &Path, key: &str) -> Result<(), String> {
-        let _writing = writing();
+        let _writing = writing(dir)?;
         match std::fs::remove_file(path_for(dir, key)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -968,6 +962,9 @@ pub mod file {
         }
     }
 }
+
+#[cfg(test)]
+mod lock_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1087,7 +1084,11 @@ mod tests {
         file::delete(&dir, &key).unwrap();
         // Only the entries themselves are left: no temp files.
         file::put(&dir, &key, "x").unwrap();
-        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|name| name != crate::identity::secret_store_lock::LOCK_FILE)
+            .collect();
         assert_eq!(names.len(), 1, "{names:?}");
     }
 

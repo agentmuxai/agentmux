@@ -63,6 +63,7 @@ pub mod resolver;
 pub mod secret_dpapi;
 pub mod secret_sealing;
 pub mod secret_store;
+mod secret_store_lock;
 pub mod stable_account;
 pub mod token_warmup;
 
