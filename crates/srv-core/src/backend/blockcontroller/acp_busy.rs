@@ -7,9 +7,13 @@
 //! with the warning mark); another harness may refuse the prompt with a JSON-RPC error. Either way the turn used to end there,
 //! as if it were done, and the person had to send it again.
 //!
-//! srv now waits (30 s, 60 s, then 120 s) and sends the same prompt again, the pane showing the wait as it shows a CLI's own
-//! retry (`agent_api_retry`). After the third wait the turn is left as the provider's refusal and the pane shows it as
-//! rate-limited. A message the person sent in the meantime is theirs: the turn is not repeated over it.
+//! srv now waits and sends the same prompt again, the pane showing the wait as it shows a CLI's own retry
+//! (`agent_api_retry`). The wait doubles from 30 s up to 10 minutes, and a provider that says how long to wait
+//! (`retry_after`) is believed when that is longer; after [`MAX_ATTEMPTS`] sends (about two hours) the turn is left as the
+//! provider's refusal and the pane shows it as rate-limited, which the leader hears through the agent's failure event. A
+//! Vertex capacity 429 on a Gemini 4 model can last longer than a few minutes, and an agent left idle after the first
+//! three waits sat for hours until a leader noticed. A message the person sent in the meantime is theirs: the turn is not
+//! repeated over it.
 
 use std::time::Duration;
 
@@ -18,15 +22,36 @@ use serde_json::Value;
 use super::*;
 use crate::agents::failure::{classify, FailureClass};
 
-/// How long srv waits before it sends the turn again, for the first, second and third busy answer.
-const BACKOFF_SECS: [u64; 3] = [30, 60, 120];
+/// How many times srv sends a busy turn again before it leaves the refusal standing.
+pub(super) const MAX_ATTEMPTS: usize = 16;
+
+/// The first wait, which doubles with each busy answer.
+const FIRST_WAIT_SECS: u64 = 30;
+
+/// The longest srv waits between two sends, whatever the provider asks for.
+const LONGEST_WAIT_SECS: u64 = 600;
 
 /// The longest reply that can be the provider's busy warning and nothing else: a long one is the agent talking.
 const BUSY_REPLY_MAX: usize = 400;
 
-/// The wait before send number `attempt` (from 0), or `None` when the ladder is spent.
-pub(super) fn backoff(attempt: usize) -> Option<Duration> {
-    BACKOFF_SECS.get(attempt).map(|secs| Duration::from_secs(*secs))
+/// The wait before send number `attempt` (from 0): 30 s, 60 s, 120 s and so on up to ten minutes, or `None` when the ladder is
+/// spent. `asked` is how long the provider said to wait (seconds), when it did: a longer ask than srv's own wait is believed,
+/// up to the same ten minutes.
+pub(super) fn backoff(attempt: usize, asked: Option<u64>) -> Option<Duration> {
+    if attempt >= MAX_ATTEMPTS {
+        return None;
+    }
+    let own = FIRST_WAIT_SECS.saturating_mul(1u64 << attempt.min(16)).min(LONGEST_WAIT_SECS);
+    Some(Duration::from_secs(own.max(asked.unwrap_or(0)).min(LONGEST_WAIT_SECS)))
+}
+
+/// How long a provider's 429 error says to wait, in seconds: `retry_after` (or `retryAfter`, `retry_after_seconds`) in the
+/// error's `data`, as a whole number or a numeric string. `None` when it does not say.
+pub(super) fn retry_after_secs(error: &Value) -> Option<u64> {
+    ["/data/retry_after", "/data/retryAfter", "/data/retry_after_seconds", "/data/retryAfterSeconds"].iter().find_map(|p| {
+        let v = error.pointer(p)?;
+        v.as_u64().or_else(|| v.as_str()?.trim().parse::<u64>().ok())
+    })
 }
 
 /// Whether a whole reply is the harness's own warning that the provider is busy ("⚠ Resource exhausted. Please try again
@@ -46,17 +71,24 @@ pub(super) fn busy_error(error: &Value) -> bool {
 enum Busy {
     /// The same prompt is sent again after the wait.
     Retrying,
-    /// All three waits were spent: the pane shows the refusal.
+    /// Every wait was spent: the pane shows the refusal.
     Spent,
     /// The person has sent something since, or there is nothing to send again: the turn ends as it would have.
     Superseded,
 }
 
 impl AcpStdoutReader {
+    /// The turn ended on a JSON-RPC `error` (`json`): when that is the provider being busy, send it again after the wait the error
+    /// asks for (or srv's own); `false` when it is some other error, or the turn is the person's to continue.
+    pub(super) fn answer_busy_error(&self, json: &Value) -> bool {
+        let Some(error) = json.get("error").filter(|e| busy_error(e)) else { return false };
+        self.answer_busy(&json.to_string(), retry_after_secs(error))
+    }
+
     /// The turn ended on a busy answer (`said`): send it again after a wait, or show it as rate-limited once the ladder is
     /// spent. `false` when the turn is the person's to continue (they sent something since), so it ends as it would have.
-    pub(super) fn answer_busy(&self, said: &str) -> bool {
-        match self.retry_busy_turn() {
+    pub(super) fn answer_busy(&self, said: &str, retry_after: Option<u64>) -> bool {
+        match self.retry_busy_turn(retry_after) {
             Busy::Retrying => true,
             Busy::Superseded => false,
             Busy::Spent => {
@@ -73,9 +105,9 @@ impl AcpStdoutReader {
         }
     }
 
-    fn retry_busy_turn(&self) -> Busy {
+    fn retry_busy_turn(&self, retry_after: Option<u64>) -> Busy {
         let attempt = self.watch.lock().unwrap().busy_attempts;
-        let Some(wait) = backoff(attempt) else {
+        let Some(wait) = backoff(attempt, retry_after) else {
             // The next turn gets the whole ladder again.
             self.watch.lock().unwrap().busy_attempts = 0;
             return Busy::Spent;
@@ -92,7 +124,7 @@ impl AcpStdoutReader {
             }
         };
         self.watch.lock().unwrap().busy_attempts = attempt + 1;
-        let max_retries = u32::try_from(BACKOFF_SECS.len()).unwrap_or(u32::MAX);
+        let max_retries = u32::try_from(MAX_ATTEMPTS).unwrap_or(u32::MAX);
         let attempt_no = u32::try_from(attempt + 1).unwrap_or(u32::MAX);
         let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
         crate::backend::agent_api_retry::show_srv_retry(self.broker_clone.as_deref(), &self.block_id_stdout, attempt_no, max_retries, wait_ms);
@@ -129,11 +161,29 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn waits_thirty_sixty_then_a_hundred_and_twenty_seconds() {
-        assert_eq!(backoff(0), Some(Duration::from_secs(30)));
-        assert_eq!(backoff(1), Some(Duration::from_secs(60)));
-        assert_eq!(backoff(2), Some(Duration::from_secs(120)));
-        assert_eq!(backoff(3), None);
+    fn waits_double_from_thirty_seconds_to_ten_minutes_then_stop() {
+        let waits: Vec<u64> = (0..MAX_ATTEMPTS).map(|n| backoff(n, None).unwrap().as_secs()).collect();
+        assert_eq!(&waits[..6], &[30, 60, 120, 240, 480, 600]);
+        assert!(waits[5..].iter().all(|w| *w == 600), "no wait is longer than ten minutes");
+        assert_eq!(backoff(MAX_ATTEMPTS, None), None);
+        // About two hours in all: a capacity 429 that lasts is ridden out, not left to a leader to notice.
+        assert!((7000..=8000).contains(&waits.iter().sum::<u64>()), "{}", waits.iter().sum::<u64>());
+    }
+
+    #[test]
+    fn a_longer_ask_from_the_provider_is_believed_up_to_ten_minutes() {
+        assert_eq!(backoff(0, Some(90)), Some(Duration::from_secs(90)));
+        assert_eq!(backoff(3, Some(10)), Some(Duration::from_secs(240)), "a shorter ask never shortens srv's own wait");
+        assert_eq!(backoff(0, Some(86_400)), Some(Duration::from_secs(600)));
+    }
+
+    #[test]
+    fn the_providers_retry_after_is_read_as_seconds() {
+        assert_eq!(retry_after_secs(&json!({ "data": { "retry_after": 45 } })), Some(45));
+        assert_eq!(retry_after_secs(&json!({ "data": { "retryAfter": "30" } })), Some(30));
+        assert_eq!(retry_after_secs(&json!({ "data": { "retry_after_seconds": 2 } })), Some(2));
+        assert_eq!(retry_after_secs(&json!({ "data": { "http_status": 429 } })), None);
+        assert_eq!(retry_after_secs(&json!({ "message": "busy" })), None);
     }
 
     #[test]
