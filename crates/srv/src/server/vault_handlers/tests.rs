@@ -760,3 +760,18 @@ async fn the_switch_that_turns_an_agent_off_is_the_hosts_and_the_list_shows_it()
     let (_, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "agent_use_list" }))).await;
     assert!(!body["data"]["agents"].as_array().cloned().unwrap_or_default().iter().any(|a| a["agent"] == "switch-a"), "{body}");
 }
+
+// A notice on unusual use is read and answered only through the window's route; an answer for a kind that is not one is refused.
+#[tokio::test]
+async fn the_notices_are_the_hosts_and_a_made_up_kind_is_refused() {
+    let app = app().await;
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[], json!({ "op": "notice_list" }))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = send(&app, post("/api/v1/vault", &[], json!({ "op": "notice_list" }))).await;
+    assert_ne!(s, StatusCode::OK, "the agent route does not reach the notices: {body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "notice_list" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body["data"]["notices"].is_array(), "{body}");
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "notice_fine", "agent": "a", "entry_id": "e", "kind": "bogus" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

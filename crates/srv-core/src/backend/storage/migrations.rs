@@ -277,6 +277,7 @@ pub fn run_identity_store_schema(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(super::vault::VAULT_SCHEMA)?; // The Vault's tables, no version bump: storage/vault.rs.
     conn.execute_batch(super::vault_archive::ARCHIVE_SCHEMA)?; // Which entries are archived: storage/vault_archive.rs.
     conn.execute_batch(super::vault_agent_off::SCHEMA)?; // The switch that stops an agent using the Vault: storage/vault_agent_off.rs.
+    conn.execute_batch(super::vault_notice::SCHEMA)?; // The person's "This is fine" for a Vault notice: storage/vault_notice.rs.
     conn.execute_batch(super::vault_sync::SCHEMA)?; // What a shared Vault keeps besides: storage/vault_sync.rs.
     conn.execute_batch(super::vault_changes::SCHEMA)?; // What agents changed that the person has not seen: storage/vault_changes.rs.
     conn.execute_batch("DROP TABLE IF EXISTS db_vault_leases;")?; // Leases are gone: a use goes ahead on the agent's reason.
