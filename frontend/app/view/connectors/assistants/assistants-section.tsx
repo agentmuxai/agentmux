@@ -170,7 +170,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
                 </Button>
             </div>
             <Show when={activityOpen()}>
-                <AssistantActivity id={props.row.id} />
+                <AssistantActivity id={props.row.id} board={props.row.board} />
             </Show>
             <Show when={scopesOpen()}>
                 <ScopeSwitches row={props.row} m={props.m} />

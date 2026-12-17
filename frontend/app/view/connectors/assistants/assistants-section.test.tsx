@@ -10,12 +10,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantList } from "@/types/rpc/AssistantList";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
 
-const { list, act, scopes, mint, activity } = vi.hoisted(() => ({
+const { list, act, scopes, mint, activity, openTask } = vi.hoisted(() => ({
     list: vi.fn(),
     act: vi.fn(),
     scopes: vi.fn(),
     mint: vi.fn(),
     activity: vi.fn(),
+    openTask: vi.fn(),
 }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
@@ -27,8 +28,9 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/util/open-kanban-task", () => ({ openKanbanTask: openTask }));
 
-import { taskNum } from "./assistants-activity";
+import { taskHref, taskNum } from "./assistants-activity";
 import { ageOf, clockOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
 import { AssistantsSection } from "./assistants-section";
 import { vendorName } from "./assistants-vendors";
@@ -93,6 +95,9 @@ describe("the words and the arithmetic", () => {
         expect(taskNum({ tool: "Tasks", object: "0" })).toBeNull();
         expect(taskNum({ tool: "Memory", object: "12" })).toBeNull();
         expect(taskNum({ tool: "Tasks", object: "brief.md" })).toBeNull();
+        expect(taskHref("assistant-ef123456", 14995)).toBe("agentmux://kanban/board/assistant-ef123456/task/14995");
+        expect(taskHref("", 12)).toBe("agentmux://task/12");
+        expect(taskHref("Not A Board", 12)).toBe("agentmux://task/12");
     });
 
     it("shows srv's reason without its code", () => {
@@ -262,7 +267,10 @@ describe("the section", () => {
         fireEvent.click(open);
         await waitFor(() => expect(activity).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456" }));
         expect(await screen.findByText("Refused")).toBeTruthy();
-        expect(screen.getByRole("link", { name: "Open task 14995" }).getAttribute("href")).toBe("agentmux://task/14995");
+        const link = screen.getByRole("link", { name: "Open task 14995" });
+        expect(link.getAttribute("href")).toBe("agentmux://kanban/board/assistant-ef123456/task/14995");
+        fireEvent.click(link);
+        expect(openTask).toHaveBeenCalledWith({ number: 14995, board: "assistant-ef123456" }, { floating: false });
         expect(screen.getByText("brief.md")).toBeTruthy();
         expect(screen.getByText("Message send")).toBeTruthy();
         expect(screen.queryByRole("link", { name: /brief/ })).toBeNull();
