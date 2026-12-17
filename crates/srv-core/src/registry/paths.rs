@@ -203,7 +203,7 @@ pub fn state_root_ignoring_deferral() -> Option<PathBuf> {
 }
 
 /// The folder the machine shares between channels: the records that let one instance find another, the locks,
-/// the provider CLI installs and tools. It holds no user state (`agentmux_common::HOST_COORDINATION`).
+/// the provider CLI installs and tools. It holds no user state (`agentmux_common::data_paths::HOST_COORDINATION`).
 pub fn resolve_host_root() -> Option<PathBuf> {
     if crate::registry::shared_guard::deferred() {
         return None;
