@@ -816,7 +816,7 @@
     // The widest a tooltip grows (`.tooltip-panel`, anchored-popover.scss), for every tooltip: about 45 characters a
     // line (the 40 to 60 that reads best), and never wider than the window. The panel carries chrome zoom, so the
     // window's width is divided by it. A short tip stays as wide as its text.
-    --tooltip-max-width:    min(45ch, calc((100vw - 2rem) / var(--zoomfactor, 1)));
+    --tooltip-max-width:    min(45ch, calc((100vw - 2rem) / var(--zoomfactor)));
 
     // Over everything the app draws, its dialogs included. TypeScript sets
     // these inline (zindex.ts); index.html repeats the splash's number,

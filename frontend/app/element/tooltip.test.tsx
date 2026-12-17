@@ -311,7 +311,7 @@ describe("Tooltip layer", () => {
         expect(rule).toContain("text-wrap: pretty");
         // One value, in the theme, in the window's width divided by the chrome zoom the panel carries.
         const theme = readFileSync(join(process.cwd(), "frontend/app/theme.scss"), "utf8");
-        expect(theme).toMatch(/--tooltip-max-width:\s*min\(45ch, calc\(\(100vw - 2rem\) \/ var\(--zoomfactor, 1\)\)\);/);
+        expect(theme).toMatch(/--tooltip-max-width:\s*min\(45ch, calc\(\(100vw - 2rem\) \/ var\(--zoomfactor\)\)\);/);
     });
 
     it("stacks on the tooltip layer, over dialogs and menus", async () => {
