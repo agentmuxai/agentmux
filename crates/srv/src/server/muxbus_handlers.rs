@@ -551,11 +551,17 @@ pub(crate) fn muxbus_login_cancel() -> Result<MuxBusLoginCancelResp, String> {
 
 /// `muxbus.status` — return current credential state, and how a sign-in a page started stands.
 pub(crate) async fn muxbus_status(state: &AppState) -> Result<MuxBusStatusResp, String> {
-    let mut status = credential_status(state).await?;
-    let (login_state, login_error) = login_progress_fields();
-    status.login_state = login_state;
-    status.login_error = login_error;
-    Ok(status)
+    Ok(with_login_progress(credential_status(state).await?, login_progress_fields()))
+}
+
+/// The page-started sign-in's progress joins the status, except when the channel is signed out because it belongs to another
+/// gateway: that state and its reason are the answer, whatever a sign-in did before.
+fn with_login_progress(mut status: MuxBusStatusResp, (login_state, login_error): (String, Option<String>)) -> MuxBusStatusResp {
+    if status.login_state != OTHER_GATEWAY {
+        status.login_state = login_state;
+        status.login_error = login_error;
+    }
+    status
 }
 
 fn login_progress_fields() -> (String, Option<String>) {
@@ -866,6 +872,15 @@ mod req_shape_tests {
         assert_eq!(login_progress_fields(), ("failed".to_string(), Some("Cognito returned error: access_denied".to_string())));
         set_login_progress(LoginProgress::Idle);
         assert_eq!(login_progress_fields(), ("idle".to_string(), None));
+    }
+
+    #[test]
+    fn a_channel_on_another_gateway_keeps_its_state_and_reason_in_the_status() {
+        let signed_out = not_connected(OTHER_GATEWAY, Some("signed in on another gateway".to_string()));
+        let status = with_login_progress(signed_out, ("idle".to_string(), None));
+        assert_eq!((status.login_state.as_str(), status.login_error.as_deref()), (OTHER_GATEWAY, Some("signed in on another gateway")));
+        let plain = with_login_progress(not_connected("", None), ("waiting".to_string(), None));
+        assert_eq!(plain.login_state, "waiting");
     }
 }
 
