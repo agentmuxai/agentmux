@@ -18,6 +18,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import { ageOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
 import { AssistantsSection } from "./assistants-section";
+import { resetUnshownTokens } from "./assistants-unshown";
 import { vendorName } from "./assistants-vendors";
 
 const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
@@ -40,6 +41,7 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
 const answer = (rows: AssistantRow[]): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows });
 
 beforeEach(() => {
+    resetUnshownTokens();
     list.mockResolvedValue(answer([row()]));
     act.mockResolvedValue({ by: "operator" });
     scopes.mockResolvedValue({ by: "operator" });
@@ -306,8 +308,10 @@ describe("connecting an assistant", () => {
             await waitFor(() => expect(mint).toHaveBeenCalled());
             fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
             await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+            const reads = list.mock.calls.length;
             finish({ id: "conn_LateMint1234", token: "amct_fake_shown_once", expires_at: 1_800_000_000 });
-            await Promise.resolve();
+            // The dropped answer reads the list again. That read must finish before the next sign-in is staged.
+            await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(reads));
             expect(screen.queryByText("amct_fake_shown_once")).toBeNull();
             list.mockResolvedValue(answer([row({ id: "conn_OAuth9876" })]));
             fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
@@ -317,6 +321,26 @@ describe("connecting an assistant", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it("says the token was not shown when the card closes before the mint answers", async () => {
+        const token = "amct_fake_never_shown";
+        let finish: (value: unknown) => void = () => {};
+        list.mockResolvedValue(answer([]));
+        mint.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+        fireEvent.click(await screen.findByRole("radio", { name: "Grok" }));
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+        await waitFor(() => expect(mint).toHaveBeenCalled());
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+        list.mockResolvedValue(answer([row({ id: "conn_Dropped1234", name: "Desk Grok", vendor: "grok" })]));
+        finish({ id: "conn_Dropped1234", token, expires_at: 1_800_000_000 });
+        expect(await screen.findByText("The token was not shown. End this connection and make another.")).toBeTruthy();
+        expect(screen.queryByText(token)).toBeNull();
+        expect(document.body.innerHTML).not.toContain(token);
     });
 });
 
