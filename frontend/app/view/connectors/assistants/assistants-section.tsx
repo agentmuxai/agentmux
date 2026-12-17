@@ -13,8 +13,9 @@ import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, S
 import { t } from "@/app/i18n/i18n";
 import "@/app/view/identity/identity-view.scss";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
-import { ageOf, ASSISTANT_SCOPES, createAssistantsModel, permissionsLine, scopeLabel, scopesWith, type AssistantsModel } from "./assistants-model";
+import { AssistantActivity } from "./assistants-activity";
 import { Address, ConnectCard } from "./assistants-connect";
+import { ageOf, ASSISTANT_SCOPES, clockOf, createAssistantsModel, permissionsLine, scopeLabel, scopesWith, waitingForAssistant, type AssistantsModel } from "./assistants-model";
 import { vendorName } from "./assistants-vendors";
 import "./assistants.scss";
 
@@ -86,31 +87,59 @@ function Wanted(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
     );
 }
 
+/** What the status light and the pill say. Waiting is a connected row the assistant has never called. */
+function rowStatus(row: AssistantRow): { dot: "ok" | "busy" | "warn"; pill: "ok" | "warn" | "accent"; label: string } {
+    if (row.status === "paused") return { dot: "warn", pill: "warn", label: t("connectors.assistants.status.paused") };
+    if (waitingForAssistant(row)) return { dot: "busy", pill: "accent", label: t("connectors.assistants.waiting") };
+    return { dot: "ok", pill: "ok", label: t("connectors.assistants.status.active") };
+}
+
+/** Last used, or never used. A row that is waiting says so in its pill, so this line stays empty. */
+function usedLabel(row: AssistantRow): string {
+    if (waitingForAssistant(row)) return "";
+    if (row.last_used_at == null) return t("connectors.assistants.neverUsed");
+    return t("connectors.assistants.lastUsed", { age: ageOf(row.last_used_at, Date.now()) });
+}
+
+/** AgentMux Cloud paused the connection itself. It resumes on its own; the person's Pause and Resume stay. */
+function CloudPause(props: { row: AssistantRow }): JSX.Element {
+    const until = props.row.paused_until;
+    return (
+        <p class="assistants-note" data-pause="abuse">
+            {until == null
+                ? t("connectors.assistants.pausedAbuse.none")
+                : t("connectors.assistants.pausedAbuse", { when: clockOf(until) })}
+        </p>
+    );
+}
+
 function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
     const [scopesOpen, setScopesOpen] = createSignal(false);
+    const [activityOpen, setActivityOpen] = createSignal(false);
     const [ending, setEnding] = createSignal(false);
-    const paused = () => props.row.status === "paused";
     const busy = () => props.m.busy() === props.row.id;
-    const used = () =>
-        props.row.last_used_at == null
-            ? t("connectors.assistants.neverUsed")
-            : t("connectors.assistants.lastUsed", { age: ageOf(props.row.last_used_at, Date.now()) });
+    const paused = () => props.row.status === "paused";
+    const status = () => rowStatus(props.row);
+    const used = () => usedLabel(props.row);
     return (
         <li class="assistants-row" data-assistant={props.row.id} data-status={props.row.status}>
             <div class="assistants-head">
-                <StatusDot
-                    tone={paused() ? "warn" : "ok"}
-                    label={paused() ? t("connectors.assistants.status.paused") : t("connectors.assistants.status.active")}
-                />
+                <StatusDot tone={status().dot} label={status().label} />
                 <span class="assistants-name">{props.row.name}</span>
                 <span class="assistants-vendor" data-vendor={props.row.vendor}>{vendorName(props.row.vendor)}</span>
-                <Pill tone={paused() ? "warn" : "ok"}>
-                    {paused() ? t("connectors.assistants.status.paused") : t("connectors.assistants.status.active")}
-                </Pill>
-                <span class="assistants-meta">{used()}</span>
+                <Pill tone={status().pill}>{status().label}</Pill>
+                <Show when={used()}>
+                    <span class="assistants-meta">{used()}</span>
+                </Show>
             </div>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
             <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
+            <Show when={props.row.leader}>
+                <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
+            </Show>
+            <Show when={props.row.paused_for === "abuse"}>
+                <CloudPause row={props.row} />
+            </Show>
             <Show when={props.row.public_only}>
                 <PublicMark row={props.row} m={props.m} />
             </Show>
@@ -118,6 +147,9 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
                 <Wanted row={props.row} m={props.m} />
             </Show>
             <div class="assistants-actions">
+                <Button density="compact" pressed={activityOpen()} aria-expanded={activityOpen()} onClick={() => setActivityOpen(!activityOpen())}>
+                    {t("connectors.assistants.activity")}
+                </Button>
                 <Button density="compact" pressed={scopesOpen()} aria-expanded={scopesOpen()} onClick={() => setScopesOpen(!scopesOpen())}>
                     {t("connectors.assistants.scopes")}
                 </Button>
@@ -137,6 +169,9 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
                     {t("connectors.assistants.revoke")}
                 </Button>
             </div>
+            <Show when={activityOpen()}>
+                <AssistantActivity id={props.row.id} />
+            </Show>
             <Show when={scopesOpen()}>
                 <ScopeSwitches row={props.row} m={props.m} />
             </Show>

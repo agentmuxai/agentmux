@@ -61,6 +61,18 @@ export function ageOf(sinceSec: number, nowMs: number): string {
     return `${Math.floor(s / 86400)}d`;
 }
 
+/** A local clock time ("2026-12-17 14:05"), from the seconds since 1970 Cloud gives. */
+export function clockOf(sinceSec: number): string {
+    const d = new Date(sinceSec * 1000);
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** Connected, and the assistant has never called: the vendor has not finished, so the row says it is waiting. */
+export function waitingForAssistant(row: { status: string; last_used_at: number | null }): boolean {
+    return row.status === "active" && row.last_used_at == null;
+}
+
 /** What srv answered, without its code ("UNAVAILABLE: sign in to ..." reads "sign in to ..."). */
 export function plainError(e: unknown): string {
     const raw = e instanceof Error ? e.message : String(e);

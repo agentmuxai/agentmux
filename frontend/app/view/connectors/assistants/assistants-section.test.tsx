@@ -10,13 +10,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantList } from "@/types/rpc/AssistantList";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
 
-const { list, act, scopes, mint } = vi.hoisted(() => ({ list: vi.fn(), act: vi.fn(), scopes: vi.fn(), mint: vi.fn() }));
+const { list, act, scopes, mint, activity } = vi.hoisted(() => ({
+    list: vi.fn(),
+    act: vi.fn(),
+    scopes: vi.fn(),
+    mint: vi.fn(),
+    activity: vi.fn(),
+}));
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { ListAssistantsCommand: list, AssistantActCommand: act, AssistantScopesCommand: scopes, AssistantMintCommand: mint },
+    RpcApi: {
+        ListAssistantsCommand: list,
+        AssistantActCommand: act,
+        AssistantScopesCommand: scopes,
+        AssistantMintCommand: mint,
+        AssistantActivityCommand: activity,
+    },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
-import { ageOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
+import { taskNum } from "./assistants-activity";
+import { ageOf, clockOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
 import { AssistantsSection } from "./assistants-section";
 import { vendorName } from "./assistants-vendors";
 
@@ -43,6 +56,7 @@ beforeEach(() => {
     list.mockResolvedValue(answer([row()]));
     act.mockResolvedValue({ by: "operator" });
     scopes.mockResolvedValue({ by: "operator" });
+    activity.mockResolvedValue({ calls: [] });
 });
 afterEach(() => {
     cleanup();
@@ -50,6 +64,7 @@ afterEach(() => {
     act.mockReset();
     scopes.mockReset();
     mint.mockReset();
+    activity.mockReset();
 });
 
 describe("the words and the arithmetic", () => {
@@ -64,6 +79,20 @@ describe("the words and the arithmetic", () => {
         const at = (secAgo: number) => ageOf(now / 1000 - secAgo, now);
         expect([at(5), at(300), at(7200), at(3 * 86400)]).toEqual(["5s", "5m", "2h", "3d"]);
         expect(ageOf(now / 1000 + 50, now)).toBe("0s");
+    });
+
+    it("reads a clock time from seconds since 1970, in the local zone", () => {
+        expect(clockOf(0)).toMatch(/^(1969-12-31|1970-01-01) \d{2}:\d{2}$/);
+        expect(clockOf(1_797_000_000)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    });
+
+    it("links a Tasks call that names a task number, and nothing else", () => {
+        expect(taskNum({ tool: "Tasks", object: "14995" })).toBe(14995);
+        expect(taskNum({ tool: "tasks", object: "12" })).toBe(12);
+        expect(taskNum({ tool: "Tasks", object: "" })).toBeNull();
+        expect(taskNum({ tool: "Tasks", object: "0" })).toBeNull();
+        expect(taskNum({ tool: "Memory", object: "12" })).toBeNull();
+        expect(taskNum({ tool: "Tasks", object: "brief.md" })).toBeNull();
     });
 
     it("shows srv's reason without its code", () => {
@@ -90,9 +119,11 @@ describe("the section", () => {
         expect(await screen.findByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
         expect(screen.getByText("Claude", { selector: ".assistants-vendor" })).toBeTruthy();
         expect(screen.getByText("Allowed: See its tasks, Set its status line")).toBeTruthy();
-        expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
-        expect(screen.getByText("Not used yet")).toBeTruthy();
+        expect(screen.getAllByText("Waiting for the assistant").length).toBeGreaterThan(0);
+        expect(screen.queryByText("Connected")).toBeNull();
+        expect(screen.queryByText("Not used yet")).toBeNull();
         expect(screen.getByText("https://cloud.example.test/api/assistant/mcp")).toBeTruthy();
+        expect(activity).not.toHaveBeenCalled();
     });
 
     it("says what an assistant is when none is connected, and still shows the address", async () => {
@@ -186,6 +217,72 @@ describe("the section", () => {
         expect(scopes).not.toHaveBeenCalled();
         fireEvent.click(screen.getByRole("button", { name: "Allow" }));
         await waitFor(() => expect(scopes).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", scopes: ["tasks", "tasks:write", "status"] }));
+    });
+
+    it("shows the leader and when it was last used, once the assistant has called", async () => {
+        const used = Math.floor(Date.now() / 1000) - 300;
+        list.mockResolvedValue(answer([row({ last_used_at: used, leader: "Loap" })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Connected")).toBeTruthy();
+        expect(screen.getByText("Last used 5m ago")).toBeTruthy();
+        expect(screen.getByText("Leader: Loap")).toBeTruthy();
+        expect(screen.queryByText("Waiting for the assistant")).toBeNull();
+    });
+
+    it("says when AgentMux paused a connection for refused calls, and a pause the person made does not", async () => {
+        const until = Math.floor(Date.now() / 1000) + 600;
+        list.mockResolvedValue(answer([row({ status: "paused", paused_for: "abuse", paused_until: until, last_used_at: until })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Paused by AgentMux for repeated refused calls, until ${clockOf(until)}.`)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+        cleanup();
+        list.mockResolvedValue(answer([row({ status: "paused" })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Paused")).toBeTruthy();
+        expect(screen.getByText("Not used yet")).toBeTruthy();
+        expect(screen.queryByText("Waiting for the assistant")).toBeNull();
+        expect(screen.queryByText(/Paused by AgentMux/)).toBeNull();
+        cleanup();
+        list.mockResolvedValue(answer([row({ status: "paused", paused_for: "abuse", paused_until: null })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Paused by AgentMux for repeated refused calls.")).toBeTruthy();
+    });
+
+    it("reads Activity only when the person opens it, and a Tasks call opens that task", async () => {
+        activity.mockResolvedValue({
+            calls: [
+                { at: 1_800_000_000_000, tool: "Tasks", action: "claim", object: "14995", ok: false },
+                { at: 1_799_000_000_000, tool: "Memory", action: "read", object: "brief.md", ok: true },
+                { at: 1_798_000_000_000, tool: "Message", action: "send", object: "", ok: true },
+            ],
+        });
+        render(() => <AssistantsSection visible={() => true} />);
+        const open = await screen.findByRole("button", { name: "Activity" });
+        expect(activity).not.toHaveBeenCalled();
+        fireEvent.click(open);
+        await waitFor(() => expect(activity).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456" }));
+        expect(await screen.findByText("Refused")).toBeTruthy();
+        expect(screen.getByRole("link", { name: "Open task 14995" }).getAttribute("href")).toBe("agentmux://task/14995");
+        expect(screen.getByText("brief.md")).toBeTruthy();
+        expect(screen.getByText("Message send")).toBeTruthy();
+        expect(screen.queryByRole("link", { name: /brief/ })).toBeNull();
+        fireEvent.input(screen.getByRole("textbox", { name: "Filter" }), { target: { value: "memory" } });
+        expect(screen.queryByText("Refused")).toBeNull();
+        expect(screen.getByText("brief.md")).toBeTruthy();
+        fireEvent.input(screen.getByRole("textbox", { name: "Filter" }), { target: { value: "no-such-call" } });
+        expect(screen.getByText("Nothing matches")).toBeTruthy();
+    });
+
+    it("says when a connection has made no calls, and shows the reason a read failed", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Activity" }));
+        expect(await screen.findByText("No calls yet")).toBeTruthy();
+        cleanup();
+        activity.mockRejectedValue(new Error("UNAVAILABLE: sign in to AgentMux Cloud"));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Activity" }));
+        expect(await screen.findByText("sign in to AgentMux Cloud")).toBeTruthy();
+        expect(screen.queryByText("No calls yet")).toBeNull();
     });
 
     it("puts a request away on Dismiss without changing the scopes", async () => {

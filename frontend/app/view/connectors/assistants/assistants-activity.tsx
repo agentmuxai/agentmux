@@ -1,0 +1,94 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Activity on one assistant's row (docs/specs/SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md, 2A step 6 and D8). The
+// last calls that connection made, newest first, with no content. A Tasks call that names a task opens it on the Kanban.
+// The list is read when the person opens it, and only then.
+
+import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+
+import { onLinkClick } from "@/app/element/link-open";
+import { EmptyState, FilterInput, Notice, Pill } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import type { AssistantCall } from "@/types/rpc/AssistantCall";
+import { matchesEveryWord } from "@/app/util/fuzzysearch";
+import { clockOf, plainError } from "./assistants-model";
+
+/** The task number a Tasks call named, or none. The other tools name no task. */
+export function taskNum(call: Pick<AssistantCall, "tool" | "object">): number | null {
+    if (call.tool.toLowerCase() !== "tasks") return null;
+    if (!/^[1-9][0-9]*$/.test(call.object)) return null;
+    const n = Number(call.object);
+    return Number.isSafeInteger(n) ? n : null;
+}
+
+function CallLine(props: { call: AssistantCall }): JSX.Element {
+    const num = () => taskNum(props.call);
+    const href = () => `agentmux://task/${num()}`;
+    const what = () => (props.call.action === "" ? props.call.tool : `${props.call.tool} ${props.call.action}`);
+    return (
+        <li class="assistants-call" data-ok={props.call.ok ? "yes" : "no"}>
+            <span class="assistants-call-time">{clockOf(Math.floor(props.call.at / 1000))}</span>
+            <span class="assistants-call-what">{what()}</span>
+            <Show when={num() != null}>
+                <a href={href()} onClick={(e) => onLinkClick(e, href())}>
+                    {t("connectors.assistants.activity.task", { n: String(num()) })}
+                </a>
+            </Show>
+            <Show when={num() == null && props.call.object !== ""}>
+                <span class="assistants-call-object">{props.call.object}</span>
+            </Show>
+            <Show when={!props.call.ok}>
+                <Pill tone="error">{t("connectors.assistants.activity.failed")}</Pill>
+            </Show>
+        </li>
+    );
+}
+
+/** The calls of one connection. Mount it when the person opens Activity, so a closed row reads nothing. */
+export function AssistantActivity(props: { id: string }): JSX.Element {
+    const [filter, setFilter] = createSignal("");
+    const [calls, setCalls] = createSignal<AssistantCall[] | null>(null);
+    const [error, setError] = createSignal("");
+    const shown = () => (calls() ?? []).filter((c) => matchesEveryWord(filter(), c.tool, c.action, c.object));
+    onMount(() => {
+        let gone = false;
+        onCleanup(() => {
+            gone = true;
+        });
+        void RpcApi.AssistantActivityCommand(TabRpcClient, { id: props.id })
+            .then((got) => {
+                if (!gone) setCalls(got.calls);
+            })
+            .catch((e: unknown) => {
+                if (!gone) setError(plainError(e));
+            });
+    });
+    return (
+        <div class="assistants-activity" role="region" aria-label={t("connectors.assistants.activity")}>
+            <FilterInput
+                value={filter()}
+                onInput={setFilter}
+                placeholder={t("connectors.assistants.activity.filter")}
+                ariaLabel={t("connectors.assistants.activity.filter")}
+                paneFocus={false}
+            />
+            <Show when={error()}>
+                <Notice tone="warning">{error()}</Notice>
+            </Show>
+            <Show when={calls()} fallback={<Show when={!error()}><EmptyState loading /></Show>}>
+                {(list) => (
+                    <Show when={list().length > 0} fallback={<p class="assistants-note">{t("connectors.assistants.activity.empty")}</p>}>
+                        <Show when={shown().length > 0} fallback={<p class="assistants-note">{t("connectors.assistants.activity.none")}</p>}>
+                            <ul class="assistants-calls">
+                                <For each={shown()}>{(call) => <CallLine call={call} />}</For>
+                            </ul>
+                        </Show>
+                    </Show>
+                )}
+            </Show>
+        </div>
+    );
+}
