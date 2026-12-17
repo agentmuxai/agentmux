@@ -1,6 +1,6 @@
 # Spec: each status-bar part is its own item, with its own panel
 
-**Status:** active
+**Status:** active — built in PR #10397; the merge remains.
 **Area:** status bar
 
 It changes how the parts in [SPEC_STATUS_BAR_COMPACT_SUMMARY_AND_VAULT_REQUESTS_2026_11_15.md](SPEC_STATUS_BAR_COMPACT_SUMMARY_AND_VAULT_REQUESTS_2026_11_15.md) are drawn and opened. Counting once, Vault rows, where a row's button goes, the new-request pulse, and the two-minute ended-asks ring stay as that spec built them.
