@@ -36,7 +36,9 @@ import { hideDragImageOnNativeWayland } from "@/app/drag/wayland-drag-image";
 import { Key } from "@/util/keyed";
 import { debounce } from "throttle-debounce";
 import { describeRejection } from "@/util/describe-rejection";
+import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { CONTROL_MARK_OPACITY, controlMarkTransition } from "./layoutControlMark";
+import { isRestorePreview } from "./layoutRestorePreview";
 import { LayoutModel } from "./layoutModel";
 import { containerRectOf } from "./containerRect";
 import { useNodeModel, useTileLayout } from "./layoutModelHooks";
@@ -729,6 +731,24 @@ function useTearOffOffer(props: DisplayNodeProps, isDragging: () => boolean, til
 }
 
 /**
+ * The Restore click's own frame (layoutRestorePreview.ts): the tile is drawn as a frame with the blank loading logo until the
+ * layout change that brings its content back is made. A chip has no frame to show, and a pane the pin layer draws is already
+ * on screen. The content stays mounted underneath, covered.
+ */
+function RestoreCover(props: { layoutModel: LayoutModel; nodeModel: NodeModelOf; nodeId: string }): JSX.Element {
+    const shown = () =>
+        isRestorePreview(props.layoutModel) &&
+        !!props.layoutModel.magnifiedNodeIdAtom() &&
+        !props.nodeModel.isMinimized() &&
+        props.layoutModel.pinMount?.()?.nodeId !== props.nodeId;
+    return (
+        <Show when={shown()}>
+            <PaneLoadingCover phase={() => "assembling"} />
+        </Show>
+    );
+}
+
+/**
  * The draggable and displayable portion of a leaf node in a layout tree.
  */
 function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX.Element {
@@ -818,6 +838,7 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
             }}
         >
             {leafContent()}
+            <RestoreCover layoutModel={props.layoutModel} nodeModel={nodeModel} nodeId={props.node.id} />
             <Show when={tearOffOffered()}>
                 <TearOffPlace />
             </Show>
