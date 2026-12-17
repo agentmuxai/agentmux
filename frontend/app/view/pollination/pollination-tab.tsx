@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The Mind pane's Pollination section (docs/specs/SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md §7):
-// the offers between agents, newest first: who offered what to whom, what became of it, and an undo that puts both sides back.
+// the offers between agents, newest first: who offered what to whom, what became of it, and an undo that puts both sides back;
+// and the entries a lessons pass proposed for Global Memory, which a person applies or rejects in Dreams.
 // It only reads the record; an undo runs through the same decision Dreams makes.
 // reactive-coverage: one-shot the offers change when a pass runs, so the tab reads them when it opens and on Refresh
 
@@ -11,9 +12,23 @@ import { Button, EmptyState, Notice, PaneBody, PaneScroll, Pill } from "@/app/el
 import { formatLocale, t } from "@/app/i18n/i18n";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
+import { openMemory } from "@/app/store/section-panes";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { errorText, find } from "../dreams/dreams-model";
-import { canUndo, hasPointer, INTENTS, parseOffers, receiptFile, STATES, summary, type OfferRow } from "./pollination-model";
+import {
+    canUndo,
+    hasPointer,
+    INTENTS,
+    isWaiting,
+    parseOffers,
+    parseProposals,
+    PROPOSAL_STATES,
+    receiptFile,
+    STATES,
+    summary,
+    type OfferRow,
+    type ProposalRow,
+} from "./pollination-model";
 import "./pollination-tab.scss";
 
 const when = (ms: number): string => (ms > 0 ? new Date(ms).toLocaleString(formatLocale()) : "");
@@ -101,9 +116,42 @@ function OfferLine(props: { offer: OfferRow; onChanged: () => void }): JSX.Eleme
     );
 }
 
+/** One entry proposed for Global Memory: opened, it says why, shows the text and, while it waits, where to decide. */
+function ProposalLine(props: { proposal: ProposalRow }): JSX.Element {
+    const [open, setOpen] = createSignal(false);
+    const p = () => props.proposal;
+    const state = () => find(PROPOSAL_STATES, p().state);
+    return (
+        <li class="pollination-row">
+            <Button variant="row" class="pollination-head" aria-expanded={open()} onClick={() => setOpen(!open())}>
+                <span class="pollination-who">{p().title || t("memory.pollination.proposal.untitled")}</span>
+                <Pill tone={state()?.tone ?? "neutral"}>{state() ? t(state()!.labelKey) : p().state}</Pill>
+                <span class="pollination-when">{when(p().created_at_ms)}</span>
+            </Button>
+            <Show when={open()}>
+                <div class="pollination-detail">
+                    <Show when={p().reason}>
+                        <p class="pollination-line">{t("memory.pollination.proposal.why", { reason: p().reason })}</p>
+                    </Show>
+                    <p class="pollination-label">{t("memory.pollination.proposal.text")}</p>
+                    <pre class="pollination-text">{p().text}</pre>
+                    <Show when={isWaiting(p())}>
+                        <div class="pollination-undo">
+                            <Button density="compact" title={t("memory.pollination.proposal.reviewTip")} onClick={() => void openMemory("dreams")}>
+                                {t("memory.pollination.proposal.review")}
+                            </Button>
+                        </div>
+                    </Show>
+                </div>
+            </Show>
+        </li>
+    );
+}
+
 export function PollinationTab(): JSX.Element {
     const enabled = () => getSettingsKeyAtom("pollination:enabled")() === true;
     const [offers, setOffers] = createSignal<OfferRow[] | null>(null);
+    const [proposals, setProposals] = createSignal<ProposalRow[]>([]);
     const [loading, setLoading] = createSignal(true);
     const [error, setError] = createSignal<string | null>(null);
     // Only the newest request's answer is kept: a refresh pressed twice quickly must not end on the first one's.
@@ -115,7 +163,9 @@ export function PollinationTab(): JSX.Element {
         RpcApi.PollinationCommand(TabRpcClient, {})
             .then(
                 (r) => {
-                    if (mine === latest) setOffers(parseOffers(r.answer));
+                    if (mine !== latest) return;
+                    setOffers(parseOffers(r.answer));
+                    setProposals(parseProposals(r.answer));
                 },
                 (e) => {
                     if (mine === latest) setError(errorText(e));
@@ -127,6 +177,7 @@ export function PollinationTab(): JSX.Element {
     };
     onMount(load);
     const counts = createMemo(() => summary(offers() ?? []));
+    const waiting = createMemo(() => proposals().filter(isWaiting).length);
     return (
         <PaneBody class="pollination-tab">
             <div class="pollination-toolbar">
@@ -139,8 +190,15 @@ export function PollinationTab(): JSX.Element {
                 <Show when={error()}>
                     <Notice tone="danger">{t("memory.pollination.loadError", { error: error() })}</Notice>
                 </Show>
-                <Show when={!loading() && !error() && offers()?.length === 0}>
+                <Show when={!loading() && !error() && offers()?.length === 0 && proposals().length === 0}>
                     <EmptyState icon="seedling">{t("memory.pollination.empty")}</EmptyState>
+                </Show>
+                <Show when={proposals().length > 0}>
+                    <p class="pollination-counts">{t("memory.pollination.proposals.counts", { waiting: waiting(), total: proposals().length })}</p>
+                    <p class="pollination-label">{t("memory.pollination.proposals.note")}</p>
+                    <ul class="pollination-list">
+                        <For each={proposals()}>{(p) => <ProposalLine proposal={p} />}</For>
+                    </ul>
                 </Show>
                 <Show when={offers()?.length}>
                     <p class="pollination-counts">{t("memory.pollination.counts", counts())}</p>

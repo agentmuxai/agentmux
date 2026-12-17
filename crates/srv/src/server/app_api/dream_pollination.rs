@@ -8,6 +8,9 @@
 use serde_json::{json, Value};
 
 use super::AppState;
+use crate::backend::memory::global_dream;
+use crate::backend::memory::pollination_global::ROUTED_PREFIX;
+use crate::backend::storage::dreams::{memory_kind, op, trigger};
 use crate::backend::storage::pollination_offers::Offer;
 
 /// The most offers one answer holds.
@@ -43,11 +46,37 @@ fn row(state: &AppState, o: &Offer) -> Value {
     })
 }
 
-/// The answer of `agent:memory:pollination`: `{ offers: [...] }`, the newest first, at most `limit` (and at most `MAX_OFFERS`).
+/// The entries a lessons pass proposed for Global Memory (`memory::pollination_global`), newest first, at most `limit`: one row per
+/// proposed entry with its Global dream's id and state, so the tab can say what waits for a person and what became of the rest.
+fn proposals(state: &AppState, limit: usize) -> Result<Vec<Value>, String> {
+    let dreams = state.id_store.dream_list(Some(memory_kind::GLOBAL), None, None, limit).map_err(|e| format!("pollination: {e}"))?;
+    let mut rows = Vec::new();
+    for d in dreams.iter().filter(|d| d.trigger_kind == trigger::LESSONS) {
+        for o in state.id_store.dream_ops(&d.id).map_err(|e| format!("pollination: {e}"))?.iter() {
+            if o.op != op::ADD || !o.filename.starts_with(ROUTED_PREFIX) {
+                continue;
+            }
+            rows.push(json!({
+                "dream_id": d.id,
+                "op_id": o.id,
+                "title": global_dream::title_of(&o.new_text).unwrap_or_default(),
+                "text": o.new_text,
+                "reason": o.reason,
+                "state": d.state,
+                "created_at_ms": d.created_at_ms,
+            }));
+        }
+    }
+    rows.truncate(limit);
+    Ok(rows)
+}
+
+/// The answer of `agent:memory:pollination`: `{ offers: [...], proposals: [...] }`, each the newest first, at most `limit` (and at
+/// most `MAX_OFFERS`).
 pub(crate) fn offers(state: &AppState, limit: Option<u32>) -> Result<Value, String> {
     let limit = limit.map_or(MAX_OFFERS, |l| (l as usize).clamp(1, MAX_OFFERS));
     let found = state.id_store.offers_recent(limit).map_err(|e| format!("pollination: {e}"))?;
-    Ok(json!({ "offers": found.iter().map(|o| row(state, o)).collect::<Vec<_>>() }))
+    Ok(json!({ "offers": found.iter().map(|o| row(state, o)).collect::<Vec<_>>(), "proposals": proposals(state, limit)? }))
 }
 
 #[cfg(test)]
