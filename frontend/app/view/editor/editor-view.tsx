@@ -107,15 +107,14 @@ export function EditorViewComponent(props: { model: EditorViewModel }): JSX.Elem
     // an image or a PDF tab shows its own viewer (viewers/viewer-host.tsx).
     const showsText = (): boolean => model.activeViewer() === "text";
     const isMarkdown = (): boolean => showsText() && model.languageAtom() === "markdown";
-    const shows: EditorShows = { showsText, isMarkdown, previewFind: createPreviewFind() };
+    const { contentZoomed, mainZoom, treeZoom } = useEditorZoom(model, cm, root);
+    const shows: EditorShows = { showsText, isMarkdown, previewFind: createPreviewFind(mainZoom) };
 
     // The pane's tabs on the shared strip and keys (PLAN_EDITOR_ON_SHARED_DOC_TABS).
     const docTabs = editorDocTabs(model);
     const names = createNameBoxes(model, () => focusEditorBody(model, cm, root, shows));
     const focus = useFocusRegion(root);
     const runEditorCommand = useEditorCommands({ model, cm, root, docTabs, ...shows, focusRegion: focus.focusRegion, triggerSaveAs: names.triggerSaveAs, startRename: () => names.startRename() });
-    const { contentZoomed, mainZoom, treeZoom } = useEditorZoom(model, cm, root);
-    shows.previewFind.followZoom(mainZoom);
     useEditorKeys(root, docTabs, runEditorCommand);
 
     const surfaceTheme = useSurfaceTheme();
