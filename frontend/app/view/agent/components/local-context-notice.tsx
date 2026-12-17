@@ -6,6 +6,7 @@
  * The form and the pane both use it. A model that is not a loopback Ollama model is left as it was.
  */
 
+// reactive-coverage: one-shot the served window and the startup size are read when the model or the agent changes; neither has an srv event, and a model started later shows the next time the form opens
 import { createResource, Show, splitProps, type Accessor, type JSX } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
