@@ -71,6 +71,8 @@ import type { AppSkillsHere } from "@/types/rpc/AppSkillsHere";
 import type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
 import type { AskSideQuestionResult } from "@/types/rpc/AskSideQuestionResult";
 import type { AssistantActReq } from "@/types/rpc/AssistantActReq";
+import type { AssistantActivity } from "@/types/rpc/AssistantActivity";
+import type { AssistantActivityReq } from "@/types/rpc/AssistantActivityReq";
 import type { AssistantDone } from "@/types/rpc/AssistantDone";
 import type { AssistantList } from "@/types/rpc/AssistantList";
 import type { AssistantMintReq } from "@/types/rpc/AssistantMintReq";
@@ -1235,6 +1237,10 @@ export const GeneratedApi = {
   // command "assistantact"
   AssistantActCommand(client: RpcClient, data: AssistantActReq, opts?: RpcOpts): Promise<AssistantDone> {
     return client.rpcCall("assistantact", data, opts);
+  },
+  // command "assistantactivity"
+  AssistantActivityCommand(client: RpcClient, data: AssistantActivityReq, opts?: RpcOpts): Promise<AssistantActivity> {
+    return client.rpcCall("assistantactivity", data, opts);
   },
   // command "assistantmint"
   AssistantMintCommand(client: RpcClient, data: AssistantMintReq, opts?: RpcOpts): Promise<AssistantMinted> {

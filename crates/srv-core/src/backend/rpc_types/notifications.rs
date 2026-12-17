@@ -97,10 +97,11 @@ pub struct CommandNotificationsRemoveData {
     pub id: String,
 }
 
-/// How many kept toasts are unread: the answer of every change to the list, and the payload of `notifications:changed`.
+/// How many kept toasts are unread and the worst type among them (`error`, else `warning`, else none): the answer of every change to the list, and the payload of `notifications:changed`.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct NotificationsUnread {
     #[ts(type = "number")]
     pub unread: u32,
+    pub worst: String,
 }

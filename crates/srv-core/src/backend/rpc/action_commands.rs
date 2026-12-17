@@ -423,6 +423,7 @@ pub const READ_ONLY: &[&str] = &[
     "app.update-status",
     "app_skills.catalog",
     "app_skills.here",
+    "assistantactivity",
     "attachments.info",
     "audit.query",
     "auth.poll",

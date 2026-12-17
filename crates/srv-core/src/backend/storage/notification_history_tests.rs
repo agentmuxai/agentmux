@@ -119,6 +119,24 @@ fn unread_counts_the_rows_not_yet_seen_and_mark_read_moves_them() {
 }
 
 #[test]
+fn the_worst_unread_type_is_the_error_then_the_warning() {
+    let s = store();
+    assert_eq!(s.notification_worst_unread().unwrap(), "");
+    let mut info = row("a", NOW - 4);
+    info.kind = "info".to_string();
+    s.notification_record(&info, NOW).unwrap();
+    assert_eq!(s.notification_worst_unread().unwrap(), "");
+    let mut warn = row("b", NOW - 3);
+    warn.kind = "warning".to_string();
+    s.notification_record(&warn, NOW).unwrap();
+    assert_eq!(s.notification_worst_unread().unwrap(), "warning");
+    s.notification_record(&row("c", NOW - 2), NOW).unwrap();
+    assert_eq!(s.notification_worst_unread().unwrap(), "error");
+    s.notification_mark_read(Some(&["c".to_string()])).unwrap();
+    assert_eq!(s.notification_worst_unread().unwrap(), "warning", "a row that has been read does not count");
+}
+
+#[test]
 fn a_state_that_is_neither_is_unread() {
     let s = store();
     let mut r = row("a", NOW);
