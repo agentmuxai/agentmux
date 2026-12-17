@@ -61,11 +61,25 @@ pub const KINDS: &[Kind] = &[
         shows_tail: true,
     },
     Kind { name: "login", section: VaultSection::Logins, parts: &["password", "totp"], fields: &["site", "username", "profile", "realm", "proxy", "also_sites", "expires", "notes"], shows_tail: false },
+    // One entry per credential. The key is the part; the ids and the count are plain fields no agent is told (passkeys.rs).
+    Kind {
+        name: "passkey",
+        section: VaultSection::Logins,
+        parts: &["private_key"],
+        fields: &["site", "username", "display_name", "profile", "rp_id", "credential_id", "user_handle", "sign_count", "resident", "backup_eligible", "backup_state", "notes"],
+        shows_tail: false,
+    },
     Kind { name: "note", section: VaultSection::Notes, parts: &["text"], fields: &["expires"], shows_tail: false },
 ];
 
 pub fn kind(name: &str) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.name == name)
+}
+
+/// [`kind`] for an entry an agent asks the Vault to make (`import`, `capture`, a request): every kind but a passkey, which
+/// only the browser's own registration (`passkeys::new_entry`) and the person's import make.
+pub fn agent_kind(name: &str) -> Option<&'static Kind> {
+    kind(name).filter(|k| k.name != "passkey")
 }
 
 /// The main value's last characters, for the pane only: four of a long

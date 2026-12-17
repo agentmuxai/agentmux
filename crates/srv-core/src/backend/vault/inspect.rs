@@ -416,6 +416,9 @@ fn planned(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Option<
     let reason = history::require_reason(req.reason.as_deref())?;
     let row = entry_for(store, &req.id, Some(agent))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
+    if let Some(field) = (row.kind == super::passkeys::KIND).then(|| req.fields.keys().find(|k| k.as_str() != "notes")).flatten() {
+        return Err(format!("a passkey's {field} is fixed when the browser makes it: only its label, notes and tags change"));
+    }
     let label = req.label.as_deref().map(str::trim).filter(|l| !l.is_empty()).unwrap_or(&row.label).to_string();
     let (asked, held) = settle_place(store, &row, &req.fields, agent, own_profile, approved)?;
     let fields = apply_fields(kind, &fields_of(&row), &asked)?;

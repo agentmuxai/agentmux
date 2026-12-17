@@ -915,8 +915,8 @@ pub(super) fn asking_agent(
 /// session ended mid-wait joins the request already open, or gets the answer
 /// the person gave, and no second form opens. Every answer carries `request_id`.
 pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: Option<axum::Extension<super::caller::Caller>>, Json(body): Json<RequestBody>) -> Response {
-    if vault::kinds::kind(&body.kind).is_none() {
-        let kinds: Vec<&str> = vault::kinds::KINDS.iter().map(|k| k.name).collect();
+    if vault::kinds::agent_kind(&body.kind).is_none() {
+        let kinds: Vec<&str> = vault::kinds::KINDS.iter().filter(|k| k.name != "passkey").map(|k| k.name).collect();
         return error(StatusCode::BAD_REQUEST, format!("unknown kind {:?}; one of {}", body.kind, kinds.join(", ")));
     }
     let label = body.label.trim().chars().take(200).collect::<String>();

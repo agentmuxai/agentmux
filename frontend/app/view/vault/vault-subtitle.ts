@@ -29,6 +29,7 @@ export function entrySubtitle(e: VaultEntryInfo, fallback = ""): string {
     let line = "";
     switch (e.kind) {
         case "login":
+        case "passkey":
             line = join([f.username, host(f.site)]);
             break;
         case "api-key":

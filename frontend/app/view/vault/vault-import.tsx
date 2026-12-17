@@ -40,7 +40,7 @@ const KNOWN_NOT_KEEPASS = /\.(vault|json)$/i;
 /** The kinds a row of an unknown CSV can become, each with what its main column is called. */
 // Built when drawn, so a change of language shows.
 const mappable = () =>
-    VAULT_KINDS.filter((k) => k.name !== "card" && k.name !== "bank-account").map((k) => ({
+    VAULT_KINDS.filter((k) => k.name !== "card" && k.name !== "bank-account" && !k.madeByBrowser).map((k) => ({
         value: k.name,
         label: k.label,
         main: k.parts[0].label,
