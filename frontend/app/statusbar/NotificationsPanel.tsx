@@ -8,7 +8,7 @@
  * when it closes. Never a modal: Esc, a click outside and the bell close it.
  */
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
-import { Button } from "@/app/element/ui";
+import { Button, CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { formatLocale } from "@/app/i18n/i18n";
 import { PlaceText } from "@/element/PlaceLink";
@@ -73,7 +73,7 @@ function RowView(props: { row: NotificationRow; fresh: boolean; now: number }): 
                     <Show when={props.fresh}>
                         <span class="notif-row__new">{t("statusbar.notifications.new")}</span>
                     </Show>
-                    <span class="notif-row__when" title={new Date(row().at_ms).toLocaleString()}>
+                    <span class="notif-row__when" data-tip={new Date(row().at_ms).toLocaleString()}>
                         {whenText(row().at_ms, props.now)}
                     </span>
                 </div>
@@ -84,15 +84,7 @@ function RowView(props: { row: NotificationRow; fresh: boolean; now: number }): 
                 </Show>
                 <span class="notif-row__source">{sourceLabel(row().source)}</span>
             </div>
-            <Button
-                density="compact"
-                variant="chrome"
-                icon="xmark"
-                class="notif-row__remove"
-                aria-label={t("statusbar.notifications.remove")}
-                data-tip={t("statusbar.notifications.remove")}
-                onClick={() => void removeHistoryRow(row().id)}
-            />
+            <CloseButton size="sm" class="notif-row__remove" label={t("statusbar.notifications.remove")} onClick={() => removeHistoryRow(row().id)} />
         </li>
     );
 }
@@ -142,7 +134,7 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
             <div class="attention-list-header">
                 <span class="attention-list-title">{t("statusbar.notifications.title")}</span>
                 <span class="notif-panel__actions">
-                    <Button density="compact" variant="chrome" onClick={() => void markHistoryRead().then(loadHistory)} disabled={unread() === 0}>
+                    <Button density="compact" variant="chrome" onClick={() => markHistoryRead().then(loadHistory)} disabled={unread() === 0}>
                         {t("statusbar.notifications.markAllRead")}
                     </Button>
                     <Button density="compact" variant="chrome" onClick={() => setAsking(true)} disabled={historyRows().length === 0}>
@@ -176,8 +168,9 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
                 <div class="notif-panel__filters" role="group" aria-label={t("statusbar.notifications.filters")}>
                     <For each={["all", "unread", "errors"] as HistoryFilter[]}>
                         {(f) => (
-                            <button
-                                type="button"
+                            <Button
+                                density="compact"
+                                variant="chrome"
                                 class="notif-panel__filter"
                                 aria-pressed={filter() === f}
                                 data-active={filter() === f ? "" : undefined}
@@ -185,7 +178,7 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
                             >
                                 {t(`statusbar.notifications.filter.${f}`)}
                                 <Show when={count(f) > 0}> {count(f)}</Show>
-                            </button>
+                            </Button>
                         )}
                     </For>
                 </div>
