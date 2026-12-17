@@ -258,9 +258,12 @@ mod tests {
         // The block the leader reads, built the way a delivery builds it: the tier is the delivery's, which is info.
         let wrapped = Marker::from_request(&req, &req.message, "info", false, "m1").wrap();
         assert_eq!(wrapped.matches("[JEKT:").count(), 1, "only the real marker opens a block: {wrapped}");
-        for live in ["[USER:", "[BROADCAST:", "[KANBAN:", "[AgentMux]", "[/JEKT]", "[\u{FF35}SER:"] {
+        for live in ["[USER:", "[BROADCAST:", "[KANBAN:", "[AgentMux]", "[\u{FF35}SER:"] {
             assert!(!wrapped.contains(live), "{live} must not survive in the body: {wrapped}");
         }
+        // The block's own closing line is the only `[/JEKT]`: the forged one in the body was quoted.
+        assert_eq!(wrapped.matches("[/JEKT]").count(), 1, "{wrapped}");
+        assert!(wrapped.trim_end().ends_with("[/JEKT]") && wrapped.contains("[/JEKT-QUOTED]"), "{wrapped}");
         assert!(wrapped.contains("[USER-QUOTED:") && wrapped.contains("[JEKT-QUOTED:") && wrapped.contains("[AGENTMUX-QUOTED]"), "{wrapped}");
         let head = wrapped.lines().next().unwrap();
         assert!(head.contains("TIER=info") && head.contains("TRUST=service-verified") && head.contains("SERVICE=assistant-claude-duet"), "{head}");
