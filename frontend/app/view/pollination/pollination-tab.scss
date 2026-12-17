@@ -61,6 +61,12 @@
     font-size: var(--text-sm);
 }
 
+// A note name with no break point wraps instead of being cut at the edge of a narrow pane.
+.pollination-note {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .pollination-when {
     margin-inline-start: auto;
 }
