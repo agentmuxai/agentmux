@@ -11,7 +11,7 @@ import { createEffect, createMemo, createResource, createSignal, For, Show, type
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { VaultSectionBox } from "./vault-section";
-import { loadReview, vaultChangedMs, vaultEntries, type ReviewItem, type VaultReviewData } from "./vault-store";
+import { loadReview, vaultChangedMs, vaultEntries, type ReviewGroup, type ReviewItem, type VaultReviewData } from "./vault-store";
 
 type GroupId = "expired" | "refused" | "no_site" | "duplicates" | "unused" | "never_used" | "proposals";
 
@@ -27,18 +27,18 @@ const LABELS: Record<GroupId, () => string> = {
     proposals: () => t("vault.review.proposals"),
 };
 
-/** The rows of each kind: a duplicate group is one row naming its entries. */
+/** The rows of each kind: a duplicate group is one row naming its entries. A host that answers without a kind has none of it. */
 export function reviewRows(data: VaultReviewData, inVault: (id: string) => boolean): Record<GroupId, ReviewItem[][]> {
-    const keep = (items: ReviewItem[]) => items.filter((i) => inVault(i.id));
-    const single = (items: ReviewItem[]) => keep(items).map((i) => [i]);
+    const keep = (items: ReviewItem[] | undefined) => (items ?? []).filter((i) => inVault(i.id));
+    const single = (group: ReviewGroup | undefined) => keep(group?.entries).map((i) => [i]);
     return {
-        expired: single(data.expired.entries),
-        refused: single(data.refused.entries),
-        no_site: single(data.no_site.entries),
-        duplicates: data.duplicates.groups.map(keep).filter((g) => g.length > 1),
-        unused: single(data.unused.entries),
-        never_used: single(data.never_used.entries),
-        proposals: single(data.proposals.entries),
+        expired: single(data.expired),
+        refused: single(data.refused),
+        no_site: single(data.no_site),
+        duplicates: (data.duplicates?.groups ?? []).map(keep).filter((g) => g.length > 1),
+        unused: single(data.unused),
+        never_used: single(data.never_used),
+        proposals: single(data.proposals),
     };
 }
 
@@ -62,7 +62,7 @@ export function VaultReview(props: VaultReviewProps): JSX.Element {
         return d ? reviewRows(d, inVault) : null;
     });
     const total = createMemo(() => ORDER.reduce((n, g) => n + (rows()?.[g].length ?? 0), 0));
-    const changes = () => data()?.agent_changes.count ?? 0;
+    const changes = () => data()?.agent_changes?.count ?? 0;
     // A kind that empties (an entry reviewed, or removed) cannot stay picked.
     createEffect(() => {
         const g = picked();
