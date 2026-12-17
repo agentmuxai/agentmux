@@ -25,6 +25,11 @@ pub(super) fn has_tag(tags: &[String], tag: &str) -> bool {
     tags.iter().any(|t| t.trim().eq_ignore_ascii_case(tag))
 }
 
+/// Whether the person tagged `row` a throwaway test account: a passkey is registered on it with no card.
+pub fn is_test_account(row: &VaultRow) -> bool {
+    has_tag(&tags_of(row), TEST_TAG)
+}
+
 /// Whether `row` is not a login an agent's key may be added to: an entry that is not a login, or a login flagged master.
 pub fn is_person_only_login(row: &VaultRow) -> bool {
     row.kind != "login" || has_tag(&tags_of(row), MASTER_TAG)

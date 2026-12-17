@@ -290,8 +290,8 @@ impl BatchPlan {
             return Err("a link reads no value, so it has no user_key: leave it out".into());
         }
         let source = aws_import::check_source(&Source { aws_secret_id: item.aws_secret_id.clone(), key: item.key.clone(), user_key: None, region: self.region.clone(), profile: self.profile.clone() })?;
-        let kind = kinds::kind(named(&Some(item.kind.clone())).unwrap_or(LINK_KIND)).ok_or_else(|| {
-            let names: Vec<&str> = kinds::KINDS.iter().map(|k| k.name).collect();
+        let kind = kinds::agent_kind(named(&Some(item.kind.clone())).unwrap_or(LINK_KIND)).ok_or_else(|| {
+            let names: Vec<&str> = kinds::KINDS.iter().filter(|k| k.name != "passkey").map(|k| k.name).collect();
             format!("a link is an entry of a kind, {LINK_KIND} when left out: one of {}", names.join(", "))
         })?;
         let label = item.label.trim().to_string();

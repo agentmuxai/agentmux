@@ -153,9 +153,24 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
                     <Show when={line().state === "in_sync"}>{t("vault.sharing.syncInSync", { when: formatWhen(line().at) })}</Show>
                     <Show when={line().state === "behind"}>{t("vault.sharing.syncBehind", { count: line().behind })}</Show>
                     <Show when={line().state === "unreachable"}>{t("vault.sharing.syncUnreachable", { when: formatWhen(line().at) })}</Show>
+                    <Show when={line().state === "no_agent"}>{t("vault.sharing.syncNoAgent")}</Show>
+                    <Show when={line().state === "no_key"}>{t("vault.sharing.syncNoKey")}</Show>
                 </p>
             )}
         </Show>
+    );
+}
+
+/** Which machines sent records this computer refused, and how many: a record for a place it already holds another record for. */
+function RefusedLines(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.Element {
+    return (
+        <For each={props.sharing.forks ?? []}>
+            {(line) => (
+                <p class="vault-sync-line warden-manager-dim" data-state="refused">
+                    {t("vault.sharing.refused", { count: line.count, machine: line.machine || t("vault.sharing.machineUnnamed"), name: arrivedName(props.vault.name) })}
+                </p>
+            )}
+        </For>
     );
 }
 
@@ -207,6 +222,7 @@ function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
                     </Show>
                     <Show when={!sharing().removed}>
                         <SyncLine sharing={sharing()} />
+                        <RefusedLines vault={props.vault} sharing={sharing()} />
                         <HeldNotice vault={props.vault} sharing={sharing()} />
                     </Show>
                     <Show when={!sharing().removed && sharing().machines.length > 1}>

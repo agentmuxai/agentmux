@@ -43,6 +43,7 @@ pub mod login_tags;
 pub mod no_card;
 pub mod pace;
 pub mod pass;
+pub mod passkeys;
 pub mod proposals;
 pub mod qr_read;
 pub mod plain_export;
@@ -425,7 +426,10 @@ pub(crate) fn resettle_card(store: &Store, id: &str) -> Result<(), String> {
 
 /// A part as a fill or a command asks for it: a card's older `expiry` is read from its month and year when it has no such part.
 fn part_of(kind: &str, parts: &Parts, part: &str) -> Option<String> {
-    if kind == card::KIND {
+    if kind == passkeys::KIND {
+        // A passkey's key is never given out: a use of it is `Browser` `passkey`, which hands it to the browser only.
+        None
+    } else if kind == card::KIND {
         card::part_value(parts, part)
     } else {
         parts.get(part).map(str::to_string)
@@ -719,6 +723,10 @@ pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &s
     let _writing = write_lock();
     let row = store.vault_get(&change.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", change.id))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
+    // A passkey's key is the browser's: whoever acts here, an agent never sets or clears it.
+    if row.kind == passkeys::KIND && actor != PERSON && (!change.parts.0.is_empty() || !change.clear.is_empty()) {
+        return Err(format!("{} is a passkey: its key is fixed when the browser makes it", row.label));
+    }
     drop_empty(&mut change.parts);
     let mut fields = trimmed(std::mem::take(&mut change.fields));
     signins::normalize_site(kind.name, &mut fields);
@@ -813,6 +821,10 @@ pub fn reveal(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroi
     if !kind.parts.contains(&part) {
         return Err(format!("a {} entry has no part {part:?}", kind.name));
     }
+    if row.kind == passkeys::KIND {
+        // Its key is of no use to read or copy, and one more place it could leak from: only the browser uses it.
+        return Err(format!("{} is a passkey: its key is shown to no one, the browser uses it", row.label));
+    }
     if !pass::spend(id, part, action) {
         // Not as `revealed` or `copied`: the trail never says a value was shown when it was not.
         let refused = if action == "copied" { "refused a copy" } else { "refused a reveal" };
@@ -882,6 +894,9 @@ pub fn record_copy(store: &Store, id: &str, part: &str, done: bool) -> Result<()
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     if !kinds::kind(&row.kind).is_some_and(|k| k.parts.contains(&part) || (row.kind == "login" && part == CODE_PART)) {
         return Err(format!("{} has no part {part:?}", row.label));
+    }
+    if row.kind == passkeys::KIND {
+        return Err(format!("{} is a passkey: its key is shown to no one, the browser uses it", row.label));
     }
     if done {
         store.vault_touch(&row.id, now_ms()).map_err(|e| e.to_string())?;
@@ -981,6 +996,9 @@ fn command_target_now(store: &Store, vault: &str, agent: Option<&str>) -> Result
     let (id, part) = slots::split(vault);
     let row = usable_entry(store, id, agent)?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {id} has an unknown kind"))?;
+    if kind.name == passkeys::KIND {
+        return Err(format!("{} is a passkey: its key is never given to a command, the browser uses it with Browser passkey", row.label));
+    }
     let part = match part {
         None => kind.parts[0],
         Some(p) => *kind.parts.iter().find(|x| **x == p).ok_or_else(|| format!("{} has no part {p:?}; its parts are {}", row.label, kind.parts.join(", ")))?,

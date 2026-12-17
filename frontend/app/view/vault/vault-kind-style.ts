@@ -21,6 +21,7 @@ export const KIND_ICONS: Record<string, string> = {
     "bank-account": "building-columns",
     "api-key": "key",
     login: "right-to-bracket",
+    passkey: "fingerprint",
     note: "note-sticky",
 };
 

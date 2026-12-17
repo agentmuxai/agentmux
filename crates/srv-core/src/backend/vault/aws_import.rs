@@ -267,8 +267,8 @@ fn replace_target(store: &Store, id: &str, kind: &str, agent: &str) -> Result<(T
 }
 
 fn new_target(store: &Store, req: &ImportRequest, agent: &str) -> Result<(Target, String), String> {
-    let kind = kinds::kind(&req.kind).ok_or_else(|| {
-        let names: Vec<&str> = kinds::KINDS.iter().map(|k| k.name).collect();
+    let kind = kinds::agent_kind(&req.kind).ok_or_else(|| {
+        let names: Vec<&str> = kinds::KINDS.iter().filter(|k| k.name != "passkey").map(|k| k.name).collect();
         format!("import makes a new entry of a kind: one of {}, or give id to replace an entry's value", names.join(", "))
     })?;
     let label = req.label.trim().to_string();

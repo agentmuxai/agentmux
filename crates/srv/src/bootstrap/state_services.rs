@@ -540,6 +540,7 @@ pub fn attach_listeners(
     net.lan_listeners
         .apply(state.config_watcher.get_settings().network_lan_discovery);
     Arc::clone(&net.lan_listeners).spawn_reconcile_loop();
+    network::follow_lan_setting(Arc::clone(&state.config_watcher), Arc::clone(&net.lan_listeners));
 }
 
 /// Starts the loops that run for as long as the servers do and stop with `stdin_token`.

@@ -98,6 +98,11 @@ pub(crate) fn publish(state: &AppState) {
 pub(crate) fn publish_change(broker: &crate::backend::mps::Broker) {
     // A shared Vault's change is written into the sync log and offered to the person's other machines now.
     super::remote_ops::sync_loop::wake();
+    publish_event(broker);
+}
+
+/// Tells every UI the Vault changed, without waking the sync loop: for what the loop itself changed.
+pub(crate) fn publish_event(broker: &crate::backend::mps::Broker) {
     let event = crate::backend::mps_events::VaultEvent {
         requests: requests::requests().list(),
         uses: crate::backend::vault::uses::uses().list(),
@@ -915,8 +920,8 @@ pub(super) fn asking_agent(
 /// session ended mid-wait joins the request already open, or gets the answer
 /// the person gave, and no second form opens. Every answer carries `request_id`.
 pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: Option<axum::Extension<super::caller::Caller>>, Json(body): Json<RequestBody>) -> Response {
-    if vault::kinds::kind(&body.kind).is_none() {
-        let kinds: Vec<&str> = vault::kinds::KINDS.iter().map(|k| k.name).collect();
+    if vault::kinds::agent_kind(&body.kind).is_none() {
+        let kinds: Vec<&str> = vault::kinds::KINDS.iter().filter(|k| k.name != "passkey").map(|k| k.name).collect();
         return error(StatusCode::BAD_REQUEST, format!("unknown kind {:?}; one of {}", body.kind, kinds.join(", ")));
     }
     let label = body.label.trim().chars().take(200).collect::<String>();

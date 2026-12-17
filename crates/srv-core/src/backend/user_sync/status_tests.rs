@@ -43,3 +43,19 @@ fn a_round_that_says_nothing_of_the_machines_is_not_noted_and_an_old_line_is_not
     assert_eq!(line(c, NOW + STALE_MS + 1), None, "it was too long ago to claim");
     forget(c);
 }
+
+#[test]
+fn a_round_outcome_is_told_only_when_it_changes_and_a_missing_agent_comes_before_a_missing_key() {
+    let c = "status-4";
+    assert!(ended_changed(c, "a", "idle"), "the first word of a machine");
+    assert!(!ended_changed(c, "a", "idle"), "the same again");
+    assert!(ended_changed(c, "a", "synced"));
+    assert!(ended_changed(c, "a", "idle"), "it stopped answering again");
+    assert!(ended_changed(c, "b", "idle"), "another machine");
+    forget(c);
+    assert!(ended_changed(c, "a", "idle"), "forgotten with the collection");
+    forget(c);
+    assert_eq!(first_block(false, false), None);
+    assert_eq!(first_block(false, true), Some(Block::NoKey));
+    assert_eq!(first_block(true, true), Some(Block::NoAgent));
+}

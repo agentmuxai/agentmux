@@ -100,7 +100,7 @@ const HostPopover = (): JSX.Element => {
     let triggerRef: HTMLButtonElement | undefined;
     const muxbus = useMuxBusStatus();
     // Read here, not in the panel: a pairing request that arrives while the panel is closed shows on the pill.
-    const { state: pairing, waiting: pairingWaiting } = usePillPairing();
+    const { state: pairing, waiting: pairingWaiting } = usePillPairing(hostKnown, () => { if (!popoverOpen()) void handleClick(); });
 
     // `statusbar:showmuxbuscloud`: only an explicit false hides MuxBus Cloud (the
     // dot and the popover's sign-in block). LAN is separate and never hidden.

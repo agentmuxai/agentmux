@@ -39,7 +39,7 @@ fn a_machine_that_does_not_say_which_install_it_is_matches_no_member() {
 fn a_round_is_due_when_never_run_changed_or_old_and_not_otherwise() {
     let now = Instant::now();
     assert!(due(None, "f", now));
-    let l = remember(&round(Ended::Synced, 0), "f", now);
+    let l = remember(&round(Ended::Synced, 0), "f", now, 0);
     assert!(!due(Some(&l), "f", now + Duration::from_secs(30)), "nothing changed and it is recent");
     assert!(due(Some(&l), "g", now + Duration::from_secs(30)), "what this machine holds changed");
     assert!(due(Some(&l), "f", now + RESYNC), "after a while, to heal a lost push");
@@ -48,18 +48,34 @@ fn a_round_is_due_when_never_run_changed_or_old_and_not_otherwise() {
 #[test]
 fn a_round_that_took_something_is_looked_at_again_so_it_goes_on_to_the_others() {
     let now = Instant::now();
-    let l = remember(&round(Ended::Synced, 3), "f", now);
+    let l = remember(&round(Ended::Synced, 3), "f", now, 0);
     assert!(due(Some(&l), "f", now + Duration::from_secs(15)));
 }
 
 #[test]
 fn a_peer_that_did_not_finish_is_left_alone_until_its_retry_time() {
     let now = Instant::now();
-    for ended in [Ended::Unreachable("no route".into()), Ended::PeerIdle, Ended::NotAMemberThere, Ended::Distrusted("x".into()), Ended::Failed("x".into())] {
-        let l = remember(&round(ended, 0), "f", now);
-        assert!(!due(Some(&l), "g", now + RETRY - Duration::from_secs(1)), "even if this machine changed");
-        assert!(due(Some(&l), "g", now + RETRY));
+    for ended in [Ended::Unreachable("no route".into()), Ended::NotAMemberThere, Ended::Distrusted("x".into()), Ended::Failed("x".into())] {
+        let l = remember(&round(ended, 0), "f", now, 0);
+        assert!(!due(Some(&l), "g", now + RETRY_FIRST - Duration::from_secs(1)), "even if this machine changed");
+        assert!(due(Some(&l), "g", now + RETRY_FIRST), "the first failure is asked again within the minute");
     }
+}
+
+#[test]
+fn a_peer_that_keeps_failing_is_asked_less_often_up_to_five_minutes_and_a_finished_round_starts_again() {
+    let now = Instant::now();
+    let waits: Vec<u64> = (1..=8).map(|n| retry_after(n).as_secs()).collect();
+    assert_eq!(waits, vec![30, 60, 120, 240, 300, 300, 300, 300]);
+    let mut l = remember(&round(Ended::PeerIdle, 0), "f", now, 0);
+    for expected in [1, 2, 3] {
+        assert_eq!(l.failures, expected);
+        l = remember(&round(Ended::Unreachable("no route".into()), 0), "f", now, l.failures);
+    }
+    assert!(due(Some(&l), "g", now + retry_after(4)));
+    assert!(!due(Some(&l), "g", now + retry_after(4) - Duration::from_secs(1)));
+    let l = remember(&round(Ended::Synced, 0), "f", now, l.failures);
+    assert_eq!(l.failures, 0, "a round that finished ends the run of failures");
 }
 
 #[test]

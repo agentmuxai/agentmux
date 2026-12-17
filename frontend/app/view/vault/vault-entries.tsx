@@ -24,6 +24,7 @@ import { kindIcon } from "./vault-kind-style";
 import { CodeMark, StatusPills } from "./vault-status-pills";
 import { createDetailsCard, DetailsButton, DetailsPanel, newPanelId, type DetailsCard } from "./vault-details-card";
 import { entrySubtitle } from "./vault-subtitle";
+import { groupPasskeys } from "./vault-passkey-groups";
 import { copyCheck, machineCopy, MachineCopyLine } from "./vault-source";
 import { CopyPlaceButton, isBacked, isLinked, LinkedBadges, LinkedDetails } from "./vault-linked";
 import { ensureBrowserProfiles, profileById } from "@/app/view/browser/browser-profiles";
@@ -160,8 +161,11 @@ type RowAction = "reveal" | "change" | "move" | "history" | "versions" | "delete
 function RowButtons(props: { entry: VaultEntryInfo; card: DetailsCard; panelId: string; on: (what: RowAction) => void; onError: (message: string | null) => void }): JSX.Element {
     return (
         <td class="vault-actions">
-            <Show when={!isLinked(props.entry.fields)} fallback={<CopyPlaceButton entry={props.entry} onError={props.onError} />}>
-                <IconButton icon="eye" label={t("vault.entries.showCopy")} density="compact" onClick={() => props.on("reveal")} />
+            {/* A passkey's key is shown to no one: only the browser uses it. */}
+            <Show when={props.entry.kind !== "passkey"}>
+                <Show when={!isLinked(props.entry.fields)} fallback={<CopyPlaceButton entry={props.entry} onError={props.onError} />}>
+                    <IconButton icon="eye" label={t("vault.entries.showCopy")} density="compact" onClick={() => props.on("reveal")} />
+                </Show>
             </Show>
             <IconButton icon="pen" label={t("vault.entries.change")} density="compact" onClick={() => props.on("change")} />
             <DetailsButton label={props.entry.label} card={props.card} panelId={props.panelId} />
@@ -290,7 +294,10 @@ function createEntriesState(props: VaultEntriesProps) {
     const [error, setError] = createSignal<string | null>(null);
     const inSection = createMemo(() => entriesOf(vaultEntries(), props.section, props.vault));
     const narrowing = () => isNarrowing(props.filter ?? "", !!props.soonOnly);
-    const rows = createMemo(() => narrowedEntries(inSection(), props.filter ?? "", !!props.soonOnly));
+    // A login's passkeys follow it, each marked as under it.
+    const grouped = createMemo(() => groupPasskeys(narrowedEntries(inSection(), props.filter ?? "", !!props.soonOnly)));
+    const rows = () => grouped().rows;
+    const underOf = (id: string): string | undefined => grouped().under[id];
     const total = () => inSection().length;
     const count = () => (narrowing() ? t("vault.section.countOf", { shown: rows().length, total: total() }) : String(total()));
 
@@ -314,7 +321,7 @@ function createEntriesState(props: VaultEntriesProps) {
         setDeleting(null);
     };
     const add = () => setForm({ mode: "new", section: props.section, vault: props.vault });
-    return { form, setForm, deleting, setDeleting, revealing, setRevealing, versionsOf, setVersionsOf, moving, setMoving, historyOf, setHistoryOf, sharing, setSharing, error, setError, narrowing, rows, count, revoke, act, confirmDelete, add };
+    return { form, setForm, deleting, setDeleting, revealing, setRevealing, versionsOf, setVersionsOf, moving, setMoving, historyOf, setHistoryOf, sharing, setSharing, error, setError, narrowing, rows, underOf, count, revoke, act, confirmDelete, add };
 }
 
 type EntriesState = ReturnType<typeof createEntriesState>;
@@ -322,7 +329,7 @@ type EntriesState = ReturnType<typeof createEntriesState>;
 /** One entry's row: its chip and label on the first line; the subtitle, the status pills (vault-status-pills.tsx), a linked entry's
  *  badges, the masked tail with the agents count and the buttons it keeps on the second. The rest is in the panel that the label,
  *  the subtitle and the Details button open. */
-function EntryRow(props: { entry: VaultEntryInfo; s: EntriesState; containWithin: () => HTMLElement | null | undefined }): JSX.Element {
+function EntryRow(props: { entry: VaultEntryInfo; under?: string; s: EntriesState; containWithin: () => HTMLElement | null | undefined }): JSX.Element {
     const e = props.entry;
     const s = props.s;
     const card = createDetailsCard(e.id);
@@ -333,10 +340,13 @@ function EntryRow(props: { entry: VaultEntryInfo; s: EntriesState; containWithin
         s.act(what, e);
     };
     return (
-        <tr data-entry={e.id}>
+        <tr data-entry={e.id} classList={{ "vault-entry-under": props.under !== undefined }}>
             <td class="vault-entry-main">
                 <div class="vault-entry-zone" onPointerEnter={card.zone.onPointerEnter} onPointerMove={card.zone.onPointerMove} onPointerLeave={card.zone.onPointerLeave}>
                     <EntryLabel entry={e} />
+                    <Show when={props.under !== undefined}>
+                        <span class="vault-sr-only">{t("vault.entries.passkeyOf", { login: props.under ?? "" })}</span>
+                    </Show>
                 </div>
             </td>
             <td class="vault-entry-meta">
@@ -372,7 +382,7 @@ function EntryTable(props: { s: EntriesState }): JSX.Element {
                 </tr>
             </thead>
             <tbody>
-                <For each={props.s.rows()}>{(e) => <EntryRow entry={e} s={props.s} containWithin={pane} />}</For>
+                <For each={props.s.rows()}>{(e) => <EntryRow entry={e} under={props.s.underOf(e.id)} s={props.s} containWithin={pane} />}</For>
             </tbody>
         </table>
     );

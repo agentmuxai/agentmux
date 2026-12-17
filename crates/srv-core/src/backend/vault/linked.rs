@@ -174,6 +174,9 @@ pub fn no_value(row: &VaultRow) -> Option<String> {
 /// Why `row` can't be given a value (a rotation, a capture, an import into it), when it is a link; `instead` says
 /// what to do.
 pub fn takes_no_value(row: &VaultRow, instead: &str) -> Option<String> {
+    if row.kind == super::passkeys::KIND {
+        return Some(format!("{} is a passkey: its key is fixed when the browser makes it, and no agent replaces it ({instead} is for an entry that keeps a value an agent may set)", row.label));
+    }
     if is_backed_row(row) {
         return Some(format!("{} is backed by AWS Secrets Manager, which holds its value: change the secret there, not here ({instead} is for an entry that keeps its own value)", row.label));
     }

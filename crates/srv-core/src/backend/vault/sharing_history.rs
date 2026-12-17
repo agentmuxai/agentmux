@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use super::sharing::{self, clean_label};
 use crate::backend::user_sync::members::{Change, Kind};
-use crate::backend::user_sync::status::{self, Line};
+use crate::backend::user_sync::status::{self, Block, Line};
 use crate::backend::user_sync::{chain_store, log};
 
 /// A machine that joined or was removed, as the history of the Vault's machines reads.
@@ -34,7 +34,7 @@ pub struct HistoryLine {
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SyncLine {
-    // `in_sync`, `behind` or `unreachable`.
+    // `in_sync`, `behind`, `unreachable`, or `no_agent` or `no_key` when this machine cannot share at all.
     pub state: String,
     // For `behind`, how many changes the others hold that this machine has not taken yet.
     pub behind: u32,
@@ -51,6 +51,28 @@ pub struct HeldLine {
     pub missing: u32,
     // The machine that shows it holds them, by name; empty when it is not known.
     pub by: String,
+}
+
+/// Records a machine sent that this machine refused: each was for a place its log already held another record for.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ForkLine {
+    // The machine that sent them, by name; its id's first characters when it is not listed.
+    pub machine: String,
+    // How many records of it were refused.
+    pub count: u32,
+}
+
+/// The machines that sent records that were refused, named from `names` (the machines the Vault lists, by id).
+pub fn fork_lines(conn: &Connection, collection: &str, names: &[(String, String)]) -> Vec<ForkLine> {
+    name_forks(log::fork_counts(conn, collection).unwrap_or_default(), names)
+}
+
+pub(crate) fn name_forks(counts: Vec<(String, u32)>, names: &[(String, String)]) -> Vec<ForkLine> {
+    counts
+        .into_iter()
+        .map(|(id, count)| ForkLine { machine: names.iter().find(|(n, _)| *n == id).map(|(_, name)| name.clone()).unwrap_or_else(|| id.chars().take(8).collect()), count })
+        .collect()
 }
 
 /// The machines that joined the shared Vault `collection` after this machine first saw it (oldest first), then the ones removed from it, in the
@@ -80,6 +102,13 @@ pub fn lines(conn: &Connection, collection: &str) -> Vec<HistoryLine> {
 
 /// What the last rounds said of the Vault `collection`, if there has been one lately.
 pub fn sync_line(collection: &str, now_ms: i64) -> Option<SyncLine> {
+    if let Some(block) = status::blocked() {
+        let state = match block {
+            Block::NoAgent => "no_agent",
+            Block::NoKey => "no_key",
+        };
+        return Some(SyncLine { state: state.into(), behind: 0, at: now_ms });
+    }
     Some(match status::line(collection, now_ms)? {
         Line::InSync { at_ms } => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms },
         Line::Behind { by, at_ms } => SyncLine { state: "behind".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms },

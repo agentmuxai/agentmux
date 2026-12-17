@@ -6,6 +6,7 @@
 //! older than [`STALE_MS`] is not shown (the loop looks again every few minutes, so a silent loop is itself worth not claiming "in sync").
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use super::round::Ended;
@@ -37,7 +38,7 @@ fn seen() -> MutexGuard<'static, BTreeMap<(String, String), Seen>> {
     SEEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Notes how a round of \`collection\` with the machine \`peer\` ended and how many changes it left behind. A round that says nothing of the
+/// Notes how a round of `collection` with the machine `peer` ended and how many changes it left behind. A round that says nothing of the
 /// machines' reach (this install does not hold the lock, the collection is not here, the machine was removed, a store error) is not noted.
 pub fn note(collection: &str, peer: &str, at_ms: i64, ended: &Ended, behind: u64) {
     let reached = match ended {
@@ -48,12 +49,58 @@ pub fn note(collection: &str, peer: &str, at_ms: i64, ended: &Ended, behind: u64
     seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, behind: if reached { behind } else { 0 } });
 }
 
-/// Forgets what was noted of \`collection\` (it was stopped here).
-pub fn forget(collection: &str) {
-    seen().retain(|(c, _), _| c != collection);
+/// Why this machine cannot share a Vault at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Block {
+    /// This machine has no agent to sign its requests with.
+    NoAgent,
+    /// The Vault key could not be read or made here.
+    NoKey,
 }
 
-/// What to say of \`collection\` at \`now_ms\`, from the rounds noted within [`STALE_MS`]; none when there are none.
+static NO_AGENT: AtomicBool = AtomicBool::new(false);
+static NO_KEY: AtomicBool = AtomicBool::new(false);
+
+/// Sets or clears a reason this machine cannot share. Whether that changed it, so the loop says it once.
+pub fn set_blocked(block: Block, on: bool) -> bool {
+    let flag = match block {
+        Block::NoAgent => &NO_AGENT,
+        Block::NoKey => &NO_KEY,
+    };
+    flag.swap(on, Ordering::SeqCst) != on
+}
+
+/// The reason this machine cannot share, if there is one.
+pub fn blocked() -> Option<Block> {
+    first_block(NO_AGENT.load(Ordering::SeqCst), NO_KEY.load(Ordering::SeqCst))
+}
+
+fn first_block(no_agent: bool, no_key: bool) -> Option<Block> {
+    if no_agent {
+        Some(Block::NoAgent)
+    } else if no_key {
+        Some(Block::NoKey)
+    } else {
+        None
+    }
+}
+
+static LAST_ENDED: Mutex<BTreeMap<(String, String), &'static str>> = Mutex::new(BTreeMap::new());
+
+/// Notes how the latest round of `collection` with `peer` ended (`label`): whether that is not what the round before it said, so the loop
+/// writes a line when a machine stops answering or answers again, and not at every look.
+pub fn ended_changed(collection: &str, peer: &str, label: &'static str) -> bool {
+    let mut last = LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner());
+    last.insert((collection.to_string(), peer.to_string()), label) != Some(label)
+}
+
+/// Forgets what was noted of `collection` (it was stopped here).
+pub fn forget(collection: &str) {
+    seen().retain(|(c, _), _| c != collection);
+    LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _), _| c != collection);
+}
+
+/// What to say of `collection` at `now_ms`, from the rounds noted within [`STALE_MS`]; none when there are none.
 pub fn line(collection: &str, now_ms: i64) -> Option<Line> {
     let recent: Vec<Seen> = seen().iter().filter(|((c, _), s)| c == collection && now_ms - s.at_ms <= STALE_MS).map(|(_, s)| *s).collect();
     let newest = recent.iter().map(|s| s.at_ms).max()?;

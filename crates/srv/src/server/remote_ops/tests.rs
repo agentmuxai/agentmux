@@ -818,3 +818,25 @@ fn an_install_id_names_one_instance_whatever_else_it_looks_like() {
     assert_eq!(resolve_peer(&peers, "INST-ONE").unwrap().agents, vec!["Parlo"], "case does not matter");
     assert!(resolve_peer(&peers, "inst-three").unwrap_err().contains("no machine"));
 }
+
+#[tokio::test]
+async fn a_sync_request_from_an_agent_whose_key_and_install_this_machine_holds_is_known_with_no_peer_showing_it() {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    let (public, private) = keys(31);
+    let state = test_state();
+    let audience = lan_audience(&state.lan_key);
+    let key_b64 = BASE64.encode(public);
+    state.mstore.lan_peer_pubkey_pin_get_or_set("rop-held", &key_b64).unwrap();
+    // The peers show nothing, as on a machine that has just started and not heard the other one yet.
+    let without = run(&state, PEER, request("rop-held", "n-h1", "sync.hello", &audience, NOW, &private)).await;
+    assert_eq!(without.refused_reason.as_deref(), Some("unknown_sender"), "a pin that no install is bound to is not enough: {without:?}");
+    let install = crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "inst-held".into(), host_hint: "maple-laptop".into() };
+    state.mstore.lan_pin_bind("rop-held", &key_b64, &install, NOW).unwrap();
+    let with = run(&state, PEER, request("rop-held", "n-h2", "sync.hello", &audience, NOW, &private)).await;
+    assert_ne!(with.refused_reason.as_deref(), Some("unknown_sender"), "the key and install it holds are what it goes on: {with:?}");
+    let other = run(&state, PEER, request("rop-held", "n-h3", "app.version", &audience, NOW, &private)).await;
+    assert_eq!(other.refused_reason.as_deref(), Some("unknown_sender"), "only a sync request goes on what is held");
+    let (_, wrong) = keys(32);
+    let forged = run(&state, PEER, request("rop-held", "n-h4", "sync.hello", &audience, NOW, &wrong)).await;
+    assert_eq!(forged.refused_reason.as_deref(), Some("bad_signature"), "and the signature must be the pinned key's");
+}

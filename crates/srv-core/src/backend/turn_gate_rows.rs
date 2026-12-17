@@ -79,6 +79,7 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/drone/replay", "Drone.replay"),
     ("POST", "/api/v1/agent/desktop/authorize", "Desktop.request"),
     ("POST", "/api/v1/ui/browser/signin", "Browser.signin"),
+    ("POST", "/api/v1/ui/browser/passkey", "Browser.passkey"),
     ("POST", "/api/v1/ui/browser/eval", "Browser.eval"),
     ("POST", "/api/v1/ui/browser/request_bypass", "Browser.request_auto_approve"),
     ("POST", "/api/v1/sensitive/approve", "Sensitive.approve"),
@@ -218,7 +219,7 @@ fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, m
 /// Every MuxAPI tool action the gate refuses to a marked agent. A tool with no `action` has the one action `call`.
 pub const GATED: &[(&str, &[&str])] = &[
     ("Terminal", &["open", "run", "type"]),
-    ("Browser", &["signin", "eval", "request_auto_approve"]),
+    ("Browser", &["signin", "passkey", "eval", "request_auto_approve"]),
     ("RegisterDevServer", &["call"]),
     ("Schedule", &["create", "run_now", "delete", "pause", "resume"]),
     ("Tasks", &["accept", "send_back", "cancel", "take_back", "reassign", "reopen", "retry", "start", "move", "answer", "edit", "board_edit", "board_delete"]),

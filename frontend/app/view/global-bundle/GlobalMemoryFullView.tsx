@@ -11,7 +11,7 @@
  * (global-bundle-manager.tsx), same pattern as Personal Memory.
  */
 
-import { createEffect, createMemo, on, onCleanup, Show, untrack, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js";
 import { createConfirm, type PaneConfirm } from "@/app/element/create-confirm";
 import { Markdown } from "@/app/element/markdown";
 import { t } from "@/app/i18n/i18n";
@@ -252,6 +252,21 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
     return <PinnedEditorLayout surface={SURFACE} top={top} bottom={bottom} onKeyDown={(e) => keys(e, model, props.confirm)} />;
 }
 
+/** The entry's view, once the list has had the entry. An id the list does not have yet (a save whose list has
+ *  not landed) waits and mounts the moment it does; one that was in the list and is deleted stays mounted, as
+ *  `EntryView` keeps its last copy. An id the list never gets says it is gone. */
+function OpenEntry(props: { model: GlobalBundleViewModel; id: string; confirm: PaneConfirm }): JSX.Element {
+    const [seen, setSeen] = createSignal(untrack(props.model.openEntryAtom) != null);
+    createEffect(() => {
+        if (props.model.openEntryAtom()) setSeen(true);
+    });
+    return (
+        <Show when={seen()} fallback={<p class="memory-content-status">{t("globalMemory.full.gone")}</p>}>
+            <EntryView model={props.model} id={props.id} confirm={props.confirm} />
+        </Show>
+    );
+}
+
 function keys(e: KeyboardEvent, model: GlobalBundleViewModel, confirm: PaneConfirm) {
     const draft = model.draft;
     handleMemoryEditorKeyDown(e, {
@@ -361,12 +376,7 @@ export function GlobalMemoryFullView(props: { model: GlobalBundleViewModel }): J
                             return <PreviewView model={props.model} />;
                         default:
                             return (
-                                <Show
-                                    when={untrack(props.model.openEntryAtom)}
-                                    fallback={<p class="memory-content-status">{t("globalMemory.full.gone")}</p>}
-                                >
-                                    <EntryView model={props.model} id={key.slice("entry:".length)} confirm={confirm} />
-                                </Show>
+                                <OpenEntry model={props.model} id={key.slice("entry:".length)} confirm={confirm} />
                             );
                     }
                 }}

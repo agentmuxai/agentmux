@@ -264,6 +264,8 @@ describe("how this computer stands with the others", () => {
             [{ state: "behind", behind: 1, at }, /^1 change from your other computers is still to come$/],
             [{ state: "behind", behind: 12, at }, /^12 changes from your other computers are still to come$/],
             [{ state: "unreachable", behind: 0, at }, /Your other computers could not be reached, last tried 5 min ago/],
+            [{ state: "no_agent", behind: 0, at }, /This computer cannot share yet: it has no agent to sign its requests with/],
+            [{ state: "no_key", behind: 0, at }, /This computer cannot share yet: its Vault key could not be read/],
         ] as const) {
             setVaults([withSharing({ sync })]);
             const { unmount } = render(() => <VaultSharingSection vaultId="vault-w" />);
@@ -293,6 +295,18 @@ describe("how this computer stands with the others", () => {
         setVaults([withSharing({})]);
         render(() => <VaultSharingSection vaultId="vault-w" />);
         expect(document.querySelector(".vault-arrival-card")).toBeNull();
+    });
+
+    it("names each machine whose records were refused and how many, and says nothing when none were", () => {
+        setVaults([withSharing({ forks: [{ machine: "studio-pc", count: 1 }, { machine: "desk", count: 4 }] })]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        const lines = [...document.querySelectorAll('.vault-sync-line[data-state="refused"]')].map((n) => n.textContent);
+        expect(lines[0]).toContain("1 record from studio-pc was refused");
+        expect(lines[1]).toContain("4 records from desk were refused");
+        cleanup();
+        setVaults([withSharing({})]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(document.querySelector('[data-state="refused"]')).toBeNull();
     });
 
     it("lists the machines that joined and were removed, the latest last", () => {

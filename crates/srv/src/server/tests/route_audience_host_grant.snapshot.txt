@@ -365,6 +365,7 @@
 /api/v1/ui/browser/locate	open
 /api/v1/ui/browser/navigate	open
 /api/v1/ui/browser/open	open
+/api/v1/ui/browser/passkey	open
 /api/v1/ui/browser/release	open
 /api/v1/ui/browser/reload	open
 /api/v1/ui/browser/request	open
