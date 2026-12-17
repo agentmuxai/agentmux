@@ -5,9 +5,9 @@ import { DEV_MODE_KEY } from "@/app/store/dev-mode";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { PRIVACY_SETTINGS } from "./privacy-settings";
 
-/** Opens the Audit pane on its Storage section. Imported when it is chosen, so Settings does not load the Audit with it. */
+/** Opens the Mind pane at its Conversation history section. Imported when it is chosen, so Settings does not load the pane with it. */
 export function openHistoryStorage(): void {
-    void import("@/app/view/audit/open-audit").then((m) => m.openAuditSection("storage"));
+    void import("@/app/store/section-panes").then((m) => m.openMemory("conversation-history"));
 }
 
 /** Opens the Move in pane ("Bring your history in"). Imported when it is chosen, so Settings does not load the pane with it. */

@@ -54,7 +54,7 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://memory` | Mind |
-| `agentmux://memory/<section>?agent=<id>` | `global` (Global), `personal` (Personal), `dreams` (Dreams), `history` (History), `metrics` (Metrics), `skills` (Skills). An agent may name only itself |
+| `agentmux://memory/<section>?agent=<id>` | `skills` (Skills), `global` (Workspace instructions), `personal` (Agent memory), `dreams` (Dreams), `pollination` (Pollination), `conversation-history` (Conversation history), `history` (Dreams: history dream), `metrics` (Dreams: metrics). An agent may name only itself |
 
 ## Kanban (`kanban`)
 

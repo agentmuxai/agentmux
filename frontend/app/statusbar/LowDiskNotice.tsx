@@ -12,7 +12,7 @@
 import { t } from "@/app/i18n/i18n";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { Button } from "@/app/element/ui";
-import { openAuditSection } from "@/app/view/audit/open-audit";
+import { openMemory } from "@/app/store/section-panes";
 import { type JSX } from "solid-js";
 import { lowDiskText, type DiskReading } from "./low-disk";
 
@@ -58,7 +58,7 @@ export const LowDiskNotice = (props: LowDiskNoticeProps): JSX.Element => {
                         density="compact"
                         onClick={() => {
                             props.onDismiss();
-                            void openAuditSection("storage");
+                            void openMemory("conversation-history");
                         }}
                     >
                         {t("lowDiskNotice.openHistory")}

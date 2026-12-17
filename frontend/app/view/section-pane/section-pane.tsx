@@ -50,13 +50,13 @@ export function sectionPaneSpec<Id extends string>(
     view: string,
     ariaLabel: string,
     sections: PaneSections<Id>,
-    components: Record<Id, PaneSection<Id>["component"]>
+    components: Partial<Record<Id, PaneSection<Id>["component"]>>
 ): SectionPaneSpec<Id> {
     return {
         view,
         defaultSection: sections.default,
         ariaLabel,
-        sections: sections.items.map((info) => Object.assign(sectionWords(info), { component: components[info.id] })),
+        sections: sections.items.map((info) => Object.assign(sectionWords(info), { component: components[info.id]! })),
     };
 }
 

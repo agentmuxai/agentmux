@@ -48,10 +48,21 @@ describe("openConnectors / openMemory", () => {
         expect(lastLink()).toBe("agentmux://memory/personal?agent=uid-x");
     });
 
-    it("default to Accounts and Global", async () => {
+    it("default to Accounts and Skills", async () => {
         await openConnectors();
         expect(lastLink()).toBe("agentmux://connectors/accounts");
         await openMemory();
-        expect(lastLink()).toBe("agentmux://memory/global");
+        expect(lastLink()).toBe("agentmux://memory/skills");
+    });
+
+    it("opens the new sections and still parses the old History and Metrics links", async () => {
+        await openMemory("conversation-history");
+        expect(lastLink()).toBe("agentmux://memory/conversation-history");
+        await openMemory("pollination");
+        expect(lastLink()).toBe("agentmux://memory/pollination");
+        await openMemory("history");
+        expect(lastLink()).toBe("agentmux://memory/history");
+        await openMemory("metrics");
+        expect(lastLink()).toBe("agentmux://memory/metrics");
     });
 });

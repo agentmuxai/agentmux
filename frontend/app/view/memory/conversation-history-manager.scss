@@ -1,0 +1,11 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// Mind → Conversation history: the HistoryStorage panel with the other Mind sections' content inset.
+.conversation-history-manager {
+    min-height: 0;
+}
+
+.conversation-history-body {
+    padding-inline: var(--space-3);
+}

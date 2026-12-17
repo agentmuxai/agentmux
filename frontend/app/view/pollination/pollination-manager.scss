@@ -1,0 +1,14 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+.pollination-manager {
+    min-height: 0;
+    padding-inline: var(--space-3);
+}
+
+.pollination-off {
+    margin: 0;
+    padding-block: var(--space-2);
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}

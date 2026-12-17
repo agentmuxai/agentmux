@@ -30,6 +30,8 @@ export interface PaneSections<Id extends string = string> {
     /** Shown when the meta names no section, or one the pane doesn't have. */
     default: Id;
     items: readonly PaneSectionInfo<Id>[];
+    /** Old section ids the pane still opens, each read as the section that now holds it. */
+    redirects?: Readonly<Record<string, Id>>;
 }
 
 /** The block meta key that holds `view`'s selected section. */
@@ -37,8 +39,13 @@ export function sectionKeyOf(view: string): string {
     return `${view}:section`;
 }
 
+/** Why `id` is absent or a redirect target, without reading inherited object properties. */
+function redirectOf<Id extends string>(sections: PaneSections<Id>, id: string): Id | undefined {
+    return sections.redirects && Object.prototype.hasOwnProperty.call(sections.redirects, id) ? sections.redirects[id] : undefined;
+}
+
 export function hasSection<Id extends string>(sections: PaneSections<Id>, id: unknown): id is Id {
-    return typeof id === "string" && sections.items.some((s) => s.id === id);
+    return typeof id === "string" && (sections.items.some((s) => s.id === id) || redirectOf(sections, id) !== undefined);
 }
 
 /** A sectioned pane's title from its meta alone: the selected section's label, after `prefix` when it has one
@@ -53,13 +60,16 @@ export function sectionTitleOf(
     return prefix ? `${prefix} · ${label}` : label;
 }
 
-/** The section `meta` selects, or the pane's default. */
+/** The section `meta` selects, or the pane's default. An old id redirects to the section that holds it now. */
 export function sectionOf<Id extends string>(
     sections: PaneSections<Id>,
     view: string,
     meta: Record<string, unknown> | null | undefined
 ): Id {
     const s = meta?.[sectionKeyOf(view)];
+    if (typeof s !== "string") return sections.default;
+    const redirect = redirectOf(sections, s);
+    if (redirect !== undefined) return redirect;
     return hasSection(sections, s) ? s : sections.default;
 }
 
@@ -193,5 +203,8 @@ export function sectionKeysIn(meta: Record<string, unknown> | null | undefined):
 
 /** The label of `section` on `view`, for a title or a menu. */
 export function sectionLabelOf(view: string, section: string): string | undefined {
-    return paneSectionsOf(view)?.items.find((s) => s.id === section)?.label;
+    const sections = paneSectionsOf(view);
+    if (!sections) return undefined;
+    const id = redirectOf(sections, section) ?? section;
+    return sections.items.find((s) => s.id === id)?.label;
 }

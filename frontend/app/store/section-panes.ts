@@ -17,9 +17,20 @@ export const CONNECTORS_SECTION_KEY = sectionKeyOf(CONNECTORS_VIEW);
 export const MEMORY_SECTION_KEY = sectionKeyOf(MEMORY_VIEW);
 /** Block meta key for the agent Memory → Personal has open (an agent definition id). */
 export const MEMORY_AGENT_KEY = "memory:agent";
+/** Block meta key naming the open group inside Dreams ("passes", "history" or "metrics"). */
+export const MEMORY_DREAMS_GROUP_KEY = "memory:dreamsGroup";
 
 export type ConnectorsSection = "accounts" | "mcp" | "remotes" | "assistants";
-export type MemorySection = "global" | "personal" | "dreams" | "history" | "metrics" | "skills";
+export type MemoryDreamsGroup = "passes" | "history" | "metrics";
+export type MemoryTabSection = "skills" | "global" | "personal" | "dreams" | "pollination" | "conversation-history";
+/** The two old sections that are now groups of Dreams: their ids still open Dreams at that group. */
+export type MemoryLegacySection = "history" | "metrics";
+export type MemorySection = MemoryTabSection | MemoryLegacySection;
+
+/** The group Dreams opens on for an old section id, or null for a current tab. */
+export function memoryDreamsGroupOf(section: string): MemoryDreamsGroup | null {
+    return section === "history" || section === "metrics" ? section : null;
+}
 
 /** Connectors' sections, as its manifest declares them; the instance adds each one's component. */
 export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
@@ -34,15 +45,16 @@ export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
 
 /** Memory's sections, as its manifest declares them; the instance adds each one's component. */
 export const MEMORY_SECTIONS: PaneSections<MemorySection> = {
-    default: "global",
+    default: "skills",
     items: [
+        { id: "skills", get label() { return t("deeplinks.places.memory.skills"); }, icon: "bolt", get tooltip() { return t("sections.memory.skillsTip"); } },
         { id: "global", get label() { return t("deeplinks.places.memory.global"); }, icon: "globe", get tooltip() { return t("sections.memory.globalTip"); } },
         { id: "personal", get label() { return t("deeplinks.places.memory.personal"); }, icon: "book-open", get tooltip() { return t("sections.memory.personalTip"); } },
         { id: "dreams", get label() { return t("deeplinks.places.memory.dreams"); }, icon: "moon", get tooltip() { return t("sections.memory.dreamsTip"); } },
-        { id: "history", get label() { return t("deeplinks.places.memory.history"); }, icon: "clock-rotate-left", get tooltip() { return t("sections.memory.historyTip"); } },
-        { id: "metrics", get label() { return t("deeplinks.places.memory.metrics"); }, icon: "chart-line", get tooltip() { return t("sections.memory.metricsTip"); } },
-        { id: "skills", get label() { return t("deeplinks.places.memory.skills"); }, icon: "bolt" },
+        { id: "pollination", get label() { return t("deeplinks.places.memory.pollination"); }, icon: "seedling", get tooltip() { return t("sections.memory.pollinationTip"); } },
+        { id: "conversation-history", get label() { return t("deeplinks.places.memory.conversation-history"); }, icon: "clock-rotate-left", get tooltip() { return t("sections.memory.conversationHistoryTip"); } },
     ],
+    redirects: { history: "dreams", metrics: "dreams" },
 };
 
 /** Opens Connectors at `section`, as the person's own open through the resolver (R15): the one already in this window is shown. */
@@ -54,7 +66,7 @@ export async function openConnectors(section: ConnectorsSection = "accounts"): P
  * Opens Memory at `section`, the same way. With `agentId` it shows that agent's Personal memory (the section is
  * "personal").
  */
-export async function openMemory(section: MemorySection = "global", opts?: { agentId?: string }): Promise<void> {
+export async function openMemory(section: MemorySection = "skills", opts?: { agentId?: string }): Promise<void> {
     const params = opts?.agentId ? { agent: opts.agentId } : undefined;
     await openDestination({ view: MEMORY_VIEW, place: "section", values: { section }, params }, PERSON);
 }
