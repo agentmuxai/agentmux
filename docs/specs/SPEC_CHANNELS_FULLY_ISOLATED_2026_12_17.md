@@ -5,7 +5,7 @@
 **Author:** Mirin
 **Supersedes, if approved:** `SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md` (the shared-auth default) and the
 cross-channel half of `SPEC_CROSS_CHANNEL_AGENT_PERSISTENCE_2026-06-13.md`.
-**Builds on:** `SPEC_DATA_CHANNELS_2026_05_24.md`, and the staging-versus-production research report of 2026-12-17.
+**Builds on:** `SPEC_DATA_CHANNELS_2026_05_24.md`.
 
 ## 0. Summary
 
@@ -14,10 +14,9 @@ history, browser and provider login folders, keychain entries and cloud sign-in.
 is live-shared with another channel. Moving data from one channel to another is one explicit, consented, one-time
 **import** that copies and never links.
 
-The requirement came from two observations: shared sign-in was a way to avoid logging in again after every upgrade,
-when data lived per version, and since data channels `stable` spans upgrades, so sharing now only connects channels
-that should be independent; and the shared identity store carries rows that must never cross a test or staging
-channel (the boards' cloud-read consent, per-agent cloud credentials, people, the Vault).
+Why: shared sign-in was a way to avoid logging in again after every upgrade, when data lived per version. Since data
+channels, `stable` spans upgrades, so sharing now only connects channels that should be independent. A channel must also be
+able to run against a different cloud environment with none of its state reaching another channel.
 
 The design keeps the change small by one decision: **`stable` keeps the paths and keychain names it has always had.**
 `~/.agentmux/shared/` becomes, in meaning, `stable`'s own data. Nothing of `stable`'s is moved, renamed or rewritten,
@@ -111,9 +110,8 @@ per-agent cloud credentials, native memory, the Vault rows, people, and **the wo
 `identity-store.db` unless the build is a `task dev` one, which keeps its own `work-store.db`.
 
 **The work store is host-level and stays so.** It holds the Kanban queue and boards, Presence claims, coordination posts,
-the Jobs ledger and scheduled jobs. Today `stable` and every `local-*` build share it by design: the agents that run on
-a `local-*` build claim tasks from the same queue as the release build. Isolating the whole identity store file would split
-that queue. So the rule becomes:
+the Jobs ledger and scheduled jobs. Today `stable` and every `local-*` build share it by design, so the work of one machine is one queue.
+Isolating the whole identity store file would split that queue. So the rule becomes:
 
 - The work store stays one per machine for `stable` and `local-*` builds, as today. `AGENTMUX_ISOLATED_WORK` (a `task dev`
   build has its own) is unchanged.
@@ -122,6 +120,14 @@ that queue. So the rule becomes:
   boards, in the host work store: a cloud reads a board only through a channel that is signed in, and a non-`stable`
   channel is signed out until the person signs it in to its own account.
 - `stable` is untouched: one file holds its identity tables and the host's work tables, as now.
+- **Sharing the work store is the exception, not the rule.** A channel bound to a non-production gateway (`staging` or a
+  custom host, section 5.1) gets a work store of its own, the way a `task dev` build does: it never sees or claims the real
+  queue, Presence claims or scheduled jobs. The work-store choice is therefore: own file for a `task dev` build or a channel on a
+  non-production gateway, the host's file for everything else.
+- **A board, its tasks and its consent are in one store.** The Kanban schema (`storage/work_schema.rs`) keeps the cards,
+  their history, the boards (`db_boards`, with the `readable` consent), pull-request links and media in one set of tables, in
+  the work store. So the consent always sits with the board it governs and the tasks under it. The identity tables never hold
+  a board.
 
 **Machine-wide caches, host-level:** `shared/cli/`, `shared/tools/` (including `uv`) and `ran-npm` markers (the provider CLI
 installs and the tools the person's agents run), the package caches, and the small marks `container-agent-folders/` and
@@ -199,7 +205,7 @@ A **one-time copy** from one channel into another, made by the person, with cons
 - **Consent.** The command shows the source channel's name and the counts per group before it copies. Accounts and
   the Vault are separate yes answers.
 
-### 4.2 Hazards, stated
+### 4.2 Constraints of the import
 
 - **A copied OAuth login can sign the original out.** The shared-auth spec records that the documented failure was
   *copying* a login: a provider that rotates the refresh token invalidates the other copy when either side
@@ -222,8 +228,7 @@ A test build starts with nothing. It does not copy the person's real accounts. T
 - A launch for tests may pass `--import-test-account` (an explicit flag on the launch command, never a default),
   which runs exactly that filtered import once, silently, because the person who typed the command gave the
   consent by typing it. Provider logins still need their own sign-in or an API-key account.
-- Container agents and testbed hosts have no access to another host's Vault; they use what is in their own
-  channel, as today.
+- A machine's channels can import only from a channel on the same machine and OS user; there is no import across machines in this change (section 8).
 
 *Open: whether the test account's provider logins should also be importable by tag. See section 10.*
 
@@ -237,21 +242,19 @@ A test build starts with nothing. It does not copy the person's real accounts. T
 | "(missing account)" tiles | The account links are per channel now, so a link never names an account in another channel |
 | The channel-pruner's credential guard | A channel's credentials are in its own folder, so deleting a channel deletes only its own |
 
-### 5.1 The staging labels from the research report (#50381)
+### 5.1 Environments: one gateway per channel
 
-The report found five cloud-tied rows that were not keyed by environment and a start-up check. With isolated channels
-most of that goes away:
+A channel's cloud state is its own, because the whole store is. A channel on another environment is a channel of its
+own, so the cloud rows (sign-in, per-agent credentials, people reached through the cloud, a board's cloud-read consent, the
+GitHub connection) need no environment label.
 
-- **Rows in a non-`stable` channel are already separate**, because the whole store is. The four labels for
-  `db_boards.readable`, `db_agent_credentials`, the people cloud sources and the GitHub broker connection are
-  **not needed** for staging in a separate channel.
-- **What is still needed is inside one channel**: a person who flips `cloud:gateway` in `stable`. Rather than label
-  rows, **bind the gateway to the channel**: the first time a channel signs in to the cloud it records the gateway
+- **One channel, one gateway.** A person who changes `cloud:gateway` inside one channel must not reuse that channel's
+  stored cloud rows for another environment. **The gateway is bound to the channel**: the first time a channel signs in to the cloud it records the gateway
   (`production`, `staging` or a host) in its own config. On a later start, if `cloud:gateway` names a different one,
   the channel starts **signed out of the cloud** (it does not use the stored cloud rows), says why in the status bar
   and in `agentmux status`, and tells the person to create a channel for the other environment
   (`AGENTMUX_CHANNEL=staging`) or to clear the channel's cloud state explicitly. Local data is untouched.
-  This replaces the five labels and the start-up check with one check and one recorded value.
+  One check and one recorded value stand in for a label on every cloud-tied row.
 - **The banner stays.** A channel bound to a non-production gateway shows the existing status-bar label always
   (today it is shown for any non-production gateway).
 - **The existing sign-in scoping by gateway** (`gateway::scoped`) stays as a second line of defence; removing it is
@@ -261,9 +264,8 @@ most of that goes away:
 ## 6. Cost: disk and channel growth
 
 Full isolation means each channel keeps its own copy of what used to be shared: identity store, provider login
-folders, transcripts. The shared-auth spec counted 46 channel identity stores, almost all per-build `local-*`
-channels, because every `task package` build makes a new channel, and nothing prunes them. With isolation each of
-those carries more. Two consequences:
+folders, transcripts. Every `task package` build makes a new `local-*` channel and nothing prunes them yet; with isolation
+each of those carries more. Two consequences:
 
 - **The channel pruner (`SPEC_LOCAL_CHANNEL_PRUNER_2026_06_25.md`, draft) becomes necessary**, not optional, for
   `local-*` channels. It is safe now because deleting a channel deletes only its own credentials. It is a
@@ -290,6 +292,9 @@ those carries more. Two consequences:
    agent credentials; re-seals Vault entries (source and destination keys differ, the plain value never reaches
    disk); records `imported_from`; a second import adds missing rows and overwrites none; `--import-test-account`
    copies only `test-account` entries.
+8a. **Work-store separation:** a channel on a non-production gateway, and a `task dev` build, open a work store that is not the
+   host's: a task enqueued, a Presence claim or a scheduled job created in the host's work store is not visible to it, and the
+   reverse; `stable` and a `local-*` build on the production gateway open the same file. Run on two homes in one test.
 8. **Gateway bound to channel:** a channel that signed in to production and is started with `cloud:gateway=staging`
    comes up signed out, with the notice, using none of the stored cloud rows; flipping back restores it.
 9. **No agent can answer the consent:** an agent token's `import` call without the person's confirmation is refused.
@@ -307,8 +312,8 @@ those carries more. Two consequences:
 
 **Before beta (safety fixes that remove or contain):**
 
-1. The resolver and per-channel keychain names (section 2), with `stable` unchanged. This is the change that stops
-   the leak.
+1. The resolver and per-channel keychain names (section 2), with `stable` unchanged. This is the change that gives
+   each channel its own state.
 2. The gateway bound to the channel, and the banner (section 5.1).
 3. The import as a command and MuxAPI action, because without it a new channel is unusable for anyone who wants
    their agents there. A command, no window.
