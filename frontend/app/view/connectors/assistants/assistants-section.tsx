@@ -160,14 +160,26 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
 }
 
 export function AssistantsSection(props: { visible: () => boolean }): JSX.Element {
-    // The ids the list had when the connect card opened: one that is not among them is the assistant that just connected.
+    // The ids the list had when the connect card opened: one that is not among them is the assistant that just signed in.
+    // A connection this card just minted is added here, and the card stays up while its token is on screen.
     const [connecting, setConnecting] = createSignal<string[] | null>(null);
+    const [tokenShown, setTokenShown] = createSignal(false);
     const m = createAssistantsModel(props.visible, () => connecting() !== null);
     const rows = () => m.list()?.assistants ?? [];
+    const closeCard = () => {
+        setTokenShown(false);
+        setConnecting(null);
+    };
+    const noteMint = (id: string) => {
+        setTokenShown(true);
+        const before = connecting();
+        if (before && !before.includes(id)) setConnecting([...before, id]);
+    };
     createEffect(
         on(
             () => rows().map((r) => r.id),
             (ids) => {
+                if (tokenShown()) return;
                 const before = connecting();
                 if (before && ids.some((id) => !before.includes(id))) setConnecting(null);
             }
@@ -194,7 +206,7 @@ export function AssistantsSection(props: { visible: () => boolean }): JSX.Elemen
                         {(list) => (
                             <>
                                 <Show when={connecting() !== null}>
-                                    <ConnectCard url={list().mcp_url} onClose={() => setConnecting(null)} />
+                                    <ConnectCard url={list().mcp_url} onClose={closeCard} alive={props.visible} onMintedId={noteMint} onTokenShown={setTokenShown} />
                                 </Show>
                                 <Show
                                     when={rows().length > 0}
