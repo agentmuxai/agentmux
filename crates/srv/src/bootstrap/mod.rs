@@ -56,6 +56,7 @@ mod watchers;
 mod logging;
 mod stores;
 mod store_attach;
+mod import_test_account;
 mod store_boot;
 mod shared_root;
 // Moved down to `registry/` and `migrations/` so the core does not reach up into `bootstrap`; the old paths resolve.

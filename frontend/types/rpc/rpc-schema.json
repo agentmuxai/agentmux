@@ -1943,6 +1943,25 @@
     }
   },
   {
+    "command": "assistantactivity",
+    "request": "agentmux_srv::server::assistant::manage::AssistantActivityReq",
+    "requestName": "AssistantActivityReq",
+    "requestTs": {
+      "imports": [
+        "AssistantActivityReq"
+      ],
+      "name": "AssistantActivityReq"
+    },
+    "response": "agentmux_srv::server::assistant::manage::AssistantActivity",
+    "responseName": "AssistantActivity",
+    "responseTs": {
+      "imports": [
+        "AssistantActivity"
+      ],
+      "name": "AssistantActivity"
+    }
+  },
+  {
     "command": "assistantmint",
     "request": "agentmux_srv::server::assistant::manage::AssistantMintReq",
     "requestName": "AssistantMintReq",

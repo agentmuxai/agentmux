@@ -21,6 +21,12 @@ pub(crate) struct Entry {
     pub created_at: i64,
     #[serde(default)]
     pub last_used_at: Option<i64>,
+    /// Set when AgentMux Cloud paused it for repeated refused calls (`abuse`); a pause the person made says nothing here.
+    #[serde(default)]
+    pub paused_for: Option<String>,
+    /// Seconds since 1970: when that pause ends by itself.
+    #[serde(default)]
+    pub paused_until: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]

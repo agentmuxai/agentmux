@@ -25,7 +25,8 @@ const WHY: &str = "only the person reads or changes the history of notifications
 
 fn unread(state: &AppState, command: &str) -> Result<NotificationsUnread, String> {
     let n = state.id_store.notification_unread().map_err(|e| format!("{command}: {e}"))?;
-    Ok(NotificationsUnread { unread: n.max(0) as u32 })
+    let worst = state.id_store.notification_worst_unread().map_err(|e| format!("{command}: {e}"))?;
+    Ok(NotificationsUnread { unread: n.max(0) as u32, worst: worst.to_string() })
 }
 
 /// Tell every window the list changed, and answer the caller with the same count.

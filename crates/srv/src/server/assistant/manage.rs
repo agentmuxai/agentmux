@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use super::entry::{parse_list, Entry};
 use crate::backend::rpc::actor::{actor_of, Actor};
 use crate::backend::rpc::engine::WshRpcEngine;
-use crate::backend::rpc_types::{RpcContext, COMMAND_ASSISTANT_ACT, COMMAND_ASSISTANT_MINT, COMMAND_ASSISTANT_SCOPES, COMMAND_LIST_ASSISTANTS};
+use crate::backend::rpc_types::{AuditEntry, AuditQueryReq, RpcContext, COMMAND_ASSISTANT_ACT, COMMAND_ASSISTANT_ACTIVITY, COMMAND_ASSISTANT_MINT, COMMAND_ASSISTANT_SCOPES, COMMAND_LIST_ASSISTANTS};
 use crate::backend::storage::work_queue::work_state;
 use crate::server::work_tasks::record;
 use crate::server::AppState;
@@ -47,6 +47,13 @@ pub struct AssistantRow {
     pub created_at: i64,
     #[ts(type = "number | null")]
     pub last_used_at: Option<i64>,
+    // The lead agent that answers it (its name), or none while no leader is chosen.
+    pub leader: Option<String>,
+    // `abuse` when AgentMux Cloud paused it for repeated refused calls (it resumes by itself); none for a pause the person made.
+    pub paused_for: Option<String>,
+    // Seconds since 1970: when that pause ends.
+    #[ts(type = "number | null")]
+    pub paused_until: Option<i64>,
     // The slug of the board it works from.
     pub board: String,
     // The scopes an agent asked for on the person's behalf and that wait for the person's answer.
@@ -114,6 +121,37 @@ impl std::fmt::Debug for AssistantMinted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AssistantMinted").field("id", &self.id).field("token", &"[shown once]").field("expires_at", &self.expires_at).finish()
     }
+}
+
+// Which connection's calls to list.
+#[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AssistantActivityReq {
+    pub id: String,
+}
+
+// One call an assistant made, with no content: what it called and whether it was carried out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AssistantCall {
+    // Milliseconds since 1970.
+    #[ts(type = "number")]
+    pub at: u64,
+    // The tool (Tasks, Memory, ...), as the assistant wrote it, cut to letters and digits.
+    pub tool: String,
+    // The tool's action (claim, update, ...); empty when the call named none.
+    pub action: String,
+    // What it named (a task id, a memory file); empty when it named none.
+    pub object: String,
+    // False when it was refused or failed.
+    pub ok: bool,
+}
+
+// The last calls one connection made, newest first.
+#[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AssistantActivity {
+    pub calls: Vec<AssistantCall>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -334,7 +372,7 @@ fn mint_body(ask: &AssistantMintReq) -> Result<Value, String> {
     Ok(json!({ "name": name, "vendor": vendor, "scopes": scopes }))
 }
 
-fn row_of(e: &Entry) -> AssistantRow {
+fn row_of(e: &Entry, leader: Option<String>) -> AssistantRow {
     AssistantRow {
         id: e.id.clone(),
         name: e.name.clone(),
@@ -343,6 +381,9 @@ fn row_of(e: &Entry) -> AssistantRow {
         scopes: e.scopes.clone(),
         created_at: e.created_at,
         last_used_at: e.last_used_at,
+        leader,
+        paused_for: e.paused_for.clone(),
+        paused_until: e.paused_until,
         board: e.board_slug(),
         wanted: wanted_of(&e.id),
         public_only: e.public_only(),
@@ -356,7 +397,7 @@ pub(crate) async fn list(state: &AppState, refresh: bool) -> Result<AssistantLis
     if refresh {
         crate::muxbus::assistant_wake::notifier().notify_one();
     }
-    let assistants = list_entries(state).await?.iter().map(row_of).collect();
+    let assistants = list_entries(state).await?.iter().map(|e| row_of(e, super::leader::leader_of(state, &e.id))).collect();
     Ok(AssistantList { mcp_url: format!("{}/api/assistant/mcp", crate::muxbus::gateway::rest_base_url().trim_end_matches('/')), assistants })
 }
 
@@ -373,6 +414,55 @@ pub(super) async fn entry_of(state: &AppState, id: &str) -> Result<Entry, String
         return Err("BAD_REQUEST: that is not a connection id".to_string());
     }
     list_entries(state).await?.into_iter().find(|e| e.id == id).ok_or_else(|| "NOT_FOUND: no such connected assistant".to_string())
+}
+
+/// The most calls the window lists for one connection.
+const ACTIVITY_MAX: u32 = 200;
+
+/// The calls in a page of the Audit that this connection made, newest first. `pull::audit` writes a call as an action
+/// row `assistant.call` with the reason `<actor>: <tool> <action> <object>` (each word cut to letters and digits, so
+/// none holds a space) and no content; a failure shows in the row's summary. Another connection's rows are left out
+/// by the exact lead (`assistant:<id>: `), so an id that begins with this one is not taken for it.
+fn calls_of(entries: &[AuditEntry], actor: &str) -> Vec<AssistantCall> {
+    let lead = format!("{actor}: ");
+    entries
+        .iter()
+        .filter(|e| e.kind == "action" && e.outcome.as_deref() == Some(super::pull::AUDIT_CALL))
+        .filter_map(|e| {
+            // One space between the words, so an empty action stays empty and the object stays the object.
+            let mut words = e.reason.as_deref()?.strip_prefix(lead.as_str())?.trim().split(' ');
+            let tool = words.next().filter(|t| !t.is_empty())?.to_string();
+            let action = words.next().unwrap_or("").to_string();
+            let object = words.next().unwrap_or("").to_string();
+            Some(AssistantCall { at: e.ts_ms, tool, action, object, ok: !e.summary.contains(" (failed") })
+        })
+        .take(ACTIVITY_MAX as usize)
+        .collect()
+}
+
+/// The actor name the audit holds for this connection, or why the person's window may not list its calls.
+fn activity_actor(who: &Who, id: &str) -> Result<String, String> {
+    if !who.is_person() {
+        return Err("FORBIDDEN: what an assistant did is for the person, in Connectors, Assistants".to_string());
+    }
+    if !valid_id(id) {
+        return Err("BAD_REQUEST: that is not a connection id".to_string());
+    }
+    Ok(format!("assistant:{id}"))
+}
+
+/// What one connection did lately, for the window's Activity list: only the person's window reads it (the calls of
+/// another assistant are not for an agent to read), and no row holds any content.
+pub(crate) async fn activity(state: &AppState, who: &Who, id: &str) -> Result<AssistantActivity, String> {
+    let actor = activity_actor(who, id)?;
+    // The filter holds the lead's colon and space, so the limit counts this connection's rows and not an id that begins with it.
+    let ask = AuditQueryReq { kinds: Some(vec!["action".to_string()]), text: Some(format!("{actor}: ")), limit: Some(ACTIVITY_MAX), ..Default::default() };
+    let page = {
+        let state = state.clone();
+        // Reads files and the registry: off the async workers.
+        tokio::task::spawn_blocking(move || crate::server::app_api::audit_query::query_here(&state, &ask, false)).await.map_err(|e| format!("FAILED: {e}"))??
+    };
+    Ok(AssistantActivity { calls: calls_of(&page.entries, &actor) })
 }
 
 /// Pause, resume or revoke a connection, or put away a request for more scopes.
@@ -493,6 +583,11 @@ pub(crate) fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move { act(&s, &Who::of(&ctx)?, cmd.id.trim(), cmd.action.trim()).await }
     });
     let s = state.clone();
+    engine.register_typed(COMMAND_ASSISTANT_ACTIVITY, move |cmd: AssistantActivityReq, ctx| {
+        let s = s.clone();
+        async move { activity(&s, &Who::of(&ctx)?, cmd.id.trim()).await }
+    });
+    let s = state.clone();
     engine.register_typed(COMMAND_ASSISTANT_MINT, move |cmd: AssistantMintReq, ctx| {
         let s = s.clone();
         async move { mint(&s, &Who::of(&ctx)?, &cmd).await }
@@ -565,10 +660,77 @@ mod tests {
     }
 
     #[test]
+    fn a_row_carries_the_leader_and_why_cloud_paused_it() {
+        let mut e = Entry { id: "conn_RowTest1234".into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: "paused".into(), created_at: 1, last_used_at: None, paused_for: Some("abuse".into()), paused_until: Some(900) };
+        let row = row_of(&e, Some("Lead".into()));
+        assert_eq!((row.leader.as_deref(), row.paused_for.as_deref(), row.paused_until), (Some("Lead"), Some("abuse"), Some(900)));
+        e.paused_for = None;
+        e.paused_until = None;
+        let own = row_of(&e, None);
+        assert_eq!((own.leader, own.paused_for, own.paused_until), (None, None, None), "a pause the person made says nothing of abuse");
+    }
+
+    #[test]
     fn what_is_known_of_a_minted_token_never_prints_it() {
         let made = AssistantMinted { id: "conn_x".to_string(), token: "amct_secretsecretsecret".to_string(), expires_at: 1 };
         let shown = format!("{made:?}");
         assert!(!shown.contains("secretsecret") && shown.contains("conn_x"), "{shown}");
+    }
+
+    fn audit_row(ts: u64, outcome: &str, reason: &str, summary: &str) -> AuditEntry {
+        AuditEntry {
+            id: format!("a{ts}"),
+            ts_ms: ts,
+            kind: "action".to_string(),
+            agent_id: None,
+            from: None,
+            to: None,
+            summary: summary.to_string(),
+            outcome: Some(outcome.to_string()),
+            reason: Some(reason.to_string()),
+            cost: None,
+            links: Default::default(),
+            provenance: None,
+            prompt: None,
+            answer: None,
+            level: None,
+            standing: None,
+        }
+    }
+
+    #[test]
+    fn the_activity_lists_only_this_connections_calls_newest_first_with_no_content() {
+        let rows = vec![
+            audit_row(30, "assistant.call", "assistant:conn_ab: Tasks claim 12", "assistant:conn_ab assistant.call on Tasks"),
+            audit_row(25, "assistant.call", "assistant:conn_abcd: Tasks claim 99", "assistant:conn_abcd assistant.call on Tasks"),
+            audit_row(20, "assistant.change", "operator pause conn_ab", "operator assistant.change on assistant"),
+            audit_row(15, "assistant.call", "assistant:conn_ab: Memory write notes.md", "assistant:conn_ab assistant.call on Memory (failed: refused)"),
+            audit_row(10, "assistant.call", "assistant:conn_ab: Presence", "assistant:conn_ab assistant.call on Presence"),
+            // `pull::audit` writes an empty action as two spaces: the object stays the object.
+            audit_row(5, "assistant.call", "assistant:conn_ab: Tasks  77", "assistant:conn_ab assistant.call on Tasks"),
+        ];
+        let got = calls_of(&rows, "assistant:conn_ab");
+        assert_eq!(
+            got,
+            vec![
+                AssistantCall { at: 30, tool: "Tasks".into(), action: "claim".into(), object: "12".into(), ok: true },
+                AssistantCall { at: 15, tool: "Memory".into(), action: "write".into(), object: "notes.md".into(), ok: false },
+                AssistantCall { at: 10, tool: "Presence".into(), action: "".into(), object: "".into(), ok: true },
+                AssistantCall { at: 5, tool: "Tasks".into(), action: "".into(), object: "77".into(), ok: true },
+            ]
+        );
+        // Not more than the window lists.
+        let many: Vec<_> = (0..300).map(|i| audit_row(1000 - i, "assistant.call", "assistant:conn_ab: Tasks list", "x")).collect();
+        assert_eq!(calls_of(&many, "assistant:conn_ab").len(), 200);
+    }
+
+    #[test]
+    fn only_the_person_reads_what_an_assistant_did_and_only_for_a_real_id() {
+        assert_eq!(activity_actor(&person(), "conn_AbCdEf123456").unwrap(), "assistant:conn_AbCdEf123456");
+        assert!(activity_actor(&agent(), "conn_AbCdEf123456").unwrap_err().starts_with("FORBIDDEN"));
+        for bad in ["", "../x", "conn_ a", "assistant:conn_AbCdEf123456"] {
+            assert!(activity_actor(&person(), bad).unwrap_err().starts_with("BAD_REQUEST"), "{bad}");
+        }
     }
 
     #[test]
@@ -591,7 +753,7 @@ mod tests {
     // The commands of the window and the Assistants tool run through these functions, so what an agent may and may not do
     // is proved here, with Cloud standing in: what is posted to it is what would change.
     fn connection(scopes: &[&str]) -> Entry {
-        Entry { id: "conn_ManageTest1".into(), name: "Claude".into(), vendor: "claude".into(), scopes: s(scopes), status: "active".into(), created_at: 0, last_used_at: None }
+        Entry { id: "conn_ManageTest1".into(), name: "Claude".into(), vendor: "claude".into(), scopes: s(scopes), status: "active".into(), created_at: 0, last_used_at: None, paused_for: None, paused_until: None }
     }
 
     fn with_cloud(entries: Vec<Entry>) {

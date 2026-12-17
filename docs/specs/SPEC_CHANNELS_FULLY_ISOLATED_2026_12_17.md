@@ -227,7 +227,8 @@ A test build starts with nothing. It does not copy the person's real accounts. T
   `--vault tag:test-account`, that copies only entries carrying that tag and nothing else.
 - A launch for tests may pass `--import-test-account` (an explicit flag on the launch command, never a default),
   which runs exactly that filtered import once, silently, because the person who typed the command gave the
-  consent by typing it. Provider logins still need their own sign-in or an API-key account.
+  consent by typing it. A launcher that does not pass flags on to the server sets `AGENTMUX_IMPORT_TEST_ACCOUNT=1` instead, which
+  every server it starts inherits. Provider logins still need their own sign-in or an API-key account.
 - A machine's channels can import only from a channel on the same machine and OS user; there is no import across machines in this change (section 8).
 
 *Open: whether the test account's provider logins should also be importable by tag. See section 10.*
@@ -347,7 +348,8 @@ All five were approved as recommended on 2026-12-17: the headless service is `st
 3. The flip: non-`stable` channels move to their own state folder and identity store, with the work-store carve-out.
 4. Per-channel keychain account names.
 5. The gateway bound to the channel, and the banner; look checks on macOS and Linux.
-6. The import command and MuxAPI action.
+6. The import command (`agentmux channel import`) and the test builds' launch flag. The MuxAPI action and the connector
+   connections' definitions follow in 6b.
 7. Remove the isolated-auth flag, the shared-auth default and the adoption code; user docs for all of it.
 
 Each slice reads its section 12 points first and corrects this spec in the same PR.
@@ -369,5 +371,14 @@ begun, and `muxbus.status` answers `login_state: "other_gateway"` with the reaso
 `agentmux status` and `agentmux account status`). The record is `cloud-gateway.json` in the channel's own state folder,
 written the first time a sign-in is read or made (so an existing sign-in is bound by its next read), never written under the
 environment override. Signing out in the channel clears the record, which is how it starts fresh on the gateway then named.
+
+Read in slice 6: which providers rotate refresh tokens is not known from the code, so every provider the resolver
+classifies as an OAuth login (a provider's own program keeping its sign-in in files) counts as one that can rotate: it is
+listed to sign in again here, and copied only with `--copy-oauth`. A test pins the set. The rows an import reads live in
+three files of the source channel: `store.db` (accounts, Global Memory), `identity-store.db` (links, the Vault, memory
+bundles) and the newest `objects.db` (agent definitions); each table is copied into the same-named file of the destination.
+A source that keeps its secrets in sealed files of its own cannot have them read by another channel's key: those accounts are
+named as not copied, not skipped silently. The command refuses while the destination channel's server runs, because the
+server holds what it loaded; a launch with `--import-test-account` copies at start, before anything is loaded.
 
 The build slice that touches each point not yet read starts by reading it.

@@ -10,6 +10,8 @@ export type DropAt = 0 | 1 | 2 | 3 | 4;
 export const GPU_ID = "agentmux:gpu";
 /** The dreams item's id: kept while a retirement counts down, because the countdown has a veto and no other row says it runs. */
 export const DREAMS_ID = "agentmux:dreams";
+/** The notifications item's id: kept while anything is unread, because its badge is the only place that says so. */
+export const NOTIFICATIONS_ID = "agentmux:notifications";
 /** The token count's id: the item that carries the dot for AgentMux's own failing model calls. */
 export const TOKEN_USAGE_ID = "agentmux:token-usage";
 
@@ -17,7 +19,7 @@ export const TOKEN_USAGE_ID = "agentmux:token-usage";
  * The fit tier at which a status bar slot goes in a narrow bar. A wait in the summary is its own item and is absent
  * at a count of zero, so it is not latched here. The token count is kept while AgentMux's
  * own model calls are failing, because its red dot is the only place that says so: from the tier it would go at, it
- * shrinks to the dot (StatusBar.scss). The Graphics item is kept in the same way while this window's page is busy,
+ * shrinks to the dot (StatusBar.scss). The notifications item is kept while anything is unread. The Graphics item is kept in the same way while this window's page is busy,
  * because its red colour is the only place that says so. The dreams item is kept while a retirement counts down (it
  * shrinks to its icon and total, StatusBar.scss).
  */
@@ -27,7 +29,8 @@ export function slotDropAt(
     waiting: boolean,
     failing = false,
     busy = false,
-    counting = false
+    counting = false,
+    unread = false
 ): DropAt | undefined {
     // The flag stays in this position so the notifications bell can add its own flag after `counting`.
     // A wait item is missing at count zero and has no drop tier, so the flag no longer changes one.
@@ -35,6 +38,7 @@ export function slotDropAt(
     if (id === TOKEN_USAGE_ID && failing) return undefined;
     if (id === GPU_ID && busy) return undefined;
     if (id === DREAMS_ID && counting) return undefined;
+    if (id === NOTIFICATIONS_ID && unread) return undefined;
     return base;
 }
 
