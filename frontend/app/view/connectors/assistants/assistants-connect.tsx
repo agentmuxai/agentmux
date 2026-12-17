@@ -2,17 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // "Connect an assistant" (SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md, 2A steps 2 and 3): a card in the section, not a
-// window: which assistant, then what to do in that assistant's own settings, with the address to copy. The card keeps
-// listening: when the assistant's sign-in reaches AgentMux Cloud the connection appears and the card closes by itself.
-// There is no "I've done it" button. What the assistant may do is chosen on the consent page the assistant sends the person to.
+// window: which assistant, then what to do in that assistant's own settings, with the address to copy. A vendor that
+// takes a header also asks for a name and makes a connection token, shown once and kept only in this card. The card
+// keeps listening: when the assistant's sign-in reaches AgentMux Cloud the connection appears and the card closes by
+// itself. There is no "I've done it" button.
 
-import { createSignal, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
 
-import { Button, Notice, Pill, SegmentedControl } from "@/app/element/ui";
+import { Button, Field, Notice, Pill, SegmentedControl, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { openLink } from "@/app/store/global";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import { plainError } from "./assistants-model";
+import { TOKEN_ON_SCREEN_MS, TOKEN_SCOPES, tokenNameOk, type MintedToken } from "./assistants-token";
 import { AssistantTokenOnce } from "./assistants-token-panel";
-import type { MintedToken } from "./assistants-token";
 import { ASSISTANT_VENDORS } from "./assistants-vendors";
 
 /** The address with its Copy button: shown on the card and, once an assistant is connected, under the list. */
@@ -38,21 +42,85 @@ export function Address(props: { url: string }): JSX.Element {
     );
 }
 
-export function ConnectCard(props: { url: string; onClose: () => void; minted?: MintedToken | null; onMintedDismiss?: () => void }): JSX.Element {
+/** The name and the button that make a token. The answer is not kept here: it is handed to the card and then dropped. */
+function TokenMint(props: { vendorId: string; onMinted: (minted: MintedToken) => void }): JSX.Element {
+    const [name, setName] = createSignal("");
+    const [nameError, setNameError] = createSignal("");
+    const [failed, setFailed] = createSignal("");
+    const [busy, setBusy] = createSignal(false);
+    let flying = false;
+    const mint = async () => {
+        if (flying) return;
+        const trimmed = name().trim();
+        if (!tokenNameOk(trimmed)) {
+            setNameError(t("connectors.assistants.token.nameLength"));
+            setFailed("");
+            return;
+        }
+        flying = true;
+        setBusy(true);
+        setNameError("");
+        setFailed("");
+        try {
+            const made = await RpcApi.AssistantMintCommand(TabRpcClient, { name: trimmed, vendor: props.vendorId, scopes: [...TOKEN_SCOPES] });
+            props.onMinted({ token: made.token, expiresAt: made.expires_at > 0 ? made.expires_at : null });
+        } catch (e) {
+            setFailed(plainError(e));
+        } finally {
+            flying = false;
+            setBusy(false);
+        }
+    };
+    return (
+        <>
+            <Field label={t("connectors.assistants.token.name")} description={t("connectors.assistants.token.nameTip")} layout="compact" error={nameError() || undefined}>
+                <TextInput value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+            </Field>
+            <div class="assistants-actions">
+                <Button density="compact" disabled={busy()} onClick={() => void mint()}>
+                    {t("connectors.assistants.token.create")}
+                </Button>
+            </div>
+            <Show when={failed()}>
+                <Notice tone="warning">{failed()}</Notice>
+            </Show>
+        </>
+    );
+}
+
+export function ConnectCard(props: { url: string; onClose: () => void; alive?: () => boolean }): JSX.Element {
     const [chosen, setChosen] = createSignal(ASSISTANT_VENDORS[0].id);
     const vendor = () => ASSISTANT_VENDORS.find((v) => v.id === chosen()) ?? ASSISTANT_VENDORS[0];
+    // The minted answer lives in this signal only. Done, the two-minute timer, a vendor change, and the card or the
+    // section closing all drop it. Nothing else stores it.
+    const [minted, setMinted] = createSignal<MintedToken | null>(null);
+    const pick = (id: string) => {
+        setChosen(id);
+        setMinted(null);
+    };
+    createEffect(() => {
+        if (props.alive && !props.alive()) setMinted(null);
+    });
+    createEffect(() => {
+        if (!minted()) return;
+        const timer = window.setTimeout(() => setMinted(null), TOKEN_ON_SCREEN_MS);
+        onCleanup(() => window.clearTimeout(timer));
+    });
     return (
         <section class="assistants-connect" aria-label={t("connectors.assistants.connect.title")}>
             <h3 class="assistants-connect-title">{t("connectors.assistants.connect.title")}</h3>
-            <Show when={props.minted}>
-                {(minted) => <AssistantTokenOnce token={minted().token} expiresAt={minted().expiresAt} onDismiss={() => props.onMintedDismiss?.()} />}
+            <Show when={minted()}>
+                {(held) => <AssistantTokenOnce token={held().token} expiresAt={held().expiresAt} onDismiss={() => setMinted(null)} />}
             </Show>
             <SegmentedControl
                 ariaLabel={t("connectors.assistants.connect.which")}
                 options={ASSISTANT_VENDORS.map((v) => ({ value: v.id, label: v.name() }))}
                 value={chosen()}
-                onChange={setChosen}
+                onChange={pick}
             />
+            <Show when={!minted() ? vendor().tokenVendor : undefined}>
+                {(id) => <TokenMint vendorId={id()} onMinted={setMinted} />}
+            </Show>
             <div class="assistants-connect-marks">
                 <Show when={!vendor().verified}>
                     <Pill tone="warn" title={t("connectors.assistants.connect.notYetTip")}>

@@ -19,14 +19,19 @@ export interface AssistantVendor {
     publicOnly: boolean;
     /** A live session has proved it. Until then the card says it may not work yet. */
     verified: boolean;
+    /**
+     * The vendor id `AssistantMintCommand` sends, for a vendor that takes a header. The card's own id for Meta Muse
+     * stays `muse` (the id the public-only list uses). The token command names that vendor `meta-muse`.
+     */
+    tokenVendor?: string;
 }
 
 export const ASSISTANT_VENDORS: readonly AssistantVendor[] = [
     { id: "claude", name: () => "Claude", steps: () => t("connectors.assistants.vendor.claude.steps"), policyUrl: "https://www.anthropic.com/legal/privacy", publicOnly: false, verified: false },
     { id: "chatgpt", name: () => "ChatGPT", steps: () => t("connectors.assistants.vendor.chatgpt.steps"), policyUrl: "https://openai.com/policies/privacy-policy/", publicOnly: false, verified: false },
     { id: "gemini", name: () => "Gemini", steps: () => t("connectors.assistants.vendor.gemini.steps"), policyUrl: "https://policies.google.com/privacy", publicOnly: false, verified: false },
-    { id: "grok", name: () => "Grok", steps: () => t("connectors.assistants.vendor.grok.steps"), policyUrl: "https://x.ai/legal/privacy-policy", publicOnly: true, verified: false },
-    { id: "muse", name: () => "Meta Muse", steps: () => t("connectors.assistants.vendor.muse.steps"), policyUrl: "https://www.facebook.com/privacy/policy/", publicOnly: true, verified: false },
+    { id: "grok", name: () => "Grok", steps: () => t("connectors.assistants.vendor.grok.steps"), policyUrl: "https://x.ai/legal/privacy-policy", publicOnly: true, verified: false, tokenVendor: "grok" },
+    { id: "muse", name: () => "Meta Muse", steps: () => t("connectors.assistants.vendor.muse.steps"), policyUrl: "https://www.facebook.com/privacy/policy/", publicOnly: true, verified: false, tokenVendor: "meta-muse" },
     { id: "other", name: () => t("connectors.assistants.vendor.otherName"), steps: () => t("connectors.assistants.vendor.other.steps"), policyUrl: "", publicOnly: false, verified: false },
 ];
 

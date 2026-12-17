@@ -4,6 +4,21 @@
 /** How long a copied connection token stays on the clipboard, the same as a Vault copy. */
 export const TOKEN_CLIPBOARD_SECS = 30;
 
+/** How long the token stays on screen. Done, or the card closing, drops it sooner. */
+export const TOKEN_ON_SCREEN_MS = 2 * 60 * 1000;
+
+/**
+ * What a new header connection may do until the person changes it on the row: seeing its tasks, and the scopes the
+ * spec turns on. A write is left off.
+ */
+export const TOKEN_SCOPES = ["tasks", "memory:own", "memory:brief", "message:leader", "status"] as const;
+
+/** A connection's name is 2 to 60 characters once the surrounding space is gone. */
+export function tokenNameOk(name: string): boolean {
+    const length = [...name.trim()].length;
+    return length >= 2 && length <= 60;
+}
+
 /** A connection token the window just received. The caller drops it when the panel closes. */
 export interface MintedToken {
     token: string;

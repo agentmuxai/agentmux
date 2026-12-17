@@ -194,7 +194,7 @@ export function AssistantsSection(props: { visible: () => boolean }): JSX.Elemen
                         {(list) => (
                             <>
                                 <Show when={connecting() !== null}>
-                                    <ConnectCard url={list().mcp_url} onClose={() => setConnecting(null)} />
+                                    <ConnectCard url={list().mcp_url} onClose={() => setConnecting(null)} alive={props.visible} />
                                 </Show>
                                 <Show
                                     when={rows().length > 0}

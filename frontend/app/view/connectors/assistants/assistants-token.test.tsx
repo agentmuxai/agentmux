@@ -13,7 +13,7 @@ import { PRIVATE_PANELS } from "@/app/capture/capture-mask";
 
 const TOKEN = "amct_fake_shown_once";
 
-const { writeText, readText, clip } = vi.hoisted(() => {
+const { writeText, readText, clip, mint } = vi.hoisted(() => {
     const clip = { text: "" };
     return {
         clip,
@@ -21,11 +21,16 @@ const { writeText, readText, clip } = vi.hoisted(() => {
             clip.text = text;
         }),
         readText: vi.fn(async () => clip.text),
+        mint: vi.fn(),
     };
 });
 vi.mock("@/util/clipboard", () => ({ writeText, readText }));
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: { AssistantMintCommand: (...args: unknown[]) => mint(...args) },
+}));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
-import { copyThenClear, tokenExpiresOn } from "./assistants-token";
+import { copyThenClear, TOKEN_ON_SCREEN_MS, TOKEN_SCOPES, tokenExpiresOn, tokenNameOk } from "./assistants-token";
 import { AssistantTokenOnce } from "./assistants-token-panel";
 import { ConnectCard } from "./assistants-connect";
 
@@ -50,6 +55,7 @@ afterEach(() => {
     clip.text = "";
     writeText.mockClear();
     readText.mockClear();
+    mint.mockReset();
     vi.restoreAllMocks();
 });
 
@@ -146,7 +152,7 @@ describe("the token panel", () => {
         renderToken(null);
         expect(screen.queryByText(/stops working/)).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Copy token" }));
-        expect(await screen.findByText("Copied. It clears from the clipboard in 30 seconds.")).toBeTruthy();
+        expect(await screen.findByText("Copied. It clears from the clipboard in 30 seconds if this window stays open. A clipboard history can keep it.")).toBeTruthy();
         expect(screen.getByRole("status").textContent).not.toContain(TOKEN);
         expect(clip.text).toBe(TOKEN);
         timers[0]();
@@ -154,21 +160,112 @@ describe("the token panel", () => {
     });
 });
 
+const URL = "https://cloud.example.test/api/assistant/mcp";
+
+function answer(vendor: string) {
+    mint.mockResolvedValue({ id: "conn_FakeMint1234", token: TOKEN, expires_at: 1_800_000_000 });
+    return vendor;
+}
+
+async function mintFor(vendorLabel: string, vendorId: string) {
+    render(() => <ConnectCard url={URL} onClose={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Create a connection token" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: vendorLabel }));
+    const name = screen.getByLabelText("Name") as HTMLInputElement;
+    fireEvent.input(name, { target: { value: "Desk Grok" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+    await waitFor(() => expect(mint).toHaveBeenCalledWith({}, { name: "Desk Grok", vendor: vendorId, scopes: [...TOKEN_SCOPES] }));
+}
+
+describe("a connection token's name", () => {
+    it("accepts 2 to 60 characters and nothing outside that", () => {
+        expect(tokenNameOk("ab")).toBe(true);
+        expect(tokenNameOk("  ab  ")).toBe(true);
+        expect(tokenNameOk("a")).toBe(false);
+        expect(tokenNameOk("n".repeat(61))).toBe(false);
+    });
+});
+
 describe("the connect card", () => {
-    it("shows the token only when one was just minted, inside the person-only panel", () => {
-        const { unmount } = render(() => <ConnectCard url="https://cloud.example.test/api/assistant/mcp" onClose={() => {}} />);
-        expect(document.querySelector(".assistants-token")).toBeNull();
-        unmount();
-        render(() => (
-            <ConnectCard
-                url="https://cloud.example.test/api/assistant/mcp"
-                onClose={() => {}}
-                minted={{ token: TOKEN, expiresAt: null }}
-                onMintedDismiss={() => {}}
-            />
-        ));
+    it("shows the token only after a mint, inside the person-only panel", async () => {
+        answer("grok");
+        await mintFor("Grok", "grok");
         expect(document.querySelector(".assistants-connect .assistants-token")).not.toBeNull();
+        expect(screen.getByText(TOKEN)).toBeTruthy();
         const { query } = helpers();
         expect(JSON.stringify(query(".assistants-connect", 0, "agent-pane"))).not.toContain(TOKEN);
+    });
+
+    it("sends Meta Muse as the token command's vendor id", async () => {
+        answer("meta-muse");
+        await mintFor("Meta Muse", "meta-muse");
+    });
+
+    it("refuses a short name and does not ask for a token", async () => {
+        render(() => <ConnectCard url={URL} onClose={() => {}} />);
+        fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "x" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+        expect(await screen.findByText("The name is 2 to 60 characters.")).toBeTruthy();
+        expect(mint).not.toHaveBeenCalled();
+    });
+
+    it("disables the button while a mint is in flight, and shows a refusal without the token", async () => {
+        let finish: (value: unknown) => void = () => {};
+        mint.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+        render(() => <ConnectCard url={URL} onClose={() => {}} />);
+        fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+        const button = screen.getByRole("button", { name: "Create a connection token" });
+        fireEvent.click(button);
+        await waitFor(() => expect(button).toHaveProperty("disabled", true));
+        fireEvent.click(button);
+        expect(mint).toHaveBeenCalledTimes(1);
+        finish({ id: "conn_FakeMint1234", token: TOKEN, expires_at: 1_800_000_000 });
+        expect(await screen.findByText(TOKEN)).toBeTruthy();
+        cleanup();
+
+        mint.mockRejectedValue(new Error("CONFLICT: five connections made with a token are already live; revoke one first"));
+        render(() => <ConnectCard url={URL} onClose={() => {}} />);
+        fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+        expect(await screen.findByText("five connections made with a token are already live; revoke one first")).toBeTruthy();
+        expect(document.body.textContent).not.toContain(TOKEN);
+        expect(document.querySelector(".assistants-token")).toBeNull();
+    });
+
+    it("drops the token on Done, after two minutes, and when the section is no longer shown", async () => {
+        answer("grok");
+        const timers: (() => void)[] = [];
+        const real = window.setTimeout;
+        vi.spyOn(window, "setTimeout").mockImplementation(((fn: TimerHandler, ms?: number, ...rest: unknown[]) => {
+            if (ms === TOKEN_ON_SCREEN_MS) {
+                timers.push(fn as () => void);
+                return 0;
+            }
+            return real(fn as () => void, ms, ...rest);
+        }) as typeof setTimeout);
+        const [alive, setAlive] = createSignal(true);
+        render(() => <ConnectCard url={URL} alive={alive} onClose={() => {}} />);
+        fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+        expect(await screen.findByText(TOKEN)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Done" }));
+        expect(screen.queryByText(TOKEN)).toBeNull();
+
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+        expect(await screen.findByText(TOKEN)).toBeTruthy();
+        expect(timers.length).toBeGreaterThan(0);
+        timers.at(-1)!();
+        await waitFor(() => expect(screen.queryByText(TOKEN)).toBeNull());
+
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+        expect(await screen.findByText(TOKEN)).toBeTruthy();
+        setAlive(false);
+        await waitFor(() => expect(screen.queryByText(TOKEN)).toBeNull());
     });
 });
