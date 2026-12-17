@@ -236,7 +236,8 @@ pub(super) async fn wrap_for_peer(
     peer_auth_key: &str,
 ) -> InjectionRequest {
     let (target, asked_quote) = (req.target_agent.clone(), crate::backend::jekt_v2::Terms::of(&req).quote_of.is_some());
-    let out = wrap_for_peer_inner(state, caller_uid, req, peer_url, peer_auth_key).await;
+    // Boxed: the delivery path is awaited from a test's own thread, and what this future holds is not worth its stack.
+    let out = Box::pin(wrap_for_peer_inner(state, caller_uid, req, peer_url, peer_auth_key)).await;
     if asked_quote && !out.message.starts_with(crate::backend::jekt_v2::PREFIX) {
         // Version 1 carries no quote: the words arrive as the sender's claim only.
         tracing::warn!(target = %target, peer = %peer_url, "a quote was asked for and goes without: the message did not go as a Jekt v2 envelope to this peer");
