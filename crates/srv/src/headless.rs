@@ -178,7 +178,7 @@ pub fn prepare_env() -> Result<Option<PathBuf>, String> {
     // Secrets: one store per machine, like the keychain, so under the shared
     // dir rather than any one version's data dir.
     if cli.secret_store.unwrap_or(SecretStoreKind::File) == SecretStoreKind::File {
-        crate::identity::secret_store::use_file_store(paths.shared_dir.join("secrets"))?;
+        crate::identity::secret_store::use_file_store(paths.state_dir.join("secrets"))?;
         // Where `systemd-creds` or Windows DPAPI works, each entry is sealed with it. Logging is not up yet: the start-up log says which.
         crate::identity::secret_sealing::enable();
         // Whatever an older build left plain is sealed now: by the way found usable, else by the Vault key once it is read.

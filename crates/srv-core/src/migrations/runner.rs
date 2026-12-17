@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::backend::storage::store::Store;
-use crate::registry::{resolve_global_shared_root, resolve_shared_store_path};
+use crate::registry::{resolve_agentmux_home, resolve_shared_store_path};
 
 use super::{MigrationContext, MigrationScope, REGISTRY};
 
@@ -52,10 +52,10 @@ pub(super) fn emit_summary(applied: usize, skipped: usize) {
 /// must stay anchored to the real global root regardless of isolation;
 /// only `ctx.shared_store_path` itself is meant to vary. A single shared
 /// helper (not one inline derivation per call site) so the two can't
-/// drift apart. See `registry::resolve_global_shared_root`'s doc comment
+/// drift apart. See `registry::resolve_agentmux_home`'s doc comment
 /// and `docs/specs/SPEC_ISOLATED_AUTH_DEV_TESTING_2026_07_27.md`.
 fn resolve_home() -> Option<PathBuf> {
-    resolve_global_shared_root().and_then(|p| p.parent().map(Path::to_path_buf))
+    resolve_agentmux_home()
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────────

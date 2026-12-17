@@ -204,7 +204,7 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
 /// it, the conversation of each agent whose zone lost rows. Runs inside the repair, before the store
 /// is opened for use.
 pub(super) fn restore_repaired_history(fs: &FileStore, zones: &[String]) {
-    let Some(home) = registry::resolve_global_shared_root().and_then(|shared| shared.parent().map(std::path::Path::to_path_buf)) else { return };
+    let Some(home) = registry::resolve_agentmux_home() else { return };
     let stats = crate::backend::transcript_backfill::restore_damaged(&home, fs, zones);
     tracing::info!(?stats, "history repair: conversations put back from the per-channel copies");
 }

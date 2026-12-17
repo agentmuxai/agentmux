@@ -42,7 +42,7 @@ mod one;
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(500);
 
-/// Set when this srv runs without the shared folder (`registry::resolve_global_shared_root` reads it).
+/// Set when this srv runs without the shared folder (`registry::resolve_state_root` reads it).
 static DEFERRED: AtomicBool = AtomicBool::new(false);
 
 /// Set when this srv asked the Headless that holds the shared folder to update to this srv's version.
@@ -56,13 +56,22 @@ pub(crate) fn deferred() -> bool {
     DEFERRED.load(Ordering::Relaxed)
 }
 
-/// The account-wide shared folder for the files srv keeps there itself (bookmarks, browser profiles,
-/// layouts, task media), or `None` while this srv has given the folder up, as with the shared stores.
-pub fn shared_dir() -> Option<PathBuf> {
+/// The folder the machine shares between channels, for the files srv keeps there itself (layouts, task
+/// media), or `None` while this srv has given the folder up, as with the shared stores.
+pub fn host_dir() -> Option<PathBuf> {
     if deferred() {
         return None;
     }
     agentmux_common::DataPaths::from_env().map(|p| p.shared_dir)
+}
+
+/// This channel's user-state folder, for the files srv keeps there itself (bookmarks, browser profiles, the
+/// start page, custom harnesses), or `None` while this srv has given the folder up.
+pub fn state_dir() -> Option<PathBuf> {
+    if deferred() {
+        return None;
+    }
+    agentmux_common::DataPaths::from_env().map(|p| p.state_dir)
 }
 
 /// A srv that uses the shared folder.
@@ -338,7 +347,7 @@ pub fn others_beside(version: &str) -> Vec<String> {
 
 /// The same srvs, as their records.
 fn writers_beside(version: &str) -> Vec<Writer> {
-    let Some(root) = crate::registry::resolve_global_shared_root() else { return Vec::new() };
+    let Some(root) = crate::registry::resolve_state_root() else { return Vec::new() };
     let sys = crate::backend::transcript::framer::scan_processes();
     let alive = |w: &Writer| {
         sys.process(sysinfo::Pid::from_u32(w.pid))
@@ -427,7 +436,7 @@ pub fn claim_at_boot(version: &str) {
         Claim::Owner => tracing::info!(version, "shared guard: this srv uses the shared folder"),
         Claim::Refused(owner) => {
             tracing::error!(owner_pid = owner.pid, owner_headless = owner.headless, "shared guard: a srv of the other kind is running; not starting");
-            let code = one::refuse(&me, &owner, crate::registry::resolve_global_shared_root().as_deref());
+            let code = one::refuse(&me, &owner, crate::registry::resolve_state_root().as_deref());
             // A Headless is supervised by a service that starts it again after any exit but 0, and this refusal does not clear until
             // the desktop is closed. The desktop's launcher reads the code.
             std::process::exit(if me.headless { 0 } else { code });
@@ -467,7 +476,7 @@ pub fn desktop_beside_headless(shared_root: &Path) -> Option<String> {
 /// place is what keeps a srv of another version from writing the same stores. It does not log: a caller that cannot afford to
 /// block on the log does that apart.
 pub fn release_this_process() -> usize {
-    let Some(root) = crate::registry::resolve_global_shared_root() else { return 0 };
+    let Some(root) = crate::registry::resolve_state_root() else { return 0 };
     release_in(&writers_dir(&root), std::process::id())
 }
 
@@ -491,7 +500,7 @@ pub(crate) fn release_in(dir: &Path, pid: u32) -> usize {
 /// Registers this process with the writers of the shared folder; `None` when there is no shared folder.
 /// `ask_update`: a Headless install that is behind is asked to update (a srv does; `migrate` leaves that to the srv that starts next).
 fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)> {
-    let root = crate::registry::resolve_global_shared_root()?;
+    let root = crate::registry::resolve_state_root()?;
     let sys = crate::backend::transcript::framer::scan_processes();
     let me = Writer::this(&sys, version);
     let alive = |w: &Writer| {
@@ -593,7 +602,7 @@ fn user_of(w: &Writer) -> SharedFolderUser {
 /// Who uses the shared folder now, for the version panel, whether or not this srv still uses it. `None` when there is no shared folder (a bare run).
 pub fn facts() -> Option<SharedFolderFacts> {
     // Also while this srv gave the folder up: that is when the panel most needs to say who has it.
-    let root = crate::registry::shared_root_ignoring_deferral()?;
+    let root = crate::registry::state_root_ignoring_deferral()?;
     let sys = crate::backend::transcript::framer::scan_processes();
     let me = Writer::this(&sys, env!("CARGO_PKG_VERSION"));
     let alive = |w: &Writer| {

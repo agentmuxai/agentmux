@@ -9,7 +9,7 @@ use crate::backend::base::expand_home_dir_safe;
 use std::path::PathBuf;
 
 // Process-global env access (AGENTMUX_SHARED_DIR / AGENTMUX_HOME_OVERRIDE
-// both feed registry::paths::resolve_global_shared_root) — a module-local
+// both feed registry::paths::resolve_state_root) — a module-local
 // lock only serializes tests within THIS file; registry::paths's own
 // test module touches the same resolution path and already uses this
 // crate-wide lock for exactly that reason (see test_support.rs's doc

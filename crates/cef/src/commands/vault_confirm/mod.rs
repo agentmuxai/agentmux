@@ -30,7 +30,7 @@ static ANSWERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Where the passphrase file and its counts are: the folder the account's installs share.
 fn dir() -> Result<PathBuf, String> {
-    agentmux_common::DataPaths::from_env().map(|p| p.shared_dir).ok_or_else(|| "this AgentMux has no folder to keep the passphrase in".to_string())
+    agentmux_common::DataPaths::from_env().map(|p| p.state_dir).ok_or_else(|| "this AgentMux has no folder to keep the passphrase in".to_string())
 }
 
 /// What a pass is for: an entry, a part and a use.

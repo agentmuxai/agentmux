@@ -277,7 +277,7 @@ fn ensure_loaded() {
     if LOADED.load(Ordering::Acquire) {
         return;
     }
-    let Some(dir) = crate::registry::shared_guard::shared_dir().map(|d| d.join("harnesses")) else { return };
+    let Some(dir) = crate::registry::shared_guard::state_dir().map(|d| d.join("harnesses")) else { return };
     let mut layer = layer();
     if LOADED.swap(true, Ordering::AcqRel) {
         return;

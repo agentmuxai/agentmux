@@ -527,7 +527,7 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
         warn!("no system certificates found: its https requests will fail. Install the ca-certificates package, or run `agentmux doctor`.");
     }
     // One AgentMux per computer: a desktop app that runs here is asked before anything is prepared or started.
-    if let Some(owner) = agentmux_srv_core::registry::shared_guard::desktop_beside_headless(&paths.shared_dir) {
+    if let Some(owner) = agentmux_srv_core::registry::shared_guard::desktop_beside_headless(&paths.state_dir) {
         return refused_beside_desktop(paths, &owner);
     }
     if let Err(code) = prepare_data(paths, &srv) {

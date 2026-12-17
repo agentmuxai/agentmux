@@ -1,5 +1,5 @@
 {
-  "rule": "Everything under channels/<channel>/versions/<version>/ is private to one install and one version. Everything under shared/ is account-wide on purpose, but a file there is written by one srv version at a time, carries a version a reader can check before it writes, and is declared here. Test builds never see the real shared/. scripts/check-shared-paths.mjs fails when a source file reaches shared/ and is not named by an entry.",
+  "rule": "Everything under channels/<channel>/versions/<version>/ is private to one install and one version. Under shared/, an entry's `scope` says whose it is. `host` is what the machine shares between channels (the records that let one instance find another, locks, programs); it holds no user state, and its paths must be on HOST_COORDINATION in crates/common/src/data_paths/state_scope.rs. `state` is a channel's user state: `stable` and the headless service keep it in shared/, every other channel under its own folder (docs/specs/SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md). A file there is written by one srv version at a time, carries a version a reader can check before it writes, and is declared here. Test builds never see the real shared/. scripts/check-shared-paths.mjs fails when a source file reaches shared/ and is not named by an entry.",
   "entries": [
     {
       "name": "shared SQLite stores",
@@ -18,7 +18,8 @@
         "crates/srv/src/bootstrap/shared_root.rs",
         "crates/srv-core/src/registry/shared_guard.rs",
         "crates/srv/src/agentmux_cli/main.rs"
-      ]
+      ],
+      "scope": "state"
     },
     {
       "name": "migrations and their backups",
@@ -34,7 +35,8 @@
       "lock": "migrations.lock.db: BEGIN IMMEDIATE for the whole batch, released by the OS when the holder dies.",
       "users": [
         "crates/srv-core/src/migrations/*.rs"
-      ]
+      ],
+      "scope": "state"
     },
     {
       "name": "global transcript store",
@@ -53,7 +55,8 @@
         "crates/srv-core/src/backend/history/*.rs",
         "crates/cef/src/memory_heartbeat.rs",
         "crates/cef/src/memory_heartbeat/low_disk.rs"
-      ]
+      ],
+      "scope": "state"
     },
     {
       "name": "agent registry and definitions",
@@ -71,16 +74,16 @@
         "crates/srv-core/src/backend/slug_migration/home.rs",
         "crates/srv-core/src/backend/session_backfill.rs",
         "crates/srv/src/server/reactive/former_slug.rs"
-      ]
+      ],
+      "scope": "state"
     },
     {
-      "name": "live reactive entries, jekt audit and cross-channel delivery",
+      "name": "live reactive entries and cross-channel delivery",
       "paths": [
         "agents/reactive/",
-        "audit/jekt-audit.jsonl",
         "messages/"
       ],
-      "why": "A message to an agent reaches it whichever install it runs in; the audit trail is one per machine.",
+      "why": "Same-machine delivery between channels finds a live agent through one record per agent and channel. It is messaging between separate instances, not shared state, and holds no account, credential, history or memory.",
       "gate": "None; entries are ephemeral, one per live channel, and a startup sweep drops what a crashed srv left.",
       "lock": "One file per entry; srv-writers across versions.",
       "users": [
@@ -105,7 +108,22 @@
         "crates/srv/src/server/reactive/channel_v2.rs",
         "crates/srv/src/server/reactive/forward_tiers.rs",
         "crates/srv/src/server/reactive/registration_flags.rs"
-      ]
+      ],
+      "scope": "host"
+    },
+    {
+      "name": "jekt audit",
+      "paths": [
+        "audit/jekt-audit.jsonl"
+      ],
+      "why": "The channel's record of the messages it sent and received.",
+      "gate": "None; one append-only file of JSON lines per channel.",
+      "lock": "Appended by the channel's own srv, one line per write; no lock is held across versions.",
+      "users": [
+        "crates/srv-core/src/backend/reactive/audit_store.rs",
+        "crates/srv/src/server/app_api/audit_query.rs"
+      ],
+      "scope": "state"
     },
     {
       "name": "running instances",
@@ -118,7 +136,8 @@
       "users": [
         "crates/srv-core/src/backend/instance_registry.rs",
         "crates/srv/src/server/muxspect_instances.rs"
-      ]
+      ],
+      "scope": "host"
     },
     {
       "name": "LAN instances",
@@ -130,7 +149,8 @@
       "lock": "One file per instance, removed at exit and swept at start.",
       "users": [
         "crates/srv-core/src/backend/lan/discovery/lan_instances.rs"
-      ]
+      ],
+      "scope": "host"
     },
     {
       "name": "browser bookmarks, profiles and start page",
@@ -146,7 +166,8 @@
         "crates/srv-core/src/backend/bookmarks_store.rs",
         "crates/srv-core/src/backend/browser_profiles_store.rs",
         "crates/srv-core/src/backend/browser_start_page.rs"
-      ]
+      ],
+      "scope": "state"
     },
     {
       "name": "layouts and exported workspaces",
@@ -161,7 +182,8 @@
         "crates/cef/src/commands/platform.rs",
         "crates/srv/src/server/app_api/layout.rs",
         "crates/srv/src/server/service/user_workspace_files.rs"
-      ]
+      ],
+      "scope": "host"
     },
     {
       "name": "provider logins, native memory and the adoption ledger",
@@ -188,43 +210,68 @@
         "crates/srv-core/src/backend/providers.rs",
         "crates/srv-core/src/backend/codex_models.rs",
         "crates/srv/src/server/remote_ops/app_ops.rs"
-      ]
+      ],
+      "scope": "state"
     },
     {
-      "name": "CLI installs and the local secrets file",
+      "name": "CLI installs",
       "paths": [
         "cli/",
-        "tools/",
-        "secrets/"
+        "tools/"
       ],
-      "why": "A provider CLI is installed once per machine, and the pinned uv that installs the Python ones sits beside them; a headless srv keeps its secrets file beside the shared folder, and so does an isolated test instance in its own home (never the person's keychain); `agentmux setup` only looks inside it, to tell whether a server has run on the channel.",
+      "why": "A provider CLI is installed once per machine, and the pinned uv that installs the Python ones sits beside them. They are programs, not user state.",
       "gate": "Each CLI install is a versioned folder; the uv is too.",
       "lock": "A per-provider version.lock for installs, and one beside the uv folder.",
       "users": [
         "crates/srv-core/src/backend/cli_install.rs",
         "crates/srv-core/src/backend/cli_uv.rs",
         "crates/srv-core/src/backend/cli_prune.rs",
-        "crates/srv/src/server/install_task.rs",
+        "crates/srv/src/server/install_task.rs"
+      ],
+      "scope": "host"
+    },
+    {
+      "name": "local secrets file",
+      "paths": [
+        "secrets/"
+      ],
+      "why": "A headless srv keeps its secrets file in its channel's user-state folder, and so does an isolated test instance in its own home (never the person's keychain); `agentmux setup` only looks inside it, to tell whether a server has run on the channel.",
+      "gate": "n/a: owner-only files.",
+      "lock": "Each file is written whole to a temporary file and renamed.",
+      "users": [
         "crates/srv/src/headless.rs",
         "crates/srv-core/src/identity/secret_store.rs",
         "crates/srv/src/agentmux_cli/setup_run.rs"
-      ]
+      ],
+      "scope": "state"
     },
     {
       "name": "machine locks",
       "paths": [
-        "locks/",
-        "muxbus-locks/"
+        "locks/"
       ],
-      "why": "Work that must not run twice on one machine (the build slot, a build-cache clean, a MuxBus credential refresh) takes a lock every install can see.",
+      "why": "Work that must not run twice on one machine (the build slot, a build-cache clean) takes a lock every install can see.",
       "gate": "n/a",
       "lock": "An OS file lock, released when its holder dies.",
       "users": [
         "crates/common/src/build_slot.rs",
         "crates/srv-core/src/backend/build_cache_service.rs",
-        "crates/srv-core/src/backend/storage/muxbus.rs",
         "crates/srv/src/server/agent_lifecycle.rs"
-      ]
+      ],
+      "scope": "host"
+    },
+    {
+      "name": "MuxBus refresh locks",
+      "paths": [
+        "muxbus-locks/"
+      ],
+      "why": "A cloud sign-in refresh takes a lock per keychain name, in the channel's own user-state folder, so two channels never wait on each other.",
+      "gate": "n/a",
+      "lock": "An OS file lock, released when its holder dies.",
+      "users": [
+        "crates/srv-core/src/backend/storage/muxbus.rs"
+      ],
+      "scope": "state"
     },
     {
       "name": "task media",
@@ -236,7 +283,8 @@
       "lock": "Content-addressed: a second write of the same file is the same file.",
       "users": [
         "crates/srv-core/src/backend/task_media.rs"
-      ]
+      ],
+      "scope": "host"
     },
     {
       "name": "login shell PATH cache",
@@ -248,7 +296,8 @@
       "lock": "Written to a temporary file and renamed; a stale or unreadable cache is only a slower start.",
       "users": [
         "crates/srv/src/bootstrap/logging.rs"
-      ]
+      ],
+      "scope": "host"
     },
     {
       "name": "AppImage channel record",
@@ -261,7 +310,8 @@
       "lock": "An OS file lock on appimage-channels.json.lock, held for the whole read, change and write and released by the OS when its holder dies; a start that cannot get it within 5 s writes nothing, and the entry comes back from the file's own record beside it at its next start. The file is written to a temporary file and renamed.",
       "users": [
         "crates/common/src/appimage_record.rs"
-      ]
+      ],
+      "scope": "host"
     },
     {
       "name": "container agent folder marks",
@@ -274,7 +324,8 @@
       "users": [
         "crates/srv-core/src/backend/mcp_folder_rule.rs",
         "crates/srv-core/src/registry/paths.rs"
-      ]
+      ],
+      "scope": "host"
     },
     {
       "name": "folder overlap choices",
@@ -287,7 +338,8 @@
       "users": [
         "crates/srv-core/src/backend/folder_overlap.rs",
         "crates/srv-core/src/registry/paths.rs"
-      ]
+      ],
+      "scope": "host"
     },
     {
       "name": "where the shared folder is",
@@ -298,8 +350,11 @@
       "gate": "n/a",
       "lock": "n/a",
       "users": [
-        "crates/common/src/data_paths.rs"
-      ]
+        "crates/common/src/data_paths.rs",
+        "crates/common/src/data_paths/state_scope.rs",
+        "crates/common/src/lib.rs"
+      ],
+      "scope": "host"
     },
     {
       "name": "custom harness manifests",
@@ -311,7 +366,8 @@
       "lock": "Read-only in this layer: srv reads the folders at first use and keeps them in an in-process lock. Writers (a later step) write a temp file and rename it, so a reader never sees half a manifest.",
       "users": [
         "crates/srv-core/src/backend/providers_custom.rs"
-      ]
+      ],
+      "scope": "state"
     },
     {
       "name": "Vault key backup and restore",
@@ -330,7 +386,8 @@
         "crates/srv/src/config.rs",
         "crates/srv/src/open_cli.rs",
         "crates/srv/src/vault_key_cli.rs"
-      ]
+      ],
+      "scope": "state"
     },
     {
       "name": "Vault confirmation passphrase",
@@ -343,7 +400,8 @@
       "lock": "Each file is written whole to a temp file in the same folder and renamed, mode 0600 where the system has modes; one answer is handled at a time inside a host process.",
       "users": [
         "crates/cef/src/commands/vault_confirm/mod.rs"
-      ]
+      ],
+      "scope": "state"
     },
     {
       "name": "agents running at exit",
@@ -355,7 +413,8 @@
       "lock": "One entry per channel, rewritten whole by read, change and rename at exit and at a start that takes a list; two channels exiting at the same moment can lose one entry, which costs a start the person makes by hand. No lock is held.",
       "users": [
         "crates/srv/src/server/restart_resume.rs"
-      ]
+      ],
+      "scope": "state"
     }
   ]
 }

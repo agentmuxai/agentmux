@@ -222,7 +222,7 @@ fn blocker_sentence(name: &str, pid: u32, started_s: u64, exe: Option<&Path>) ->
 /// The shared transcripts folder a srv's own environment points at, or `None` when it points nowhere (no override set,
 /// or its environment couldn't be read): such a srv is taken to use the machine's own store, as every srv did before.
 /// A srv started with `AGENTMUX_HOME_OVERRIDE` or `AGENTMUX_SHARED_DIR` (every `task dev` instance and lab home) keeps its
-/// shared data, this store's twin, in a folder of its own (`registry::paths::shared_root_ignoring_deferral`, same order).
+/// shared data, this store's twin, in a folder of its own (`registry::paths::state_root_ignoring_deferral`, same order).
 fn store_dir_named_by(env: &[std::ffi::OsString]) -> Option<PathBuf> {
     let var = |key: &str| {
         env.iter().find_map(|kv| {
@@ -233,7 +233,7 @@ fn store_dir_named_by(env: &[std::ffi::OsString]) -> Option<PathBuf> {
     };
     let shared = match var("AGENTMUX_HOME_OVERRIDE") {
         Some(home) => home.join("shared"),
-        None => var("AGENTMUX_SHARED_DIR")?,
+        None => var("AGENTMUX_STATE_DIR").or_else(|| var("AGENTMUX_SHARED_DIR"))?,
     };
     Some(shared.join("agents").join("transcripts"))
 }
