@@ -217,7 +217,12 @@ impl Intake<'_> {
         }
         let key = match crate::server::lan_watch::during("sender key lookup", lan_signer::resolve(state, &op.requester.slug)).await {
             SignerKey::Pinned(key) => key,
-            SignerKey::Unknown => return Err(self.refuse("unknown_sender", "unproven")),
+            // A sync request from an agent no peer shows now (this machine just started, and has not heard the other one yet) is judged by
+            // what this machine already holds of it: the key it pinned and the install that key was bound to.
+            SignerKey::Unknown => match self.held_key() {
+                Some(key) => key,
+                None => return Err(self.refuse("unknown_sender", "unproven")),
+            },
             SignerKey::Unproven | SignerKey::Refused => return Err(self.refuse("unverified_sender", "unproven")),
         };
         if !signed.verify_with(&key, max_params) {
@@ -225,6 +230,33 @@ impl Intake<'_> {
         }
         crate::server::lan_watch::during("sender continuity", crate::server::reactive::lan_continuity::bind_after_verified(state, &op.requester.slug, &key)).await;
         Ok(key)
+    }
+
+    /// For a sync request only: the key this machine pinned for the requesting agent, when that pin is bound to an install. Nothing is taken from
+    /// the network: the signature is checked against it, and the install it names is still judged by [`Self::vouch`].
+    fn held_key(&self) -> Option<Vec<u8>> {
+        use base64::Engine as _;
+        if !self.op.op.starts_with("sync.") {
+            return None;
+        }
+        let slug = &self.op.requester.slug;
+        let (pinned, _) = self.state.mstore.lan_peer_pubkey_pin_since(slug).ok()??;
+        self.state.mstore.lan_pin_installed(slug).ok()??;
+        base64::engine::general_purpose::STANDARD.decode(pinned).ok().filter(|k| k.len() == 32)
+    }
+
+    /// The install a sync request's agent was bound to when this machine pinned its key, for when no certificate is cached (see [`Self::held_key`]).
+    fn held_install(&self, key: &[u8]) -> Option<String> {
+        use base64::Engine as _;
+        if !self.op.op.starts_with("sync.") {
+            return None;
+        }
+        let slug = &self.op.requester.slug;
+        let (pinned, _) = self.state.mstore.lan_peer_pubkey_pin_since(slug).ok()??;
+        if pinned != base64::engine::general_purpose::STANDARD.encode(key) {
+            return None;
+        }
+        self.state.mstore.lan_pin_installed(slug).ok()?.map(|p| p.instance_id)
     }
 
     /// The caller a verified request stands for. The install is named by the certificate its agent's host
@@ -238,12 +270,19 @@ impl Intake<'_> {
             .lan_discovery
             .cached_lan_cert(&op.requester.slug)
             .filter(|cert| crate::server::reactive::lan_continuity::check_cert(cert, &op.requester.slug, key, 0, self.now).is_ok());
+        let held = if cert.is_none() { self.held_install(key) } else { None };
         let instance_id = match cert {
             Some(cert) if !op.requester.instance_id.is_empty() && cert.instance_id != op.requester.instance_id => {
                 return Err(self.refuse("install_mismatch", "lan-verified"));
             }
             Some(cert) => cert.instance_id,
-            None => String::new(),
+            None => match held {
+                Some(install) if !op.requester.instance_id.is_empty() && install != op.requester.instance_id => {
+                    return Err(self.refuse("install_mismatch", "lan-verified"));
+                }
+                Some(install) => install,
+                None => String::new(),
+            },
         };
         Ok(RemoteCaller {
             agent_uid: op.requester.agent_uid.clone(),

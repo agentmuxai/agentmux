@@ -117,7 +117,7 @@ pub fn init_logging() -> tracing_appender::non_blocking::WorkerGuard {
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         os = std::env::consts::OS,
-        arch = std::env::consts::ARCH,
+        arch = std::env::consts::ARCH, filter = %std::env::var("RUST_LOG").unwrap_or_else(|_| "default".to_string()),
         log_dir = %log_dir.display(),
         "agentmuxsrv starting"
     );
