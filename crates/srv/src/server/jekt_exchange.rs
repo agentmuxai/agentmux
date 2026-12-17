@@ -5,6 +5,8 @@
 use super::AppState;
 use crate::backend::ack_policy::canon;
 use crate::backend::exchange_limit::{self, Verdict};
+use crate::backend::mps_events::AgentNotice;
+use crate::backend::prompt_events::NoticeView;
 use crate::backend::reactive::types::InjectionRequest;
 
 /// The key a pair's note to a leader is held under: a second note about the same pair replaces the first.
@@ -12,7 +14,7 @@ const NOTE_KEY: &str = "exchange-limit";
 
 /// The words the sender is refused with.
 pub(crate) fn refusal(other: &str, count: usize, window_minutes: i64) -> String {
-    format!("exchange limit with {other}: {count} messages in {window_minutes} min with nobody else in between; your leader was told; a task or your leader can resume it")
+    format!("exchange limit with {other}: {count} messages in {window_minutes} min with nobody else in between; your leader, or this machine's steward, was told; a task or your leader can resume it")
 }
 
 /// The agent's display name, for what is said about it.
@@ -35,19 +37,74 @@ fn leads(state: &AppState, sender: &str, target: &str) -> bool {
     crate::backend::agent_seat::effective_seat_by_id(&state.mstore, target).and_then(|s| s.lead).is_some_and(|lead| is_lead(state, &lead, sender))
 }
 
-/// Tells each of the pair's leaders, once, that the pair's exchange was stopped. Nobody on this machine to tell (an agent that
-/// reports to the person, or whose lead is elsewhere) is left to the audit row and the log.
-fn tell_leaders(state: &AppState, (a, b): (&str, &str), count: usize, window_minutes: i64, last_ids: &[String]) {
+/// Who was told that a pair's exchange was stopped.
+#[derive(Debug, PartialEq, Eq)]
+enum Told {
+    /// The leader of one or both agents, on this machine.
+    Leaders,
+    /// Neither has a leader here: this many of the machine's stewards (a steward in the pair is not counted).
+    Stewards(usize),
+    /// No leader and no steward: a line in the pane of the agent that was refused.
+    Person,
+    /// Nobody, and no pane to put a line in.
+    Nobody,
+}
+
+/// The stewards to tell about a pair: each steward's target with the agent it is (`canon`), without the two agents in the pair,
+/// who know already.
+fn stewards_outside(stewards: Vec<(String, String)>, (a, b): (&str, &str)) -> Vec<String> {
+    stewards.into_iter().filter(|(_, agent)| agent != a && agent != b).map(|(target, _)| target).collect()
+}
+
+/// The line the person sees in the pane of the agent that was refused, when nobody else could be told.
+fn person_line(pane: &str, sender: &str, other: &str, count: usize, window_minutes: i64) -> NoticeView {
+    NoticeView {
+        id: uuid::Uuid::new_v4().to_string(),
+        kind: "exchangelimit",
+        block_id: pane.to_string(),
+        agent: sender.to_string(),
+        headline: format!("{sender} and {other} have sent each other {count} messages in {window_minutes} min with nobody else in between, so their next message to each other is refused. A message from you to either starts it again."),
+        body: String::new(),
+        quote: String::new(),
+        always_label: String::new(),
+        deadline_ms: 0,
+        opened_ms: agentmux_common::time::now_ms(),
+        status: "line",
+        outcome: String::new(),
+    }
+}
+
+/// Tells each of the pair's leaders, once, that the pair's exchange was stopped. When neither agent has a leader on this
+/// machine, the machine's stewards are told instead, and with no steward the person sees a line in the pane of the agent that was refused.
+fn tell_leaders(state: &AppState, (a, b): (&str, &str), count: usize, window_minutes: i64, last_ids: &[String]) -> Told {
     let (name_a, name_b) = (name_of(state, a), name_of(state, b));
     let body = format!(
         "{name_a} and {name_b} have exchanged {count} messages in {window_minutes} min with nobody else in between, so their next message to each other is refused. The last message ids: {}. A message from you to either, a Kanban action by either or a message from the person starts their count again.",
         last_ids.join(", ")
     );
+    let mut told = false;
     for id in [a, b] {
-        if !crate::backend::worker_notes::tell_leader_held(&state.mstore, id, &body, NOTE_KEY) {
-            tracing::warn!(agent = id, "exchange limit: nobody here to tell about the stopped exchange");
-        }
+        told |= crate::backend::worker_notes::tell_leader_held(&state.mstore, id, &body, NOTE_KEY);
     }
+    if told {
+        return Told::Leaders;
+    }
+    let stewards = crate::backend::record_notice::steward_targets(&state.mstore).into_iter().map(|t| { let agent = canon(&state.mstore, &t); (t, agent) }).collect();
+    let stewards = stewards_outside(stewards, (a, b));
+    let text = format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&body));
+    let (low, high) = if a <= b { (a, b) } else { (b, a) };
+    let key = format!("{NOTE_KEY}:{low}:{high}");
+    let reached = stewards.iter().filter(|t| state.reactive_handler.hold_system_note(t, &key, &text).is_ok()).count();
+    if reached > 0 {
+        return Told::Stewards(reached);
+    }
+    let Some(pane) = panes_of(state, a).into_iter().next().or_else(|| panes_of(state, b).into_iter().next()) else {
+        tracing::warn!(pair = ?(a, b), "exchange limit: nobody here to tell about the stopped exchange");
+        return Told::Nobody;
+    };
+    let line = person_line(&pane, &name_a, &name_b, count, window_minutes);
+    state.broker.publish_event::<AgentNotice>(&line, vec![], 32);
+    Told::Person
 }
 
 /// Refuse a message that would be one too many in a pair's exchange (`backend::exchange_limit`); otherwise count it. Only the
@@ -78,7 +135,8 @@ pub(super) fn refuse_runaway_exchange(state: &AppState, auth_via: super::auth::R
     tracing::info!(source, target = %req.target_agent, count, first, "reactive inject: refusing a message past the pair's exchange limit");
     state.reactive_handler.log_exchange_limit(source, &req.target_agent, id, &format!("exchange limit: {count} messages in {minutes} min"));
     if first {
-        tell_leaders(state, (&from, &to), count, minutes, &last_ids);
+        let told = tell_leaders(state, (&from, &to), count, minutes, &last_ids);
+        tracing::info!(?told, "exchange limit: told about the stopped exchange");
     }
     Some(serde_json::json!({
         "success": false,
@@ -151,6 +209,35 @@ mod tests {
     fn the_refusal_names_the_other_agent_the_numbers_and_who_can_resume_it() {
         let why = refusal("AgentX", 12, 15);
         assert!(why.starts_with("exchange limit with AgentX: 12 messages in 15 min"), "{why}");
-        assert!(why.contains("your leader was told") && why.contains("a task or your leader can resume it"), "{why}");
+        assert!(why.contains("was told") && why.contains("a task or your leader can resume it"), "{why}");
+    }
+
+    #[test]
+    fn a_steward_in_the_pair_is_not_told_and_the_others_are() {
+        let all = vec![("uid-p".to_string(), "posa".to_string()), ("uid-m".to_string(), "masty".to_string())];
+        assert_eq!(stewards_outside(all.clone(), ("quen", "loap")), vec!["uid-p", "uid-m"]);
+        assert_eq!(stewards_outside(all.clone(), ("loap", "posa")), vec!["uid-m"]);
+        assert!(stewards_outside(all, ("posa", "masty")).is_empty(), "when the pair holds every steward there is nobody left, so the person is told");
+        assert!(stewards_outside(Vec::new(), ("a", "b")).is_empty());
+    }
+
+    #[test]
+    fn the_person_gets_a_line_in_the_refused_agents_pane_that_stays_until_dismissed() {
+        let line = person_line("blk-1", "Quen", "Loap", 12, 15);
+        assert_eq!((line.kind, line.status, line.block_id.as_str(), line.deadline_ms), ("exchangelimit", "line", "blk-1", 0));
+        assert!(line.headline.starts_with("Quen and Loap have sent each other 12 messages in 15 min"), "{}", line.headline);
+        assert!(line.headline.contains("A message from you to either starts it again"), "{}", line.headline);
+        assert!(line.always_label.is_empty() && line.body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn with_no_leader_no_steward_and_no_pane_here_nobody_is_told_and_the_refusal_still_stands() {
+        let state = crate::server::tests::test_state();
+        let told = tell_leaders(&state, ("exj-h", "exj-i"), 12, 15, &["m1".to_string()]);
+        assert_eq!(told, Told::Nobody);
+        for n in 0..exchange_limit::DEFAULT_MAX {
+            assert!(send(&state, "exj-h", "exj-i", n, None).is_none());
+        }
+        assert_eq!(send(&state, "exj-h", "exj-i", 90, None).expect("refused")["refused"], true);
     }
 }

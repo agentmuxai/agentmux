@@ -207,13 +207,13 @@ pub fn restart_now(state: &std::sync::Arc<crate::state::AppState>) -> Restart {
     }
     before_install(reopen.is_err());
     let (web_endpoint, auth_key) = (state.backend_endpoints.lock().web_endpoint.clone(), state.auth_key.lock().clone());
-    crate::client::save_session_snapshot_with(&web_endpoint, &auth_key, true, false);
+    crate::client::save_session_snapshot_with(&web_endpoint, &auth_key, true, false, crate::commands::window::open_window_ids(state).as_deref());
     let outcome = super::store_update::install_downloaded(super::store_update::emit_for(state));
     let installed = outcome.outcome == "installed";
     // Back here: Windows did not close this app. Finished means the package is staged for a close we make ourselves;
     // anything else closes nothing: the marker goes and the windows' record is saved as for no quit.
     if install_returned(installed) {
-        crate::client::backend_save_session_snapshot(&web_endpoint, &auth_key, false);
+        crate::client::backend_save_session_snapshot(&web_endpoint, &auth_key, false, None);
     }
     if !installed {
         // Nothing was installed, so there is nothing to reopen after: the task must not wait on and open AgentMux

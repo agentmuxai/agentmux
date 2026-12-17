@@ -180,8 +180,35 @@ pub(crate) fn has_live_window(store: &Store) -> bool {
 /// window's tabs also at the top level. `None` when no window has anything to
 /// capture. `for_quit` marks it as a quit's, which the closes that follow keep.
 pub(crate) fn snapshot_session(store: &Store, for_quit: bool) -> Option<Value> {
-    let live = live_windows(store);
-    let window_ids: Vec<String> = live.iter().map(|(w, _)| w.oid.clone()).collect();
+    snapshot_session_of(store, for_quit, None)
+}
+
+/// [`snapshot_session`] for the windows the host says are open (their srv window ids), when it says. A row in srv's list
+/// that is not among them is no window anyone has: a floating pane's window the host does not count as one, a window whose
+/// close never reached srv. Saving it brought it back at the next start as a window of its own, at the default place, which
+/// is how a window deleted (or never a window) came back after an upgrade (#50374). It is left out of the record but
+/// kept among the `window_ids` the quit knew, so startup forgets its row; its workspace stays, as a subwindow's does (a few
+/// tabs nobody can reach beat tabs lost: the host's list is a hint). `None`, or a list that matches no row, saves every row
+/// as before: a host that cannot say never costs a session its windows.
+pub(crate) fn snapshot_session_of(store: &Store, for_quit: bool, open: Option<&std::collections::HashSet<String>>) -> Option<Value> {
+    let all = live_windows(store);
+    let window_ids: Vec<String> = all.iter().map(|(w, _)| w.oid.clone()).collect();
+    let mut left_out: Vec<String> = Vec::new();
+    let live = match open {
+        Some(open) => {
+            let (shown, left): (Vec<_>, Vec<_>) = all.into_iter().partition(|(w, _)| open.contains(&w.oid));
+            if shown.is_empty() {
+                left
+            } else {
+                if !left.is_empty() {
+                    tracing::info!(left = left.len(), shown = shown.len(), "session_restore: leaving out windows the host does not have open");
+                }
+                left_out = left.iter().map(|(w, _)| w.oid.clone()).collect();
+                shown
+            }
+        }
+        None => all,
+    };
     let live_ws: std::collections::HashSet<String> = live.iter().map(|(_, ws)| ws.clone()).collect();
     let windows: Vec<Value> = live
         .into_iter()
@@ -205,8 +232,12 @@ pub(crate) fn snapshot_session(store: &Store, for_quit: bool) -> Option<Value> {
     if for_quit {
         record["saved_for"] = json!("quit");
         record["saved_at_ms"] = json!(agentmux_common::time::now_ms());
-        // The windows this quit saved: the only ones startup may forget.
+        // The windows this quit knew, saved or left out: the only ones startup may forget.
         record["window_ids"] = json!(window_ids);
+        // Of those, the ones left out because the host had no such window open: startup forgets their rows and keeps their tabs.
+        if !left_out.is_empty() {
+            record["left_out_window_ids"] = json!(left_out);
+        }
     }
     Some(record)
 }
@@ -330,6 +361,14 @@ pub(crate) fn forget_windows_left_by_quit(store: &Store) -> usize {
         .into_iter()
         .filter_map(|v| v.as_str().map(str::to_string))
         .collect();
+    // A window the host had no window for (`snapshot_session_of`): its row goes, its tabs stay.
+    let left_out: std::collections::HashSet<String> = record
+        .as_ref()
+        .and_then(|r| r.get("left_out_window_ids").and_then(|v| v.as_array()).cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
     let named: std::collections::HashSet<String> = record
         .as_ref()
         .map(windows_of)
@@ -359,7 +398,7 @@ pub(crate) fn forget_windows_left_by_quit(store: &Store) -> usize {
     for id in &left {
         if let Some(w) = store.get::<Window>(id).ok().flatten() {
             // A subwindow's workspace is in no record: it stays (a few tabs nobody can reach beat tabs lost).
-            let is_subwindow = w.kind.as_deref() == Some("subwindow");
+            let is_subwindow = w.kind.as_deref() == Some("subwindow") || left_out.contains(id);
             if !is_subwindow && !named.contains(&w.workspaceid) && store.get::<Workspace>(&w.workspaceid).ok().flatten().is_some() {
                 let _ = crate::backend::wcore::delete_workspace(store, &w.workspaceid);
             }

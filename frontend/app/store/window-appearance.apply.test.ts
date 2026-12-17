@@ -103,8 +103,8 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-describe("scoped first frame (section 4.8)", () => {
-    it("themes the on-screen scopes in the click, then hoists the theme to <html> after the paint", async () => {
+describe("one theme recalc (section 4.8)", () => {
+    it("writes the theme on <html> in the click, with no second write at settle", async () => {
         const header = document.createElement("div");
         header.setAttribute("data-theme-scope", "");
         const tab = document.createElement("div");
@@ -112,33 +112,41 @@ describe("scoped first frame (section 4.8)", () => {
         document.body.append(header, tab);
         try {
             applyTheme("omarchy-lupine");
-            expect(header.getAttribute("data-theme")).toBe("omarchy-lupine");
-            expect(tab.getAttribute("data-theme")).toBe("omarchy-lupine");
-            expect(root.hasAttribute("data-theme")).toBe(false);
-            await paint();
             expect(root.getAttribute("data-theme")).toBe("omarchy-lupine");
             expect(header.hasAttribute("data-theme")).toBe(false);
             expect(tab.hasAttribute("data-theme")).toBe(false);
+            const set = vi.spyOn(root, "setAttribute");
+            const remove = vi.spyOn(root, "removeAttribute");
+            await paint();
+            expect(root.getAttribute("data-theme")).toBe("omarchy-lupine");
+            // The settle runs the JS consumers and the write; it changes no theme attribute on <html>.
+            expect(set).not.toHaveBeenCalledWith("data-theme", expect.anything());
+            expect(set).not.toHaveBeenCalledWith("data-theme-polarity", expect.anything());
+            expect(remove).not.toHaveBeenCalledWith("data-theme");
+            expect(remove).not.toHaveBeenCalledWith("data-theme-polarity");
+            expect(header.hasAttribute("data-theme")).toBe(false);
+            expect(tab.hasAttribute("data-theme")).toBe(false);
+            set.mockRestore();
+            remove.mockRestore();
         } finally {
             header.remove();
             tab.remove();
         }
     });
 
-    it("a tab shown between the click and the hoist is themed before it paints, and the one left keeps none", async () => {
+    it("a scope activated around a click carries no theme attributes of its own and follows <html>", async () => {
         const first = document.createElement("div");
         const second = document.createElement("div");
         document.body.append(first, second);
         try {
             setThemeScopeActive(first, true);
             applyTheme("omarchy-lupine");
-            expect(first.getAttribute("data-theme")).toBe("omarchy-lupine");
             setThemeScopeActive(first, false);
             setThemeScopeActive(second, true);
-            expect(second.getAttribute("data-theme")).toBe("omarchy-lupine");
             expect(first.hasAttribute("data-theme")).toBe(false);
-            await paint();
             expect(second.hasAttribute("data-theme")).toBe(false);
+            expect(root.getAttribute("data-theme")).toBe("omarchy-lupine");
+            await paint();
             expect(root.getAttribute("data-theme")).toBe("omarchy-lupine");
         } finally {
             first.remove();
@@ -146,14 +154,14 @@ describe("scoped first frame (section 4.8)", () => {
         }
     });
 
-    it("keeps <html>'s polarity in step when a scoped click flips light and dark", async () => {
+    it("keeps <html>'s polarity in step when a click flips light and dark", async () => {
         const tab = document.createElement("div");
         document.body.append(tab);
         try {
             setThemeScopeActive(tab, true);
             applyTheme("omarchy-white");
             expect(root.getAttribute("data-theme-polarity")).toBe("light");
-            expect(tab.getAttribute("data-theme-polarity")).toBe("light");
+            expect(tab.hasAttribute("data-theme-polarity")).toBe(false);
             applyTheme("omarchy-nord");
             expect(root.hasAttribute("data-theme-polarity")).toBe(false);
             await paint();
@@ -188,6 +196,26 @@ describe("applyTheme (phase A and phase B)", () => {
         applyTheme("omarchy-nord");
         expect(root.hasAttribute("data-theme-polarity")).toBe(false);
         await paint();
+    });
+
+    it("a window that is not on screen applies phase A and settles on show, not while hidden", async () => {
+        const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        try {
+            applyTheme("omarchy-lupine");
+            expect(root.getAttribute("data-theme")).toBe("omarchy-lupine");
+            await paint(); // the frame callback sees the document hidden: phase B is deferred
+            expect(settledWindowTheme()).not.toBe("omarchy-lupine");
+            expect(h.timing.settled).toBe(0);
+            expect(h.writes).toEqual([]);
+
+            visibility.mockReturnValue("visible");
+            document.dispatchEvent(new Event("visibilitychange"));
+            expect(settledWindowTheme()).toBe("omarchy-lupine");
+            expect(h.timing.settled).toBe(1);
+            expect(h.writes).toEqual(["omarchy-lupine"]);
+        } finally {
+            visibility.mockRestore();
+        }
     });
 
     it("writes only the attributes whose value changes", async () => {
@@ -275,6 +303,40 @@ describe("applyTheme (phase A and phase B)", () => {
         expect(currentWindowTheme()).toBe("omarchy-white"); // C is not dropped
         expect(calls).toEqual(["omarchy-nord", "omarchy-white"]);
         expect(document.documentElement.getAttribute("data-theme")).toBe("omarchy-white");
+    });
+
+    it("an unrelated window update that still carries the older theme does not drop a newer choice", async () => {
+        let releaseB!: () => void;
+        let releaseC!: () => void;
+        const bDone = new Promise<void>((resolve) => (releaseB = resolve));
+        const cDone = new Promise<void>((resolve) => (releaseC = resolve));
+        const calls: string[] = [];
+        update.mockImplementation(async (_ref: string, meta: Record<string, unknown>) => {
+            const theme = meta["window:theme"] as string;
+            calls.push(theme);
+            if (theme === "omarchy-nord") await bDone;
+            if (theme === "omarchy-white") await cDone;
+            identity.__setMuxWindow({ meta: { "window:theme": theme } });
+        });
+        identity.__setMuxWindow({ meta: { "window:theme": "omarchy-anduril-bluechip" } });
+
+        applyTheme("omarchy-nord"); // B
+        await paint();
+        applyTheme("omarchy-white"); // C, before B's echo arrives
+        await paint();
+        expect(calls).toEqual(["omarchy-nord"]);
+
+        releaseB(); // B echoes; C's write starts and waits for its answer
+        await tick();
+        expect(calls).toEqual(["omarchy-nord", "omarchy-white"]);
+
+        // An opacity commit (or any other window-object update) still carrying B arrives while C is saving.
+        identity.__setMuxWindow({ meta: { "window:theme": "omarchy-nord", "window:opacity": 0.6 } });
+        expect(currentWindowTheme()).toBe("omarchy-white");
+
+        releaseC();
+        await tick();
+        expect(currentWindowTheme()).toBe("omarchy-white");
     });
 });
 

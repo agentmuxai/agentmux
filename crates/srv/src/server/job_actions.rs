@@ -62,11 +62,25 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
             }
         }
         Ok(Action::Drone { drone_id, run_on }) => {
-            // A drone run can spend (its Agent blocks) and a timer repeats it. Until
-            // an agent's drone job gets a notice with a veto window and run limits,
-            // only the person's runs (a temporary gate, not a rule).
+            // An agent's drone job runs only when its drone starts nothing that spends (no Agent or spawn step) and
+            // passes the same check an agent's `Drone fire` does. A drone that spends stays refused until an agent's
+            // drone job gets a notice with a veto window and run limits (a temporary gate, not a rule).
             if !operator_made(&job) {
-                return ActionOutcome::Failed("a drone job made by an agent doesn't run yet (temporary: its Agent blocks spend, and agent-made drone jobs get a notice with a veto window and run limits in the next change). Ask the person to create it in the Jobs tab".to_string());
+                use crate::backend::storage::drone_store::DroneStore;
+                let Some(drone) = state.id_store.drone_get(&drone_id).ok().flatten() else {
+                    return ActionOutcome::Failed(format!(
+                        "a drone job made by an agent doesn't run yet: no drone {drone_id:?} on this computer. Ask the person to create it in the Jobs tab"
+                    ));
+                };
+                if job.created_by_uid.is_empty() {
+                    return ActionOutcome::Failed(
+                        "a drone job made by an agent doesn't run yet (its creator is unknown). Ask the person to create it in the Jobs tab".to_string(),
+                    );
+                }
+                let who = (job.created_by_uid.as_str(), job.created_by.as_str());
+                if let Some(why) = crate::server::drone_agent::job_check(state, who, &drone) {
+                    return ActionOutcome::Failed(why);
+                }
             }
             if run_id.is_empty() {
                 return ActionOutcome::Failed("a drone job runs only with a ledger row to follow it".to_string());

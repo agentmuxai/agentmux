@@ -418,6 +418,7 @@ impl SubprocessController {
         };
         self.emit_message_queued(message_id.as_deref(), ahead);
         yield_to_queue::watch(&self.inner, &self.block_id);
+        yield_to_queue::watch_urgent(&self.inner, &self.block_id, &self.health_monitor);
     }
 
     /// Put `config` in the queue, under the lock the caller already holds: where it went (`ahead` messages in front of

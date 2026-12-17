@@ -1007,13 +1007,20 @@ pub(crate) fn register_ipc_with_backend(
 /// `quit_app` calls it too, with `for_quit`, before it closes any window: srv
 /// saves every window then, and keeps that record through the closes that
 /// follow (`session_windows.rs` in srv).
-pub(crate) fn backend_save_session_snapshot(web_endpoint: &str, auth_key: &str, for_quit: bool) -> bool {
-    save_session_snapshot_with(web_endpoint, auth_key, for_quit, true)
+pub(crate) fn backend_save_session_snapshot(web_endpoint: &str, auth_key: &str, for_quit: bool, open: Option<&[String]>) -> bool {
+    save_session_snapshot_with(web_endpoint, auth_key, for_quit, true, open)
+}
+
+/// The arguments of `window.SaveSessionSnapshot`: whether it is a quit's, whether a quit's also records the agents'
+/// background work, and the srv ids of the windows this host has open (`null` when it cannot say, and srv then saves every
+/// row it has), which srv leaves a row out of the record for when it is not among them (#50374).
+fn snapshot_args(for_quit: bool, run_at_quit: bool, open: Option<&[String]>) -> serde_json::Value {
+    serde_json::json!([for_quit, run_at_quit, open])
 }
 
 /// The same, with `run_at_quit` false for a save marked as a quit's (its closes keep the record) that is
 /// not a quit yet and records no background work: a Store update's, before the Store closes the app.
-pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for_quit: bool, run_at_quit: bool) -> bool {
+pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for_quit: bool, run_at_quit: bool, open: Option<&[String]>) -> bool {
     use std::io::{Read, Write};
 
     let Some(addr) = parse_web_endpoint(web_endpoint, "session-flush") else {
@@ -1023,7 +1030,7 @@ pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for
     let body = serde_json::json!({
         "service": "window",
         "method": "SaveSessionSnapshot",
-        "args": [for_quit, run_at_quit],
+        "args": snapshot_args(for_quit, run_at_quit, open),
         "uicontext": null,
     })
     .to_string();
@@ -1099,7 +1106,15 @@ pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for
 
 #[cfg(test)]
 mod tests {
-    use super::srv_error;
+    use super::{snapshot_args, srv_error};
+
+    #[test]
+    fn the_snapshot_call_carries_the_open_windows_or_null() {
+        let open = vec!["w1".to_string(), "w2".to_string()];
+        assert_eq!(snapshot_args(true, false, Some(&open)), serde_json::json!([true, false, ["w1", "w2"]]));
+        // A host that cannot say sends null in the same place, which srv reads as "save every row".
+        assert_eq!(snapshot_args(false, true, None), serde_json::json!([false, true, null]));
+    }
 
     #[test]
     fn a_refusal_shows_srvs_own_message() {

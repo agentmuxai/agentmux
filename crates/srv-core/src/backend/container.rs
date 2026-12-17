@@ -36,6 +36,8 @@ pub mod acp_channel;
 pub mod acp_start;
 pub mod cli;
 pub mod cli_release;
+mod signal;
+pub(crate) use signal::SIGNAL_TURN_SCRIPT;
 pub mod upload;
 pub mod shared_cli;
 mod shared_cli_run;

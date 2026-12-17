@@ -30,6 +30,46 @@ use crate::state::AppState;
 #[cfg(target_os = "windows")]
 use cef::{ImplBrowser, ImplBrowserHost};
 
+/// The srv window ids of the windows this host has open, for the session record a quit or a shutdown saves: srv leaves a
+/// row it holds that is not among them out of the record, so a floating pane's window or a window whose close never
+/// reached srv is not brought back as a window of its own (#50374). `None` when the host cannot say, and then srv saves
+/// every row it holds: no window open, or one of them has not registered its id yet.
+pub(crate) fn open_window_ids(state: &AppState) -> Option<Vec<String>> {
+    let labels = {
+        let st = state.host_state.lock();
+        crate::reducer::live_user_window_labels(&st)
+    };
+    let registered = state.shadow_backend_window_ids.lock();
+    ids_of(&labels, |label| registered.get(label).cloned())
+}
+
+/// The id of each label, or `None` when there is no label or any has no id.
+fn ids_of(labels: &[String], id_of: impl Fn(&str) -> Option<String>) -> Option<Vec<String>> {
+    if labels.is_empty() {
+        return None;
+    }
+    labels.iter().map(|label| id_of(label)).collect()
+}
+
+#[cfg(test)]
+mod open_window_ids_tests {
+    use super::ids_of;
+
+    #[test]
+    fn every_open_window_with_an_id_is_listed() {
+        let labels = vec!["main".to_string(), "window-2".to_string()];
+        let ids = ids_of(&labels, |l| Some(format!("id-{l}")));
+        assert_eq!(ids, Some(vec!["id-main".to_string(), "id-window-2".to_string()]));
+    }
+
+    #[test]
+    fn a_window_that_has_not_registered_its_id_means_the_host_cannot_say() {
+        let labels = vec!["main".to_string(), "window-2".to_string()];
+        assert_eq!(ids_of(&labels, |l| (l == "main").then(|| "id-main".to_string())), None);
+        assert_eq!(ids_of(&[], |_| Some("x".to_string())), None);
+    }
+}
+
 /// Explicit, user-initiated application quit — issue #2977 Workstream 1, the
 /// tray's "Quit AgentMux" item.
 ///
@@ -112,7 +152,7 @@ pub fn quit_app(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
         if let Some(rows) = crate::client::backend_get_client_window_ids(&web_endpoint, &auth_key) {
             super::window_count_log::note_quit(rows.len(), labels.len());
         }
-        crate::client::backend_save_session_snapshot(&web_endpoint, &auth_key, true);
+        crate::client::backend_save_session_snapshot(&web_endpoint, &auth_key, true, open_window_ids(state).as_deref());
     }
 
     // 3. Cascade-close the warm pool and re-run the Stage-2 gate. Posted:

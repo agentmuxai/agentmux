@@ -331,6 +331,9 @@ pub(super) fn have(conn: &Connection, collection: &str, origin: &str) -> rusqlit
 }
 
 const HOLD_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_hold (collection TEXT PRIMARY KEY, since_ms INTEGER NOT NULL, need INTEGER NOT NULL DEFAULT 0)";
+/// What a peer showed it holds of this machine's own records when it held more than this machine did: kept apart from the hold's own number,
+/// which a mark kept outside the database raises too, so the two can be told apart.
+const PEER_HOLD_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_hold_peer (collection TEXT PRIMARY KEY, need INTEGER NOT NULL, who TEXT NOT NULL DEFAULT '')";
 const FORK_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_fork (
         collection TEXT NOT NULL, origin TEXT NOT NULL, seq INTEGER NOT NULL, held_sig TEXT NOT NULL, got_sig TEXT NOT NULL, seen_ms INTEGER NOT NULL,
         PRIMARY KEY (collection, origin, seq, got_sig)
@@ -342,7 +345,7 @@ fn table_made(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
 
 /// How many of this machine's own records the peers are known to hold, if its writes to `collection` are held (see
 /// [`Refused::Held`]). A database that never held any has no table for it; any other error is the caller's, not "not held".
-fn held_until(conn: &Connection, collection: &str) -> rusqlite::Result<Option<u64>> {
+pub fn held_until(conn: &Connection, collection: &str) -> rusqlite::Result<Option<u64>> {
     if !table_made(conn, "db_sync_hold")? {
         return Ok(None);
     }
@@ -352,6 +355,56 @@ fn held_until(conn: &Connection, collection: &str) -> rusqlite::Result<Option<u6
 /// Whether this machine holds its own writes to `collection`.
 pub fn is_held(conn: &Connection, collection: &str) -> rusqlite::Result<bool> {
     Ok(held_until(conn, collection)?.is_some())
+}
+
+/// The most of this machine's own records a peer has shown it holds beyond what this machine does, while its writes to `collection` are held.
+pub fn peer_need(conn: &Connection, collection: &str) -> rusqlite::Result<Option<u64>> {
+    if !table_made(conn, "db_sync_hold_peer")? {
+        return Ok(None);
+    }
+    Ok(conn.query_row("SELECT need FROM db_sync_hold_peer WHERE collection = ?1", params![collection], |r| r.get::<_, i64>(0)).optional()?.map(|n| n as u64))
+}
+
+/// The machine that showed the number [`peer_need`] gives, as the loop knew it by when the round ended; empty before then.
+pub fn peer_who(conn: &Connection, collection: &str) -> rusqlite::Result<String> {
+    if !table_made(conn, "db_sync_hold_peer")? || !has_column(conn, "db_sync_hold_peer", "who")? {
+        return Ok(String::new());
+    }
+    Ok(conn.query_row("SELECT who FROM db_sync_hold_peer WHERE collection = ?1", params![collection], |r| r.get::<_, String>(0)).optional()?.unwrap_or_default())
+}
+
+/// Names the machine that showed it holds more of this machine's own records than this machine does, for the line the pane says it with.
+pub fn note_peer_who(conn: &Connection, collection: &str, machine: &str) -> rusqlite::Result<()> {
+    if !table_made(conn, "db_sync_hold_peer")? {
+        return Ok(());
+    }
+    add_who_column(conn)?;
+    conn.execute("UPDATE db_sync_hold_peer SET who = ?2 WHERE collection = ?1", params![collection, machine])?;
+    Ok(())
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = stmt.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(names.iter().any(|n| n == column))
+}
+
+/// A table made before the machine was named gets its column.
+fn add_who_column(conn: &Connection) -> rusqlite::Result<()> {
+    if !has_column(conn, "db_sync_hold_peer", "who")? {
+        conn.execute("ALTER TABLE db_sync_hold_peer ADD COLUMN who TEXT NOT NULL DEFAULT ''", [])?;
+    }
+    Ok(())
+}
+
+fn note_peer_need(conn: &Connection, collection: &str, need: u64) -> rusqlite::Result<()> {
+    conn.execute(PEER_HOLD_TABLE, [])?;
+    add_who_column(conn)?;
+    conn.execute(
+        "INSERT INTO db_sync_hold_peer (collection, need) VALUES (?1, ?2) ON CONFLICT (collection) DO UPDATE SET need = MAX(need, excluded.need)",
+        params![collection, need as i64],
+    )?;
+    Ok(())
 }
 
 /// Holds this machine's own writes to `collection` until it holds `need` of its own records (the most any peer is known to hold).
@@ -369,6 +422,9 @@ pub fn release(conn: &Connection, collection: &str) -> rusqlite::Result<()> {
     if table_made(conn, "db_sync_hold")? {
         conn.execute("DELETE FROM db_sync_hold WHERE collection = ?1", params![collection])?;
     }
+    if table_made(conn, "db_sync_hold_peer")? {
+        conn.execute("DELETE FROM db_sync_hold_peer WHERE collection = ?1", params![collection])?;
+    }
     Ok(())
 }
 
@@ -379,6 +435,7 @@ pub fn settle_hold(conn: &Connection, collection: &str, me: &str, theirs: &Vecto
     let mine = vector(conn, collection)?.get(me).copied().unwrap_or(0);
     let theirs_me = theirs.get(me).copied().unwrap_or(0);
     if theirs_me > mine {
+        note_peer_need(conn, collection, theirs_me)?;
         hold(conn, collection, now_ms, theirs_me)?;
         return Ok(true);
     }
@@ -687,6 +744,19 @@ pub fn since(conn: &Connection, collection: &str, vector: &Vector, limit: usize)
     out.sort_by(|a, b| a.header.version.cmp(&b.header.version));
     out.truncate(limit);
     Ok(out)
+}
+
+/// One record of the collection written at `epoch` that is not a delete, if this machine holds one: what a key delivered for that
+/// epoch has to open before it is kept.
+pub fn held_at(conn: &Connection, collection: &str, epoch: u32) -> rusqlite::Result<Option<Record>> {
+    conn.query_row(
+        "SELECT l.collection, l.record, l.wall_ms, l.counter, l.machine, l.origin, l.seq, l.epoch, l.tombstone, l.size,
+                l.base_wall, l.base_counter, l.base_machine, l.sig, l.body
+         FROM db_sync_log l WHERE l.collection = ?1 AND l.epoch = ?2 AND l.tombstone = 0 ORDER BY l.seq LIMIT 1",
+        params![collection, epoch],
+        record_of,
+    )
+    .optional()
 }
 
 /// What this machine wrote at an older key epoch beyond the end the membership change named for it, and that is still
