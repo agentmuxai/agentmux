@@ -37,6 +37,18 @@ pub(crate) fn from_headers(state: &AppState, method: &str, path_and_query: &str,
     }
 }
 
+/// How long the account's directory must have listed an install live before a quote from it is taken as my person's words with no stored
+/// pairing to say so. A pairing is a person's own act; a listing is only the account's word, and a sign-in that is not the person's can
+/// register an install, so a new one gets `unattested` until it has stood on the account this long.
+pub(crate) const ACCOUNT_QUOTE_AFTER_SECS: i64 = 7 * 24 * 3600;
+
+/// [`install_key`] for an install the signed-in account lists live: only once the directory has listed it for [`ACCOUNT_QUOTE_AFTER_SECS`].
+pub(crate) fn account_install_key(state: &AppState, headers: &HeaderMap, install_id: &str, now: i64) -> Option<[u8; 32]> {
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)?;
+    let first = wan.lan_live_first_at(install_id).ok().flatten()?;
+    (now - first >= ACCOUNT_QUOTE_AFTER_SECS).then(|| install_key(headers, install_id)).flatten()
+}
+
 /// The key an envelope that held came with, for the install `install_id` it proved: `None` unless the key's own id is that install.
 pub(crate) fn install_key(headers: &HeaderMap, install_id: &str) -> Option<[u8; 32]> {
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};

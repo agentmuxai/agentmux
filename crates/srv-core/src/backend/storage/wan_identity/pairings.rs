@@ -293,6 +293,9 @@ impl WanIdentityStore {
     /// Note that the account's directory listed `install_id` live at `now`. Written at most once a minute per install.
     pub fn lan_live_seen(&self, install_id: &str, now: i64) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        // The first time it was listed is kept once: an install listed before this was written counts as long listed (0), a new one as listed now.
+        let known: bool = conn.query_row("SELECT 1 FROM wan_meta WHERE key = ?1", params![format!("lan_live:{install_id}")], |_| Ok(true)).optional()?.unwrap_or(false);
+        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, ?2)", params![format!("lan_live_first:{install_id}"), if known { 0 } else { now }])?;
         conn.execute(
             "INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value < excluded.value - 60",
             params![format!("lan_live:{install_id}"), now],
@@ -306,10 +309,16 @@ impl WanIdentityStore {
         Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![format!("lan_live:{install_id}")], |r| r.get(0)).optional()?)
     }
 
+    /// When the directory first listed `install_id` live (0 for one listed before this was kept), if it did and has not since said it is not.
+    pub fn lan_live_first_at(&self, install_id: &str) -> Result<Option<i64>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![format!("lan_live_first:{install_id}")], |r| r.get(0)).optional()?)
+    }
+
     /// The directory said, definitely, that `install_id` is not live (not listed, or revoked): what it listed before no longer counts.
     pub fn lan_live_forget(&self, install_id: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        conn.execute("DELETE FROM wan_meta WHERE key = ?1", params![format!("lan_live:{install_id}")])?;
+        conn.execute("DELETE FROM wan_meta WHERE key IN (?1, ?2)", params![format!("lan_live:{install_id}"), format!("lan_live_first:{install_id}")])?;
         Ok(())
     }
 
