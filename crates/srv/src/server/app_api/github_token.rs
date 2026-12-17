@@ -75,6 +75,28 @@ fn status_for(e: &TokenError) -> StatusCode {
     }
 }
 
+/// The agent's definition and whether it is on a limited provider or route.
+fn agent_and_level(
+    mstore: &crate::backend::storage::store::Store,
+    uid: &str,
+) -> Result<Option<(crate::backend::storage::AgentDefinition, bool)>, crate::backend::storage::StoreError> {
+    Ok(mstore.agent_def_get(uid)?.map(|def| {
+        let limited = crate::backend::global_recipient::Recipient::for_agent(mstore, &def).is_limited();
+        (def, limited)
+    }))
+}
+
+/// The refusal for a limited agent that asks for a credential for a repository that is not public (one that cannot be
+/// told counts as not public): the one answer here that is exact, so it is a refusal and not a notice.
+async fn refuse_limited(state: &AppState, slug: &str, limited: bool, req: &GithubTokenRequest) -> Option<Response> {
+    if !limited || crate::server::privacy_notice::is_public(state, &format!("{}/{}", req.owner, req.repo)).await {
+        return None;
+    }
+    tracing::info!(target: "identity", agent = %slug, owner = %req.owner, repo = %req.repo, "identity.github: a limited agent asked for a token for a repository that is not public");
+    let message = crate::server::privacy_notice::refusal(&req.owner, &req.repo);
+    Some((StatusCode::FORBIDDEN, Json(json!({ "error": message }))).into_response())
+}
+
 /// `POST /api/v1/github/token`
 pub(crate) async fn handle_github_token(
     State(state): State<AppState>,
@@ -85,13 +107,14 @@ pub(crate) async fn handle_github_token(
     let Some(uid) = caller.as_ref().and_then(|Extension(c)| c.uid()).map(str::to_string) else {
         return refuse(StatusCode::UNAUTHORIZED, "no agent token: GitHub tokens are for an agent's own commands".to_string());
     };
-    let mstore = state.mstore.clone();
-    let lookup = uid.clone();
-    let (slug, in_container) = match tokio::task::spawn_blocking(move || mstore.agent_def_get(&lookup)).await {
-        Ok(Ok(Some(def))) => { let in_container = def.runtime().is_container(); (def.slug, in_container) }
+    let (mstore, lookup) = (state.mstore.clone(), uid.clone());
+    let read = move || agent_and_level(&mstore, &lookup);
+    let (slug, in_container, limited) = match tokio::task::spawn_blocking(read).await {
+        Ok(Ok(Some((def, limited)))) => { let in_container = def.runtime().is_container(); (def.slug, in_container, limited) }
         Ok(Ok(None)) => return refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine".to_string()),
         _ => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "couldn't read the agent".to_string()),
     };
+    if let Some(refused) = refuse_limited(&state, &slug, limited, &req).await { return refused; }
     // The person's GitHub account: who the agent works for, and whether this agent may change CI workflows.
     let accounts = state.id_store.clone();
     let account = tokio::task::spawn_blocking(move || {

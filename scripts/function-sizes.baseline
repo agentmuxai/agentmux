@@ -193,7 +193,6 @@
 123 crates/srv-core/src/backend/tower/memory.rs::build
 147 crates/srv-core/src/backend/tower/sampler.rs::group
 184 crates/srv-core/src/backend/tower/sampler.rs::render
-107 crates/srv-core/src/backend/vault/import/bitwarden.rs::read_plain
 110 crates/srv-core/src/backend/vault/import/kdbx.rs::entry_into
 206 crates/srv-core/src/backend/vault/import/onepux.rs::item_into
 123 crates/srv-core/src/backend/widget/packages.rs::describe
@@ -311,7 +310,7 @@
 367 frontend/app/view/browser/use-pane-rect-sync.ts::usePaneRectSync
 108 frontend/app/view/bundle/components/BundleImportConfirmModal.tsx::BundleImportConfirmModalPanel
 282 frontend/app/view/editor/editor-model.ts::EditorViewModel::constructor
-118 frontend/app/view/global-bundle/GlobalMemoryFullView.tsx::EntryView
+111 frontend/app/view/global-bundle/GlobalMemoryFullView.tsx::EntryView
 143 frontend/app/view/memory-editor/MemoryHistory.tsx::MemoryHistory
 122 frontend/app/view/native-memory/MemoryAdoptionPanel.tsx::MemoryAdoptionPanel
 112 frontend/app/view/native-memory/NativeMemoryCreate.tsx::NativeMemoryCreate

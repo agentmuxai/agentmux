@@ -8,4 +8,4 @@ export type VaultVersionInfo = { seq: number, replaced_at: number, replaced_by: 
 /**
  * "previous", "pending", "rotation failed at step 2", "rotation interrupted".
  */
-state: string, };
+state: string, restorable: boolean, };

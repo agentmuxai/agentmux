@@ -44,6 +44,16 @@ pub(super) const SCHEMA: &str = "
         from_machine TEXT NOT NULL,
         from_label   TEXT NOT NULL,
         changed_at   INTEGER NOT NULL
+    );
+    -- The machines this machine has seen in a shared Vault: the ones there when it first looked ('baseline'), and the ones that joined
+    -- after, with when it saw them (the history shows 'machine X joined').
+    CREATE TABLE IF NOT EXISTS db_vault_sync_members (
+        collection TEXT NOT NULL,
+        machine    TEXT NOT NULL,
+        label      TEXT NOT NULL,
+        seen_ms    INTEGER NOT NULL,
+        baseline   INTEGER NOT NULL,
+        PRIMARY KEY (collection, machine)
     );";
 
 /// Where a shared Vault came from.
@@ -93,6 +103,8 @@ pub enum ShareError {
     NotActive,
     /// This machine could not make or open the collection's key.
     NoKey,
+    /// The keys it was handed were not signed for it by the machine that offered the Vault.
+    Unsigned,
     /// An offer this machine does not take: a Vault it declined, one it holds, or an id that is not a Vault's.
     NotWanted,
     /// A Vault that is not shared: there is nothing to stop.
@@ -115,6 +127,7 @@ impl std::fmt::Display for ShareError {
             ShareError::AlreadyShared => f.write_str("this Vault is already shared"),
             ShareError::NotActive => f.write_str("another AgentMux on this computer is the one that syncs"),
             ShareError::NoKey => f.write_str("this machine could not make the Vault's key"),
+            ShareError::Unsigned => f.write_str("the Vault's keys were not signed by the machine that offered it"),
             ShareError::NotWanted => f.write_str("this machine does not take that Vault"),
             ShareError::NotShared => f.write_str("this Vault is not shared"),
             ShareError::ThisMachine => f.write_str("this is the machine you are on: use Stop syncing here"),
@@ -277,6 +290,41 @@ pub fn wants(ctx: &Ctx, offer: &Offer) -> bool {
         && matches!(get_by_collection(ctx.conn, &offer.collection), Ok(None))
 }
 
+/// A machine that joined a shared Vault after this machine first saw it: its install id, what it calls itself, and when this machine saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinedLine {
+    pub machine: String,
+    pub label: String,
+    pub seen_ms: i64,
+}
+
+/// Notes the machines (`others`: install id and name) that are members of the shared Vault `collection` besides this one. The first look
+/// takes them as the ones that were there; one that is new at a later look is a machine that joined.
+pub fn note_members(conn: &Connection, collection: &str, others: &[(String, String)], now_ms: i64) -> rusqlite::Result<()> {
+    init(conn)?;
+    let looked: i64 = conn.query_row("SELECT COUNT(*) FROM db_vault_sync_members WHERE collection = ?1", params![collection], |r| r.get(0))?;
+    let baseline = i64::from(looked == 0);
+    if looked == 0 {
+        // The first look is marked even when no other machine is there, so a machine that comes after it is a join.
+        conn.execute("INSERT OR IGNORE INTO db_vault_sync_members (collection, machine, label, seen_ms, baseline) VALUES (?1, '', '', ?2, 1)", params![collection, now_ms])?;
+    }
+    for (machine, label) in others {
+        conn.execute(
+            "INSERT OR IGNORE INTO db_vault_sync_members (collection, machine, label, seen_ms, baseline) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![collection, machine, label, now_ms, baseline],
+        )?;
+    }
+    Ok(())
+}
+
+/// The machines that joined the shared Vault after this machine first saw it, oldest first: the lines "machine X joined" of its history.
+pub fn joined_lines(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<JoinedLine>> {
+    init(conn)?;
+    let mut stmt = conn.prepare("SELECT machine, label, seen_ms FROM db_vault_sync_members WHERE collection = ?1 AND baseline = 0 ORDER BY seen_ms, machine")?;
+    let rows = stmt.query_map(params![collection], |r| Ok(JoinedLine { machine: r.get(0)?, label: r.get(1)?, seen_ms: r.get(2)? }))?;
+    rows.collect()
+}
+
 /// This machine as it asks to join (the request `sync.join` takes).
 pub fn me(ctx: &Ctx, host_label: &str) -> Option<Subject> {
     let box_key = crate::backend::jekt_seal::box_public(ctx.me.private)?;
@@ -291,8 +339,25 @@ pub struct Arrival {
     pub name: String,
 }
 
+/// Whether a character changes how the text around it is drawn, or is not drawn at all (a control character, a direction mark or
+/// override, a zero-width or joining mark, a line or paragraph separator, a soft hyphen, a byte order mark, a tag character): a name another
+/// machine sends never carries one.
+fn unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}'
+        )
+}
+
+/// A name another machine sent as it is shown here: without any such character, at most `max` characters, and no space at either end.
+fn clean_text(text: &str, max: usize) -> String {
+    text.chars().filter(|c| !unseen(*c)).take(max).collect::<String>().trim().to_string()
+}
+
+/// A machine's label as it is shown here, at most `MAX_LABEL` characters.
 pub(crate) fn clean_label(label: &str) -> String {
-    label.chars().filter(|c| !c.is_control()).take(MAX_LABEL).collect::<String>().trim().to_string()
+    clean_text(label, MAX_LABEL)
 }
 
 /// A name no Vault here has (without regard to case): `base`, or `base 2`, `base 3`.
@@ -311,11 +376,14 @@ fn free_name(conn: &Connection, base: &str) -> rusqlite::Result<String> {
 /// This machine was added to the collection `offer` names, by `from` (the machine that offered it, whose chain this machine
 /// trusts because it proved to be the person's own): takes the chain and the keys, and makes the Vault here, named
 /// "<name> (from <machine>)", with agent access **None**. Nothing is kept unless all of it is.
-pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entries: Vec<Entry>, keys: Vec<(u32, String)>) -> Result<Arrival, ShareError> {
+pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entries: Vec<Entry>, keys: Vec<(u32, String)>, sigs: Vec<String>) -> Result<Arrival, ShareError> {
     if !wants(ctx, offer) {
         return Err(ShareError::NotWanted);
     }
     let chain = ops::take_join(&offer.collection, ctx.me.id, entries, &|m| m == from).map_err(|e| ShareError::Layer(format!("{e:?}")))?;
+    if !ops::join_keys_signed(&chain, &offer.collection, from, ctx.me.id, &keys, &sigs) {
+        return Err(ShareError::Unsigned);
+    }
     if ctx.keys.take(&offer.collection, &keys) == 0 {
         return Err(ShareError::NoKey);
     }
@@ -323,7 +391,8 @@ pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entrie
     sync_capture::init(conn).map_err(db)?;
     init(conn).map_err(db)?;
     let label = clean_label(from_label);
-    let called = if offer.name.trim().is_empty() { "Vault".to_string() } else { offer.name.trim().to_string() };
+    let named = clean_text(&offer.name, MAX_NAME);
+    let called = if named.is_empty() { "Vault".to_string() } else { named };
     let tx = conn.unchecked_transaction().map_err(db)?;
     let chains: &mut BTreeMap<_, _> = ctx.chains;
     let done = ops::adopt(conn, chains, &offer.collection, sync_capture::KIND, chain, ctx.now_ms).map_err(layer).and_then(|()| {

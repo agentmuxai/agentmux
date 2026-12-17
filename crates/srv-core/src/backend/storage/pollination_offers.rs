@@ -174,6 +174,19 @@ pub fn can_move(from: &str, to: &str) -> bool {
     )
 }
 
+/// A condition on an offer row: it is not tied to an operation of a dream that is still going to be decided. An offer a pass
+/// keeps or merges stays open, tied to that operation, until the operation is applied; while that dream can still be applied no
+/// other pass is given the offer or may take it over (the note would be written twice, and the first apply would find no offer).
+/// A dream that was rejected, refused, failed or reverted frees it again. `also` is another way for the row to pass.
+fn not_pending(also: &str) -> String {
+    use super::dreams::state as d;
+    format!(
+        "({also}receiver_op_id = '' OR NOT EXISTS (SELECT 1 FROM db_dreams WHERE db_dreams.id = db_pollination_offers.receiver_dream_id
+         AND db_dreams.state IN ('{}', '{}', '{}', '{}', '{}')))",
+        d::QUEUED, d::RUNNING, d::CHECKING, d::READY, d::HELD
+    )
+}
+
 const COLS: &str = "id, source_agent, receiver_agent, source_note, source_version, text, text_hash, kind, intent, reason, \
                     source_dream_id, source_op_id, receiver_dream_id, receiver_op_id, state, outcome_reason, receipt, \
                     created_at_ms, expires_at_ms, decided_at_ms";
@@ -306,8 +319,9 @@ impl Store {
     /// The open offers waiting for a receiver, oldest first, at most `limit` (a receiver pass is given `RECEIVER_PASS_LIMIT`).
     pub fn offers_open_for(&self, receiver_agent: &str, now_ms: i64, limit: usize) -> Result<Vec<Offer>, StoreError> {
         let conn = self.conn.lock().unwrap();
+        let free = not_pending("");
         let mut stmt = conn.prepare(&format!(
-            "SELECT {COLS} FROM db_pollination_offers WHERE receiver_agent = ?1 AND state = ?2 AND expires_at_ms > ?3
+            "SELECT {COLS} FROM db_pollination_offers WHERE receiver_agent = ?1 AND state = ?2 AND expires_at_ms > ?3 AND {free}
              ORDER BY created_at_ms, id LIMIT ?4"
         ))?;
         let rows = stmt.query_map(params![receiver_agent, state::OFFERED, now_ms, limit as i64], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -361,8 +375,9 @@ impl Store {
     /// that operation is applied. `false` when the offer is not open any more.
     pub fn offer_link(&self, id: &str, receiver_dream_id: &str, receiver_op_id: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
+        let free = not_pending("receiver_dream_id = ?2 OR ");
         let n = conn.execute(
-            "UPDATE db_pollination_offers SET receiver_dream_id = ?2, receiver_op_id = ?3 WHERE id = ?1 AND state = ?4",
+            &format!("UPDATE db_pollination_offers SET receiver_dream_id = ?2, receiver_op_id = ?3 WHERE id = ?1 AND state = ?4 AND {free}"),
             params![id, receiver_dream_id, receiver_op_id, state::OFFERED],
         )?;
         Ok(n == 1)

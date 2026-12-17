@@ -13,7 +13,9 @@
 
 import { createMemo, createRoot, type Accessor } from "solid-js";
 
+import type { PaneTabVisibility } from "@/app/store/pane-tab-visibility";
 import { isLightTheme } from "@/app/menu/base-menus";
+import { themeForSurface } from "@/app/store/surface-theme";
 import { settledWindowTheme } from "@/app/store/window-appearance";
 
 export type ThemePolarity = "light" | "dark";
@@ -25,4 +27,13 @@ const polarity = createRoot(() =>
 /** The current polarity. Reactive; it flips once the theme has settled after its paint. */
 export function themePolarity(): Accessor<ThemePolarity> {
     return polarity;
+}
+
+/**
+ * The polarity for one surface, gated on its visibility: a hidden diagram does not subscribe to the settled
+ * theme and flips when shown (`usePaneTabVisibility`), before its first paint (SPEC_INSTANT_THEME_SWITCH §4.5).
+ */
+export function themePolarityForSurface(visibility: Accessor<PaneTabVisibility>): Accessor<ThemePolarity> {
+    const theme = themeForSurface(visibility);
+    return createMemo<ThemePolarity>(() => (isLightTheme(theme()) ? "light" : "dark"));
 }

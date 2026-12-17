@@ -262,6 +262,14 @@ impl Store {
         Ok(conn.execute("DELETE FROM db_vault_versions WHERE replaced_at < ?1 AND substr(state, 1, length(?2)) != ?2", params![before_ms, kept_prefix])?)
     }
 
+    /// How many of each entry's earlier values a sync conflict kept (`state` starts with `kept_prefix`), for the pane's list.
+    pub fn vault_kept_counts(&self, kept_prefix: &str) -> Result<std::collections::HashMap<String, (i64, u32)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT entry_id, entry_created_at, COUNT(*) FROM db_vault_versions WHERE substr(state, 1, length(?1)) = ?1 GROUP BY entry_id, entry_created_at")?;
+        let rows = stmt.query_map([kept_prefix], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)?, r.get::<_, u32>(2)?))))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// How many earlier values each entry has, for the pane's list.
     pub fn vault_version_counts(&self) -> Result<std::collections::HashMap<String, (i64, u32)>, StoreError> {
         let conn = self.conn.lock().unwrap();

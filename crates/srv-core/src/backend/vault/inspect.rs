@@ -30,7 +30,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 pub type KeyResult = Result<seal::Key, String>;
 
 /// Every entry in a Vault `agent` may use (`None`: one that isn't proven, which sees the Vaults open to every agent).
-fn usable(store: &Store, agent: Option<&str>) -> Result<Vec<VaultRow>, String> {
+pub(super) fn usable(store: &Store, agent: Option<&str>) -> Result<Vec<VaultRow>, String> {
     let vaults = store.vaults().map_err(|e| e.to_string())?;
     let rows = store.vault_list().map_err(|e| e.to_string())?;
     Ok(rows.into_iter().filter(|r| vaults.iter().find(|v| v.id == r.vault_id).is_none_or(|v| vaults::may_use(v, agent))).collect())
@@ -416,6 +416,9 @@ fn planned(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Option<
     let reason = history::require_reason(req.reason.as_deref())?;
     let row = entry_for(store, &req.id, Some(agent))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
+    if let Some(field) = (row.kind == super::passkeys::KIND).then(|| req.fields.keys().find(|k| k.as_str() != "notes")).flatten() {
+        return Err(format!("a passkey's {field} is fixed when the browser makes it: only its label, notes and tags change"));
+    }
     let label = req.label.as_deref().map(str::trim).filter(|l| !l.is_empty()).unwrap_or(&row.label).to_string();
     let (asked, held) = settle_place(store, &row, &req.fields, agent, own_profile, approved)?;
     let fields = apply_fields(kind, &fields_of(&row), &asked)?;
@@ -559,7 +562,9 @@ fn sealed_problems(row: &VaultRow, kind: &kinds::Kind, key: &KeyResult) -> Optio
         return Some("its sealed value doesn't open with this computer's Vault key (it was sealed by another key, or it is damaged)".to_string());
     };
     let main = kind.parts[0];
-    let missing = !parts.get(main).is_some_and(|v| !v.is_empty());
+    // A login that holds only a one-time code key (made by `add_code`, its password to come) is not missing its password.
+    let code_only = kind.name == "login" && parts.get("totp").is_some_and(|v| !v.is_empty());
+    let missing = !parts.get(main).is_some_and(|v| !v.is_empty()) && !code_only;
     let extra: Vec<String> = parts.0.keys().filter(|p| !kind.parts.contains(&p.as_str())).cloned().collect();
     parts.0.values_mut().for_each(|v| v.zeroize());
     // A link is the one entry with no value: having one is what is wrong with it.

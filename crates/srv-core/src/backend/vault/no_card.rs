@@ -125,7 +125,12 @@ fn destination_ok(req: &UseRequest, row: &VaultRow) -> bool {
 /// goes ahead on silence either.
 pub fn holds_back(store: &Store, entry_id: &str) -> bool {
     let Ok(Some(row)) = store.vault_get(entry_id) else { return false };
-    let tags = tags_of(&row);
+    holds_back_row(&row)
+}
+
+/// [`holds_back`] for an entry already read.
+pub fn holds_back_row(row: &VaultRow) -> bool {
+    let tags = tags_of(row);
     has_tag(&tags, PERSON_ONLY_TAG) || has_tag(&tags, MASTER_TAG)
 }
 
@@ -139,7 +144,12 @@ pub fn decide(store: &Store, req: &UseRequest, now: i64) -> Verdict {
     }
     let Ok(Some(row)) = store.vault_get(&req.entry_id) else { return Verdict::Card };
     let tags = tags_of(&row);
-    if !matches!(row.kind.as_str(), "api-key" | "login" | "note") || has_tag(&tags, PERSON_ONLY_TAG) || has_tag(&tags, MASTER_TAG) {
+    if !matches!(row.kind.as_str(), "api-key" | "login" | "note" | "passkey") || has_tag(&tags, PERSON_ONLY_TAG) || has_tag(&tags, MASTER_TAG) {
+        return Verdict::Card;
+    }
+    // A passkey is used only by its own step (`Browser` `passkey`), and that step uses only a passkey: any other use of one (a fill,
+    // a command) asks, and so does a passkey step that names another kind of entry.
+    if (row.kind == "passkey") != req.passkey {
         return Verdict::Card;
     }
     if req.share && row.kind != "login" {

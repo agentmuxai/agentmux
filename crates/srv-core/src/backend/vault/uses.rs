@@ -82,6 +82,11 @@ pub struct UseRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub silence_is_no: bool,
+    /// An agent's use of a passkey at a page (`Browser` `passkey`): the one use a passkey has, and the only use `no_card` lets
+    /// go ahead on one. The key goes from the Vault to the browser, never to the agent. Only srv reads it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub passkey: bool,
     /// An agent asks the person to share a login with it (`Vault` `share`): `origin` is the login's site and `field`
     /// its user name as the card shows it. Never goes ahead on silence, and offers "Always" only with `prompt`.
     pub share: bool,

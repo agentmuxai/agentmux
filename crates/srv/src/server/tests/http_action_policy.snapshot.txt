@@ -248,6 +248,7 @@ POST /api/v1/ui/browser/list	Never
 POST /api/v1/ui/browser/locate	Never
 POST /api/v1/ui/browser/navigate	Always
 POST /api/v1/ui/browser/open	Always
+POST /api/v1/ui/browser/passkey	Always
 POST /api/v1/ui/browser/release	Always
 POST /api/v1/ui/browser/reload	Always
 POST /api/v1/ui/browser/request	Never
@@ -274,6 +275,7 @@ POST /api/v1/ui/shortcuts/reset	Always
 POST /api/v1/ui/shortcuts/run	Always
 POST /api/v1/ui/shortcuts/set	Always
 POST /api/v1/ui/zoom/:action	Always
+POST /api/v1/vault/add_code	Always
 POST /api/v1/vault/archive	Always
 POST /api/v1/vault/check	Always
 POST /api/v1/vault/generate	Always

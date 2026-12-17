@@ -18,8 +18,9 @@ use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::lock::{self, LEASE_MS};
 use crate::backend::user_sync::log::{self, Signer};
-use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
+use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq, Trust};
 use crate::backend::user_sync::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
+use crate::backend::user_sync::status;
 use crate::backend::user_sync::within::{within_keyed, Identity};
 use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_adapter::VaultSource;
@@ -51,7 +52,7 @@ fn machine(seed: u8) -> Machine {
 
 impl Machine {
     /// One step of the layer on this machine, the other side being proven (or not) to be the person's own.
-    fn step<R>(&self, proven: bool, f: impl FnOnce(&mut Ctx) -> R) -> R {
+    fn step<R>(&self, proven: impl Into<Trust>, f: impl FnOnce(&mut Ctx) -> R) -> R {
         let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
         within_keyed(&self.store, &me, proven, NOW, Some(seal::test_key()), f).unwrap()
     }
@@ -170,8 +171,8 @@ fn b_joins(a: &Machine, b: &Machine, a_label: &str) -> Arrival {
     assert!(b.step(false, |ctx| wants(ctx, &offer)));
     let me = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
     let joined = a.step(true, |ctx| ops::join(ctx, &b.id, &JoinReq { collection: offer.collection.clone(), subject: me })).unwrap();
-    let Joined::Added { entries, keys } = joined else { panic!("a proven machine joins at once") };
-    b.step(false, |ctx| arrive(ctx, &a.id, a_label, &offer, entries, keys)).unwrap()
+    let Joined::Added { entries, keys, sigs } = joined else { panic!("a proven machine joins at once") };
+    b.step(false, |ctx| arrive(ctx, &a.id, a_label, &offer, entries, keys, sigs)).unwrap()
 }
 
 fn shared_work_on_a(a: &Machine) -> String {
@@ -245,8 +246,9 @@ fn a_machine_that_is_not_proven_to_be_the_persons_own_is_offered_nothing_and_doe
     let collection = shared_work_on_a(&a);
     assert!(a.step(false, |ctx| offers(ctx, &b.id)).unwrap().is_empty(), "it is not told a Vault exists");
     let me = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
-    let joined = a.step(false, |ctx| ops::join(ctx, &b.id, &JoinReq { collection: collection.clone(), subject: me })).unwrap();
-    assert_eq!(joined, Joined::Pending, "it waits for a person");
+    let joined = a.step(false, |ctx| ops::join(ctx, &b.id, &JoinReq { collection: collection.clone(), subject: me }));
+    assert_eq!(joined, Err(ops::OpError::NotMember), "it is answered as a stranger is, and no person is asked about it");
+    assert!(a.step(false, |ctx| ctx.pending.is_empty()));
     assert!(list(&b.store.conn().lock().unwrap()).unwrap().is_empty());
 }
 
@@ -426,6 +428,33 @@ fn a_pass_writes_a_vaults_changes_into_its_log_only_after_a_round_has_finished_f
     assert_eq!(a.records(&collection), 1);
 }
 
+#[test]
+fn a_machine_the_account_lists_but_that_was_not_paired_is_offered_the_vault_and_waits_for_one_yes_to_join() {
+    let (a, b) = (machine(1), machine(2));
+    shared_work_on_a(&a);
+    let offer = a.step(Trust::Account, |ctx| offers(ctx, &b.id)).unwrap().remove(0);
+    let me = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
+    let req = JoinReq { collection: offer.collection.clone(), subject: me };
+    assert_eq!(a.step(Trust::Account, |ctx| ops::join(ctx, &b.id, &req)).unwrap(), Joined::Pending, "no key goes before a person says yes");
+    a.step(Trust::Account, |ctx| ops::approve(ctx, &offer.collection, &b.id)).unwrap();
+    assert!(matches!(a.step(Trust::Account, |ctx| ops::join(ctx, &b.id, &req)).unwrap(), Joined::Added { .. }));
+}
+
+#[test]
+fn a_machine_that_joins_a_shared_vault_is_a_line_in_the_history_of_every_member_and_the_ones_there_before_are_not() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW + 1);
+    b_joins(&a, &b, "maple-laptop");
+    a.pass(NOW + 2);
+    b.pass(NOW + 3);
+    let lines = |m: &Machine| m.step(false, |ctx| joined_lines(ctx.conn, &collection)).unwrap();
+    let on_a = lines(&a);
+    assert_eq!(on_a.iter().map(|l| l.machine.as_str()).collect::<Vec<_>>(), [b.id.as_str()], "a saw b join");
+    assert_eq!(on_a[0].seen_ms, NOW + 2);
+    assert!(lines(&b).is_empty(), "b found a there when it first looked");
+}
+
 /// Three machines in one shared Vault: `a` made it, `b` and `c` joined and have taken the entry. The Vault's id on `b` and on `c` comes with them.
 fn three_in_work() -> (Machine, Machine, Machine, String, String, String) {
     let (a, b, c) = (machine(1), machine(2), machine(3));
@@ -496,4 +525,111 @@ fn a_removal_names_another_machine_in_the_vault_and_is_made_by_one_that_still_is
     assert!(!on_a.removed);
     let gone = listed(&c, &on_c);
     assert!(gone.removed, "it reads removed");
+}
+
+#[test]
+fn a_change_to_a_shared_vault_is_always_saved_in_the_vault_and_only_its_capture_into_the_log_waits() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    a.add_entry("entry-1", "key", WORK);
+    let collection = a.share(WORK, "a-host");
+    let mut edited = a.store.vault_get("entry-1").unwrap().unwrap();
+    edited.label = "key (changed)".into();
+    a.store.vault_update(&edited).unwrap();
+    let none = std::collections::BTreeSet::new();
+    assert_eq!(a.pass_in(NOW, &none).captured.written, 0, "no member has been heard and nothing says the log is clean: the capture waits");
+    assert_eq!(a.store.vault_get("entry-1").unwrap().unwrap().label, "key (changed)", "but the change is saved in the Vault");
+    // The collection is found clean (the log holds what the machine kept): the change is written with no round.
+    let clean: std::collections::BTreeSet<String> = [collection.clone()].into();
+    assert_eq!(a.pass_in(NOW + 1, &clean).captured.written, 1);
+    assert_eq!(a.records(&collection), 1);
+}
+
+#[test]
+fn a_vault_name_and_a_machine_label_another_machine_sent_arrive_without_direction_marks_or_control_characters() {
+    let (a, b) = (machine(1), machine(2));
+    a.add_vault(WORK, "Wo\u{202E}rk\u{0007}\u{200B}");
+    a.share(WORK, "maple-laptop");
+    let arrival = b_joins(&a, &b, "maple\u{202E}-lap\u{2066}top\u{FEFF}");
+    assert_eq!(arrival.name, "Work (from maple-laptop)");
+}
+
+#[test]
+fn refused_records_are_counted_by_the_machine_that_sent_them_named_when_the_vault_lists_it() {
+    let names = vec![("id-a".to_string(), "maple-laptop".to_string())];
+    let lines = crate::backend::vault::sharing_history::name_forks(vec![("id-a".into(), 3), ("0123456789abcdef".into(), 1)], &names);
+    assert_eq!(lines.iter().map(|l| (l.machine.as_str(), l.count)).collect::<Vec<_>>(), vec![("maple-laptop", 3), ("01234567", 1)]);
+    assert!(crate::backend::vault::sharing_history::name_forks(Vec::new(), &names).is_empty());
+}
+
+#[test]
+fn a_name_arrives_without_line_separators_soft_hyphens_mongolian_vowel_separators_or_tag_characters() {
+    let (a, b) = (machine(1), machine(2));
+    a.add_vault(WORK, "Wo\u{2028}r\u{2029}k\u{00AD}\u{180E}\u{E0041}\u{E007F}");
+    a.share(WORK, "maple-laptop");
+    let arrival = b_joins(&a, &b, "ma\u{2028}ple\u{E0001}-laptop");
+    assert_eq!(arrival.name, "Work (from maple-laptop)");
+}
+
+#[test]
+fn a_vault_arrives_only_with_keys_the_offering_machine_signed_for_this_machine() {
+    let (a, b, c) = (machine(1), machine(2), machine(3));
+    a.add_vault(WORK, "Work");
+    a.share(WORK, "maple-laptop");
+    let offer = a.step(true, |ctx| offers(ctx, &b.id)).unwrap().remove(0);
+    let join_of = |who: &Machine| {
+        let subject = who.step(false, |ctx| me(ctx, "host")).unwrap();
+        let req = JoinReq { collection: offer.collection.clone(), subject };
+        let Joined::Added { entries, keys, sigs } = a.step(true, |ctx| ops::join(ctx, &who.id, &req)).unwrap() else { panic!("a proven machine joins at once") };
+        (entries, keys, sigs)
+    };
+    let (entries, keys, sigs) = join_of(&b);
+    let (_, other_keys, other_sigs) = join_of(&c);
+    let arrive_with = |keys: Vec<(u32, String)>, sigs: Vec<String>| b.step(false, |ctx| arrive(ctx, &a.id, "maple-laptop", &offer, entries.clone(), keys, sigs));
+    assert!(matches!(arrive_with(keys.clone(), Vec::new()), Err(ShareError::Unsigned)), "keys nobody signed");
+    assert!(matches!(arrive_with(keys.clone(), other_sigs.clone()), Err(ShareError::Unsigned)), "signed for another machine");
+    assert!(matches!(arrive_with(other_keys, sigs.clone()), Err(ShareError::Unsigned)), "a key that is not the one that was signed");
+    assert!(matches!(arrive_with(Vec::new(), Vec::new()), Err(ShareError::Unsigned)), "no key at all");
+    assert!(arrive_with(keys, sigs).is_ok(), "nothing was kept by the refusals, and the signed keys are taken");
+}
+
+#[test]
+fn the_pane_reads_the_machines_that_were_removed_how_this_machine_stands_and_what_it_waits_for() {
+    let (a, b, c, collection, _, _) = three_in_work();
+    let listed = |m: &Machine| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == WORK).unwrap().sharing.unwrap();
+    let before = listed(&a);
+    assert!(before.sync.is_none() && before.held.is_none(), "nothing is said before a round, and nothing is held");
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &c.id, NOW + 5).unwrap();
+    let after = listed(&a);
+    let name_of = |id: &str| after.machines.iter().find(|m| m.id == id).map(|m| m.name.clone()).unwrap();
+    let removed: Vec<_> = after.history.clone().unwrap_or_default().into_iter().filter(|l| l.kind == "removed").collect();
+    assert_eq!(removed.len(), 1, "the removal is in the history");
+    assert_eq!((removed[0].by.as_str(), removed[0].at), (name_of(&a.id).as_str(), 0), "named by who made it, and not dated");
+    assert!(!removed[0].machine.is_empty() && removed[0].machine != removed[0].by, "and it names the machine removed");
+
+    let now = agentmux_common::time::now_ms();
+    status::note(&collection, &b.id, now, &Ended::Synced, 4);
+    let line = listed(&a).sync.unwrap();
+    assert_eq!((line.state.as_str(), line.behind), ("behind", 4));
+    status::note(&collection, &b.id, now, &Ended::Synced, 0);
+    assert_eq!(listed(&a).sync.unwrap().state, "in_sync");
+    status::note(&collection, &b.id, now, &Ended::Unreachable("no route".into()), 0);
+    assert_eq!(listed(&a).sync.unwrap().state, "unreachable");
+    status::forget(&collection);
+    assert!(listed(&a).sync.is_none());
+
+    // b shows it holds more of a's own records than a does: the pane says how many a is missing and which machine shows them.
+    let mine = {
+        let conn = a.store.conn().lock().unwrap();
+        let mine = log::vector(&conn, &collection).unwrap().get(&a.id).copied().unwrap_or(0);
+        let theirs = std::collections::BTreeMap::from([(a.id.clone(), mine + 9)]);
+        assert!(log::settle_hold(&conn, &collection, &a.id, &theirs, NOW).unwrap());
+        log::note_peer_who(&conn, &collection, &b.id).unwrap();
+        mine
+    };
+    let held = listed(&a).held.expect("held");
+    assert_eq!((held.missing, held.by.as_str()), (9, name_of(&b.id).as_str()), "mine was {mine}");
+    a.store.conn().lock().unwrap().execute("DELETE FROM db_sync_hold", []).unwrap();
+    a.store.conn().lock().unwrap().execute("DELETE FROM db_sync_hold_peer", []).unwrap();
+    assert!(listed(&a).held.is_none(), "let go: nothing is said");
 }

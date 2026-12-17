@@ -132,6 +132,48 @@ mod tests {
         pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()
     }
 
+    /// Every `model:privacy:` and `provider:privacy:` entry in the settings schema, as (name, default).
+    fn schema_entries(value: &Value, out: &mut Vec<(String, String)>) {
+        let Value::Object(map) = value else { return };
+        for (name, entry) in map {
+            if name.starts_with(ROUTE_SETTING) || name.starts_with(PROVIDER_SETTING) {
+                out.push((name.clone(), entry["default"].as_str().unwrap_or_default().to_string()));
+            } else {
+                schema_entries(entry, out);
+            }
+        }
+    }
+
+    #[test]
+    fn the_settings_schema_defaults_are_the_default_table() {
+        let schema: Value = serde_json::from_str(include_str!("../../../schema/settings.json")).unwrap();
+        let mut entries = Vec::new();
+        schema_entries(&schema, &mut entries);
+        assert_eq!(entries.len(), 15, "four routes and eleven harnesses");
+        for (name, default) in entries {
+            let subject = match name.strip_prefix(ROUTE_SETTING) {
+                Some(route) => Subject::Route(route),
+                None => Subject::Provider(name.strip_prefix(PROVIDER_SETTING).unwrap()),
+            };
+            assert_eq!(privacy_of(&none(), subject).as_str(), default, "{name}");
+        }
+    }
+
+    /// The cases `frontend/app/view/agent/privacy-level.test.ts` also reads: the card's mirror of this function gives
+    /// the same answers.
+    #[test]
+    fn the_shared_cases_give_the_expected_levels() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!("privacy_cases.json")).unwrap();
+        assert!(cases.len() > 20);
+        for case in cases {
+            let settings: HashMap<String, Value> = case["settings"].as_object().unwrap().clone().into_iter().collect();
+            let provider = case["provider"].as_str().unwrap();
+            let route = case["route"].as_str();
+            let level = privacy_of(&settings, Subject::Agent { provider, route });
+            assert_eq!(level.as_str(), case["level"].as_str().unwrap(), "{case}");
+        }
+    }
+
     #[test]
     fn levels_are_ordered_so_min_is_the_stricter() {
         assert!(Privacy::Limited < Privacy::Trusted && Privacy::Trusted < Privacy::Private);

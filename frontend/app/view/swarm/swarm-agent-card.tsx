@@ -21,6 +21,7 @@ import { lastActiveTitle } from "./swarm-last-active";
 import type { LongRunningToolRow } from "./swarm-longrunning";
 import type { AgentTreeNode, SwarmViewModel } from "./swarm-model";
 import { localProviderUnknown, SwarmProviderIcon } from "./swarm-provider-icon";
+import { PrivacyChip } from "@/app/view/agent/components/PrivacyChip";
 import { SpendChip } from "@/app/view/agent/components/SpendChip";
 import { BuildSlotNote, LongToolNote, RowStateNotes, UnavailableChip } from "./swarm-row-notes";
 import { RegistrationBadge, type RegistrationFlag } from "./swarm-row-registration";
@@ -255,6 +256,8 @@ export function AgentCardLines(props: AgentCardLinesProps): JSX.Element {
             <Show when={node().blockId}>{(blockId) => <HeldTaskChip blockId={blockId()} />}</Show>
             {/* What an agent on a model route has used today against its cap: on a line of its own, since the header has no room for it. */}
             <SpendChip meta={props.blockMeta()} now={rowNow} blockId={node().blockId} agentName={node().agentName} />
+            {/* "Limited" on an agent whose provider or route the person trusts less; nothing for any other. */}
+            <PrivacyChip provider={node().agentProvider} meta={props.blockMeta()} />
             {/* The literal call in flight, next to the Haiku paraphrase
                 above it. Deliberately OUTSIDE the collapsed() guard: it is
                 one line, it is the most perishable thing on the card, and

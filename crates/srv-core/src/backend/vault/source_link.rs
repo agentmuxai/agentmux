@@ -278,6 +278,10 @@ pub fn fields_for_agent(mut fields: BTreeMap<String, String>) -> BTreeMap<String
     }
     // Who else a login is shared with is the person's business; the agent is told only whether it is (`shared_with_you`).
     fields.remove(super::shares::SHARED);
+    // A passkey's ids and count would only help someone building a credential.
+    for hidden in super::passkeys::HIDDEN_FROM_AGENTS {
+        fields.remove(hidden);
+    }
     fields
 }
 

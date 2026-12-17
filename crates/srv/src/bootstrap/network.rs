@@ -273,3 +273,28 @@ async fn start_process_services(
 #[cfg(test)]
 #[path = "network_tests.rs"]
 mod tests;
+
+/// Whether the LAN setting changed since `last` was read: the value to apply, and `last` moved on to it.
+pub(crate) fn setting_change(last: &mut bool, now: bool) -> Option<bool> {
+    if *last == now {
+        return None;
+    }
+    *last = now;
+    Some(now)
+}
+
+/// Applies a change of `network:lan_discovery` to the LAN listeners whichever way it was made: the settings call applies it at once, and an edit of
+/// the settings file (which only reloads the setting) is picked up here, so it does not wait for a restart.
+pub fn follow_lan_setting(config: Arc<backend::wconfig::ConfigState>, listeners: Arc<backend::lan::listeners::LanListenerSupervisor>) {
+    tokio::spawn(async move {
+        let mut last = config.get_settings().network_lan_discovery;
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if let Some(on) = setting_change(&mut last, config.get_settings().network_lan_discovery) {
+                listeners.apply(on);
+            }
+        }
+    });
+}

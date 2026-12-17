@@ -3,6 +3,7 @@
 
 import { DEV_MODE_KEY } from "@/app/store/dev-mode";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
+import { PRIVACY_SETTINGS } from "./privacy-settings";
 
 /** Opens the Audit pane on its Storage section. Imported when it is chosen, so Settings does not load the Audit with it. */
 export function openHistoryStorage(): void {
@@ -17,6 +18,7 @@ export function openMoveIn(): void {
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
 
 export const ADVANCED_SETTINGS = {
+    ...PRIVACY_SETTINGS,
     devMode: settingEntry({
         id: "advanced.dev_mode",
         labelKey: "settings.advanced.devMode.label",

@@ -434,6 +434,30 @@ describe("resolveUnavailable: dismissal", () => {
     });
 });
 
+describe("resolveUnavailable: held messages after everything else heals", () => {
+    it("resolves a held-waiting state while this pane still holds messages", () => {
+        const d = resolveUnavailable(facts({ waiting: 2, heldHere: 2 }))!;
+        expect(d.kind).toBe("held_waiting");
+        expect(d.primary).toBe("send_now");
+        expect(d.dismissible).toBe(false);
+    });
+
+    it("does not resolve one for messages only AgentMux holds for the agent", () => {
+        expect(resolveUnavailable(facts({ waiting: 2, heldHere: 0 }))).toBeNull();
+    });
+
+    it("loses to every real state", () => {
+        const d = resolveUnavailable(
+            facts({ waiting: 1, heldHere: 1, api: { offline: true, degraded: false, retrying: false } })
+        )!;
+        expect(d.kind).toBe("api_offline");
+    });
+
+    it("is not blocking, so it shows at once rather than after the entry debounce", () => {
+        expect(isBlockingKind("held_waiting")).toBe(false);
+    });
+});
+
 describe("the small pure pieces", () => {
     it("knows the classes the panel owns", () => {
         expect(isAbsorbedFailure("auth")).toBe(true);
@@ -467,8 +491,9 @@ describe("the small pure pieces", () => {
 
     it("tiers the panel by its own content width", () => {
         expect(panelTier(1200)).toBe("wide");
-        expect(panelTier(520)).toBe("wide");
-        expect(panelTier(519)).toBe("medium");
+        expect(panelTier(640)).toBe("wide");
+        expect(panelTier(639)).toBe("medium");
+        expect(panelTier(520)).toBe("medium");
         expect(panelTier(360)).toBe("medium");
         expect(panelTier(359)).toBe("narrow");
         expect(panelTier(250)).toBe("narrow");

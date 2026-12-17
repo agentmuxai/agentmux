@@ -13,6 +13,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "BrowserFind" => run_find(arguments, cx).await,
         "BrowserRequestValue" => run_request_value(arguments, cx).await,
         "BrowserSignin" => run_signin(arguments, cx).await,
+        "BrowserPasskey" => run_passkey(arguments, cx).await,
         "BrowserGeneratePassword" => super::browser_account::run(arguments, cx).await,
         "BrowserCapture" => run_capture(arguments, cx).await,
         "BrowserClick" | "BrowserDrag" | "BrowserFill" | "BrowserSelect" | "BrowserCheck" => run_act(name, arguments, cx).await,
@@ -130,6 +131,31 @@ async fn run_signin(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     browser_signin(cx, auth, pane_arg(arguments), (arguments.get("entry").and_then(Value::as_str), arguments.get("part").and_then(Value::as_str)), arguments.get("reason").and_then(Value::as_str)).await
+}
+
+/// `passkey`: a passkey kept in the Vault is held in the pane's authenticator for one step, or the pane makes one.
+async fn run_passkey(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
+    require_agent_env(local_url, auth_key, block_id)?;
+    let auth = sign_ui_automation_auth()?;
+    let mut body = json!({ "auth": auth, "pane": pane_arg(arguments) });
+    for k in ["mode", "entry", "reason"] {
+        if let Some(v) = arguments.get(k).filter(|v| !v.is_null()) {
+            body[k] = v.clone();
+        }
+    }
+    let url = format!("{}/api/v1/ui/browser/passkey", cx.local_url.trim_end_matches('/'));
+    // A passkey the person keeps behind a card, or a registration on a real account, waits for them.
+    let resp = cx.client.post(&url).header(AUTH_KEY_HEADER, cx.auth_key).json(&body).timeout(std::time::Duration::from_secs(11 * 60)).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if !status.is_success() {
+        let why = body.get("error").and_then(Value::as_str).map(str::to_string).unwrap_or(text);
+        anyhow::bail!("Browser passkey: {why}");
+    }
+    let d = |k: &str| body.pointer(&format!("/data/{k}")).and_then(Value::as_str).unwrap_or("").to_string();
+    Ok(format!("Browser passkey: {}", d("note")))
 }
 
 /// `capture`: a secret the page shows once goes into the Vault, read by the host.
@@ -969,7 +995,7 @@ async fn vault_fill(
 
 async fn browser_capture(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, arguments: &Value) -> Result<String> {
     let mut body = json!({ "auth": auth, "pane": pane });
-    for k in ["ref", "as", "entry", "download", "reason", "card", "near", "prefix", "shape", "min_length", "max_length", "copy"] {
+    for k in ["ref", "as", "entry", "download", "reason", "card", "near", "prefix", "shape", "min_length", "max_length", "copy", "part", "qr"] {
         if let Some(v) = arguments.get(k).filter(|v| !v.is_null()) {
             body[k] = v.clone();
         }
@@ -1054,6 +1080,10 @@ fn signin_text(body: &Value) -> String {
 /// The agent's answer to a capture: the entry, never the value.
 fn capture_text(body: &Value) -> String {
     let s = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("");
+    // A login's one-time code key: kept as the login's, and what the answer says is all there is.
+    if let Some(outcome) = body.get("outcome").and_then(Value::as_str) {
+        return format!("Browser capture: the one-time code key was {outcome} on the login {} ({}), captured from {}. {}", s("id"), s("label"), s("captured_from"), s("note"));
+    }
     let page = if let Some(file) = body.get("file").and_then(Value::as_str) {
         format!("The file ({file}) was never written to disk: give it to a command with Terminal run's secret_files.")
     } else if body.get("copied").and_then(Value::as_bool).unwrap_or(false) {

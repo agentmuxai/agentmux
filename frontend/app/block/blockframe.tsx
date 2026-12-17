@@ -39,7 +39,7 @@ import clsx from "clsx";
 import type { Accessor, JSX, Setter } from "solid-js";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { CopyButton } from "../element/copybutton";
-import { getEffectiveTitle, isUsableFocusRingColor, pickReadableTextColor } from "./autotitle";
+import { getEffectiveTitle, isUsableFocusRingColor } from "./autotitle";
 import { BlockFrameProps } from "./blocktypes";
 import { floaterPaneBlockId } from "@/app/workspace/floater-panes";
 import { FloatingMaximizeButton } from "./floating-maximize";
@@ -53,6 +53,10 @@ import { buildPaneContextMenu, joinMenuGroups, type PaneMenuSection } from "./pa
 import { sectionPinMenuItems } from "@/app/window/section-pins";
 import { applyColorToAllPanes, setPaneColor } from "./pane-color-menu";
 import { blockRoleColor, isLightThemeActive, widgetColorView, type PaneIdentityOptions } from "./pane-identity";
+import { isLightTheme } from "@/app/menu/base-menus";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
+import { computeNonAgentHeaderBg, NON_AGENT_DEFAULT_HEADER_BG, usePaneHeaderStyle } from "./header-style";
+export { computeNonAgentHeaderBg };
 import { tabSample } from "@/app/theme/paint";
 import { currentTabInk } from "@/app/tab/tab-ink";
 import { PALETTE, slotOf, type PaletteSlot } from "@/app/theme/palette";
@@ -96,13 +100,6 @@ export function computeBlockIdentityColor(
     return blockRoleColor(blockMeta, isLightTheme, "identity");
 }
 
-/** Fixed header background for every non-agent pane with no other color
- * source — see headerStyle's fallback branch. The single-identity header
- * tint (pane-color-scheme.ts `headerTint`, OKLCH L 0.27) sits at this
- * colour's lightness, so a tinted and a neutral header read as the same
- * surface; low saturation so this one reads as neutral. */
-const NON_AGENT_DEFAULT_HEADER_BG = "hsl(220, 12%, 16%)";
-
 /** Opaque background for a pane-tab pill whose block has NO color of its
  * own. Must never be transparent: the pill sits on top of the header row,
  * whose background is the ACTIVE block's color — a transparent pill shows
@@ -136,17 +133,6 @@ export function computeBlockTabPillNeutralBg(blockMeta: Block["meta"] | undefine
  */
 export function computeMixedPaneHeaderBg(isLightTheme: boolean): string {
     return computeNonAgentHeaderBg(isLightTheme);
-}
-
-/**
- * Header background for a non-agent pane (CPU, terminal, browser, editor…)
- * with no color of its own. Dark theme: the fixed NON_AGENT_DEFAULT_HEADER_BG.
- * Light theme: the theme's own block surface, as the uncoloured pills and the
- * mixed-pane tail already use — the dark constant there was a solid slate bar
- * across a light UI (owner report 2026-10-02, the CPU pane).
- */
-export function computeNonAgentHeaderBg(isLightTheme: boolean): string {
-    return isLightTheme ? "var(--block-bg-solid-color)" : NON_AGENT_DEFAULT_HEADER_BG;
 }
 
 /**
@@ -494,46 +480,6 @@ function EndIcons(props: {
 }
 
 /**
- * A header row's own colours, for a pane with no backdrop: the identity tint (or the fixed default of a non-agent pane) and
- * the text that reads on it. `bgOverride` is the tab strip's tail colour (set only by PaneChrome).
- */
-function plainHeaderStyle(meta: Block["meta"] | undefined, bgOverride: string | undefined): JSX.CSSProperties {
-    const style: JSX.CSSProperties = {};
-    // One rule for every color source (pane-identity.ts): an explicit
-    // "Pane Color" pick (frame:hue) wins over the agent's identity color
-    // (SPEC_AGENT_COLOR_2026_08_08.md's `frame:activebordercolor`), which
-    // wins over the widget type's color. Whichever it is, the header gets
-    // the same subtle OKLCH tint in both themes (pane-color-scheme.ts
-    // `headerTint`, since 2026-10-02).
-    const isLightTheme = isLightThemeActive();
-    // An explicit override wins over this block's own color: the row is
-    // shared with the tab strip's leftover "tail", which must not track
-    // whichever tab is active when the pane's tabs disagree on a color
-    // (SPEC_PANE_HEADER_TAIL_COLOR_2026_09_21.md). Set only by
-    // PaneChrome; every other BlockFrame consumer leaves it undefined
-    // and keeps the behavior below unchanged.
-    const bg = bgOverride ?? computeBlockColorBg(meta, isLightTheme);
-    if (bg) {
-        style["background-color"] = bg;
-        style.color = pickReadableTextColor(bg) ?? undefined;
-    } else if (paneTabCapability(meta?.view, "header") !== "surface") {
-        // Every non-agent pane (terminal, browser, editor, preview,
-        // etc.) gets ONE fixed header color instead of the default
-        // near-black (--block-bg-solid-color: rgb(0,0,0)) — a single
-        // constant, not per-pane-type or randomized. User request
-        // 2026-09-20. Dark theme only: see computeNonAgentHeaderBg.
-        const fallback = computeNonAgentHeaderBg(isLightTheme);
-        style["background-color"] = fallback;
-        style.color = pickReadableTextColor(fallback) ?? undefined;
-    }
-    return style;
-}
-
-/** A pane with a backdrop has the backdrop's surface and ink in its header: its identity colour stays on the pill and its bar,
- * not on the row (the tinted row is a pair chosen for the window's own theme, and would not match the pane). */
-const BACKDROP_HEADER_STYLE: JSX.CSSProperties = { "background-color": "var(--block-bg-solid-color)", color: "var(--main-text-color)" };
-
-/**
  * Floating content anchored to an existing DOM ref, shown while `visible`.
  * Unlike the shared `Tooltip` component (element/tooltip.tsx), which always
  * wraps its children in a NEW div to own the hover listeners itself, this
@@ -586,7 +532,7 @@ function BackendTag(props: { back?: string; preview?: boolean }): JSX.Element {
 }
 
 function BlockFrame_Header(
-    props: BlockFrameProps & { changeConnModalAtom: util.SignalAtom<boolean>; error?: Error; blockId: Accessor<string> }
+    props: BlockFrameProps & { changeConnModalAtom: util.SignalAtom<boolean>; error?: Error; blockId: Accessor<string>; surfaceTheme: Accessor<string> }
 ): JSX.Element {
     // `getMuxObjectAtom`-in-a-memo, not `useMuxObjectValue`: the latter
     // ref-counts through onCleanup tied to THIS component's mount, and never
@@ -743,7 +689,7 @@ function BlockFrame_Header(
     // that region — see block.scss .block-frame-default-header--has-summary.
     const hasSummary = createMemo(() => props.error != null || splitHeaderElems().inline.length > 0);
     const headerBackdrop = useResolvedBackdrop(() => (supportsBackdrop(blockData()?.meta?.view) ? { backdrop: blockData()?.meta?.backdrop, bg: blockData()?.meta?.bg } : {}));
-    const headerStyle = createMemo<JSX.CSSProperties>(() => (headerBackdrop() ? BACKDROP_HEADER_STYLE : plainHeaderStyle(blockData()?.meta, props.headerBgOverride)));
+    const headerStyle = usePaneHeaderStyle(headerBackdrop, () => blockData()?.meta, () => props.headerBgOverride, props.surfaceTheme);
 
     return (
         <div
@@ -1083,6 +1029,7 @@ export function computeFocusRingBorderColor(
 }
 
 function BlockMask({ nodeModel }: { nodeModel: NodeModel }): JSX.Element {
+    const surfaceTheme = useSurfaceTheme();
     const isFocused = () => nodeModel.isFocused();
     const blockNum = () => nodeModel.blockNum();
     const isLayoutMode = () => atoms.controlShiftDelayAtom();
@@ -1090,8 +1037,8 @@ function BlockMask({ nodeModel }: { nodeModel: NodeModel }): JSX.Element {
     const [blockData] = MOS.useMuxObjectValue<Block>(MOS.makeORef("block", nodeModel.blockId));
 
     const style = createMemo<JSX.CSSProperties>(() => {
-        const isLightTheme = isLightThemeActive();
-        const color = computeFocusRingBorderColor(isFocused(), blockData()?.meta, isLightTheme);
+        const light = isLightTheme(surfaceTheme());
+        const color = computeFocusRingBorderColor(isFocused(), blockData()?.meta, light);
         return color ? { "border-color": color } : {};
     });
 
@@ -1196,6 +1143,8 @@ function createStatsBadge(props: BlockFrameProps, blockData: Accessor<Block | un
 }
 
 function createFrameColors(props: BlockFrameProps, blockData: Accessor<Block | undefined>) {
+    // The pane's gated theme: hidden frame colours follow on show, not on the settle (§4.5).
+    const surfaceTheme = useSurfaceTheme();
     // Agent color for border — matches header color and
     // computeFocusRingBorderColor's precedence on agent-loaded terminals.
     // Gated by isUsableFocusRingColor: the focused ring is the selection
@@ -1214,8 +1163,8 @@ function createFrameColors(props: BlockFrameProps, blockData: Accessor<Block | u
     // from that alone — only real agents (or an explicit hue pick) do.
     const blockAgentColor = createMemo(() => {
         if (!props.preview && paneTabCapability(blockData()?.meta?.view, "hueBorder")) {
-            const isLightTheme = isLightThemeActive();
-            const color = computeBlockActiveBorderColor(blockData()?.meta, isLightTheme);
+            const light = isLightTheme(surfaceTheme());
+            const color = computeBlockActiveBorderColor(blockData()?.meta, light);
             if (isUsableFocusRingColor(color)) {
                 return color;
             }
@@ -1228,7 +1177,7 @@ function createFrameColors(props: BlockFrameProps, blockData: Accessor<Block | u
     // agent pane's working-status text. Unset when the pane has none, so
     // consumers fall back with var(--block-identity-color, <default>).
     const blockIdentityColor = createMemo(() =>
-        props.preview ? undefined : computeBlockIdentityColor(blockData()?.meta, isLightThemeActive())
+        props.preview ? undefined : computeBlockIdentityColor(blockData()?.meta, isLightTheme(surfaceTheme()))
     );
     return { blockAgentColor, blockIdentityColor };
 }
@@ -1243,6 +1192,8 @@ function createFrameHeaders(
     // caller (PR 3) will pass nodeModel.activeBlockId instead, to track a
     // switch without this header remounting.
     const headerBlockId: Accessor<string> = () => nodeModel.blockId;
+    // The pane's gated theme: a hidden window tab's header re-tints on show, not on the settle (§4.5).
+    const surfaceTheme = useSurfaceTheme();
     // Each header is built under a handler that names the pane and "chrome" in the log for a throw in it.
     const headerElem = catchPaneErrors(nodeModel.blockId, "chrome", () => (
         <BlockFrame_Header
@@ -1250,6 +1201,7 @@ function createFrameHeaders(
             connBtnRef={connBtnRef}
             changeConnModalAtom={changeConnModalAtom}
             blockId={headerBlockId}
+            surfaceTheme={surfaceTheme}
         />
     ));
     const headerElemNoView = catchPaneErrors(nodeModel.blockId, "chrome", () => (
@@ -1259,6 +1211,7 @@ function createFrameHeaders(
             changeConnModalAtom={changeConnModalAtom}
             viewModel={null}
             blockId={headerBlockId}
+            surfaceTheme={surfaceTheme}
         />
     ));
     return { headerElem, headerElemNoView };

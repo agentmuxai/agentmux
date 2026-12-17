@@ -7,10 +7,11 @@
 export type NoticeView = { id: string, 
 /**
  * `github` and `aws` are a container agent refused a credential (`sagas::credential_notice`), `memorylimit` an
- * agent at its memory limit (`server::agent_memory_limit`): a line with no countdown and no buttons, kept until the person
+ * agent at its memory limit (`server::agent_memory_limit`), `exchangelimit` two agents stopped from messaging each other with nobody
+ * on this machine to tell (`server::jekt_exchange`): a line with no countdown and no buttons, kept until the person
  * dismisses it, or srv takes it down (the credential works again).
  */
-kind: "spawn" | "ssh" | "google" | "memory" | "move_in" | "github" | "aws" | "memorylimit", block_id: string, agent: string, headline: string, body: string, 
+kind: "spawn" | "ssh" | "google" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit", block_id: string, agent: string, headline: string, body: string, 
 /**
  * The agent's own words, for the quote.
  */

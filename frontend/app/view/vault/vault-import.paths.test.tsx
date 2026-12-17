@@ -69,6 +69,7 @@ const PREVIEW = {
     source_label: "an AgentMux Vault file",
     plaintext_file: false,
     browser_signins: 0,
+    passkeys: 0,
 };
 const previewStep = (over: Partial<typeof PREVIEW> = {}, extra: Record<string, unknown> = {}) => ({
     preview: { ...PREVIEW, ...over },
@@ -666,6 +667,19 @@ describe("what to do with duplicates", () => {
         render(() => <VaultImportDialog onClose={vi.fn()} />);
         await screen.findByText(/to import/);
         expect(dialog().textContent).toContain("whatever Vault is chosen above. The rest go to the Vault above.");
+    });
+
+    it("asks which browser profile a file's passkeys belong to, says who may use them, and sends it", async () => {
+        vaultImport.mockResolvedValueOnce(previewStep({ passkeys: 2, source: "bitwarden", source_label: "Bitwarden" }));
+        render(() => <VaultImportDialog onClose={vi.fn()} />);
+        await screen.findByText(/to import/);
+        expect((screen.getByLabelText("Browser profile for the sign-ins") as HTMLSelectElement).value).toBe("personal");
+        expect(dialog().textContent).toContain("2 passkeys go to this profile's sign-in Vault (Personal). An agent can use them only in a tab of this profile");
+        expect(dialog().textContent).not.toContain("logins with a site");
+        fireEvent.click(btn("Import"));
+        await waitFor(() =>
+            expect(calls("import_commit")).toEqual([{ token: "tok-1", duplicates: "skip", vault: "personal", profile: "personal" }])
+        );
     });
 
     it("asks nothing about a profile for a file with no browser logins", async () => {

@@ -40,7 +40,7 @@ const KNOWN_NOT_KEEPASS = /\.(vault|json)$/i;
 /** The kinds a row of an unknown CSV can become, each with what its main column is called. */
 // Built when drawn, so a change of language shows.
 const mappable = () =>
-    VAULT_KINDS.filter((k) => k.name !== "card" && k.name !== "bank-account").map((k) => ({
+    VAULT_KINDS.filter((k) => k.name !== "card" && k.name !== "bank-account" && !k.madeByBrowser).map((k) => ({
         value: k.name,
         label: k.label,
         main: k.parts[0].label,
@@ -221,7 +221,7 @@ const commit = (s: ImportState, preview: ImportPreview) =>
                 preview.token,
                 s.duplicates(),
                 s.into(),
-                preview.browser_signins > 0 ? s.profile() : undefined
+                preview.browser_signins + (preview.passkeys ?? 0) > 0 ? s.profile() : undefined
             )
         )
     );
@@ -436,8 +436,8 @@ function PreviewStep(props: { s: ImportState; preview: Accessor<ImportPreview> }
                 onChange={s.setInto}
                 description={t("vault.import.intoHelp")}
             />
-            <Show when={preview().browser_signins > 0}>
-                <BrowserProfileField s={s} count={preview().browser_signins} />
+            <Show when={preview().browser_signins + (preview().passkeys ?? 0) > 0}>
+                <BrowserProfileField s={s} count={preview().browser_signins} passkeys={preview().passkeys ?? 0} />
             </Show>
             <DuplicatesChoice
                 count={preview().duplicates}
@@ -453,7 +453,7 @@ function PreviewStep(props: { s: ImportState; preview: Accessor<ImportPreview> }
 }
 
 /** Where a browser export's logins go: one browser profile, in that profile's sign-in Vault. */
-function BrowserProfileField(props: { s: ImportState; count: number }): JSX.Element {
+function BrowserProfileField(props: { s: ImportState; count: number; passkeys: number }): JSX.Element {
     const s = props.s;
     ensureBrowserProfiles();
     const vaultName = () => {
@@ -463,7 +463,10 @@ function BrowserProfileField(props: { s: ImportState; count: number }): JSX.Elem
     // "Above" points at the Import-into field, which is hidden while there is only one Vault.
     const description = () => {
         const params = { count: props.count, vault: vaultName() };
-        return vaultList().length > 1 ? t("vault.import.profileHelpMany", params) : t("vault.import.profileHelpOne", params);
+        const logins = props.count === 0 ? "" : vaultList().length > 1 ? t("vault.import.profileHelpMany", params) : t("vault.import.profileHelpOne", params);
+        // A passkey is offered only in a tab of this profile, to an agent that may use the Vault it is in.
+        const passkeys = props.passkeys === 0 ? "" : t("vault.import.profilePasskeys", { count: props.passkeys, vault: vaultName() });
+        return [logins, passkeys].filter(Boolean).join(" ");
     };
     return (
         <Field label={t("vault.import.profile")} layout="stacked" description={description()}>

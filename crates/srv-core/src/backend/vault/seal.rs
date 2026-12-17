@@ -120,6 +120,25 @@ pub fn cached() -> Option<Key> {
     CACHED.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
+/// Reads the Vault key for a shared Vault on a machine that has not read it yet, with no person at it, by the rule a start follows: the key
+/// is read where the keychain may be read in the background, and made only while the Vault holds no entry (`entries`) and no sealed data
+/// exists. An `Err` says in the person's terms why not.
+pub fn prime_for_sync(entries: i64) -> Result<(), String> {
+    if cached().is_some() {
+        return Ok(());
+    }
+    if !crate::backend::storage::may_run_boot_pass() {
+        return Err("on this computer the Vault key is read when the Vault is opened".to_string());
+    }
+    if stored_key()?.is_some() {
+        return Ok(());
+    }
+    if entries > 0 || sealed_data_exists() {
+        return Err("the Vault key is missing, and the Vault holds entries that a new key could not open".to_string());
+    }
+    key(true).map(|_| ())
+}
+
 /// The stored Vault key, if there is one: read from the secret store and cached, never created.
 /// `Ok(None)` when no key is stored yet. An unreadable key (the wrong build's, damaged) is an error.
 pub fn stored_key() -> Result<Option<Key>, String> {

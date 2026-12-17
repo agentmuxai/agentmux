@@ -303,6 +303,13 @@
     gap: var(--space-2);
 }
 
+// A passkey under the login of its account: a line of its section's colour down the whole row's left side (both its lines), and its
+// title set in a step, so the pair reads as one account. The step is on the title cell, and is named as specifically as the
+// table's own cell rules (which set every cell's padding to 0) so that it holds at every width.
+.vault-entry-under {
+    box-shadow: inset 2px 0 0 color-mix(in srgb, var(--vault-type, var(--secondary-text-color)) 55%, transparent);
+}
+
 .vault-kind-chip {
     display: inline-grid;
     place-items: center;
@@ -725,6 +732,10 @@
     tbody td.vault-entry-main {
         flex: 1 0 100%;
     }
+    tbody tr.vault-entry-under > td.vault-entry-main {
+        box-sizing: border-box;
+        padding-inline-start: calc(var(--space-3) * 2);
+    }
 
     // No box of its own: the subtitle and the pill groups wrap one by one with the tail and the buttons.
     tbody td.vault-entry-meta {
@@ -999,8 +1010,11 @@
     gap: var(--space-2);
 }
 
+// A row wraps: when the pane is narrow (320px at 200% zoom leaves about 160px of room), Hide and Copy go to a line of their
+// own, to the right, instead of running past the dialog's edge. They stay together, as one group.
 .vault-reveal-part {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
 }
@@ -1010,8 +1024,15 @@
     opacity: 0.7;
 }
 
+.vault-reveal-actions {
+    display: flex;
+    flex: none;
+    gap: var(--space-2);
+    margin-left: auto;
+}
+
 .vault-reveal-value {
-    flex: 1 1 auto;
+    flex: 1 1 6em;
     min-width: 0;
     overflow-wrap: anywhere;
     user-select: text;
@@ -1162,6 +1183,17 @@
     > :last-child {
         margin-left: auto;
     }
+}
+
+.vault-version.vault-version--conflict > .ui-confirm-panel {
+    flex-basis: 100%;
+    margin-left: 0;
+    margin-top: var(--space-2);
+}
+
+.vault-version-answers {
+    display: flex;
+    gap: var(--space-2);
 }
 
 // Export and import.
@@ -1431,6 +1463,11 @@
     gap: var(--space-2);
 }
 
+.vault-machine-history {
+    margin: 0;
+    padding-left: var(--space-4);
+}
+
 .vault-machine-list {
     display: flex;
     flex-direction: column;
@@ -1451,6 +1488,11 @@
 .vault-machine-name {
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+// A machine's question panel sits a little below its line (the macOS look check).
+.vault-machine > .ui-confirm-panel {
+    margin-top: var(--space-2);
 }
 
 // The refusal under a machine's question has air above and below it (the Linux look check: flush under the panel, and the next line right under it).
@@ -1488,4 +1530,10 @@
         flex-wrap: wrap;
         max-width: 100%;
     }
+}
+
+// The line under a card that says why it did not work: a little air above and below it, so it does not read as part of the next card
+// (the macOS look check: flush against the cards above and below at 320 px).
+.vault-arrival-card + .warden-manager-error {
+    margin: 0.35rem 0;
 }

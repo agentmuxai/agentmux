@@ -400,6 +400,32 @@ describe("MuxBus Cloud visibility setting", () => {
         expect(renderTrigger(signedIn).container.querySelector(".status-pairing-badge")).toBeNull();
     });
 
+    it("trigger: a request to pair opens the network panel once, with its Pair and Ignore, and closing it does not bring it back for the same request", async () => {
+        pairingMock.list = pairingList([request]);
+        renderTrigger(signedIn);
+        const panel = await screen.findByTestId("lan-pair-request");
+        expect(panel.textContent).toContain("Pat (claimed) on pats-laptop wants to pair");
+        expect(screen.getByRole("dialog", { name: "Host info" })).toBeInTheDocument();
+        fireEvent.keyDown(document.body, { key: "Escape" });
+        await waitFor(() => expect(screen.queryByRole("dialog", { name: "Host info" })).toBeNull());
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.queryByRole("dialog", { name: "Host info" })).toBeNull();
+        pairingMock.list = null;
+    });
+
+    it("trigger: a request that waits while the pill has no host name yet opens nothing", async () => {
+        pairingMock.list = pairingList([request]);
+        hostName.value = "unknown";
+        try {
+            renderTrigger(signedIn);
+            await new Promise((r) => setTimeout(r, 30));
+            expect(screen.queryByRole("dialog")).toBeNull();
+        } finally {
+            hostName.value = "narko";
+            pairingMock.list = null;
+        }
+    });
+
     it("panel: the request is answered in the network panel, as a panel inside it", async () => {
         pairingMock.list = pairingList([request]);
         const { createPairingState } = await import("@/app/lan-pairing/lan-pairing-state");

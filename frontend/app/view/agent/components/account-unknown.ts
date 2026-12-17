@@ -20,10 +20,15 @@ export function unknownAccount(providerId: string | undefined): { label: string;
 
 /**
  * `label` cut to `room` characters for a narrow chip. An unknown-address label that does not fit whole gives way to a
- * short one first ("Muse (no email)"), so a narrow chip still reads as a statement and not half a sentence.
+ * short one first ("Muse (no email)"), and that to the provider's name alone ("Muse") when it does not fit either, so a
+ * narrow chip still reads as a word or a statement and not half a sentence ("Copilot (no em…"). The hover says the rest.
  */
 export function fitChipLabel(label: string, room: number, providerId: string | undefined): string {
     const unknown = unknownAccount(providerId);
-    if (unknown && label === unknown.label && label.length > room) return middleTruncate(`${NAMED[providerId!]} (no email)`, room);
+    if (unknown && label === unknown.label && label.length > room) {
+        const provider = NAMED[providerId!];
+        const short = t("composerStrip.accountUnknownShort", { provider });
+        return middleTruncate(short.length <= room ? short : provider, room);
+    }
     return middleTruncate(label, room);
 }

@@ -8,13 +8,14 @@ import { createMemo, createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const [settings, setSettings] = createSignal<Record<string, unknown>>({});
+const [settledTheme, setSettledTheme] = createSignal("omarchy-anduril-bluechip");
 vi.mock("@/app/store/block-atom-cache", () => ({
     getSettingsKeyAtom: (key: string) => () => settings()[key],
 }));
-// A window with no theme of its own shows the default theme setting.
+// A window with no theme of its own shows the default theme setting; the settled theme moves only after the paint.
 vi.mock("@/app/store/window-appearance", () => ({
     currentWindowTheme: () => (settings()["window:theme"] as string) ?? "omarchy-anduril-bluechip",
-    settledWindowTheme: () => (settings()["window:theme"] as string) ?? "omarchy-anduril-bluechip",
+    settledWindowTheme: () => settledTheme(),
 }));
 
 import { paneRoleColor } from "@/app/block/pane-color-scheme";
@@ -27,6 +28,7 @@ const widget = (overrides: Partial<WidgetConfigType>): WidgetConfigType =>
 let unregister: () => void;
 beforeEach(() => {
     setSettings({});
+    setSettledTheme("omarchy-anduril-bluechip");
     unregister = registerPaneTab({ apiVersion: 1, view: "t-term", label: "T", icon: "terminal", defaultHue: 240, create: () => ({}) as never });
 });
 afterEach(() => unregister());
@@ -63,6 +65,12 @@ describe("widgetEntryColor", () => {
         expect(widgetEntryColor(widget({}), "widgetTint")).toBe(paneRoleColor(120, undefined, true, "widgetTint"));
         setSettings({ "pane:colors": { "t-term": null } });
         expect(widgetEntryColor(widget({}), "widgetTint")).toBeUndefined();
+    });
+
+    it("recolours the top-bar icon from the click's chosen theme, before it settles", () => {
+        // The click sets the window's choice at once while the settled theme still holds the old one for a frame.
+        setSettings({ "window:theme": "omarchy-white" });
+        expect(widgetEntryColor(widget({}), "widgetTint")).toBe(paneRoleColor(240, undefined, true, "widgetTint"));
     });
 });
 

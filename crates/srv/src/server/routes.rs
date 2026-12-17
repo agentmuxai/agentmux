@@ -546,6 +546,8 @@ declared_routes! {
     POST "/api/v1/ui/browser/vault_fill", Always => super::browser_vault_fill::handle_vault_fill;
     // An agent's `Browser` `signin`: the person says yes, or a grant and a notice.
     POST "/api/v1/ui/browser/signin", Always => super::browser_signin::handle_signin;
+    // An agent's `Browser` `passkey`: a saved passkey is held in the pane's authenticator for one step, or a new one is kept.
+    POST "/api/v1/ui/browser/passkey", Always => super::browser_passkey::handle_passkey;
     // An agent's `Browser` `generate_password`: the person says yes, then a countdown with Stop.
     POST "/api/v1/ui/browser/generate_password", Always => super::browser_account::handle_generate_password;
     POST "/api/v1/ui/browser/capture", Always => super::browser_capture::handle_capture;

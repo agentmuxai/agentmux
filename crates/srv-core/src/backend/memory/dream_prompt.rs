@@ -228,7 +228,7 @@ fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
         },
         offers = if input.offers.is_empty() { "" } else { OFFERS_NOTE },
         gives = if input.targets.is_empty() { "" } else { GIVES_NOTE },
-        min_quote =super::dream_proposal::MIN_QUOTE_CHARS,
+        min_quote = super::dream_proposal::MIN_QUOTE_CHARS,
         mark = mark,
     )
 }

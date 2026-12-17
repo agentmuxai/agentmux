@@ -39,6 +39,8 @@ export interface VaultKind {
     parts: VaultInput[];
     /** Plain: shown in the pane. */
     fields: VaultInput[];
+    /** Made by the browser or an import, never typed in a form: the pane does not offer to make one. */
+    madeByBrowser?: boolean;
 }
 
 const OWNER: VaultInput = {
@@ -132,6 +134,28 @@ export const VAULT_KINDS: VaultKind[] = [
             NOTES,
         ],
     },
+    {
+        // One credential: made when a page registers a passkey in an agent's pane, or by an import. Its key is never shown.
+        name: "passkey",
+        get label() { return t("vaultKinds.kind.passkey"); },
+        section: "logins",
+        madeByBrowser: true,
+        parts: [{ name: "private_key", get label() { return t("vaultKinds.passkey.key"); }, legacy: true }],
+        fields: [
+            { name: "site", get label() { return t("settingsGrants.siteAria"); }, placeholder: "https://example.com", kept: true },
+            { name: "username", get label() { return t("browserAuth.username"); } },
+            { name: "display_name", get label() { return t("vaultKinds.passkey.displayName"); } },
+            { name: "profile", get label() { return t("browserBadge.profile"); }, profile: true },
+            { name: "rp_id", get label() { return t("vaultKinds.passkey.rpId"); }, kept: true },
+            { name: "credential_id", get label() { return t("vaultKinds.passkey.credentialId"); }, kept: true },
+            { name: "user_handle", get label() { return t("vaultKinds.passkey.userHandle"); }, kept: true },
+            { name: "sign_count", get label() { return t("vaultKinds.passkey.signCount"); }, kept: true },
+            { name: "resident", get label() { return t("vaultKinds.passkey.resident"); }, kept: true },
+            { name: "backup_eligible", get label() { return t("vaultKinds.passkey.backupEligible"); }, kept: true },
+            { name: "backup_state", get label() { return t("vaultKinds.passkey.backupState"); }, kept: true },
+            NOTES,
+        ],
+    },
     { name: "note", get label() { return t("vaultKinds.kind.note"); }, section: "notes", parts: [{ name: "text", get label() { return t("infoCard.kind.text"); }, multiline: true }], fields: [EXPIRES] },
 ];
 
@@ -169,5 +193,5 @@ export function vaultKind(name: string): VaultKind | undefined {
 }
 
 export function kindsIn(section: VaultSection): VaultKind[] {
-    return VAULT_KINDS.filter((k) => k.section === section);
+    return VAULT_KINDS.filter((k) => k.section === section && !k.madeByBrowser);
 }

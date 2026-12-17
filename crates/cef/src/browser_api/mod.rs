@@ -37,6 +37,8 @@ pub mod capture;
 pub mod capture_download;
 mod capture_copy;
 mod capture_near;
+mod capture_qr;
+mod picture_refs;
 pub mod cdp;
 pub mod chooser_files;
 pub mod click_delivery;
@@ -57,6 +59,8 @@ pub mod key_typing;
 mod layout_note;
 pub mod last_input;
 pub mod locate;
+mod passkey;
+mod passkey_cdp;
 pub mod nav_settle;
 mod orphan_labels;
 pub mod canvas_act;
@@ -124,6 +128,9 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/signup_probe", post(signup_probe::signup_probe_route))
         .route("/agentmux/browser/capture_value", post(capture::capture_value_route))
         .route("/agentmux/browser/capture_mark", post(capture::capture_mark_route))
+        .route("/agentmux/browser/capture_qr", post(capture_qr::capture_qr_route))
+        .route("/agentmux/browser/passkey_arm", post(passkey::passkey_arm_route))
+        .route("/agentmux/browser/passkey_wait", post(passkey::passkey_wait_route))
         .route("/agentmux/browser/capture_download", post(capture_download::capture_download_route))
         .route("/agentmux/browser/capture_copy", post(capture_copy::capture_copy_route))
         .route("/agentmux/browser/screenshot", post(routes::screenshot))

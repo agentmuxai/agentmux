@@ -39,6 +39,7 @@ mod upgrade_watch;
 pub(crate) mod send;
 pub(crate) mod signin_ops;
 pub(crate) mod sync_loop;
+mod sync_rewind;
 pub(crate) mod vault_share;
 
 /// An op that is read, from both sides, with no audit row: a read of the Audit, which asks again every few seconds while it

@@ -1,0 +1,131 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+//! What the Vault pane says of a shared Vault's machines (docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md section 4, slice c2b): which
+//! machines joined and were removed, whether this machine is in sync with the others, and whether it is waiting for records of its own that
+//! another machine still holds. Nothing here is a value.
+
+use std::collections::BTreeMap;
+
+use rusqlite::Connection;
+use serde::Serialize;
+
+use super::sharing::{self, clean_label};
+use crate::backend::user_sync::members::{Change, Kind};
+use crate::backend::user_sync::status::{self, Block, Line};
+use crate::backend::user_sync::{chain_store, log};
+
+/// A machine that joined or was removed, as the history of the Vault's machines reads.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HistoryLine {
+    // `joined` or `removed`.
+    pub kind: String,
+    // What the machine calls itself.
+    pub machine: String,
+    // For a removal, the machine that signed it; empty for a join.
+    pub by: String,
+    // When this machine saw the join, in milliseconds; 0 for a removal, which the membership chain does not date.
+    #[ts(type = "number")]
+    pub at: i64,
+}
+
+/// How this machine stands with the others in a shared Vault.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SyncLine {
+    // `in_sync`, `behind`, `unreachable`, or `no_agent` or `no_key` when this machine cannot share at all.
+    pub state: String,
+    // For `behind`, how many changes the others hold that this machine has not taken yet.
+    pub behind: u32,
+    // When the round it comes from ended, in milliseconds.
+    #[ts(type = "number")]
+    pub at: i64,
+}
+
+/// This machine's writes to the Vault are held until records of its own that another machine still holds are back.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HeldLine {
+    // How many of this machine's own records it is still missing.
+    pub missing: u32,
+    // The machine that shows it holds them, by name; empty when it is not known.
+    pub by: String,
+}
+
+/// Records a machine sent that this machine refused: each was for a place its log already held another record for.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ForkLine {
+    // The machine that sent them, by name; its id's first characters when it is not listed.
+    pub machine: String,
+    // How many records of it were refused.
+    pub count: u32,
+}
+
+/// The machines that sent records that were refused, named from `names` (the machines the Vault lists, by id).
+pub fn fork_lines(conn: &Connection, collection: &str, names: &[(String, String)]) -> Vec<ForkLine> {
+    name_forks(log::fork_counts(conn, collection).unwrap_or_default(), names)
+}
+
+pub(crate) fn name_forks(counts: Vec<(String, u32)>, names: &[(String, String)]) -> Vec<ForkLine> {
+    counts
+        .into_iter()
+        .map(|(id, count)| ForkLine { machine: names.iter().find(|(n, _)| *n == id).map(|(_, name)| name.clone()).unwrap_or_else(|| id.chars().take(8).collect()), count })
+        .collect()
+}
+
+/// The machines that joined the shared Vault `collection` after this machine first saw it (oldest first), then the ones removed from it, in the
+/// order of the membership chain. A removal is named by who signed it and not dated: the chain carries no time.
+pub fn lines(conn: &Connection, collection: &str) -> Vec<HistoryLine> {
+    let mut out: Vec<HistoryLine> = sharing::joined_lines(conn, collection)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|j| HistoryLine { kind: "joined".into(), machine: clean_label(&j.label), by: String::new(), at: j.seen_ms })
+        .collect();
+    let Ok(Some(chain)) = chain_store::load(conn, collection) else { return out };
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    for entry in &chain.entries {
+        match &entry.change {
+            Change::Found { member, .. } | Change::Add { member } if member.kind == Kind::Machine => {
+                names.insert(member.id.clone(), clean_label(&member.sealed_label));
+            }
+            Change::Remove { id, .. } => {
+                let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.chars().take(8).collect());
+                out.push(HistoryLine { kind: "removed".into(), machine: name(id), by: name(&entry.signer), at: 0 });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// What the last rounds said of the Vault `collection`, if there has been one lately.
+pub fn sync_line(collection: &str, now_ms: i64) -> Option<SyncLine> {
+    if let Some(block) = status::blocked() {
+        let state = match block {
+            Block::NoAgent => "no_agent",
+            Block::NoKey => "no_key",
+        };
+        return Some(SyncLine { state: state.into(), behind: 0, at: now_ms });
+    }
+    Some(match status::line(collection, now_ms)? {
+        Line::InSync { at_ms } => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms },
+        Line::Behind { by, at_ms } => SyncLine { state: "behind".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms },
+        Line::Unreachable { at_ms } => SyncLine { state: "unreachable".into(), behind: 0, at: at_ms },
+    })
+}
+
+/// Whether this machine (`me`) holds its writes to `collection` for records of its own it is still missing, and how many. `names` are the
+/// machines the Vault lists now, to name the one that shows them.
+pub fn held_line(conn: &Connection, collection: &str, me: &str, names: &[(String, String)]) -> Option<HeldLine> {
+    let need = log::peer_need(conn, collection).ok().flatten().or_else(|| log::held_until(conn, collection).ok().flatten())?;
+    let mine = log::vector(conn, collection).ok()?.get(me).copied().unwrap_or(0);
+    let missing = need.saturating_sub(mine);
+    if missing == 0 {
+        return None;
+    }
+    let who = log::peer_who(conn, collection).unwrap_or_default();
+    let by = names.iter().find(|(id, _)| *id == who).map(|(_, name)| name.clone()).unwrap_or_default();
+    Some(HeldLine { missing: u32::try_from(missing).unwrap_or(u32::MAX), by })
+}

@@ -956,6 +956,17 @@
     // non-numeric value is ignored and the default applies.
     // "model:spend_cap_usd:bedrock": 500,
 
+    // The ids of the Global Memory entries you marked to share with limited providers: an agent
+    // on a limited route or harness gets these and the entries AgentMux ships, and no other
+    // entry. Set it with the switch on each entry in Global Memory.
+    // "memory:share_with_limited": [],
+
+    // The task kinds you treat as private. When a task of one of these kinds is filed for an
+    // agent on a limited provider or route, the one who filed it gets a notice that the
+    // provider receives what the agent reads for it. The task is filed either way, and its text
+    // is not scanned. An empty list turns this notice off.
+    // "privacy:private_task_kinds": ["vault","signin","jekt-trust"],
+
     // How far the OpenRouter model route (it passes a request on to the model's host) is
     // trusted with your material: private keeps the material on an account or machine you own;
     // trusted is a vendor you chose to give your work to; limited is a provider you trust less,

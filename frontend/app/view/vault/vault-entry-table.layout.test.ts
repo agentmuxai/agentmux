@@ -41,6 +41,8 @@ interface Row {
     value?: string;
     count?: boolean;
     linked?: boolean;
+    /** A passkey set under its login (vault-passkey-groups.ts). */
+    under?: boolean;
 }
 
 const ROWS: Row[] = [
@@ -62,13 +64,16 @@ const ROWS: Row[] = [
     },
     // A linked entry's two badges (LinkedBadges, vault-linked.tsx).
     { label: "Example linked key", subtitle: "Example", pills: [], linked: true },
+    // A passkey under the login of its account: set in a step, with a line down its left side.
+    { label: "Example passkey", subtitle: "pat@example.test · accounts.example.test", pills: [], under: true },
+    { label: "A second passkey with a long made-up label that has to wrap beside its chip", subtitle: "pat@example.test · accounts.example.test", pills: [], under: true },
 ];
 
 function row(r: Row): string {
     const pills = r.pills.length ? `<span class="vault-status-pills">${r.pills.map(PILL).join("")}</span>` : "";
     const badges = r.linked ? `<span class="vault-linked-badges">${PILL("Managed in an example secrets manager")}${PILL("Readable outside the Vault")}</span>` : "";
     return (
-        `<tr><td class="vault-entry-main"><div class="vault-entry-zone"><span class="vault-entry-title"><span class="vault-kind-chip"><i class="fa-solid fa-key"></i></span>` +
+        `<tr${r.under ? ' class="vault-entry-under"' : ""}><td class="vault-entry-main"><div class="vault-entry-zone"><span class="vault-entry-title"><span class="vault-kind-chip"><i class="fa-solid fa-key"></i></span>` +
         `<span class="vault-entry-label">${r.label}</span></span></div></td>` +
         `<td class="vault-entry-meta"><div class="warden-manager-dim vault-entry-subtitle">${r.subtitle}</div>${pills}${badges}</td>` +
         `<td class="warden-manager-mono vault-value">${r.value ?? '<span class="vault-last-four">•••• 4321</span>'}${r.count ? COUNT : ""}</td>` +
@@ -137,6 +142,9 @@ for (const c of document.querySelectorAll('.case')) {
       buttonsLeft: buttons.length ? Math.min(...buttons.map((b) => b.left)) - box.left : 999,
       valueOverflow: (value.scrollWidth - value.clientWidth) / zoom,
       chipSize: tr.querySelector('.vault-kind-chip').getBoundingClientRect().width / zoom,
+      under: tr.classList.contains('vault-entry-under'),
+      chipLeft: (tr.querySelector('.vault-kind-chip').getBoundingClientRect().left - tr.getBoundingClientRect().left) / zoom,
+      lineWidth: getComputedStyle(tr).boxShadow !== 'none' ? 1 : 0,
     };
   });
   const body = c.querySelector('.vault-section__body');
@@ -163,6 +171,9 @@ interface Measured {
         buttonsLeft: number;
         valueOverflow: number;
         chipSize: number;
+        under: boolean;
+        chipLeft: number;
+        lineWidth: number;
     }>;
 }
 
@@ -198,6 +209,19 @@ describe.skipIf(!BROWSER)("Vault entry rows across widths", () => {
             const r = measured[key(w, z)].rows[0];
             expect(r.labelHeight, `short label at ${w}px, zoom ${z}`).toBeLessThanOrEqual(r.lineHeight * 2.2);
             expect(r.height, `short entry's row at ${w}px, zoom ${z}`).toBeLessThanOrEqual(13 * measured[key(w, z)].fs);
+        }
+    });
+
+    it("sets a passkey under its login: its chip is further in than the login's, and a line runs down the row", () => {
+        for (const [w, z] of CASES.filter(([cw, cz]) => cw / cz >= 160)) {
+            const rows = measured[key(w, z)].rows;
+            const login = rows.find((r) => !r.under)!;
+            const passkeys = rows.filter((r) => r.under);
+            expect(passkeys.length, `passkey rows at ${w}px, zoom ${z}`).toBe(2);
+            for (const r of passkeys) {
+                expect(r.chipLeft - login.chipLeft, `indent at ${w}px, zoom ${z}`).toBeGreaterThanOrEqual(10);
+                expect(r.lineWidth, `the line at ${w}px, zoom ${z}`).toBeGreaterThanOrEqual(1);
+            }
         }
     });
 

@@ -31,8 +31,8 @@ pub const MASTER_WHY: &str = "this login is flagged master: its one-time code is
 
 /// How long the keys of an inspected batch wait for the person's picks.
 const KEPT_MS: i64 = 15 * 60 * 1000;
-const MOST_TEXT: usize = 256 * 1024;
-const MOST_ACCOUNTS: usize = 100;
+pub(super) const MOST_TEXT: usize = 256 * 1024;
+pub(super) const MOST_ACCOUNTS: usize = 100;
 const MOST_MATCHES: usize = 8;
 
 /// A login a key may belong to, as a person reads it.
@@ -67,16 +67,39 @@ pub struct Inspected {
     pub accounts: Vec<Account>,
 }
 
-struct Parsed {
-    issuer: String,
-    account: String,
-    link: Zeroizing<String>,
-    skipped: String,
+pub struct Parsed {
+    pub(super) issuer: String,
+    pub(super) account: String,
+    pub(super) link: Zeroizing<String>,
+    pub(super) skipped: String,
 }
 
-struct Held {
-    id: String,
-    link: Zeroizing<String>,
+/// Never prints the key: a debug line or a failed assertion shows the names and the reason only.
+impl std::fmt::Debug for Parsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parsed").field("issuer", &self.issuer).field("account", &self.account).field("skipped", &self.skipped).finish_non_exhaustive()
+    }
+}
+
+impl Parsed {
+    /// An account whose key can't be used: listed with its reason, never kept.
+    pub(super) fn skipped(issuer: &str, account: &str, why: &str) -> Parsed {
+        Parsed { issuer: issuer.to_string(), account: account.to_string(), link: Zeroizing::new(String::new()), skipped: why.to_string() }
+    }
+
+    /// An account from a link: skipped with the reason when the key can't make codes.
+    pub(super) fn from_link(issuer: &str, account: &str, link: Zeroizing<String>) -> Parsed {
+        match totp::Totp::parse(&link) {
+            Ok(_) => Parsed { issuer: issuer.to_string(), account: account.to_string(), link, skipped: String::new() },
+            Err(why) => Parsed::skipped(issuer, account, &format!("its key can't make codes: {why}")),
+        }
+    }
+}
+
+/// A key that waits for the person's (or an agent's) pick of a login.
+pub(super) struct Held {
+    pub(super) id: String,
+    pub(super) link: Zeroizing<String>,
 }
 
 static PENDING: LazyLock<Mutex<HashMap<String, (i64, Vec<Held>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -88,7 +111,12 @@ fn pending() -> MutexGuard<'static, HashMap<String, (i64, Vec<Held>)>> {
 /// Reads what the pane sends (the text of QR codes, links or a pasted key), keeps the keys under a token, and says which
 /// accounts it found and which logins fit them.
 pub fn inspect(store: &Store, texts: &[String]) -> Result<Inspected, String> {
-    let parsed = parse_texts(texts)?;
+    inspect_with(store, texts, None)
+}
+
+/// [`inspect`], where the texts may also hold Aegis and 2FAS backups (plain, or protected by `password`).
+pub fn inspect_with(store: &Store, texts: &[String], password: Option<&str>) -> Result<Inspected, String> {
+    let parsed = super::code_files::read_texts(texts, password)?;
     let logins: Vec<VaultRow> = store.vault_list().map_err(|e| e.to_string())?.into_iter().filter(|r| r.kind == "login").collect();
     let (mut accounts, mut held) = (Vec::new(), Vec::new());
     for (n, p) in parsed.into_iter().enumerate() {
@@ -115,6 +143,7 @@ pub fn cancel(token: &str) {
 /// Forgets every inspected batch and the keys it holds (a restore of a Vault key ends them).
 pub fn clear_pending() {
     pending().clear();
+    super::code_add::clear_pending();
 }
 
 /// The person's pick for one account: the login that takes its key.
@@ -201,16 +230,21 @@ fn attach(store: &Store, entry: &str, link: &str) -> Result<Added, String> {
     Ok(Added { id: String::new(), entry: row.id, label: row.label, replaced })
 }
 
-fn has_code(row: &VaultRow) -> bool {
+pub(super) fn has_code(row: &VaultRow) -> bool {
     seal::key(false).ok().and_then(|k| seal::open(&k, &row.id, &row.sealed).ok()).is_some_and(|p| p.get("totp").is_some())
 }
 
 /// The logins that may be the account's, best first, and the one that clearly is.
 fn fits(logins: &[VaultRow], p: &Parsed) -> (Vec<Match>, String) {
-    let mut scored: Vec<(u8, &VaultRow)> = logins.iter().map(|r| (score(r, p), r)).filter(|(s, _)| *s > 0).collect();
+    fits_for(logins, &p.issuer, &p.account)
+}
+
+/// [`fits`] for an account known by its issuer and name.
+pub(super) fn fits_for(logins: &[VaultRow], issuer: &str, account: &str) -> (Vec<Match>, String) {
+    let mut scored: Vec<(u8, &VaultRow)> = logins.iter().map(|r| (score(r, issuer, account), r)).filter(|(s, _)| *s > 0).collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.label.cmp(&b.1.label)));
     let best = scored.first().map(|(s, _)| *s).unwrap_or(0);
-    let clear = scored.iter().filter(|(s, _)| *s == best).count() == 1 && (best >= 3 || (best == 2 && p.issuer.is_empty()));
+    let clear = scored.iter().filter(|(s, _)| *s == best).count() == 1 && (best >= 3 || (best == 2 && issuer.is_empty()));
     let suggested = if clear { scored.first().map(|(_, r)| r.id.clone()).unwrap_or_default() } else { String::new() };
     let matches = scored
         .into_iter()
@@ -231,12 +265,12 @@ fn fits(logins: &[VaultRow], p: &Parsed) -> (Vec<Match>, String) {
 }
 
 /// 2 for the same user name, 1 for the issuer in the site or the label.
-fn score(row: &VaultRow, p: &Parsed) -> u8 {
+fn score(row: &VaultRow, issuer: &str, account: &str) -> u8 {
     let fields = fields_of(row);
     let user = fields.get(USERNAME).map(|u| u.trim().to_lowercase()).unwrap_or_default();
-    let (site, issuer) = (squash(fields.get(SITE).map(String::as_str).unwrap_or("")), squash(&p.issuer));
+    let (site, issuer) = (squash(fields.get(SITE).map(String::as_str).unwrap_or("")), squash(issuer));
     let mut s = 0;
-    if !p.account.is_empty() && user == p.account.trim().to_lowercase() {
+    if !account.is_empty() && user == account.trim().to_lowercase() {
         s += 2;
     }
     if issuer.len() >= 3 && (site.contains(&issuer) || squash(&row.label).contains(&issuer)) {
@@ -249,10 +283,11 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-fn parse_texts(texts: &[String]) -> Result<Vec<Parsed>, String> {
+pub(super) fn parse_texts<T: AsRef<str>>(texts: &[T]) -> Result<Vec<Parsed>, String> {
     let mut out: Vec<Parsed> = Vec::new();
     let mut total = 0;
     for text in texts {
+        let text = text.as_ref();
         total += text.len();
         if total > MOST_TEXT {
             return Err("that is too much at once: add the codes in smaller batches".to_string());
@@ -446,7 +481,7 @@ fn from_params(p: Params) -> Parsed {
     Parsed { issuer: p.issuer, account, link, skipped: String::new() }
 }
 
-fn escape(s: &str) -> String {
+pub(super) fn escape(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()

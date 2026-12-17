@@ -170,7 +170,8 @@ fn gather_links(store: &Store, ids: Option<&[String]>) -> Result<Vec<Incoming>, 
 /// The chosen entries (all when `ids` is `None`), opened: every part in the clear, for the caller to
 /// put in a file and wipe.
 pub(super) fn gather(store: &Store, ids: Option<&[String]>) -> Result<Vec<Incoming>, String> {
-    let rows = store.vault_list().map_err(|e| e.to_string())?;
+    // A passkey leaves the Vault in no file: a key of it in another app's export is a key that could be copied there.
+    let rows: Vec<VaultRow> = store.vault_list().map_err(|e| e.to_string())?.into_iter().filter(|r| r.kind != super::passkeys::KIND).collect();
     let rows: Vec<VaultRow> = match ids {
         Some(ids) => {
             let wanted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
@@ -261,6 +262,15 @@ struct StagedEntry {
     /// A login with a site from a browser's export: it belongs to one browser profile, in that
     /// profile's sign-in Vault, where the browser offers it from (spec §8).
     browser_sign_in: bool,
+    /// A passkey: it belongs to one browser profile too, and a tab offers it only to an agent of that profile.
+    passkey: bool,
+}
+
+impl StagedEntry {
+    /// Whether the entry goes to a browser profile's sign-in Vault, and has that profile in its details.
+    fn profile_bound(&self) -> bool {
+        self.browser_sign_in || self.passkey
+    }
 }
 
 fn staged() -> &'static Mutex<HashMap<String, Staged>> {
@@ -313,6 +323,8 @@ pub struct ImportPreview {
     /// How many logins a browser's export gave a site: they go to one browser profile's sign-in Vault
     /// (`commit`'s `profile`), where the browser offers them; none for any other file.
     pub browser_signins: usize,
+    /// How many passkeys the file gave: they go to the same profile's sign-in Vault, and no other tab is offered them.
+    pub passkeys: usize,
 }
 
 /// How many entries of each section the preview lists.
@@ -325,6 +337,10 @@ fn fingerprint(kind: &kinds::Kind, fields: &BTreeMap<String, String>, parts: &Pa
         let place = Link::of(fields)?;
         // Each field on its own: a `#` or a `|` in a location must not make two places one.
         return serde_json::to_string(&("link", kind.name, &place.kind, &place.location, &place.key, &place.region)).ok();
+    }
+    if kind.name == super::passkeys::KIND {
+        // The same credential is the same passkey, however a file spells its id.
+        return Some(format!("passkey|{}|{}", fields.get(super::passkeys::RP_ID)?.to_lowercase(), fields.get(super::passkeys::CREDENTIAL_ID)?));
     }
     if kind.name == "login" {
         let site = fields.get("site")?.trim().trim_end_matches('/').to_lowercase();
@@ -402,6 +418,12 @@ pub fn inspect_keyed(store: &Store, path: &Path, passphrase: Option<&str>, mappi
             skipped.push(Skipped { label: e.label, reason: format!("it has no {}", kind.parts[0]) });
             continue;
         }
+        if kind.name == super::passkeys::KIND {
+            if let Err(why) = super::passkeys::check_incoming(&fields, &parts) {
+                skipped.push(Skipped { label: e.label, reason: why });
+                continue;
+            }
+        }
         let duplicate_of = fingerprint(kind, &fields, &parts).and_then(|f| existing.get(&f).cloned());
         let browser_sign_in = source == Source::Chrome && kind.name == "login" && fields.contains_key(signins::SITE);
         entries.push(StagedEntry {
@@ -415,6 +437,7 @@ pub fn inspect_keyed(store: &Store, path: &Path, passphrase: Option<&str>, mappi
             updated_at: e.updated_at,
             duplicate_of,
             browser_sign_in,
+            passkey: kind.name == super::passkeys::KIND,
         });
     }
     let sections = preview_sections(&entries);
@@ -430,6 +453,7 @@ pub fn inspect_keyed(store: &Store, path: &Path, passphrase: Option<&str>, mappi
         source_label: source.label().to_string(),
         plaintext_file,
         browser_signins: entries.iter().filter(|e| e.browser_sign_in).count(),
+        passkeys: entries.iter().filter(|e| e.passkey).count(),
     };
     let mut held = staged().lock().unwrap_or_else(|p| p.into_inner());
     held.retain(|_, s| s.at.elapsed() < STAGED_TTL);
@@ -578,10 +602,16 @@ fn write_staged(store: &Store, incoming: &Staged, duplicates: Duplicates, vault_
         if let (Some(existing), Duplicates::Replace) = (&e.duplicate_of, duplicates) {
             let current = store.vault_get(existing).map_err(|err| err.to_string())?;
             let mut fields = e.fields.clone();
-            if e.browser_sign_in {
+            if e.profile_bound() {
                 // A sign-in the browser already saved keeps its profile; one the Vault had gets the chosen one.
                 let kept = current.as_ref().and_then(|row| signins::fields_of(row).get(signins::PROFILE).cloned());
                 fields.insert(signins::PROFILE.to_string(), kept.unwrap_or_else(|| profile.to_string()));
+            }
+            if e.passkey {
+                // A count only goes up: the file's is older than one the Vault has since seen.
+                let had = current.as_ref().and_then(|row| signins::fields_of(row).get(super::passkeys::SIGN_COUNT).and_then(|c| c.parse::<u32>().ok())).unwrap_or(0);
+                let now_count = fields.get(super::passkeys::SIGN_COUNT).and_then(|c| c.parse::<u32>().ok()).unwrap_or(0);
+                fields.insert(super::passkeys::SIGN_COUNT.to_string(), had.max(now_count).to_string());
             }
             if let Some(row) = &current {
                 super::source_link::carry_over(&mut fields, row);
@@ -607,7 +637,7 @@ fn write_staged(store: &Store, incoming: &Staged, duplicates: Duplicates, vault_
         }
         let mut fields = e.fields.clone();
         let mut entry_vault = vault_id.to_string();
-        if e.browser_sign_in {
+        if e.profile_bound() {
             fields.insert(signins::PROFILE.to_string(), profile.to_string());
             entry_vault = signins::vault_for(store, profile)?;
         }

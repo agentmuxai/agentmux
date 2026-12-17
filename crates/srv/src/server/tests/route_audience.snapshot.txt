@@ -365,6 +365,7 @@
 /api/v1/ui/browser/locate	everyone	open
 /api/v1/ui/browser/navigate	everyone	open
 /api/v1/ui/browser/open	everyone	open
+/api/v1/ui/browser/passkey	everyone	open
 /api/v1/ui/browser/release	everyone	open
 /api/v1/ui/browser/reload	everyone	open
 /api/v1/ui/browser/request	everyone	open
@@ -393,6 +394,7 @@
 /api/v1/ui/zoom/x	everyone	open
 /api/v1/vault	everyone	open
 /api/v1/vault/	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/api/v1/vault/add_code	everyone	open
 /api/v1/vault/archive	everyone	open
 /api/v1/vault/check	everyone	open
 /api/v1/vault/generate	everyone	open

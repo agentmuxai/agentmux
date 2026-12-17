@@ -44,7 +44,13 @@ function EntryTiles(part: { s: GlobalBundleManagerState }): JSX.Element {
                     icon={entry.is_system ? "fa-shield-halved" : "fa-file-lines"}
                     title={entry.name}
                     monoTitle={false}
-                    badges={entry.is_system ? [{ label: t("globalMemory.grid.system"), variant: "accent" }] : []}
+                    badges={
+                        entry.is_system
+                            ? [{ label: t("globalMemory.grid.system"), variant: "accent" }]
+                            : model.sharedIdsAtom().has(entry.id)
+                              ? [{ label: t("globalMemory.grid.shared"), icon: "fa-share-nodes", variant: "accent" }]
+                              : []
+                    }
                     tokens={deliveredTokens(entry)}
                     tokensTitle={
                         deliveredTokens(entry) != null

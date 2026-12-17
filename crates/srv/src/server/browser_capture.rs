@@ -88,6 +88,12 @@ pub(crate) struct CaptureRequest {
     /// The reference is the page's own copy button: its value is taken from the page's copy, never the clipboard.
     #[serde(default)]
     pub(super) copy: bool,
+    /// What the value is for: `totp`, a login's one-time code key (the login is `entry`).
+    #[serde(default)]
+    pub(super) part: Option<String>,
+    /// The reference is a picture or canvas of a QR code: the key is read out of its pixels, and only the key is kept.
+    #[serde(default)]
+    pub(super) qr: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -135,6 +141,9 @@ pub(crate) async fn handle_capture(
 ) -> Response {
     if req.card.is_some() {
         return super::browser_capture_card::capture_card(state, caller, req).await;
+    }
+    if req.part.is_some() || req.qr {
+        return super::browser_capture_code::capture_code(state, caller, req).await;
     }
     handle_browser_capture(State(state), caller, Json(req)).await
 }

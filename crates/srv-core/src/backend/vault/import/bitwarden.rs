@@ -58,6 +58,9 @@ struct Login {
     totp: Option<String>,
     #[serde(default, deserialize_with = "list")]
     uris: Vec<Uri>,
+    /// The passkeys the login holds, read in `passkey.rs`.
+    #[serde(default, rename = "fido2Credentials", deserialize_with = "list")]
+    fido2_credentials: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +105,32 @@ fn expiry(month: &Option<String>, year: &Option<String>) -> Option<String> {
     Some(format!("{m:02}/{y}"))
 }
 
+/// A login item: its passkeys, and the login itself when it has a password. A login that is only a passkey has no password to be
+/// missing.
+fn login(item: &Item, label: &str, made: &mut Vec<Incoming>, skipped: &mut Vec<(String, String)>) {
+    let l = item.login.as_ref();
+    // A password is kept exactly as exported, spaces and all.
+    let password = l.and_then(|l| l.password.as_deref()).filter(|p| !p.is_empty());
+    let page = l.and_then(|l| l.uris.iter().find_map(|u| present(&u.uri))).unwrap_or("");
+    if let Some(l) = l {
+        super::passkey::from_bitwarden(label, page, &l.fido2_credentials, made, skipped);
+    }
+    match password {
+        None if made.iter().any(|e| e.kind == "passkey") => {}
+        Some(password) => {
+            let mut e = Incoming::new("login", label).part("password", password);
+            if let Some(totp) = l.and_then(|l| present(&l.totp)) {
+                e = e.part("totp", totp);
+            }
+            if let Some(l) = l {
+                e = e.field("username", present(&l.username).unwrap_or("")).field("site", page);
+            }
+            made.push(e);
+        }
+        None => skipped.push((label.to_string(), "it has no password".to_string())),
+    }
+}
+
 /// Reads the export, opening it with `passphrase` first when it is a password-protected one.
 pub fn read(text: &str, passphrase: Option<&str>) -> Result<Imported, ReadError> {
     let export: Export = serde_json::from_str(text).map_err(|_| ReadError::from("this looks like JSON but isn't a Bitwarden export"))?;
@@ -142,24 +171,7 @@ fn read_plain(text: &str) -> Result<Imported, ReadError> {
         let tag = folder_name(&item.folder_id).unwrap_or_default();
         let mut made: Vec<Incoming> = Vec::new();
         match item.kind {
-            Some(1) => {
-                let l = item.login.as_ref();
-                // A password is kept exactly as exported, spaces and all.
-                let password = l.and_then(|l| l.password.as_deref()).filter(|p| !p.is_empty());
-                match password {
-                    Some(password) => {
-                        let mut e = Incoming::new("login", &label).part("password", password);
-                        if let Some(totp) = l.and_then(|l| present(&l.totp)) {
-                            e = e.part("totp", totp);
-                        }
-                        if let Some(l) = l {
-                            e = e.field("username", present(&l.username).unwrap_or("")).field("site", l.uris.iter().find_map(|u| present(&u.uri)).unwrap_or(""));
-                        }
-                        made.push(e);
-                    }
-                    None => skipped.push((label.clone(), "it has no password".to_string())),
-                }
-            }
+            Some(1) => login(item, &label, &mut made, &mut skipped),
             Some(2) => match present(&item.notes) {
                 Some(text) => made.push(Incoming::new("note", &label).part("text", text)),
                 None => skipped.push((label.clone(), "the note is empty".to_string())),

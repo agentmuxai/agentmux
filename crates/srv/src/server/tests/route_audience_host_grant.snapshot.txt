@@ -365,6 +365,7 @@
 /api/v1/ui/browser/locate	open
 /api/v1/ui/browser/navigate	open
 /api/v1/ui/browser/open	open
+/api/v1/ui/browser/passkey	open
 /api/v1/ui/browser/release	open
 /api/v1/ui/browser/reload	open
 /api/v1/ui/browser/request	open
@@ -393,6 +394,7 @@
 /api/v1/ui/zoom/x	open
 /api/v1/vault	open
 /api/v1/vault/	open
+/api/v1/vault/add_code	open
 /api/v1/vault/archive	open
 /api/v1/vault/check	open
 /api/v1/vault/generate	open
