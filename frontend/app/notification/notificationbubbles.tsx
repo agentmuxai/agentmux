@@ -123,23 +123,25 @@ const NotificationBubbles = (): JSX.Element => {
         if (caretInStack) focusManager.ensureSelectionFocused("toasts-dismissed");
     };
     // The stack is an unzoomed shell placed in real pixels; the body inside it carries the chrome zoom.
-    const floatingStyles = () => ({
-        position: "fixed",
-        right: `${toastRight()}px`,
-        bottom: `${bottom()}px`,
-        top: "auto",
-        left: "auto",
-    });
+    // A shorter cap, when a docked block cannot be cleared, is in real pixels on the shell too.
+    const floatingStyles = (): JSX.CSSProperties => {
+        const cap = maxHeight();
+        return {
+            position: "fixed",
+            right: `${toastRight()}px`,
+            bottom: `${bottom()}px`,
+            top: "auto",
+            left: "auto",
+            ...(cap === undefined ? {} : { "max-height": `${cap}px` }),
+        };
+    };
 
     return (
         <>
             <ToastAnnouncer notifications={notifications} />
             <Show when={isOpen() && !notificationPopoverMode()}>
                 <ToastStackBox setStack={setStack} style={floatingStyles() as JSX.CSSProperties}>
-                    <div
-                        class="notification-bubbles-body"
-                        style={maxHeight() === undefined ? undefined : { "max-height": `calc(${maxHeight()}px / var(--zoomfactor))` }}
-                    >
+                    <div class="notification-bubbles-body">
                         <Show when={shownCount() > 1}>
                             <ToastStackBar more={more()} onShowMore={() => setExpanded(true)} onDismissAll={dismissAll} />
                         </Show>

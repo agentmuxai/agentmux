@@ -16,19 +16,17 @@ const RIGHT = 58;
 const TOP = 40;
 const REPLACE_EVERY_MS = 200;
 
-/** The stack's height without the cap placement itself put on it. Measured as it is, a stack shortened to fit above
+/** The stack's height without the cap on the shell. Measured as it is, a stack shortened to fit above
  *  the status bar would report the shortened height, take the "fits when raised" path on the next measure, lose the
- *  cap and grow back, and the two would alternate. */
+ *  cap and grow back, and the two would alternate. The stylesheet cap clamps it the same way, so it is lifted too. */
 export function naturalHeight(stack: HTMLElement): number {
-    const body = stack.firstElementChild as HTMLElement | null;
-    const cap = body?.style.maxHeight ?? "";
-    if (!body || !cap) return stack.offsetHeight;
-    // With the cap lifted the body no longer overflows, which clamps its scroll position to 0; put it back.
-    const scrolled = body.scrollTop;
-    body.style.maxHeight = "";
+    const cap = stack.style.maxHeight;
+    // With the cap lifted the shell no longer overflows, which clamps its scroll position to 0; put it back.
+    const scrolled = stack.scrollTop;
+    stack.style.maxHeight = "none";
     const height = stack.offsetHeight;
-    body.style.maxHeight = cap;
-    body.scrollTop = scrolled;
+    stack.style.maxHeight = cap;
+    stack.scrollTop = scrolled;
     return height;
 }
 
@@ -120,7 +118,7 @@ export function useToastPlacement(active: Accessor<boolean>, track: () => unknow
             cancelAnimationFrame(first);
         });
     });
-    /** The stack's body height cap in real pixels, when it has to be shorter to fit above the status bar. */
+    /** The shell's height cap in real pixels, when it has to be shorter to fit above the status bar. */
     const maxHeight = () => (measured().zoom === chromeZoomAtom() ? measured().maxHeight : undefined);
     return { bottom, maxHeight, setStack: (el: HTMLDivElement) => (stack = el) };
 }
