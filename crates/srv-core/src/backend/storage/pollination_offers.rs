@@ -91,10 +91,16 @@ pub(crate) const SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS idx_ids_pollination_offers_pass ON db_pollination_offers(source_dream_id);
     CREATE INDEX IF NOT EXISTS idx_ids_pollination_offers_hash ON db_pollination_offers(receiver_agent, text_hash);";
 
-/// Create the table (a build with no such table is the only older one, which ignores it).
+/// Columns added after the table's first shape: a table an earlier build created gains them.
+const COLUMNS: [&str; 2] = [
+    "ALTER TABLE db_pollination_offers ADD COLUMN pointer_dream_id TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE db_pollination_offers ADD COLUMN pointer_op_id TEXT NOT NULL DEFAULT ''",
+];
+
+/// Create the table (a build with no such table is the only older one, which ignores it), then add any column it lacks.
 pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
-    Ok(())
+    super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 
 /// One offer.
@@ -124,6 +130,9 @@ pub struct Offer {
     pub outcome_reason: String,
     /// What the source holds to proceed on a hand over: the receiver's note and the hash of the text it holds.
     pub receipt: String,
+    /// The pass and operation of the source that replaced its fact with a pointer once a receiver held it (a hand over).
+    pub pointer_dream_id: String,
+    pub pointer_op_id: String,
     pub created_at_ms: i64,
     pub expires_at_ms: i64,
     /// When it was last decided (`0` while it is open).
@@ -187,6 +196,9 @@ fn not_pending(also: &str) -> String {
     )
 }
 
+/// Every column, as a read takes them (the two pointer columns are never written with an offer: a pass sets them later).
+const READ_COLS: &str = "id, source_agent, receiver_agent, source_note, source_version, text, text_hash, kind, intent, reason,                     source_dream_id, source_op_id, receiver_dream_id, receiver_op_id, state, outcome_reason, receipt,                     created_at_ms, expires_at_ms, decided_at_ms, pointer_dream_id, pointer_op_id";
+
 const COLS: &str = "id, source_agent, receiver_agent, source_note, source_version, text, text_hash, kind, intent, reason, \
                     source_dream_id, source_op_id, receiver_dream_id, receiver_op_id, state, outcome_reason, receipt, \
                     created_at_ms, expires_at_ms, decided_at_ms";
@@ -213,6 +225,8 @@ fn from_row(r: &Row) -> rusqlite::Result<Offer> {
         created_at_ms: r.get(17)?,
         expires_at_ms: r.get(18)?,
         decided_at_ms: r.get(19)?,
+        pointer_dream_id: r.get(20)?,
+        pointer_op_id: r.get(21)?,
     })
 }
 
@@ -297,6 +311,8 @@ impl Store {
             created_at_ms: n.now_ms,
             expires_at_ms: n.now_ms + OPEN_MS,
             decided_at_ms: 0,
+            pointer_dream_id: String::new(),
+            pointer_op_id: String::new(),
         };
         tx.execute(
             &format!("INSERT INTO db_pollination_offers ({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)"),
@@ -313,7 +329,7 @@ impl Store {
 
     pub fn offer_get(&self, id: &str) -> Result<Option<Offer>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        Ok(conn.query_row(&format!("SELECT {COLS} FROM db_pollination_offers WHERE id = ?1"), params![id], from_row).optional()?)
+        Ok(conn.query_row(&format!("SELECT {READ_COLS} FROM db_pollination_offers WHERE id = ?1"), params![id], from_row).optional()?)
     }
 
     /// The open offers waiting for a receiver, oldest first, at most `limit` (a receiver pass is given `RECEIVER_PASS_LIMIT`).
@@ -321,7 +337,7 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let free = not_pending("");
         let mut stmt = conn.prepare(&format!(
-            "SELECT {COLS} FROM db_pollination_offers WHERE receiver_agent = ?1 AND state = ?2 AND expires_at_ms > ?3 AND {free}
+            "SELECT {READ_COLS} FROM db_pollination_offers WHERE receiver_agent = ?1 AND state = ?2 AND expires_at_ms > ?3 AND {free}
              ORDER BY created_at_ms, id LIMIT ?4"
         ))?;
         let rows = stmt.query_map(params![receiver_agent, state::OFFERED, now_ms, limit as i64], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -333,7 +349,7 @@ impl Store {
     pub fn offers_of_source(&self, source_agent: &str, since_ms: i64) -> Result<Vec<Offer>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {COLS} FROM db_pollination_offers WHERE source_agent = ?1 AND (created_at_ms >= ?2 OR decided_at_ms >= ?2)
+            "SELECT {READ_COLS} FROM db_pollination_offers WHERE source_agent = ?1 AND (created_at_ms >= ?2 OR decided_at_ms >= ?2)
              ORDER BY created_at_ms DESC, id"
         ))?;
         let rows = stmt.query_map(params![source_agent, since_ms], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -343,7 +359,7 @@ impl Store {
     /// The most recent offers of every agent, newest first (the Pollination tab).
     pub fn offers_recent(&self, limit: usize) -> Result<Vec<Offer>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM db_pollination_offers ORDER BY created_at_ms DESC, id LIMIT ?1"))?;
+        let mut stmt = conn.prepare(&format!("SELECT {READ_COLS} FROM db_pollination_offers ORDER BY created_at_ms DESC, id LIMIT ?1"))?;
         let rows = stmt.query_map(params![limit as i64], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
@@ -383,12 +399,24 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// Tie a handed-over offer to the source's operation that replaces its fact with a pointer, replacing an earlier tie (a pointer
+    /// that was never applied is made again). Only after a receiver holds it: `false` when the offer is not kept or merged.
+    pub fn offer_set_pointer(&self, id: &str, pointer_dream_id: &str, pointer_op_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_pollination_offers SET pointer_dream_id = ?2, pointer_op_id = ?3
+             WHERE id = ?1 AND state IN (?4, ?5)",
+            params![id, pointer_dream_id, pointer_op_id, state::ACCEPTED, state::MERGED],
+        )?;
+        Ok(n == 1)
+    }
+
     /// The offer a receiver's operation carries out, if any (apply and undo move it).
     pub fn offer_of_op(&self, receiver_dream_id: &str, receiver_op_id: &str) -> Result<Option<Offer>, StoreError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn
             .query_row(
-                &format!("SELECT {COLS} FROM db_pollination_offers WHERE receiver_dream_id = ?1 AND receiver_op_id = ?2"),
+                &format!("SELECT {READ_COLS} FROM db_pollination_offers WHERE receiver_dream_id = ?1 AND receiver_op_id = ?2"),
                 params![receiver_dream_id, receiver_op_id],
                 from_row,
             )

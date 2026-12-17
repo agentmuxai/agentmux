@@ -41,6 +41,7 @@ fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protec
         targets: &[],
         source_agent: "agent-a",
         held: &[],
+        pointers: &[],
     }
 }
 
@@ -786,5 +787,88 @@ mod gives {
         .unwrap();
         assert!(!seen.lock().unwrap().contains("TARGETS"));
         assert!(s.offers_recent(10).unwrap().is_empty());
+    }
+}
+
+
+mod pointers {
+    use super::*;
+    use crate::backend::memory::pollination_pointer::Wanted;
+    use crate::backend::storage::pollination_offers::{intent, kind, state as ostate, NewOffer, Outcome, Placed};
+
+    const NOTE: &str = "---\nname: cache\ndescription: how the build cache is cleaned\nmetadata:\n  type: project\n---\nClean the cache with the sweep script each week.\n";
+
+    fn memory() -> Vec<MemoryFile> {
+        vec![
+            MemoryFile { name: "MEMORY.md".into(), hash: "h0".into(), text: "- [Cache](cache.md)\n".into() },
+            MemoryFile { name: "cache.md".into(), hash: "h1".into(), text: NOTE.into() },
+        ]
+    }
+
+    /// An offer of `cache.md` for hand over that a receiver kept.
+    fn kept(s: &Store) -> String {
+        let n = NewOffer {
+            source_agent: "agent-a",
+            receiver_agent: "agent-b",
+            source_note: "cache.md",
+            source_version: "h1",
+            text: NOTE,
+            kind: kind::FACT,
+            intent: intent::HAND_OVER,
+            reason: "their area",
+            source_dream_id: "d0",
+            source_op_id: "",
+            now_ms: NOW,
+        };
+        let Placed::Placed(o) = s.offer_place(&n).unwrap() else { panic!("not placed") };
+        assert!(s.offer_move(&o.id, ostate::ACCEPTED, &Outcome::default(), NOW + 1).unwrap());
+        o.id
+    }
+
+    fn wanted(offer_id: &str) -> Wanted {
+        Wanted { offer_id: offer_id.into(), file: "cache.md".into(), receiver_name: "Builder".into(), receiver_note: "cache-cleanup.md".into() }
+    }
+
+    #[tokio::test]
+    async fn a_note_a_receiver_holds_becomes_a_pointer_operation_srv_wrote_and_tied_to_its_offer() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, id) = (memory(), kept(&s));
+        let w = [wanted(&id)];
+        let p = Pass { pointers: &w, ..pass("d1", &fs, &[], &[]) };
+        let end = run(&s, &p, NOW, |_| async { Ok(answer(json!([]))) }).await.unwrap();
+        assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+        let ops = s.dream_ops("d1").unwrap();
+        assert_eq!((ops[0].op.as_str(), ops[0].filename.as_str(), ops[0].id.as_str()), ("rewrite", "cache.md", "d1-op0"));
+        assert!(ops[0].new_text.contains("how the build cache is cleaned: now held by Builder, note cache-cleanup.md."), "{}", ops[0].new_text);
+        assert!(!ops[0].new_text.contains("sweep script"));
+        let got = s.offer_get(&id).unwrap().unwrap();
+        assert_eq!((got.pointer_dream_id.as_str(), got.pointer_op_id.as_str()), ("d1", "d1-op0"));
+    }
+
+    #[tokio::test]
+    async fn a_pass_with_nothing_handed_over_writes_no_pointer_and_one_the_model_changes_the_note_for_is_left_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, id) = (memory(), kept(&s));
+        let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }).await.unwrap();
+        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        assert_eq!(s.offer_get(&id).unwrap().unwrap().pointer_op_id, "");
+        // The model rewrites the same note itself (keeping the text): srv leaves the note to that operation.
+        s.dream_insert(&Dream::queued("d2", memory_kind::PERSONAL, "agent-a", trigger::NIGHTLY, NOW + 1)).unwrap();
+        let keeps = format!("{NOTE}A line the model added.\n");
+        let ops = json!([{ "op": "rewrite", "file": "cache.md", "reason": "tidy", "new_text": keeps,
+            "evidence": [{ "source": "cache.md", "quote": "Clean the cache with the sweep script" }] }]);
+        let w = [wanted(&id)];
+        let p = Pass { pointers: &w, ..pass("d2", &fs, &[], &[]) };
+        run(&s, &p, NOW + 2, move |_| async move { Ok(answer(ops)) }).await.unwrap();
+        let ops = s.dream_ops("d2").unwrap();
+        assert_eq!(ops.len(), 1);
+        assert!(ops[0].new_text.contains("A line the model added."));
+        assert_eq!(s.offer_get(&id).unwrap().unwrap().pointer_op_id, "");
+        let d = s.dream_get("d2").unwrap().unwrap();
+        assert!(d.caps_hit.contains("pointer for offer") && d.caps_hit.contains("another operation of this pass changes the note"), "{}", d.caps_hit);
     }
 }

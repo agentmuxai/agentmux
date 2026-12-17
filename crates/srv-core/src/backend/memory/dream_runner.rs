@@ -31,8 +31,9 @@ use super::dream_proposal::{self, Context, MemoryFile, Source};
 use super::pollination_give::{self, Planned, Target};
 use super::pollination_hold::{self, Held};
 use super::pollination_match::Kind;
+use super::pollination_pointer::{self, Wanted as PointerWanted};
 use super::pollination_receive::{self, Offered, Settled, Verb};
-use crate::backend::storage::dreams::{state, verdict, DreamResult, OpCheck};
+use crate::backend::storage::dreams::{state, verdict, DreamOp, DreamResult, OpCheck};
 use crate::backend::storage::pollination_offers::{kind as offer_kind, state as offer_state, NewOffer, Outcome as OfferOutcome, Placed};
 use crate::backend::storage::store::Store;
 
@@ -90,6 +91,8 @@ pub struct Pass<'a> {
     pub source_agent: &'a str,
     /// Notes of this memory offered for hand over that no receiver holds yet: the pass may not drop them (§6.1).
     pub held: &'a [Held],
+    /// Handed-over notes a receiver now holds, whose fact the pass replaces with a pointer srv writes (§6.2).
+    pub pointers: &'a [PointerWanted],
 }
 
 /// Where the dream is when `run` returns.
@@ -258,6 +261,7 @@ where
     if judged.checked.is_ok() {
         record_settled(store, pass.dream_id, &judged.settled, now_ms)?;
         record_gives(store, pass, &judged.planned, now_ms)?;
+        record_pointers(store, pass.dream_id, &judged.pointed)?;
     }
 
     match judged.checked {
@@ -293,6 +297,8 @@ struct Judged {
     settled: Vec<Settled>,
     /// The offers this pass will make: notes it gave to agents on their shortlists.
     planned: Vec<Planned>,
+    /// Each handed-over offer and the operation of this pass that replaces its fact with a pointer.
+    pointed: Vec<(String, String)>,
     /// What the entry says: what the input cap left out, what a rule dropped, the offers not decided, what the model also said.
     caps_hit: Vec<String>,
 }
@@ -313,16 +319,11 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
     let carried: Vec<Offered<'_>> = pass.offers.iter().filter(|o| built.offers.iter().any(|id| id == o.id)).copied().collect();
     let mut settled: Vec<Settled> = Vec::new();
     let mut undecided: Vec<String> = Vec::new();
-    let checked = dream_proposal::validate(answer_text, pass.dream_id, &ctx)
+    let mut checked = dream_proposal::validate(answer_text, pass.dream_id, &ctx)
         .map(|mut outcome| {
             if !carried.is_empty() {
                 let first = outcome.ops.len() + outcome.dropped.len();
-                let mut used: Vec<String> = Vec::new();
-                for o in &outcome.ops {
-                    used.push(o.filename.clone());
-                    used.extend(serde_json::from_str::<Vec<String>>(&o.merged_from).unwrap_or_default());
-                }
-                let s = pollination_receive::settle(&outcome.decisions, &carried, pass.today, pass.dream_id, first, &used, &ctx);
+                let s = pollination_receive::settle(&outcome.decisions, &carried, pass.today, pass.dream_id, first, &touched_by(&outcome.ops), &ctx);
                 outcome.ops.extend(s.ops);
                 settled = s.settled;
                 undecided = s.dropped.into_iter().map(|(id, why)| format!("offer {id} not decided: {why}")).collect();
@@ -350,7 +351,32 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
         planned = plan;
         caps_hit.extend(dropped.into_iter().map(|(file, why)| format!("give of {file} dropped: {why}")));
     }
-    Judged { checked, settled, planned, caps_hit }
+    let mut pointed = Vec::new();
+    if let Ok(o) = &mut checked {
+        let p = pollination_pointer::plan(pass.pointers, pass.dream_id, o.ops.len() + o.dropped.len(), &touched_by(&o.ops), &ctx);
+        o.ops.extend(p.ops);
+        pointed = p.linked;
+        caps_hit.extend(p.dropped.into_iter().map(|(id, why)| format!("pointer for offer {id} not written: {why}")));
+    }
+    Judged { checked, settled, planned, pointed, caps_hit }
+}
+
+/// The files operations name: the ones they write and the ones a merge takes from.
+fn touched_by(ops: &[DreamOp]) -> Vec<String> {
+    let mut used: Vec<String> = Vec::new();
+    for o in ops {
+        used.push(o.filename.clone());
+        used.extend(serde_json::from_str::<Vec<String>>(&o.merged_from).unwrap_or_default());
+    }
+    used
+}
+
+/// Tie each pointer a pass wrote to its offer, so a receiver's undo can undo it too and the pass does not write it again.
+fn record_pointers(store: &Store, dream_id: &str, pointed: &[(String, String)]) -> Result<(), String> {
+    for (offer_id, op_id) in pointed {
+        store.offer_set_pointer(offer_id, dream_id, op_id).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Record what a pass decided about its offers: a decline is the offer's end (the source's next pass is told why); a keep or a

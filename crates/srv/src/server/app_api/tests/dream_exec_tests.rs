@@ -472,6 +472,122 @@ mod offers {
         assert_eq!(offer_state(&state, &id), ostate::UNDONE);
     }
 
+    const SRC: &str = "agent-src";
+    const FACT: &str = "---\nname: cache\ndescription: how the cache is cleaned\nmetadata:\n  type: project\n---\nClean the cache with the sweep script.\n";
+    const POINTER: &str = "---\nname: cache\ndescription: how the cache is cleaned\nmetadata:\n  type: project\n---\nhow the cache is cleaned: now held by Test Agent, note kept.md.\n";
+
+    /// A second agent, the source of a handed-over note, with its own memory folder.
+    fn add_source(state: &AppState, tmp: &std::path::Path) {
+        let mut def = crate::backend::storage::AgentDefinition {
+            working_directory: tmp.to_string_lossy().to_string(),
+            ..crate::backend::storage::agents::test_agent_def(SRC, "Source Agent", "claude", "host", 0, "")
+        };
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        state
+            .mstore
+            .agent_content_set(&crate::backend::storage::AgentContent {
+                agent_id: SRC.to_string(),
+                content_type: "env".to_string(),
+                content: format!("CLAUDE_CONFIG_DIR={}\n", tmp.display()),
+                updated_at: 0,
+            })
+            .unwrap();
+    }
+
+    fn src_read(state: &AppState) -> Option<String> {
+        memory_read_impl(state, SRC, "cache.md").ok().map(|r| r.content)
+    }
+
+    /// The receiver kept the handed-over note in `kept.md` (dream `d1`), and the source's pass `d2` replaced its fact with a pointer.
+    fn pointed(state: &AppState) -> String {
+        memory_write_impl(state, SRC, "cache.md", FACT, None).unwrap();
+        seed(state, &[("a.md", "A")]);
+        ready_dream(state, vec![add("o1", "kept.md", "KEPT")]);
+        let n = NewOffer {
+            source_agent: SRC,
+            receiver_agent: AGENT,
+            source_note: "cache.md",
+            source_version: &content_hash(FACT),
+            text: FACT,
+            kind: kind::FACT,
+            intent: intent::HAND_OVER,
+            reason: "their area",
+            source_dream_id: "sp1",
+            source_op_id: "",
+            now_ms: NOW,
+        };
+        let Placed::Placed(offer) = state.id_store.offer_place(&n).unwrap() else { panic!("not placed") };
+        assert!(state.id_store.offer_link(&offer.id, "d1", "o1").unwrap());
+        dream_apply_impl(state, "d1", "person", NOW).unwrap();
+        let d2 = Dream::queued("d2", memory_kind::PERSONAL, SRC, trigger::NIGHTLY, NOW);
+        state.id_store.dream_insert(&d2).unwrap();
+        for (from, to) in [(dstate::QUEUED, dstate::RUNNING), (dstate::RUNNING, dstate::READY)] {
+            assert!(state.id_store.dream_move("d2", from, to, "", "", NOW).unwrap());
+        }
+        let pointer = DreamOp { dream_id: "d2".into(), ..rewrite("p1", "cache.md", FACT, POINTER) };
+        state.id_store.dream_ops_insert("d2", &[pointer]).unwrap();
+        assert!(state.id_store.offer_set_pointer(&offer.id, "d2", "p1").unwrap());
+        dream_apply_impl(state, "d2", "person", NOW).unwrap();
+        assert_eq!(src_read(state).as_deref(), Some(POINTER));
+        offer.id
+    }
+
+    #[tokio::test]
+    async fn undoing_the_receivers_note_first_puts_the_sources_fact_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp_src = tempfile::tempdir().unwrap();
+        let state = state_with_agent(tmp.path());
+        add_source(&state, tmp_src.path());
+        let id = pointed(&state);
+        assert_eq!(read(&state, "kept.md").as_deref(), Some("KEPT"));
+        let ran = dream_undo_op_impl(&state, "d1", "o1", false, "person", NOW + 1).unwrap();
+        assert!(matches!(ran, Ran::Done { .. }), "{ran:?}");
+        assert_eq!(read(&state, "kept.md"), None, "the receiver's copy is gone");
+        assert_eq!(src_read(&state).as_deref(), Some(FACT), "and the source holds its fact again, not a pointer to nothing");
+        assert_eq!(offer_state(&state, &id), ostate::UNDONE);
+        assert_eq!(state.id_store.dream_get("d2").unwrap().unwrap().state, dstate::REVERTED);
+    }
+
+    #[tokio::test]
+    async fn reverting_the_receivers_dream_does_the_same() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp_src = tempfile::tempdir().unwrap();
+        let state = state_with_agent(tmp.path());
+        add_source(&state, tmp_src.path());
+        pointed(&state);
+        let ran = dream_revert_impl(&state, "d1", "person", NOW + 1).unwrap();
+        assert!(matches!(ran, Ran::Done { .. }), "{ran:?}");
+        assert_eq!(src_read(&state).as_deref(), Some(FACT));
+    }
+
+    #[tokio::test]
+    async fn a_pointer_note_edited_since_holds_the_receivers_undo_back_and_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp_src = tempfile::tempdir().unwrap();
+        let state = state_with_agent(tmp.path());
+        add_source(&state, tmp_src.path());
+        let id = pointed(&state);
+        memory_write_impl(&state, SRC, "cache.md", "edited by hand", None).unwrap();
+        let ran = dream_undo_op_impl(&state, "d1", "o1", false, "person", NOW + 1).unwrap();
+        assert!(matches!(ran, Ran::Stale(_)), "{ran:?}");
+        assert_eq!(read(&state, "kept.md").as_deref(), Some("KEPT"));
+        assert_eq!(src_read(&state).as_deref(), Some("edited by hand"));
+        assert_eq!(offer_state(&state, &id), ostate::ACCEPTED);
+    }
+
+    #[tokio::test]
+    async fn undoing_the_pointer_alone_leaves_the_receivers_copy_and_the_offer_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp_src = tempfile::tempdir().unwrap();
+        let state = state_with_agent(tmp.path());
+        add_source(&state, tmp_src.path());
+        let id = pointed(&state);
+        dream_undo_op_impl(&state, "d2", "p1", false, "person", NOW + 1).unwrap();
+        assert_eq!(src_read(&state).as_deref(), Some(FACT));
+        assert_eq!(read(&state, "kept.md").as_deref(), Some("KEPT"), "a share");
+        assert_eq!(offer_state(&state, &id), ostate::ACCEPTED);
+    }
+
     #[tokio::test]
     async fn an_operation_a_check_refused_never_accepts_its_offer() {
         let tmp = tempfile::tempdir().unwrap();

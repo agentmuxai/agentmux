@@ -43,6 +43,10 @@ pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, 
         return Err(format!("{label}: the operation is not applied, or was undone already"));
     }
     let target = target_of(state, &dream, label)?;
+    // Undoing (or restoring) a note a receiver kept first does the same to the pointer its source wrote for it (Pollination §6.5).
+    if let Some(stale) = dream_offers::undo_pointers(state, dream_id, std::slice::from_ref(&op), restore, by, now_ms)? {
+        return Ok(Ran::Stale(stale));
+    }
     let one = [op];
     let heads = read_heads(&*target, &one).map_err(|e| format!("{label}: {e}"))?;
     let head = |f: &str| heads.get(f).cloned().flatten();

@@ -262,3 +262,20 @@ fn an_offer_tied_to_a_dream_still_to_be_decided_is_not_given_to_another_pass_unt
     assert_eq!(s.offers_open_for("rcv", NOW + 4, RECEIVER_PASS_LIMIT).unwrap().len(), 1);
     assert!(s.offer_link(&o.id, "d2", "d2-op0").unwrap());
 }
+
+
+#[test]
+fn an_offer_is_tied_to_the_pointer_that_replaces_its_fact_and_only_after_a_receiver_kept_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    let o = placed(&s, &new_offer("src", "rcv", "p1", "A fact to hand over.", NOW));
+    assert_eq!((o.pointer_dream_id.as_str(), o.pointer_op_id.as_str()), ("", ""));
+    assert!(!s.offer_set_pointer(&o.id, "d5", "d5-op0").unwrap(), "nobody holds it yet");
+    assert!(s.offer_move(&o.id, state::ACCEPTED, &Outcome::default(), NOW + 1).unwrap());
+    assert!(s.offer_set_pointer(&o.id, "d5", "d5-op0").unwrap());
+    let got = s.offer_get(&o.id).unwrap().unwrap();
+    assert_eq!((got.pointer_dream_id.as_str(), got.pointer_op_id.as_str()), ("d5", "d5-op0"));
+    assert!(s.offer_set_pointer(&o.id, "d6", "d6-op0").unwrap(), "a pointer that was never applied is made again");
+    assert_eq!(s.offer_get(&o.id).unwrap().unwrap().pointer_op_id, "d6-op0");
+    assert!(!s.offer_set_pointer("nope", "d6", "d6-op0").unwrap());
+}

@@ -40,6 +40,7 @@ pub mod native_retention;
 pub mod pollination_give;
 pub mod pollination_hold;
 pub mod pollination_match;
+pub mod pollination_pointer;
 pub mod pollination_receive;
 pub mod reconcile;
 pub mod record;
