@@ -59,7 +59,7 @@ fn pane_identity_meta_names_the_agent_and_keeps_one_colour_across_opens() {
     assert_eq!(first["view"], "agent");
     assert_eq!(first["agentId"], "agent-meta-1");
     assert_eq!(first["agentName"], "Meta One");
-    assert_eq!(first["agentIcon"], "wand-magic-sparkles", "the default icon");
+    assert_eq!(first["agentIcon"], "robot", "the default icon");
     assert_eq!(first["agent:container_image"], "img:1");
     assert_eq!(first["agent:container_volumes"], def.container_volumes);
     assert_eq!(first["term:zoom"], 1.5);

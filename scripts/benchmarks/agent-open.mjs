@@ -39,8 +39,9 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULTS = { port: Number(process.env.AGENTMUX_CDP_PORT) || 9222, revealBudget: 1500, readBudget: 1000, paintBudget: null, timeout: 30000 };
-// The Agent widget's icon opens a new agent picker pane.
-const PICKER_SELECTOR = ".fa-sparkles";
+// The Agent widget's icon, inside the widget bar, opens a new agent picker pane.
+// Scoped to the bar: the status bar's agents item uses the same robot glyph.
+const PICKER_SELECTOR = "[data-testid='action-widgets'] .fa-robot";
 const ENTRY_SELECTOR = '[data-testid="agent-my-agents-entry"]';
 // A click on a My Agents tile opens the tile's panel (MyAgentsList); its Open starts the agent, and for an
 // agent that is already open it offers Switch to existing instead.

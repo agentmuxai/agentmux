@@ -843,7 +843,7 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
         {
             id: "agent",
             labelKey: "deeplinks.views.agent",
-            icon: "wand-magic-sparkles",
+            icon: "robot",
             build: 2,
             effect: "starts",
             sensitivity: "private",

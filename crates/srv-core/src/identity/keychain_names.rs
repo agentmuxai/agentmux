@@ -43,7 +43,7 @@ mod tests {
             let (staging, local) = (keychain_account_in(id, "staging"), keychain_account_in(id, "local-main-abc-1"));
             assert_ne!(staging, account_key(id));
             assert_ne!(staging, local);
-            assert!(staging.starts_with(&account_key(id)) && staging.ends_with(":channel:staging"), "{staging}");
+            assert!(staging.starts_with(&account_key(id)) && staging.ends_with(":channel:staging"), "the name for {id:?} is not the old name plus the channel");
         }
     }
 

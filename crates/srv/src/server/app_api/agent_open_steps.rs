@@ -455,7 +455,7 @@ pub(super) fn pane_identity_meta(mstore: &Store, agent: &AgentDefinition, provid
     meta.insert("agentName".to_string(), json!(&agent.name));
     // Its seat, for the header tooltip; agent.setSeat refreshes it (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §4).
     crate::backend::agent_seat::seed_meta(&mstore, &agent.id, &mut meta);
-    meta.insert("agentIcon".to_string(), json!(if agent.icon.is_empty() { "wand-magic-sparkles" } else { &agent.icon }));
+    meta.insert("agentIcon".to_string(), json!(if agent.icon.is_empty() { "robot" } else { &agent.icon }));
     meta.insert("agentMode".to_string(), json!(if agent.agent_type.is_empty() { "host" } else { &agent.agent_type }));
     if !agent.container_image.is_empty() {
         meta.insert("agent:container_image".to_string(), json!(&agent.container_image));
