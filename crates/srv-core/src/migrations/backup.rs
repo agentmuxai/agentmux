@@ -23,28 +23,26 @@ fn backup_stores_to(home: &Path, shared_store_path: &Path, data_dir: &Path, skip
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let backup_dir = home
-        .join("shared")
-        .join("backups")
-        .join(format!("pre-migration-{}-{}", version, ts));
+    let identity_store = super::runner::identity_store_beside(home, shared_store_path);
+    let state = identity_store.parent().map(Path::to_path_buf).unwrap_or_else(|| home.join("shared"));
+    let backup_dir = state.join("backups").join(format!("pre-migration-{}-{}", version, ts));
     std::fs::create_dir_all(&backup_dir)?;
 
     // VACUUM INTO, not a file copy: other processes hold the shared stores open
     // and a file copy misses their -wal. Global migrations write identity-store.db.
     let objects_db = data_dir.join("db").join("objects.db");
-    let identity_store = home.join("shared").join("identity-store.db");
     for (src, name) in [(shared_store_path, "store.db"), (objects_db.as_path(), "objects.db"), (identity_store.as_path(), "identity-store.db")] {
         if src.exists() && !(skip_objects && name == "objects.db") {
             crate::backend::storage::db_copy::copy_database(src, &backup_dir.join(name)).map_err(std::io::Error::other)?;
         }
     }
 
-    prune_old_backups(home);
+    prune_old_backups(&state);
     Ok(())
 }
 
-fn prune_old_backups(home: &Path) {
-    let backups_dir = home.join("shared").join("backups");
+fn prune_old_backups(state: &Path) {
+    let backups_dir = state.join("backups");
     let cutoff = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

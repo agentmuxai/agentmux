@@ -453,11 +453,10 @@ fn identity_dir_rejects_unsafe_segments() {
 }
 
 #[test]
-fn provider_auth_dir_is_shared_and_channel_independent() {
-    // The DEFAULT provider auth lives under shared_dir, so it resolves to the
-    // SAME path regardless of channel / version / mode — the structural fix
-    // for the per-channel "validate-spin" regression. It must NOT live under
-    // the per-channel config dir (which is where the regression put it).
+fn provider_auth_dir_follows_the_channels_state_and_stays_out_of_config() {
+    // Provider auth lives in the channel's user state, not the per-channel config dir (the
+    // "validate-spin" regression put it there). `stable` keeps it under shared/providers; any
+    // other channel has its own.
     // Retro: docs/retro/retro-provider-auth-isolation-regression-2026-06-05.md
     with_home_override(|_root| {
         clear_channel_env();
@@ -469,15 +468,9 @@ fn provider_auth_dir_is_shared_and_channel_independent() {
         .unwrap();
 
         let a = installed.provider_auth_dir("claude");
-        assert_eq!(
-            a,
-            dev.provider_auth_dir("claude"),
-            "provider auth dir must not vary by channel / mode (instance-independent)"
-        );
-        assert!(
-            a.ends_with("shared/providers/claude"),
-            "provider auth dir must live under shared/providers/: {a:?}"
-        );
+        assert_ne!(a, dev.provider_auth_dir("claude"), "another channel has its own provider logins");
+        assert!(a.ends_with("shared/providers/claude"), "stable keeps shared/providers/: {a:?}");
+        assert!(dev.provider_auth_dir("claude").starts_with(dev.instance_dir.join("state")));
         assert!(
             !a.starts_with(&installed.config_dir),
             "provider auth dir must NOT be under the per-channel config dir"
@@ -516,11 +509,10 @@ fn identities_dir_is_shared_on_stable_channel() {
 }
 
 #[test]
-fn identities_dir_is_shared_by_default_on_a_non_stable_channel() {
-    // SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md: a task-dev branch, a
-    // task-package local build and a custom AGENTMUX_CHANNEL all share the
-    // global identities with NO explicit AGENTMUX_ISOLATED_AUTH set. This
-    // was the opposite until 2026-10-03.
+fn identities_dir_is_the_channels_own_on_a_non_stable_channel() {
+    // SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md: a task-dev branch, a task-package local build and a
+    // custom AGENTMUX_CHANNEL each keep their identities in their own state folder, whatever
+    // AGENTMUX_ISOLATED_AUTH says.
     with_home_override(|_root| {
         clear_channel_env();
         std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
@@ -531,20 +523,17 @@ fn identities_dir_is_shared_by_default_on_a_non_stable_channel() {
         .unwrap();
         std::env::set_var("AGENTMUX_CHANNEL", &dev.channel);
 
-        assert!(dev.identities_dir().ends_with("shared/identities"));
-        assert!(
-            dev.identities_dir().starts_with(&dev.shared_dir),
-            "a shared-by-default identities_dir lives under the global shared_dir"
-        );
+        assert!(dev.identities_dir().ends_with("state/identities"));
+        assert!(dev.identities_dir().starts_with(&dev.instance_dir));
+        assert!(!dev.identities_dir().starts_with(&dev.shared_dir));
         std::env::remove_var("AGENTMUX_CHANNEL");
     });
 }
 
 #[test]
-fn identities_dir_is_shared_when_channel_unset() {
-    // Conservative fallback: no AGENTMUX_CHANNEL in the process env
-    // at all (e.g. a bare `cargo test`/`cargo run` outside the
-    // launcher's from_env() chain) — stay global rather than guess.
+fn identities_dir_follows_the_mode_when_the_channel_env_is_unset() {
+    // No AGENTMUX_CHANNEL in the process env: the paths still know their channel from the mode, so a
+    // dev build keeps its own state.
     with_home_override(|_root| {
         clear_channel_env();
         std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
@@ -556,7 +545,7 @@ fn identities_dir_is_shared_when_channel_unset() {
         // AGENTMUX_CHANNEL deliberately left unset here, unlike the
         // non-stable-channel test above.
 
-        assert!(dev.identities_dir().ends_with("shared/identities"));
+        assert!(dev.identities_dir().ends_with("state/identities"));
     });
 }
 
@@ -592,10 +581,8 @@ fn identities_dir_is_per_channel_when_isolated_auth_explicitly_set() {
 }
 
 #[test]
-fn identities_dir_is_shared_when_isolated_auth_explicitly_disabled_on_non_stable_channel() {
-    // The escape hatch: AGENTMUX_ISOLATED_AUTH=0 overrides the new
-    // channel-based default back to global sharing, even on a
-    // non-stable channel.
+fn identities_dir_stays_the_channels_own_when_isolated_auth_is_disabled_on_a_non_stable_channel() {
+    // AGENTMUX_ISOLATED_AUTH=0 no longer shares anything: a non-stable channel's state is its own.
     with_home_override(|_root| {
         clear_channel_env();
         std::env::set_var("AGENTMUX_ISOLATED_AUTH", "0");
@@ -608,8 +595,54 @@ fn identities_dir_is_shared_when_isolated_auth_explicitly_disabled_on_non_stable
         .unwrap();
         std::env::set_var("AGENTMUX_CHANNEL", &dev.channel);
 
-        assert!(dev.identities_dir().ends_with("shared/identities"));
+        assert!(dev.identities_dir().ends_with("state/identities"));
         std::env::remove_var("AGENTMUX_CHANNEL");
+    });
+}
+
+#[test]
+fn two_channels_on_one_home_share_only_the_machine_wide_folder() {
+    // The guarantee of the isolation spec: `stable` and the headless service keep the shared folder
+    // as their state; every other channel has its own folder, and none of the three overlap.
+    with_home_override(|root| {
+        clear_channel_env();
+        let resolve = |channel: &str| {
+            std::env::set_var("AGENTMUX_CHANNEL", channel);
+            DataPaths::resolve("0.42.0", &RuntimeMode::Installed).unwrap()
+        };
+        let stable = resolve("stable");
+        let headless = resolve("headless");
+        let staging = resolve("staging");
+        let local = resolve("local-main-abc123-1");
+        std::env::remove_var("AGENTMUX_CHANNEL");
+
+        let shared = root.join("shared");
+        assert_eq!(stable.shared_dir, shared);
+        assert_eq!(stable.state_dir, shared, "stable's state is the folder it has always had");
+        assert_eq!(headless.state_dir, shared, "the headless service is stable's other half");
+        for other in [&staging, &local] {
+            assert_eq!(other.shared_dir, shared, "every channel sees the same machine-wide folder");
+            assert_eq!(other.state_dir, other.instance_dir.join("state"));
+            assert!(!other.state_dir.starts_with(&shared));
+            assert!(!other.identities_dir().starts_with(&shared));
+            assert!(!other.provider_auth_dir("claude").starts_with(&shared));
+        }
+        assert_ne!(staging.state_dir, local.state_dir);
+        assert!(!staging.state_dir.starts_with(&local.state_dir) && !local.state_dir.starts_with(&staging.state_dir));
+    });
+}
+
+#[test]
+fn the_exported_environment_carries_the_channels_state_folder() {
+    with_home_override(|_root| {
+        clear_channel_env();
+        std::env::set_var("AGENTMUX_CHANNEL", "staging");
+        let staging = DataPaths::resolve("0.42.0", &RuntimeMode::Installed).unwrap();
+        std::env::remove_var("AGENTMUX_CHANNEL");
+        let env = staging.to_env_vars();
+        let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| std::path::PathBuf::from(v));
+        assert_eq!(get("AGENTMUX_STATE_DIR"), Some(staging.state_dir.clone()));
+        assert_eq!(get("AGENTMUX_SHARED_DIR"), Some(staging.shared_dir.clone()));
     });
 }
 

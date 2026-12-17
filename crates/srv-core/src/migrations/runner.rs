@@ -23,6 +23,7 @@ use std::time::Instant;
 use crate::backend::storage::store::Store;
 use crate::registry::{resolve_agentmux_home, resolve_shared_store_path};
 
+use super::own_state::{back_up_if_pending, identity_store_beside, skip_if_reads_other_channels};
 use super::{MigrationContext, MigrationScope, REGISTRY};
 
 // ── Progress events (newline-delimited JSON → launcher reads these) ───────────
@@ -168,7 +169,7 @@ pub fn run_migrate_command(data_dir: &Path, dry_run: bool, list: bool, verify: b
 
 /// Return the store that tracks applied state for a migration of the given scope.
 /// Global migrations → shared store; Channel migrations → channel store.
-fn tracking_store<'a>(
+pub(super) fn tracking_store<'a>(
     scope: super::MigrationScope,
     shared: &'a Store,
     channel: Option<&'a Store>,
@@ -370,7 +371,7 @@ pub(super) fn apply_pending(
     data_dir: &Path,
     progress: Option<&ApplyProgress<'_>>,
 ) -> Result<ApplyOutcome, String> {
-    super::gate::refuse_on_real_home(regs, shared_store_path, &home.join("shared").join("identity-store.db"))?;
+    super::gate::refuse_on_real_home(regs, shared_store_path, &identity_store_beside(home, shared_store_path))?;
     if let Some(parent) = shared_store_path.parent() {
         if let Err(e) = std::fs::create_dir_all(parent) {
             return Err(format!("run_pending_migrations: create shared dir: {}", e));
@@ -402,14 +403,9 @@ pub(super) fn apply_pending(
             Ok::<_, String>((shared, channel))
         })?;
 
-    // Back up BEFORE the stores are opened: opening runs schema setup, which
-    // changes the files. The decision is the boot gate's read-only check.
     let channel_store_path = channel_db_dir.join("objects.db");
-    let identity_store_path = home.join("shared").join("identity-store.db");
-    if super::gate::pending_reason(regs, shared_store_path, &channel_store_path, &identity_store_path).is_some() {
-        super::backup::backup_stores(home, shared_store_path, data_dir)
-            .map_err(|e| format!("run_pending_migrations: backup failed: {}", e))?;
-    }
+    let identity_store_path = identity_store_beside(home, shared_store_path);
+    back_up_if_pending(regs, home, shared_store_path, data_dir)?;
     let (shared_store, channel_store) = open_stores_for_preview(shared_store_path, data_dir)
         .map_err(|e| format!("run_pending_migrations: {}", e))?;
     // Its schema setup too, here under the backup rather than in srv's startup.
@@ -435,6 +431,10 @@ pub(super) fn apply_pending(
     let mut applied = 0;
     for m in &pending {
         let t = Instant::now();
+        if skip_if_reads_other_channels(*m, &shared_store, channel_store.as_ref())? {
+            applied += 1;
+            continue;
+        }
         tracing::info!(id = m.id(), description = m.description(), "run_pending_migrations: applying");
         if let Some(p) = progress {
             (p.on_start)(m.id(), m.description());

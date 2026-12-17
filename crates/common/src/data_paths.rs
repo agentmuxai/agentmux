@@ -53,7 +53,7 @@ mod state_scope;
 
 pub use dir_links::{ensure_history_link, ensure_owner_only_dir, OwnerOnlyOutcome};
 pub use state_scope::{
-    keychain_name, owns_legacy_state, state_dir_env, user_state_root, CHANNEL_STATE_DIR, HEADLESS_CHANNEL, HOST_COORDINATION, STABLE_CHANNEL,
+    channel_state_is_own, keychain_name, owns_legacy_state, state_dir_env, user_state_root, CHANNEL_STATE_DIR, HEADLESS_CHANNEL, HOST_COORDINATION, STABLE_CHANNEL,
 };
 pub use isolation::{
     isolated_auth_enabled, isolated_auth_reason, isolated_settings_enabled, isolated_settings_reason,
@@ -242,7 +242,7 @@ impl DataPaths {
         let config_dir = instance_dir.join("config");
         let agents_dir = instance_dir.join("agents");
         let shared_dir = root.join("shared");
-        let state_dir = shared_dir.clone();
+        let state_dir = user_state_root(&shared_dir, &instance_dir, &channel);
 
         Ok(Self {
             home_dir: root,

@@ -61,7 +61,7 @@ pub fn resolve_shared_definitions_dir() -> Option<PathBuf> {
 /// regardless of isolation, and must call `resolve_state_root()`
 /// directly instead. See that module's comments.
 pub fn resolve_shared_store_path() -> Option<std::path::PathBuf> {
-    if agentmux_common::isolated_auth_enabled() {
+    if agentmux_common::isolated_auth_enabled() && !agentmux_common::channel_state_is_own() {
         if let Some(instance_dir) = std::env::var_os("AGENTMUX_INSTANCE_DIR") {
             if !instance_dir.is_empty() {
                 return Some(std::path::PathBuf::from(instance_dir).join("identity-store.db"));
@@ -151,7 +151,10 @@ pub fn resolve_identity_store_path() -> Option<std::path::PathBuf> {
 /// (the version's db dir) only when a bare run has no instance dir, so an
 /// isolated channel never falls back to the shared files.
 pub fn resolve_isolated_work_store_path(fallback_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    if !crate::registry::work_store::isolated_work_enabled() {
+    // A channel with state of its own works from the host's queue, unless it is bound to a gateway other than
+    // production: its boards, tasks and cloud-read consent then stay in a work store of its own.
+    let own_gateway = agentmux_common::channel_state_is_own() && !crate::muxbus::gateway::configured_is_production();
+    if !crate::registry::work_store::isolated_work_enabled() && !own_gateway {
         return None;
     }
     let dir = std::env::var_os("AGENTMUX_INSTANCE_DIR")
@@ -255,6 +258,9 @@ mod tests {
         std::env::remove_var("AGENTMUX_ISOLATED_WORK");
         std::env::remove_var("AGENTMUX_INSTANCE_DIR");
         std::env::remove_var("AGENTMUX_CHANNEL");
+        std::env::remove_var("AGENTMUX_STATE_DIR");
+        std::env::remove_var("AGENTMUX_SETTINGS_DIR");
+        std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
     }
 
     #[test]
@@ -614,6 +620,81 @@ mod tests {
         // path rather than returning None unnecessarily.
         let r = resolve_shared_store_path().unwrap();
         assert_eq!(r, PathBuf::from("/tmp/test-home/shared/store.db"));
+        clear();
+    }
+
+    /// A channel with its own state: the launcher's shared folder and a state folder beside the instance.
+    fn own_state(settings_text: Option<&str>) -> tempfile::TempDir {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        std::env::set_var("AGENTMUX_SHARED_DIR", root.join("shared"));
+        std::env::set_var("AGENTMUX_STATE_DIR", root.join("channels/staging/state"));
+        std::env::set_var("AGENTMUX_INSTANCE_DIR", root.join("channels/staging"));
+        std::env::set_var("AGENTMUX_CHANNEL", "staging");
+        std::env::set_var("AGENTMUX_SETTINGS_DIR", root.join("settings"));
+        std::fs::create_dir_all(root.join("settings")).unwrap();
+        if let Some(text) = settings_text {
+            std::fs::write(root.join("settings/settings.json"), text).unwrap();
+        }
+        tmp
+    }
+
+    #[test]
+    fn a_channel_with_its_own_state_keeps_user_state_out_of_the_shared_folder() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        let tmp = own_state(None);
+        let (shared, state) = (tmp.path().join("shared"), tmp.path().join("channels/staging/state"));
+        assert_eq!(resolve_state_root(), Some(state.clone()));
+        assert_eq!(resolve_host_root(), Some(shared.clone()));
+        assert_eq!(resolve_shared_store_path(), Some(state.join("store.db")));
+        assert_eq!(resolve_identity_store_path(), Some(state.join("identity-store.db")));
+        assert_eq!(resolve_shared_registry_dir(), Some(state.join("agents/registry")));
+        assert_eq!(resolve_shared_definitions_dir(), Some(state.join("agents/definitions")));
+        assert_eq!(resolve_shared_transcripts_dir(), Some(state.join("agents/transcripts")));
+        // What the machine shares is still the shared folder.
+        assert_eq!(resolve_shared_instances_dir(), Some(shared.join("instances")));
+        assert_eq!(resolve_shared_reactive_dir(), Some(shared.join("agents/reactive")));
+        assert_eq!(resolve_agentmux_home(), Some(tmp.path().to_path_buf()));
+        clear();
+    }
+
+    #[test]
+    fn a_channel_on_production_works_from_the_hosts_queue() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        let tmp = own_state(Some(r#"{ "cloud:gateway": "production" }"#));
+        assert_eq!(resolve_isolated_work_store_path(tmp.path()), None, "production: the host's queue");
+        std::fs::write(tmp.path().join("settings/settings.json"), "{}").unwrap();
+        assert_eq!(resolve_isolated_work_store_path(tmp.path()), None, "no setting means production");
+        clear();
+    }
+
+    #[test]
+    fn a_channel_bound_to_another_gateway_keeps_its_own_work_store() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        let tmp = own_state(Some(r#"{ "cloud:gateway": "staging" }"#));
+        assert_eq!(resolve_isolated_work_store_path(tmp.path()), Some(tmp.path().join("channels/staging/work-store.db")));
+        std::fs::write(tmp.path().join("settings/settings.json"), r#"{ "cloud:gateway": "https://gateway.example.org" }"#).unwrap();
+        assert_eq!(resolve_isolated_work_store_path(tmp.path()), Some(tmp.path().join("channels/staging/work-store.db")));
+        clear();
+        let tmp = own_state(None);
+        std::env::set_var("AGENTMUX_MUXBUS_REST_URL", "http://127.0.0.1:1");
+        assert!(resolve_isolated_work_store_path(tmp.path()).is_some(), "a local relay is not production");
+        clear();
+    }
+
+    #[test]
+    fn stable_with_the_shared_folder_as_its_state_is_not_an_own_state_channel() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::env::set_var("AGENTMUX_SHARED_DIR", tmp.path().join("shared"));
+        std::env::set_var("AGENTMUX_STATE_DIR", tmp.path().join("shared"));
+        assert!(!agentmux_common::channel_state_is_own());
+        assert_eq!(resolve_state_root(), resolve_host_root());
+        assert_eq!(resolve_shared_store_path(), Some(tmp.path().join("shared/store.db")));
         clear();
     }
 }

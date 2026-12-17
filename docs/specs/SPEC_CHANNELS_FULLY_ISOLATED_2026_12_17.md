@@ -355,5 +355,11 @@ Each slice reads its section 12 points first and corrects this spec in the same 
 ## 12. Not verified
 
 Not read to the end: whether any other browser profile path is shared; the macOS harness keychain item; which
-providers rotate refresh tokens; the headless service's exact use of `shared/`; the people tables' physical store
-(their module header says the identity store). The build slice that touches each of these starts by reading it.
+providers rotate refresh tokens; the people tables' physical store (their module header says the identity store).
+
+Read in slice 3: the headless service runs on a channel named `headless` unless told otherwise, so it keeps the shared
+folder as `stable` does. A migration that reads other channels' folders (the backfills from every sibling `objects.db`
+and from the machine's shared folder) is recorded as applied without running in a channel that keeps state of its own,
+since that channel starts empty.
+
+The build slice that touches each point not yet read starts by reading it.

@@ -89,6 +89,10 @@ impl Migration for M0034IdentityHistoryBackfill {
         "Link orphaned pre-fix per-channel identity history into the global shared tree"
     }
 
+    fn reads_other_channels(&self) -> bool {
+        true
+    }
+
     fn up(&self, ctx: &MigrationContext) -> Result<(), MigrationError> {
         let mut linked = 0usize;
         let mut failed = 0usize;

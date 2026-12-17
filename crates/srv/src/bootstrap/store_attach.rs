@@ -398,7 +398,7 @@ pub(super) fn adopt_earlier_auth(shared_store: &Option<Arc<Store>>, id_store: &A
     // themselves into the shared store, once and without touching the sources
     // (SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md). Only when this channel
     // really runs on the shared store; an isolated one never reads another's.
-    if !agentmux_common::isolated_auth_enabled() {
+    if !agentmux_common::isolated_auth_enabled() && !agentmux_common::channel_state_is_own() {
         if let (Some(ss), Some(path)) =
             (shared_store.as_ref(), registry::resolve_shared_store_path())
         {

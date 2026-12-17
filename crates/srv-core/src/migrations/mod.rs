@@ -104,6 +104,9 @@ pub mod backup;
 pub mod gate;
 pub mod prepare;
 pub mod runner;
+mod own_state;
+#[cfg(test)]
+mod own_state_tests;
 pub mod schema_probe;
 #[cfg(test)]
 mod additive_guard_tests;
@@ -226,6 +229,13 @@ pub trait Migration: Send + Sync {
     fn scope(&self) -> MigrationScope;
     fn description(&self) -> &'static str;
     fn up(&self, ctx: &MigrationContext) -> Result<(), MigrationError>;
+
+    /// Whether `up` reads the other channels' folders and stores on this machine (a backfill from every sibling
+    /// `objects.db`, or from the machine's shared folder). A channel with state of its own starts empty and takes
+    /// nothing from another channel, so the runner records such a migration as applied without running it.
+    fn reads_other_channels(&self) -> bool {
+        false
+    }
 
     /// Post-condition check for an APPLIED migration. Must be read-only and
     /// cheap (a handful of queries / `exists()` calls) — it runs from a CLI

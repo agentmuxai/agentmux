@@ -189,6 +189,19 @@ pub fn settings_changed(setting: Option<&str>) {
     s.refused = refused;
 }
 
+/// Whether the gateway this run will use is production, read from the environment and `settings.json` before srv's
+/// settings are loaded (the work store is chosen first). The environment override counts as a gateway of its own; a
+/// setting that is not a gateway reads as production, as [`init`] treats it.
+pub fn configured_is_production() -> bool {
+    if env_override().is_some() {
+        return false;
+    }
+    let dir = crate::backend::config_watcher_fs::resolve_settings_dir();
+    let read = crate::backend::wconfig::read_settings_file(&dir.join(crate::backend::wconfig::SETTINGS_FILE));
+    let text = read.settings.extra.get(SETTING_KEY).and_then(serde_json::Value::as_str);
+    Gateway::parse(text.unwrap_or("")).map(|g| g.is_production()).unwrap_or(true)
+}
+
 /// The environment override, when one is set.
 fn env_override() -> Option<String> {
     std::env::var(ENV_VAR).ok().filter(|v| !v.is_empty())
