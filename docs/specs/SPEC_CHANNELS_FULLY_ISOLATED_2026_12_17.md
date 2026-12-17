@@ -1,7 +1,7 @@
 # SPEC: Channels fully isolated: nothing shared between channels, one explicit import instead
 
 **Date:** 2026-12-17
-**Status:** active. Approved with the decisions in section 10 as recommended. Build in slices (section 11); nothing built yet.
+**Status:** active. Approved with the decisions in section 10 as recommended. Build in slices (section 11); slice 1 in #10369.
 **Author:** Mirin
 **Supersedes, if approved:** `SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md` (the shared-auth default) and the
 cross-channel half of `SPEC_CROSS_CHANNEL_AGENT_PERSISTENCE_2026-06-13.md`.
