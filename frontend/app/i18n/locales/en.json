@@ -5099,6 +5099,7 @@
     "seatFormat.theOperator": "the operator",
     "seatFormat.otherMachine": "an agent on another machine",
     "seatFormat.reportsTo": "reports to {{name}}",
+    "seatFormat.noSeat": "No seat",
     "toolStatus.awaitingApproval": "awaiting approval",
     "toolStatus.awaitingAnswer": "awaiting answer",
     "toolStatus.ok": "ok",

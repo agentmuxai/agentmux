@@ -65,6 +65,42 @@ export function seatBadgeText(seat: Pick<SeatSummary, "role" | "qualifier">): st
     return qualifier ? `${roleLabel(seat.role)} · ${qualifier}` : roleLabel(seat.role);
 }
 
+/** How many words of an area stand in for it when nobody set a shorter qualifier. */
+const SPECIALTY_WORDS = 4;
+
+/** The first clause of an area, at most four words: "Deploys and releases, the updater" is "Deploys and releases". */
+function shortArea(area: string | null | undefined): string | null {
+    const clause = area?.trim().split(/[,;.]/)[0]?.trim() ?? "";
+    if (!clause) return null;
+    const words = clause.split(/\s+/);
+    return words.length <= SPECIALTY_WORDS ? clause : words.slice(0, SPECIALTY_WORDS).join(" ");
+}
+
+/**
+ * The specialty in a few words: the qualifier when one is set, otherwise a short form of the area.
+ * Null when the seat names neither.
+ */
+export function specialtyLabel(seat: Pick<SeatSummary, "qualifier" | "area">): string | null {
+    const qualifier = seat.qualifier?.trim();
+    return qualifier || shortArea(seat.area);
+}
+
+/**
+ * The words beside the role badge. The badge already shows a qualifier, so this is the short area
+ * only when there is no qualifier, and null when that would repeat the badge or there is no area.
+ */
+export function specialtyBesideBadge(seat: Pick<SeatSummary, "qualifier" | "area">): string | null {
+    if (seat.qualifier?.trim()) return null;
+    return shortArea(seat.area);
+}
+
+/** The full area for a hover, when it says more than the few words already on screen. */
+export function specialtyTitle(seat: Pick<SeatSummary, "qualifier" | "area">): string | undefined {
+    const area = seat.area?.trim();
+    if (!area || specialtyBesideBadge(seat) === area) return undefined;
+    return area;
+}
+
 /** Who the agent reports to: "the operator", the lead's name, or a lead this machine can't name. */
 export function leadName(lead: SeatLead | null | undefined): string {
     if (!lead) return t("seatFormat.theOperator");
