@@ -49,8 +49,12 @@ use std::path::{Path, PathBuf};
 
 mod dir_links;
 mod isolation;
+mod state_scope;
 
 pub use dir_links::{ensure_history_link, ensure_owner_only_dir, OwnerOnlyOutcome};
+pub use state_scope::{
+    keychain_name, owns_legacy_state, user_state_root, CHANNEL_STATE_DIR, HEADLESS_CHANNEL, HOST_COORDINATION, STABLE_CHANNEL,
+};
 pub use isolation::{
     isolated_auth_enabled, isolated_auth_reason, isolated_settings_enabled, isolated_settings_reason,
     IsolatedAuthReason, IsolatedSettingsReason,
