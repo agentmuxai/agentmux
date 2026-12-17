@@ -45,7 +45,7 @@ pub fn pointer_note(file: &str, text: &str, receiver_name: &str, receiver_note: 
 }
 
 /// What the pointers of a pass came to.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Planned {
     /// The operations to add to the pass.
     pub ops: Vec<DreamOp>,
