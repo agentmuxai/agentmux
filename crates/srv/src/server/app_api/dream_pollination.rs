@@ -48,8 +48,9 @@ fn row(state: &AppState, o: &Offer) -> Value {
 
 /// The entries a lessons pass proposed for Global Memory (`memory::pollination_global`), newest first, at most `limit`: one row per
 /// proposed entry with its Global dream's id and state, so the tab can say what waits for a person and what became of the rest.
+/// The newest Global dreams are read whole, whether or not they are proposals, and the rows are cut to `limit` after.
 fn proposals(state: &AppState, limit: usize) -> Result<Vec<Value>, String> {
-    let dreams = state.id_store.dream_list(Some(memory_kind::GLOBAL), None, None, limit).map_err(|e| format!("pollination: {e}"))?;
+    let dreams = state.id_store.dream_list(Some(memory_kind::GLOBAL), None, None, MAX_OFFERS).map_err(|e| format!("pollination: {e}"))?;
     let mut rows = Vec::new();
     for d in dreams.iter().filter(|d| d.trigger_kind == trigger::LESSONS) {
         for o in state.id_store.dream_ops(&d.id).map_err(|e| format!("pollination: {e}"))?.iter() {
