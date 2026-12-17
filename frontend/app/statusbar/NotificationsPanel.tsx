@@ -15,7 +15,7 @@ import { durableLabelKey, parseDurableAction, type DurableAction, runDurableActi
 import { PlaceText } from "@/element/PlaceLink";
 import { formatRelativeTime } from "@/util/format-time";
 import type { NotificationRow } from "@/types/rpc/NotificationRow";
-import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import {
     clearHistory,
     filterRows,
@@ -27,7 +27,7 @@ import {
     setHistoryPanelOpen,
     type HistoryFilter,
 } from "./notification-history-view";
-import { liveTargets } from "./durable-lookup";
+import { checkPaneTargets, liveTargets } from "./durable-lookup";
 
 /** A row older than this shows its date, not "N days ago" (as a toast does). */
 const AGO_DAYS = 7;
@@ -137,6 +137,14 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
     onCleanup(() => {
         setHistoryPanelOpen(false);
         void markHistoryRead();
+    });
+    // A row that names a pane asks srv once whether it is still there; an answer of "gone" hides the row's button.
+    createEffect(() => {
+        const panes = historyRows().flatMap((r) => {
+            const a = parseDurableAction(r.action);
+            return a?.kind === "open-pane" ? [a.blockId] : [];
+        });
+        if (panes.length > 0) void checkPaneTargets(panes);
     });
     const shown = createMemo(() => filterRows(historyRows(), filter()));
     const unread = () => historyRows().filter((r) => r.state === "unread").length;

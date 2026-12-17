@@ -29,7 +29,7 @@ vi.mock("@/app/notification/durable-action", async (orig) => ({
     ...(await orig<typeof import("@/app/notification/durable-action")>()),
     runDurableAction: (...a: unknown[]) => d.run(...a),
 }));
-vi.mock("./durable-lookup", () => ({ liveTargets: { paneExists: (id: string) => d.panes.has(id), agentExists: () => true } }));
+vi.mock("./durable-lookup", () => ({ checkPaneTargets: async () => {}, liveTargets: { paneExists: (id: string) => d.panes.has(id), agentExists: () => true } }));
 
 import { notificationsTip, NotificationsStatus } from "./NotificationsStatus";
 import { sourceLabel, whenText } from "./NotificationsPanel";
