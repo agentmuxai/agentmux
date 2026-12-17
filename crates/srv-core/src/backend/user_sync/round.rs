@@ -120,6 +120,7 @@ impl Round {
             Refused::Fork { .. } => "fork",
             Refused::Held => "held",
             Refused::Floor { .. } => "floor",
+            Refused::Capped { .. } => "capped",
         };
         if !self.refused.iter().any(|r| r == name) {
             self.refused.push(name.to_string());

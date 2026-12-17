@@ -571,3 +571,21 @@ fn a_peer_that_holds_fewer_of_a_machines_records_never_lets_go_of_what_another_p
     assert!(!log::is_held(&a.conn, COLLECTION).unwrap(), "let go once it holds as many as any peer showed");
     assert_eq!(a.write("card", "three", NOW + 5).header.seq, 3);
 }
+
+#[test]
+fn what_an_origin_may_leave_void_in_a_collection_is_capped_and_the_rest_is_refused_by_name() {
+    let mut a = machine("a", 1);
+    let b = machine("b", 2);
+    let written: Vec<Record> = (0..log::MAX_VOID_RECORDS + 2).map(|i| a.write("card", &format!("v{i}"), NOW + i)).collect();
+    // The collection moved to the next epoch, with nothing of a's named: everything a wrote at the old one is beyond its end.
+    log::set_epoch(&b.conn, COLLECTION, 1, &Vector::from([("a".to_string(), 0)])).unwrap();
+    let all = pins(&[&a, &b]);
+    let mut clock = Clock::new("b");
+    for rec in written.iter().take(log::MAX_VOID_RECORDS as usize) {
+        assert_eq!(log::apply_remote(&b.conn, rec, &all, &mut clock, NOW + 100, &NewestWins).unwrap(), Outcome::Void, "kept apart, changing nothing");
+    }
+    let over = &written[log::MAX_VOID_RECORDS as usize];
+    assert_eq!(refused(log::apply_remote(&b.conn, over, &all, &mut clock, NOW + 100, &NewestWins)), Refused::Capped { origin: "a".into() });
+    assert_eq!(b.state("card"), None, "none of them took the place of a record's state");
+    assert_eq!(log::vector(&b.conn, COLLECTION).unwrap().get("a").copied(), Some(log::MAX_VOID_RECORDS as u64), "the one refused is not held");
+}

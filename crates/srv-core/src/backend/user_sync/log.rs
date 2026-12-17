@@ -103,7 +103,19 @@ pub enum Refused {
     Held,
     /// A peer's floor for an origin claims more of its records than this machine holds or was sent: not used, and recorded.
     Floor { origin: String },
+    /// An origin has left as many records as a collection keeps of it apart (void, written after the others had stopped at an old key epoch)
+    /// as it may, by count or by size: no more are kept.
+    Capped { origin: String },
 }
+
+/// The most records one origin may have in a collection that are void: written at an old key epoch beyond the end the membership change named
+/// for it, kept so its sequence stays unbroken and changing nothing. Small under test.
+#[cfg(not(test))]
+pub const MAX_VOID_RECORDS: i64 = 2000;
+#[cfg(test)]
+pub const MAX_VOID_RECORDS: i64 = 3;
+/// The most bytes of them.
+pub const MAX_VOID_BYTES: i64 = 16 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum SyncError {
@@ -721,6 +733,9 @@ pub fn apply_remote_floored(
         super::floor::raise_floor(conn, &h.collection, &h.origin, h.seq - 1)?;
     }
     if void {
+        if void_is_full(conn, &h.collection, &h.origin, h.size as i64)? {
+            return Err(Refused::Capped { origin: h.origin.clone() }.into());
+        }
         // Its date is checked as any record's is, but not taken in: a record that changes nothing must not move this
         // machine's clock (its next writes would be refused as ahead by the others).
         clock.clone().observe(&h.version, now_ms).map_err(Refused::Skew)?;
@@ -743,6 +758,18 @@ pub fn apply_remote_floored(
         Merge::KeptLocal => Outcome::KeptLocal,
         Merge::Conflict { .. } => Outcome::Conflict,
     })
+}
+
+/// Whether `origin` has as many void records in the collection as it may, or this one of `size` bytes would take it over the bytes it may.
+fn void_is_full(conn: &Connection, collection: &str, origin: &str, size: i64) -> rusqlite::Result<bool> {
+    let (count, bytes): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(l.size), 0) FROM db_sync_log l
+         WHERE l.collection = ?1 AND l.origin = ?2 AND l.epoch < (SELECT epoch FROM db_sync_collections WHERE id = ?1)
+           AND l.seq > COALESCE((SELECT last_seq FROM db_sync_epoch_cut c WHERE c.collection = ?1 AND c.origin = l.origin AND c.epoch = l.epoch), -1)",
+        params![collection, origin],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(count >= MAX_VOID_RECORDS || bytes + size > MAX_VOID_BYTES)
 }
 
 /// What a peer lacks: the records after the sequences in `vector`, per origin, at most `limit`, oldest version first.
