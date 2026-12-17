@@ -191,8 +191,19 @@ pub fn settings_changed(setting: Option<&str>) {
 
 /// Whether the gateway this run will use is production, read from the environment and `settings.json` before srv's
 /// settings are loaded (the work store is chosen first). The environment override counts as a gateway of its own; a
-/// setting that is not a gateway reads as production, as [`init`] treats it.
+/// setting that is not a gateway reads as production, as [`init`] treats it. Read once per run, like the gateway itself:
+/// a change in the file applies when srv starts again, so the work store and its media folder never disagree.
 pub fn configured_is_production() -> bool {
+    #[cfg(not(test))]
+    {
+        static AT_START: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *AT_START.get_or_init(read_configured_is_production)
+    }
+    #[cfg(test)]
+    read_configured_is_production()
+}
+
+fn read_configured_is_production() -> bool {
     if env_override().is_some() {
         return false;
     }
