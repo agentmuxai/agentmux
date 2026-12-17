@@ -106,6 +106,8 @@ States: `offered`, `accepted` (kept as a new note), `merged` (folded into an exi
 
 **6.5 Undo is one step for both sides.** Undoing the receiver's `keep` or `merge` removes or restores that note and sets the offer `undone`. If the offer was a `hand over` and the source already holds only a pointer, the undo is offered **together** with restoring the source's fact (one button, two operations, both recorded), so no sequence of undos can leave a pointer to a fact that is gone. Undoing the source's pointer alone restores the source's fact and leaves the receiver's copy: a share.
 
+*As built (P1d, the hard rule; `memory/pollination_hold.rs`).* With the setting on, srv works out before each pass of a personal memory which of its notes were offered for hand over (intent `hand_over`, a fact, offer still open, kept or merged, not declined, expired, withdrawn or undone) and are not held yet by a receiver: a note counts as held when some receiver kept or merged it and that receiver's note, read from its folder now, still contains the offered text (§6.1, `may_drop`). After the pass's other checks, an operation that would remove such a note, merge it away, or rewrite it so that the offered text is gone is dropped, with the reason in the pass's entry; the model is never asked. Anything else in the pass stands. When the offers cannot be read the rule fails closed: no note may be dropped and a rewrite must keep all it says. A declined offer frees the note. The pointer srv writes after the receipt, and the undo that restores the source's fact together with the receiver's, come next.
+
 ## 7. What the person sees
 
 The same Dreams section, with nothing new to approve.

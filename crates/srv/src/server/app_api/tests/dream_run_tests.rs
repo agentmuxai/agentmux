@@ -691,6 +691,44 @@ mod offers {
         assert_eq!((got.state.as_str(), got.outcome_reason.as_str()), (ostate::DECLINED, "not mine"));
     }
 
+    #[tokio::test]
+    async fn a_note_offered_for_hand_over_is_not_dropped_by_its_own_pass_until_a_receiver_holds_it() {
+        let (_tmp, state) = seeded();
+        let n = NewOffer {
+            source_agent: AGENT,
+            receiver_agent: "rcv",
+            source_note: "tests__conflict_ab12.md",
+            source_version: "v1",
+            text: "---\nname: tests\ndescription: the tests\nmetadata:\n  type: project\n---\nRun cargo tests one at a time.\n",
+            kind: kind::FACT,
+            intent: intent::HAND_OVER,
+            reason: "fits",
+            source_dream_id: "sp1",
+            source_op_id: "",
+            now_ms: NOW,
+        };
+        let Placed::Placed(offer) = state.id_store.offer_place(&n).unwrap() else { panic!("not placed") };
+        let ops_of_all = |state: &AppState| -> usize {
+            let dreams = state.id_store.dream_list(None, Some(AGENT), None, 10).unwrap();
+            dreams.iter().map(|d| state.id_store.dream_ops(&d.id).unwrap().len()).sum()
+        };
+        let settings = Settings { pollination: true, ..on() };
+        pass_prompt(&state, &settings, remove_conflict_copy()).await;
+        let dreams = state.id_store.dream_list(None, Some(AGENT), None, 10).unwrap();
+        assert_eq!(ops_of_all(&state), 0, "the removal of a note nobody holds yet is dropped");
+        assert!(dreams[0].caps_hit.contains("tests__conflict_ab12.md: this note was offered to be handed over"), "{}", dreams[0].caps_hit);
+        // Once the receiver has refused it the fact is the source's again, and the same removal stands.
+        state.id_store.dream_move(&dreams[0].id, dstate::READY, dstate::REJECTED, "", "person", NOW).unwrap();
+        assert!(state.id_store.offer_move(&offer.id, ostate::DECLINED, &Default::default(), NOW).unwrap());
+        pass_prompt(&state, &settings, remove_conflict_copy()).await;
+        assert_eq!(ops_of_all(&state), 1);
+        // Switched off, nothing is held.
+        let (_tmp2, state2) = seeded();
+        state2.id_store.offer_place(&n).unwrap();
+        pass_prompt(&state2, &on(), remove_conflict_copy()).await;
+        assert_eq!(ops_of_all(&state2), 1);
+    }
+
     #[test]
     fn the_setting_reads_as_a_switch_that_is_off_unless_set() {
         assert!(!settings_from_extra(&Default::default()).pollination);
