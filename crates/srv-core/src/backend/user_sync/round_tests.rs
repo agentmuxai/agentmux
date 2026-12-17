@@ -519,6 +519,7 @@ fn a_machine_restored_from_a_backup_takes_back_its_own_records_before_it_writes_
     b.conn.execute("DELETE FROM db_sync_state WHERE collection = ?1 AND origin = ?2", rusqlite::params![C, b.id]).unwrap();
     let r = round(&mut b, &mut a);
     assert!(r.rewound && r.ended == Ended::Synced);
+    assert_eq!(r.taken_back, 2, "the round says how many of its own records it took back");
     assert_eq!(b.vector(C).get(&b.id), a.vector(C).get(&b.id), "its own records are taken back");
     assert!(!log::is_held(&b.conn, C).unwrap(), "and its writes are let go once none is left to take");
     let next = b.write(C, "task.3", "three");

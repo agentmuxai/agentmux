@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::{VaultInfoRow, PERSONAL_VAULT};
 
-use super::sharing_history::{self, ForkLine, HeldLine, HistoryLine, SyncLine};
+use super::sharing_history::{self, ForkLine, HeldLine, HistoryLine, RestoredLine, SyncLine};
 use super::{record, PERSON};
 
 const MAX_NAME: usize = 60;
@@ -62,6 +62,10 @@ pub struct VaultSharing {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub held: Option<HeldLine>,
+    // This machine looked restored from a backup, and a round took back the records of its own it had lost.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub restored: Option<RestoredLine>,
     // Machines whose records this machine refused: each was for a place its log already held another record for.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -229,10 +233,11 @@ fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) ->
     let removed = me.is_some_and(|me| super::sharing_remove::was_removed(&conn, &s.collection, me));
     let history = Some(sharing_history::lines(&conn, &s.collection)).filter(|lines| !lines.is_empty());
     let held = me.and_then(|me| sharing_history::held_line(&conn, &s.collection, me, &names));
+    let restored = sharing_history::restored_line(&s.collection, agentmux_common::time::now_ms(), &names);
     let forks = Some(sharing_history::fork_lines(&conn, &s.collection, &names)).filter(|lines| !lines.is_empty());
     let sync = sharing_history::sync_line(&s.collection, agentmux_common::time::now_ms());
     let rejoining = removed && super::sharing_rejoin::is_asking(&conn, &s.collection);
-    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, forks, history, joins: Vec::new(), machines, removed, rejoining, sync }
+    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, restored, forks, history, joins: Vec::new(), machines, removed, rejoining, sync }
 }
 
 fn clean_name(store: &Store, name: &str, besides: Option<&str>) -> Result<String, String> {

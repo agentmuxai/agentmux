@@ -94,13 +94,16 @@ pub struct Round {
     pub refused: Vec<String>,
     /// The peer holds more of this machine's own records than this machine does: it looks restored from a backup.
     pub rewound: bool,
+    /// For a round that found this machine restored from a backup, how many of its own records it took back from the peer: the ones the log
+    /// holds now above what it held when the round began (a version the others had let go of is not among them).
+    pub taken_back: u64,
     /// How many changes the peer's last answer showed that this machine had not taken when the round's pulls ended.
     pub behind: u64,
 }
 
 impl Round {
     fn new() -> Round {
-        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), rewound: false, behind: 0 }
+        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), rewound: false, taken_back: 0, behind: 0 }
     }
 
     fn end(mut self, ended: Ended) -> Round {
@@ -157,6 +160,16 @@ fn removed_by(entries: &[Entry], me: &str) -> Option<String> {
 /// [`Session::with`], its failure as the end of the round.
 fn lent<S: Session, R>(s: &mut S, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, Ended> {
     s.with(f).map_err(Ended::Failed)
+}
+
+/// The highest sequence this machine holds of its own records.
+fn own_held<S: Session>(s: &mut S, collection: &str) -> Result<u64, Ended> {
+    lent(s, |ctx| log::own_held(ctx.conn, collection, ctx.me.id))?.map_err(db)
+}
+
+/// How many of this machine's own records it holds above the sequence `above`.
+fn own_taken<S: Session>(s: &mut S, collection: &str, above: u64) -> Result<u64, Ended> {
+    lent(s, |ctx| log::own_taken(ctx.conn, collection, ctx.me.id, above))?.map_err(db)
 }
 
 /// Holds this machine's writes to the collection while `theirs` (a peer's vector) has more of its own records than it does, and lets
@@ -457,6 +470,10 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
     };
     // A peer that holds more of this machine's own records than it does: this machine's writes to the collection wait until it has
     // taken them back (a write now would reuse a sequence the peers hold).
+    let held_before = match own_held(s, collection) {
+        Ok(n) => n,
+        Err(ended) => return out.end(ended),
+    };
     out.rewound = match settle_hold(s, collection, &held.vector) {
         Ok(rewound) => rewound,
         Err(ended) => return out.end(ended),
@@ -469,6 +486,9 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         out.behind = behind_by(s, collection, &held.vector)?;
         // What the peer held of this machine's own records is taken now: its writes are let go again when none is left to take.
         settle_hold(s, collection, &held.vector)?;
+        if out.rewound {
+            out.taken_back = own_taken(s, collection, held_before)?;
+        }
         // After the pull: what the others wrote to the same record meanwhile is then in its state, and a write this
         // machine made that it no longer is the state of is not written again over it.
         reissue(s, collection, &mut out)?;

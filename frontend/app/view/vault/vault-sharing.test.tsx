@@ -319,6 +319,21 @@ describe("how this computer stands with the others", () => {
         expect(document.querySelector(".vault-arrival-card")).toBeNull();
     });
 
+    it("says how many of its own earlier changes a restore took back and from which machine, and nothing when there was none", () => {
+        setVaults([withSharing({ restored: { count: 4, by: "studio-pc" } })]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        const line = document.querySelector('[data-state="restored"]')!;
+        expect(line.textContent).toBe("This computer looked restored from a backup of Work and took back 4 of its own earlier changes from studio-pc.");
+        cleanup();
+        setVaults([withSharing({ restored: { count: 1, by: "" } })]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(document.querySelector('[data-state="restored"]')!.textContent).toBe("This computer looked restored from a backup of Work and took back 1 of its own earlier changes.");
+        cleanup();
+        setVaults([withSharing({})]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(document.querySelector('[data-state="restored"]')).toBeNull();
+    });
+
     it("names each machine whose records were refused and how many, and says nothing when none were", () => {
         setVaults([withSharing({ forks: [{ machine: "studio-pc", count: 1 }, { machine: "desk", count: 4 }] })]);
         render(() => <VaultSharingSection vaultId="vault-w" />);

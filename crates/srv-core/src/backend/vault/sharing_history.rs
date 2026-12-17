@@ -53,6 +53,16 @@ pub struct HeldLine {
     pub by: String,
 }
 
+/// This machine looked restored from a backup, and a round took back the records of its own that it had lost.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct RestoredLine {
+    // How many of its own records it took back.
+    pub count: u32,
+    // The machine they came from, by name; empty when it is not known.
+    pub by: String,
+}
+
 /// Records a machine sent that this machine refused: each was for a place its log already held another record for.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -114,6 +124,13 @@ pub fn sync_line(collection: &str, now_ms: i64) -> Option<SyncLine> {
         Line::Behind { by, at_ms } => SyncLine { state: "behind".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms },
         Line::Unreachable { at_ms } => SyncLine { state: "unreachable".into(), behind: 0, at: at_ms },
     })
+}
+
+/// The restore a round put right lately: how many of this machine's own records it took back, and from which machine, by name from `names`.
+pub fn restored_line(collection: &str, now_ms: i64, names: &[(String, String)]) -> Option<RestoredLine> {
+    let r = status::restored(collection, now_ms)?;
+    let by = names.iter().find(|(id, _)| *id == r.by).map(|(_, name)| name.clone()).unwrap_or_default();
+    Some(RestoredLine { count: u32::try_from(r.count).unwrap_or(u32::MAX), by })
 }
 
 /// Whether this machine (`me`) holds its writes to `collection` for records of its own it is still missing, and how many. `names` are the

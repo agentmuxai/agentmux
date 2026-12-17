@@ -174,6 +174,23 @@ function RefusedLines(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.E
     );
 }
 
+/** A round found this computer restored from a backup and took back the changes of its own that it had lost: how many, and from whom. */
+function RestoredLine(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.Element {
+    return (
+        <Show when={props.sharing.restored}>
+            {(restored) => (
+                <p class="vault-sync-line warden-manager-dim" data-state="restored">
+                    {t("vault.sharing.restoredBody", {
+                        count: restored().count,
+                        name: arrivedName(props.vault.name),
+                        from: restored().by ? t("vault.sharing.restoredFrom", { machine: restored().by }) : "",
+                    })}
+                </p>
+            )}
+        </Show>
+    );
+}
+
 /** This computer's changes to the Vault wait for records of its own that another computer still holds: how many, who shows them, and the way
  *  out, which is the removal from another computer that is already there. */
 function HeldNotice(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.Element {
@@ -249,6 +266,7 @@ function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
                         <SyncLine sharing={sharing()} />
                         <RefusedLines vault={props.vault} sharing={sharing()} />
                         <HeldNotice vault={props.vault} sharing={sharing()} />
+                        <RestoredLine vault={props.vault} sharing={sharing()} />
                     </Show>
                     <Show when={!sharing().removed && sharing().machines.length > 1}>
                         <p class="warden-manager-dim">{t("vault.sharing.machines", { name: arrivedName(props.vault.name) })}</p>
