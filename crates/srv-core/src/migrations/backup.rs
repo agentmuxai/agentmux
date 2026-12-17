@@ -23,7 +23,7 @@ fn backup_stores_to(home: &Path, shared_store_path: &Path, data_dir: &Path, skip
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let identity_store = super::runner::identity_store_beside(home, shared_store_path);
+    let identity_store = super::own_state::identity_store_beside(home, shared_store_path);
     let state = identity_store.parent().map(Path::to_path_buf).unwrap_or_else(|| home.join("shared"));
     let backup_dir = state.join("backups").join(format!("pre-migration-{}-{}", version, ts));
     std::fs::create_dir_all(&backup_dir)?;
