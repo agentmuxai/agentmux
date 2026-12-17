@@ -47,6 +47,13 @@ pub struct AssistantRow {
     pub created_at: i64,
     #[ts(type = "number | null")]
     pub last_used_at: Option<i64>,
+    // The lead agent that answers it (its name), or none while no leader is chosen.
+    pub leader: Option<String>,
+    // `abuse` when AgentMux Cloud paused it for repeated refused calls (it resumes by itself); none for a pause the person made.
+    pub paused_for: Option<String>,
+    // Seconds since 1970: when that pause ends.
+    #[ts(type = "number | null")]
+    pub paused_until: Option<i64>,
     // The slug of the board it works from.
     pub board: String,
     // The scopes an agent asked for on the person's behalf and that wait for the person's answer.
@@ -334,7 +341,7 @@ fn mint_body(ask: &AssistantMintReq) -> Result<Value, String> {
     Ok(json!({ "name": name, "vendor": vendor, "scopes": scopes }))
 }
 
-fn row_of(e: &Entry) -> AssistantRow {
+fn row_of(e: &Entry, leader: Option<String>) -> AssistantRow {
     AssistantRow {
         id: e.id.clone(),
         name: e.name.clone(),
@@ -343,6 +350,9 @@ fn row_of(e: &Entry) -> AssistantRow {
         scopes: e.scopes.clone(),
         created_at: e.created_at,
         last_used_at: e.last_used_at,
+        leader,
+        paused_for: e.paused_for.clone(),
+        paused_until: e.paused_until,
         board: e.board_slug(),
         wanted: wanted_of(&e.id),
         public_only: e.public_only(),
@@ -356,7 +366,7 @@ pub(crate) async fn list(state: &AppState, refresh: bool) -> Result<AssistantLis
     if refresh {
         crate::muxbus::assistant_wake::notifier().notify_one();
     }
-    let assistants = list_entries(state).await?.iter().map(row_of).collect();
+    let assistants = list_entries(state).await?.iter().map(|e| row_of(e, super::leader::leader_of(state, &e.id))).collect();
     Ok(AssistantList { mcp_url: format!("{}/api/assistant/mcp", crate::muxbus::gateway::rest_base_url().trim_end_matches('/')), assistants })
 }
 
@@ -565,6 +575,17 @@ mod tests {
     }
 
     #[test]
+    fn a_row_carries_the_leader_and_why_cloud_paused_it() {
+        let mut e = Entry { id: "conn_RowTest1234".into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: "paused".into(), created_at: 1, last_used_at: None, paused_for: Some("abuse".into()), paused_until: Some(900) };
+        let row = row_of(&e, Some("Lead".into()));
+        assert_eq!((row.leader.as_deref(), row.paused_for.as_deref(), row.paused_until), (Some("Lead"), Some("abuse"), Some(900)));
+        e.paused_for = None;
+        e.paused_until = None;
+        let own = row_of(&e, None);
+        assert_eq!((own.leader, own.paused_for, own.paused_until), (None, None, None), "a pause the person made says nothing of abuse");
+    }
+
+    #[test]
     fn what_is_known_of_a_minted_token_never_prints_it() {
         let made = AssistantMinted { id: "conn_x".to_string(), token: "amct_secretsecretsecret".to_string(), expires_at: 1 };
         let shown = format!("{made:?}");
@@ -591,7 +612,7 @@ mod tests {
     // The commands of the window and the Assistants tool run through these functions, so what an agent may and may not do
     // is proved here, with Cloud standing in: what is posted to it is what would change.
     fn connection(scopes: &[&str]) -> Entry {
-        Entry { id: "conn_ManageTest1".into(), name: "Claude".into(), vendor: "claude".into(), scopes: s(scopes), status: "active".into(), created_at: 0, last_used_at: None }
+        Entry { id: "conn_ManageTest1".into(), name: "Claude".into(), vendor: "claude".into(), scopes: s(scopes), status: "active".into(), created_at: 0, last_used_at: None, paused_for: None, paused_until: None }
     }
 
     fn with_cloud(entries: Vec<Entry>) {
