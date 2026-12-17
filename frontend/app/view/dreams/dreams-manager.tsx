@@ -7,11 +7,19 @@
 // one reverted. The record is the person's, so srv hands it to the AgentMux window only.
 // reactive-coverage: one-shot nothing in srv announces a change of the record yet (the runner is not built); the list is read each time the section is opened, Load more continues it, and a decision made here updates its own row
 
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { Button, EmptyState, Notice, PaneBody, PaneScroll, Pill, SectionHeader } from "@/app/element/ui";
+import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { Button, EmptyState, Notice, PaneBody, PaneScroll, Pill } from "@/app/element/ui";
 import { formatLocale, t } from "@/app/i18n/i18n";
-import { RpcApi } from "@/app/store/rpc-api";
+import { RpcApi, type AgentDefinition } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import {
+    MEMORY_DREAMS_GROUP_KEY,
+    MEMORY_SECTION_KEY,
+    memoryDreamsGroupOf,
+    type MemoryDreamsGroup,
+    type MemorySection,
+} from "@/app/store/section-panes";
+import type { SectionPaneModel } from "@/app/view/section-pane/section-pane";
 import type { DreamDecisionResult } from "@/types/rpc/DreamDecisionResult";
 import type { DreamGetResult } from "@/types/rpc/DreamGetResult";
 import type { DreamOpView } from "@/types/rpc/DreamOpView";
@@ -46,7 +54,10 @@ import {
     TRIGGERS,
     usdText,
 } from "./dreams-model";
-import { DreamControls } from "./dreams-controls";
+import { DreamPassControls, DreamTopControls } from "./dreams-controls";
+import { DreamMetricsManager } from "./dream-metrics-manager";
+import { DreamsGroup } from "./dreams-group";
+import { HistoryLayerManager } from "./history-layer-manager";
 import "./dreams-manager.scss";
 
 
@@ -390,7 +401,94 @@ function DreamRow(props: {
     );
 }
 
-export function DreamsManager(): JSX.Element {
+function DreamsList(props: {
+    dreams: DreamView[];
+    loading: boolean;
+    error: string | null;
+    more: { before_ms: number; before_id: string } | undefined;
+    open: string | null;
+    decided: Record<string, string>;
+    whose: (d: DreamView) => string;
+    when: (ms: number) => string;
+    onToggle: (id: string) => void;
+    onState: (id: string, state: string) => void;
+    onLoad: (cursor?: { before_ms: number; before_id: string }) => void;
+}): JSX.Element {
+    return (
+        <>
+            <Show when={props.error}>
+                <Notice tone="danger">{t("memory.dreams.loadError", { error: props.error })}</Notice>
+            </Show>
+            <Show when={!props.loading && props.dreams.length === 0 && !props.error}>
+                <EmptyState icon="moon">{t("memory.dreams.empty")}</EmptyState>
+            </Show>
+            <ul class="dreams-list">
+                <For each={props.dreams}>
+                    {(d) => (
+                        <DreamRow
+                            dream={d}
+                            whose={props.whose(d)}
+                            when={props.when(d.created_at_ms)}
+                            state={props.decided[d.id] ?? d.state}
+                            open={props.open === d.id}
+                            onToggle={() => props.onToggle(d.id)}
+                            onState={(state) => props.onState(d.id, state)}
+                        />
+                    )}
+                </For>
+            </ul>
+            <Show when={props.more}>
+                {(cursor) => (
+                    <Button density="compact" disabled={props.loading} onClick={() => props.onLoad(cursor())}>
+                        {t("memory.dreams.loadMore")}
+                    </Button>
+                )}
+            </Show>
+        </>
+    );
+}
+
+const isDreamsGroup = (value: unknown): value is MemoryDreamsGroup => value === "passes" || value === "history" || value === "metrics";
+
+const dreamWhose = (d: DreamView, agents: AgentDefinition[]): string => {
+    if (d.memory_kind === "global") return t("memory.dreams.memory.global");
+    const a = agents.find((x) => x.id === d.agent_id);
+    return a?.name || a?.slug || d.agent_id;
+};
+
+const dreamWhen = (ms: number): string => new Date(ms).toLocaleString(formatLocale());
+
+/** The open/mounted state of Dreams' three collapsible groups, and opening one from old section ids or a link's group. */
+function createDreamsGroups(pane?: SectionPaneModel<MemorySection>) {
+    const [open, setOpen] = createSignal<ReadonlySet<MemoryDreamsGroup>>(new Set(["passes"]));
+    const [mounted, setMounted] = createSignal<ReadonlySet<MemoryDreamsGroup>>(new Set(["passes"]));
+    const openOnly = (g: MemoryDreamsGroup) => {
+        setOpen(new Set([g]));
+        setMounted((prev) => new Set(prev).add(g));
+    };
+    const toggle = (g: MemoryDreamsGroup) => {
+        setOpen((prev) => {
+            const next = new Set(prev);
+            if (next.has(g)) next.delete(g);
+            else next.add(g);
+            return next;
+        });
+        setMounted((prev) => new Set(prev).add(g));
+    };
+    createEffect(() => {
+        const meta = pane?.meta?.();
+        if (!meta) return;
+        const raw = meta[MEMORY_SECTION_KEY];
+        const wanted = meta[MEMORY_DREAMS_GROUP_KEY];
+        const group = isDreamsGroup(wanted) ? wanted : typeof raw === "string" ? memoryDreamsGroupOf(raw) : null;
+        if (!group) return;
+        openOnly(group);
+        if (isDreamsGroup(wanted)) pane?.setMeta({ [MEMORY_DREAMS_GROUP_KEY]: null });
+    });
+    return { isOpen: (g: MemoryDreamsGroup) => open().has(g), isMounted: (g: MemoryDreamsGroup) => mounted().has(g), toggle };
+}
+
+export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } = {}): JSX.Element {
     const [dreams, setDreams] = createSignal<DreamView[]>([]);
     const [more, setMore] = createSignal<{ before_ms: number; before_id: string } | undefined>();
     const [loading, setLoading] = createSignal(true);
@@ -401,6 +499,7 @@ export function DreamsManager(): JSX.Element {
     // Whether a second model can check a pass: what a mode the person has not chosen means. `null` until srv has said.
     const [secondModel, setSecondModel] = createSignal<boolean | null>(null);
     const [agents] = useAgentDefinitions();
+    const groups = createDreamsGroups(props.pane);
 
     const load = (cursor?: { before_ms: number; before_id: string }) => {
         setLoading(true);
@@ -430,47 +529,59 @@ export function DreamsManager(): JSX.Element {
     const timer = setInterval(refreshOpen, REFRESH_MS);
     onCleanup(() => clearInterval(timer));
 
-    const whose = (d: DreamView): string => {
-        if (d.memory_kind === "global") return t("memory.dreams.memory.global");
-        const a = agents().find((x) => x.id === d.agent_id);
-        return a?.name || a?.slug || d.agent_id;
-    };
-    const when = (ms: number): string => new Date(ms).toLocaleString(formatLocale());
-
     return (
         <PaneBody class="dreams-manager">
-            <SectionHeader title={t("memory.dreams.title")} count={dreams().length} />
             <PaneScroll>
+                <DreamTopControls secondModel={secondModel()} />
                 <p class="dreams-explainer">{t("memory.dreams.explainer")}</p>
-                <DreamControls agents={dreamableAgents(agents())} secondModel={secondModel()} onQueued={() => load()} />
-                <Show when={error()}>
-                    <Notice tone="danger">{t("memory.dreams.loadError", { error: error() })}</Notice>
-                </Show>
-                <Show when={!loading() && dreams().length === 0 && !error()}>
-                    <EmptyState icon="moon">{t("memory.dreams.empty")}</EmptyState>
-                </Show>
-                <ul class="dreams-list">
-                    <For each={dreams()}>
-                        {(d) => (
-                            <DreamRow
-                                dream={d}
-                                whose={whose(d)}
-                                when={when(d.created_at_ms)}
-                                state={decided()[d.id] ?? d.state}
-                                open={open() === d.id}
-                                onToggle={() => setOpen(open() === d.id ? null : d.id)}
-                                onState={(state) => setDecided((m) => ({ ...m, [d.id]: state }))}
+                <DreamsGroup
+                    id="passes"
+                    label={t("memory.dreams.group.passes")}
+                    description={t("memory.dreams.group.passesTip")}
+                    count={dreams().length}
+                    open={groups.isOpen("passes")}
+                    mounted={groups.isMounted("passes")}
+                    onToggle={() => groups.toggle("passes")}
+                >
+                    {() => (
+                        <>
+                            <DreamPassControls agents={dreamableAgents(agents())} secondModel={secondModel()} onQueued={() => load()} />
+                            <DreamsList
+                                dreams={dreams()}
+                                loading={loading()}
+                                error={error()}
+                                more={more()}
+                                open={open()}
+                                decided={decided()}
+                                whose={(d) => dreamWhose(d, agents())}
+                                when={dreamWhen}
+                                onToggle={(id) => setOpen(open() === id ? null : id)}
+                                onState={(id, state) => setDecided((m) => ({ ...m, [id]: state }))}
+                                onLoad={(cursor) => load(cursor)}
                             />
-                        )}
-                    </For>
-                </ul>
-                <Show when={more()}>
-                    {(cursor) => (
-                        <Button density="compact" disabled={loading()} onClick={() => load(cursor())}>
-                            {t("memory.dreams.loadMore")}
-                        </Button>
+                        </>
                     )}
-                </Show>
+                </DreamsGroup>
+                <DreamsGroup
+                    id="history"
+                    label={t("memory.dreams.group.history")}
+                    description={t("memory.history.explainer")}
+                    open={groups.isOpen("history")}
+                    mounted={groups.isMounted("history")}
+                    onToggle={() => groups.toggle("history")}
+                >
+                    {() => <HistoryLayerManager embedded />}
+                </DreamsGroup>
+                <DreamsGroup
+                    id="metrics"
+                    label={t("memory.dreams.group.metrics")}
+                    description={t("memory.metrics.explainer")}
+                    open={groups.isOpen("metrics")}
+                    mounted={groups.isMounted("metrics")}
+                    onToggle={() => groups.toggle("metrics")}
+                >
+                    {() => <DreamMetricsManager embedded />}
+                </DreamsGroup>
             </PaneScroll>
         </PaneBody>
     );

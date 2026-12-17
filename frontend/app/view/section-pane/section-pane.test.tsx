@@ -39,6 +39,12 @@ vi.mock("@/app/view/mcp/mcp-manager", () => ({
 vi.mock("@/app/view/skill/skill-manager", () => ({
     SkillManager: () => <div data-testid="skill-manager" />,
 }));
+vi.mock("@/app/view/pollination/pollination-manager", () => ({
+    PollinationManager: () => <div data-testid="pollination-manager" />,
+}));
+vi.mock("@/app/view/memory/conversation-history-manager", () => ({
+    ConversationHistoryManager: () => <div data-testid="conversation-history-manager" />,
+}));
 // The Remotes list, standing in: it shows what the section gave its model.
 const remotesModels = vi.hoisted(() => [] as { blockId: string; expandRequest: () => string; disposed: boolean }[]);
 vi.mock("@/app/view/remotes/remotes-model", () => ({
@@ -178,27 +184,47 @@ describe("Connectors → Remotes", () => {
 });
 
 describe("Mind pane (view id memory)", () => {
-    it("has the sections Global, Personal, Dreams, History, Metrics and Skills, on Global by default (the instruction sets live in Settings)", () => {
+    it("has Skills, Workspace instructions, Agent memory, Dreams, Pollination and Conversation history, on Skills by default", () => {
         const { container, title } = mount(memoryPaneTab);
-        expect(tabLabels(container)).toEqual(["Global", "Personal", "Dreams", "History", "Metrics", "Skills"]);
-        expect(visiblePane(container)).toBe("global-bundle-manager");
-        expect(title()).toBe("Mind · Global");
+        expect(tabLabels(container)).toEqual([
+            "Skills",
+            "Workspace instructions",
+            "Agent memory",
+            "Dreams",
+            "Pollination",
+            "Conversation history",
+        ]);
+        expect(visiblePane(container)).toBe("skill-manager");
+        expect(title()).toBe("Mind · Skills");
     });
 
     it.each([
+        ["skills", "skill-manager"],
+        ["global", "global-bundle-manager"],
         ["personal", "native-memory-manager"],
         ["dreams", "dreams-manager"],
-        ["history", "history-layer-manager"],
-        ["metrics", "dream-metrics-manager"],
-        ["skills", "skill-manager"],
-    ])("opens on memory:section=%s", (section, testId) => {
+        ["pollination", "pollination-manager"],
+        ["conversation-history", "conversation-history-manager"],
+    ])("opens on memory:section=%s", async (section, testId) => {
         const { container } = mount(memoryPaneTab, { "memory:section": section });
-        expect(visiblePane(container)).toBe(testId);
+        await vi.waitFor(() => expect(visiblePane(container)).toBe(testId));
     });
 
-    it("opens a pane saved on the old Bundles section on Global", () => {
+    it.each([
+        ["history", "history"],
+        ["metrics", "metrics"],
+    ])("redirects the old %s section to Dreams opened at its %s group", async (section, group) => {
+        const { container, title } = mount(memoryPaneTab, { "memory:section": section });
+        expect(visiblePane(container)).toBe("dreams-manager");
+        expect(title()).toBe("Mind · Dreams");
+        await vi.waitFor(() =>
+            expect(setMetaMock).toHaveBeenCalledWith({ "memory:section": "dreams", "memory:dreamsGroup": group })
+        );
+    });
+
+    it("opens a pane saved on the old Bundles section on Skills", () => {
         const { container } = mount(memoryPaneTab, { "memory:section": "bundles" });
-        expect(visiblePane(container)).toBe("global-bundle-manager");
+        expect(visiblePane(container)).toBe("skill-manager");
     });
 
     it("keeps every section mounted, hiding all but the selected one", () => {
@@ -208,10 +234,11 @@ describe("Mind pane (view id memory)", () => {
     });
 
     it("clicking a tab writes memory:section", () => {
-        const { container } = mount(memoryPaneTab);
-        fireEvent.click(screen.getByRole("tab", { name: "Skills" }));
-        expect(setMetaMock).toHaveBeenCalledWith({ "memory:section": "skills" });
-        expect(visiblePane(container)).toBe("skill-manager");
+        const { container, title } = mount(memoryPaneTab);
+        fireEvent.click(screen.getByRole("tab", { name: "Dreams" }));
+        expect(setMetaMock).toHaveBeenCalledWith({ "memory:section": "dreams" });
+        expect(visiblePane(container)).toBe("dreams-manager");
+        expect(title()).toBe("Mind · Dreams");
     });
 
     // One tablist (element/ui TabbedPane) that is a rail or top tabs by width,

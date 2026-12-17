@@ -10,6 +10,28 @@
     padding-inline: var(--space-3);
 }
 
+.history-manager--embedded {
+    padding-inline: 0;
+}
+
+.history-header--embedded {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding-bottom: var(--space-1);
+
+    button {
+        flex: none;
+    }
+}
+
+.history-compact-note {
+    flex: 1 1 100%;
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
 // The header wraps in a narrow or zoomed pane, and a long agent name does not make the picker wider than the pane.
 .history-header {
     flex-wrap: wrap;

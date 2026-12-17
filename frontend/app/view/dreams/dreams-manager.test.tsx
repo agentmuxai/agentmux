@@ -25,7 +25,11 @@ vi.mock("@/app/store/global", async (orig) => ({
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: vi.fn(() => () => {}), muxEventSubscribe: vi.fn(() => () => {}) }));
+vi.mock("./history-layer-manager", () => ({ HistoryLayerManager: (p: { embedded?: boolean }) => <div data-testid="history-layer-manager" data-embedded={String(!!p.embedded)} /> }));
+vi.mock("./dream-metrics-manager", () => ({ DreamMetricsManager: (p: { embedded?: boolean }) => <div data-testid="dream-metrics-manager" data-embedded={String(!!p.embedded)} /> }));
 
+import type { MemorySection } from "@/app/store/section-panes";
+import type { SectionPaneModel } from "@/app/view/section-pane/section-pane";
 import { DreamsManager } from "./dreams-manager";
 import { REFRESH_MS } from "./dreams-model";
 
@@ -89,8 +93,9 @@ afterEach(() => cleanup());
 describe("Memory → Dreams", () => {
     it("starts with Dreams off, and turning them on writes the setting and nothing else", async () => {
         rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
-        render(() => <DreamsManager />);
-        expect(await screen.findByText(/Nothing is sent to a model/)).toBeTruthy();
+        const { container } = render(() => <DreamsManager />);
+        await screen.findByText(/No dreams yet/);
+        expect(container.querySelector(".dreams-switch-control")?.getAttribute("data-hover-tip")).toMatch(/Nothing is sent to a model/);
         const sw = screen.getByRole("switch", { name: "Dreams" });
         expect(sw.getAttribute("aria-checked")).toBe("false");
         fireEvent.click(sw);
@@ -101,8 +106,9 @@ describe("Memory → Dreams", () => {
     it("shows Dreams on from the setting", async () => {
         setting.on = true;
         rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
-        render(() => <DreamsManager />);
-        expect(await screen.findByText(/reads the agent's notes once/)).toBeTruthy();
+        const { container } = render(() => <DreamsManager />);
+        await screen.findByRole("switch", { name: "Dreams" });
+        expect(container.querySelector(".dreams-switch-control")?.getAttribute("data-hover-tip")).toMatch(/reads the agent's notes once/);
         expect(screen.getByRole("switch", { name: "Dreams" }).getAttribute("aria-checked")).toBe("true");
     });
 
@@ -496,10 +502,67 @@ describe("Memory → Dreams: how a dream is applied", () => {
         await waitFor(() => expect(review.value).toBe("review"));
     });
 
-    it("says what each mode does with the notes", async () => {
+    it("says what each mode does with the notes in the row's tooltip", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+        const { container } = render(() => <DreamsManager />);
+        await screen.findByRole("combobox", { name: "How a dream is applied" });
+        expect(container.querySelector(".dreams-mode-control")).toHaveAttribute(
+            "data-hover-tip",
+            "A dream waits for you to apply it. No second model reads it."
+        );
+    });
+});
+
+describe("Memory → Dreams: one compact tab with collapsible groups", () => {
+    it("puts the switch and mode in the top row, a one-line explainer below, then Passes, History dream and Metrics", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+        const { container } = render(() => <DreamsManager />);
+        const top = container.querySelector(".dreams-top-row")!;
+        expect(top.contains(screen.getByRole("switch", { name: "Dreams" }))).toBe(true);
+        expect(top.contains(screen.getByRole("combobox", { name: "How a dream is applied" }))).toBe(true);
+        expect(container.querySelector(".dreams-explainer")).toHaveTextContent("Compact shortens what the agent is working with now. Dream tidies what it remembers. Prune clears old saved conversation to free space.");
+        expect(screen.getByRole("button", { name: /^Passes/ })).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByRole("button", { name: "History dream" })).toHaveAttribute("aria-expanded", "false");
+        expect(screen.getByRole("button", { name: "Metrics" })).toHaveAttribute("aria-expanded", "false");
+        expect(screen.queryByTestId("history-layer-manager")).toBeNull();
+        expect(screen.queryByTestId("dream-metrics-manager")).toBeNull();
+    });
+
+    it("mounts the History dream and Metrics groups when opened, and keeps them while folded", async () => {
         rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
         render(() => <DreamsManager />);
-        expect(await screen.findByText(/A dream waits for you to apply it\. No second model reads it\./)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "History dream" }));
+        expect(screen.getByTestId("history-layer-manager")).toHaveAttribute("data-embedded", "true");
+        fireEvent.click(screen.getByRole("button", { name: "Metrics" }));
+        expect(screen.getByTestId("dream-metrics-manager")).toHaveAttribute("data-embedded", "true");
+        fireEvent.click(screen.getByRole("button", { name: "History dream" }));
+        expect(screen.getByRole("button", { name: "History dream" })).toHaveAttribute("aria-expanded", "false");
+        expect(screen.getByTestId("history-layer-manager")).toBeTruthy();
+    });
+
+    it("opens Dreams at the group the pane meta asks for, and clears the group ask", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+        const setMeta = vi.fn();
+        const pane = {
+            meta: () => ({ "memory:section": "dreams", "memory:dreamsGroup": "metrics" }),
+            setMeta,
+        } as unknown as SectionPaneModel<MemorySection>;
+        render(() => <DreamsManager pane={pane} />);
+        expect(screen.getByTestId("dream-metrics-manager")).toHaveAttribute("data-embedded", "true");
+        expect(screen.getByRole("button", { name: "Metrics" })).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByRole("button", { name: /^Passes/ })).toHaveAttribute("aria-expanded", "false");
+        expect(setMeta).toHaveBeenCalledWith({ "memory:dreamsGroup": null });
+    });
+
+    it("opens the History dream group when the pane still carries the old history section id", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+        const pane = {
+            meta: () => ({ "memory:section": "history" }),
+            setMeta: vi.fn(),
+        } as unknown as SectionPaneModel<MemorySection>;
+        render(() => <DreamsManager pane={pane} />);
+        expect(screen.getByTestId("history-layer-manager")).toHaveAttribute("data-embedded", "true");
+        expect(screen.getByRole("button", { name: "History dream" })).toHaveAttribute("aria-expanded", "true");
     });
 });
 
