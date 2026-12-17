@@ -22,8 +22,7 @@ const VIEWS = [
 ];
 
 const OLD_ICONS: Record<string, string> = {
-    // agent: "sparkles" was a Font Awesome Pro icon; its Free equivalent since the switch to Free.
-    term: "terminal", agent: "wand-magic-sparkles", browser: "globe", sysinfo: "chart-line", editor: "file-lines",
+    term: "terminal", browser: "globe", sysinfo: "chart-line", editor: "file-lines",
     help: "circle-question", swarm: "diagram-project", drone: "diagram-project",
 };
 const OLD_LABELS: Record<string, string> = {
@@ -38,6 +37,7 @@ const OLD_LABELS: Record<string, string> = {
 // So did the last five legacy views, whose pills fell back to "square" and
 // three of them to their lowercase view name.
 const NEW_ICONS: Record<string, string> = {
+    agent: "robot",
     cpuplot: "chart-line", warden: "calendar-check", connectors: "plug",
     shortcuts: "shapes", memory: "brain", identity: "user", toolchain: "wrench", settings: "cog",
 };

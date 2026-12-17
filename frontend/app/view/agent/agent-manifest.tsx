@@ -22,7 +22,7 @@ export const agentPaneTabManifest: PaneTabManifest = {
     get label() {
         return t("deeplinks.views.agent");
     },
-    icon: "wand-magic-sparkles",
+    icon: "robot",
     defaultColor: "amber",
     capabilities: {
         // Keep-alive per the repo owner's decision (SPEC_PANE_TAB_CONTRACT_V1

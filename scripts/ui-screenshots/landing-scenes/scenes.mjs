@@ -33,7 +33,7 @@ export const WIDGETS = {
     connectors: { label: "Connectors", icon: "plug" },
     // A new agent picker: the tab's own picker becomes the first agent's pane when that agent is created, so each further agent
     // is made from a picker opened the same way, and a scene that shows a picker opens one last.
-    picker: { label: "Agent", icon: "wand-magic-sparkles" },
+    picker: { label: "Agent", icon: "robot" },
 };
 
 /** What a new window tab starts with besides the picker, and the title each of those panes carries. */
