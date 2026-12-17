@@ -328,7 +328,7 @@ describe("an agent's Vault requests as cards in its pane", () => {
         fireEvent.click(within(line).getByRole("button", { name: "Answer" }));
         // The status bar lists them: one list with a row for each, and a button that opens the Vault on it.
         fireEvent.click(status);
-        const list = screen.getByRole("dialog", { name: "Waiting on you" });
+        const list = screen.getByRole("dialog", { name: "Vault" });
         fireEvent.click(within(list).getAllByRole("button", { name: /^Answer/ })[0]);
         expect(openedAt.mock.calls, "both open the Vault on the parked request").toEqual([["use-1"], ["use-1"]]);
         fireEvent.click(within(line).getByRole("button", { name: "Deny" }));

@@ -1,16 +1,14 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// The status bar's summary of what waits on the person: an icon and a number for each part. A narrow bar sheds the agents
-// (tier 2), then the tasks (tier 3), then every part but one badge (tier 4); the item is never dropped while anything waits.
+// One status-bar item per part: an icon and a number. A narrow bar sheds the slot (status-bar-fit.ts), not a button inside it.
 
 .status-summary {
     gap: 2px;
     padding: 0;
 
     // The kit's chrome button gives the hover, the focus ring and the opacity; the part is an icon and a number in a row.
-    .status-summary__part,
-    .status-summary__badge {
+    .status-summary__part {
         display: flex;
         align-items: center;
         gap: 3px;
@@ -20,54 +18,9 @@
         font: inherit;
     }
 
-    // What waits is in the warning colour; the agents running are quiet.
-    .status-summary__part--waits,
-    .status-summary__badge {
+    // What waits is in the warning colour; the agents item is quiet.
+    .status-summary__part--waits {
         color: var(--warning-text-color);
-    }
-
-    // One badge for the whole item, shown only when the bar is at its narrowest.
-    .status-summary__badge {
-        display: none;
-    }
-}
-
-.status-bar {
-    // Tier 2: the agents go. An item with nothing waiting goes with them (its slot drops at tier 2, StatusBar.tsx).
-    &[data-fit="2"],
-    &[data-fit="3"],
-    &[data-fit="4"] {
-        .status-summary__part[data-part="agents"] {
-            display: none;
-        }
-    }
-
-    // Tier 3: the tasks go while an ask, a browser wait or a Vault request is still drawn; with none, the one badge
-    // takes over, so what waits is never left with nothing to show.
-    &[data-fit="3"],
-    &[data-fit="4"] {
-        .status-summary[data-core] .status-summary__part[data-part="tasks"] {
-            display: none;
-        }
-
-        .status-summary:not([data-core]) .status-summary__part {
-            display: none;
-        }
-
-        .status-summary:not([data-core]) .status-summary__badge {
-            display: flex;
-        }
-    }
-
-    // Tier 4: every part goes, and the one badge carries the total.
-    &[data-fit="4"] {
-        .status-summary .status-summary__part {
-            display: none;
-        }
-
-        .status-summary .status-summary__badge {
-            display: flex;
-        }
     }
 }
 
