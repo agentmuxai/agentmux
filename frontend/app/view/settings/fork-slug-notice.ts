@@ -57,6 +57,7 @@ export async function offerForkSlugUpdate(now: number = Date.now()): Promise<voi
         title: t("forkSlugNotice.title", { count }),
         ...placeMessage("agents.forkSlugs.toast"),
         timestamp: new Date(now).toISOString(),
+        durableAction: { kind: "open-settings", page: "agents" },
         actions: [
             {
                 label: t("forkSlugNotice.openSettings"),

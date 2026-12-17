@@ -72,6 +72,12 @@ describe("what is recorded", () => {
         });
     });
 
+    it("keeps a durable action as JSON, and drops one the parser would not take back", () => {
+        const kept = rowOf(toast({ durableAction: { kind: "open-settings", page: "agents" } }), 1);
+        expect(JSON.parse(kept.action)).toEqual({ kind: "open-settings", page: "agents" });
+        expect(rowOf(toast({ durableAction: { kind: "open-url", url: "http://insecure.example" } }), 1).action).toBe("");
+    });
+
     it("defaults the source to app, the type to info and the params to none", () => {
         const row = rowOf(toast({ type: undefined }), 1);
         expect(row.source).toBe("app");
