@@ -292,6 +292,28 @@ describe("Tooltip layer", () => {
         );
     });
 
+    it("is drawn in the shared tooltip panel, which holds the one width rule", async () => {
+        render(() => (
+            <Tooltip content={<span>tip content</span>}>
+                <span>anchor</span>
+            </Tooltip>
+        ));
+        fireEvent.mouseEnter(screen.getByText("anchor").parentElement!);
+        await tick();
+        const body = screen.getByText("tip content").closest(".anchored-popover-body")!;
+        expect(body.classList.contains("tooltip-panel")).toBe(true);
+        const css = readFileSync(join(process.cwd(), "frontend/app/element/anchored-popover.scss"), "utf8");
+        const rule = css.match(/\.tooltip-panel \{([^}]*)\}/)![1];
+        expect(rule).toContain("max-width: var(--tooltip-max-width)");
+        expect(rule).toContain("width: max-content");
+        expect(rule).toContain("white-space: pre-line");
+        expect(rule).toContain("overflow-wrap: anywhere");
+        expect(rule).toContain("text-wrap: pretty");
+        // One value, in the theme, in the window's width divided by the chrome zoom the panel carries.
+        const theme = readFileSync(join(process.cwd(), "frontend/app/theme.scss"), "utf8");
+        expect(theme).toMatch(/--tooltip-max-width:\s*min\(45ch, calc\(\(100vw - 2rem\) \/ var\(--zoomfactor, 1\)\)\);/);
+    });
+
     it("stacks on the tooltip layer, over dialogs and menus", async () => {
         render(() => (
             <Tooltip content={<span>tip content</span>}>

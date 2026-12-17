@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AnchoredPopover } from "@/app/element/anchored-popover";
-import { cn } from "@/util/util";
 import { JSX, Show } from "solid-js";
 import { createTooltip, type TooltipProps } from "./tooltip-state";
 
@@ -33,7 +32,7 @@ function TooltipInner(props: TooltipProps): JSX.Element {
                     hideUntilPlaced
                     onShown={() => t.setIsPositioned(true)}
                     shellClass={props.passive ? "anchored-popover--tooltip anchored-popover--passive" : "anchored-popover--tooltip"}
-                    class={cn("bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl")}
+                    class="tooltip-panel"
                     style={{
                         opacity: t.isVisible() && t.isPositioned() ? 1 : 0,
                         transition: t.immediate() ? "none" : "opacity var(--duration-instant) var(--ease-out)",

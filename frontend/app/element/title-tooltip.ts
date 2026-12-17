@@ -28,8 +28,7 @@ const BESIDE = "[data-hover-tip-beside]";
 /** Set on an element whose `aria-label` or `aria-description` is this tooltip's text, so it can be taken back. */
 const LABELLED = "data-title-tip-aria";
 
-const PANEL_CLASS =
-    "bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl z-[var(--z-tooltip)]";
+const PANEL_CLASS = "tooltip-panel";
 
 /** The element whose label the pointer is over: the nearest one with a title, unless it keeps its native one. */
 function candidateFor(target: EventTarget | null): HTMLElement | null {
@@ -103,8 +102,7 @@ function createPanel(doc: Document): { shell: HTMLDivElement; panel: HTMLDivElem
     panel.className = `${PANEL_CLASS} anchored-popover-body anchored-popover-body--chrome-zoom`;
     panel.setAttribute("role", "tooltip");
     panel.style.cssText =
-        "opacity:0;pointer-events:none;max-width:24rem;white-space:pre-line;" +
-        "transition:opacity var(--duration-instant) var(--ease-out)";
+        "opacity:0;pointer-events:none;transition:opacity var(--duration-instant) var(--ease-out)";
     const shell = doc.createElement("div");
     shell.className = "anchored-popover anchored-popover--tooltip";
     shell.setAttribute("data-pane-overlay", "");

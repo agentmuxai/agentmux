@@ -83,6 +83,13 @@ describe("StatusBarTip", () => {
         vi.mocked(autoUpdate).mockClear();
     });
 
+    it("is drawn in the shared tooltip panel, so it wraps at the same width as every tooltip", async () => {
+        const anchor = mountTip();
+        fireEvent.mouseOver(anchor);
+        await tick();
+        expect(document.querySelector(".status-bar-tip-balloon")?.classList.contains("tooltip-panel")).toBe(true);
+    });
+
     it("starts autoUpdate once the balloon's frame runs", async () => {
         const anchor = mountTip();
         fireEvent.mouseOver(anchor);
