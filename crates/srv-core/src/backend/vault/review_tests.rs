@@ -68,17 +68,17 @@ fn unused_for_90_days_and_never_used_are_separate_and_a_new_entry_is_neither() {
     let used_long_ago = login(&s, "Long ago", "https://c.example.com", "pat");
     let recent = login(&s, "Recent", "https://d.example.com", "pat");
     let never = login(&s, "Never", "https://e.example.com", "pat");
-    let brand_new = login(&s, "Brand new", "https://f.example.com", "pat");
-    s.vault_touch(&used_long_ago, now() - UNUSED_MS - 1_000).unwrap();
-    s.vault_touch(&recent, now() - UNUSED_MS + 60_000).unwrap();
-    // `never` and `brand_new` were never opened; only the one made long enough ago counts, as the clock moves on.
+    // The clock the review runs at, a while after the entries were made; their last uses are set against it.
     let later = now() + NEVER_USED_AFTER_MS + 1_000;
-    s.vault_touch(&brand_new, later).unwrap();
-    let r = review(&s, today(), later).unwrap();
+    s.vault_touch(&used_long_ago, later - UNUSED_MS - 1_000).unwrap();
+    s.vault_touch(&recent, later - UNUSED_MS + 60_000).unwrap();
     let ids = |g: &super::review::Group| g.entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
-    assert!(ids(&r.unused).contains(&used_long_ago) && !ids(&r.unused).contains(&recent) && !ids(&r.unused).contains(&never));
+    let r = review(&s, today(), later).unwrap();
+    assert_eq!(ids(&r.unused), vec![used_long_ago.clone()]);
     assert_eq!(ids(&r.never_used), vec![never.clone()]);
-    assert!(!ids(&r.never_used).contains(&brand_new));
+    // Made a moment ago, an entry that was never opened is not worth a look yet.
+    let now_review = review(&s, today(), now()).unwrap();
+    assert!(now_review.never_used.entries.is_empty() && now_review.unused.entries.is_empty());
 }
 
 #[test]
