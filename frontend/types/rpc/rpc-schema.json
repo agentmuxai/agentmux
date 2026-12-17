@@ -1157,6 +1157,25 @@
     }
   },
   {
+    "command": "agent:memory:pollination",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandPollinationData",
+    "requestName": "CommandPollinationData",
+    "requestTs": {
+      "imports": [
+        "CommandPollinationData"
+      ],
+      "name": "CommandPollinationData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
     "command": "agent:memory:read_file",
     "request": "agentmux_srv_core::backend::rpc_types::native_memory::CommandNativeMemoryReadFileData",
     "requestName": "CommandNativeMemoryReadFileData",

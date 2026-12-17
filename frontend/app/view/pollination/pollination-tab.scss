@@ -1,14 +1,105 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+// Mind → Pollination: whether it is on, then the offers between agents, newest first. A row is one line (who, which note, how it
+// ended, when) that opens to why it was made, what was offered and the undo; a narrow pane wraps the line instead of cutting it.
+
 .pollination-tab {
     min-height: 0;
+    // The same inset as the Dreams section's content.
     padding-inline: var(--space-3);
 }
 
-.pollination-off {
+.pollination-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-bottom: var(--space-1-5);
+}
+
+.pollination-off,
+.pollination-counts {
     margin: 0;
-    padding-block: var(--space-2);
+    padding-block: var(--space-1);
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+}
+
+.pollination-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.pollination-row {
+    border-bottom: 1px solid var(--border-color);
+}
+
+.pollination-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    padding: var(--space-1-5);
+    text-align: start;
+}
+
+.pollination-who {
+    font-weight: 600;
+    // A name with no place to break wraps instead of cutting at the edge of a narrow pane.
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+
+.pollination-note,
+.pollination-intent,
+.pollination-when {
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+.pollination-when {
+    margin-inline-start: auto;
+}
+
+.pollination-detail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-1-5) var(--space-2);
+}
+
+.pollination-line {
+    margin: 0;
+    font-size: var(--text-sm);
+}
+
+.pollination-label {
+    margin: var(--space-1) 0 0;
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+// The offered note as it was written; a long one scrolls inside its box instead of pushing the buttons away.
+.pollination-text {
+    margin: 0;
+    max-height: 12rem;
+    overflow: auto;
+    padding: var(--space-1-5);
+    border: 1px solid var(--border-color);
+    background: var(--panel-bg-color);
+    font-size: var(--text-sm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.pollination-undo {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+    padding-top: var(--space-1);
 }

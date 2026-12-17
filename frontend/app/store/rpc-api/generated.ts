@@ -321,6 +321,7 @@ import type { CommandPeopleSharedData } from "@/types/rpc/CommandPeopleSharedDat
 import type { CommandPinsAskAnswerData } from "@/types/rpc/CommandPinsAskAnswerData";
 import type { CommandPinsChangeData } from "@/types/rpc/CommandPinsChangeData";
 import type { CommandPinsListData } from "@/types/rpc/CommandPinsListData";
+import type { CommandPollinationData } from "@/types/rpc/CommandPollinationData";
 import type { CommandReadEditorFileData } from "@/types/rpc/CommandReadEditorFileData";
 import type { CommandReadEditorFileResult } from "@/types/rpc/CommandReadEditorFileResult";
 import type { CommandRemoteAddData } from "@/types/rpc/CommandRemoteAddData";
@@ -2541,6 +2542,10 @@ export const GeneratedApi = {
   // command "agent:memory:dreams_metrics"
   DreamsMetricsCommand(client: RpcClient, data: CommandDreamsMetricsData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
     return client.rpcCall("agent:memory:dreams_metrics", data, opts);
+  },
+  // command "agent:memory:pollination"
+  PollinationCommand(client: RpcClient, data: CommandPollinationData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
+    return client.rpcCall("agent:memory:pollination", data, opts);
   },
   // command "agent:memory:history_layer"
   HistoryLayerCommand(client: RpcClient, data: CommandHistoryLayerData, opts?: RpcOpts): Promise<AgentMoveAnswer> {

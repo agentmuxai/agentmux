@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    AgentMoveAnswer, CommandDreamsMetricsData, CommandHistoryLayerData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
+    AgentMoveAnswer, CommandDreamsMetricsData, CommandPollinationData, COMMAND_POLLINATION, CommandHistoryLayerData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
     DreamDecisionResult, DreamGetResult, DreamNowResult, DreamOpView, DreamsListResult, RpcContext, COMMAND_DREAMS_LIST,
     COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
 };
@@ -25,6 +25,7 @@ use crate::server::app_api::dream_undo::{dream_apply_op_impl, dream_undo_op_impl
 use super::AppState;
 
 const WHY: &str = "only the person reads the record of Dreams, in the Mind pane";
+const WHY_POLLINATION: &str = "only the person reads the offers between agents, in the Mind pane";
 const WHY_DECIDE: &str = "only the person decides about a dream, in the Mind pane";
 /// The most dreams a page holds, and what a list with no limit returns.
 const PAGE: u32 = 50;
@@ -41,6 +42,12 @@ fn dreams_list(state: &AppState, ctx: &RpcContext, cmd: CommandDreamsListData) -
         .dream_list(cmd.memory_kind.as_deref(), cmd.agent_id.as_deref(), before, cmd.limit.unwrap_or(PAGE).min(PAGE) as usize)
         .map_err(|e| format!("agent:memory:dreams_list: {e}"))?;
     Ok(DreamsListResult { dreams: dreams.into_iter().map(Into::into).collect(), second_model: super::app_api::dream_run::second_model_ready(state) })
+}
+
+/// The offers between agents (`app_api::dream_pollination::offers`), for the Pollination tab. A small indexed read, so it runs inline.
+fn pollination(state: &AppState, ctx: &RpcContext, cmd: CommandPollinationData) -> Result<AgentMoveAnswer, String> {
+    ctx.operator_only(WHY_POLLINATION)?;
+    Ok(AgentMoveAnswer { answer: super::app_api::dream_pollination::offers(state, cmd.limit)? })
 }
 
 /// An agent's history layer (`app_api::dream_history::layer`). The store reads are small and indexed, so it runs inline.
@@ -162,6 +169,11 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_DREAMS_METRICS, move |cmd: CommandDreamsMetricsData, ctx| {
         let s = s.clone();
         async move { dreams_metrics(&s, &ctx, cmd).await }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_POLLINATION, move |cmd: CommandPollinationData, ctx| {
+        let s = s.clone();
+        async move { pollination(&s, &ctx, cmd) }
     });
     let s = state.clone();
     engine.register_typed(COMMAND_HISTORY_LAYER, move |cmd: CommandHistoryLayerData, ctx| {

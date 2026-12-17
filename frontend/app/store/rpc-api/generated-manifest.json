@@ -1317,6 +1317,10 @@
             "method": "DreamsMetricsCommand"
         },
         {
+            "command": "agent:memory:pollination",
+            "method": "PollinationCommand"
+        },
+        {
             "command": "agent:memory:history_layer",
             "method": "HistoryLayerCommand"
         },

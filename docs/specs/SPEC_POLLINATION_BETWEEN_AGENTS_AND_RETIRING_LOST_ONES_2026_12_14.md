@@ -121,6 +121,8 @@ The same Dreams section, with nothing new to approve.
 - **The Atlas** already carries each agent's seat. The operator asked that it also show what an agent specializes in: a one-line area on the node at the closer zoom levels is a small, separate change for the Atlas's owner, not part of this build, and a prerequisite for nothing here (§12).
 - New strings go in a `memory.pollination.*` group in `en.json` through the string-literal check.
 
+*As built (P1, the Pollination tab; `frontend/app/view/pollination/`, `app_api/dream_pollination.rs`).* Mind → Pollination reads `agent:memory:pollination` (window only): the offers between agents, newest first, at most 50, each with both agents' names, the note, whether it was shared or handed over, how it stands (open, kept, merged, declined, expired, withdrawn or undone), the reason the source gave, why it ended, the receiver's note and whether the source now holds a pointer. A row opens to those and to the offered text. Undo is on a kept or merged offer and is the receiver's own undo of its operation (`agent:memory:dream_revert` with the pass and operation), which undoes the source's pointer first (§6.5); if a note was edited since, it says which and changes nothing. The tab says whether `pollination:enabled` is on and lists what exists either way. It does not yet show the Global Memory entries Pollination proposes, nor a count of refused rows since the person last looked.
+
 ## 7a. The status bar pill and the metrics view
 
 Asked by the operator after reading the first draft of this spec: a small item in the status bar for dreaming and pollination, and a view of the state of the whole swarm's memory. Both are read-only windows on the record; they start nothing and call no model.
