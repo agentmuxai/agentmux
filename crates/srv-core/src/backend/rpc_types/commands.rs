@@ -1067,6 +1067,8 @@ pub const COMMAND_DREAMS_LIST: &str = "agent:memory:dreams_list";
 pub const COMMAND_DREAM_GET: &str = "agent:memory:dream_get";
 /// The snapshots behind the metrics view: what each memory holds and what its Dreams did, by day (SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES §7a). Window only.
 pub const COMMAND_DREAMS_METRICS: &str = "agent:memory:dreams_metrics";
+/// The offers between agents (Pollination), newest first, for the Pollination tab of the Mind pane. Window only.
+pub const COMMAND_POLLINATION: &str = "agent:memory:pollination";
 /// An agent's history layer: topics, entries with their links, and the passes that wrote them (SPEC_DREAMS_V2 §5.7). Read only. Window only.
 pub const COMMAND_HISTORY_LAYER: &str = "agent:memory:history_layer";
 /// A dream of one agent's memory, asked for now by the person (queued as a `person` dream). Window only.

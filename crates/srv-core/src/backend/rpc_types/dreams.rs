@@ -119,6 +119,18 @@ pub struct CommandDreamsMetricsData {
     pub refresh: Option<bool>,
 }
 
+/// `agent:memory:pollination`: the offers between agents, newest first, at most `limit` (50 at most). The answer is
+/// `AgentMoveAnswer`'s object: `{ offers: [{ id, source_agent, source_name, receiver_agent, receiver_name, source_note, kind,
+/// intent, reason, text, state, outcome_reason, receipt, receiver_dream_id, receiver_op_id, pointer_dream_id, pointer_op_id,
+/// created_at_ms, decided_at_ms, expires_at_ms }] }`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandPollinationData {
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub limit: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct DreamsListResult {
