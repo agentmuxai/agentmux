@@ -97,7 +97,8 @@ impl<'a> Tiers<'a> {
             self.note_flow(MessageFlowVia::Channel, &body, None);
             return Some(body);
         }
-        if let Some(body) = self.lan_peer().await {
+        // Boxed: this tier's future is the largest of the tiers, and a test that awaits the whole delivery holds it on its own stack.
+        if let Some(body) = Box::pin(self.lan_peer()).await {
             let host = flow_notes::lan_host_of(self.state, &self.req.target_agent);
             self.note_flow(MessageFlowVia::Lan, &body, host.as_deref());
             return Some(body);
@@ -314,7 +315,8 @@ impl<'a> Tiers<'a> {
                 Ok(false) => continue,
                 Err(refusal) => return Some(refusal),
             }
-            let enveloped = lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key).await;
+            let enveloped = Box::pin(lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key)).await;
+            let quote_left_off = crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX);
             let lan_forwarded = lan_v2::sign_and_log(&state.mstore, caller_uid, enveloped, &peer_url);
             let outcome = forward_inject_to_peer(
                 state,
@@ -344,8 +346,11 @@ impl<'a> Tiers<'a> {
                 ForwardOutcome::Refused(body) if body.get("refused_reason").and_then(|v| v.as_str()) == Some("not_paired") => {
                     unpaired.get_or_insert(body);
                 }
-                ForwardOutcome::Delivered(body) | ForwardOutcome::Refused(body) => {
-                    return Some(body)
+                ForwardOutcome::Delivered(mut body) | ForwardOutcome::Refused(mut body) => {
+                    if quote_left_off {
+                        body["quote_left_off"] = serde_json::Value::Bool(true); // the sender's answer says so (`send_message_outcome`)
+                    }
+                    return Some(body);
                 }
                 // The peer answered "not mine" (agent migrated away since we
                 // cached it) or was unreachable — either way the discovery

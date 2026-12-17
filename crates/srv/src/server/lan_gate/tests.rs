@@ -1067,3 +1067,19 @@ async fn an_open_fleet_stream_ends_when_its_device_is_unpaired_and_when_its_inst
     wan.lan_pairing_end(&own, now(), "this machine").unwrap();
     assert!(guard_ends(&state, &install).await, "the install was unpaired");
 }
+
+/// The key an install's envelope came with is kept for the account-listed install only when it is that install's own key.
+#[test]
+fn the_envelope_key_is_the_installs_own_or_nothing() {
+    let (seed, id) = peer(60);
+    let (_, other) = peer(61);
+    let (_, to) = peer(62);
+    let mut headers = axum::http::HeaderMap::new();
+    for (k, v) in envelope::sign(&seed, "POST", "/agentmux/reactive/inject", b"{}", &to, now()) {
+        headers.insert(k, v.parse().unwrap());
+    }
+    let public = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+    assert_eq!(super::origin::install_key(&headers, &id), Some(public));
+    assert_eq!(super::origin::install_key(&headers, &other), None, "a key that is not the named install's is nobody's");
+    assert_eq!(super::origin::install_key(&axum::http::HeaderMap::new(), &id), None, "no envelope, no key");
+}

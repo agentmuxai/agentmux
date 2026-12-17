@@ -25,6 +25,11 @@ use crate::server::{AppState, ReactiveAuthVia};
 #[derive(Clone, Debug)]
 pub(crate) struct OriginExt(pub LanOrigin);
 
+/// The key of the install a request's envelope proved, for an install the signed-in account lists live (one of my own machines that
+/// this one has no stored pairing with). Set only then, by the gate.
+#[derive(Clone, Debug)]
+pub(crate) struct AccountInstallKey(pub [u8; 32]);
+
 /// Which view of the fleet feed a caller gets: the whole one for my own fleet, the minimal one (names, where each runs and each one's
 /// state) for a paired device and, in the grace, for a caller that would otherwise be refused (`super::fleet`).
 #[derive(Clone, Copy, Debug)]
@@ -176,6 +181,13 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
     if !route.buffered && proven.is_some() {
         if let Some(hash) = parts.headers.get(crate::backend::lan::envelope::BODY_HEADER).and_then(|v| v.to_str().ok()) {
             parts.extensions.insert(BodyBind(hash.to_string()));
+        }
+    }
+    if let (Some(c), LanOrigin::Install(id)) = (&proven, &origin) {
+        if c.state == PeerState::Account {
+            if let Some(key) = super::origin::install_key(&parts.headers, id) {
+                parts.extensions.insert(AccountInstallKey(key));
+            }
         }
     }
     parts.extensions.insert(OriginExt(origin));

@@ -67,10 +67,26 @@ impl LanDiscoveryController {
         if !old_miss || !self.pubkey_lookup_allowed() {
             return LanPubkeyLookup::NotFound;
         }
-        match self.pubkey_from_peers(peers, agent_id, http).await {
+        match self.pubkey_from_listed_or_quiet(peers, agent_id, http).await {
             found @ LanPubkeyLookup::Found(_) => found,
             _ => LanPubkeyLookup::NotFound,
         }
+    }
+
+    /// [`Self::pubkey_from_peers`] over `listed`, and when none of them has the key, over the peers that went quiet lately
+    /// (`recent_peers`): a peer that announces itself rarely drops out of the list while it runs, and a signed message from it
+    /// must not read as from an unknown sender for that. Only the question is widened; the key still goes through the pin check.
+    pub(super) async fn pubkey_from_listed_or_quiet(&self, listed: &[LanInstance], agent_id: &str, http: &reqwest::Client) -> LanPubkeyLookup {
+        let first = self.pubkey_from_peers(listed, agent_id, http).await;
+        if !matches!(first, LanPubkeyLookup::NotFound) {
+            return first;
+        }
+        let quiet = super::recent_peers::to_ask(listed, agentmux_common::time::now_secs_u64());
+        if quiet.is_empty() {
+            return first;
+        }
+        tracing::info!(agent_id, quiet = quiet.len(), "no listed LAN peer has the sender's key: asking the peers that went quiet lately");
+        self.pubkey_from_peers(&quiet, agent_id, http).await
     }
 
     pub(super) async fn refetch_lan_uid_key_from(

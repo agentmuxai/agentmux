@@ -30,7 +30,7 @@ pub mod events;
 pub mod facts;
 pub mod lan_instances;
 pub mod one_per_instance;
-mod probe_version;
+mod probe_version; mod recent_peers;
 pub mod udp_peers;
 pub mod uid_refetch;
 
@@ -716,7 +716,7 @@ impl LanDiscovery {
                 let now = agentmux_common::time::now_secs_u64();
                 let mut instances = self.instances.write();
                 let before = instances.len();
-                instances.retain(|_, inst| now.saturating_sub(inst.last_seen) <= peer_staleness_window_secs(inst.other_ttl_secs));
+                recent_peers::sweep(&mut instances, now);
                 one_per_instance::drop_superseded(&mut instances);
                 instances.len() != before
             };
@@ -1673,7 +1673,7 @@ impl LanDiscoveryController {
         // rule differs: a 2xx whose body has no `lan_public_key` means that
         // peer hosts the agent but hasn't minted a key, so we must keep
         // consuming the stream rather than stopping at the first 2xx.
-        self.pubkey_from_peers(&self.get_all_instances(), agent_id, http).await
+        self.pubkey_from_listed_or_quiet(&self.get_all_instances(), agent_id, http).await
     }
 
     /// [`Self::find_agent_lan_pubkey`]'s fan-out over `peers`. A key is only
