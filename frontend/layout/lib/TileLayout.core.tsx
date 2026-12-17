@@ -39,6 +39,7 @@ import { describeRejection } from "@/util/describe-rejection";
 import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { CONTROL_MARK_OPACITY, controlMarkTransition } from "./layoutControlMark";
 import { isRestorePreview } from "./layoutRestorePreview";
+import { useDeferredInert } from "./tileInert";
 import { LayoutModel } from "./layoutModel";
 import { containerRectOf } from "./containerRect";
 import { useNodeModel, useTileLayout } from "./layoutModelHooks";
@@ -794,6 +795,7 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
     const previewElement = () => tilePreview(props.layoutModel, nodeModel, previewSize, (el) => (previewRef = el));
 
     const { skipsLayout, tileStyle, entering } = useTileStyle(props, nodeModel, magnifyHidden);
+    const inert = useDeferredInert(props.node.id, magnifyHidden, () => isMagnified() || (nodeModel.isFocused?.() ?? false));
     const { tearOffOffered, tabTearOffOffered, bodyTop } = useTearOffOffer(props, isDragging, () => tileNodeRef);
 
     return (
@@ -821,8 +823,9 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
             style={tileStyle()}
             // A pane behind a maximized one keeps its layout but is transparent (`tile-hidden`); `inert` keeps what is
             // inside it out of the tab order and off the pointer, which `display: none` used to do (and an explicit
-            // `visibility: visible` could escape — that is also why the hiding is opacity, not visibility).
-            inert={magnifyHidden()}
+            // `visibility: visible` could escape — that is also why the hiding is opacity, not visibility). Set in the
+            // tile's own turn after the paint (tileInert.ts): toggled with the layout change it was most of its frame.
+            inert={inert()}
             onPointerLeave={previewIntent.leave}
             onPointerUp={previewIntent.release}
             onPointerCancel={previewIntent.leave}

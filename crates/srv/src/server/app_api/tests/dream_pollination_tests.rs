@@ -70,3 +70,34 @@ async fn nothing_offered_is_an_empty_list() {
     let state = crate::server::tests::test_state();
     assert_eq!(offers(&state, None).unwrap()["offers"].as_array().unwrap().len(), 0);
 }
+
+fn proposed(title: &str) -> crate::backend::memory::pollination_global::Proposed {
+    crate::backend::memory::pollination_global::Proposed {
+        title: title.into(),
+        text: format!("# {title}\n\nDo it first."),
+        reason: "it cost an hour".into(),
+        source: "s1".into(),
+        quote: "a quote from the session".into(),
+    }
+}
+
+#[tokio::test]
+async fn the_entries_a_lessons_pass_proposed_for_global_memory_are_listed_with_how_they_stand() {
+    let state = crate::server::tests::test_state();
+    assert_eq!(offers(&state, None).unwrap()["proposals"].as_array().unwrap().len(), 0);
+    crate::backend::memory::pollination_global::record(&state.id_store, "p1", "agent-a", &[proposed("Ask before a lab"), proposed("Run the gates")], NOW);
+    crate::backend::memory::pollination_global::record(&state.id_store, "p2", "agent-a", &[proposed("Name agents by nickname")], NOW + 1000);
+    // A Global dream that is not a proposal (a tidy pass: a rewrite, no routed file) is not listed.
+    let other = crate::backend::storage::dreams::Dream::queued("g9", memory_kind::GLOBAL, "", trigger::LESSONS, NOW + 2000);
+    state.id_store.dream_insert(&other).unwrap();
+    let v = offers(&state, None).unwrap();
+    let rows = v["proposals"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["title"].as_str(), Some("Name agents by nickname"), "newest first");
+    assert_eq!((rows[0]["dream_id"].as_str(), rows[0]["state"].as_str()), (Some("p2-global"), Some("ready")));
+    assert_eq!(rows[0]["text"].as_str(), Some("# Name agents by nickname\n\nDo it first."));
+    assert!(rows[0]["reason"].as_str().unwrap().contains("it cost an hour"));
+    assert_eq!(rows[1]["op_id"].as_str(), Some("p1-global-op0"));
+    assert_eq!(rows[2]["title"].as_str(), Some("Run the gates"));
+    assert_eq!(offers(&state, Some(1)).unwrap()["proposals"].as_array().unwrap().len(), 1, "the limit holds");
+}
