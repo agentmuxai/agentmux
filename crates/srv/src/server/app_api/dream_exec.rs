@@ -272,16 +272,16 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
     }
     let target = target_of(state, &dream, L)?;
     let standing = standing(state, dream_id, &ops, L)?;
-    // A pointer a source wrote for a note this dream kept goes first, so the source holds its fact again (Pollination §6.5).
-    if let Some(stale) = dream_offers::undo_pointers(state, dream_id, &standing, false, decided_by, now_ms)? {
-        return Ok(Ran::Stale(stale));
-    }
     let heads = read_heads(&*target, &standing).map_err(|e| format!("{L}: {e}"))?;
     let steps = match plan_revert(&standing, &|f| heads.get(f).cloned().flatten()) {
         Plan::Ready(s) => s,
         Plan::Stale(files) => return Ok(Ran::Stale(files)),
         Plan::Malformed(why) => return Err(format!("{L}: {why}")),
     };
+    // A pointer a source wrote for a note this dream kept goes first, so the source holds its fact again (Pollination §6.5).
+    if let Some(stale) = dream_offers::undo_pointers(state, dream_id, &standing, false, decided_by, now_ms)? {
+        return Ok(Ran::Stale(stale));
+    }
     let n = steps.len();
     let result = run_steps(&*target, &steps, "revert", &|_| json!({ "reverted_dream": dream.id }).to_string(), |_| Ok(()));
     target.publish();

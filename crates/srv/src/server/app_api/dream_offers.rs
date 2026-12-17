@@ -158,11 +158,16 @@ fn pointer_made(state_: &AppState, o: &Offer) -> bool {
     if o.pointer_op_id.is_empty() {
         return false;
     }
-    let (Ok(Some(dream)), Ok(ops)) = (state_.id_store.dream_get(&o.pointer_dream_id), state_.id_store.dream_ops(&o.pointer_dream_id)) else {
-        return true;
+    let dream = match state_.id_store.dream_get(&o.pointer_dream_id) {
+        Ok(Some(dream)) => dream,
+        Ok(None) => return false,
+        Err(_) => return true,
     };
-    let applied = ops.iter().any(|x| x.id == o.pointer_op_id && !x.applied_version_id.is_empty());
-    applied || matches!(dream.state.as_str(), dstate::QUEUED | dstate::RUNNING | dstate::CHECKING | dstate::READY | dstate::HELD)
+    let Ok(ops) = state_.id_store.dream_ops(&o.pointer_dream_id) else { return true };
+    // A tie to an operation that was never recorded (the pass was held before it wrote its operations) is no pointer.
+    let Some(pointer) = ops.iter().find(|x| x.id == o.pointer_op_id) else { return false };
+    !pointer.applied_version_id.is_empty()
+        || matches!(dream.state.as_str(), dstate::QUEUED | dstate::RUNNING | dstate::CHECKING | dstate::READY | dstate::HELD)
 }
 
 /// The handed-over notes a receiver now holds whose fact the pass replaces with a pointer (Pollination spec §6.2): the note is
@@ -191,23 +196,58 @@ pub(super) fn pointers(state_: &AppState, settings: &Settings, dream: &Dream, le
         .collect()
 }
 
-/// Before a receiver's operations are undone: the pointers their source wrote for them are undone first, so the source holds its
-/// fact again whenever the receiver's copy goes (Pollination spec §6.5), and no undo leaves a pointer to a fact that is gone.
-/// `Some(files)` when a source's note was edited since its pointer was written: nothing is undone, and the receiver's undo waits.
-/// A restore (a person who has seen the difference) puts the source's fact back whatever the note is now.
-pub(super) fn undo_pointers(state_: &AppState, dream_id: &str, ops: &[DreamOp], restore: bool, by: &str, now_ms: i64) -> Result<Option<Vec<String>>, String> {
+/// The pointers still standing that their sources wrote for the offers these operations of a receiver's dream carry out, as
+/// (pointer dream, pointer operation). A store that cannot be read is an error, never "none": the receiver's note must not go
+/// while a pointer to it may remain.
+fn standing_pointers(state_: &AppState, dream_id: &str, ops: &[DreamOp]) -> Result<Vec<(String, String)>, String> {
     const L: &str = "dream.undo";
+    let mut out: Vec<(String, String)> = Vec::new();
     for o in ops {
-        let Ok(Some(offer)) = state_.id_store.offer_of_op(dream_id, &o.id) else { continue };
+        let offer = match state_.id_store.offer_of_op(dream_id, &o.id) {
+            Ok(Some(offer)) => offer,
+            Ok(None) => continue,
+            Err(e) => return Err(format!("{L}: store: {e}")),
+        };
         if offer.pointer_op_id.is_empty() {
             continue;
         }
         let (pointer_dream, pointer_ops) = super::dream_exec::load(state_, &offer.pointer_dream_id, L)?;
         let standing = super::dream_exec::standing(state_, &pointer_dream.id, &pointer_ops, L)?;
-        if !dstate::is_applied(&pointer_dream.state) || !standing.iter().any(|x| x.id == offer.pointer_op_id) {
-            continue;
+        if dstate::is_applied(&pointer_dream.state) && standing.iter().any(|x| x.id == offer.pointer_op_id) {
+            out.push((pointer_dream.id.clone(), offer.pointer_op_id.clone()));
         }
-        match super::dream_undo::dream_undo_op_impl(state_, &pointer_dream.id, &offer.pointer_op_id, restore, by, now_ms)? {
+    }
+    Ok(out)
+}
+
+/// Before a receiver's operations are undone: the pointers their source wrote for them are undone first, so the source holds its
+/// fact again whenever the receiver's copy goes (Pollination spec §6.5), and no undo leaves a pointer to a fact that is gone.
+/// Every pointer is checked before any is undone: `Some(files)` when a source's note was edited since its pointer was written,
+/// and then nothing is undone and the receiver's undo waits. A restore (a person who has seen the difference) puts the source's
+/// fact back whatever the note is now.
+///
+/// The receiver's pass is being decided (its lock is held) while a pointer's pass is locked here, so the lock is only tried: a pass
+/// that is being decided at the same time makes this undo ask to be tried again, and two undos can never wait on each other.
+pub(super) fn undo_pointers(state_: &AppState, dream_id: &str, ops: &[DreamOp], restore: bool, by: &str, now_ms: i64) -> Result<Option<Vec<String>>, String> {
+    const L: &str = "dream.undo";
+    let pointers = standing_pointers(state_, dream_id, ops)?;
+    let mut stale: Vec<String> = Vec::new();
+    for (pointer_dream, pointer_op) in &pointers {
+        stale.extend(super::dream_undo::undo_would_find_stale(state_, pointer_dream, pointer_op, restore)?);
+    }
+    if !stale.is_empty() {
+        stale.sort();
+        stale.dedup();
+        return Ok(Some(stale));
+    }
+    for (pointer_dream, pointer_op) in &pointers {
+        let lock = super::dream_exec::decision_lock(pointer_dream);
+        let _held = match lock.try_lock() {
+            Ok(held) => held,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err(format!("{L}: the pass that wrote the pointer is being decided; try again")),
+        };
+        match super::dream_undo::undo_op_locked(state_, pointer_dream, pointer_op, restore, by, now_ms)? {
             Ran::Done { .. } => {}
             Ran::Stale(files) => return Ok(Some(files)),
         }

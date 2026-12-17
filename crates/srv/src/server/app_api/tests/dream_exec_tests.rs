@@ -576,6 +576,23 @@ mod offers {
     }
 
     #[tokio::test]
+    async fn a_receiver_note_edited_since_stops_the_undo_before_the_sources_pointer_is_touched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp_src = tempfile::tempdir().unwrap();
+        let state = state_with_agent(tmp.path());
+        add_source(&state, tmp_src.path());
+        let id = pointed(&state);
+        memory_write_impl(&state, AGENT, "kept.md", "edited by hand", None).unwrap();
+        let ran = dream_undo_op_impl(&state, "d1", "o1", false, "person", NOW + 1).unwrap();
+        assert!(matches!(ran, Ran::Stale(_)), "{ran:?}");
+        assert_eq!(src_read(&state).as_deref(), Some(POINTER), "the pointer still stands: the fact it points to is still there");
+        assert_eq!(offer_state(&state, &id), ostate::ACCEPTED);
+        let ran = dream_revert_impl(&state, "d1", "person", NOW + 2).unwrap();
+        assert!(matches!(ran, Ran::Stale(_)), "{ran:?}");
+        assert_eq!(src_read(&state).as_deref(), Some(POINTER));
+    }
+
+    #[tokio::test]
     async fn undoing_the_pointer_alone_leaves_the_receivers_copy_and_the_offer_kept() {
         let tmp = tempfile::tempdir().unwrap();
         let tmp_src = tempfile::tempdir().unwrap();

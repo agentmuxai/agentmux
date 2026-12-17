@@ -757,6 +757,8 @@ mod offers {
         let receipt = format!("tests-kept.md:{}", content_hash(&held));
         let outcome = crate::backend::storage::pollination_offers::Outcome { receipt: &receipt, ..Default::default() };
         assert!(state.id_store.offer_move(&offer.id, ostate::ACCEPTED, &outcome, NOW).unwrap());
+        // A tie to a pass that never recorded its operations (it was held first) is no pointer: this pass writes it.
+        assert!(state.id_store.offer_set_pointer(&offer.id, "ghost", "ghost-op0").unwrap());
         let settings = Settings { pollination: true, ..on() };
         pass_prompt(&state, &settings, json!({ "ops": [] }).to_string()).await;
         let dreams = state.id_store.dream_list(None, Some(AGENT), None, 10).unwrap();
