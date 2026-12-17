@@ -7,6 +7,7 @@
 // rest are a few lines over it. State transitions (hover, focus) stay CSS.
 
 import { scaledMs, shouldReduceMotion, type MotionCategory } from "./motion";
+import { activeThemeToken } from "@/app/themes/theme-tokens";
 import {
     DURATION_BASE_MS,
     DURATION_FAST_MS,
@@ -536,10 +537,10 @@ export function exit(el: Element, kind: EnterKind = "fade", opts: { category?: M
 
 export type PulseKind = "bounce" | "flash" | "glow";
 
-const PULSE: Record<PulseKind, { keyframes: Keyframe[]; feel: Feel }> = {
+const PULSE: Record<PulseKind, { keyframes: (accent: string) => Keyframe[]; feel: Feel }> = {
     // The landing bounce of a tab, a row or a pill: a spring that overshoots and settles.
     bounce: {
-        keyframes: [
+        keyframes: () => [
             { transform: "scaleX(0.88)", transformOrigin: "center bottom", offset: 0 },
             { transform: "scaleX(1.04)", transformOrigin: "center bottom", offset: 0.55 },
             { transform: "scaleX(0.98)", transformOrigin: "center bottom", offset: 0.8 },
@@ -548,12 +549,12 @@ const PULSE: Record<PulseKind, { keyframes: Keyframe[]; feel: Feel }> = {
         feel: MOTION.pulseBounce,
     },
     // The accent colour fades out to the element's own (am-accent-flash).
-    flash: { keyframes: [{ color: "var(--accent-color)" }, {}], feel: MOTION.pulseFlash },
+    flash: { keyframes: (accent) => [{ color: accent }, {}], feel: MOTION.pulseFlash },
     // An outline glow that swells and goes (ui-attention-glow).
     glow: {
-        keyframes: [
+        keyframes: (accent) => [
             { boxShadow: "0 0 0 transparent", offset: 0 },
-            { boxShadow: "0 0 18px color-mix(in srgb, var(--accent-color) 75%, transparent)", offset: 0.5 },
+            { boxShadow: `0 0 18px color-mix(in srgb, ${accent} 75%, transparent)`, offset: 0.5 },
             { boxShadow: "0 0 0 transparent", offset: 1 },
         ],
         feel: MOTION.pulseGlow,
@@ -563,7 +564,12 @@ const PULSE: Record<PulseKind, { keyframes: Keyframe[]; feel: Feel }> = {
 /** One attention beat on an element. */
 export function pulse(el: Element, kind: PulseKind = "bounce", opts: { category?: MotionCategory } = {}): MotionHandle {
     const { keyframes, feel } = PULSE[kind];
-    return play(el, keyframes, { ...feel, category: opts.category ?? feel.category, key: "pulse" });
+    // A Web Animation's keyframe values are resolved on the animated element itself; the scoped theme tokens are not
+    // inherited, so the accent is read from the theme table (the element's own tokens are not guaranteed to include
+    // it). Inside a backdrop scope the pane's accent differs, so prefer the scope's inline accent when it has one.
+    const scope = el.closest?.("[data-backdrop]") as HTMLElement | null;
+    const accent = scope?.style.getPropertyValue("--accent-color").trim() || activeThemeToken("--accent-color") || "currentColor";
+    return play(el, keyframes(accent), { ...feel, category: opts.category ?? feel.category, key: "pulse" });
 }
 
 export interface GlideOptions {

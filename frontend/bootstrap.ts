@@ -13,6 +13,11 @@ import { benchMark } from "@/util/startup-bench";
 import { initPerf } from "@/perf";
 import { isTerminalContext } from "@/app/platform/webgl-context-loss";
 import { redactIpcToken } from "@/util/redact-ipc-token";
+import { initThemeTokenScope } from "@/app/themes/theme-token-scope";
+
+// The scoped theme token stylesheet must exist before the first app render (or startup card): the theme tokens are
+// registered non-inherited from here on, so descendants get their values from the generated stylesheet only.
+initThemeTokenScope();
 
 // The host's early hooks (the desktop host pipes logs and uncaught errors to
 // its log file). Must run before any other code so early messages are captured.
