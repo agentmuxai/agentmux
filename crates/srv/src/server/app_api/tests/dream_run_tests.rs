@@ -729,6 +729,59 @@ mod offers {
         assert_eq!(ops_of_all(&state2), 1);
     }
 
+    #[tokio::test]
+    async fn a_note_a_receiver_holds_is_replaced_by_a_pointer_once_and_not_again() {
+        use crate::backend::storage::agent_native_memory_versions::content_hash;
+        let (_tmp, state) = seeded();
+        let tmp_receiver = tempfile::tempdir().unwrap();
+        add_agent(&state, "rcv", tmp_receiver.path());
+        let note = "---\nname: tests\ndescription: how the tests run\nmetadata:\n  type: project\n---\nRun cargo tests one at a time.\n";
+        memory_write_impl(&state, AGENT, "tests.md", note, None).unwrap();
+        // The receiver kept the note (its text sits under an origin line in its own note).
+        let held = "---\nname: tests\n---\nReported by Source.\n\nRun cargo tests one at a time.\n".to_string();
+        memory_write_impl(&state, "rcv", "tests-kept.md", &held, None).unwrap();
+        let n = NewOffer {
+            source_agent: AGENT,
+            receiver_agent: "rcv",
+            source_note: "tests.md",
+            source_version: &content_hash(note),
+            text: note,
+            kind: kind::FACT,
+            intent: intent::HAND_OVER,
+            reason: "their area",
+            source_dream_id: "sp1",
+            source_op_id: "",
+            now_ms: NOW,
+        };
+        let Placed::Placed(offer) = state.id_store.offer_place(&n).unwrap() else { panic!("not placed") };
+        let receipt = format!("tests-kept.md:{}", content_hash(&held));
+        let outcome = crate::backend::storage::pollination_offers::Outcome { receipt: &receipt, ..Default::default() };
+        assert!(state.id_store.offer_move(&offer.id, ostate::ACCEPTED, &outcome, NOW).unwrap());
+        // A tie to a pass that never recorded its operations (it was held first) is no pointer: this pass writes it.
+        assert!(state.id_store.offer_set_pointer(&offer.id, "ghost", "ghost-op0").unwrap());
+        let settings = Settings { pollination: true, ..on() };
+        pass_prompt(&state, &settings, json!({ "ops": [] }).to_string()).await;
+        let dreams = state.id_store.dream_list(None, Some(AGENT), None, 10).unwrap();
+        let first = dreams[0].id.clone();
+        let ops = state.id_store.dream_ops(&first).unwrap();
+        assert_eq!(ops.len(), 1, "{}", dreams[0].caps_hit);
+        assert_eq!((ops[0].op.as_str(), ops[0].filename.as_str()), ("rewrite", "tests.md"));
+        assert!(ops[0].new_text.contains("how the tests run: now held by rcv, note tests-kept.md."), "{}", ops[0].new_text);
+        let got = state.id_store.offer_get(&offer.id).unwrap().unwrap();
+        assert_eq!((got.pointer_dream_id.as_str(), got.pointer_op_id.as_str()), (dreams[0].id.as_str(), ops[0].id.as_str()));
+        // While that pass waits for a person, the next one writes none.
+        let ops_of_all = |state: &AppState| -> usize {
+            let all = state.id_store.dream_list(None, Some(AGENT), None, 10).unwrap();
+            all.iter().map(|d| state.id_store.dream_ops(&d.id).unwrap().len()).sum()
+        };
+        pass_prompt(&state, &settings, json!({ "ops": [] }).to_string()).await;
+        assert_eq!(ops_of_all(&state), 1);
+        // A pointer nobody applied is written again once its pass was rejected.
+        state.id_store.dream_move(&first, dstate::READY, dstate::REJECTED, "", "person", NOW).unwrap();
+        pass_prompt(&state, &settings, json!({ "ops": [] }).to_string()).await;
+        assert_eq!(ops_of_all(&state), 2);
+    }
+
     #[test]
     fn the_setting_reads_as_a_switch_that_is_off_unless_set() {
         assert!(!settings_from_extra(&Default::default()).pollination);

@@ -30,9 +30,38 @@ fn find(ops: &[DreamOp], op_id: &str, label: &str) -> Result<DreamOp, String> {
 /// Undo one applied operation of an applied or partly applied dream, or with `restore` write its earlier text over whatever
 /// the file is now. `Stale` (undo only) names a file that was edited since: nothing is changed.
 pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, restore: bool, by: &str, now_ms: i64) -> Result<Ran, String> {
-    let label = if restore { "dream.restore" } else { "dream.undo" };
     let lock = decision_lock(dream_id);
     let _one = guard(&lock);
+    undo_op_locked(state, dream_id, op_id, restore, by, now_ms)
+}
+
+/// The files an undo (or a restore) of one operation would find edited since, without changing anything: none when it would run,
+/// or when the operation is not applied.
+pub(super) fn undo_would_find_stale(state: &AppState, dream_id: &str, op_id: &str, restore: bool) -> Result<Vec<String>, String> {
+    let label = if restore { "dream.restore" } else { "dream.undo" };
+    let (dream, ops) = load(state, dream_id, label)?;
+    if !dstate::is_applied(&dream.state) {
+        return Ok(Vec::new());
+    }
+    let op = find(&ops, op_id, label)?;
+    if !standing(state, dream_id, &ops, label)?.iter().any(|o| o.id == op.id) {
+        return Ok(Vec::new());
+    }
+    let target = target_of(state, &dream, label)?;
+    let one = [op];
+    let heads = read_heads(&*target, &one).map_err(|e| format!("{label}: {e}"))?;
+    let head = |f: &str| heads.get(f).cloned().flatten();
+    let plan = if restore { plan_restore(&one, &head) } else { plan_revert(&one, &head) };
+    match plan {
+        Plan::Stale(files) => Ok(files),
+        Plan::Ready(_) => Ok(Vec::new()),
+        Plan::Malformed(why) => Err(format!("{label}: {why}")),
+    }
+}
+
+/// `dream_undo_op_impl` with the dream's decision lock already held by the caller.
+pub(super) fn undo_op_locked(state: &AppState, dream_id: &str, op_id: &str, restore: bool, by: &str, now_ms: i64) -> Result<Ran, String> {
+    let label = if restore { "dream.restore" } else { "dream.undo" };
     let (dream, ops) = load(state, dream_id, label)?;
     if !dstate::is_applied(&dream.state) {
         return Err(format!("{label}: the dream is {}, not applied", dream.state));
@@ -52,6 +81,11 @@ pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, 
         Plan::Stale(files) => return Ok(Ran::Stale(files)),
         Plan::Malformed(why) => return Err(format!("{label}: {why}")),
     };
+    // The note a receiver kept is going: the pointer its source wrote for it goes first, so the source holds its fact again
+    // (Pollination §6.5). Only now that this undo is known to run, and every pointer to be undone is known to run too.
+    if let Some(stale) = dream_offers::undo_pointers(state, dream_id, &one, restore, by, now_ms)? {
+        return Ok(Ran::Stale(stale));
+    }
     let n = steps.len();
     let source = if restore { "restore" } else { "revert" };
     let result = run_steps(&*target, &steps, source, &|_| json!({ "undone_op": one[0].id, "dream_id": dream.id }).to_string(), |_| Ok(()));

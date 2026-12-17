@@ -10,6 +10,7 @@
 //! an offer that is no longer where it was (decided another way, expired) is left alone.
 
 use super::dream_run::Settings;
+use super::dream_exec::Ran;
 use super::{AppState, SelfOwner};
 use crate::backend::memory::dream_proposal::MemoryFile;
 use crate::backend::memory::pollination_give::{targets_for, Target};
@@ -17,9 +18,10 @@ use crate::backend::memory::pollination_match::{Kind, Receiver};
 use crate::backend::storage::agent_retirements::state as retire_state;
 use crate::backend::storage::AgentDefinition;
 use crate::backend::memory::pollination_hold::{held_note, Held};
-use crate::backend::memory::pollination_receive::{HandOver, Offered};
+use crate::backend::memory::pollination_pointer::Wanted;
+use crate::backend::memory::pollination_receive::{holds, HandOver, Offered};
 use crate::backend::storage::agent_native_memory_versions::content_hash;
-use crate::backend::storage::dreams::{memory_kind, op, Dream, DreamOp};
+use crate::backend::storage::dreams::{memory_kind, op, state as dstate, Dream, DreamOp};
 use crate::backend::storage::pollination_offers::{intent, kind, state, Offer, Outcome, RECEIVER_PASS_LIMIT};
 
 /// An open offer made to an agent, with the name of the agent that made it.
@@ -96,45 +98,161 @@ fn receiver_note(state_: &AppState, o: &Offer) -> Option<String> {
     std::fs::read_to_string(dir.join(file)).ok()
 }
 
-/// The notes of a personal memory's pass that were offered for hand over and that no receiver holds yet (Pollination spec §6.1):
-/// the pass may not drop them. None when Pollination is off and for a lessons pass or Global Memory, which make no offers. When the
-/// offers cannot be read the rule fails closed: every note is held, and a rewrite of one must keep all it says.
-pub(super) fn held(state_: &AppState, settings: &Settings, dream: &Dream, lessons: bool, files: &[MemoryFile]) -> Vec<Held> {
-    if !settings.pollination || lessons || dream.memory_kind != memory_kind::PERSONAL || dream.agent_id.is_empty() {
-        return Vec::new();
-    }
-    let offers = match state_.id_store.offers_of_source(&dream.agent_id, 0) {
-        Ok(offers) => offers,
-        Err(e) => {
-            tracing::warn!(agent = %dream.agent_id, "pollination: the offers could not be read, so no note is dropped this pass: {e}");
-            return files.iter().map(|f| Held { file: f.name.clone(), body: f.text.clone(), why: "the offers of this memory could not be read" }).collect();
-        }
-    };
+/// The offers of a personal memory's pass made for hand over that still count (open, kept or merged), grouped by the note they
+/// offered, each with what its receiver's note holds now.
+struct Group {
+    file: String,
+    offers: Vec<(Offer, Option<String>)>,
+}
+
+/// `Err` when the offers cannot be read.
+fn hand_overs(state_: &AppState, dream: &Dream, files: &[MemoryFile]) -> Result<Vec<Group>, String> {
+    let offers = state_.id_store.offers_of_source(&dream.agent_id, 0).map_err(|e| e.to_string())?;
     let counts = |o: &&Offer| {
         o.intent == intent::HAND_OVER
             && o.kind == kind::FACT
             && matches!(o.state.as_str(), state::OFFERED | state::ACCEPTED | state::MERGED)
             && files.iter().any(|f| f.name == o.source_note)
     };
-    let mut by_note: std::collections::BTreeMap<&str, Vec<(&Offer, Option<String>)>> = std::collections::BTreeMap::new();
+    let mut by_note: std::collections::BTreeMap<String, Vec<(Offer, Option<String>)>> = std::collections::BTreeMap::new();
     for o in offers.iter().filter(counts) {
         let note = if o.state == state::OFFERED { None } else { receiver_note(state_, o) };
-        by_note.entry(o.source_note.as_str()).or_default().push((o, note));
+        by_note.entry(o.source_note.clone()).or_default().push((o.clone(), note));
     }
-    by_note
-        .into_iter()
-        .filter_map(|(file, group)| {
-            let hand: Vec<HandOver<'_>> = group
-                .iter()
-                .map(|(o, note)| HandOver {
-                    offer: Offered { id: &o.id, source_name: "", source_note: &o.source_note, kind: Kind::Fact, text: &o.text, why: &o.reason },
-                    state: &o.state,
-                    receiver_note: note.as_deref(),
-                })
-                .collect();
-            held_note(file, &hand)
+    Ok(by_note.into_iter().map(|(file, offers)| Group { file, offers }).collect())
+}
+
+/// An offer as the rule of §6.1 reads it.
+fn offered_of(o: &Offer) -> Offered<'_> {
+    Offered { id: &o.id, source_name: "", source_note: &o.source_note, kind: Kind::Fact, text: &o.text, why: &o.reason }
+}
+
+fn hand_of(g: &Group) -> Vec<HandOver<'_>> {
+    g.offers.iter().map(|(o, note)| HandOver { offer: offered_of(o), state: &o.state, receiver_note: note.as_deref() }).collect()
+}
+
+/// Whether a personal memory's pass makes and keeps offers at all: Pollination is on, and it is not a lessons pass or Global Memory.
+fn offers_apply(settings: &Settings, dream: &Dream, lessons: bool) -> bool {
+    settings.pollination && !lessons && dream.memory_kind == memory_kind::PERSONAL && !dream.agent_id.is_empty()
+}
+
+/// The notes of a personal memory's pass that were offered for hand over and that no receiver holds yet (Pollination spec §6.1):
+/// the pass may not drop them. None when Pollination is off and for a lessons pass or Global Memory, which make no offers. When the
+/// offers cannot be read the rule fails closed: every note is held, and a rewrite of one must keep all it says.
+pub(super) fn held(state_: &AppState, settings: &Settings, dream: &Dream, lessons: bool, files: &[MemoryFile]) -> Vec<Held> {
+    if !offers_apply(settings, dream, lessons) {
+        return Vec::new();
+    }
+    match hand_overs(state_, dream, files) {
+        Ok(groups) => groups.iter().filter_map(|g| held_note(&g.file, &hand_of(g))).collect(),
+        Err(e) => {
+            tracing::warn!(agent = %dream.agent_id, "pollination: the offers could not be read, so no note is dropped this pass: {e}");
+            files.iter().map(|f| Held { file: f.name.clone(), body: f.text.clone(), why: "the offers of this memory could not be read" }).collect()
+        }
+    }
+}
+
+/// Whether the pointer an offer was tied to is made, or still going to be: a pointer that was applied once (and may have been
+/// undone since, which the person meant) or that waits for a decision is not written again. One that never was is.
+fn pointer_made(state_: &AppState, o: &Offer) -> bool {
+    if o.pointer_op_id.is_empty() {
+        return false;
+    }
+    let dream = match state_.id_store.dream_get(&o.pointer_dream_id) {
+        Ok(Some(dream)) => dream,
+        Ok(None) => return false,
+        Err(_) => return true,
+    };
+    let Ok(ops) = state_.id_store.dream_ops(&o.pointer_dream_id) else { return true };
+    // A tie to an operation that was never recorded (the pass was held before it wrote its operations) is no pointer.
+    let Some(pointer) = ops.iter().find(|x| x.id == o.pointer_op_id) else { return false };
+    !pointer.applied_version_id.is_empty()
+        || matches!(dream.state.as_str(), dstate::QUEUED | dstate::RUNNING | dstate::CHECKING | dstate::READY | dstate::HELD)
+}
+
+/// The handed-over notes a receiver now holds whose fact the pass replaces with a pointer (Pollination spec §6.2): the note is
+/// as it was when offered, a receiver kept or merged it and still holds its text, and no pointer was made for it. None when
+/// Pollination is off, for a lessons pass or Global Memory, and when the offers cannot be read.
+pub(super) fn pointers(state_: &AppState, settings: &Settings, dream: &Dream, lessons: bool, files: &[MemoryFile]) -> Vec<Wanted> {
+    if !offers_apply(settings, dream, lessons) {
+        return Vec::new();
+    }
+    let Ok(groups) = hand_overs(state_, dream, files) else { return Vec::new() };
+    groups
+        .iter()
+        .filter(|g| held_note(&g.file, &hand_of(g)).is_none() && !g.offers.iter().any(|(o, _)| pointer_made(state_, o)))
+        .filter_map(|g| {
+            let current = files.iter().find(|f| f.name == g.file)?;
+            let (o, _) = g.offers.iter().find(|(o, note)| {
+                matches!(o.state.as_str(), state::ACCEPTED | state::MERGED)
+                    && o.source_version == current.hash
+                    && note.as_deref().is_some_and(|n| holds(n, &offered_of(o)))
+            })?;
+            let receiver_note = o.receipt.rsplit_once(':')?.0.to_string();
+            let def = state_.mstore.agent_def_get(&o.receiver_agent).ok().flatten();
+            let receiver_name = def.map(|d| d.name).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| o.receiver_agent.clone());
+            Some(Wanted { offer_id: o.id.clone(), file: g.file.clone(), receiver_name, receiver_note })
         })
         .collect()
+}
+
+/// The pointers still standing that their sources wrote for the offers these operations of a receiver's dream carry out, as
+/// (pointer dream, pointer operation). A store that cannot be read is an error, never "none": the receiver's note must not go
+/// while a pointer to it may remain.
+fn standing_pointers(state_: &AppState, dream_id: &str, ops: &[DreamOp]) -> Result<Vec<(String, String)>, String> {
+    const L: &str = "dream.undo";
+    let mut out: Vec<(String, String)> = Vec::new();
+    for o in ops {
+        let offer = match state_.id_store.offer_of_op(dream_id, &o.id) {
+            Ok(Some(offer)) => offer,
+            Ok(None) => continue,
+            Err(e) => return Err(format!("{L}: store: {e}")),
+        };
+        if offer.pointer_op_id.is_empty() {
+            continue;
+        }
+        let (pointer_dream, pointer_ops) = super::dream_exec::load(state_, &offer.pointer_dream_id, L)?;
+        let standing = super::dream_exec::standing(state_, &pointer_dream.id, &pointer_ops, L)?;
+        if dstate::is_applied(&pointer_dream.state) && standing.iter().any(|x| x.id == offer.pointer_op_id) {
+            out.push((pointer_dream.id.clone(), offer.pointer_op_id.clone()));
+        }
+    }
+    Ok(out)
+}
+
+/// Before a receiver's operations are undone: the pointers their source wrote for them are undone first, so the source holds its
+/// fact again whenever the receiver's copy goes (Pollination spec §6.5), and no undo leaves a pointer to a fact that is gone.
+/// Every pointer is checked before any is undone: `Some(files)` when a source's note was edited since its pointer was written,
+/// and then nothing is undone and the receiver's undo waits. A restore (a person who has seen the difference) puts the source's
+/// fact back whatever the note is now.
+///
+/// The receiver's pass is being decided (its lock is held) while a pointer's pass is locked here, so the lock is only tried: a pass
+/// that is being decided at the same time makes this undo ask to be tried again, and two undos can never wait on each other.
+pub(super) fn undo_pointers(state_: &AppState, dream_id: &str, ops: &[DreamOp], restore: bool, by: &str, now_ms: i64) -> Result<Option<Vec<String>>, String> {
+    const L: &str = "dream.undo";
+    let pointers = standing_pointers(state_, dream_id, ops)?;
+    let mut stale: Vec<String> = Vec::new();
+    for (pointer_dream, pointer_op) in &pointers {
+        stale.extend(super::dream_undo::undo_would_find_stale(state_, pointer_dream, pointer_op, restore)?);
+    }
+    if !stale.is_empty() {
+        stale.sort();
+        stale.dedup();
+        return Ok(Some(stale));
+    }
+    for (pointer_dream, pointer_op) in &pointers {
+        let lock = super::dream_exec::decision_lock(pointer_dream);
+        let _held = match lock.try_lock() {
+            Ok(held) => held,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err(format!("{L}: the pass that wrote the pointer is being decided; try again")),
+        };
+        match super::dream_undo::undo_op_locked(state_, pointer_dream, pointer_op, restore, by, now_ms)? {
+            Ran::Done { .. } => {}
+            Ran::Stale(files) => return Ok(Some(files)),
+        }
+    }
+    Ok(None)
 }
 
 /// Today's date, as srv writes it on a note it keeps from an offer.

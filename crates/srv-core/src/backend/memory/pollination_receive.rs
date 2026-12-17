@@ -40,7 +40,7 @@ pub struct Offered<'a> {
 }
 
 /// One line of a label: spaces collapsed, no line break, cut at a fixed length.
-fn label(s: &str) -> String {
+pub(super) fn label(s: &str) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     one.chars().take(MAX_LABEL_CHARS).collect()
 }

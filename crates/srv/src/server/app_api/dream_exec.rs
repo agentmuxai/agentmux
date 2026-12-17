@@ -278,6 +278,10 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
         Plan::Stale(files) => return Ok(Ran::Stale(files)),
         Plan::Malformed(why) => return Err(format!("{L}: {why}")),
     };
+    // A pointer a source wrote for a note this dream kept goes first, so the source holds its fact again (Pollination §6.5).
+    if let Some(stale) = dream_offers::undo_pointers(state, dream_id, &standing, false, decided_by, now_ms)? {
+        return Ok(Ran::Stale(stale));
+    }
     let n = steps.len();
     let result = run_steps(&*target, &steps, "revert", &|_| json!({ "reverted_dream": dream.id }).to_string(), |_| Ok(()));
     target.publish();
