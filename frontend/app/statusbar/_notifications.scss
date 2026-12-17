@@ -18,19 +18,20 @@
     align-items: center;
     gap: 3px;
 
-    &[data-worst="error"] {
-        color: var(--error-text-color);
-    }
-
-    &[data-worst="warning"] {
-        color: var(--warning-text-color);
-    }
-
     .status-notifications__badge {
         font-size: var(--text-xs);
         font-variant-numeric: tabular-nums;
         line-height: 1;
     }
+}
+
+// The bar gives every chip `color: inherit` at three classes, so the colour has to be as specific to show.
+.status-bar .status-bar-item.status-notifications[data-worst="error"] {
+    color: var(--error-text-color);
+}
+
+.status-bar .status-bar-item.status-notifications[data-worst="warning"] {
+    color: var(--warning-text-color);
 }
 
 .notif-panel {
