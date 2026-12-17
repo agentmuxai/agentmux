@@ -259,3 +259,15 @@ fn no_agent_replaces_or_clears_a_passkeys_key_by_any_door() {
     assert!(cleared.contains("fixed when the browser makes it"), "{cleared}");
     assert_eq!(load(&s, &id).unwrap().body["privateKey"], PKCS8, "the key is as it was");
 }
+
+#[test]
+fn a_passkeys_key_is_shown_to_and_copied_by_no_one_not_even_the_person() {
+    let s = store();
+    let id = add(&s, "personal", &[]);
+    for action in ["revealed", "copied"] {
+        let why = super::super::reveal_confirmed(&s, &id, KEY, action).err().unwrap_or_default();
+        assert!(why.contains("shown to no one"), "{action}: {why}");
+    }
+    assert!(super::super::record_copy(&s, &id, KEY, true).is_err(), "no copy is ever recorded for a key nobody can copy");
+    assert_eq!(load(&s, &id).unwrap().body["privateKey"], PKCS8, "the key is as it was");
+}

@@ -821,6 +821,10 @@ pub fn reveal(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroi
     if !kind.parts.contains(&part) {
         return Err(format!("a {} entry has no part {part:?}", kind.name));
     }
+    if row.kind == passkeys::KIND {
+        // Its key is of no use to read or copy, and one more place it could leak from: only the browser uses it.
+        return Err(format!("{} is a passkey: its key is shown to no one, the browser uses it", row.label));
+    }
     if !pass::spend(id, part, action) {
         // Not as `revealed` or `copied`: the trail never says a value was shown when it was not.
         let refused = if action == "copied" { "refused a copy" } else { "refused a reveal" };
@@ -890,6 +894,9 @@ pub fn record_copy(store: &Store, id: &str, part: &str, done: bool) -> Result<()
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     if !kinds::kind(&row.kind).is_some_and(|k| k.parts.contains(&part) || (row.kind == "login" && part == CODE_PART)) {
         return Err(format!("{} has no part {part:?}", row.label));
+    }
+    if row.kind == passkeys::KIND {
+        return Err(format!("{} is a passkey: its key is shown to no one, the browser uses it", row.label));
     }
     if done {
         store.vault_touch(&row.id, now_ms()).map_err(|e| e.to_string())?;
