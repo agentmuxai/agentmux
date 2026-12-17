@@ -340,6 +340,20 @@
         text-overflow: ellipsis;
     }
 
+    // The short area beside the role badge, when the badge does not already show a qualifier. A few words, cut
+    // before they push the tile's edge; the full area is the hover.
+    .agent-recent-sessions-line1 > .agent-seat-specialty {
+        flex-shrink: 1;
+        align-self: center;
+        min-width: 0;
+        max-width: 14em;
+        overflow: hidden;
+        color: var(--secondary-text-color);
+        font-size: var(--text-sm);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
     // The computer's name and where a moved agent went: a name can be up to 63 characters, so it is cut with an ellipsis
     // inside the tile like the seat badge, never past its edge; the full name is in the tag's detail.
     .agent-computer-tag,

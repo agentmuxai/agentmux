@@ -85,6 +85,10 @@ describe("MyAgentsList — seats", () => {
         const line1 = container.querySelector(".agent-recent-sessions-line1")!;
         const badge = line1.querySelector(".agent-seat-badge")!;
         expect(badge).toHaveTextContent("Worker");
+        // The short area beside the badge; the badge does not already name a qualifier. The rest of the area is the hover.
+        const specialty = line1.querySelector(".agent-seat-specialty")!;
+        expect(specialty).toHaveTextContent("panes");
+        expect(specialty.getAttribute("title")).toBe("panes, layout, tabs");
         // After the runtime badge, on the name's line.
         const children = [...line1.children];
         expect(children.indexOf(badge)).toBeGreaterThan(children.findIndex((c) => /NATIVE/i.test(c.textContent ?? "")));
@@ -101,6 +105,8 @@ describe("MyAgentsList — seats", () => {
         const { container } = render(() => <MyAgentsList onReattach={() => {}} />);
         expect(await screen.findByTestId("agent-my-agents-seat-line")).toHaveTextContent("reports to the operator");
         expect(container.querySelector(".agent-seat-badge")).toHaveTextContent("Leader · product");
+        // The qualifier is already on the badge, so the area is not repeated beside it.
+        expect(container.querySelector(".agent-seat-specialty")).toBeNull();
     });
 
     it("shows nothing for an agent with no seat", async () => {

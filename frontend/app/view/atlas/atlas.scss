@@ -598,19 +598,37 @@
 }
 
 .atlas-node__sub {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
     overflow: hidden;
     color: var(--secondary-text-color);
     font-size: var(--text-2xs);
-    text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 // The seat as its coloured tag (agent-model/seat-tag.tsx), cut with an ellipsis inside the node's one line; the line
-// takes the tag's own tight height, so the node (a fixed height in atlas-layout.ts) does not grow.
+// takes the tag's own tight height, so the node (a fixed height in atlas-layout.ts) does not grow. The specialty sits
+// beside it and is cut the same way.
 .atlas-node__sub .atlas-node__seat {
     display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.atlas-node__specialty {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.atlas-node__muted {
+    color: var(--secondary-text-color);
 }
 
 .atlas-node__dot {
@@ -752,6 +770,22 @@
         margin: 0;
         overflow-wrap: anywhere;
     }
+}
+
+.atlas-card__seat-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.atlas-card__specialty {
+    min-width: 0;
+}
+
+.atlas-card__muted {
+    color: var(--secondary-text-color);
 }
 
 // A second line under a row's value, such as who else is on an account.

@@ -1,12 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import type { JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
 
 import { Tag } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { SeatSummary } from "@/types/rpc/SeatSummary";
-import { seatBadgeText, seatHue } from "./seat-format";
+import { seatBadgeText, seatHue, specialtyBesideBadge, specialtyTitle } from "./seat-format";
 
 /**
  * A seat as a coloured tag: "Leader · product", in the role's own colour, on every surface that shows one (the
@@ -28,5 +28,24 @@ export function SeatTag(props: {
             <span class="ui-tag-sr">{t("swarm.tag.seat")} </span>
             {seatBadgeText(props.seat)}
         </Tag>
+    );
+}
+
+/**
+ * The few words of the area beside the role tag, when the tag does not already show a qualifier.
+ * The full area is the hover when it says more than those words.
+ */
+export function SeatSpecialty(props: {
+    seat: Pick<SeatSummary, "qualifier" | "area">;
+    class?: string;
+}): JSX.Element {
+    return (
+        <Show when={specialtyBesideBadge(props.seat)}>
+            {(words) => (
+                <span class={props.class} title={specialtyTitle(props.seat)}>
+                    {words()}
+                </span>
+            )}
+        </Show>
     );
 }

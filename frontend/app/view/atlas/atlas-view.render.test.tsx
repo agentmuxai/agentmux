@@ -198,6 +198,34 @@ describe("AtlasView", () => {
         expect(getByText("No agents to show yet.")).toBeTruthy();
     });
 
+    it("shows each agent's specialty in a few words, and No seat when there is none", () => {
+        const { getAllByTestId, getByTestId } = rig([
+            agent("Ann", "local"),
+            agent("Kor", "local", {
+                seat: { role: "specialist", qualifier: "website", lead: null, area: "the public site, docs and the landing" },
+            }),
+            agent("Raf", "lab", {
+                seat: { role: "specialist", qualifier: null, lead: null, area: "Deploys and releases, the updater" },
+            }),
+        ]);
+        const node = (name: string) => getAllByTestId("atlas-node").find((n) => n.getAttribute("aria-label")!.startsWith(name))!;
+        expect(node("Ann").querySelector(".atlas-node__muted")?.textContent).toBe("No seat");
+        expect(node("Kor").querySelector(".atlas-node__seat")?.textContent).toContain("website");
+        expect(node("Kor").querySelector(".atlas-node__specialty")).toBeNull();
+        expect(node("Kor").querySelector(".atlas-node__seat")?.getAttribute("title")).toBe("the public site, docs and the landing");
+        const rafWords = node("Raf").querySelector(".atlas-node__specialty")!;
+        expect(rafWords.textContent).toBe("Deploys and releases");
+        expect(rafWords.getAttribute("title")).toBe("Deploys and releases, the updater");
+
+        fireEvent.click(node("Ann"));
+        expect(getByTestId("atlas-card").querySelector(".atlas-card__muted")?.textContent).toBe("No seat");
+        fireEvent.click(node("Raf"));
+        const card = getByTestId("atlas-card");
+        expect(card.querySelector(".atlas-card__specialty")?.textContent).toBe("Deploys and releases");
+        expect(card.querySelector(".atlas-card__specialty")?.getAttribute("title")).toBe("Deploys and releases, the updater");
+        expect(card.textContent).toContain("reports to the operator");
+    });
+
     it("draws no box per host, and a node per running agent with its state and its host in its name", () => {
         const { getAllByTestId, queryAllByTestId, container } = rig([
             agent("Ann", "local", { state: "working" }),
