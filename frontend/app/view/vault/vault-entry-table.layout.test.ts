@@ -142,6 +142,9 @@ for (const c of document.querySelectorAll('.case')) {
       buttonsLeft: buttons.length ? Math.min(...buttons.map((b) => b.left)) - box.left : 999,
       valueOverflow: (value.scrollWidth - value.clientWidth) / zoom,
       chipSize: tr.querySelector('.vault-kind-chip').getBoundingClientRect().width / zoom,
+      under: tr.classList.contains('vault-entry-under'),
+      chipLeft: (tr.querySelector('.vault-kind-chip').getBoundingClientRect().left - tr.getBoundingClientRect().left) / zoom,
+      lineWidth: getComputedStyle(tr).boxShadow !== 'none' ? 1 : 0,
     };
   });
   const body = c.querySelector('.vault-section__body');
@@ -168,6 +171,9 @@ interface Measured {
         buttonsLeft: number;
         valueOverflow: number;
         chipSize: number;
+        under: boolean;
+        chipLeft: number;
+        lineWidth: number;
     }>;
 }
 
@@ -203,6 +209,19 @@ describe.skipIf(!BROWSER)("Vault entry rows across widths", () => {
             const r = measured[key(w, z)].rows[0];
             expect(r.labelHeight, `short label at ${w}px, zoom ${z}`).toBeLessThanOrEqual(r.lineHeight * 2.2);
             expect(r.height, `short entry's row at ${w}px, zoom ${z}`).toBeLessThanOrEqual(13 * measured[key(w, z)].fs);
+        }
+    });
+
+    it("sets a passkey under its login: its chip is further in than the login's, and a line runs down the row", () => {
+        for (const [w, z] of CASES.filter(([cw, cz]) => cw / cz >= 160)) {
+            const rows = measured[key(w, z)].rows;
+            const login = rows.find((r) => !r.under)!;
+            const passkeys = rows.filter((r) => r.under);
+            expect(passkeys.length, `passkey rows at ${w}px, zoom ${z}`).toBe(2);
+            for (const r of passkeys) {
+                expect(r.chipLeft - login.chipLeft, `indent at ${w}px, zoom ${z}`).toBeGreaterThanOrEqual(10);
+                expect(r.lineWidth, `the line at ${w}px, zoom ${z}`).toBeGreaterThanOrEqual(1);
+            }
         }
     });
 

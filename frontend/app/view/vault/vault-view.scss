@@ -303,9 +303,10 @@
     gap: var(--space-2);
 }
 
-// A passkey under the login of its account: set in a step, with a line of its section's colour down its left side, so the pair reads as one account.
-.vault-entry-under > .vault-entry-main {
-    padding-inline-start: calc(var(--space-3) * 2);
+// A passkey under the login of its account: a line of its section's colour down the whole row's left side (both its lines), and its
+// title set in a step, so the pair reads as one account. The step is on the title cell, and is named as specifically as the
+// table's own cell rules (which set every cell's padding to 0) so that it holds at every width.
+.vault-entry-under {
     box-shadow: inset 2px 0 0 color-mix(in srgb, var(--vault-type, var(--secondary-text-color)) 55%, transparent);
 }
 
@@ -730,6 +731,10 @@
 
     tbody td.vault-entry-main {
         flex: 1 0 100%;
+    }
+    tbody tr.vault-entry-under > td.vault-entry-main {
+        box-sizing: border-box;
+        padding-inline-start: calc(var(--space-3) * 2);
     }
 
     // No box of its own: the subtitle and the pill groups wrap one by one with the tail and the buttons.
