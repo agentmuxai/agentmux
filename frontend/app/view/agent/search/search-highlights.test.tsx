@@ -143,22 +143,27 @@ describe("a mounted row", () => {
         expect(registry.get(HIGHLIGHT_ALL)?.size).toBe(0);
     });
 
-    it("paints the words again when the row is moved to another parent", async () => {
+    it("paints the words again when an ancestor of the row is moved", async () => {
         const s = mountRows([md("a", "alpha beta")]);
         s.setMatches(new Set(["a"]));
         s.setSearched("beta");
         expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
         painted.length = 0;
-        const row = s.utils.container.querySelector(".agent-document-row")!;
+        // Maximize moves the pane leaf, which contains the row. The row's own parent stays the same.
+        const leaf = s.utils.container;
+        const row = leaf.querySelector(".agent-document-row")!;
+        const parent = row.parentNode;
         const slot = document.createElement("div");
         document.body.append(slot);
-        slot.appendChild(row);
+        slot.appendChild(leaf);
         await Promise.resolve();
+        expect(row.parentNode).toBe(parent);
         expect(painted).toEqual(["beta"]);
         expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
         painted.length = 0;
-        s.utils.container.appendChild(row);
+        document.body.appendChild(leaf);
         await Promise.resolve();
+        expect(row.parentNode).toBe(parent);
         expect(painted).toEqual(["beta"]);
         slot.remove();
     });
