@@ -137,7 +137,7 @@ function ProposalLine(props: { proposal: ProposalRow }): JSX.Element {
                     <pre class="pollination-text">{p().text}</pre>
                     <Show when={isWaiting(p())}>
                         <div class="pollination-undo">
-                            <Button density="compact" title={t("memory.pollination.proposal.reviewTip")} onClick={() => void openMemory("dreams")}>
+                            <Button density="compact" title={t("memory.pollination.proposal.reviewTip")} onClick={() => openMemory("dreams")}>
                                 {t("memory.pollination.proposal.review")}
                             </Button>
                         </div>
