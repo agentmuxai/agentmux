@@ -106,10 +106,18 @@ describe("toasts and chrome zoom", () => {
         vi.useRealTimers();
     });
 
-    it("keeps the stack's shell unzoomed and puts the zoom on its body", () => {
-        expect(ruleOf("../notification/notificationbubbles.scss", ".notification-bubbles-body")).toContain("zoom: var(--zoomfactor)");
-        // The expanded stack's vertical scrollbar takes room from the fixed width: it must not grow a sideways one.
-        expect(ruleOf("../notification/notificationbubbles.scss", ".notification-bubbles-body")).toContain("overflow-x: hidden");
+    it("keeps the stack's shell unzoomed and scrolls that shell in real pixels", () => {
+        const body = ruleOf("../notification/notificationbubbles.scss", ".notification-bubbles-body");
+        expect(body).toContain("zoom: var(--zoomfactor)");
+        // A max-height on the zoomed body is painted larger than the room it names, and overflow-x: hidden
+        // there would make the body its own scrollport, so the stack bar would stick to the body instead of
+        // the shell. The cap and both overflows live on the unzoomed shell.
+        expect(body).not.toContain("max-height");
+        expect(body).not.toContain("overflow");
+        const shellRule = ruleOf("../notification/notificationbubbles.scss", ".notification-bubbles");
+        expect(shellRule).toContain("overflow-y: auto");
+        expect(shellRule).toContain("overflow-x: hidden");
+        expect(shellRule).toContain("max-height: max(0px, calc(100vh - 80px * var(--zoomfactor)))");
         const src = readFileSync(join(__dirname, "../notification/notificationbubbles.scss"), "utf8");
         expect(src).not.toMatch(/\.notification-bubbles \{[^}]*zoom:/);
 
