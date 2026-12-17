@@ -17,6 +17,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { plainError } from "./assistants-model";
 import { TOKEN_ON_SCREEN_MS, TOKEN_SCOPES, tokenNameOk, type MintedToken } from "./assistants-token";
 import { AssistantTokenOnce } from "./assistants-token-panel";
+import { noteTokenUnshown } from "./assistants-unshown";
 import { ASSISTANT_VENDORS, type AssistantVendor } from "./assistants-vendors";
 
 /** The address with its Copy button: shown on the card and, once an assistant is connected, under the list. */
@@ -77,7 +78,9 @@ function TokenMint(props: {
         try {
             const made = await RpcApi.AssistantMintCommand(TabRpcClient, { name: trimmed, vendor: vendorAtClick, scopes: [...TOKEN_SCOPES] });
             // A closed card, or a vendor that is no longer the one that was asked, must not receive the token.
+            // The connection id is remembered so the list can say it was never shown. The token is not.
             if (disposed || props.vendorId !== vendorAtClick) {
+                if (made.id) noteTokenUnshown(made.id);
                 props.onMintFail();
                 return;
             }
