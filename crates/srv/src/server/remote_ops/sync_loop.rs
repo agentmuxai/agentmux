@@ -22,6 +22,7 @@ use tokio::runtime::Handle;
 
 use super::op::{OpStatus, RemoteOpResult};
 use super::sync_ops::{self, HelloAns, OffersAns};
+use super::sync_rejoin;
 use super::sync_rewind;
 use super::{enabled, fleet_sync, send};
 use crate::backend::storage::store::Store;
@@ -54,7 +55,7 @@ const RETRY_FIRST: Duration = Duration::from_secs(30);
 pub(super) fn retry_after(failures: u32) -> Duration {
     RETRY_FIRST.saturating_mul(1u32 << failures.saturating_sub(1).min(8)).min(RETRY)
 }
-const REASON: &str = "sync layer";
+pub(super) const REASON: &str = "sync layer";
 
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// The machines that said they offer something: asked at the next look, whenever they were last asked.
@@ -133,6 +134,8 @@ pub(crate) fn install(state: AppState) {
         // What this machine last kept of its own records, outside the data folder (`user_sync::rewind`): a collection whose log is not
         // behind it may be written to without every member having been heard.
         let mut marks: Option<Marks> = None;
+        // What this machine has told the machines it removed, and which join it has asked for again.
+        let mut removals = sync_rejoin::Memory::default();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -164,6 +167,8 @@ pub(crate) fn install(state: AppState) {
                 }
                 if vaults {
                     take_offers(&state, &mut asked).await;
+                    sync_rejoin::tell_removed(&state, &mut removals).await;
+                    sync_rejoin::ask_rejoins(&state, &mut removals).await;
                 }
             }
         }
@@ -245,7 +250,7 @@ pub(super) fn remember(round: &Round, fingerprint: &str, now: Instant, failed_be
     }
 }
 
-fn seen_on_lan(state: &AppState) -> Vec<Seen> {
+pub(super) fn seen_on_lan(state: &AppState) -> Vec<Seen> {
     state
         .lan_discovery
         .get_instances()
@@ -501,9 +506,9 @@ async fn run_round(state: AppState, store: Arc<Store>, wan: Arc<WanIdentityStore
     .flatten()
 }
 
-struct Mine<'a> {
-    store: &'a Store,
-    wan: &'a WanIdentityStore,
+pub(super) struct Mine<'a> {
+    pub(super) store: &'a Store,
+    pub(super) wan: &'a WanIdentityStore,
 }
 
 impl Session for Mine<'_> {
@@ -513,11 +518,11 @@ impl Session for Mine<'_> {
 }
 
 /// The calls to one peer, as signed remote ops sent by one of this machine's agents.
-struct Peer {
-    state: AppState,
-    slug: String,
-    host: String,
-    handle: Handle,
+pub(super) struct Peer {
+    pub(super) state: AppState,
+    pub(super) slug: String,
+    pub(super) host: String,
+    pub(super) handle: Handle,
 }
 
 impl Peer {

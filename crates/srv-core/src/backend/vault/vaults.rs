@@ -76,6 +76,8 @@ pub struct VaultSharing {
     pub machines: Vec<MachineLine>,
     // This machine was in the Vault and has been removed from it: it keeps what it had and receives nothing after.
     pub removed: bool,
+    // This machine was removed and has asked to join again: it waits for a person on a machine that is in the Vault to allow it.
+    pub rejoining: bool,
     // How this machine stands with the others, from the last rounds; absent when there has been none lately.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -229,7 +231,8 @@ fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) ->
     let held = me.and_then(|me| sharing_history::held_line(&conn, &s.collection, me, &names));
     let forks = Some(sharing_history::fork_lines(&conn, &s.collection, &names)).filter(|lines| !lines.is_empty());
     let sync = sharing_history::sync_line(&s.collection, agentmux_common::time::now_ms());
-    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, forks, history, joins: Vec::new(), machines, removed, sync }
+    let rejoining = removed && super::sharing_rejoin::is_asking(&conn, &s.collection);
+    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, forks, history, joins: Vec::new(), machines, removed, rejoining, sync }
 }
 
 fn clean_name(store: &Store, name: &str, besides: Option<&str>) -> Result<String, String> {

@@ -848,11 +848,13 @@ pub fn adopt(conn: &Connection, chains: &mut BTreeMap<String, Chain>, collection
 pub fn reissue(conn: &Connection, signer: &mut Signer, ring: &KeyRing, collection: &str, now_ms: i64) -> Result<usize, SyncError> {
     let cut = log::cut_off(conn, collection, signer.machine)?;
     for rec in &cut {
+        // On top of the newest version of the record the others hold, which is not the one that was cut off: they never had it.
+        let base = log::counted_version(conn, collection, &rec.header.record)?;
         if rec.header.tombstone {
-            log::append_local(conn, signer, collection, &rec.header.record, Vec::new(), true, now_ms)?;
+            log::append_local_after(conn, signer, collection, &rec.header.record, true, now_ms, base, |_| Ok(Vec::new()))?;
         } else {
             let plain = seal::open(ring, &rec.header, &rec.body).map_err(|e| SyncError::Seal(format!("{e:?}")))?;
-            log::append_local_with(conn, signer, collection, &rec.header.record, false, now_ms, seal::sealer(ring, &plain))?;
+            log::append_local_after(conn, signer, collection, &rec.header.record, false, now_ms, base, seal::sealer(ring, &plain))?;
         }
     }
     Ok(cut.len())

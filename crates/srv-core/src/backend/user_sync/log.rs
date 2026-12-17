@@ -613,6 +613,23 @@ pub fn append_local_with(
     now_ms: i64,
     seal: impl FnOnce(&SealAt) -> Result<Vec<u8>, String>,
 ) -> Result<Record, SyncError> {
+    let base = current(conn, collection, record)?.map(|r| r.header.version);
+    append_local_after(conn, signer, collection, record, tombstone, now_ms, base, seal)
+}
+
+/// [`append_local_with`] on top of the version `base` of the record, which is the one the write says it replaced: this machine's own current
+/// one for a change it makes, and the newest one the others hold for a write it makes again (`counted_version`).
+#[allow(clippy::too_many_arguments)]
+pub fn append_local_after(
+    conn: &Connection,
+    signer: &mut Signer,
+    collection: &str,
+    record: &str,
+    tombstone: bool,
+    now_ms: i64,
+    base: Option<Version>,
+    seal: impl FnOnce(&SealAt) -> Result<Vec<u8>, String>,
+) -> Result<Record, SyncError> {
     let epoch = collection_epoch(conn, collection)?.ok_or(Refused::UnknownCollection)?;
     if is_held(conn, collection)? {
         return Err(Refused::Held.into());
@@ -620,7 +637,6 @@ pub fn append_local_with(
     if let Some(held) = max_version(conn, collection)? {
         signer.clock.raise(&held);
     }
-    let base = current(conn, collection, record)?.map(|r| r.header.version);
     let version = signer.clock.tick(now_ms);
     let body = if tombstone {
         Vec::new()
@@ -755,6 +771,22 @@ pub fn since(conn: &Connection, collection: &str, vector: &Vector, limit: usize)
     out.sort_by(|a, b| a.header.version.cmp(&b.header.version));
     out.truncate(limit);
     Ok(out)
+}
+
+/// The newest version of `record` that counts here: from a row at the collection's epoch, or within the end its origin had at the epoch it was
+/// written at. What a machine writes again after a removal cut its own writes off is written on top of this one, the one the others hold.
+pub fn counted_version(conn: &Connection, collection: &str, record: &str) -> rusqlite::Result<Option<Version>> {
+    let standing = standing(conn, collection)?;
+    let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM db_sync_log WHERE collection = ?1 AND record = ?2"))?;
+    let rows = stmt.query_map(params![collection, record], header_of)?;
+    let mut best: Option<Version> = None;
+    for h in rows {
+        let h = h?;
+        if standing.get(&(h.origin.clone(), h.seq)).copied().unwrap_or(false) && best.as_ref().is_none_or(|b| h.version > *b) {
+            best = Some(h.version);
+        }
+    }
+    Ok(best)
 }
 
 /// One record of the collection written at `epoch` that is not a delete, if this machine holds one: what a key delivered for that
