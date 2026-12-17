@@ -49,7 +49,7 @@ function TooltipInner(props: TooltipProps): JSX.Element {
                     hideUntilPlaced
                     onShown={() => t.setIsPositioned(true)}
                     shellClass={props.passive ? "anchored-popover--tooltip anchored-popover--passive" : "anchored-popover--tooltip"}
-                    class="tooltip-panel"
+                    class="tip-panel"
                     style={{
                         opacity: t.isVisible() && t.isPositioned() ? 1 : 0,
                         transition: t.immediate() ? "none" : "opacity var(--duration-instant) var(--ease-out)",

@@ -28,7 +28,7 @@ const BESIDE = "[data-hover-tip-beside]";
 /** Set on an element whose `aria-label` or `aria-description` is this tooltip's text, so it can be taken back. */
 const LABELLED = "data-title-tip-aria";
 
-const PANEL_CLASS = "tooltip-panel";
+const PANEL_CLASS = "tip-panel";
 
 /** The element whose label the pointer is over: the nearest one with a title, unless it keeps its native one. */
 function candidateFor(target: EventTarget | null): HTMLElement | null {

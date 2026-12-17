@@ -87,7 +87,7 @@ describe("StatusBarTip", () => {
         const anchor = mountTip();
         fireEvent.mouseOver(anchor);
         await tick();
-        expect(document.querySelector(".status-bar-tip-balloon")?.classList.contains("tooltip-panel")).toBe(true);
+        expect(document.querySelector(".status-bar-tip-balloon")?.classList.contains("tip-panel")).toBe(true);
     });
 
     it("starts autoUpdate once the balloon's frame runs", async () => {

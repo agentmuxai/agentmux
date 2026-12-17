@@ -50,7 +50,7 @@ const TipBalloon = (props: TipBalloonProps): JSX.Element => (
     <AnchoredPopover
         anchor={props.target}
         placement="top"
-        class="status-bar-tip-balloon tooltip-panel"
+        class="status-bar-tip-balloon tip-panel"
         shellClass="status-bar-tip-shell"
     >
         <Show when={splitTip(props.text)} fallback={props.text}>

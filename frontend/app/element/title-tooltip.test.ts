@@ -232,7 +232,7 @@ describe("the delegated tooltip", () => {
         const el = add('<button title="Save"><i></i></button>');
         over(el);
         await settle(80);
-        expect(body().classList.contains("tooltip-panel")).toBe(true);
+        expect(body().classList.contains("tip-panel")).toBe(true);
         expect(body().style.maxWidth).toBe("");
         expect(body().style.whiteSpace).toBe("");
     });

@@ -21,7 +21,7 @@
 // (menu-frame.scss), so it reads at any window opacity and over a pane with a backdrop. Its width is one rule
 // (`--tooltip-max-width`, theme.scss): a short tip is as wide as its text, a longer one wraps at about 45 characters
 // instead of running across the pane. A deliberate line break is kept, and a path or URL with no space breaks anywhere.
-.tooltip-panel {
+.tip-panel {
     background: var(--menu-bg-color, var(--modal-bg-color));
     border: 1px solid var(--menu-edge-color, var(--border-color));
     border-radius: var(--radius-md);

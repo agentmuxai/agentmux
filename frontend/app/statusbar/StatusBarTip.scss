@@ -12,7 +12,7 @@
 }
 
 // The body: position comes from the shell; chrome zoom from anchored-popover.scss; the surface and the width rule from
-// `.tooltip-panel` (the same panel every tooltip uses), so a long tip wraps as the other tooltips do (the GFX tip's
+// `.tip-panel` (the same panel every tooltip uses), so a long tip wraps as the other tooltips do (the GFX tip's
 // full GPU renderer string breaks anywhere rather than spilling out).
 .status-bar-tip-balloon {
     pointer-events: none;

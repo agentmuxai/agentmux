@@ -301,9 +301,9 @@ describe("Tooltip layer", () => {
         fireEvent.mouseEnter(screen.getByText("anchor").parentElement!);
         await tick();
         const body = screen.getByText("tip content").closest(".anchored-popover-body")!;
-        expect(body.classList.contains("tooltip-panel")).toBe(true);
+        expect(body.classList.contains("tip-panel")).toBe(true);
         const css = readFileSync(join(process.cwd(), "frontend/app/element/anchored-popover.scss"), "utf8");
-        const rule = css.match(/\.tooltip-panel \{([^}]*)\}/)![1];
+        const rule = css.match(/\.tip-panel \{([^}]*)\}/)![1];
         expect(rule).toContain("max-width: var(--tooltip-max-width)");
         expect(rule).toContain("width: max-content");
         expect(rule).toContain("white-space: pre-line");
