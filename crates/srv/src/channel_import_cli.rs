@@ -113,7 +113,7 @@ fn run_inner(args: Args) -> Result<i32, String> {
         src: Stores { store: s_store.as_ref(), identity: s_identity.as_ref(), objects: s_objects.as_ref() },
         dst: Stores { store: dst_store.as_ref(), identity: dst_identity.as_ref(), objects: dst_objects.as_ref() },
         dst_identities_dir: Some(args.state_dir.join("identities")),
-        now_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64),
+        now_ms: agentmux_common::time::now_ms(),
     };
     let secrets = ProcessSecrets { source_channel: args.from.clone(), source_secrets_dir: source.secrets_dir.clone() };
     let mut opts = Options {

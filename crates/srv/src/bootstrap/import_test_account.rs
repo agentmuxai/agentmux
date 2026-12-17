@@ -59,7 +59,7 @@ pub(super) fn run_if_requested(identity_store: &Arc<Store>) {
         src: Stores { store: None, identity: Some(&src_identity), objects: None },
         dst: Stores { store: None, identity: Some(&*guard), objects: None },
         dst_identities_dir: None,
-        now_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64),
+        now_ms: agentmux_common::time::now_ms(),
     };
     let secrets = ProcessSecrets { source_channel: "stable".to_string(), source_secrets_dir: source.secrets_dir.clone() };
     let opts = Options { vault: Some(VaultFilter::Tag(TEST_ACCOUNT_TAG.to_string())), ..Options::default() };
