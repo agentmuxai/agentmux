@@ -4,6 +4,7 @@
 // Activity on one assistant's row (docs/specs/SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md, 2A step 6 and D8). The
 // last calls that connection made, newest first, with no content. A Tasks call that names a task opens it on the Kanban.
 // The list is read when the person opens it, and only then.
+// reactive-coverage: one-shot the calls are read when Activity opens and again the next time it opens; nothing announces a new call
 
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 
