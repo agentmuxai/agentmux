@@ -1,0 +1,139 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Notices (docs/specs/SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md §6): a thing that is true now, that the person should look
+ * at, and that no other status item or panel already keeps live. A check asks for its facts and returns a finding, or nothing
+ * when there is nothing to say; the notice is the finding less what the person has already handled:
+ *
+ * - a subject (an entry id, say) that was dismissed is never raised again, and one that was not there when it was dismissed raises
+ *   a notice that counts only the new ones;
+ * - a snooze hides the notice for a day, a week or until the next version of the app;
+ * - a notice whose check no longer finds it is gone.
+ *
+ * Nothing here opens anything or takes focus. A finding carries ids, counts and plain words, never a value.
+ */
+import { t } from "@/app/i18n/i18n";
+import type { NoticeStateRow } from "@/types/rpc/NoticeStateRow";
+import type { DurableAction } from "./durable-action";
+
+export type SnoozeChoice = "1d" | "1w" | "version";
+
+export type Finding = {
+    /** The kind of notice, `vault-review`: what srv keeps the person's choices under. */
+    key: string;
+    /** What it is about, as ids: dismissing records these, and only a subject not in the record makes the notice new. */
+    subjects: string[];
+    severity: "info" | "warning";
+    titleKey: string;
+    messageKey: string;
+    /** `count` is set to the number of subjects still to look at. */
+    params: Record<string, string | number>;
+    action: DurableAction;
+    snooze: SnoozeChoice[];
+};
+
+/** A finding as the person sees it now: the subjects that are not dismissed, and which of them they have not been told about. */
+export type Notice = Finding & { visible: string[]; fresh: string[] };
+
+export type Check = { id: string; run: () => Promise<Finding | null> };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** What srv is told for a snooze choice: a time, or the version the app is now. */
+export function snoozeArgs(choice: SnoozeChoice, now: number, version: string): { until_ms?: number; version?: string } {
+    if (choice === "1d") return { until_ms: now + DAY_MS };
+    if (choice === "1w") return { until_ms: now + 7 * DAY_MS };
+    return { version };
+}
+
+function snoozed(state: NoticeStateRow | undefined, now: number, version: string): boolean {
+    if (!state) return false;
+    return state.snooze_until_ms > now || (state.snooze_version !== "" && state.snooze_version === version);
+}
+
+/** The notices the person should see: each finding less its dismissed subjects, and none that is snoozed or has nothing left. */
+export function visibleNotices(findings: readonly Finding[], states: readonly NoticeStateRow[], now: number, version: string): Notice[] {
+    const out: Notice[] = [];
+    for (const f of findings) {
+        const state = states.find((s) => s.key === f.key);
+        if (snoozed(state, now, version)) continue;
+        const dismissed = new Set(state?.dismissed ?? []);
+        const told = new Set(state?.told ?? []);
+        const visible = [...new Set(f.subjects)].filter((s) => !dismissed.has(s));
+        if (visible.length === 0) continue;
+        out.push({ ...f, params: { ...f.params, count: visible.length }, visible, fresh: visible.filter((s) => !told.has(s)) });
+    }
+    return out;
+}
+
+// ---- The Vault review ------------------------------------------------------------------------------------------------
+
+type Group = { count: number; entries: { id: string; label: string }[] };
+
+/** What the Vault's `review` op answers (the entry rows read with no key; ids and labels, never a value). */
+export type VaultReview = {
+    expired: Group;
+    refused: Group;
+    no_site: Group;
+    unused: Group;
+    never_used: Group;
+    proposals: Group;
+    duplicates: { count: number; groups: { id: string; label: string }[][] };
+    agent_changes: { count: number; seqs: number[] };
+};
+
+const PARTS: [keyof VaultReview, string][] = [
+    ["expired", "notices.vaultReview.part.expired"],
+    ["refused", "notices.vaultReview.part.refused"],
+    ["no_site", "notices.vaultReview.part.noSite"],
+    ["duplicates", "notices.vaultReview.part.duplicates"],
+    ["unused", "notices.vaultReview.part.unused"],
+    ["never_used", "notices.vaultReview.part.neverUsed"],
+    ["proposals", "notices.vaultReview.part.proposals"],
+    ["agent_changes", "notices.vaultReview.part.agentChanges"],
+];
+
+/** The entry ids a review names, and the ids of its proposals and changes, once each. */
+export function reviewSubjects(r: VaultReview): string[] {
+    const ids = new Set<string>();
+    for (const g of [r.expired, r.refused, r.no_site, r.unused, r.never_used]) for (const e of g?.entries ?? []) ids.add(e.id);
+    for (const grp of r.duplicates?.groups ?? []) for (const e of grp) ids.add(e.id);
+    for (const e of r.proposals?.entries ?? []) ids.add(`proposal:${e.id}`);
+    for (const seq of r.agent_changes?.seqs ?? []) ids.add(`change:${seq}`);
+    return [...ids];
+}
+
+/** The one notice the Vault's review makes: "Vault: 7 entries to review", with the breakdown as its second line. */
+export function vaultReviewFinding(r: VaultReview): Finding | null {
+    const subjects = reviewSubjects(r);
+    if (subjects.length === 0) return null;
+    const parts = PARTS.flatMap(([group, key]) => {
+        const count = (r[group] as { count?: number } | undefined)?.count ?? 0;
+        return count > 0 ? [t(key, { count })] : [];
+    });
+    return {
+        key: "vault-review",
+        subjects,
+        severity: "info",
+        titleKey: "notices.vaultReview.title",
+        messageKey: "notices.vaultReview.message",
+        params: { parts: parts.join(", ") },
+        action: { kind: "open-vault", section: "review" },
+        snooze: ["1d", "1w", "version"],
+    };
+}
+
+async function vaultReviewCheck(): Promise<Finding | null> {
+    const { loadReview } = await import("@/app/view/vault/vault-store");
+    return vaultReviewFinding(await loadReview());
+}
+
+/** Every check, in the order the notices show. */
+export const CHECKS: readonly Check[] = [{ id: "vault-review", run: vaultReviewCheck }];
+
+/** Run the checks. One that fails (the Vault is not there, srv is away) says nothing; the others still run. */
+export async function runChecks(checks: readonly Check[] = CHECKS): Promise<Finding[]> {
+    const found = await Promise.all(checks.map((c) => c.run().catch(() => null)));
+    return found.filter((f): f is Finding => f !== null);
+}

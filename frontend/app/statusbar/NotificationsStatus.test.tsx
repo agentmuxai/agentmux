@@ -29,6 +29,12 @@ vi.mock("@/app/notification/durable-action", async (orig) => ({
     ...(await orig<typeof import("@/app/notification/durable-action")>()),
     runDurableAction: (...a: unknown[]) => d.run(...a),
 }));
+vi.mock("@/app/notification/notices", () => ({
+    openNotices: () => [],
+    noticePanelRequest: () => 0,
+    snoozeNotice: async () => {},
+    dismissNotice: async () => {},
+}));
 vi.mock("./durable-lookup", () => ({ checkPaneTargets: async () => {}, liveTargets: { paneExists: (id: string) => d.panes.has(id), agentExists: () => true } }));
 
 import { notificationsTip, NotificationsStatus } from "./NotificationsStatus";

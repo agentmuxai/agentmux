@@ -11,6 +11,7 @@ import {
     queuedRows,
     recordNotification,
     resetNotificationHistory,
+    setHistoryRecording,
     RETRY_MS,
     rowOf,
     startNotificationHistory,
@@ -104,6 +105,17 @@ describe("sending", () => {
         await settle();
         expect(api.recorded.map((r) => r.id)).toEqual(["a", "b"]);
         expect(queuedRows()).toEqual([]);
+    });
+
+    it("keeps nothing while the setting notify:history is off, and starts again when it is on", async () => {
+        startNotificationHistory();
+        let on = false;
+        setHistoryRecording(() => on);
+        recordNotification(toast({ id: "a" }), 1);
+        on = true;
+        recordNotification(toast({ id: "b" }), 2);
+        await settle();
+        expect(api.recorded.map((r) => r.id)).toEqual(["b"]);
     });
 
     it("sends nothing for a toast that is not a record", async () => {

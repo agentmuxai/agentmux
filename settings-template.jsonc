@@ -353,6 +353,18 @@
     // waiting tone. Default true.
     // "notify:waiting:toast": true,
 
+    // Keep each toast in the notifications history (the bell in the status bar), on this computer,
+    // for 30 days. Turning it off keeps what is already there. Default true.
+    // "notify:history": true,
+
+    // Look for things worth reviewing, such as Vault entries that have expired, and list them under
+    // To review in the notifications panel. Default true.
+    // "notify:notices": true,
+
+    // Show one toast at start that says how many things there are to review, with a button that
+    // opens the list. Default true.
+    // "notify:notices:toast": true,
+
     // Play the falling shutdown chime when something other than you asked to shut an agent down
     // and you have 30 seconds to keep it running (15 when the agent is quitting itself).
     // Default true.

@@ -1356,6 +1356,9 @@ declare global {
         "notify:tooltones:flash"?: boolean;
         "notify:waiting:browser"?: boolean;
         "notify:waiting:toast"?: boolean;
+        "notify:history"?: boolean;
+        "notify:notices"?: boolean;
+        "notify:notices:toast"?: boolean;
         "dnd:enabled"?: boolean;
         "dnd:concurrency"?: number;
         "dnd:agentinserttoken"?: boolean;

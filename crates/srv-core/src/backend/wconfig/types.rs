@@ -537,6 +537,15 @@ pub struct SettingsType {
     // SPEC_ATTENTION_TOAST_WITH_LINK_TO_AGENT_2026_11_02.md §3.9.
     #[serde(rename = "notify:waiting:toast", default, skip_serializing_if = "Option::is_none")]
     pub notify_waiting_toast: Option<bool>,
+    // Whether each toast is kept in the notifications history, and whether the checks that raise notices run and whether
+    // they say so with one toast at start. Absence = on. The window reads all three.
+    // SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md §8.
+    #[serde(rename = "notify:history", default, skip_serializing_if = "Option::is_none")]
+    pub notify_history: Option<bool>,
+    #[serde(rename = "notify:notices", default, skip_serializing_if = "Option::is_none")]
+    pub notify_notices: Option<bool>,
+    #[serde(rename = "notify:notices:toast", default, skip_serializing_if = "Option::is_none")]
+    pub notify_notices_toast: Option<bool>,
 
     // -- Messaging bridge settings --
 

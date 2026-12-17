@@ -28,6 +28,7 @@ import {
     type HistoryFilter,
 } from "./notification-history-view";
 import { checkPaneTargets, liveTargets } from "./durable-lookup";
+import { NoticesSection } from "./NoticesSection";
 
 /** A row older than this shows its date, not "N days ago" (as a toast does). */
 const AGO_DAYS = 7;
@@ -176,6 +177,7 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
                     </Button>
                 </span>
             </div>
+            <NoticesSection onClose={props.onClose} />
             <Show
                 when={!asking()}
                 fallback={
