@@ -478,19 +478,9 @@ fn provider_auth_dir_follows_the_channels_state_and_stays_out_of_config() {
     });
 }
 
-/// RAII guard clearing `AGENTMUX_ISOLATED_AUTH` on drop, even on panic —
-/// mirrors `HomeOverrideGuard` above.
-struct IsolatedAuthGuard;
-impl Drop for IsolatedAuthGuard {
-    fn drop(&mut self) {
-        std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
-    }
-}
-
 #[test]
 fn identities_dir_is_shared_on_stable_channel() {
-    // Auth is shared on every channel by default
-    // (SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md); this pins the real
+    // `stable` keeps the shared folder (SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md); this pins the real
     // release channel. AGENTMUX_CHANNEL is set to "stable" explicitly
     // (mirroring what a real host/srv process always has via from_env(),
     // per to_env_vars()) rather than left unset, so the test names the
@@ -498,7 +488,6 @@ fn identities_dir_is_shared_on_stable_channel() {
     // fallback covered by identities_dir_is_shared_when_channel_unset.
     with_home_override(|_root| {
         clear_channel_env();
-        std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
         let installed = DataPaths::resolve("0.42.0", &RuntimeMode::Installed).unwrap();
         assert_eq!(installed.channel, "stable");
         std::env::set_var("AGENTMUX_CHANNEL", "stable");
@@ -511,11 +500,9 @@ fn identities_dir_is_shared_on_stable_channel() {
 #[test]
 fn identities_dir_is_the_channels_own_on_a_non_stable_channel() {
     // SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md: a task-dev branch, a task-package local build and a
-    // custom AGENTMUX_CHANNEL each keep their identities in their own state folder, whatever
-    // AGENTMUX_ISOLATED_AUTH says.
+    // custom AGENTMUX_CHANNEL each keep their identities in their own state folder.
     with_home_override(|_root| {
         clear_channel_env();
-        std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
         let dev = DataPaths::resolve(
             "0.42.0",
             &RuntimeMode::Dev { branch: "some-branch".into(), clone_id: None },
@@ -536,7 +523,6 @@ fn identities_dir_follows_the_mode_when_the_channel_env_is_unset() {
     // dev build keeps its own state.
     with_home_override(|_root| {
         clear_channel_env();
-        std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
         let dev = DataPaths::resolve(
             "0.42.0",
             &RuntimeMode::Dev { branch: "some-branch".into(), clone_id: None },
@@ -546,57 +532,6 @@ fn identities_dir_follows_the_mode_when_the_channel_env_is_unset() {
         // non-stable-channel test above.
 
         assert!(dev.identities_dir().ends_with("state/identities"));
-    });
-}
-
-#[test]
-fn identities_dir_is_per_channel_when_isolated_auth_explicitly_set() {
-    with_home_override(|_root| {
-        clear_channel_env();
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-        let _guard = IsolatedAuthGuard;
-
-        let dev_a = DataPaths::resolve(
-            "0.42.0",
-            &RuntimeMode::Dev { branch: "branch-a".into(), clone_id: None },
-        )
-        .unwrap();
-        let dev_b = DataPaths::resolve(
-            "0.42.0",
-            &RuntimeMode::Dev { branch: "branch-b".into(), clone_id: None },
-        )
-        .unwrap();
-
-        assert_ne!(
-            dev_a.identities_dir(),
-            dev_b.identities_dir(),
-            "isolated identities_dir must differ per channel"
-        );
-        assert_eq!(dev_a.identities_dir(), dev_a.instance_dir.join("identities"));
-        assert!(
-            !dev_a.identities_dir().starts_with(&dev_a.shared_dir),
-            "isolated identities_dir must NOT live under the global shared_dir"
-        );
-    });
-}
-
-#[test]
-fn identities_dir_stays_the_channels_own_when_isolated_auth_is_disabled_on_a_non_stable_channel() {
-    // AGENTMUX_ISOLATED_AUTH=0 no longer shares anything: a non-stable channel's state is its own.
-    with_home_override(|_root| {
-        clear_channel_env();
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "0");
-        let _guard = IsolatedAuthGuard;
-
-        let dev = DataPaths::resolve(
-            "0.42.0",
-            &RuntimeMode::Dev { branch: "some-branch".into(), clone_id: None },
-        )
-        .unwrap();
-        std::env::set_var("AGENTMUX_CHANNEL", &dev.channel);
-
-        assert!(dev.identities_dir().ends_with("state/identities"));
-        std::env::remove_var("AGENTMUX_CHANNEL");
     });
 }
 
@@ -646,58 +581,8 @@ fn the_exported_environment_carries_the_channels_state_folder() {
     });
 }
 
-#[test]
-fn isolated_auth_reason_classifies_all_three_states() {
-    let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
-    clear_channel_env();
-
-    std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-    assert_eq!(isolated_auth_reason(), IsolatedAuthReason::ExplicitOptIn);
-    assert!(isolated_auth_reason().is_isolated());
-
-    std::env::set_var("AGENTMUX_ISOLATED_AUTH", "0");
-    assert_eq!(isolated_auth_reason(), IsolatedAuthReason::ExplicitOptOut);
-    assert!(!isolated_auth_reason().is_isolated());
-
-    // No override: shared on EVERY channel, not only `stable`.
-    std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
-    for channel in ["dev-some-branch", "local-main-b28b7a-051fbf53", "stable", "custom-channel"] {
-        std::env::set_var("AGENTMUX_CHANNEL", channel);
-        assert_eq!(isolated_auth_reason(), IsolatedAuthReason::DefaultShared, "{channel}");
-        assert!(!isolated_auth_reason().is_isolated(), "{channel}");
-    }
-
-    clear_channel_env();
-    assert_eq!(isolated_auth_reason(), IsolatedAuthReason::DefaultShared);
-    assert!(!isolated_auth_reason().is_isolated());
-}
-
-#[test]
-fn isolated_auth_reason_fails_safe_on_a_malformed_value_on_a_non_stable_channel() {
-    // Anything other than exactly "1" is an explicit opt-out (global),
-    // matching the original `.map(|v| v == "1")` rule for every non-"1"
-    // value (#2431): a misspelled value must never isolate a channel.
-    let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    clear_channel_env();
-    std::env::set_var("AGENTMUX_CHANNEL", "dev-some-branch");
-
-    for malformed in ["false", "no", "TRUE", "2", ""] {
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", malformed);
-        assert_eq!(
-            isolated_auth_reason(),
-            IsolatedAuthReason::ExplicitOptOut,
-            "AGENTMUX_ISOLATED_AUTH={malformed:?} on a non-stable channel must fail safe to global, not isolate"
-        );
-        assert!(!isolated_auth_reason().is_isolated());
-    }
-
-    std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
-    clear_channel_env();
-}
-
 /// RAII guard clearing `AGENTMUX_ISOLATED_SETTINGS` on drop, even on
-/// panic — mirrors `IsolatedAuthGuard` above.
+/// panic — mirrors `HomeOverrideGuard` above.
 struct IsolatedSettingsGuard;
 impl Drop for IsolatedSettingsGuard {
     fn drop(&mut self) {
@@ -736,7 +621,7 @@ fn isolated_settings_reason_classifies_all_four_states() {
 
 #[test]
 fn isolated_settings_reason_fails_safe_on_a_malformed_value_on_a_non_stable_channel() {
-    // Same fail-safe rule as isolated_auth_reason's equivalent test
+    // Same fail-safe rule as isolated_settings_reason's equivalent test
     // (reagentx P2 on PR #2431) — a typo'd opt-out must land on
     // ExplicitOptOut (global), not silently isolate.
     let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -753,39 +638,6 @@ fn isolated_settings_reason_fails_safe_on_a_malformed_value_on_a_non_stable_chan
         );
         assert!(!isolated_settings_reason().is_isolated());
     }
-
-    std::env::remove_var("AGENTMUX_ISOLATED_SETTINGS");
-    clear_channel_env();
-}
-
-#[test]
-fn isolated_settings_and_isolated_auth_are_independent_flags() {
-    // Open question §1 in the spec: these must not accidentally share
-    // state — setting one must not affect the other's resolution.
-    let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    clear_channel_env();
-    std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
-    std::env::remove_var("AGENTMUX_ISOLATED_SETTINGS");
-    std::env::set_var("AGENTMUX_CHANNEL", "dev-some-branch");
-    let _guard_a = IsolatedAuthGuard;
-    let _guard_s = IsolatedSettingsGuard;
-
-    std::env::set_var("AGENTMUX_ISOLATED_AUTH", "0");
-    assert!(!isolated_auth_enabled());
-    assert!(
-        isolated_settings_enabled(),
-        "AGENTMUX_ISOLATED_AUTH=0 must not disable settings isolation"
-    );
-
-    // Auth is shared by default now, so isolate it explicitly to see that
-    // turning settings isolation off leaves it alone.
-    std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-    std::env::set_var("AGENTMUX_ISOLATED_SETTINGS", "0");
-    assert!(!isolated_settings_enabled());
-    assert!(
-        isolated_auth_enabled(),
-        "AGENTMUX_ISOLATED_SETTINGS=0 must not disable auth isolation"
-    );
 
     std::env::remove_var("AGENTMUX_ISOLATED_SETTINGS");
     clear_channel_env();
@@ -881,7 +733,7 @@ fn isolated_muxbus_reconnect_reason_exempts_task_dev_channels() {
 
 #[test]
 fn isolated_muxbus_reconnect_reason_fails_safe_on_a_malformed_value_on_a_non_stable_channel() {
-    // Same fail-safe rule as isolated_auth_reason's/isolated_settings_reason's
+    // Same fail-safe rule as isolated_settings_reason's
     // equivalent tests (reagentx P2 on PR #2431) — a typo'd opt-out must
     // land on ExplicitOptOut (reconnect stays on), not silently isolate.
     let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -900,56 +752,6 @@ fn isolated_muxbus_reconnect_reason_fails_safe_on_a_malformed_value_on_a_non_sta
     }
 
     std::env::remove_var("AGENTMUX_ISOLATED_MUXBUS");
-    clear_channel_env();
-}
-
-#[test]
-fn isolated_muxbus_reconnect_is_independent_of_auth_and_settings_isolation() {
-    // Same independence guarantee as
-    // isolated_settings_and_isolated_auth_are_independent_flags — a
-    // separate flag on purpose (see the production doc comment).
-    let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    clear_channel_env();
-    std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
-    std::env::remove_var("AGENTMUX_ISOLATED_SETTINGS");
-    std::env::remove_var("AGENTMUX_ISOLATED_MUXBUS");
-    // NOT "dev-some-branch": muxbus reconnect deliberately exempts
-    // dev-* channels (see isolated_muxbus_reconnect_reason's doc
-    // comment) while auth/settings do not — a dev channel would make
-    // this independence test's own channel-default assertions below
-    // wrong for muxbus specifically, unrelated to what this test
-    // actually checks (that the three env-var overrides don't leak
-    // into each other). A local-package-shaped channel isolates settings
-    // and the muxbus reconnect by their channel default; auth is opted in
-    // explicitly below, since it is shared by default.
-    std::env::set_var("AGENTMUX_CHANNEL", "local-some-branch-abc123-1");
-    let _guard_a = IsolatedAuthGuard;
-    let _guard_s = IsolatedSettingsGuard;
-    let _guard_m = IsolatedMuxbusReconnectGuard;
-
-    std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-    std::env::set_var("AGENTMUX_ISOLATED_MUXBUS", "0");
-    assert!(!isolated_muxbus_reconnect_enabled());
-    assert!(
-        isolated_auth_enabled(),
-        "AGENTMUX_ISOLATED_MUXBUS=0 must not disable auth isolation"
-    );
-    assert!(
-        isolated_settings_enabled(),
-        "AGENTMUX_ISOLATED_MUXBUS=0 must not disable settings isolation"
-    );
-
-    // Opted in explicitly: a local channel's own default depends on the OS.
-    std::env::set_var("AGENTMUX_ISOLATED_MUXBUS", "1");
-    std::env::set_var("AGENTMUX_ISOLATED_AUTH", "0");
-    assert!(!isolated_auth_enabled());
-    assert!(
-        isolated_muxbus_reconnect_enabled(),
-        "AGENTMUX_ISOLATED_AUTH=0 must not disable muxbus-reconnect isolation"
-    );
-    std::env::remove_var("AGENTMUX_ISOLATED_MUXBUS");
-
-    std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
     clear_channel_env();
 }
 

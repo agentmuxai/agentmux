@@ -26,7 +26,7 @@
 # though AppState's own doc comment steers new muxbus call sites toward the
 # latter: the credentials are WRITTEN to `id_store`, and reading from a store
 # the writer doesn't use would reintroduce this same bug whenever
-# `isolated_auth_enabled()` redirects one but not the other. If the writers
+# one is redirected and the other is not. If the writers
 # ever migrate, migrate the readers in the same change and update this gate.
 #
 # Usage:

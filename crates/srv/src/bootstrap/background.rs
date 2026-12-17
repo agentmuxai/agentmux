@@ -491,8 +491,8 @@ fn start_cloud_services(
     // again on every fresh local build, indefinitely. Only on macOS: Windows
     // and Linux read the stored sign-in without a prompt, so there a local
     // channel reconnects at launch like any other. Unlike
-    // `isolated_auth_enabled`/`isolated_settings_enabled` (which also
-    // isolate `task dev`'s `dev-<branch>` channel), this flag deliberately
+    // `isolated_settings_enabled` (which also
+    // isolates `task dev`'s `dev-<branch>` channel), this flag deliberately
     // exempts `dev-*` — see its own doc comment for why a per-branch-stable
     // dev channel doesn't have the per-build-random-identity problem this
     // one exists to solve. Skipping this eager call is also NOT permanent

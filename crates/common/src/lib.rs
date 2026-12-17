@@ -112,9 +112,9 @@ pub mod xauthority;
 
 pub use cli::{find_cli, find_on_path, make_cli_cmd, make_cli_cmd_in, make_cli_std_cmd, resolve_cli_spawn_target, resolve_cli_spawn_target_in};
 pub use data_paths::{
-    ensure_history_link, isolated_auth_enabled, isolated_auth_reason,
+    ensure_history_link,
     isolated_muxbus_reconnect_enabled, isolated_muxbus_reconnect_reason, isolated_settings_enabled,
-    isolated_settings_reason, channel_state_is_own, state_dir_env, DataPaths, IsolatedAuthReason, IsolatedMuxbusReconnectReason,
+    isolated_settings_reason, channel_state_is_own, state_dir_env, DataPaths, IsolatedMuxbusReconnectReason,
     IsolatedSettingsReason,
 };
 pub use errors::{AgentMuxError, AmxCode};

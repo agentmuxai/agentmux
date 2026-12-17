@@ -350,12 +350,7 @@ pub(super) fn open_shared_store() -> Option<Arc<Store>> {
                 }) {
                     Ok(s) => {
                         super::store_boot::owner_only_database(&path);
-                        let reason = agentmux_common::isolated_auth_reason();
-                        if reason.is_isolated() {
-                            tracing::info!(path = %path.display(), reason = reason.as_str(), "shared store: attached (ISOLATED — channel-scoped)");
-                        } else {
-                            tracing::info!(path = %path.display(), reason = reason.as_str(), "shared store: attached");
-                        }
+                        tracing::info!(path = %path.display(), "shared store: attached");
                         Some(Arc::new(s))
                     }
                     Err(e) => {
@@ -392,32 +387,13 @@ pub(super) fn pick_id_store(shared_store: &Option<Arc<Store>>, mstore: &Arc<Stor
     }
 }
 
-/// Carries what earlier per-channel builds kept to themselves into the shared store.
-pub(super) fn adopt_earlier_auth(shared_store: &Option<Arc<Store>>, id_store: &Arc<Store>) {
-    // Shared auth: carry what earlier per-channel (isolated) builds kept to
-    // themselves into the shared store, once and without touching the sources
-    // (SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md). Only when this channel
-    // really runs on the shared store; an isolated one never reads another's.
-    if !agentmux_common::isolated_auth_enabled() && !agentmux_common::channel_state_is_own() {
-        if let (Some(ss), Some(path)) =
-            (shared_store.as_ref(), registry::resolve_shared_store_path())
-        {
-            if Arc::ptr_eq(ss, id_store) {
-                crate::boot_timing::time("adoption_scan", || {
-                    crate::adoption::run_at_boot(ss, &path)
-                });
-            }
-        }
-    }
-}
-
 /// Opens the permanently-global identity store; falls back to the per-channel store.
 pub(super) fn open_identity_store(mstore: &Arc<Store>) -> Arc<Store> {
     // Permanently-global identity store (agent→account links, memory
     // bundles, drone definitions, muxbus/agent M2M credentials, native
     // memory, cron jobs) — see
     // docs/specs/SPEC_IDENTITY_STORE_SPLIT_2026_08_17.md. Deliberately NOT
-    // gated by isolated_auth_enabled() at all, unlike shared_store above:
+    // gated by a channel switch at all, unlike shared_store above:
     // none of this store's tables have a legitimate per-channel-isolation
     // use case. Best-effort, same fallback-to-mstore terms as id_store —
     // a resolution/open failure degrades to today's per-channel behavior

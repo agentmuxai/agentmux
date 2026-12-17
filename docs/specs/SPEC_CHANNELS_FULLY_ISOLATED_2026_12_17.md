@@ -239,7 +239,7 @@ A test build starts with nothing. It does not copy the person's real accounts. T
 |---|---|
 | `AGENTMUX_ISOLATED_AUTH` and the shared-auth default | Every non-`stable` channel is isolated by construction. The flag and `isolated_auth_enabled()` are removed, as are the 8 call sites and the migration code that adopts accounts from a predecessor channel |
 | `AGENTMUX_ISOLATED_SETTINGS` | Settings are isolated for every channel except `stable` already; the flag is no longer needed. `stable`'s settings stay global as they are |
-| The adoption paths (`adoption.rs`, account adoption of a predecessor's accounts, `memory/adopt.rs`) | Replaced by the explicit import |
+| The adoption pass (`adoption.rs`: accounts, Global Memory and native memory carried from predecessor channels at boot) | Replaced by the explicit import. `memory/adopt.rs` is a different feature (an agent offered the memory folders of its earlier accounts) and stays |
 | "(missing account)" tiles | The account links are per channel now, so a link never names an account in another channel |
 | The channel-pruner's credential guard | A channel's credentials are in its own folder, so deleting a channel deletes only its own |
 
@@ -380,5 +380,7 @@ bundles) and the newest `objects.db` (agent definitions); each table is copied i
 A source that keeps its secrets in sealed files of its own cannot have them read by another channel's key: those accounts are
 named as not copied, not skipped silently. The command refuses while the destination channel's server runs, because the
 server holds what it loaded; a launch with `--import-test-account` copies at start, before anything is loaded.
+
+Read in slice 7: the flag changed one thing, where a provider's credential folders live, and the flip (slice 3) already put them in the channel's own state folder, so the flag's `=1` branch was a second, narrower isolation that no channel used by default. Its call sites (the credential folder root, the shared-store path, the Global Memory scope, the sibling scan of the shared-store backfill, the MuxBus per-row scope and the history link of an isolated credential folder) all follow the channel's state folder now. `AGENTMUX_ISOLATED_SETTINGS` is a separate switch with its own override and is left for the settings follow-up, as is the test lock still named after the flag.
 
 The build slice that touches each point not yet read starts by reading it.

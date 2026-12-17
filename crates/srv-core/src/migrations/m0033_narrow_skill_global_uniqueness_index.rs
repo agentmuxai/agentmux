@@ -381,7 +381,6 @@ mod tests {
     fn clear_env() {
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
         std::env::remove_var("AGENTMUX_SHARED_DIR");
-        std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
         std::env::remove_var("AGENTMUX_CHANNEL");
         std::env::remove_var("AGENTMUX_INSTANCE_DIR");
     }

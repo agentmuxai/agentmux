@@ -970,7 +970,7 @@ mod tests {
     #[test]
     fn resolve_settings_dir_stays_global_when_channel_unset() {
         // Conservative fallback: no AGENTMUX_CHANNEL in the process env at
-        // all — stay global rather than guess, same as isolated_auth's
+        // all — stay global rather than guess, same as the channel's own state
         // equivalent case.
         let _lock = lock_settings_dir_env();
         clear_settings_dir_env();
