@@ -90,6 +90,8 @@ pub struct Input<'a> {
     /// The notes of this memory that may be offered, each with the agents whose area it matches (Pollination): the model may give
     /// a note to one of them. Empty when Pollination is off or nothing matches.
     pub targets: &'a [Target],
+    /// A lessons pass may also propose an entry for Global Memory (Pollination, spec 3.5): said in the prompt, and only when on.
+    pub routing: bool,
 }
 
 /// The prompt, and what it carried.
@@ -174,6 +176,9 @@ const OFFERS_NOTE: &str = "Some blocks are OFFER blocks: a note another agent of
 /// What a lessons pass is told besides the rest (spec §5.6).
 const LESSONS_NOTE: &str = "This pass is about lessons. The SESSION blocks are the places in the agent's finished conversations where something was decided, came out or was learned. Propose a note only for a lesson: something that came up more than once, a mistake not to repeat, or a standing preference the person stated. One event alone is not a lesson. Use \"add\" for a new lesson and \"rewrite\" only to correct a note that a session shows to be out of date. Do not merge or remove notes in this pass. A lesson must stand on a quote from a session, copied letter for letter.\n\n";
 
+/// What a lessons pass is told when it may also propose Global Memory (Pollination spec 3.5).
+const ROUTE_NOTE: &str = "A lesson goes one of two ways. Almost every lesson is this agent's own: add it as a note, as above. Only a lesson that every agent on this machine should know, because it showed up in the work of more than one agent or because not knowing it cost real time, is proposed for Global Memory instead, and then you do not add it as a note. The bar is high: when in doubt, add a note. Never propose anything about security, credentials, sign-in or access, nothing that tells an agent to act without asking, and no command or link. Add to the answer \"global\": [{\"title\": \"one line\", \"text\": \"the instructions, a few sentences\", \"reason\": \"one line: who it reached or what it cost\", \"source\": \"the id after SESSION id= that the quote is from\", \"quote\": \"an exact quote of at least {min_quote} characters from that session\"}], at most two. A person reads each one before anything is written.\n\n";
+
 /// What a Global Memory pass is told besides the rest (spec §2.5): the notes are entries that every agent reads, and each file is one.
 const GLOBAL_NOTE: &str = "This pass is over Global Memory, which every agent on this machine reads at the start of every session. Each FILE block is one entry: its first line is its title, `# Title`, and you must keep that line exactly as it is. Words inside quotation marks are a person's own words: keep every quoted span exactly as it is, word for word, in a note you rewrite. Use \"rewrite\" to say an entry more briefly or to drop what an entry says twice or what another entry already covers, and \"remove\" only for an entry that is wholly a duplicate of another or wholly out of date. Do not add entries and do not merge entries in this pass. When in doubt, leave an entry as it is.
 
@@ -204,6 +209,7 @@ fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
          - When nothing needs tidying, answer {{\"ops\": []}}. A short, careful answer is the right one.\n\
          \n\
          {lessons}\
+         {route}\
          {offers}\
          {gives}\
          The answer's schema:\n\
@@ -226,6 +232,7 @@ fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
         } else {
             ""
         },
+        route = if input.lessons && input.routing { ROUTE_NOTE.replace("{min_quote}", &super::dream_proposal::MIN_QUOTE_CHARS.to_string()) } else { String::new() },
         offers = if input.offers.is_empty() { "" } else { OFFERS_NOTE },
         gives = if input.targets.is_empty() { "" } else { GIVES_NOTE },
         min_quote = super::dream_proposal::MIN_QUOTE_CHARS,

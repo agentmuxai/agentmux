@@ -24,6 +24,7 @@ use serde_json::json;
 use super::dream_index::{is_index, merge_indexes};
 use super::global_dream;
 use super::pollination_give::Give;
+use super::pollination_global::GlobalLesson;
 use crate::backend::storage::dreams::{op, DreamOp};
 
 /// Where a quote came from. Only these are trusted: untrusted text is never in the prompt (§6.1), so nothing can be
@@ -126,6 +127,8 @@ pub struct Outcome {
     pub decisions: Vec<Decision>,
     /// What the model said it will give: `pollination_give::plan` holds it to the rules.
     pub gives: Vec<Give>,
+    /// What a lessons pass said should go to Global Memory: `pollination_global::plan` holds it to the rules.
+    pub globals: Vec<GlobalLesson>,
     /// What the model said after its JSON object, cut to `MAX_NOTE_CHARS`. It is shown with the pass and used for nothing.
     pub note: String,
 }
@@ -139,6 +142,9 @@ struct Answer {
     /// Notes this agent says it will give to another agent on a note's shortlist (Pollination, spec §3).
     #[serde(default)]
     gives: Vec<Give>,
+    /// Lessons a lessons pass says every agent should know (Pollination, spec §3.5); read only from a lessons pass.
+    #[serde(default)]
+    global: Vec<GlobalLesson>,
 }
 
 #[derive(Deserialize)]
@@ -340,7 +346,7 @@ pub fn validate(raw: &str, dream_id: &str, ctx: &Context) -> Result<Outcome, Str
     if answer.ops.len() > ctx.max_ops {
         return Err(format!("{} operations, at most {} allowed", answer.ops.len(), ctx.max_ops));
     }
-    let mut out = Outcome { note, decisions: answer.offers, gives: answer.gives, ..Outcome::default() };
+    let mut out = Outcome { note, decisions: answer.offers, gives: answer.gives, globals: if ctx.lessons { answer.global } else { Vec::new() }, ..Outcome::default() };
     let mut touched: Vec<String> = Vec::new();
     for (index, w) in answer.ops.iter().enumerate() {
         match check_one(w, ctx, &touched) {

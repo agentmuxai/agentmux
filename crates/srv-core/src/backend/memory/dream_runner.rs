@@ -29,6 +29,7 @@ use super::dream_invariants;
 use super::dream_prompt::{self, Built, Caps, Input, Refused};
 use super::dream_proposal::{self, Context, MemoryFile, Source};
 use super::pollination_give::{self, Planned, Target};
+use super::pollination_global::{self, Proposed};
 use super::pollination_hold::{self, Held};
 use super::pollination_match::Kind;
 use super::pollination_pointer::{self, Wanted as PointerWanted};
@@ -93,6 +94,10 @@ pub struct Pass<'a> {
     pub held: &'a [Held],
     /// Handed-over notes a receiver now holds, whose fact the pass replaces with a pointer srv writes (§6.2).
     pub pointers: &'a [PointerWanted],
+    /// A lessons pass may propose entries for Global Memory (Pollination, spec 3.5): on when Pollination is.
+    pub routing: bool,
+    /// The titles Global Memory has, and the ones already proposed and waiting: a proposal is not made twice.
+    pub global_titles: &'a [String],
 }
 
 /// Where the dream is when `run` returns.
@@ -216,6 +221,7 @@ where
         lessons: pass.lessons,
         offers: pass.offers,
         targets: pass.targets,
+        routing: pass.routing,
     };
     let built = match dream_prompt::build(&input, &pass.caps) {
         Ok(b) => b,
@@ -262,6 +268,7 @@ where
         record_settled(store, pass.dream_id, &judged.settled, now_ms)?;
         record_gives(store, pass, &judged.planned, now_ms)?;
         record_pointers(store, pass.dream_id, &judged.pointed)?;
+        pollination_global::record(store, pass.dream_id, pass.source_agent, &judged.proposed, now_ms);
     }
 
     match judged.checked {
@@ -299,6 +306,8 @@ struct Judged {
     planned: Vec<Planned>,
     /// Each handed-over offer and the operation of this pass that replaces its fact with a pointer.
     pointed: Vec<(String, String)>,
+    /// The entries a lessons pass proposes for Global Memory: a person reads each one in a Global dream of its own.
+    proposed: Vec<Proposed>,
     /// What the entry says: what the input cap left out, what a rule dropped, the offers not decided, what the model also said.
     caps_hit: Vec<String>,
 }
@@ -358,7 +367,13 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
         pointed = p.linked;
         caps_hit.extend(p.dropped.into_iter().map(|(id, why)| format!("pointer for offer {id} not written: {why}")));
     }
-    Judged { checked, settled, planned, pointed, caps_hit }
+    let mut proposed = Vec::new();
+    if let (Ok(o), true) = (&checked, pass.lessons && pass.routing) {
+        let (kept, dropped) = pollination_global::plan(&o.globals, &built.sources, pass.global_titles);
+        proposed = kept;
+        caps_hit.extend(dropped.into_iter().map(|(title, why)| format!("the proposal {title:?} for Global Memory was dropped: {why}")));
+    }
+    Judged { checked, settled, planned, pointed, proposed, caps_hit }
 }
 
 /// The files operations name: the ones they write and the ones a merge takes from.

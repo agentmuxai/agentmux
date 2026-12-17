@@ -154,6 +154,7 @@ pub fn apply_rules(outcome: Outcome, files: &[MemoryFile], omitted: &[String]) -
     let note = outcome.note;
     let decisions = outcome.decisions;
     let gives = outcome.gives;
+    let globals = outcome.globals;
     let mut dropped = outcome.dropped;
     let (ops, refused) = enforce(files, omitted, outcome.ops)?;
     for r in refused {
@@ -161,7 +162,7 @@ pub fn apply_rules(outcome: Outcome, files: &[MemoryFile], omitted: &[String]) -
         dropped.push(Dropped { index, why: r.why });
     }
     dropped.sort_by_key(|d| d.index);
-    Ok(Outcome { ops, dropped, note, decisions, gives })
+    Ok(Outcome { ops, dropped, note, decisions, gives, globals })
 }
 
 #[cfg(test)]

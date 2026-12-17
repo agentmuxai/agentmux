@@ -38,6 +38,7 @@ pub mod native_drift;
 pub mod native_files;
 pub mod native_retention;
 pub mod pollination_give;
+pub mod pollination_global;
 pub mod pollination_hold;
 pub mod pollination_match;
 pub mod pollination_pointer;

@@ -16,6 +16,9 @@ import {
     SEAT_ROLES,
     seatsByAgent,
     seatTooltipLine,
+    specialtyBesideBadge,
+    specialtyLabel,
+    specialtyTitle,
 } from "./seat-format";
 
 const leader: SeatSummary = { role: "leader", qualifier: "product", lead: null, area: "agent pane, identity, …" };
@@ -39,6 +42,27 @@ describe("seat-format", () => {
         expect(leadName(null)).toBe("the operator");
         expect(leadName({ id: "x", name: "Camper" })).toBe("Camper");
         expect(leadName({ id: "x", name: null })).toBe("an agent on another machine");
+    });
+
+    it("names the specialty in a few words, and keeps the rest of the area for a hover", () => {
+        expect(specialtyLabel(leader)).toBe("product");
+        expect(specialtyBesideBadge(leader)).toBeNull();
+        expect(specialtyTitle(leader)).toBe("agent pane, identity, …");
+        expect(specialtyLabel(worker)).toBe("panes");
+        expect(specialtyBesideBadge(worker)).toBe("panes");
+        expect(specialtyTitle(worker)).toBe("panes, layout, tabs");
+        const deploys = { qualifier: null, area: "Deploys and releases" };
+        expect(specialtyLabel(deploys)).toBe("Deploys and releases");
+        expect(specialtyTitle(deploys)).toBeUndefined();
+        const longer = { qualifier: null, area: "Deploys and releases, the updater" };
+        expect(specialtyBesideBadge(longer)).toBe("Deploys and releases");
+        expect(specialtyTitle(longer)).toBe("Deploys and releases, the updater");
+        expect(specialtyLabel({ qualifier: null, area: "one two three four five six" })).toBe("one two three four");
+        expect(specialtyLabel({ qualifier: "website", area: "the public site" })).toBe("website");
+        expect(specialtyBesideBadge({ qualifier: "website", area: "the public site" })).toBeNull();
+        expect(specialtyLabel({ qualifier: "  ", area: "  " })).toBeNull();
+        expect(specialtyLabel({ qualifier: null, area: null })).toBeNull();
+        expect(specialtyTitle({ qualifier: "product", area: null })).toBeUndefined();
     });
 
     it("writes the tile's line and the tooltip's line", () => {

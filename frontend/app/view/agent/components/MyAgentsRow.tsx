@@ -17,7 +17,7 @@ import { parseRuntimeKind } from "@/util/runtime-kind";
 import clsx from "clsx";
 import { Show, type Accessor, type JSX } from "solid-js";
 import { seatReportsLine, seatTooltipLine } from "../../../agent-model/seat-format";
-import { SeatTag } from "../../../agent-model/seat-tag";
+import { SeatSpecialty, SeatTag } from "../../../agent-model/seat-tag";
 import { retiredProviderReason, supersededProvider } from "../providers/retired-providers";
 import { iconInputForHarness } from "../pane-icon-input";
 import { runtimeModelFacts } from "../icon-facts";
@@ -203,7 +203,10 @@ function RowBadges({ s }: { s: RowState }) {
             </Show>
             <Show when={row.seat}>
                 {(seat) => (
-                    <SeatTag class="agent-seat-badge" seat={seat()} title={seatTooltipLine(seat())} />
+                    <>
+                        <SeatTag class="agent-seat-badge" seat={seat()} title={seatTooltipLine(seat())} />
+                        <SeatSpecialty class="agent-seat-specialty" seat={seat()} />
+                    </>
                 )}
             </Show>
         </>

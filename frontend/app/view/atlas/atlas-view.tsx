@@ -12,8 +12,8 @@
  * has its container as a frame round it, and the review bot and CI are nodes of their own (atlas-extras.tsx).
  */
 
-import { seatTooltipLine } from "@/app/agent-model/seat-format";
-import { SeatTag } from "@/app/agent-model/seat-tag";
+import { leadName, specialtyTitle } from "@/app/agent-model/seat-format";
+import { SeatSpecialty, SeatTag } from "@/app/agent-model/seat-tag";
 import { tip } from "@/app/element/tip";
 import { Button, CloseButton, IconButton, SegmentedControl } from "@/app/element/ui";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
@@ -135,8 +135,13 @@ function Node(props: {
                     </Show>
                 </span>
                 <span class="atlas-node__sub">
-                    <Show when={a().seat} fallback={stateLabel(a().state)}>
-                        {(seat) => <SeatTag seat={seat()} size="xs" class="atlas-node__seat" />}
+                    <Show when={a().seat} fallback={<span class="atlas-node__muted">{t("seatFormat.noSeat")}</span>}>
+                        {(seat) => (
+                            <>
+                                <SeatTag seat={seat()} size="xs" class="atlas-node__seat" title={specialtyTitle(seat())} />
+                                <SeatSpecialty seat={seat()} class="atlas-node__specialty" />
+                            </>
+                        )}
                     </Show>
                 </span>
             </span>
@@ -214,10 +219,22 @@ function Card(props: {
                     <dt>{t("atlas.card.tool")}</dt>
                     <dd>{a().currentTool}</dd>
                 </Show>
-                <Show when={a().seat}>
-                    <dt>{t("atlas.card.seat")}</dt>
-                    <dd>{seatTooltipLine(a().seat!)}</dd>
-                </Show>
+                <dt>{t("atlas.card.seat")}</dt>
+                <dd class="atlas-card__seat">
+                    <Show when={a().seat} fallback={<span class="atlas-card__muted">{t("seatFormat.noSeat")}</span>}>
+                        {(seat) => (
+                            <>
+                                <span class="atlas-card__seat-line">
+                                    <SeatTag seat={seat()} size="xs" class="atlas-card__tag" title={specialtyTitle(seat())} />
+                                    <SeatSpecialty seat={seat()} class="atlas-card__specialty" />
+                                </span>
+                                <span class="atlas-card__note">
+                                    {t("seatFormat.reportsTo", { name: leadName(seat().lead) })}
+                                </span>
+                            </>
+                        )}
+                    </Show>
+                </dd>
                 <dt>{t("atlas.card.host")}</dt>
                 <dd>
                     {props.machineTitle}

@@ -6,8 +6,10 @@
  * §4.4): `agent-search` for every occurrence in a mounted matching row and `agent-search-current` for those in the
  * current row, coloured in styles/_search.scss. A mounted row walks its text nodes after it renders and on every change
  * to them, finds the query with the same fold as the index (`toLowerCase`), and takes its ranges back when it
- * unmounts or the query changes. A match that spans nodes (a word split by emphasis) is not painted; the row is still
- * counted and current. Where `CSS.highlights` is missing nothing is painted and the row treatment stands alone.
+ * unmounts or the query changes. Moving the pane's leaf (maximize, then restore) does not remount the row and does
+ * not change the row's own parent, so a change anywhere up the ancestor chain paints the words again. A match that
+ * spans nodes (a word split by emphasis) is not painted; the row is still counted and current. Where `CSS.highlights`
+ * is missing nothing is painted and the row treatment stands alone.
  */
 
 import { createEffect, onCleanup, untrack } from "solid-js";
@@ -115,7 +117,9 @@ export function createCurrentMatchReveal(root: () => HTMLElement | undefined, pa
 
 /**
  * Keep a mounted row's words painted while it matches. `isMatch` is the row's one boolean; the row's text can change
- * without a signal (markdown renders late, a tool opens), so a change under it repaints on the next frame.
+ * without a signal (markdown renders late, a tool opens), so a change under it repaints on the next frame. Maximize
+ * and restore move the pane leaf, an ancestor of the row, and the ranges stop painting, so any change of that chain
+ * repaints at once.
  */
 export function createRowHighlights(
     root: () => HTMLElement | undefined,
@@ -130,15 +134,38 @@ export function createRowHighlights(
         const current = paint.currentId() === nodeId();
         let release = paintRanges(findRanges(el, needle), current);
         let frame = 0;
+        const chainOf = (): Node[] => {
+            const next: Node[] = [];
+            for (let node: Node | null = el; node; node = node.parentNode) next.push(node);
+            return next;
+        };
+        const sameChain = (a: Node[], b: Node[]) => a.length === b.length && a.every((node, i) => node === b[i]);
+        let chain = chainOf();
         const repaint = () => {
             frame = 0;
             release();
             release = paintRanges(findRanges(el, needle), current);
         };
-        const observer = new MutationObserver(() => {
-            if (!frame) frame = requestAnimationFrame(repaint);
+        const watch = { childList: true, subtree: true, characterData: true } as const;
+        const observer = new MutationObserver((records) => {
+            const next = chainOf();
+            // The leaf moved. The row's own parent is unchanged, and the ranges have collapsed.
+            if (!sameChain(chain, next)) {
+                chain = next;
+                observe();
+                repaint();
+                return;
+            }
+            if (records.some((r) => r.target === el || el.contains(r.target)) && !frame) frame = requestAnimationFrame(repaint);
         });
-        observer.observe(el, { childList: true, subtree: true, characterData: true });
+        const observe = () => {
+            observer.disconnect();
+            observer.observe(el, watch);
+            for (const node of chain) {
+                if (node.parentNode) observer.observe(node.parentNode, { childList: true });
+            }
+        };
+        observe();
         onCleanup(() => {
             observer.disconnect();
             if (frame) cancelAnimationFrame(frame);
