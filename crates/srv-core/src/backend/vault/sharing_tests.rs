@@ -555,6 +555,15 @@ fn a_vault_name_and_a_machine_label_another_machine_sent_arrive_without_directio
 }
 
 #[test]
+fn a_name_arrives_without_line_separators_soft_hyphens_mongolian_vowel_separators_or_tag_characters() {
+    let (a, b) = (machine(1), machine(2));
+    a.add_vault(WORK, "Wo\u{2028}r\u{2029}k\u{00AD}\u{180E}\u{E0041}\u{E007F}");
+    a.share(WORK, "maple-laptop");
+    let arrival = b_joins(&a, &b, "ma\u{2028}ple\u{E0001}-laptop");
+    assert_eq!(arrival.name, "Work (from maple-laptop)");
+}
+
+#[test]
 fn a_vault_arrives_only_with_keys_the_offering_machine_signed_for_this_machine() {
     let (a, b, c) = (machine(1), machine(2), machine(3));
     a.add_vault(WORK, "Work");
