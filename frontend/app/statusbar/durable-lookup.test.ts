@@ -1,31 +1,42 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Whether a pane named by a row still exists: held by a tab of the window, or not known yet (the button shows then).
+// Whether a pane named by a row still exists: there until srv says its block is gone, wherever the pane is.
 
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rows: () => [] }) }));
-vi.mock("@/app/store/global", () => ({ workspace: () => null }));
-vi.mock("@/store/mos", () => ({ getMuxObjectAtom: () => () => undefined, makeORef: (a: string, b: string) => a + ":" + b }));
-import { paneExistsIn } from "./durable-lookup";
+vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rows: () => [{ agent_id: "ann" }] }) }));
+vi.mock("@/store/mos", () => ({ callBackendService: vi.fn(), makeORef: (a: string, b: string) => a + ":" + b }));
+import { checkPaneTargets, isNotFound, liveTargets } from "./durable-lookup";
 
-const tabs: Record<string, string[] | undefined> = { t1: ["a", "b"], t2: ["c"], loading: undefined };
-const blocks = (id: string) => tabs[id];
-
-describe("paneExistsIn", () => {
-    it("finds a pane in any tab of the window, mounted or not", () => {
-        expect(paneExistsIn("c", ["t1", "t2"], blocks)).toBe(true);
-        expect(paneExistsIn("a", ["t2", "t1"], blocks)).toBe(true);
+describe("liveTargets", () => {
+    it("has a pane until srv says it is gone, and has it again when srv has it", async () => {
+        expect(liveTargets.paneExists("p1")).toBe(true);
+        await checkPaneTargets(["p1", "p2"], async (id) => id !== "p1");
+        expect(liveTargets.paneExists("p1")).toBe(false);
+        expect(liveTargets.paneExists("p2")).toBe(true);
+        await checkPaneTargets(["p1"], async () => true);
+        expect(liveTargets.paneExists("p1")).toBe(true);
     });
 
-    it("says gone only when every tab has loaded and none holds it", () => {
-        expect(paneExistsIn("zzz", ["t1", "t2"], blocks)).toBe(false);
-        expect(paneExistsIn("zzz", [], blocks)).toBe(false);
+    it("asks about each pane once and leaves the others as they were", async () => {
+        await checkPaneTargets(["a"], async () => false);
+        const probe = vi.fn(async () => true);
+        await checkPaneTargets(["b", "b", "b"], probe);
+        expect(probe).toHaveBeenCalledTimes(1);
+        expect(liveTargets.paneExists("a")).toBe(false);
     });
 
-    it("shows the button while a tab has not loaded, so it can still hold the pane", () => {
-        expect(paneExistsIn("zzz", ["t1", "loading"], blocks)).toBe(true);
-        expect(paneExistsIn("a", ["loading", "t1"], blocks)).toBe(true);
+    it("finds an agent on the roster", () => {
+        expect(liveTargets.agentExists("ann")).toBe(true);
+        expect(liveTargets.agentExists("bob")).toBe(false);
+    });
+});
+
+describe("isNotFound", () => {
+    it("is true for the answer srv gives for an object it does not have, and not for a failure to reach it", () => {
+        expect(isNotFound(new Error("not found: block:abc"))).toBe(true);
+        expect(isNotFound("Not Found: block:abc")).toBe(true);
+        expect(isNotFound(new Error("Failed to fetch"))).toBe(false);
     });
 });
