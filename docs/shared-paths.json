@@ -415,6 +415,26 @@
         "crates/srv/src/server/restart_resume.rs"
       ],
       "scope": "state"
+    },
+    {
+      "name": "One-time import from another channel",
+      "paths": [
+        "shared/",
+        "identity-store.db",
+        "store.db",
+        "secrets/",
+        "channels/",
+        "dev/"
+      ],
+      "why": "The person copies accounts, agents, memory and Vault entries from another channel on this computer into the one they run, once (SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17). The source is read only; the destination is this channel's own state.",
+      "gate": "Only the tables the import names are read, so cloud sign-ins, LAN and WAN keys, people and per-agent cloud credentials cannot ride along; a copy adds missing rows and never overwrites; a provider's own sign-in is copied only on an explicit choice; Vault entries are opened with the source key and sealed again with the destination's; a source channel name must be one safe folder name.",
+      "lock": "The command refuses while the destination channel's server runs and asks the person for a yes (accounts and the Vault separately); a launch for tests copies only Vault entries tagged test-account, and only into a channel that does not own the shared folder.",
+      "users": [
+        "crates/srv-core/src/channel_import/locate.rs",
+        "crates/srv/src/agentmux_cli/channel.rs",
+        "crates/srv/src/channel_import_cli.rs"
+      ],
+      "scope": "state"
     }
   ]
 }

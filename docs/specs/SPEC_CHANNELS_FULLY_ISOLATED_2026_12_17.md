@@ -347,7 +347,8 @@ All five were approved as recommended on 2026-12-17: the headless service is `st
 3. The flip: non-`stable` channels move to their own state folder and identity store, with the work-store carve-out.
 4. Per-channel keychain account names.
 5. The gateway bound to the channel, and the banner; look checks on macOS and Linux.
-6. The import command and MuxAPI action.
+6. The import command (`agentmux channel import`) and the test builds' launch flag. The MuxAPI action and the connector
+   connections' definitions follow in 6b.
 7. Remove the isolated-auth flag, the shared-auth default and the adoption code; user docs for all of it.
 
 Each slice reads its section 12 points first and corrects this spec in the same PR.
@@ -361,5 +362,14 @@ Read in slice 3: the headless service runs on a channel named `headless` unless 
 folder as `stable` does. A migration that reads other channels' folders (the backfills from every sibling `objects.db`
 and from the machine's shared folder) is recorded as applied without running in a channel that keeps state of its own,
 since that channel starts empty.
+
+Read in slice 6: which providers rotate refresh tokens is not known from the code, so every provider the resolver
+classifies as an OAuth login (a provider's own program keeping its sign-in in files) counts as one that can rotate: it is
+listed to sign in again here, and copied only with `--copy-oauth`. A test pins the set. The rows an import reads live in
+three files of the source channel: `store.db` (accounts, Global Memory), `identity-store.db` (links, the Vault, memory
+bundles) and the newest `objects.db` (agent definitions); each table is copied into the same-named file of the destination.
+A source that keeps its secrets in sealed files of its own cannot have them read by another channel's key: those accounts are
+named as not copied, not skipped silently. The command refuses while the destination channel's server runs, because the
+server holds what it loaded; a launch with `--import-test-account` copies at start, before anything is loaded.
 
 The build slice that touches each point not yet read starts by reading it.

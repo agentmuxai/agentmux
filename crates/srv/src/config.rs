@@ -242,6 +242,39 @@ pub enum SrvCommand {
         #[arg(long, value_name = "FILE")]
         passphrase_file: Option<PathBuf>,
     },
+    /// Copy accounts, agents, memory and Vault entries from another channel on this computer into this one, once. Run by
+    /// `agentmux channel import`; it runs as this program so the OS keychain items are the ones it is trusted for.
+    ChannelImport {
+        /// The channel to copy from (`stable`, or another channel's name).
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        accounts: bool,
+        /// Also copy a provider's own sign-in (it can sign the original out); by default those are signed in again here.
+        #[arg(long)]
+        copy_oauth: bool,
+        #[arg(long)]
+        agents: bool,
+        #[arg(long)]
+        memory: bool,
+        /// Vault entries to copy: `all`, `tag:<tag>`, `kind:<kind>` or `id:<entry id>`.
+        #[arg(long, value_name = "FILTER")]
+        vault: Option<String>,
+        /// Answer yes to every question (the person's own to type).
+        #[arg(long)]
+        yes: bool,
+        #[arg(long, value_enum)]
+        secret_store: SecretStoreKind,
+        /// This channel's user-state folder.
+        #[arg(long, value_name = "DIR")]
+        state_dir: PathBuf,
+        /// This channel's versioned data folder (db/objects.db).
+        #[arg(long, value_name = "DIR")]
+        data_dir: PathBuf,
+        /// The AgentMux home folder.
+        #[arg(long, value_name = "DIR")]
+        home_dir: PathBuf,
+    },
     /// Ask a headless srv that serves its own UI to shut down, as a termination signal does (`agentmux stop` on
     /// Windows, which has no such signal). Proves the key to the server the way `open` does. Run by the same user.
     Shutdown {
