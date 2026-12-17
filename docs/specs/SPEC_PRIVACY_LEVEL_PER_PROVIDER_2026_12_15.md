@@ -1,6 +1,6 @@
 # Spec: a privacy level per provider and route, and a trimmed startup context for agents on providers we trust less
 
-**Status:** active. Approved; built in slices B1 to B3 (section 9). Slice B1a (the one function) in PR #10298; the rest not started. Companion: Dreams v2 step 3b (the privacy class per route), which reads this setting instead of making its own.
+**Status:** active. Approved; built in slices B1 to B3 (section 9). Built: the one function (PR #10298), the Settings rows and the card mark (PR #10313), the Global Memory filter (PR #10318), the share switch (PR #10323), the withheld list and the task notice (PR #10326) and the credential refusal (PR #10335). Not built: a Settings row for the private task kinds, and the notice to a leader when a limited agent uses a private repository's credential (the refusal covers a brokered one). Companion: Dreams v2 step 3b (the privacy class per route), which reads this setting instead of making its own.
 
 ## 1. The requirement
 
