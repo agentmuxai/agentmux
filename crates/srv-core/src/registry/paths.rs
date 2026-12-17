@@ -631,6 +631,8 @@ mod tests {
         std::env::set_var("AGENTMUX_STATE_DIR", root.join("channels/staging/state"));
         std::env::set_var("AGENTMUX_INSTANCE_DIR", root.join("channels/staging"));
         std::env::set_var("AGENTMUX_CHANNEL", "staging");
+        // The test binary runs from a source tree, which reads as a `task dev` build and keeps its own work store.
+        std::env::set_var("AGENTMUX_ISOLATED_WORK", "0");
         std::env::set_var("AGENTMUX_SETTINGS_DIR", root.join("settings"));
         std::fs::create_dir_all(root.join("settings")).unwrap();
         if let Some(text) = settings_text {
