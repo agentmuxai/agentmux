@@ -108,6 +108,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "appendagenthistory",
     "asksidequestion",
     "assistantact",
+    "assistantmint",
     "assistantscopes",
     "attachments.cancel",
     "attachments.copy-to-workdir",

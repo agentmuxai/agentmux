@@ -317,6 +317,10 @@
             "method": "AssistantActCommand"
         },
         {
+            "command": "assistantmint",
+            "method": "AssistantMintCommand"
+        },
+        {
             "command": "assistantscopes",
             "method": "AssistantScopesCommand"
         },

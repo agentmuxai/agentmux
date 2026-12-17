@@ -1943,6 +1943,25 @@
     }
   },
   {
+    "command": "assistantmint",
+    "request": "agentmux_srv::server::assistant::manage::AssistantMintReq",
+    "requestName": "AssistantMintReq",
+    "requestTs": {
+      "imports": [
+        "AssistantMintReq"
+      ],
+      "name": "AssistantMintReq"
+    },
+    "response": "agentmux_srv::server::assistant::manage::AssistantMinted",
+    "responseName": "AssistantMinted",
+    "responseTs": {
+      "imports": [
+        "AssistantMinted"
+      ],
+      "name": "AssistantMinted"
+    }
+  },
+  {
     "command": "assistantscopes",
     "request": "agentmux_srv::server::assistant::manage::AssistantScopesReq",
     "requestName": "AssistantScopesReq",

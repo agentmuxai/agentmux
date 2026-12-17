@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use super::entry::{parse_list, Entry};
 use crate::backend::rpc::actor::{actor_of, Actor};
 use crate::backend::rpc::engine::WshRpcEngine;
-use crate::backend::rpc_types::{RpcContext, COMMAND_ASSISTANT_ACT, COMMAND_ASSISTANT_SCOPES, COMMAND_LIST_ASSISTANTS};
+use crate::backend::rpc_types::{RpcContext, COMMAND_ASSISTANT_ACT, COMMAND_ASSISTANT_MINT, COMMAND_ASSISTANT_SCOPES, COMMAND_LIST_ASSISTANTS};
 use crate::backend::storage::work_queue::work_state;
 use crate::server::work_tasks::record;
 use crate::server::AppState;
@@ -86,6 +86,34 @@ pub struct AssistantActReq {
 pub struct AssistantScopesReq {
     pub id: String,
     pub scopes: Vec<String>,
+}
+
+// What the person asks for when they make a connection with a token (for a vendor that takes a header instead of a sign-in).
+#[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AssistantMintReq {
+    // What the person calls it, 2 to 60 characters.
+    pub name: String,
+    // The vendor's id (claude, chatgpt, gemini, grok, meta-muse, ...).
+    pub vendor: String,
+    pub scopes: Vec<String>,
+}
+
+// The new connection and its token. The token is in this answer and nowhere else: show it once, never log it.
+#[derive(Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AssistantMinted {
+    pub id: String,
+    pub token: String,
+    // Seconds since 1970: when the token stops working (90 days).
+    #[ts(type = "number")]
+    pub expires_at: i64,
+}
+
+impl std::fmt::Debug for AssistantMinted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AssistantMinted").field("id", &self.id).field("token", &"[shown once]").field("expires_at", &self.expires_at).finish()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -188,6 +216,8 @@ pub(super) mod fake_cloud {
         pub entries: Vec<Entry>,
         /// (connection id, what was posted: pause, resume, revoke or scopes, body)
         pub posted: Vec<(String, String, Value)>,
+        /// The bodies posted to make a connection with a token.
+        pub minted: Vec<Value>,
     }
     pub(in super::super) static CLOUD: Mutex<Option<Cloud>> = Mutex::new(None);
 }
@@ -243,6 +273,65 @@ async fn post_cloud(state: &AppState, id: &str, what: &str, body: Value) -> Resu
         400 => Err("BAD_REQUEST: AgentMux Cloud does not know one of those scopes".to_string()),
         _ => Err("UNAVAILABLE: AgentMux Cloud refused the change; nothing was changed".to_string()),
     }
+}
+
+/// Asks Cloud to make a connection with a token. The answer is the new connection's id, its token and when it ends; the
+/// token is in nothing else and is not logged.
+async fn post_mint(state: &AppState, body: Value) -> Result<AssistantMinted, String> {
+    #[cfg(test)]
+    if let Some(fake) = fake_cloud::CLOUD.lock().unwrap().as_mut() {
+        fake.minted.push(body);
+        return Ok(AssistantMinted { id: "conn_FakeMint1234".to_string(), token: "amct_fake".to_string(), expires_at: 1_800_000_000 });
+    }
+    let (base, token) = cloud(state).await?;
+    let res = state
+        .http_client
+        .post(format!("{base}/api/assistant/v1/connections/token"))
+        .bearer_auth(&token)
+        .timeout(HTTP_TIMEOUT)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| "UNAVAILABLE: AgentMux Cloud did not answer; nothing was made".to_string())?;
+    match res.status().as_u16() {
+        201 => res.json::<AssistantMinted>().await.map_err(|_| "UNAVAILABLE: AgentMux Cloud's answer could not be read; revoke the new connection in Connectors, Assistants if one appeared".to_string()),
+        409 => Err("CONFLICT: five connections made with a token are already live; revoke one first".to_string()),
+        403 => Err("FORBIDDEN: this AgentMux account can't connect assistants".to_string()),
+        400 => Err("BAD_REQUEST: AgentMux Cloud does not know that vendor or one of those scopes".to_string()),
+        _ => Err("UNAVAILABLE: AgentMux Cloud refused; nothing was made".to_string()),
+    }
+}
+
+/// Makes a connection with a token, for a vendor that takes a header. A token is a credential: only the person, in their own
+/// window, makes one (an agent never does).
+pub(crate) async fn mint(state: &AppState, who: &Who, ask: &AssistantMintReq) -> Result<AssistantMinted, String> {
+    if !who.is_person() {
+        return Err("FORBIDDEN: a connection token is a credential: only the person makes one, in Connectors, Assistants".to_string());
+    }
+    let body = mint_body(ask)?;
+    let made = post_mint(state, body).await;
+    let id = made.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+    audit(state, who, &id, "mint", &made.as_ref().map(|_| ()).map_err(|e| e.clone()));
+    if made.is_ok() {
+        // The loop lists again at once, so the new connection's board is made and the gate holds it.
+        crate::muxbus::assistant_wake::notifier().notify_one();
+    }
+    made
+}
+
+/// What Cloud is asked, or why the ask is not one: a name of 2 to 60 characters, a vendor id, at least one scope.
+fn mint_body(ask: &AssistantMintReq) -> Result<Value, String> {
+    let name = ask.name.trim();
+    let length = name.chars().count();
+    if !(2..=60).contains(&length) {
+        return Err("BAD_REQUEST: the name is 2 to 60 characters".to_string());
+    }
+    let vendor = ask.vendor.trim().to_ascii_lowercase();
+    if vendor.is_empty() || vendor.len() > 30 || !vendor.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return Err("BAD_REQUEST: the vendor is its id: letters, digits and hyphens".to_string());
+    }
+    let scopes = clean_scopes(&ask.scopes)?;
+    Ok(json!({ "name": name, "vendor": vendor, "scopes": scopes }))
 }
 
 fn row_of(e: &Entry) -> AssistantRow {
@@ -404,6 +493,11 @@ pub(crate) fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move { act(&s, &Who::of(&ctx)?, cmd.id.trim(), cmd.action.trim()).await }
     });
     let s = state.clone();
+    engine.register_typed(COMMAND_ASSISTANT_MINT, move |cmd: AssistantMintReq, ctx| {
+        let s = s.clone();
+        async move { mint(&s, &Who::of(&ctx)?, &cmd).await }
+    });
+    let s = state.clone();
     engine.register_typed(COMMAND_ASSISTANT_SCOPES, move |cmd: AssistantScopesReq, ctx| {
         let s = s.clone();
         async move { set_scopes(&s, &Who::of(&ctx)?, cmd.id.trim(), &cmd.scopes).await }
@@ -461,6 +555,23 @@ mod tests {
     }
 
     #[test]
+    fn a_token_connection_asks_for_a_name_a_vendor_and_scopes_and_nothing_else() {
+        let ask = |name: &str, vendor: &str, scopes: &[&str]| AssistantMintReq { name: name.to_string(), vendor: vendor.to_string(), scopes: s(scopes) };
+        let body = mint_body(&ask("  Grok on my phone ", " Grok ", &["tasks", "tasks", "memory:brief"])).unwrap();
+        assert_eq!(body, json!({ "name": "Grok on my phone", "vendor": "grok", "scopes": ["tasks", "memory:brief"] }));
+        for bad in [ask("x", "grok", &["tasks"]), ask(&"n".repeat(61), "grok", &["tasks"]), ask("Grok", "", &["tasks"]), ask("Grok", "gr ok", &["tasks"]), ask("Grok", "../x", &["tasks"]), ask("Grok", "grok", &[])] {
+            assert!(mint_body(&bad).unwrap_err().starts_with("BAD_REQUEST"), "{:?}", bad);
+        }
+    }
+
+    #[test]
+    fn what_is_known_of_a_minted_token_never_prints_it() {
+        let made = AssistantMinted { id: "conn_x".to_string(), token: "amct_secretsecretsecret".to_string(), expires_at: 1 };
+        let shown = format!("{made:?}");
+        assert!(!shown.contains("secretsecret") && shown.contains("conn_x"), "{shown}");
+    }
+
+    #[test]
     fn an_id_goes_into_a_url_only_when_it_is_one() {
         assert!(valid_id("conn_AbC-123_x"));
         for bad in ["", "conn/../x", "conn x", "conn?x=1", &"c".repeat(81)] {
@@ -484,7 +595,7 @@ mod tests {
     }
 
     fn with_cloud(entries: Vec<Entry>) {
-        *fake_cloud::CLOUD.lock().unwrap() = Some(fake_cloud::Cloud { entries, posted: Vec::new() });
+        *fake_cloud::CLOUD.lock().unwrap() = Some(fake_cloud::Cloud { entries, ..Default::default() });
         forget_wanted("conn_ManageTest1");
     }
 
