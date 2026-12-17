@@ -301,6 +301,81 @@ async fn a_subwindow_a_quit_left_behind_does_not_stop_the_session_restoring() {
     assert_eq!(others[0]["workspaceid"], json!(second_ws));
 }
 
+/// After an upgrade, windows that were gone came back: srv's list held a row for a floating pane's window and for others
+/// the host did not have open, the quit saved all of them, and the restore reopened each as a window of its own at the
+/// default place (#50374). A window the host does not list is left out of the record, and its row goes at the next start
+/// with the rest of what the quit knew; its tabs stay.
+#[tokio::test]
+async fn a_row_the_host_does_not_have_open_is_not_saved_and_is_forgotten_at_startup() {
+    let state = test_state();
+    no_windows(&state);
+    let (main_id, _) = window(&state, "main", "agent", 0, 0).await;
+    let (second_id, second_ws) = window(&state, "window-2", "sysinfo", 10, 20).await;
+    let (float_id, float_ws) = window(&state, "floating-3", "browser", 30, 40).await;
+    let (gone_id, gone_ws) = window(&state, "window-4", "memory", 50, 60).await;
+    let open: std::collections::HashSet<String> = [main_id.clone(), second_id.clone()].into();
+
+    let record = snapshot_session_of(&state.mstore, true, Some(&open)).unwrap();
+    let windows = windows_of(&record);
+    assert_eq!(windows.len(), 2, "only the windows the host has open are saved");
+    assert_eq!(entry_views(&windows[0]), ["agent"]);
+    assert_eq!(entry_views(&windows[1]), ["sysinfo"]);
+    assert_eq!(record["left_out_window_ids"], json!([float_id, gone_id]));
+    let known: Vec<String> = record["window_ids"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+    for id in [&main_id, &second_id, &float_id, &gone_id] {
+        assert!(known.contains(id), "the quit knew every row, so startup may forget each: {known:?}");
+    }
+
+    // The next start: the quit's record is the last one, and the rows are all still listed.
+    save_last_session_snapshot(&state.mstore, record);
+    assert_eq!(forget_windows_left_by_quit(&state.mstore), 4);
+    let client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    assert!(client.windowids.is_empty());
+    assert!(state.mstore.get::<Window>(&float_id).unwrap().is_none() && state.mstore.get::<Window>(&gone_id).unwrap().is_none());
+    assert!(state.mstore.get::<Workspace>(&float_ws).unwrap().is_some(), "the tabs of a window left out stay: the host's list is a hint");
+    assert!(state.mstore.get::<Workspace>(&gone_ws).unwrap().is_some());
+    assert!(state.mstore.get::<Workspace>(&second_ws).unwrap().is_some(), "a saved window's workspace stays: the record names it");
+
+    // Only the two saved windows come back.
+    let (main_ws, _) = restore_last_session(&state).await.unwrap().unwrap();
+    assert_eq!(views(&state, &main_ws), ["agent"]);
+    let take = WebCallType { service: "window".into(), method: "TakeRestoredWindows".into(), args: vec![], uicontext: None };
+    let others = handle_take_restored_windows(&state, &take).data.unwrap();
+    assert_eq!(others.as_array().unwrap().len(), 1);
+    assert_eq!(others[0]["workspaceid"], json!(second_ws));
+}
+
+/// A host that cannot say what is open must never cost the session its windows.
+#[tokio::test]
+async fn no_list_from_the_host_saves_every_row_and_a_list_that_matches_none_does_too() {
+    let state = test_state();
+    no_windows(&state);
+    window(&state, "main", "agent", 0, 0).await;
+    window(&state, "window-2", "sysinfo", 10, 20).await;
+
+    assert_eq!(windows_of(&snapshot_session_of(&state.mstore, true, None).unwrap()).len(), 2);
+    let stale: std::collections::HashSet<String> = ["not-a-window".to_string()].into();
+    assert_eq!(windows_of(&snapshot_session_of(&state.mstore, true, Some(&stale)).unwrap()).len(), 2);
+    let none = std::collections::HashSet::new();
+    assert_eq!(windows_of(&snapshot_session_of(&state.mstore, true, Some(&none)).unwrap()).len(), 2);
+}
+
+/// The host's third argument reaches the snapshot: the flush leaves out a row it does not list.
+#[tokio::test]
+async fn the_quit_flush_takes_the_hosts_list_of_open_windows() {
+    let state = test_state();
+    no_windows(&state);
+    let (main_id, _) = window(&state, "main", "agent", 0, 0).await;
+    window(&state, "floating-2", "browser", 10, 20).await;
+    let call = |args| WebCallType { service: "window".into(), method: "SaveSessionSnapshot".into(), args, uicontext: None };
+
+    assert!(handle_save_session_snapshot(&state, &call(vec![json!(true), json!(false), json!([main_id])])).await.error.is_none());
+    assert_eq!(load_last_session_snapshot(&state.mstore).unwrap()["windows"].as_array().unwrap().len(), 1);
+    // Null in the same place is "the host did not say".
+    assert!(handle_save_session_snapshot(&state, &call(vec![json!(true), json!(false), json!(null)])).await.error.is_none());
+    assert_eq!(load_last_session_snapshot(&state.mstore).unwrap()["windows"].as_array().unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn windows_are_kept_at_startup_unless_a_quit_saved_them() {
     let state = test_state();
