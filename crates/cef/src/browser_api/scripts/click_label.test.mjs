@@ -198,3 +198,25 @@ describe("clickLabel: a brand or plan with Pay in its name is not a payment (#47
         expect(asks("Apple Pay\nPay $20.00 now")).toBe(true);
     });
 });
+
+describe("clickLabel: a cloud console's buttons", () => {
+    it("the CloudFormation change set buttons and their confirm commit", () => {
+        for (const name of ["Create change set", "Execute change set", "Execute", "Create stack", "Deploy", "Terminate instance", "Rollback"]) {
+            const got = clickLabel(null, "", name, button);
+            expect(got.committing, name).toBe(true);
+        }
+        expect(clickLabel(null, "", "Execute change set", button).why).toBe('its name says "Execute"');
+    });
+
+    it("a console button named by its accessible name alone commits", () => {
+        expect(clickLabel("", "", "", button, "Execute change set")).toMatchObject({ committing: true, name: "Execute change set" });
+        expect(clickLabel("", "", "", button, "Create change set")).toMatchObject({ committing: true });
+    });
+
+    it("a name or a sentence that only holds the letters of those words does not commit", () => {
+        for (const name of ["Created by you", "Executed 3 days ago", "Creator", "Deployments", "Change sets", "Stack details", "Events"]) {
+            expect(clickLabel(null, "", name, button).committing, name).toBe(false);
+        }
+        expect(clickLabel(null, "", "Stack\nCreated 3 days ago", button).committing).toBe(false);
+    });
+});
