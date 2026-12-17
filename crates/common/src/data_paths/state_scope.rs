@@ -121,7 +121,7 @@ mod tests {
         // The folders of 1.1 in the spec are user state. None of them may be listed as machine-wide.
         for user_state in [
             "agents", "identities", "providers", "profiles", "secrets", "backups", "audit", "skills", "memories",
-            "projects", "history", "task-media", "store.db", "identity-store.db",
+            "projects", "history", "store.db", "identity-store.db",
         ] {
             assert!(!HOST_COORDINATION.contains(&user_state), "{user_state} is user state, not machine-wide");
         }

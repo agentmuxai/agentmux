@@ -132,9 +132,9 @@ Isolating the whole identity store file would split that queue. So the rule beco
 **Machine-wide caches, host-level:** `shared/cli/`, `shared/tools/` (including `uv`) and `ran-npm` markers (the provider CLI
 installs and the tools the person's agents run), the package caches, and the small marks `container-agent-folders/` and
 `folder-overlap-choices/`. They hold programs and the person's folder choices, no account, credential, history or memory.
-They stay machine-wide with the other host coordination items of 1.3.
+They stay machine-wide with the other host coordination items of 1.3. Task attachments (`shared/task-media/`) stay machine-wide too, because they belong to the board.
 
-**More user state, per channel:** `shared/skills/`, `shared/task-media/`, the browser start page, bookmarks and saved browser profile
+**More user state, per channel:** `shared/skills/`, the browser start page, bookmarks and saved browser profile
 lists (`backend/browser_*`, `bookmarks_store.rs`), `shared/history/` (the session-meta cache), the native-memory files and
 their directory claims (`backend/memory/`), and `shared/projects/` (provider session history). Each follows 1.1: per channel.
 The build slice that moves a group reads it first and corrects this list in the same PR.

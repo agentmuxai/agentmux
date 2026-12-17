@@ -117,8 +117,8 @@
         "audit/jekt-audit.jsonl"
       ],
       "why": "The channel's record of the messages it sent and received.",
-      "gate": "None; entries are ephemeral, one per live channel, and a startup sweep drops what a crashed srv left.",
-      "lock": "One file per entry; srv-writers across versions.",
+      "gate": "None; one append-only file of JSON lines per channel.",
+      "lock": "Appended by the channel's own srv, one line per write; no lock is held across versions.",
       "users": [
         "crates/srv-core/src/backend/reactive/audit_store.rs",
         "crates/srv/src/server/app_api/audit_query.rs"
