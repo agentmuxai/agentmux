@@ -153,7 +153,7 @@ pub fn archive(store: &Store, req: &ArchiveRequest, agent: &str, uid: Option<&st
 /// login is offered (its browser profile and its Vault): a duplicate in another profile or Vault is not one, because
 /// merging would take its sign-in away from that profile.
 #[derive(PartialEq)]
-struct Account {
+pub(super) struct Account {
     site: String,
     user: String,
     realm: String,
@@ -162,7 +162,7 @@ struct Account {
     vault: String,
 }
 
-fn account_of(row: &VaultRow) -> Result<Account, String> {
+pub(super) fn account_of(row: &VaultRow) -> Result<Account, String> {
     if row.kind != "login" {
         return Err(format!("{} is not a login: only logins are merged", row.label));
     }
@@ -176,7 +176,7 @@ fn account_of(row: &VaultRow) -> Result<Account, String> {
 }
 
 /// Whether two logins are one account. The sites are compared as origins, the rest as written.
-fn same_account(a: &Account, b: &Account) -> bool {
+pub(super) fn same_account(a: &Account, b: &Account) -> bool {
     same_site(&a.site, &b.site) && a.user == b.user && a.realm == b.realm && a.proxy == b.proxy && a.profile == b.profile && a.vault == b.vault
 }
 

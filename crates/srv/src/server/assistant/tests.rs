@@ -16,6 +16,8 @@ fn entry(scopes: &[&str], status: &str) -> Entry {
         status: status.into(),
         created_at: 0,
         last_used_at: None,
+        paused_for: None,
+        paused_until: None,
     }
 }
 

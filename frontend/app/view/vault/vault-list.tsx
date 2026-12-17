@@ -20,6 +20,7 @@ import { VaultChangesStrip } from "./vault-changes";
 import { isNarrowing, narrowedEntries, VaultEntries } from "./vault-entries";
 import { expiryOf } from "./vault-format";
 import { VaultKept } from "./vault-kept";
+import { VaultReview } from "./vault-review";
 import type { VaultPaneSection } from "./vault-kinds";
 import type { VaultViewModel } from "./vault-model";
 import { vaultEntries, vaultLoading } from "./vault-store";
@@ -29,7 +30,7 @@ export const ENTRY_SECTIONS: VaultSection[] = ["personal", "cards", "api-keys", 
 
 /** Which sections are folded, and the one the pane was asked to show: opened and scrolled to. */
 function createSectionFolds(model: VaultViewModel, scroller: () => HTMLElement | undefined) {
-    const [folded, setFolded] = createSignal<VaultPaneSection[]>(["kept", "activity", "archived"]);
+    const [folded, setFolded] = createSignal<VaultPaneSection[]>(["kept", "activity", "archived", "review"]);
     const isOpen = (id: VaultPaneSection) => !folded().includes(id);
     const toggle = (id: VaultPaneSection) => setFolded((was) => (was.includes(id) ? was.filter((s) => s !== id) : [...was, id]));
     const open = (id: VaultPaneSection) => setFolded((was) => was.filter((s) => s !== id));
@@ -101,6 +102,7 @@ export function VaultList(props: { model: VaultViewModel; vault?: string; onShow
                         <VaultEntries section={s} vault={props.vault} filter={filter()} soonOnly={soonOnly()} open={folds.isOpen(s)} onToggle={() => folds.toggle(s)} />
                     )}
                 </For>
+                <VaultReview vault={props.vault} open={folds.isOpen("review")} onToggle={() => folds.toggle("review")} narrowing={narrowing()} onShowEntry={showEntry} />
                 <VaultKept shown={props.model.shown()} open={folds.isOpen("kept")} onToggle={() => folds.toggle("kept")} filter={filter()} narrowing={narrowing()} soonOnly={soonOnly()} onMatch={setKeptMatched} />
                 <VaultActivityLog
                     shown={props.model.shown()}

@@ -73,7 +73,7 @@ describe("the Vault's stylesheets", () => {
         const section = css.match(/(?:^|\n)\.vault-section\s*\{([^}]*)\}/);
         expect(section![1]).toMatch(/break-inside:\s*avoid;/);
         expect(section![1]).toMatch(/container-name:\s*vault;/);
-        expect(css).toMatch(/\.vault-section--kept,\s*\.vault-section--activity,\s*\.vault-section--archived\s*\{[^}]*column-span:\s*all;/);
+        expect(css).toMatch(/\.vault-section--kept,\s*\.vault-section--activity,\s*\.vault-section--archived,\s*\.vault-section--review\s*\{[^}]*column-span:\s*all;/);
     });
 
     it("keeps a chip's words in one box, so a narrow column wraps them at spaces and not inside the name", () => {

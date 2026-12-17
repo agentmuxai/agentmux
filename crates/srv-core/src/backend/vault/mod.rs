@@ -51,6 +51,7 @@ pub mod plain_export;
 pub mod prompt_match;
 pub mod request_match;
 pub mod requests;
+pub mod review;
 pub mod endpoint_key;
 pub mod route_key;
 pub mod scrub;
@@ -1217,6 +1218,8 @@ mod agent_off_tests;
 mod notices_tests;
 #[cfg(test)]
 mod no_card_tests;
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -16,8 +16,9 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
-import { ageOf, plainError, scopesWith } from "./assistants-model";
+import { ageOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
 import { AssistantsSection } from "./assistants-section";
+import { vendorName } from "./assistants-vendors";
 
 const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     id: "conn_AbCdEf123456",
@@ -27,6 +28,9 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     scopes: ["tasks", "status"],
     created_at: 1_797_000_000,
     last_used_at: null,
+    leader: null,
+    paused_for: null,
+    paused_until: null,
     board: "assistant-ef123456",
     wanted: [],
     public_only: false,
@@ -65,12 +69,26 @@ describe("the words and the arithmetic", () => {
         expect(plainError(new Error("UNAVAILABLE: sign in to AgentMux Cloud"))).toBe("sign in to AgentMux Cloud");
         expect(plainError("Error: NOT_FOUND: gone")).toBe("gone");
     });
+
+    it("names a known vendor and shows an unknown id as itself", () => {
+        expect(vendorName("claude")).toBe("Claude");
+        expect(vendorName("muse")).toBe("Meta Muse");
+        expect(vendorName("custom-bot")).toBe("custom-bot");
+    });
+
+    it("lists what a connection can do, in the switch order, and an unknown scope as itself", () => {
+        expect(permissionsLine(["status", "tasks"])).toBe("Allowed: See its tasks, Set its status line");
+        expect(permissionsLine(["tasks", "later:thing"])).toBe("Allowed: See its tasks, later:thing");
+        expect(permissionsLine([])).toBe("Nothing allowed yet");
+    });
 });
 
 describe("the section", () => {
     it("lists a connection with its status and the address to connect more", async () => {
         render(() => <AssistantsSection visible={() => true} />);
-        expect(await screen.findByText("Claude")).toBeTruthy();
+        expect(await screen.findByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
+        expect(screen.getByText("Claude", { selector: ".assistants-vendor" })).toBeTruthy();
+        expect(screen.getByText("Allowed: See its tasks, Set its status line")).toBeTruthy();
         expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
         expect(screen.getByText("Not used yet")).toBeTruthy();
         expect(screen.getByText("https://cloud.example.test/api/assistant/mcp")).toBeTruthy();
@@ -121,6 +139,13 @@ describe("the section", () => {
         await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "revoke" }));
     });
 
+    it("shows an unknown vendor id on the row as itself", async () => {
+        list.mockResolvedValue(answer([row({ name: "Helper", vendor: "custom-bot" })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Helper", { selector: ".assistants-name" })).toBeTruthy();
+        expect(screen.getByText("custom-bot", { selector: ".assistants-vendor" })).toBeTruthy();
+    });
+
     it("shows a public-only assistant that sees nothing until the person marks its board, and marks it on their word", async () => {
         list.mockResolvedValue(answer([row({ name: "Grok", vendor: "grok", public_only: true, public: false })]));
         render(() => <AssistantsSection visible={() => true} />);
@@ -137,7 +162,7 @@ describe("the section", () => {
 
     it("shows no public-only switch for an assistant that is not limited", async () => {
         render(() => <AssistantsSection visible={() => true} />);
-        await screen.findByText("Claude");
+        await screen.findByText("Claude", { selector: ".assistants-name" });
         expect(screen.queryByRole("switch", { name: "Its board holds public work only" })).toBeNull();
     });
 
@@ -199,7 +224,7 @@ describe("connecting an assistant", () => {
             // The card reads the list quickly while it waits.
             await vi.advanceTimersByTimeAsync(3_100);
             await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
-            expect(screen.getByText("Claude")).toBeTruthy();
+            expect(screen.getByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
         } finally {
             vi.useRealTimers();
         }

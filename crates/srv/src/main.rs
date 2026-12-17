@@ -15,6 +15,7 @@ mod system_drive;
 mod drone;
 mod messaging;
 mod open_cli;
+mod channel_import_cli;
 mod vault_key_cli;
 mod account_cli;
 mod update_cli;
@@ -27,7 +28,7 @@ mod crash_monitor;
 #[global_allocator]
 static ALLOCATOR: agentmux_srv_core::backend::mem_census::alloc::CountingAlloc = agentmux_srv_core::backend::mem_census::alloc::CountingAlloc;
 
-use agentmux_srv_core::{adoption, agents, ambient, backend, boot_timing, broker, connectivity, event_log, http_client, identity, migrations, muxbus, persist, persist_subscriber, reducer, registry, srv_info, state, util};
+use agentmux_srv_core::{adoption, agents, ambient, backend, boot_timing, broker, channel_import, connectivity, event_log, http_client, identity, migrations, muxbus, persist, persist_subscriber, reducer, registry, srv_info, state, util};
 use server::build_routers;
 
 #[cfg(test)]

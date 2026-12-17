@@ -405,6 +405,28 @@ export const answerUse = (id: string, decision: UseDecision, typed?: { value: st
 export const holdUse = (id: string) => call<unknown>("hold_use", { id });
 /** Stops an agent filling an entry on a site without asking. */
 export const revokeGrant = (entryId: string, origin: string) => call<unknown>("revoke_grant", { entry_id: entryId, origin });
+/** An entry the review names: its id and label, never a value. */
+export interface ReviewItem {
+    id: string;
+    label: string;
+}
+export interface ReviewGroup {
+    count: number;
+    entries: ReviewItem[];
+}
+/** What in the Vault is worth the person's review, read from the entry rows with no key. */
+export interface VaultReviewData {
+    expired: ReviewGroup;
+    refused: ReviewGroup;
+    no_site: ReviewGroup;
+    unused: ReviewGroup;
+    never_used: ReviewGroup;
+    proposals: ReviewGroup;
+    duplicates: { count: number; groups: ReviewItem[][] };
+    agent_changes: { count: number; seqs: number[] };
+}
+export const loadReview = () => call<VaultReviewData>("review");
+
 /** An agent that has used the Vault in the last week, and the person's switch for it. */
 export interface AgentUse {
     agent: string;

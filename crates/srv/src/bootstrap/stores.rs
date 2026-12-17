@@ -185,6 +185,7 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     ensure_initial_data(&mstore);
     recover_and_seed(&mstore, &id_store, &identity_store, &global_memory_recorder);
     install_key_resolvers(&mstore);
+    super::import_test_account::run_if_requested(&identity_store);
 
     Stores {
         mstore,

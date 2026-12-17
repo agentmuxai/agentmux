@@ -1094,6 +1094,8 @@ pub const CLIENT_TYPE_BLOCK_CONTROLLER: &str = "blockcontroller";
 
 pub const COMMAND_LIST_ASSISTANTS: &str = "listassistants";
 pub const COMMAND_ASSISTANT_ACT: &str = "assistantact";
+pub const COMMAND_ASSISTANT_ACTIVITY: &str = "assistantactivity";
+pub const COMMAND_ASSISTANT_MINT: &str = "assistantmint";
 pub const COMMAND_ASSISTANT_SCOPES: &str = "assistantscopes";
 
 // ---- Tool store commands ----

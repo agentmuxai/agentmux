@@ -38,7 +38,9 @@
 
     .assistants-meta,
     .assistants-board,
-    .assistants-note {
+    .assistants-note,
+    .assistants-vendor,
+    .assistants-permissions {
         color: var(--secondary-text-color);
     }
 
@@ -46,7 +48,8 @@
         margin-inline-start: auto;
     }
 
-    .assistants-note {
+    .assistants-note,
+    .assistants-permissions {
         margin: 0;
     }
 
