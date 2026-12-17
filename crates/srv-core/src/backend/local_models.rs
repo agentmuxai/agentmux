@@ -4,9 +4,10 @@
 //! The models running on this computer behind Ollama and LM Studio, for the picker's "On this computer" choices.
 //!
 //! A read-only probe of two fixed loopback addresses (`127.0.0.1:11434` for Ollama, `127.0.0.1:1234` for LM Studio):
-//! one short `GET` each, no key sent, no proxy used, no redirect followed, the answer capped. Nothing else is probed, and
-//! nothing here starts a model or a server. A program that does not answer in a moment, answers with something that is
-//! not a model list, or is not there, adds nothing.
+//! one short `GET` each, no key sent, no proxy used, no redirect followed, the answer capped. For each Ollama model, one
+//! `POST /api/show` reads the context the server reports. Nothing else is probed, nothing here starts a model or a
+//! server, and nothing changes a model's `num_ctx`. A program that does not answer in a moment, answers with something
+//! that is not a model list, or is not there, adds nothing.
 
 use std::time::Duration;
 
@@ -14,8 +15,14 @@ use serde::{Deserialize, Serialize};
 
 /// How long each probe is given. A server on this computer answers at once; one that does not is not worth waiting for.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
-/// The most of an answer that is read.
+/// The most of a model list that is read.
 const MAX_BODY_BYTES: usize = 256 * 1024;
+/// The most of an `/api/show` answer that is read. The license text sits before `model_info`, so the list's cap can cut
+/// the context off.
+const SHOW_BODY_BYTES: usize = 1024 * 1024;
+/// A context outside this range is not one a meter can show.
+const MIN_CONTEXT: u64 = 1;
+const MAX_CONTEXT: u64 = 100_000_000;
 /// The most models one program contributes, and the longest model name kept.
 const MAX_MODELS: usize = 50;
 const MAX_NAME_CHARS: usize = 100;
@@ -47,6 +54,10 @@ pub struct LocalModel {
     pub id: String,
     /// The address an agent is pointed at (the program's own, on this computer).
     pub base_url: String,
+    /// The context Ollama reports, in tokens (`num_ctx` when set, otherwise `context_length`). Absent when it did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub context_tokens: Option<u64>,
 }
 
 /// A model name the picker may show and an agent may be started with: short, and only the characters model names use.
@@ -95,35 +106,105 @@ pub fn parse_openai_models(body: &str) -> Vec<String> {
 fn listed(source: &Source, body: &str) -> Vec<LocalModel> {
     (source.parse)(body)
         .into_iter()
-        .map(|id| LocalModel { source: source.kind.to_string(), id, base_url: source.origin.to_string() })
+        .map(|id| LocalModel { source: source.kind.to_string(), id, base_url: source.origin.to_string(), context_tokens: None })
         .collect()
 }
 
 async fn probe(client: &reqwest::Client, source: &Source) -> Vec<LocalModel> {
-    let Ok(mut response) = client.get(format!("{}{}", source.origin, source.path)).send().await else { return Vec::new() };
+    let Ok(response) = client.get(format!("{}{}", source.origin, source.path)).send().await else { return Vec::new() };
     if !response.status().is_success() {
         return Vec::new();
     }
+    let Some(body) = read_capped(response, MAX_BODY_BYTES).await else { return Vec::new() };
+    listed(source, &body)
+}
+
+async fn read_capped(mut response: reqwest::Response, cap: usize) -> Option<String> {
     let mut body = Vec::new();
     loop {
         match response.chunk().await {
             Ok(Some(chunk)) => {
-                body.extend_from_slice(&chunk);
-                if body.len() > MAX_BODY_BYTES {
-                    return Vec::new();
+                if body.len().saturating_add(chunk.len()) > cap {
+                    return None;
                 }
+                body.extend_from_slice(&chunk);
             }
             Ok(None) => break,
-            Err(_) => return Vec::new(),
+            Err(_) => return None,
         }
     }
-    listed(source, &String::from_utf8_lossy(&body))
+    Some(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// The models Ollama and LM Studio serve on this computer now, in that order. Both probes run at once.
+/// What `POST /api/show` asks for: the model's name, and nothing that would change how the server runs it.
+fn show_request(model: &str) -> serde_json::Value {
+    serde_json::json!({ "model": model })
+}
+
+/// The context `/api/show` reports. `num_ctx` in `parameters` is the size the model is set to run at. `context_length`
+/// in `model_info` is the most the model can hold. The served size is the smaller of the two when both are present.
+pub fn parse_ollama_context(body: &str) -> Option<u64> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let configured = value.get("parameters").and_then(serde_json::Value::as_str).and_then(num_ctx_of);
+    let native = value.get("model_info").and_then(serde_json::Value::as_object).and_then(native_context);
+    match (configured, native) {
+        (Some(set), Some(max)) => Some(set.min(max)),
+        (Some(set), None) => Some(set),
+        (None, Some(max)) => Some(max),
+        (None, None) => None,
+    }
+    .filter(|n| (MIN_CONTEXT..=MAX_CONTEXT).contains(n))
+}
+
+fn num_ctx_of(parameters: &str) -> Option<u64> {
+    parameters.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        (parts.next() == Some("num_ctx")).then(|| parts.next()).flatten().and_then(|n| n.parse().ok())
+    })
+}
+
+fn native_context(info: &serde_json::Map<String, serde_json::Value>) -> Option<u64> {
+    info.iter()
+        .filter(|(key, _)| key.ends_with(".context_length"))
+        .filter_map(|(_, value)| json_u64(value))
+        .filter(|n| (MIN_CONTEXT..=MAX_CONTEXT).contains(n))
+        .max()
+}
+
+fn json_u64(value: &serde_json::Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        let n = value.as_f64()?;
+        (n.is_finite() && n.fract() == 0.0 && n >= 1.0).then_some(n as u64)
+    })
+}
+
+async fn show_context(client: &reqwest::Client, model: &str) -> Option<u64> {
+    let url = format!("{}/api/show", SOURCES[0].origin);
+    let Ok(response) = client.post(url).json(&show_request(model)).send().await else { return None };
+    if !response.status().is_success() {
+        return None;
+    }
+    parse_ollama_context(&read_capped(response, SHOW_BODY_BYTES).await?)
+}
+
+async fn fill_ollama_context(client: &reqwest::Client, models: Vec<LocalModel>) -> Vec<LocalModel> {
+    let found = futures_util::future::join_all(models.iter().map(|model| show_context(client, &model.id))).await;
+    models
+        .into_iter()
+        .zip(found)
+        .map(|(mut model, context)| {
+            model.context_tokens = context;
+            model
+        })
+        .collect()
+}
+
+/// The models Ollama and LM Studio serve on this computer now, in that order. Both list probes run at once, then each
+/// Ollama model's context is read.
 pub async fn discover() -> Vec<LocalModel> {
     let client = crate::http_client::client_with(|b| b.no_proxy().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()));
     let (ollama, lm_studio) = tokio::join!(probe(&client, &SOURCES[0]), probe(&client, &SOURCES[1]));
+    let ollama = fill_ollama_context(&client, ollama).await;
     ollama.into_iter().chain(lm_studio).collect()
 }
 
@@ -165,7 +246,15 @@ mod tests {
     #[test]
     fn each_model_carries_the_address_of_the_program_that_serves_it() {
         let found = listed(&SOURCES[0], r#"{"models":[{"name":"llama3.2:1b"}]}"#);
-        assert_eq!(found, [LocalModel { source: "ollama".into(), id: "llama3.2:1b".into(), base_url: "http://127.0.0.1:11434".into() }]);
+        assert_eq!(
+            found,
+            [LocalModel {
+                source: "ollama".into(),
+                id: "llama3.2:1b".into(),
+                base_url: "http://127.0.0.1:11434".into(),
+                context_tokens: None
+            }]
+        );
         let found = listed(&SOURCES[1], r#"{"data":[{"id":"m"}]}"#);
         assert_eq!((found[0].source.as_str(), found[0].base_url.as_str()), ("lmstudio", "http://127.0.0.1:1234"));
     }
@@ -174,6 +263,33 @@ mod tests {
     fn only_loopback_is_ever_probed() {
         for source in SOURCES {
             assert!(source.origin.starts_with("http://127.0.0.1:"), "{}", source.origin);
+        }
+    }
+
+    #[test]
+    fn a_show_asks_only_for_the_model_name() {
+        let body = show_request("llama3.2:1b");
+        assert_eq!(body, serde_json::json!({ "model": "llama3.2:1b" }));
+        assert!(body.get("num_ctx").is_none(), "a show never sets the server's context");
+    }
+
+    #[test]
+    fn the_served_context_is_the_smaller_of_num_ctx_and_the_model_maximum() {
+        let both = r#"{"parameters":"temperature 0.7\nnum_ctx 4096","model_info":{"llama.context_length":131072}}"#;
+        assert_eq!(parse_ollama_context(both), Some(4096));
+        let only_set = r#"{"parameters":"num_ctx 8192"}"#;
+        assert_eq!(parse_ollama_context(only_set), Some(8192));
+        let only_max = r#"{"model_info":{"gemma4.context_length":131072,"gemma4.audio.embedding_length":1024}}"#;
+        assert_eq!(parse_ollama_context(only_max), Some(131072));
+        let over = r#"{"parameters":"num_ctx 200000","model_info":{"llama.context_length":131072.0}}"#;
+        assert_eq!(parse_ollama_context(over), Some(131072), "a setting above the model is the model's own maximum");
+    }
+
+    #[test]
+    fn a_show_answer_without_a_context_adds_none() {
+        for body in ["", "not json", "{}", r#"{"parameters":"temperature 0.7"}"#, r#"{"parameters":"num_ctx 0"}"#, r#"{"model_info":{"llama.context_length":"big"}}"#, r#"{"model_info":{"llama.context_length":100000001}}"#, r#"{"parameters":"num_ctx 100000001"}"#]
+        {
+            assert_eq!(parse_ollama_context(body), None, "{body}");
         }
     }
 }

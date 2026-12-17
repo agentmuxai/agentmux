@@ -50,4 +50,18 @@
     .agent-spend-card--warning {
         justify-content: flex-start;
     }
+
+    // A local model's context is smaller than the startup instructions. One wrapping line, in the form and above the strip.
+    .agent-local-context {
+        margin: 0;
+        padding: var(--space-1) var(--space-1-5);
+        border-top: 1px solid var(--border-color);
+        color: var(--warning-text-color);
+        font-size: var(--text-sm);
+        line-height: 1.4;
+        flex-shrink: 0;
+        min-width: 0;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+    }
 }

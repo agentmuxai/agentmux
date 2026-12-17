@@ -15,4 +15,8 @@ id: string,
 /**
  * The address an agent is pointed at (the program's own, on this computer).
  */
-baseUrl: string, };
+baseUrl: string, 
+/**
+ * The context Ollama reports, in tokens (`num_ctx` when set, otherwise `context_length`). Absent when it did not say.
+ */
+contextTokens?: number, };
