@@ -429,8 +429,9 @@ fn calls_of(entries: &[AuditEntry], actor: &str) -> Vec<AssistantCall> {
         .iter()
         .filter(|e| e.kind == "action" && e.outcome.as_deref() == Some(super::pull::AUDIT_CALL))
         .filter_map(|e| {
-            let mut words = e.reason.as_deref()?.strip_prefix(lead.as_str())?.split_whitespace();
-            let tool = words.next()?.to_string();
+            // One space between the words, so an empty action stays empty and the object stays the object.
+            let mut words = e.reason.as_deref()?.strip_prefix(lead.as_str())?.trim().split(' ');
+            let tool = words.next().filter(|t| !t.is_empty())?.to_string();
             let action = words.next().unwrap_or("").to_string();
             let object = words.next().unwrap_or("").to_string();
             Some(AssistantCall { at: e.ts_ms, tool, action, object, ok: !e.summary.contains(" (failed") })
@@ -439,17 +440,23 @@ fn calls_of(entries: &[AuditEntry], actor: &str) -> Vec<AssistantCall> {
         .collect()
 }
 
-/// What one connection did lately, for the window's Activity list: only the person's window reads it (the calls of
-/// another assistant are not for an agent to read), and no row holds any content.
-pub(crate) async fn activity(state: &AppState, who: &Who, id: &str) -> Result<AssistantActivity, String> {
+/// The actor name the audit holds for this connection, or why the person's window may not list its calls.
+fn activity_actor(who: &Who, id: &str) -> Result<String, String> {
     if !who.is_person() {
         return Err("FORBIDDEN: what an assistant did is for the person, in Connectors, Assistants".to_string());
     }
     if !valid_id(id) {
         return Err("BAD_REQUEST: that is not a connection id".to_string());
     }
-    let actor = format!("assistant:{id}");
-    let ask = AuditQueryReq { kinds: Some(vec!["action".to_string()]), text: Some(actor.clone()), limit: Some(ACTIVITY_MAX), ..Default::default() };
+    Ok(format!("assistant:{id}"))
+}
+
+/// What one connection did lately, for the window's Activity list: only the person's window reads it (the calls of
+/// another assistant are not for an agent to read), and no row holds any content.
+pub(crate) async fn activity(state: &AppState, who: &Who, id: &str) -> Result<AssistantActivity, String> {
+    let actor = activity_actor(who, id)?;
+    // The filter holds the lead's colon and space, so the limit counts this connection's rows and not an id that begins with it.
+    let ask = AuditQueryReq { kinds: Some(vec!["action".to_string()]), text: Some(format!("{actor}: ")), limit: Some(ACTIVITY_MAX), ..Default::default() };
     let page = {
         let state = state.clone();
         // Reads files and the registry: off the async workers.
@@ -699,6 +706,8 @@ mod tests {
             audit_row(20, "assistant.change", "operator pause conn_ab", "operator assistant.change on assistant"),
             audit_row(15, "assistant.call", "assistant:conn_ab: Memory write notes.md", "assistant:conn_ab assistant.call on Memory (failed: refused)"),
             audit_row(10, "assistant.call", "assistant:conn_ab: Presence", "assistant:conn_ab assistant.call on Presence"),
+            // `pull::audit` writes an empty action as two spaces: the object stays the object.
+            audit_row(5, "assistant.call", "assistant:conn_ab: Tasks  77", "assistant:conn_ab assistant.call on Tasks"),
         ];
         let got = calls_of(&rows, "assistant:conn_ab");
         assert_eq!(
@@ -707,6 +716,7 @@ mod tests {
                 AssistantCall { at: 30, tool: "Tasks".into(), action: "claim".into(), object: "12".into(), ok: true },
                 AssistantCall { at: 15, tool: "Memory".into(), action: "write".into(), object: "notes.md".into(), ok: false },
                 AssistantCall { at: 10, tool: "Presence".into(), action: "".into(), object: "".into(), ok: true },
+                AssistantCall { at: 5, tool: "Tasks".into(), action: "".into(), object: "77".into(), ok: true },
             ]
         );
         // Not more than the window lists.
@@ -715,9 +725,12 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_may_not_read_what_an_assistant_did() {
-        assert!(!agent().is_person());
-        assert!(person().is_person());
+    fn only_the_person_reads_what_an_assistant_did_and_only_for_a_real_id() {
+        assert_eq!(activity_actor(&person(), "conn_AbCdEf123456").unwrap(), "assistant:conn_AbCdEf123456");
+        assert!(activity_actor(&agent(), "conn_AbCdEf123456").unwrap_err().starts_with("FORBIDDEN"));
+        for bad in ["", "../x", "conn_ a", "assistant:conn_AbCdEf123456"] {
+            assert!(activity_actor(&person(), bad).unwrap_err().starts_with("BAD_REQUEST"), "{bad}");
+        }
     }
 
     #[test]

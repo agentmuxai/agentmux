@@ -15,7 +15,9 @@ fn entry(scopes: &[&str], status: &str) -> Entry {
         scopes: scopes.iter().map(|s| s.to_string()).collect(),
         status: status.into(),
         created_at: 0,
-        last_used_at: None, paused_for: None, paused_until: None,
+        last_used_at: None,
+        paused_for: None,
+        paused_until: None,
     }
 }
 
