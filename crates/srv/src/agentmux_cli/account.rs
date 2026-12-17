@@ -63,6 +63,8 @@ pub(super) fn line(answer: &serde_json::Value) -> String {
         format!("{who} needs signing in again (`agentmux account sign-in`)")
     } else if answer["connected"] == true {
         format!("connected: {who}")
+    } else if answer["login_state"] == "other_gateway" {
+        answer["login_error"].as_str().unwrap_or("signed out: this channel's cloud state belongs to another gateway").to_string()
     } else if answer["login_state"] == "waiting" {
         "not connected (a sign-in is waiting for the browser)".to_string()
     } else {
@@ -96,5 +98,6 @@ mod tests {
         assert!(said(serde_json::json!({ "offered": true, "connected": false, "login_state": "waiting" })).contains("waiting for the browser"));
         assert!(said(serde_json::json!({ "offered": true, "connected": false, "login_state": "idle" })).contains("not connected"));
         assert_eq!(said(serde_json::json!({ "offered": false, "connected": false })), "not offered on this server");
+        assert_eq!(said(serde_json::json!({ "offered": true, "connected": false, "login_state": "other_gateway", "login_error": "belongs to production" })), "belongs to production");
     }
 }

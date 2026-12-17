@@ -25,7 +25,17 @@ export function gatewaySourceText(source: string): string {
     return t("muxbusGateway.sourceDefault");
 }
 
-export function gatewayNotice(gateway: MuxBusGatewayStatus | undefined): GatewayNotice | null {
+/** `muxbus.status().loginState` of a channel signed out because its cloud state belongs to another gateway. */
+export const OTHER_GATEWAY_STATE = "other_gateway";
+
+/**
+ * `signedOut`: the channel's cloud sign-in belongs to another gateway than `cloud:gateway` names, so it starts signed out of the
+ * cloud; `reason` (from `muxbus.status().loginError`) says what to do. That is always worth a look, whatever the gateway is.
+ */
+export function gatewayNotice(gateway: MuxBusGatewayStatus | undefined, signedOut?: { reason?: string }): GatewayNotice | null {
+    if (signedOut && gateway) {
+        return { label: t("muxbusGateway.otherGatewayLabel"), tip: signedOut.reason || t("muxbusGateway.otherGatewayTip", { label: gateway.label }), warn: true };
+    }
     if (!gateway) return null;
     const pending = gateway.pendingRestart ? ` ${t("muxbusGateway.pending")}` : "";
     if (gateway.refused) {

@@ -32,6 +32,14 @@ describe("the gateway the status bar and Settings name", () => {
         expect(env?.tip).toContain("wins over Settings");
     });
 
+    it("says a channel is signed out when its cloud state belongs to another gateway, with the reason it was given", () => {
+        const said = gatewayNotice(status({ label: "staging", source: "setting" }), { reason: "belongs to production" });
+        expect(said?.warn).toBe(true);
+        expect(said?.tip).toBe("belongs to production");
+        expect(gatewayNotice(status({}), { reason: "belongs to staging" })?.warn).toBe(true);
+        expect(gatewayNotice(undefined, { reason: "x" })).toBeNull();
+    });
+
     it("warns when the setting names another gateway than the one in use, and when it is refused", () => {
         const pendingOnProduction = gatewayNotice(status({ pendingRestart: true }));
         expect(pendingOnProduction).toMatchObject({ label: "Cloud gateway changes on restart", warn: true });

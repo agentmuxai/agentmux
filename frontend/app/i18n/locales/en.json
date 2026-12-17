@@ -3724,6 +3724,8 @@
     "muxbusGateway.sourceEnv": "set by an environment variable, which wins over Settings",
     "muxbusGateway.sourceDefault": "the default",
     "muxbusGateway.pending": "Settings names another gateway: it applies when AgentMux starts again.",
+    "muxbusGateway.otherGatewayLabel": "Cloud: signed out (other gateway)",
+    "muxbusGateway.otherGatewayTip": "This channel's cloud sign-in belongs to another gateway than {{label}}, so it is signed out of the cloud. Sign out here to start fresh on {{label}}.",
     "muxbusGateway.refusedLabel": "Cloud gateway setting refused",
     "muxbusGateway.refusedTip": "The cloud:gateway setting is not used ({{reason}}). AgentMux Cloud is {{label}}.",
     "muxbusGateway.otherLabel": "Cloud: {{label}}",
