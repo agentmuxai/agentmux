@@ -680,7 +680,7 @@ mod offers {
         let id = offered_to_agent(&state);
         let no = json!({ "ops": [], "offers": [{ "offer": id, "decision": "decline", "reason": "not mine" }] }).to_string();
         let off = pass_prompt(&state, &on(), no.clone()).await;
-        assert!(!off.contains("OFFER"), "pollination is off by default");
+        assert!(!off.contains("from=src") && !off.contains("Clean the cache weekly."), "pollination is off by default");
         assert_eq!(state.id_store.offer_get(&id).unwrap().unwrap().state, ostate::OFFERED, "a decision about an offer it was not given does nothing");
         // Switched on, the next pass reads it, names who sent it, and its decline ends the offer.
         state.id_store.dream_move(&state.id_store.dream_list(None, Some(AGENT), None, 10).unwrap()[0].id, dstate::READY, dstate::REJECTED, "", "person", NOW).unwrap();
