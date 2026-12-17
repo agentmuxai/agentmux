@@ -725,13 +725,8 @@
     white-space: nowrap;
 }
 
-// The pill tooltip for an agent: its name, then its summary (the same line the Swarm
-// row shows). The Tooltip box itself has no width limit, so a long summary would
-// stretch it across the screen; cap it and let the summary wrap.
-.pane-tab-tip-body {
-    max-width: 320px;
-}
-
+// The pill tooltip for an agent: its name, then its summary (the same line the Swarm row shows). The tooltip panel
+// (`.tip-panel`) wraps a long summary.
 .pane-tab-tip-label {
     font-weight: 600;
 }

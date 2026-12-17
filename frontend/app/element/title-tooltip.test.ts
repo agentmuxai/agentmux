@@ -228,6 +228,15 @@ describe("the delegated tooltip", () => {
         expect(body().getAttribute("role")).toBe("tooltip");
     });
 
+    it("is drawn in the shared tooltip panel, whose width rule it does not override", async () => {
+        const el = add('<button title="Save"><i></i></button>');
+        over(el);
+        await settle(80);
+        expect(body().classList.contains("tip-panel")).toBe(true);
+        expect(body().style.maxWidth).toBe("");
+        expect(body().style.whiteSpace).toBe("");
+    });
+
     it("uses the nearest titled ancestor when the pointer is over a child", async () => {
         const el = add('<button title="Save"><i class="child"></i></button>');
         over(el.querySelector(".child")!);

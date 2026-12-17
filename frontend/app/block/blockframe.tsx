@@ -508,7 +508,7 @@ function AnchoredTooltip(props: {
                 gutter={6}
                 hideUntilPlaced
                 shellClass="anchored-popover--tooltip"
-                class="bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl"
+                class="tip-panel"
             >
                 {props.content}
             </AnchoredPopover>

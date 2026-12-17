@@ -636,3 +636,67 @@ async fn a_background_pass_waits_for_a_quiet_machine_and_a_requested_one_does_no
     let got = run_next(&state, &busy, NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }).await.unwrap();
     assert_eq!(got.map(|(id, _)| id), Some(asked), "a person's own request runs whatever the machine is doing");
 }
+
+mod offers {
+    use super::*;
+    use crate::backend::storage::pollination_offers::{intent, kind, state as ostate, NewOffer, Placed};
+
+    /// An open offer to `AGENT` from another agent, and the dream that will read it.
+    fn offered_to_agent(state: &AppState) -> String {
+        let n = NewOffer {
+            source_agent: "src",
+            receiver_agent: AGENT,
+            source_note: "cache.md",
+            source_version: "v1",
+            text: "---\nname: cache\ndescription: the cache\nmetadata:\n  type: project\n---\nClean the cache weekly.\n",
+            kind: kind::FACT,
+            intent: intent::SHARE,
+            reason: "fits",
+            source_dream_id: "sp1",
+            source_op_id: "",
+            now_ms: NOW,
+        };
+        match state.id_store.offer_place(&n).unwrap() {
+            Placed::Placed(o) => o.id,
+            Placed::Refused(why) => panic!("refused: {why}"),
+        }
+    }
+
+    async fn pass_prompt(state: &AppState, settings: &Settings, reply: String) -> String {
+        queue_dream(state, AGENT, trigger::PERSON, NOW).unwrap();
+        let seen = std::sync::Mutex::new(String::new());
+        run_next(state, settings, NOW, own(state), |_call, prompt| {
+            *seen.lock().unwrap() = prompt;
+            std::future::ready(Ok(answer(reply)))
+        })
+        .await
+        .unwrap();
+        seen.into_inner().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_pass_is_given_its_agents_open_offers_only_while_pollination_is_on() {
+        let (_tmp, state) = seeded();
+        let id = offered_to_agent(&state);
+        let no = json!({ "ops": [], "offers": [{ "offer": id, "decision": "decline", "reason": "not mine" }] }).to_string();
+        let off = pass_prompt(&state, &on(), no.clone()).await;
+        assert!(!off.contains("from=src") && !off.contains("Clean the cache weekly."), "pollination is off by default");
+        assert_eq!(state.id_store.offer_get(&id).unwrap().unwrap().state, ostate::OFFERED, "a decision about an offer it was not given does nothing");
+        // Switched on, the next pass reads it, names who sent it, and its decline ends the offer.
+        state.id_store.dream_move(&state.id_store.dream_list(None, Some(AGENT), None, 10).unwrap()[0].id, dstate::READY, dstate::REJECTED, "", "person", NOW).unwrap();
+        let prompt = pass_prompt(&state, &Settings { pollination: true, ..on() }, no).await;
+        assert!(prompt.contains(&format!("OFFER id={id} from=src kind=fact note=cache.md why=fits")), "{prompt}");
+        assert!(prompt.contains("Clean the cache weekly."));
+        let got = state.id_store.offer_get(&id).unwrap().unwrap();
+        assert_eq!((got.state.as_str(), got.outcome_reason.as_str()), (ostate::DECLINED, "not mine"));
+    }
+
+    #[test]
+    fn the_setting_reads_as_a_switch_that_is_off_unless_set() {
+        assert!(!settings_from_extra(&Default::default()).pollination);
+        let on = [(SETTING_POLLINATION.to_string(), json!(true))].into_iter().collect();
+        assert!(settings_from_extra(&on).pollination);
+        let odd = [(SETTING_POLLINATION.to_string(), json!("yes"))].into_iter().collect();
+        assert!(!settings_from_extra(&odd).pollination);
+    }
+}
