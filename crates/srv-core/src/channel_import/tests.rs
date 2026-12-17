@@ -304,3 +304,13 @@ fn an_account_that_points_outside_the_channel_copies_as_its_row_alone() {
     assert_eq!(report.accounts_copied, vec!["aws: name-a1".to_string()]);
     assert!(secrets.put.borrow().is_empty());
 }
+
+#[test]
+fn an_account_whose_vault_entry_is_in_neither_channel_is_named_and_not_copied() {
+    let (src, dst) = (Side::new(), Side::new());
+    add_account(&src, "a1", "anthropic", "api_key", r#"{"backend":"vault","entry":"missing-entry"}"#);
+    let report = run(&plan(&src, &dst), &Fake::new(&[]), &Options { accounts: true, ..Options::default() });
+    assert!(report.accounts_copied.is_empty());
+    assert_eq!(report.accounts_unreadable.len(), 1);
+    assert_eq!(count(&dst.store, "SELECT COUNT(*) FROM db_accounts"), 0);
+}

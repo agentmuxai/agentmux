@@ -75,7 +75,7 @@ pub(super) fn copy(plan: &Plan, keys: &mut Keys, filter: &VaultFilter, opts: &Op
 }
 
 /// Copy one entry by id, whatever its Vault's filter (an account's key is such an entry). `Ok(false)` when the destination
-/// already has it.
+/// already has it, and an error when neither channel has it.
 pub(super) fn copy_by_id(plan: &Plan, keys: &mut Keys, id: &str, dry_run: bool) -> Result<bool, String> {
     let (Some(src), Some(dst)) = (plan.src.identity, plan.dst.identity) else {
         return Err("no identity store to read or write the Vault entry in".to_string());
@@ -83,7 +83,10 @@ pub(super) fn copy_by_id(plan: &Plan, keys: &mut Keys, id: &str, dry_run: bool) 
     let (rows, _) = missing_rows(src, dst, "db_vault_entries", &["id"], "1 = 1");
     match rows.into_iter().find(|r| r.text("id") == id) {
         Some(row) => copy_row(plan, keys, row, dry_run).map(|()| true),
-        None => Ok(false),
+        None => {
+            let held: i64 = dst.query_row("SELECT COUNT(*) FROM db_vault_entries WHERE id = ?1", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
+            if held > 0 { Ok(false) } else { Err("its Vault entry is not in the source channel's Vault".to_string()) }
+        }
     }
 }
 

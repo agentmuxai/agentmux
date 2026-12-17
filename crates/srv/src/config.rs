@@ -29,6 +29,12 @@ pub struct CliArgs {
     #[arg(long = "server-kind", value_name = "KIND")]
     pub server_kind: Option<String>,
 
+    /// A test build: copy the test account's Vault entries (only those) from `stable` on this computer at start
+    /// (docs/specs/SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md section 4.3). A launcher passes it as
+    /// `AGENTMUX_IMPORT_TEST_ACCOUNT=1`, which every server it starts inherits. Read by `bootstrap::import_test_account`.
+    #[arg(long = "import-test-account")]
+    pub import_test_account: bool,
+
     /// Headless: read the auth key from this file instead of generating one.
     #[arg(long = "auth-key-file")]
     pub auth_key_file: Option<PathBuf>,

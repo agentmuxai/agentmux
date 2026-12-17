@@ -55,6 +55,7 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
         return;
     }
     let mut made_folder: Option<PathBuf> = None;
+    let mut key_to_keep: Option<(&str, zeroize::Zeroizing<String>)> = None;
     let copied = atomically(dst, || {
         match &secret_ref {
             SecretRef::OAuthConfigDir { dir } => {
@@ -70,7 +71,7 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
                 let key_id = id_in_pointer(account).ok_or("its key's place is not one this import knows")?;
                 if !opts.dry_run {
                     let secret = secrets.source_secret(key_id)?.ok_or("its key is not in the source channel's secret store")?;
-                    secrets.dest_put(key_id, &secret)?;
+                    key_to_keep = Some((key_id, secret));
                 }
             }
             SecretRef::Vault { entry, .. } => {
@@ -83,6 +84,10 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
         if !opts.dry_run {
             insert(dst, "db_accounts", &row).map_err(|e| e.to_string())?;
             record_import(dst, "account", &id, plan.from, plan.now_ms)?;
+            // Last, so a failure above leaves no key in the destination's secret store that no row points at.
+            if let Some((key_id, secret)) = &key_to_keep {
+                secrets.dest_put(key_id, secret)?;
+            }
         }
         Ok(())
     });
