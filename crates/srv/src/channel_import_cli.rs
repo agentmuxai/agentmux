@@ -45,8 +45,8 @@ fn open_source(path: &Option<PathBuf>) -> Option<Connection> {
 
 fn say_plan(r: &Report, opts: &Options) {
     if opts.accounts {
-        println!("  accounts: {} to copy ({} already here)", r.accounts_copied.len(), r.accounts_present);
-        for s in &r.accounts_sign_in_again {
+        println!("  accounts: {} to copy ({} already here)", r.connections_copied.len(), r.connections_present);
+        for s in &r.connections_sign_in_again {
             println!("    sign in again here (a copy could sign the original out): {s}");
         }
     }
@@ -132,7 +132,7 @@ fn run_inner(args: Args) -> Result<i32, String> {
         return Ok(0);
     }
     // Accounts and the Vault are each their own yes.
-    if opts.accounts && !counted.accounts_copied.is_empty() && !confirm("Copy these accounts and their keys?", args.yes)? {
+    if opts.accounts && !counted.connections_copied.is_empty() && !confirm("Copy these accounts and their keys?", args.yes)? {
         opts.accounts = false;
     }
     if opts.vault.is_some() && !counted.vault_copied.is_empty() && !confirm("Copy these Vault entries (opened and sealed again for this channel)?", args.yes)? {
@@ -144,8 +144,8 @@ fn run_inner(args: Args) -> Result<i32, String> {
     }
     opts.dry_run = false;
     let done = run(&plan, &secrets, &opts);
-    println!("Copied: {} accounts, {} agents, {} memory entries, {} Vault entries.", done.accounts_copied.len(), done.agents_copied.len(), done.memory_copied, done.vault_copied.len());
-    for s in done.accounts_unreadable.iter().chain(done.vault_unreadable.iter()).chain(done.notes.iter()) {
+    println!("Copied: {} accounts, {} agents, {} memory entries, {} Vault entries.", done.connections_copied.len(), done.agents_copied.len(), done.memory_copied, done.vault_copied.len());
+    for s in done.connections_unreadable.iter().chain(done.vault_unreadable.iter()).chain(done.notes.iter()) {
         println!("  skipped: {s}");
     }
     Ok(0)

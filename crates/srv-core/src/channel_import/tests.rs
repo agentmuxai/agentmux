@@ -138,7 +138,7 @@ fn an_api_key_account_copies_its_row_and_its_key() {
     add_account(&src, "a1", "anthropic", "api_key", r#"{"backend":"keychain","service":"agentmux","account":"acct:a1"}"#);
     let secrets = Fake::new(&[("a1", "sk-test")]);
     let report = run(&plan(&src, &dst), &secrets, &Options { accounts: true, ..Options::default() });
-    assert_eq!(report.accounts_copied, vec!["anthropic: name-a1".to_string()]);
+    assert_eq!(report.connections_copied, vec!["anthropic: name-a1".to_string()]);
     assert_eq!(secrets.put.borrow().get("a1").map(String::as_str), Some("sk-test"));
     assert_eq!(count(&dst.store, "SELECT COUNT(*) FROM db_accounts WHERE id = 'a1'"), 1);
 }
@@ -148,8 +148,8 @@ fn an_account_whose_key_cannot_be_read_is_named_and_not_copied() {
     let (src, dst) = (Side::new(), Side::new());
     add_account(&src, "a1", "anthropic", "api_key", r#"{"backend":"keychain","service":"agentmux","account":"acct:a1"}"#);
     let report = run(&plan(&src, &dst), &Fake::new(&[]), &Options { accounts: true, ..Options::default() });
-    assert!(report.accounts_copied.is_empty());
-    assert_eq!(report.accounts_unreadable.len(), 1);
+    assert!(report.connections_copied.is_empty());
+    assert_eq!(report.connections_unreadable.len(), 1);
     assert_eq!(count(&dst.store, "SELECT COUNT(*) FROM db_accounts"), 0);
 }
 
@@ -164,14 +164,14 @@ fn a_providers_own_sign_in_is_left_to_sign_in_again_unless_a_copy_is_asked_for()
     add_account(&src, "a1", "claude", "oauth", &pointer);
 
     let by_default = run(&plan(&src, &dst), &Fake::new(&[]), &Options { accounts: true, ..Options::default() });
-    assert_eq!(by_default.accounts_sign_in_again, vec!["claude: name-a1".to_string()]);
+    assert_eq!(by_default.connections_sign_in_again, vec!["claude: name-a1".to_string()]);
     assert_eq!(count(&dst.store, "SELECT COUNT(*) FROM db_accounts"), 0);
 
     let dst_files = tempfile::tempdir().unwrap();
     let mut p = plan(&src, &dst);
     p.dst_identities_dir = Some(dst_files.path().to_path_buf());
     let asked = run(&p, &Fake::new(&[]), &Options { accounts: true, copy_oauth: true, ..Options::default() });
-    assert_eq!(asked.accounts_copied, vec!["claude: name-a1".to_string()]);
+    assert_eq!(asked.connections_copied, vec!["claude: name-a1".to_string()]);
     let copied = dst_files.path().join("a1").join("claude").join("credentials.json");
     assert_eq!(std::fs::read_to_string(copied).unwrap(), "token-file");
     let stored: String = dst.store.query_row("SELECT secret_ref FROM db_accounts WHERE id = 'a1'", [], |r| r.get(0)).unwrap();
@@ -244,7 +244,7 @@ fn a_dry_run_reports_what_it_would_copy_and_writes_nothing() {
     let secrets = Fake::new(&[("a1", "sk")]);
     let opts = Options { accounts: true, vault: Some(VaultFilter::All), dry_run: true, ..Options::default() };
     let report = run(&plan(&src, &dst), &secrets, &opts);
-    assert_eq!((report.accounts_copied.len(), report.vault_copied.len()), (1, 1));
+    assert_eq!((report.connections_copied.len(), report.vault_copied.len()), (1, 1));
     assert!(secrets.put.borrow().is_empty());
     assert_eq!(count(&dst.store, "SELECT COUNT(*) FROM db_accounts"), 0);
     assert_eq!(count(&dst.identity, "SELECT COUNT(*) FROM db_vault_entries"), 0);
@@ -290,8 +290,8 @@ fn sign_in_files_made_for_an_account_that_did_not_go_in_are_removed() {
     let mut p = plan(&src, &dst);
     p.dst_identities_dir = Some(dst_files.path().to_path_buf());
     let report = run(&p, &Fake::new(&[]), &Options { accounts: true, copy_oauth: true, ..Options::default() });
-    assert!(report.accounts_copied.is_empty());
-    assert_eq!(report.accounts_unreadable.len(), 1);
+    assert!(report.connections_copied.is_empty());
+    assert_eq!(report.connections_unreadable.len(), 1);
     assert!(!dst_files.path().join("a1").join("claude").exists(), "the copied sign-in files must not stay behind");
 }
 
@@ -301,7 +301,7 @@ fn an_account_that_points_outside_the_channel_copies_as_its_row_alone() {
     add_account(&src, "a1", "aws", "env_ref", r#"{"backend":"env","env_var":"SOME_TOKEN"}"#);
     let secrets = Fake::new(&[]);
     let report = run(&plan(&src, &dst), &secrets, &Options { accounts: true, ..Options::default() });
-    assert_eq!(report.accounts_copied, vec!["aws: name-a1".to_string()]);
+    assert_eq!(report.connections_copied, vec!["aws: name-a1".to_string()]);
     assert!(secrets.put.borrow().is_empty());
 }
 
@@ -310,7 +310,7 @@ fn an_account_whose_vault_entry_is_in_neither_channel_is_named_and_not_copied() 
     let (src, dst) = (Side::new(), Side::new());
     add_account(&src, "a1", "anthropic", "api_key", r#"{"backend":"vault","entry":"missing-entry"}"#);
     let report = run(&plan(&src, &dst), &Fake::new(&[]), &Options { accounts: true, ..Options::default() });
-    assert!(report.accounts_copied.is_empty());
-    assert_eq!(report.accounts_unreadable.len(), 1);
+    assert!(report.connections_copied.is_empty());
+    assert_eq!(report.connections_unreadable.len(), 1);
     assert_eq!(count(&dst.store, "SELECT COUNT(*) FROM db_accounts"), 0);
 }

@@ -33,7 +33,7 @@ pub(super) fn copy(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &O
     for (src, dst) in [(plan.src.store, plan.dst.store), (plan.src.identity, plan.dst.identity)] {
         let (Some(src), Some(dst)) = (src, dst) else { continue };
         let (rows, present) = missing_rows(src, dst, "db_accounts", &["id"], "1 = 1");
-        report.accounts_present += present;
+        report.connections_present += present;
         for row in rows {
             if !seen.insert(row.text("id")) {
                 continue;
@@ -47,11 +47,11 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
     let (id, name, provider) = (row.text("id"), row.text("name"), row.text("provider"));
     let label = format!("{provider}: {name}");
     let Ok(secret_ref) = serde_json::from_str::<SecretRef>(&row.text("secret_ref")) else {
-        report.accounts_unreadable.push(format!("{label} (its key's place is not readable)"));
+        report.connections_unreadable.push(format!("{label} (its key's place is not readable)"));
         return;
     };
     if matches!(secret_ref, SecretRef::OAuthConfigDir { .. }) && !opts.copy_oauth {
-        report.accounts_sign_in_again.push(label);
+        report.connections_sign_in_again.push(label);
         return;
     }
     let mut made_folder: Option<PathBuf> = None;
@@ -92,13 +92,13 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
         Ok(())
     });
     match copied {
-        Ok(()) => report.accounts_copied.push(label),
+        Ok(()) => report.connections_copied.push(label),
         Err(e) => {
             // The row did not go in: the sign-in files this call made would be left with nothing pointing at them.
             if let Some(folder) = made_folder {
                 let _ = std::fs::remove_dir_all(folder);
             }
-            report.accounts_unreadable.push(format!("{label} ({e})"));
+            report.connections_unreadable.push(format!("{label} ({e})"));
         }
     }
 }

@@ -106,11 +106,12 @@ pub struct Plan<'a> {
 /// What one import did (or, on a dry run, would do). Labels are for the person's terminal and hold no secret.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Report {
-    pub accounts_copied: Vec<String>,
-    pub accounts_present: usize,
+    /// Each account's connection record that was (or would be) copied, as `<provider>: <name>`.
+    pub connections_copied: Vec<String>,
+    pub connections_present: usize,
     /// A provider's own sign-in left for the person to do again here, as `<provider>: <name>`.
-    pub accounts_sign_in_again: Vec<String>,
-    pub accounts_unreadable: Vec<String>,
+    pub connections_sign_in_again: Vec<String>,
+    pub connections_unreadable: Vec<String>,
     pub agents_copied: Vec<String>,
     pub agents_present: usize,
     pub memory_copied: usize,
@@ -124,7 +125,7 @@ pub struct Report {
 
 impl Report {
     pub fn copied_anything(&self) -> bool {
-        !self.accounts_copied.is_empty()
+        !self.connections_copied.is_empty()
             || !self.agents_copied.is_empty()
             || self.memory_copied > 0
             || !self.vault_copied.is_empty()
