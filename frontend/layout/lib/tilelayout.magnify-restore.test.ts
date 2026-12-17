@@ -46,3 +46,14 @@ describe("a maximized pane's hidden tiles keep their layout", () => {
         expect(body, ".tile-node.tile-hidden must not have a rule of its own: it would collapse the layout").toBeNull();
     });
 });
+
+describe("the Restore click's preview (layoutRestorePreview.ts)", () => {
+    it("hides the maximized pane and its backdrop by opacity alone, so the click's frame is one compositor change", () => {
+        const body = ruleBody(".magnified-node-backdrop.is-restoring, .magnify-container.is-restoring");
+        expect(body, "the rule that clears the overlay for the preview is gone").not.toBeNull();
+        expect(body).toMatch(/opacity:\s*0\b/);
+        expect(body).toMatch(/pointer-events:\s*none/);
+        expect(body).not.toMatch(/display:\s*none/);
+        expect(body).not.toMatch(/visibility:\s*hidden/);
+    });
+});
