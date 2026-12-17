@@ -241,7 +241,7 @@ mod tests {
     }
 
     fn found(id: &str, base: &str) -> LocalModel {
-        LocalModel { source: "ollama".into(), id: id.into(), base_url: base.into() }
+        LocalModel { source: "ollama".into(), id: id.into(), base_url: base.into(), context_tokens: None }
     }
 
     #[test]

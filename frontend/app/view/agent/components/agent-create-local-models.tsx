@@ -4,7 +4,7 @@
 /**
  * The models Ollama and LM Studio serve on this computer, as one-click choices in the New Agent form for a harness that can be
  * pointed at an endpoint of its own: a click fills the endpoint and the model. srv probes the two loopback addresses when
- * `omarchy.detect` runs, and only on Omarchy; elsewhere the list is empty and nothing shows. Nothing here starts a model.
+ * `omarchy.detect` runs, on every operating system. The list is empty when neither program answers. Nothing here starts a model.
  */
 
 // reactive-coverage: one-shot the form reads the list once when it opens; a model started afterwards shows the next time it opens

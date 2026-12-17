@@ -29,7 +29,8 @@ import type { HistoryAndFeed, useShownDocument } from "./agent-view-transcript";
 import type { TurnAndLaunch } from "./agent-view-turn";
 import { AgentPaneProviders } from "./agent-media";
 import { AgentBottomPanels } from "./components/AgentBottomPanels";
-import { AgentComposerStrip } from "./components/AgentComposerStrip";
+import { getRuntimeConfig } from "./buildRuntimeArgs";
+import { AgentLocalComposer } from "./components/local-context-notice";
 import { AgentComposerRegion, AgentTranscriptRegion, AgentViewPopoverHost } from "./components/AgentPaneRegions";
 import { AgentModelUndoneCard } from "./components/AgentModelUndoneCard";
 import { AgentPreparingRow } from "./components/AgentPreparingRow";
@@ -359,7 +360,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
             </Show>
 
             {/* The composer status strip: the activity ticker and the Log button (`detailsOpen` is reducer-owned). */}
-            <AgentComposerStrip
+            <AgentLocalComposer
                 sessionTotals={paneModel.state.sessionTotals}
                 loading={paneBusy()}
                 logOpen={paneModel.state.detailsOpen}
@@ -369,6 +370,9 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 contextWindow={context.reading()?.window ?? undefined}
                 contextNote={context.note()}
                 autoCompact={context.autoCompact()}
+                agentId={agentId}
+                baseUrl={found.currentAgent()?.model_vendor_base_url ?? ""}
+                model={getRuntimeConfig(found.block()?.meta).model ?? ""}
                 lastCompaction={latestCompaction(paneModel.document())}
                 lastReplyModel={paneModel.state.context?.switchedTo != null ? null : paneModel.state.lastContextModel}
                 authStatus={turn.loginStatus()}
