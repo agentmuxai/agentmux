@@ -42,6 +42,8 @@ fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protec
         source_agent: "agent-a",
         held: &[],
         pointers: &[],
+        routing: false,
+        global_titles: &[],
     }
 }
 
@@ -255,7 +257,7 @@ fn with_an_omitted_file() -> (Vec<MemoryFile>, Caps) {
     let mut fs = files();
     fs.push(MemoryFile { name: "notes.md".into(), hash: "h9".into(), text: "a long note. ".repeat(400) });
     let small = dream_prompt::build(
-        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[], lessons: false, offers: &[], targets: &[] },
+        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[], lessons: false, offers: &[], targets: &[], routing: false },
         &Caps::default(),
     )
     .unwrap();
@@ -870,5 +872,92 @@ mod pointers {
         assert_eq!(s.offer_get(&id).unwrap().unwrap().pointer_op_id, "");
         let d = s.dream_get("d2").unwrap().unwrap();
         assert!(d.caps_hit.contains("pointer for offer") && d.caps_hit.contains("another operation of this pass changes the note"), "{}", d.caps_hit);
+    }
+}
+
+mod routing {
+    use super::*;
+
+    const QUOTE: &str = "never run a lab before the operator says yes";
+
+    fn sessions() -> Vec<Source> {
+        vec![Source { label: "person", name: "s1".into(), text: format!("Earlier today.\n{QUOTE}, said the person.\n") }]
+    }
+
+    fn memory() -> Vec<MemoryFile> {
+        vec![MemoryFile { name: "MEMORY.md".into(), hash: "h0".into(), text: "- nothing yet\n".into() }]
+    }
+
+    fn said(quote: &str) -> ModelAnswer {
+        let g = json!([{ "title": "Ask before a lab", "text": "Get the operator's yes first.", "reason": "it cost an hour", "source": "s1", "quote": quote }]);
+        ModelAnswer { text: json!({ "ops": [], "global": g }).to_string(), ..answer(json!([])) }
+    }
+
+    #[tokio::test]
+    async fn a_lessons_pass_told_it_may_route_proposes_a_global_entry_as_a_ready_dream_of_its_own_and_applies_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ss) = (memory(), sessions());
+        let p = Pass { lessons: true, routing: true, ..pass("d1", &fs, &ss, &[]) };
+        let seen = std::sync::Mutex::new(String::new());
+        let end = run(&s, &p, NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(said(QUOTE)) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        assert!(seen.lock().unwrap().contains("proposed for Global Memory instead"));
+        let g = s.dream_get("d1-global").unwrap().unwrap();
+        assert_eq!((g.memory_kind.as_str(), g.state.as_str(), g.agent_id.as_str()), ("global", "ready", ""));
+        let ops = s.dream_ops("d1-global").unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!((ops[0].op.as_str(), ops[0].filename.as_str()), ("add", "routed-d1-0.md"));
+        assert_eq!(ops[0].new_text, "# Ask before a lab\n\nGet the operator's yes first.");
+        assert!(ops[0].reason.contains("agent-a") && ops[0].reason.contains("it cost an hour"), "{}", ops[0].reason);
+        assert!(ops[0].applied_version_id.is_empty());
+        assert!(s.dream_get("d1").unwrap().unwrap().caps_hit.contains("proposed for Global Memory: Ask before a lab"));
+    }
+
+    #[tokio::test]
+    async fn a_pass_that_may_not_route_is_not_told_of_it_and_a_proposal_it_makes_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ss) = (memory(), sessions());
+        let seen = std::sync::Mutex::new(String::new());
+        run(&s, &Pass { lessons: true, ..pass("d1", &fs, &ss, &[]) }, NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(said(QUOTE)) }
+        })
+        .await
+        .unwrap();
+        assert!(!seen.lock().unwrap().contains("Global Memory instead"));
+        assert!(s.dream_get("d1-global").unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_proposal_that_breaks_a_rule_makes_no_dream_and_is_named_in_the_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ss) = (memory(), sessions());
+        let p = Pass { lessons: true, routing: true, ..pass("d1", &fs, &ss, &[]) };
+        run(&s, &p, NOW, |_| async { Ok(said("something nobody said in the session")) }).await.unwrap();
+        assert!(s.dream_get("d1-global").unwrap().is_none());
+        assert!(s.dream_get("d1").unwrap().unwrap().caps_hit.contains("for Global Memory was dropped"));
+    }
+
+    #[tokio::test]
+    async fn a_title_global_memory_already_has_is_not_proposed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ss) = (memory(), sessions());
+        let titles = ["ask before a lab".to_string()];
+        let p = Pass { lessons: true, routing: true, global_titles: &titles, ..pass("d1", &fs, &ss, &[]) };
+        run(&s, &p, NOW, |_| async { Ok(said(QUOTE)) }).await.unwrap();
+        assert!(s.dream_get("d1-global").unwrap().is_none());
     }
 }

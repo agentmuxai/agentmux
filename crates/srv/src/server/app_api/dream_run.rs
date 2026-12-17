@@ -469,6 +469,7 @@ where
     let targets = super::dream_offers::targets(state, settings, dream, lessons, &files);
     let held = super::dream_offers::held(state, settings, dream, lessons, &files);
     let pointers = super::dream_offers::pointers(state, settings, dream, lessons, &files);
+    let (routing, global_titles) = super::dream_routing::route(state, settings, dream, lessons);
     let pass = Pass {
         dream_id: &dream.id,
         memory_kind: &dream.memory_kind,
@@ -488,6 +489,8 @@ where
         source_agent: &dream.agent_id,
         held: &held,
         pointers: &pointers,
+        routing,
+        global_titles: &global_titles,
     };
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let agent = dream.agent_id.clone();

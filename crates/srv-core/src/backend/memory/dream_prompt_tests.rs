@@ -14,7 +14,7 @@ fn session(label: &'static str, name: &str, text: &str) -> Source {
 }
 
 fn input<'a>(files: &'a [MemoryFile], sessions: &'a [Source], protected: &'a [String]) -> Input<'a> {
-    Input { dream_id: "d1", memory_kind: "personal", files, sessions, protected, lessons: false, offers: &[], targets: &[] }
+    Input { dream_id: "d1", memory_kind: "personal", files, sessions, protected, lessons: false, offers: &[], targets: &[], routing: false }
 }
 
 #[test]
@@ -264,4 +264,19 @@ Use a nickname.
     assert!(global.prompt.contains("This pass is over Global Memory"));
     assert!(global.prompt.contains("Do not add entries and do not merge entries"));
     assert!(global.prompt.contains("keep every quoted span exactly as it is"));
+}
+
+#[test]
+fn only_a_lessons_pass_allowed_to_route_is_told_of_global_memory_and_the_quote_it_must_carry() {
+    let files = [file("MEMORY.md", "h0", "- [Tests](tests.md)")];
+    let sessions = [session(label::PERSON, "s1#4", "We always run the gates before a push.")];
+    let base = input(&files, &sessions, &[]);
+    let routed = build(&Input { lessons: true, routing: true, ..base }, &Caps::default()).unwrap().prompt;
+    assert!(routed.contains("proposed for Global Memory instead"));
+    assert!(routed.contains("\"global\": [{\"title\""));
+    assert!(routed.contains("an exact quote of at least 12 characters"), "the quote length is the one srv checks");
+    let base = input(&files, &sessions, &[]);
+    assert!(!build(&Input { lessons: true, ..base }, &Caps::default()).unwrap().prompt.contains("Global Memory instead"), "a lessons pass that may not route");
+    let base = input(&files, &sessions, &[]);
+    assert!(!build(&Input { routing: true, ..base }, &Caps::default()).unwrap().prompt.contains("Global Memory instead"), "not a lessons pass");
 }
