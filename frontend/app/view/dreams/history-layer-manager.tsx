@@ -159,7 +159,8 @@ function useTurnOn(key: string, reload: () => Promise<void>): [() => string | nu
     return [failed, turnOn];
 }
 
-export function HistoryLayerManager(): JSX.Element {
+/** The history layer's state, load, on/off setters and filtered entries, shared by the standalone and embedded views. */
+function createHistoryLayerState() {
     const [agents] = useAgentDefinitions();
     const mine = createMemo(() =>
         agents()
@@ -213,49 +214,114 @@ export function HistoryLayerManager(): JSX.Element {
         const a = answer();
         return a ? entriesOf(a, topic()) : [];
     });
+    return {
+        mine,
+        agentId,
+        setAgentId,
+        answer,
+        loading,
+        error,
+        topic,
+        setTopic,
+        later,
+        setLater,
+        lessonsLater,
+        setLessonsLater,
+        load,
+        turnFailed,
+        turnOn,
+        lessonsFailed,
+        turnOnLessons,
+        shown,
+    };
+}
 
+export function HistoryLayerManager(props: { embedded?: boolean } = {}): JSX.Element {
+    const {
+        mine,
+        agentId,
+        setAgentId,
+        answer,
+        loading,
+        error,
+        topic,
+        setTopic,
+        later,
+        setLater,
+        lessonsLater,
+        setLessonsLater,
+        load,
+        turnFailed,
+        turnOn,
+        lessonsFailed,
+        turnOnLessons,
+        shown,
+    } = createHistoryLayerState();
+
+    const controls = (embedded: boolean) => (
+        <>
+            <Show when={mine().length > 0}>
+                <Select
+                    density="compact"
+                    ariaLabel={t("memory.history.agent")}
+                    value={agentId()}
+                    options={mine().map((a) => ({ value: a.id, label: a.name }))}
+                    onChange={setAgentId}
+                />
+            </Show>
+            <Button density="compact" busy={loading()} disabled={!agentId()} title={t("memory.history.refreshTip")} onClick={() => load(agentId())}>
+                {t("memory.history.refresh")}
+            </Button>
+            <Show when={embedded}>
+                <span class="history-compact-note">{t("memory.history.summary")}</span>
+            </Show>
+        </>
+    );
+    const content = (embedded: boolean) => (
+        <>
+            <Show when={!embedded}>
+                <p class="history-explainer">{t("memory.history.explainer")}</p>
+            </Show>
+            <Show when={error()}>
+                <Notice tone="danger">{t("memory.history.loadError", { error: error() })}</Notice>
+            </Show>
+            <Show when={answer()}>
+                {(a) => (
+                    <Show when={!a().history_on || blockerOf(a())}>
+                        <Ask answer={a()} failed={turnFailed()} later={later()} onTurnOn={turnOn} onLater={setLater} />
+                    </Show>
+                )}
+            </Show>
+            <Show when={answer()}>
+                {(a) => (
+                    <Show when={a().history_on && !blockerOf(a()) && !a().lessons_on}>
+                        <LessonsAsk failed={lessonsFailed()} later={lessonsLater()} onTurnOn={turnOnLessons} onLater={setLessonsLater} />
+                    </Show>
+                )}
+            </Show>
+            <Show when={mine().length === 0}>
+                <EmptyState icon="comments">{t("memory.history.noAgents")}</EmptyState>
+            </Show>
+            <Show when={answer()}>
+                {(a) => <Layer answer={a()} shown={shown()} topic={topic()} quiet={!loading() && !error()} onTopic={setTopic} />}
+            </Show>
+        </>
+    );
+
+    if (props.embedded) {
+        return (
+            <div class="history-manager history-manager--embedded">
+                <div class="history-header history-header--embedded">{controls(true)}</div>
+                {content(true)}
+            </div>
+        );
+    }
     return (
         <PaneBody class="history-manager">
             <SectionHeader class="history-header" title={t("memory.history.title")} count={answer()?.entries_total}>
-                <Show when={mine().length > 0}>
-                    <Select
-                        density="compact"
-                        ariaLabel={t("memory.history.agent")}
-                        value={agentId()}
-                        options={mine().map((a) => ({ value: a.id, label: a.name }))}
-                        onChange={setAgentId}
-                    />
-                </Show>
-                <Button density="compact" busy={loading()} disabled={!agentId()} title={t("memory.history.refreshTip")} onClick={() => load(agentId())}>
-                    {t("memory.history.refresh")}
-                </Button>
+                {controls(false)}
             </SectionHeader>
-            <PaneScroll>
-                <p class="history-explainer">{t("memory.history.explainer")}</p>
-                <Show when={error()}>
-                    <Notice tone="danger">{t("memory.history.loadError", { error: error() })}</Notice>
-                </Show>
-                <Show when={answer()}>
-                    {(a) => (
-                        <Show when={!a().history_on || blockerOf(a())}>
-                            <Ask answer={a()} failed={turnFailed()} later={later()} onTurnOn={turnOn} onLater={setLater} />
-                        </Show>
-                    )}
-                </Show>
-                <Show when={answer()}>
-                    {(a) => (
-                        <Show when={a().history_on && !blockerOf(a()) && !a().lessons_on}>
-                            <LessonsAsk failed={lessonsFailed()} later={lessonsLater()} onTurnOn={turnOnLessons} onLater={setLessonsLater} />
-                        </Show>
-                    )}
-                </Show>
-                <Show when={mine().length === 0}>
-                    <EmptyState icon="comments">{t("memory.history.noAgents")}</EmptyState>
-                </Show>
-                <Show when={answer()}>
-                    {(a) => <Layer answer={a()} shown={shown()} topic={topic()} quiet={!loading() && !error()} onTopic={setTopic} />}
-                </Show>
-            </PaneScroll>
+            <PaneScroll>{content(false)}</PaneScroll>
         </PaneBody>
     );
 }

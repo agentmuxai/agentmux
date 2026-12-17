@@ -73,13 +73,14 @@ describe("the deep-link registry covers the app (R13)", () => {
         expect(bare).toEqual([]);
     });
 
-    it("declares exactly the sections each sectioned pane has (R14)", () => {
+    it("declares exactly the sections each sectioned pane has, and the old ids it redirects (R14)", () => {
         for (const view of DEEPLINKS.views) {
             for (const place of view.places.filter((p) => p.sections)) {
                 const seg = place.segments.find((s): s is DeepLinkVar => typeof s !== "string" && s.kind === "enum")!;
                 const pane = getPaneTab(paneViewOf(view));
                 expect(pane?.sections, `${view.id} has sections`).toBeTruthy();
-                expect(seg.values!.map((v) => v.id).sort(), view.id).toEqual(pane!.sections!.items.map((s) => s.id).sort());
+                const ids = [...pane!.sections!.items.map((s) => s.id), ...Object.keys(pane!.sections!.redirects ?? {})];
+                expect(seg.values!.map((v) => v.id).sort(), view.id).toEqual(ids.sort());
             }
         }
     });

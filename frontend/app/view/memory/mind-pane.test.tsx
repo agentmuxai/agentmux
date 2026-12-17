@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { MEMORY_SECTIONS, MEMORY_VIEW } from "@/app/store/section-panes";
+import { MEMORY_SECTIONS, MEMORY_VIEW, memoryDreamsGroupOf } from "@/app/store/section-panes";
 import { memoryPaneTab } from "./memory";
 
 // The pane people read as "Mind" keeps its stored view id, "memory", so a saved layout and a link keep opening it.
@@ -20,7 +20,23 @@ describe("the Mind pane", () => {
         expect(icons).not.toContain("wand-magic-sparkles");
     });
 
-    it("keeps its tabs named as they were, so Memory is not read as the pane's name", () => {
-        expect(MEMORY_SECTIONS.items.map((s) => s.label)).toEqual(["Global", "Personal", "Dreams", "History", "Metrics", "Skills"]);
+    it("lists its tabs in order: Skills, Workspace instructions, Agent memory, Dreams, Pollination and Conversation history", () => {
+        expect(MEMORY_SECTIONS.items.map((s) => s.label)).toEqual([
+            "Skills",
+            "Workspace instructions",
+            "Agent memory",
+            "Dreams",
+            "Pollination",
+            "Conversation history",
+        ]);
+        expect(MEMORY_SECTIONS.default).toBe("skills");
+        expect(MEMORY_SECTIONS.items[0]).toMatchObject({ id: "skills", icon: "bolt" });
+    });
+
+    it("keeps the old section ids as redirects to Dreams and its groups", () => {
+        expect(MEMORY_SECTIONS.redirects).toEqual({ history: "dreams", metrics: "dreams" });
+        expect(memoryDreamsGroupOf("history")).toBe("history");
+        expect(memoryDreamsGroupOf("metrics")).toBe("metrics");
+        expect(memoryDreamsGroupOf("dreams")).toBeNull();
     });
 });

@@ -160,7 +160,7 @@
             "agent": "yes",
             "surfaces": ["desktop", "web"],
             "command": "app:memory",
-            "keywords": ["mind", "instructions", "global", "personal", "memory", "skills", "dreams", "history"],
+            "keywords": ["mind", "instructions", "workspace", "agent memory", "personal", "memory", "skills", "dreams", "pollination", "history", "conversation history"],
             "group": "views",
             "places": [
                 {
@@ -170,12 +170,14 @@
                             "var": "section",
                             "kind": "enum",
                             "values": [
+                                { "id": "skills", "label": "deeplinks.places.memory.skills" },
                                 { "id": "global", "label": "deeplinks.places.memory.global" },
                                 { "id": "personal", "label": "deeplinks.places.memory.personal" },
                                 { "id": "dreams", "label": "deeplinks.places.memory.dreams" },
+                                { "id": "pollination", "label": "deeplinks.places.memory.pollination" },
+                                { "id": "conversation-history", "label": "deeplinks.places.memory.conversation-history" },
                                 { "id": "history", "label": "deeplinks.places.memory.history" },
-                                { "id": "metrics", "label": "deeplinks.places.memory.metrics" },
-                                { "id": "skills", "label": "deeplinks.places.memory.skills" }
+                                { "id": "metrics", "label": "deeplinks.places.memory.metrics" }
                             ]
                         }
                     ],

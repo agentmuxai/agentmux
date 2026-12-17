@@ -316,12 +316,15 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             keywords: [
                 "mind",
                 "instructions",
-                "global",
+                "workspace",
+                "agent memory",
                 "personal",
                 "memory",
                 "skills",
                 "dreams",
-                "history"
+                "pollination",
+                "history",
+                "conversation history"
             ],
             group: "views",
             places: [
@@ -332,6 +335,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             var: "section",
                             kind: "enum",
                             values: [
+                                {
+                                    id: "skills",
+                                    labelKey: "deeplinks.places.memory.skills"
+                                },
                                 {
                                     id: "global",
                                     labelKey: "deeplinks.places.memory.global"
@@ -345,16 +352,20 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                     labelKey: "deeplinks.places.memory.dreams"
                                 },
                                 {
+                                    id: "pollination",
+                                    labelKey: "deeplinks.places.memory.pollination"
+                                },
+                                {
+                                    id: "conversation-history",
+                                    labelKey: "deeplinks.places.memory.conversation-history"
+                                },
+                                {
                                     id: "history",
                                     labelKey: "deeplinks.places.memory.history"
                                 },
                                 {
                                     id: "metrics",
                                     labelKey: "deeplinks.places.memory.metrics"
-                                },
-                                {
-                                    id: "skills",
-                                    labelKey: "deeplinks.places.memory.skills"
                                 }
                             ]
                         }
