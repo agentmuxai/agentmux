@@ -7,13 +7,15 @@
 import type { JSX } from "solid-js";
 import { PaneBody, PaneScroll } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { getSettingsKeyAtom } from "@/app/store/global";
 import "./pollination-manager.scss";
 
 export function PollinationManager(): JSX.Element {
+    const enabled = () => getSettingsKeyAtom("pollination:enabled")() === true;
     return (
         <PaneBody class="pollination-manager">
             <PaneScroll>
-                <p class="pollination-off">{t("memory.pollination.off")}</p>
+                <p class="pollination-off">{enabled() ? t("memory.pollination.on") : t("memory.pollination.off")}</p>
             </PaneScroll>
         </PaneBody>
     );

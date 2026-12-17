@@ -7935,6 +7935,7 @@
     "memory.metrics.openDreams": "Dreams",
     "memory.metrics.openDreamsTip": "Open the list of Dreams passes",
     "memory.pollination.off": "Pollination is off. Set pollination:enabled to let Dreams move knowledge an agent picked up outside its specialty to the specialist who owns it.",
+    "memory.pollination.on": "Pollination is on. Dreams moves knowledge an agent picked up outside its specialty to the specialist who owns it.",
     "memory.dreams.sizeChange": "{{chars}} characters",
     "memory.dreams.mergedFrom": "Merged from {{files}}",
     "memory.dreams.noProposals": "This dream proposed no changes.",
