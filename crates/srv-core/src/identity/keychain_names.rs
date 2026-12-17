@@ -8,9 +8,15 @@ use super::secret_store::account_key;
 /// The keychain account name for an identity-account id in `channel`: [`account_key`] unchanged for `stable` and the
 /// headless service, which keep the names they have always had, and qualified by the channel for any other, so two
 /// channels on one machine never read or write one keychain item. Only the keychain is qualified: the file store's folder
-/// is already the channel's own, and an account's stored pointer stays `acct:<id>`.
+/// is already the channel's own, and an account's stored pointer stays `acct:<id>`. The MuxBus sign-in tokens are the
+/// exception: their id already names the channel (`muxbus:channel:<ch>`), so they are not qualified a second time and
+/// keep the names they have today.
 pub(super) fn keychain_account_in(account_id: &str, channel: &str) -> String {
-    agentmux_common::data_paths::keychain_name(&account_key(account_id), channel)
+    let key = account_key(account_id);
+    if account_id.starts_with("muxbus:") {
+        return key;
+    }
+    agentmux_common::data_paths::keychain_name(&key, channel)
 }
 
 /// [`keychain_account_in`] for this process's channel (`AGENTMUX_CHANNEL`; a bare run that has none is `stable`'s).
@@ -38,6 +44,13 @@ mod tests {
             assert_ne!(staging, account_key(id));
             assert_ne!(staging, local);
             assert!(staging.starts_with(&account_key(id)) && staging.ends_with(":channel:staging"), "{staging}");
+        }
+    }
+
+    #[test]
+    fn a_muxbus_token_name_that_already_carries_its_channel_is_not_qualified_again() {
+        for id in ["muxbus:channel:staging", "muxbus:global"] {
+            assert_eq!(keychain_account_in(id, "staging"), account_key(id), "{id}");
         }
     }
 
