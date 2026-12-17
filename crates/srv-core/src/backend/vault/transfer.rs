@@ -170,7 +170,8 @@ fn gather_links(store: &Store, ids: Option<&[String]>) -> Result<Vec<Incoming>, 
 /// The chosen entries (all when `ids` is `None`), opened: every part in the clear, for the caller to
 /// put in a file and wipe.
 pub(super) fn gather(store: &Store, ids: Option<&[String]>) -> Result<Vec<Incoming>, String> {
-    let rows = store.vault_list().map_err(|e| e.to_string())?;
+    // A passkey leaves the Vault in no file: a key of it in another app's export is a key that could be copied there.
+    let rows: Vec<VaultRow> = store.vault_list().map_err(|e| e.to_string())?.into_iter().filter(|r| r.kind != super::passkeys::KIND).collect();
     let rows: Vec<VaultRow> = match ids {
         Some(ids) => {
             let wanted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();

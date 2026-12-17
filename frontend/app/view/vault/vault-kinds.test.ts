@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { VAULT_KINDS } from "./vault-kinds";
+import { VAULT_KINDS, kindsIn } from "./vault-kinds";
 
 // srv's catalog is the source: it refuses a part or field a kind doesn't have.
 const RUST = readFileSync(join(__dirname, "../../../../crates/srv-core/src/backend/vault/kinds.rs"), "utf8");
@@ -33,5 +33,12 @@ describe("the Vault's kinds", () => {
             expect(k.parts.map((p) => p.name)).toEqual(r.parts);
             expect(k.fields.map((f) => f.name)).toEqual(r.fields);
         }
+    });
+});
+
+describe("a kind made by the browser", () => {
+    it("is listed in its section but never offered to make in a form", () => {
+        expect(VAULT_KINDS.some((k) => k.name === "passkey")).toBe(true);
+        expect(kindsIn("logins").map((k) => k.name)).toEqual(["login"]);
     });
 });

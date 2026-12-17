@@ -43,6 +43,7 @@ pub mod login_tags;
 pub mod no_card;
 pub mod pace;
 pub mod pass;
+pub mod passkeys;
 pub mod proposals;
 pub mod qr_read;
 pub mod plain_export;
@@ -425,7 +426,10 @@ pub(crate) fn resettle_card(store: &Store, id: &str) -> Result<(), String> {
 
 /// A part as a fill or a command asks for it: a card's older `expiry` is read from its month and year when it has no such part.
 fn part_of(kind: &str, parts: &Parts, part: &str) -> Option<String> {
-    if kind == card::KIND {
+    if kind == passkeys::KIND {
+        // A passkey's key is never given out: a use of it is `Browser` `passkey`, which hands it to the browser only.
+        None
+    } else if kind == card::KIND {
         card::part_value(parts, part)
     } else {
         parts.get(part).map(str::to_string)
@@ -719,6 +723,10 @@ pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &s
     let _writing = write_lock();
     let row = store.vault_get(&change.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", change.id))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
+    // A passkey's key is the browser's: whoever acts here, an agent never sets or clears it.
+    if row.kind == passkeys::KIND && actor != PERSON && (!change.parts.0.is_empty() || !change.clear.is_empty()) {
+        return Err(format!("{} is a passkey: its key is fixed when the browser makes it", row.label));
+    }
     drop_empty(&mut change.parts);
     let mut fields = trimmed(std::mem::take(&mut change.fields));
     signins::normalize_site(kind.name, &mut fields);
@@ -981,6 +989,9 @@ fn command_target_now(store: &Store, vault: &str, agent: Option<&str>) -> Result
     let (id, part) = slots::split(vault);
     let row = usable_entry(store, id, agent)?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {id} has an unknown kind"))?;
+    if kind.name == passkeys::KIND {
+        return Err(format!("{} is a passkey: its key is never given to a command, the browser uses it with Browser passkey", row.label));
+    }
     let part = match part {
         None => kind.parts[0],
         Some(p) => *kind.parts.iter().find(|x| **x == p).ok_or_else(|| format!("{} has no part {p:?}; its parts are {}", row.label, kind.parts.join(", ")))?,

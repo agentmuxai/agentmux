@@ -345,6 +345,8 @@ mod tests {
         let srv = include_str!("../../../srv-core/src/backend/vault/kinds.rs");
         let mut srv_kinds: Vec<&str> = srv.split("name: \"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
         let mut ours: Vec<&str> = schema["inputSchema"]["properties"]["kind"]["enum"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        // A passkey is made by the browser pane, never named by an agent (`kinds::agent_kind`), so it is not in this list.
+        srv_kinds.retain(|k| *k != "passkey");
         srv_kinds.sort_unstable();
         ours.sort_unstable();
         assert_eq!(ours, srv_kinds);
