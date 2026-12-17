@@ -77,10 +77,11 @@
 }
 
 .dreams-mode-control {
-    flex: 1 1 12rem;
+    flex: 0 1 auto;
+    max-width: 100%;
 
     select {
-        width: 100%;
+        max-width: 100%;
     }
 }
 
