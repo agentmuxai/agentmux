@@ -221,7 +221,7 @@ fn open_work_store(
     db_dir: &std::path::Path,
 ) -> (Arc<Store>, Option<Arc<Store>>) {
     let Some(path) = registry::resolve_isolated_work_store_path(db_dir) else {
-        return (identity_store.clone(), shared_store);
+        return open_host_work_stores(identity_store, shared_store);
     };
     let opened = path
         .parent()
@@ -232,9 +232,39 @@ fn open_work_store(
         tracing::error!(path = %path.display(), "Failed to open the channel's work store: {}", e);
         std::process::exit(1);
     }));
-    let reason = crate::registry::work_store::isolated_work_reason();
-    tracing::info!(path = %path.display(), reason = reason.as_str(), "work store: attached (channel-scoped)");
+    let reason = if crate::registry::work_store::isolated_work_enabled() {
+        crate::registry::work_store::isolated_work_reason().as_str()
+    } else {
+        "a gateway other than production"
+    };
+    tracing::info!(path = %path.display(), reason, "work store: attached (channel-scoped)");
     (store.clone(), Some(store))
+}
+
+/// The work store of a channel that keeps its own user state: the host's queue (the identity store and the shared store
+/// under the machine's shared folder), so every channel on the machine works from one board. Opened as a second handle
+/// beside the channel's own stores. A channel that owns the shared folder already has them open, and a folder this srv
+/// has given up leaves the channel on its own stores.
+fn open_host_work_stores(identity_store: &Arc<Store>, shared_store: Option<Arc<Store>>) -> (Arc<Store>, Option<Arc<Store>>) {
+    if !agentmux_common::channel_state_is_own() {
+        return (identity_store.clone(), shared_store);
+    }
+    let Some(host) = registry::resolve_host_root() else {
+        return (identity_store.clone(), shared_store);
+    };
+    let work = Store::open_identity_store(&host.join("identity-store.db"));
+    let jobs = Store::open_shared(&host.join("store.db"));
+    match (work, jobs) {
+        (Ok(work), Ok(jobs)) => {
+            tracing::info!(path = %host.display(), "work store: attached (the host's queue, beside this channel's own state)");
+            (Arc::new(work), Some(Arc::new(jobs)))
+        }
+        (work, jobs) => {
+            let why = work.err().or(jobs.err()).map(|e| e.to_string()).unwrap_or_default();
+            tracing::warn!(path = %host.display(), error = %why, "work store: the host's queue did not open; this channel keeps its own");
+            (identity_store.clone(), shared_store)
+        }
+    }
 }
 
 /// The copy-forward of the previous version's data before this version's first start: `Ok(true)` when it was copied, `Ok(false)`

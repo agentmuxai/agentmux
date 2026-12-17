@@ -53,6 +53,17 @@ pub fn state_dir_env() -> Option<std::ffi::OsString> {
         .or_else(|| std::env::var_os("AGENTMUX_SHARED_DIR"))
 }
 
+/// Whether this process's user state is its channel's own folder rather than the shared one: the launcher exported a
+/// state folder (`AGENTMUX_STATE_DIR`) that is not the shared folder (`AGENTMUX_SHARED_DIR`).
+pub fn channel_state_is_own() -> bool {
+    let state = std::env::var_os("AGENTMUX_STATE_DIR").filter(|s| !s.is_empty());
+    let shared = std::env::var_os("AGENTMUX_SHARED_DIR").filter(|s| !s.is_empty());
+    match (state, shared) {
+        (Some(state), Some(shared)) => state != shared,
+        _ => false,
+    }
+}
+
 /// Whether `channel` owns the legacy shared folder. An empty name (a bare run that knows no channel) does, so a run
 /// that cannot say what it is never lands somewhere new.
 pub fn owns_legacy_state(channel: &str) -> bool {

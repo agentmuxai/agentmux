@@ -134,6 +134,10 @@ impl Migration for M0046RemoveEmptyAgentBundles {
         "Remove the empty per-agent bundles that no agent points at"
     }
 
+    fn reads_other_channels(&self) -> bool {
+        true
+    }
+
     fn up(&self, ctx: &MigrationContext) -> Result<(), MigrationError> {
         remove_empty_unreferenced(ctx, true)
     }

@@ -16,6 +16,10 @@ impl Migration for M0011SharedStoreBackfill {
     fn scope(&self) -> MigrationScope { MigrationScope::Global }
     fn description(&self) -> &'static str { "Seed shared store from per-channel objects.db files" }
 
+    fn reads_other_channels(&self) -> bool {
+        true
+    }
+
     fn up(&self, ctx: &MigrationContext) -> Result<(), MigrationError> {
         let shared = Store::open_shared(&ctx.shared_store_path)
             .map_err(|e| MigrationError(format!("shared_store_backfill: open shared: {}", e)))?;

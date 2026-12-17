@@ -66,6 +66,10 @@ impl Migration for M0022IdentityStoreLinksBackfill {
         "Backfill agent<->account links (and an account fallback mirror) into the permanently-global identity store"
     }
 
+    fn reads_other_channels(&self) -> bool {
+        true
+    }
+
     fn up(&self, ctx: &MigrationContext) -> Result<(), MigrationError> {
         let identity_store_path = registry::resolve_identity_store_path()
             .ok_or_else(|| MigrationError("identity_store_links_backfill: could not resolve identity store path".to_string()))?;
