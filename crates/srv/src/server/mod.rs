@@ -325,6 +325,7 @@ mod browser_capture_shape;
 pub(crate) mod browser_vault_fill;
 pub(crate) mod browser_signin_offer;
 pub(crate) mod browser_signin;
+pub(crate) mod browser_code_fresh;
 pub(crate) mod browser_signin_code;
 pub(crate) mod browser_passkey;
 pub(crate) mod browser_signin_shot;
