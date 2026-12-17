@@ -428,10 +428,6 @@ export const TS_COLOURS_ALLOWLIST = {
         max: 1,
         reason: "a placeholder example string (#1a1a1a), not a colour the app draws",
     },
-    "frontend/app/block/blockframe.tsx": {
-        max: 1,
-        reason: "the default header wash for a non-agent pane, held at the lightness of the tinted header (see its comment)",
-    },
 };
 
 /**
