@@ -40,6 +40,7 @@ fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protec
         today: "2026-12-16",
         targets: &[],
         source_agent: "agent-a",
+        held: &[],
     }
 }
 

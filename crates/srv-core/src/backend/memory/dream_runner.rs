@@ -29,6 +29,7 @@ use super::dream_invariants;
 use super::dream_prompt::{self, Built, Caps, Input, Refused};
 use super::dream_proposal::{self, Context, MemoryFile, Source};
 use super::pollination_give::{self, Planned, Target};
+use super::pollination_hold::{self, Held};
 use super::pollination_match::Kind;
 use super::pollination_receive::{self, Offered, Settled, Verb};
 use crate::backend::storage::dreams::{state, verdict, DreamResult, OpCheck};
@@ -87,6 +88,8 @@ pub struct Pass<'a> {
     pub targets: &'a [Target],
     /// The agent whose memory this is: the source of the offers the pass makes.
     pub source_agent: &'a str,
+    /// Notes of this memory offered for hand over that no receiver holds yet: the pass may not drop them (§6.1).
+    pub held: &'a [Held],
 }
 
 /// Where the dream is when `run` returns.
@@ -326,7 +329,8 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
             }
             outcome
         })
-        .and_then(|outcome| dream_invariants::apply_rules(outcome, &built.included, omitted));
+        .and_then(|outcome| dream_invariants::apply_rules(outcome, &built.included, omitted))
+        .map(|outcome| pollination_hold::apply(outcome, pass.held));
     let mut caps_hit = built.caps_hit.clone();
     if let Ok(o) = &checked {
         // A keep or a merge whose operation a rule then dropped is not decided: the offer stays open.

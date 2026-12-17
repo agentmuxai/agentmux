@@ -10,16 +10,17 @@
 //! an offer that is no longer where it was (decided another way, expired) is left alone.
 
 use super::dream_run::Settings;
-use super::AppState;
+use super::{AppState, SelfOwner};
 use crate::backend::memory::dream_proposal::MemoryFile;
 use crate::backend::memory::pollination_give::{targets_for, Target};
 use crate::backend::memory::pollination_match::{Kind, Receiver};
 use crate::backend::storage::agent_retirements::state as retire_state;
 use crate::backend::storage::AgentDefinition;
-use crate::backend::memory::pollination_receive::Offered;
+use crate::backend::memory::pollination_hold::{held_note, Held};
+use crate::backend::memory::pollination_receive::{HandOver, Offered};
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, op, Dream, DreamOp};
-use crate::backend::storage::pollination_offers::{kind, state, Offer, Outcome, RECEIVER_PASS_LIMIT};
+use crate::backend::storage::pollination_offers::{intent, kind, state, Offer, Outcome, RECEIVER_PASS_LIMIT};
 
 /// An open offer made to an agent, with the name of the agent that made it.
 pub(super) struct Received {
@@ -83,6 +84,57 @@ pub(super) fn targets(state_: &AppState, settings: &Settings, dream: &Dream, les
     let retired = |id: &str| matches!(state_.id_store.retirement_latest(id), Ok(Some(r)) if r.state == retire_state::RETIRED);
     let receivers: Vec<Receiver> = defs.iter().filter(|d| !retired(&d.id)).map(receiver_of).collect();
     targets_for(files, &source, &receivers)
+}
+
+/// The receiver's note a kept or merged offer ended up in, as it is now; none when it is gone or cannot be read.
+fn receiver_note(state_: &AppState, o: &Offer) -> Option<String> {
+    let (file, _hash) = o.receipt.rsplit_once(':')?;
+    if file.contains(['/', '\\']) || !file.ends_with(".md") {
+        return None;
+    }
+    let dir = SelfOwner::Uid(&o.receiver_agent).dir_for_write(&state_.mstore).ok()?;
+    std::fs::read_to_string(dir.join(file)).ok()
+}
+
+/// The notes of a personal memory's pass that were offered for hand over and that no receiver holds yet (Pollination spec §6.1):
+/// the pass may not drop them. None when Pollination is off and for a lessons pass or Global Memory, which make no offers. When the
+/// offers cannot be read the rule fails closed: every note is held, and a rewrite of one must keep all it says.
+pub(super) fn held(state_: &AppState, settings: &Settings, dream: &Dream, lessons: bool, files: &[MemoryFile]) -> Vec<Held> {
+    if !settings.pollination || lessons || dream.memory_kind != memory_kind::PERSONAL || dream.agent_id.is_empty() {
+        return Vec::new();
+    }
+    let offers = match state_.id_store.offers_of_source(&dream.agent_id, 0) {
+        Ok(offers) => offers,
+        Err(e) => {
+            tracing::warn!(agent = %dream.agent_id, "pollination: the offers could not be read, so no note is dropped this pass: {e}");
+            return files.iter().map(|f| Held { file: f.name.clone(), body: f.text.clone(), why: "the offers of this memory could not be read" }).collect();
+        }
+    };
+    let counts = |o: &&Offer| {
+        o.intent == intent::HAND_OVER
+            && o.kind == kind::FACT
+            && matches!(o.state.as_str(), state::OFFERED | state::ACCEPTED | state::MERGED)
+            && files.iter().any(|f| f.name == o.source_note)
+    };
+    let mut by_note: std::collections::BTreeMap<&str, Vec<(&Offer, Option<String>)>> = std::collections::BTreeMap::new();
+    for o in offers.iter().filter(counts) {
+        let note = if o.state == state::OFFERED { None } else { receiver_note(state_, o) };
+        by_note.entry(o.source_note.as_str()).or_default().push((o, note));
+    }
+    by_note
+        .into_iter()
+        .filter_map(|(file, group)| {
+            let hand: Vec<HandOver<'_>> = group
+                .iter()
+                .map(|(o, note)| HandOver {
+                    offer: Offered { id: &o.id, source_name: "", source_note: &o.source_note, kind: Kind::Fact, text: &o.text, why: &o.reason },
+                    state: &o.state,
+                    receiver_note: note.as_deref(),
+                })
+                .collect();
+            held_note(file, &hand)
+        })
+        .collect()
 }
 
 /// Today's date, as srv writes it on a note it keeps from an offer.
