@@ -9,7 +9,7 @@ use super::super::{create, record_line, seal, Line, NewEntry, Parts};
 use super::*;
 
 /// A made-up ES256 key (PKCS#8, made for these tests only).
-const KEY: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg/QT0sJX5NPfZLq5080jwAupUw4Yp9ZiWgSa/ehiayAqhRANCAATt9JnOtJEorNcm8T3xzh7SZmJEnSWvRpaymbkKg/2IR04j9x7AkM1DlRYw5Pmr9PFkBzzIzlQDOdBtzpik/f9h";
+const PKCS8: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg/QT0sJX5NPfZLq5080jwAupUw4Yp9ZiWgSa/ehiayAqhRANCAATt9JnOtJEorNcm8T3xzh7SZmJEnSWvRpaymbkKg/2IR04j9x7AkM1DlRYw5Pmr9PFkBzzIzlQDOdBtzpik/f9h";
 const ORIGIN: &str = "https://login.example.test";
 const NOW: i64 = 1_800_000_000_000;
 
@@ -22,7 +22,7 @@ fn store() -> Store {
 
 fn registered() -> Registered {
     Registered::from_host(&json!({
-        "credential_id": "Y3JlZC1pZA==", "rp_id": "Example.Test", "user_handle": "dXNlcg==", "private_key": KEY,
+        "credential_id": "Y3JlZC1pZA==", "rp_id": "Example.Test", "user_handle": "dXNlcg==", "private_key": PKCS8,
         "sign_count": 0, "resident": true, "backup_eligible": true, "backup_state": true,
         "user_name": "pat@example.test", "display_name": "Pat"
     }))
@@ -59,7 +59,7 @@ fn the_host_of_an_origin_is_read_without_its_port_or_user_information() {
 
 #[test]
 fn a_key_is_an_es256_key_only_when_it_is_pkcs8_on_the_p256_curve() {
-    assert!(is_es256_key(KEY));
+    assert!(is_es256_key(PKCS8));
     assert!(!is_es256_key(""));
     assert!(!is_es256_key("not base64!"));
     // An RSA key's DER is far longer, and holds another algorithm.
@@ -68,7 +68,7 @@ fn a_key_is_an_es256_key_only_when_it_is_pkcs8_on_the_p256_curve() {
 
 #[test]
 fn a_credential_the_host_reports_is_checked_before_it_is_kept() {
-    let ok = json!({ "credential_id": "Y3JlZA==", "rp_id": "example.test", "user_handle": "dQ==", "private_key": KEY });
+    let ok = json!({ "credential_id": "Y3JlZA==", "rp_id": "example.test", "user_handle": "dQ==", "private_key": PKCS8 });
     assert!(Registered::from_host(&ok).is_ok());
     for (key, bad) in [("credential_id", ""), ("credential_id", "no base64!"), ("user_handle", "no base64!"), ("private_key", "AAAA"), ("rp_id", "")] {
         let mut v = ok.clone();
@@ -84,14 +84,14 @@ fn a_registered_credential_becomes_one_sealed_entry_whose_listing_holds_no_key()
     let id = add(&s, "personal", &[]);
     let row = s.vault_get(&id).unwrap().unwrap();
     assert_eq!(row.kind, KIND);
-    assert!(!row.fields.contains(KEY) && !row.fields.contains(&KEY[..40]), "the key is not a plain field");
+    assert!(!row.fields.contains(PKCS8) && !row.fields.contains(&PKCS8[..40]), "the key is not a plain field");
     let f = fields_of(&row);
     assert_eq!(f.get(RP_ID).map(String::as_str), Some("example.test"), "the id is kept in lower case");
     assert_eq!(f.get(SITE).map(String::as_str), Some(ORIGIN));
     assert_eq!(f.get(USERNAME).map(String::as_str), Some("pat@example.test"), "the name the page gave wins over the login's");
     assert_eq!(f.get(SIGN_COUNT).map(String::as_str), Some("0"));
     let opened = seal::open(&seal::key(false).unwrap(), &row.id, &row.sealed).unwrap();
-    assert_eq!(opened.get(KEY), Some(KEY));
+    assert_eq!(opened.get(KEY), Some(PKCS8));
 }
 
 #[test]
@@ -126,12 +126,12 @@ fn a_step_is_handed_the_credential_in_the_form_the_browser_takes_and_the_agent_i
     let loaded = load(&s, &id).unwrap();
     assert_eq!(loaded.body["rpId"], "example.test");
     assert_eq!(loaded.body["credentialId"], "Y3JlZC1pZA==");
-    assert_eq!(loaded.body["privateKey"], KEY);
+    assert_eq!(loaded.body["privateKey"], PKCS8);
     assert_eq!(loaded.body["isResidentCredential"], true);
     assert_eq!(loaded.sign_count, 0);
     let shown = super::super::inspect::show(&s, &id, Some("agent-x"), &Ok(seal::test_key()), chrono::NaiveDate::from_ymd_opt(2026, 12, 16).unwrap());
     let text = format!("{shown:?}");
-    for secret in [KEY, "Y3JlZC1pZA==", "dXNlcg=="] {
+    for secret in [PKCS8, "Y3JlZC1pZA==", "dXNlcg=="] {
         assert!(!text.contains(secret), "an agent was shown {secret}");
     }
 }
@@ -235,7 +235,7 @@ fn a_use_is_recorded_without_the_key_or_the_ids() {
     let lines = s.vault_activity_list(10).unwrap();
     let text = lines.iter().map(|l| format!("{} {} {} {}", l.action, l.target, l.outcome, l.reason)).collect::<Vec<_>>().join("\n");
     assert!(text.contains(USED) && text.contains(ORIGIN), "{text}");
-    assert!(!text.contains(KEY) && !text.contains("Y3JlZC1pZA=="));
+    assert!(!text.contains(PKCS8) && !text.contains("Y3JlZC1pZA=="));
 }
 
 #[test]
@@ -257,5 +257,5 @@ fn no_agent_replaces_or_clears_a_passkeys_key_by_any_door() {
     assert!(set.contains("fixed when the browser makes it"), "{set}");
     let cleared = super::super::update_as(&s, change(&[], &[KEY]), "agent-x", "clearing it", None).err().unwrap_or_default();
     assert!(cleared.contains("fixed when the browser makes it"), "{cleared}");
-    assert_eq!(load(&s, &id).unwrap().body["privateKey"], KEY, "the key is as it was");
+    assert_eq!(load(&s, &id).unwrap().body["privateKey"], PKCS8, "the key is as it was");
 }

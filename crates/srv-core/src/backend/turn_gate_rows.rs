@@ -219,7 +219,7 @@ fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, m
 /// Every MuxAPI tool action the gate refuses to a marked agent. A tool with no `action` has the one action `call`.
 pub const GATED: &[(&str, &[&str])] = &[
     ("Terminal", &["open", "run", "type"]),
-    ("Browser", &["signin", "eval", "request_auto_approve"]),
+    ("Browser", &["signin", "passkey", "eval", "request_auto_approve"]),
     ("RegisterDevServer", &["call"]),
     ("Schedule", &["create", "run_now", "delete", "pause", "resume"]),
     ("Tasks", &["accept", "send_back", "cancel", "take_back", "reassign", "reopen", "retry", "start", "move", "answer", "edit", "board_edit", "board_delete"]),
