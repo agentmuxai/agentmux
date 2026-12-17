@@ -21,6 +21,7 @@ mod first_run;
 mod logs;
 mod uninstall;
 mod upgrade_apply;
+mod channel;
 mod vault_key;
 mod keyring_probe;
 mod launchd_app;
@@ -249,6 +250,8 @@ enum Cmd {
     /// Back up the Vault key to a `.vaultkey` file, or restore it from one (the key that unlocks the
     /// Vault and this machine's sealed keys, including its LAN/WAN identity and pins).
     VaultKey(vault_key::VaultKeyArgs),
+    /// Copy accounts, agents, memory or Vault entries from another channel on this computer into this one, once.
+    Channel(channel::ChannelArgs),
 }
 
 fn main() {
@@ -320,6 +323,7 @@ fn dispatch(cli: Cli) -> i32 {
         Cmd::Service { command } => winsvc_cli::dispatch(command, &paths),
         Cmd::Jekt(args) => jekt::cmd_jekt(&paths, args),
         Cmd::VaultKey(args) => vault_key::cmd_vault_key(&paths, &args),
+        Cmd::Channel(args) => channel::cmd_channel(&paths, &args),
     }
 }
 

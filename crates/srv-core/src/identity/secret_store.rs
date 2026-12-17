@@ -963,6 +963,9 @@ pub mod file {
     }
 }
 
+mod other_channel;
+pub(crate) use other_channel::read_in_channel;
+
 #[cfg(test)]
 mod lock_tests;
 

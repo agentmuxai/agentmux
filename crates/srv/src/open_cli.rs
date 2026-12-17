@@ -41,6 +41,21 @@ pub(crate) async fn exit_if_requested() {
             passphrase_file.clone(),
         ));
     }
+    if let Some(SrvCommand::ChannelImport { from, accounts, copy_oauth, agents, memory, vault, yes, secret_store, state_dir, data_dir, home_dir }) = &cli.command {
+        std::process::exit(crate::channel_import_cli::run_command(crate::channel_import_cli::Args {
+            from: from.clone(),
+            accounts: *accounts,
+            copy_oauth: *copy_oauth,
+            agents: *agents,
+            memory: *memory,
+            vault: vault.clone(),
+            yes: *yes,
+            secret_store: *secret_store,
+            state_dir: state_dir.clone(),
+            data_dir: data_dir.clone(),
+            home_dir: home_dir.clone(),
+        }));
+    }
     if matches!(cli.command, Some(SrvCommand::ProbeKeychain)) {
         use crate::identity::secret_store::KeychainProbe;
         let line = match crate::identity::secret_store::probe_keychain(Duration::from_secs(8)) {
