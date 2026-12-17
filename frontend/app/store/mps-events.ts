@@ -164,6 +164,8 @@ export const WpsEvent = {
     AgentReactiveUnregistered: "agent:reactive-unregistered",
     AgentsChanged: "agents:changed",
     DreamsChanged: "dreams:changed",
+    /** The history of toasts changed; the payload is the unread count (crates/srv/src/server/notifications_handlers.rs). */
+    NotificationsChanged: "notifications:changed",
     /** An Audit row was written; the Audit asks `audit.query` for the newest rows (crates/srv-core/src/backend/audit_live.rs). */
     AuditChanged: "audit:changed",
     HistorySessionsChanged: "history:sessions:changed",

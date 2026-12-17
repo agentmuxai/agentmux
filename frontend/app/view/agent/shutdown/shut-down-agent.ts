@@ -54,6 +54,7 @@ async function shutDown(blockId: string, name: string, stopBackground: boolean):
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + (summary?.crons_targeting?.length ? 15_000 : 6_000),
+            history: false,
         });
     } catch (e) {
         endShutdownLog(blockId);

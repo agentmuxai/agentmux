@@ -7294,6 +7294,101 @@
     }
   },
   {
+    "command": "notifications.clear",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NotificationsUnread",
+    "responseName": "NotificationsUnread",
+    "responseTs": {
+      "imports": [
+        "NotificationsUnread"
+      ],
+      "name": "NotificationsUnread"
+    }
+  },
+  {
+    "command": "notifications.list",
+    "request": "agentmux_srv_core::backend::rpc_types::notifications::CommandNotificationsListData",
+    "requestName": "CommandNotificationsListData",
+    "requestTs": {
+      "imports": [
+        "CommandNotificationsListData"
+      ],
+      "name": "CommandNotificationsListData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NotificationsListResult",
+    "responseName": "NotificationsListResult",
+    "responseTs": {
+      "imports": [
+        "NotificationsListResult"
+      ],
+      "name": "NotificationsListResult"
+    }
+  },
+  {
+    "command": "notifications.mark_read",
+    "request": "agentmux_srv_core::backend::rpc_types::notifications::CommandNotificationsMarkReadData",
+    "requestName": "CommandNotificationsMarkReadData",
+    "requestTs": {
+      "imports": [
+        "CommandNotificationsMarkReadData"
+      ],
+      "name": "CommandNotificationsMarkReadData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NotificationsUnread",
+    "responseName": "NotificationsUnread",
+    "responseTs": {
+      "imports": [
+        "NotificationsUnread"
+      ],
+      "name": "NotificationsUnread"
+    }
+  },
+  {
+    "command": "notifications.record",
+    "request": "agentmux_srv_core::backend::rpc_types::notifications::NotificationRow",
+    "requestName": "NotificationRow",
+    "requestTs": {
+      "imports": [
+        "NotificationRow"
+      ],
+      "name": "NotificationRow"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NotificationsUnread",
+    "responseName": "NotificationsUnread",
+    "responseTs": {
+      "imports": [
+        "NotificationsUnread"
+      ],
+      "name": "NotificationsUnread"
+    }
+  },
+  {
+    "command": "notifications.remove",
+    "request": "agentmux_srv_core::backend::rpc_types::notifications::CommandNotificationsRemoveData",
+    "requestName": "CommandNotificationsRemoveData",
+    "requestTs": {
+      "imports": [
+        "CommandNotificationsRemoveData"
+      ],
+      "name": "CommandNotificationsRemoveData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NotificationsUnread",
+    "responseName": "NotificationsUnread",
+    "responseTs": {
+      "imports": [
+        "NotificationsUnread"
+      ],
+      "name": "NotificationsUnread"
+    }
+  },
+  {
     "command": "notify.ack",
     "request": "agentmux_srv::server::notify_handlers::NotifyAckParams",
     "requestName": "NotifyAckParams",

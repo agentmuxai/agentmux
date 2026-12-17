@@ -6,6 +6,7 @@ import { atoms, getApi, setNotifications } from "@/store/global";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { createEffect, createRoot, createSignal, untrack } from "solid-js";
 import { useTick } from "@/app/hook/useTick";
+import { markNotificationRead, markReadById } from "./notification-history";
 import { toastDebugText, type ToastDebugEnv } from "./toast-debug";
 import { windowId } from "@/app/store/window-identity";
 import { formatLocale } from "@/app/i18n/i18n";
@@ -94,6 +95,7 @@ export function closeAllNotifications(): void {
     if (all.length === 0) return;
     setNotifications([]);
     for (const notif of all) {
+        markNotificationRead(notif);
         try {
             notif.onClose?.();
         } catch (err) {
@@ -122,6 +124,7 @@ export function useNotification() {
     const closeNotification = (id: string) => {
         const notif = untrack(notifications).find((n) => n.id === id);
         removeNotification(id);
+        if (notif) markNotificationRead(notif);
         notif?.onClose?.();
     };
 
@@ -155,6 +158,7 @@ export function useNotification() {
         e.stopPropagation();
         const actionFn = notificationActions[action.actionKey];
         if (actionFn) {
+            markReadById(untrack(notifications), id);
             actionFn();
             removeNotification(id);
         } else {

@@ -40,6 +40,7 @@ export function hideFromWidgetBar(key: string, settings: Record<string, any>, wm
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + 8000,
+            history: false,
             actions: [{ label: t("endpointNotice.undo"), actionKey: undoKey, color: "grey" }],
         });
     });

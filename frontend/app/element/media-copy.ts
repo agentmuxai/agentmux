@@ -165,6 +165,8 @@ function note(result: CopyResult): void {
         timestamp: new Date().toISOString(),
         type,
         expiration: Date.now() + (result.ok ? 2500 : 8000),
+        // "Copied" says nothing the person did not just do; a copy that failed is kept.
+        history: !result.ok,
     });
 }
 
@@ -179,7 +181,7 @@ export async function copyMediaWithNote(source: MediaSource): Promise<CopyResult
 export async function copyPathWithNote(path: string): Promise<void> {
     try {
         await writeText(path);
-        pushNotification({ icon: "fa-circle-check", title: t("mediaCopy.copiedPath"), message: "", timestamp: new Date().toISOString(), type: "info", expiration: Date.now() + 2500 });
+        pushNotification({ icon: "fa-circle-check", title: t("mediaCopy.copiedPath"), message: "", timestamp: new Date().toISOString(), type: "info", expiration: Date.now() + 2500, history: false });
     } catch (e) {
         pushNotification({ icon: "fa-triangle-exclamation", title: t("mediaCopy.pathFailed"), message: describe(e), timestamp: new Date().toISOString(), type: "error", expiration: Date.now() + 8000 });
     }

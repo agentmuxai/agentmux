@@ -76,6 +76,7 @@ import type { NoDirectLinksEvent } from "@/types/rpc/NoDirectLinksEvent";
 import type { NoticeView } from "@/types/rpc/NoticeView";
 import type { NotificationActivateEvent } from "@/types/rpc/NotificationActivateEvent";
 import type { NotificationRetractEvent } from "@/types/rpc/NotificationRetractEvent";
+import type { NotificationsUnread } from "@/types/rpc/NotificationsUnread";
 import type { NotifyTrayState } from "@/types/rpc/NotifyTrayState";
 import type { OpenFloatingPaneEvent } from "@/types/rpc/OpenFloatingPaneEvent";
 import type { OsNotification } from "@/types/rpc/OsNotification";
@@ -229,6 +230,7 @@ export type MuxEventPayloads = {
   "notification:activate": NotificationActivateEvent;
   "notification:retract": NotificationRetractEvent;
   "notification:state": NotifyTrayState;
+  "notifications:changed": NotificationsUnread;
   openfloatingpane: OpenFloatingPaneEvent;
   output: ProtocolFrame;
   "pane:agentopened": PaneAgentOpenedEvent;
@@ -386,6 +388,7 @@ export const TYPED_MUX_EVENTS = [
   "notification:activate",
   "notification:retract",
   "notification:state",
+  "notifications:changed",
   "openfloatingpane",
   "output",
   "pane:agentopened",

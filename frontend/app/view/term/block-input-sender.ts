@@ -88,6 +88,7 @@ export class BlockInputSender {
                 message: t("termPaste.message", { kb: String(kb) }),
                 timestamp: new Date().toISOString(),
                 type: "info",
+                history: false,
             });
         }
         // try/finally so the toast is always removed even if sendWSCommand throws

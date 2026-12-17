@@ -60,6 +60,8 @@ function showToast(toast: ChatToast): void {
         timestamp: new Date().toISOString(),
         type: "info",
         expiration: Date.now() + TOAST_MS,
+        // The preview is the person's own message: chat keeps it (its list and the chat item), the history does not.
+        history: false,
         actions: canOpen ? [{ label: t("kanban.drawer.open"), actionKey }] : undefined,
     });
 }

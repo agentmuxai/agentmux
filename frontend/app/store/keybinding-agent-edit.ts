@@ -39,7 +39,7 @@ const nameFor = (command: string): string => {
 const keysFor = (keys: string[], platform: KeyPlatform): string => keys.map((k) => formatKey(k, platform)).join(", ") || t("shortcutNotice.noKey");
 
 function say(id: string, title: string, message: string): void {
-    pushNotification({ id, icon: "fa-keyboard", title, message, timestamp: new Date().toISOString(), type: "info", expiration: Date.now() + 8000 });
+    pushNotification({ id, icon: "fa-keyboard", title, message, timestamp: new Date().toISOString(), type: "info", expiration: Date.now() + 8000, history: false });
 }
 
 /** Undo puts the old setting back, unless the person has changed their shortcuts since: theirs are not undone. */

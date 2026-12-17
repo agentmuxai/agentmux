@@ -303,6 +303,9 @@ import type { CommandNativeMemoryReleaseData } from "@/types/rpc/CommandNativeMe
 import type { CommandNativeMemoryRevertData } from "@/types/rpc/CommandNativeMemoryRevertData";
 import type { CommandNativeMemoryWriteFileData } from "@/types/rpc/CommandNativeMemoryWriteFileData";
 import type { CommandNextPromptSuggestionData } from "@/types/rpc/CommandNextPromptSuggestionData";
+import type { CommandNotificationsListData } from "@/types/rpc/CommandNotificationsListData";
+import type { CommandNotificationsMarkReadData } from "@/types/rpc/CommandNotificationsMarkReadData";
+import type { CommandNotificationsRemoveData } from "@/types/rpc/CommandNotificationsRemoveData";
 import type { CommandOtherBuildLayoutsData } from "@/types/rpc/CommandOtherBuildLayoutsData";
 import type { CommandPaneConfirmDecideData } from "@/types/rpc/CommandPaneConfirmDecideData";
 import type { CommandPaneFloatPlacedData } from "@/types/rpc/CommandPaneFloatPlacedData";
@@ -597,6 +600,9 @@ import type { NativeMemoryReadFileResult } from "@/types/rpc/NativeMemoryReadFil
 import type { NativeMemoryReleaseResult } from "@/types/rpc/NativeMemoryReleaseResult";
 import type { NativeMemoryRevertResult } from "@/types/rpc/NativeMemoryRevertResult";
 import type { NextPromptSuggestionResult } from "@/types/rpc/NextPromptSuggestionResult";
+import type { NotificationRow } from "@/types/rpc/NotificationRow";
+import type { NotificationsListResult } from "@/types/rpc/NotificationsListResult";
+import type { NotificationsUnread } from "@/types/rpc/NotificationsUnread";
 import type { NotifyAckParams } from "@/types/rpc/NotifyAckParams";
 import type { NotifyAckResult } from "@/types/rpc/NotifyAckResult";
 import type { NotifyAttentionResult } from "@/types/rpc/NotifyAttentionResult";
@@ -4024,5 +4030,37 @@ export const GeneratedApi = {
   // command "tmux.window"
   TmuxWindowCommand(client: RpcClient, data: TmuxWindowReq, opts?: RpcOpts): Promise<TmuxWindowResult> {
     return client.rpcCall("tmux.window", data, opts);
+  },
+  // command "notifications.record"
+  NotificationsRecordCommand(client: RpcClient, data: NotificationRow, opts?: RpcOpts): Promise<NotificationsUnread> {
+    return client.rpcCall("notifications.record", data, opts);
+  },
+  // command "notifications.list"
+  NotificationsListCommand(
+    client: RpcClient,
+    data: CommandNotificationsListData,
+    opts?: RpcOpts
+  ): Promise<NotificationsListResult> {
+    return client.rpcCall("notifications.list", data, opts);
+  },
+  // command "notifications.mark_read"
+  NotificationsMarkReadCommand(
+    client: RpcClient,
+    data: CommandNotificationsMarkReadData,
+    opts?: RpcOpts
+  ): Promise<NotificationsUnread> {
+    return client.rpcCall("notifications.mark_read", data, opts);
+  },
+  // command "notifications.remove"
+  NotificationsRemoveCommand(
+    client: RpcClient,
+    data: CommandNotificationsRemoveData,
+    opts?: RpcOpts
+  ): Promise<NotificationsUnread> {
+    return client.rpcCall("notifications.remove", data, opts);
+  },
+  // command "notifications.clear"
+  NotificationsClearCommand(client: RpcClient, opts?: RpcOpts): Promise<NotificationsUnread> {
+    return client.rpcCall("notifications.clear", {}, opts);
   },
 };

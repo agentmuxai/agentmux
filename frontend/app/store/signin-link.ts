@@ -43,6 +43,8 @@ export function acceptSigninLink(event: Partial<SigninLinkEvent> | null | undefi
         timestamp: new Date().toISOString(),
         type: "info",
         persistent: true,
+        // The code and the link run out, so a row of them would be a dead one.
+        history: false,
         actions: [{ label: t("swarm.stopped.open"), actionKey, color: "green" }],
     });
 }

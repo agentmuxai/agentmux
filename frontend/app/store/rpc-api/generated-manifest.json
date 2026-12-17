@@ -2373,6 +2373,26 @@
         {
             "command": "tmux.window",
             "method": "TmuxWindowCommand"
+        },
+        {
+            "command": "notifications.record",
+            "method": "NotificationsRecordCommand"
+        },
+        {
+            "command": "notifications.list",
+            "method": "NotificationsListCommand"
+        },
+        {
+            "command": "notifications.mark_read",
+            "method": "NotificationsMarkReadCommand"
+        },
+        {
+            "command": "notifications.remove",
+            "method": "NotificationsRemoveCommand"
+        },
+        {
+            "command": "notifications.clear",
+            "method": "NotificationsClearCommand"
         }
     ]
 }

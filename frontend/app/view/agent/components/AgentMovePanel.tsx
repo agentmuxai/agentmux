@@ -33,6 +33,8 @@ function tell(title: string, message: string, type: "error" | "info", agent: str
         timestamp: new Date().toISOString(),
         type,
         expiration: Date.now() + 10_000,
+        // A move the person asked for says nothing they did not just see; a failure is kept.
+        history: type === "error",
         debug: { agentName: agent, code: "agent-move", detail: { message } },
     });
 }
