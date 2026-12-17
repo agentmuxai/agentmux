@@ -145,6 +145,9 @@ struct State {
     refused: Option<String>,
 }
 
+/// Set at start when the channel's recorded gateway differs from the one in use ([`super::gateway_binding`]).
+static MISMATCH: RwLock<Option<super::gateway_binding::Mismatch>> = RwLock::new(None);
+
 static STATE: RwLock<State> = RwLock::new(State { active: Gateway::Production, from_setting: false, wanted: None, refused: None });
 
 fn state() -> State {
@@ -175,6 +178,46 @@ pub fn init(setting: Option<&str>) {
         }
     }
     s.wanted = wanted;
+    let active = s.active.label();
+    drop(s);
+    let mismatch = crate::registry::resolve_state_root().and_then(|dir| super::gateway_binding::check_in(&dir, &active, env_override().is_some()));
+    if let Some(m) = &mismatch {
+        tracing::warn!(bound = %m.bound, active = %m.active, "this channel's cloud state belongs to another gateway; it starts signed out of the cloud");
+    }
+    *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = mismatch;
+}
+
+/// Why this channel is signed out of the cloud because `cloud:gateway` names another gateway than the one its cloud state
+/// belongs to, or `None` when it is not.
+pub fn signed_out_reason() -> Option<String> {
+    MISMATCH.read().unwrap_or_else(|e| e.into_inner()).as_ref().map(super::gateway_binding::Mismatch::message)
+}
+
+/// Whether the channel starts signed out of the cloud for that reason: its stored sign-in is not read and none is begun.
+pub fn signed_out_by_binding() -> bool {
+    MISMATCH.read().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// Record the gateway in use as this channel's, when it has none yet (a sign-in was just read or made). Best effort: a channel
+/// that cannot write its folder is simply not bound.
+pub fn bind_if_unbound() {
+    if env_override().is_some() {
+        return;
+    }
+    let Some(dir) = crate::registry::resolve_state_root() else { return };
+    if super::gateway_binding::read_in(&dir).is_none() {
+        if let Err(e) = super::gateway_binding::write_in(&dir, &active().label()) {
+            tracing::warn!(error = %e, "could not record which gateway this channel's cloud state belongs to");
+        }
+    }
+}
+
+/// Forget the recorded gateway, when the person signs out here: the next sign-in binds to the gateway then in use.
+pub fn clear_binding() {
+    if let Some(dir) = crate::registry::resolve_state_root() {
+        super::gateway_binding::clear_in(&dir);
+    }
+    *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// The setting changed in the file: noted for the status; the gateway in use does not change until srv starts again.

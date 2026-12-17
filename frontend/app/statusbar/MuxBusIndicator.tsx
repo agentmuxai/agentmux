@@ -15,7 +15,7 @@ import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } fr
 
 import { settingsAtom } from "@/app/store/global";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
-import { gatewayNotice } from "@/app/view/accounts/muxbus-gateway";
+import { gatewayNotice, OTHER_GATEWAY_STATE } from "@/app/view/accounts/muxbus-gateway";
 import { connectivity, connectivityCoversMuxbus } from "@/store/connectivity";
 import { muxbusDelivery, muxbusIndicator } from "@/store/muxbus-delivery";
 import { t } from "@/app/i18n/i18n";
@@ -55,7 +55,9 @@ export function MuxBusIndicator(): JSX.Element {
     // What the item says: the delivery state's words when it has some, and always the gateway when it is not production.
     const item = () => {
         const ind = indicator();
-        const gateway = gatewayNotice(muxbus.status()?.gateway);
+        const status = muxbus.status();
+        const signedOut = status?.loginState === OTHER_GATEWAY_STATE ? { reason: status.loginError } : undefined;
+        const gateway = gatewayNotice(status?.gateway, signedOut);
         if (!ind && !gateway) return null;
         return {
             label: ind?.label ?? gateway?.label ?? "",

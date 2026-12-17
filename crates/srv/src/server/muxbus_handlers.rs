@@ -127,6 +127,25 @@ pub struct MuxBusGatewayStatus {
     pub refused: Option<String>,
 }
 
+/// `login_state` of a channel that is signed out because its cloud state belongs to another gateway; `login_error` says why.
+pub(crate) const OTHER_GATEWAY: &str = "other_gateway";
+
+/// `muxbus.status` for a channel with no sign-in to report: not connected, with the delivery state and the gateway.
+fn not_connected(login_state: &str, login_error: Option<String>) -> MuxBusStatusResp {
+    MuxBusStatusResp {
+        connected: false,
+        email: String::new(),
+        cognito_domain: String::new(),
+        expires_at: 0,
+        valid: false,
+        needs_reauth: false,
+        delivery: Some(crate::muxbus::delivery_status::status()),
+        login_state: login_state.to_string(),
+        login_error,
+        gateway: gateway_status(),
+    }
+}
+
 /// The gateway as `muxbus.status` reports it.
 fn gateway_status() -> Option<MuxBusGatewayStatus> {
     let s = crate::muxbus::gateway::status();
@@ -371,7 +390,12 @@ async fn finish_login(
     let save_store = mstore.clone();
     let save = begin_sign_in_save();
     let mut task = tokio::task::spawn_blocking(move || {
-        save_store.muxbus_save(&result.credentials)
+        let saved = save_store.muxbus_save(&result.credentials);
+        // The sign-in is cloud state: this channel belongs to the gateway it was made on.
+        if saved.is_ok() {
+            crate::muxbus::gateway::bind_if_unbound();
+        }
+        saved
     });
     let waited = wait_for_sign_in_save(&save, &mut task, SIGN_IN_SAVE_WAIT).await;
     end_sign_in_save(&save);
@@ -433,6 +457,9 @@ fn login_failed(error: String) -> MuxBusLoginResp {
 
 /// `muxbus.login` — PKCE browser flow, returns when browser login completes.
 pub(crate) async fn muxbus_login(state: &AppState, req: MuxBusLoginReq) -> Result<MuxBusLoginResp, String> {
+    if let Some(reason) = crate::muxbus::gateway::signed_out_reason() {
+        return Ok(login_failed(reason));
+    }
     // A failure to resolve has the shape of a failed PKCE flow, so the UI shows it the same way.
     let (cognito_domain, client_id, identity_provider) = match resolve_login_request(state, &req).await {
         Ok(resolved) => resolved,
@@ -473,6 +500,9 @@ async fn end_begun_login(state: &AppState, generation: u64, outcome: Result<crat
 pub(crate) async fn muxbus_login_begin(state: &AppState, req: MuxBusLoginReq) -> Result<MuxBusLoginBeginResp, String> {
     use crate::muxbus::pkce::{begin_login_progress, login_progress, run_pkce_login_with, LoginProgress, UrlSink};
     let refused = |error: String| Ok(MuxBusLoginBeginResp { url: String::new(), error: Some(error) });
+    if let Some(reason) = crate::muxbus::gateway::signed_out_reason() {
+        return refused(reason);
+    }
     if !crate::muxbus::account_sign_in_offered() {
         return refused("signing in to an AgentMux account is not offered here".to_string());
     }
@@ -553,20 +583,12 @@ async fn credential_status(state: &AppState) -> Result<MuxBusStatusResp, String>
     // established on this process, report "not connected"
     // without touching the keychain at all — identical to the
     // real Ok(None) response below, just without the read.
+    // A channel whose cloud state belongs to another gateway is signed out, and says why.
+    if let Some(reason) = crate::muxbus::gateway::signed_out_reason() {
+        return Ok(not_connected(OTHER_GATEWAY, Some(reason)));
+    }
     if crate::muxbus::cloud_subscriber::get_global_subscriber().is_none() {
-        let resp = MuxBusStatusResp {
-            connected: false,
-            email: String::new(),
-            cognito_domain: String::new(),
-            expires_at: 0,
-            valid: false,
-            needs_reauth: false,
-            delivery: Some(crate::muxbus::delivery_status::status()),
-            login_state: String::new(),
-            login_error: None,
-            gateway: gateway_status(),
-        };
-        return Ok(resp);
+        return Ok(not_connected("", None));
     }
     // spawn_blocking — reagent P1 on #2260: same
     // synchronous-keychain-read concern as muxbus.login's save.
@@ -593,37 +615,14 @@ async fn credential_status(state: &AppState) -> Result<MuxBusStatusResp, String>
             Ok(resp)
         }
         Ok(None) => {
-            let resp = MuxBusStatusResp {
-                connected: false,
-                email: String::new(),
-                cognito_domain: String::new(),
-                expires_at: 0,
-                valid: false,
-                needs_reauth: false,
-                delivery: Some(crate::muxbus::delivery_status::status()),
-                login_state: String::new(),
-                login_error: None,
-                gateway: gateway_status(),
-            };
-            Ok(resp)
+            Ok(not_connected("", None))
         }
         // The UI already reads a failed status as disconnected;
         // answering that shape keeps it so, and still carries
         // `delivery`, which is what says the sign-in is unreadable.
         Err(e) => {
             tracing::warn!(error = %e, "muxbus.status: stored sign-in unreadable");
-            Ok(MuxBusStatusResp {
-                connected: false,
-                email: String::new(),
-                cognito_domain: String::new(),
-                expires_at: 0,
-                valid: false,
-                needs_reauth: false,
-                delivery: Some(crate::muxbus::delivery_status::status()),
-                login_state: String::new(),
-                login_error: None,
-                gateway: gateway_status(),
-            })
+            Ok(not_connected("", None))
         }
     }
 }
@@ -650,6 +649,8 @@ pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconne
     cleared
         .map_err(|e| format!("muxbus.disconnect: task: {e}"))?
         .map_err(|e| format!("muxbus.disconnect: {e}"))?;
+    // Signing out here is also how a channel that belongs to another gateway starts fresh on the one in use.
+    crate::muxbus::gateway::clear_binding();
     clear_wan_peer_cache();
     // A deliberate sign-out, not a lost sign-in: no notification,
     // no agent notes. And close the relay connection, which would

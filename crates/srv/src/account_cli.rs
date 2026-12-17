@@ -66,6 +66,9 @@ pub(crate) fn line(s: &AccountAnswer) -> String {
         AccountAnswer::Status { offered: false, .. } => "not offered on this server".to_string(),
         AccountAnswer::Status { connected: true, needs_reauth: true, email, .. } => format!("{} needs signing in again (`agentmux account sign-in`)", who(email)),
         AccountAnswer::Status { connected: true, email, .. } => format!("connected: {}", who(email)),
+        AccountAnswer::Status { login_state, login_error, .. } if login_state == "other_gateway" => {
+            login_error.clone().unwrap_or_else(|| "signed out: this channel's cloud state belongs to another gateway".to_string())
+        }
         AccountAnswer::Status { login_state, .. } if login_state == "waiting" => "not connected (a sign-in is waiting for the browser)".to_string(),
         AccountAnswer::Status { .. } => "not connected (`agentmux account sign-in` connects one)".to_string(),
         _ => "unknown".to_string(),
@@ -171,9 +174,17 @@ async fn sign_out<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T, y
     if !before.connected {
         // A sign-in that holds only a refresh token reads as not connected and can still reconnect the server: the server's
         // sign-out is idempotent, so it is asked anyway.
-        if let Ok(AccountAnswer::Unavailable { message }) = server.ask("disconnect", None).await {
-            terminal.say(&format!("agentmux account: {message}"));
-            return Ok(1);
+        match server.ask("disconnect", None).await {
+            Ok(AccountAnswer::Unavailable { message }) => {
+                terminal.say(&format!("agentmux account: {message}"));
+                return Ok(1);
+            }
+            // A channel signed out because its cloud state belongs to another gateway: this is how it starts fresh on the one in use.
+            Ok(AccountAnswer::SignedOut) if before.login_state == "other_gateway" => {
+                terminal.say("Cleared. This channel now belongs to the gateway cloud:gateway names; sign in to connect it.");
+                return Ok(0);
+            }
+            _ => {}
         }
         terminal.say("No AgentMux account is connected.");
         return Ok(0);

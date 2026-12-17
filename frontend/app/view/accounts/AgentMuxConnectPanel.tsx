@@ -62,6 +62,9 @@ interface MuxBusStatus {
     delivery?: MuxBusDeliveryStatus;
     /** Which AgentMux Cloud gateway srv uses and what is pending (`cloud:gateway`). */
     gateway?: MuxBusGatewayStatus;
+    /** `other_gateway` when this channel is signed out because its cloud state belongs to another gateway; `loginError` says why. */
+    loginState?: string;
+    loginError?: string;
 }
 
 const DISCONNECTED: MuxBusStatus = {
