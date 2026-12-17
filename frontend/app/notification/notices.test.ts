@@ -17,7 +17,7 @@ vi.mock("@/util/app-api", () => ({ getApi: () => undefined }));
 vi.mock("./attention-toast", () => ({ noticesPaused: () => false }));
 vi.mock("./usenotification", () => ({ setNotificationAction: vi.fn() }));
 
-import { createNotices, type NoticeDeps } from "./notices";
+import { createNotices, NOTICES_TOAST_ID, toastFor, type NoticeDeps } from "./notices";
 import type { Finding, Notice } from "./notice-checks";
 
 const finding: Finding = {
@@ -146,4 +146,16 @@ describe("what the person does with a notice", () => {
         await notices.reread();
         expect(published.at(-1)).toEqual([]);
     });
+});
+
+describe("the toast", () => {
+  it("has one fixed id, is not kept in the history, says how many, and goes after its ten seconds although it has a button", () => {
+    const toast = toastFor(3);
+    expect(toast.id).toBe(NOTICES_TOAST_ID);
+    expect(toast.history).toBe(false);
+    expect(toast.title).toContain("3");
+    expect(toast.expiresWithActions).toBe(true);
+    expect(toast.expiration).toBeGreaterThan(Date.now());
+    expect(toast.actions).toHaveLength(1);
+  });
 });

@@ -148,15 +148,16 @@ class RpcClient {
             this.handleIncomingCommand(msg);
             return;
         }
+        // The body can hold a secret, so a response with no open request logs only its id and command.
         if (msg.resid == null) {
-            console.log("rpc response missing resid", msg);
+            console.log("rpc response missing resid", { resid: msg.resid, command: msg.command });
             return;
         }
         const entry = this.openRpcs.get(msg.resid);
         if (entry == null) {
             if (!notFoundLogMap.has(msg.resid)) {
                 notFoundLogMap.set(msg.resid, true);
-                console.log("rpc response generator not found", msg);
+                console.log("rpc response generator not found", { resid: msg.resid, command: msg.command });
             }
             return;
         }
@@ -172,4 +173,4 @@ class RpcClient {
     }
 }
 
-export { RpcResponseHelper, RpcClient };
+export { RpcClient, RpcResponseHelper };

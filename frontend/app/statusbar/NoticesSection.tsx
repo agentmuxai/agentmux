@@ -21,6 +21,12 @@ const CHOICE_KEY: Record<SnoozeChoice, string> = {
 
 function NoticeCard(props: { notice: Notice; onClose: () => void }): JSX.Element {
     const [snoozing, setSnoozing] = createSignal(false);
+    let buttons: HTMLDivElement | undefined;
+    // The button that was pressed is replaced by the other row, so focus goes to the new row's first button, not the page.
+    const toggle = (on: boolean) => {
+        setSnoozing(on);
+        queueMicrotask(() => buttons?.querySelector<HTMLElement>("button")?.focus());
+    };
     const n = () => props.notice;
     // Going to the place gets the panel out of its way, as a row's button does.
     const go = () => {
@@ -31,19 +37,19 @@ function NoticeCard(props: { notice: Notice; onClose: () => void }): JSX.Element
         <li class="notif-review__card" data-severity={n().severity} data-testid="notice-card" data-key={n().key}>
             <div class="notif-review__title">{t(n().titleKey, n().params)}</div>
             <div class="notif-review__text">{t(n().messageKey, n().params)}</div>
-            <div class="notif-review__buttons">
+            <div class="notif-review__buttons" ref={buttons}>
                 <Show
                     when={!snoozing()}
                     fallback={
                         <>
                             <For each={n().snooze}>
                                 {(choice) => (
-                                    <Button density="compact" variant="chrome" onClick={() => snoozeNotice(n().key, choice)}>
+                                    <Button density="compact" variant="chrome" class="notif-panel__filter" onClick={() => snoozeNotice(n().key, choice)}>
                                         {t(CHOICE_KEY[choice])}
                                     </Button>
                                 )}
                             </For>
-                            <Button density="compact" variant="chrome" onClick={() => setSnoozing(false)}>
+                            <Button density="compact" variant="chrome" class="notif-panel__filter" onClick={() => toggle(false)}>
                                 {t("notices.snooze.cancel")}
                             </Button>
                         </>
@@ -53,7 +59,7 @@ function NoticeCard(props: { notice: Notice; onClose: () => void }): JSX.Element
                         {t("notices.open")}
                     </Button>
                     <Show when={n().snooze.length > 0}>
-                        <Button density="compact" variant="chrome" onClick={() => setSnoozing(true)}>
+                        <Button density="compact" variant="chrome" onClick={() => toggle(true)}>
                             {t("notices.snooze")}
                         </Button>
                     </Show>

@@ -121,7 +121,7 @@ export const snoozeNotice = (key: string, choice: SnoozeChoice) => controller?.s
 export const dismissNotice = (key: string) => controller?.dismiss(key);
 
 /** The one toast of a start: how many things there are to look at, and a button that opens the list. */
-function toastFor(count: number): NotificationType {
+export function toastFor(count: number): NotificationType {
     const now = Date.now();
     setNotificationAction("notices:open", openNoticesPanel);
     return {
@@ -132,6 +132,8 @@ function toastFor(count: number): NotificationType {
         message: t("notices.toast.message"),
         timestamp: new Date(now).toISOString(),
         expiration: now + TOAST_LIFETIME_MS,
+        // A toast with a button stays until it is acted on unless it says it expires anyway.
+        expiresWithActions: true,
         source: "app",
         history: false,
         actions: [{ label: t("notices.toast.open"), actionKey: "notices:open" }],
