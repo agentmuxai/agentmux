@@ -88,7 +88,7 @@ describe("MyAgentsList — seats", () => {
         // The short area beside the badge; the badge does not already name a qualifier. The rest of the area is the hover.
         const specialty = line1.querySelector(".agent-seat-specialty")!;
         expect(specialty).toHaveTextContent("panes");
-        expect(specialty.getAttribute("title")).toBe("panes, layout, tabs");
+        expect(specialty.getAttribute("data-hover-tip")).toBe("panes, layout, tabs");
         // After the runtime badge, on the name's line.
         const children = [...line1.children];
         expect(children.indexOf(badge)).toBeGreaterThan(children.findIndex((c) => /NATIVE/i.test(c.textContent ?? "")));

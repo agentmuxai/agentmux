@@ -608,12 +608,12 @@
     white-space: nowrap;
 }
 
-// The seat as its coloured tag (agent-model/seat-tag.tsx), cut with an ellipsis inside the node's one line; the line
-// takes the tag's own tight height, so the node (a fixed height in atlas-layout.ts) does not grow. The specialty sits
-// beside it and is cut the same way.
+// The seat as its coloured tag (agent-model/seat-tag.tsx). The line takes the tag's own tight height, so the node
+// (a fixed height in atlas-layout.ts) does not grow. The tag keeps its words; only a tag wider than the line is cut.
+// The specialty beside it is what shrinks.
 .atlas-node__sub .atlas-node__seat {
     display: block;
-    flex: 0 1 auto;
+    flex: 0 0 auto;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;

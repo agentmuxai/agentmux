@@ -3,6 +3,7 @@
 
 import { Show, type JSX } from "solid-js";
 
+import { tip } from "@/app/element/tip";
 import { Tag } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { SeatSummary } from "@/types/rpc/SeatSummary";
@@ -42,7 +43,7 @@ export function SeatSpecialty(props: {
     return (
         <Show when={specialtyBesideBadge(props.seat)}>
             {(words) => (
-                <span class={props.class} title={specialtyTitle(props.seat)}>
+                <span class={props.class} {...tip(specialtyTitle(props.seat))}>
                     {words()}
                 </span>
             )}

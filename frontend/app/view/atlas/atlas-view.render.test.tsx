@@ -215,14 +215,14 @@ describe("AtlasView", () => {
         expect(node("Kor").querySelector(".atlas-node__seat")?.getAttribute("title")).toBe("the public site, docs and the landing");
         const rafWords = node("Raf").querySelector(".atlas-node__specialty")!;
         expect(rafWords.textContent).toBe("Deploys and releases");
-        expect(rafWords.getAttribute("title")).toBe("Deploys and releases, the updater");
+        expect(rafWords.getAttribute("data-hover-tip")).toBe("Deploys and releases, the updater");
 
         fireEvent.click(node("Ann"));
         expect(getByTestId("atlas-card").querySelector(".atlas-card__muted")?.textContent).toBe("No seat");
         fireEvent.click(node("Raf"));
         const card = getByTestId("atlas-card");
         expect(card.querySelector(".atlas-card__specialty")?.textContent).toBe("Deploys and releases");
-        expect(card.querySelector(".atlas-card__specialty")?.getAttribute("title")).toBe("Deploys and releases, the updater");
+        expect(card.querySelector(".atlas-card__specialty")?.getAttribute("data-hover-tip")).toBe("Deploys and releases, the updater");
         expect(card.textContent).toContain("reports to the operator");
     });
 
