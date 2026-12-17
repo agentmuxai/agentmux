@@ -19,11 +19,12 @@ use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::lock::{self, LEASE_MS};
 use crate::backend::user_sync::log::{self, Signer};
 use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq, Trust};
-use crate::backend::user_sync::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
+use crate::backend::user_sync::round::{sync_collection, tell_removed, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::status;
 use crate::backend::user_sync::within::{within_keyed, Identity};
 use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_adapter::VaultSource;
+use crate::backend::vault::sharing_rejoin;
 use crate::backend::vault::sharing_remove;
 use crate::backend::vault::sharing_stop;
 use crate::backend::vault::sync_pass::{self, Pass};
@@ -632,4 +633,88 @@ fn the_pane_reads_the_machines_that_were_removed_how_this_machine_stands_and_wha
     a.store.conn().lock().unwrap().execute("DELETE FROM db_sync_hold", []).unwrap();
     a.store.conn().lock().unwrap().execute("DELETE FROM db_sync_hold_peer", []).unwrap();
     assert!(listed(&a).held.is_none(), "let go: nothing is said");
+}
+
+/// `b` edits the entry it holds as `record` and writes it into the collection: its next record of its own.
+fn b_edits(b: &Machine, vault: &str, record: &str, label: &str, at: i64) {
+    let id = b.store.vault_entry_of_link(record).unwrap().unwrap();
+    let mut edited = b.store.vault_get(&id).unwrap().unwrap();
+    edited.label = label.into();
+    b.store.vault_update(&edited).unwrap();
+    assert_eq!(b.capture(vault, at), 1);
+}
+
+#[test]
+fn a_machine_that_was_removed_is_told_asks_to_join_again_is_allowed_and_the_others_take_what_it_wrote_with_no_fork_or_gap() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
+    let listed = |m: &Machine, vault: &str| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap();
+
+    // b writes two records of its own: a takes the first, and the second only b holds.
+    b_edits(&b, &on_b, &record, "from b, first", NOW + 2);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(a.pass(NOW + 3).taken, 1);
+    b_edits(&b, &on_b, &record, "from b, second", NOW + 4);
+
+    // a removes b. A machine that was not removed cannot ask to join again.
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 5).unwrap();
+    assert!(matches!(sharing_rejoin::ask(&a.store, &identity(&a), WORK, NOW + 5), Err(ShareError::NotRemoved)));
+    assert!(!listed(&b, &on_b).removed, "b has not heard yet");
+
+    // a tells b: it reads removed now, with no round of its own and no record exchanged.
+    let told = tell_removed(&mut Mine(&a), &mut Link { asker: a.id.clone(), host: &b }, &collection);
+    assert!(matches!(told.ended, Ended::Synced), "{told:?}");
+    assert_eq!((told.pulled, told.pushed), (0, 0));
+    assert!(told.entries_given > 0, "{told:?}");
+    assert!(listed(&b, &on_b).removed, "b reads removed");
+    let again = tell_removed(&mut Mine(&a), &mut Link { asker: a.id.clone(), host: &b }, &collection);
+    assert_eq!(again.entries_given, 0, "told once: nothing new the second time");
+
+    // b asks. a does not offer it the Vault, and a person on a has to allow the ask.
+    assert!(sharing_rejoin::ask(&b.store, &identity(&b), &on_b, NOW + 6).is_ok());
+    assert!(listed(&b, &on_b).rejoining);
+    let subject = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
+    let join = JoinReq { collection: collection.clone(), subject };
+    assert!(a.step(true, |ctx| offers(ctx, &b.id)).unwrap().is_empty(), "a machine that was removed is never offered the Vault again");
+    assert_eq!(a.step(true, |ctx| ops::join(ctx, &b.id, &join)).unwrap(), Joined::Pending);
+    assert_eq!(listed(&a, WORK).joins.len(), 1, "the ask is shown to a person on a");
+    a.step(true, |ctx| ops::approve(ctx, &collection, &b.id)).unwrap();
+    let Joined::Added { entries, keys, sigs } = a.step(true, |ctx| ops::join(ctx, &b.id, &join)).unwrap() else { panic!("allowed, it is let in") };
+    b.step(false, |ctx| sharing_rejoin::rejoined(ctx, &a.id, &collection, entries, keys, sigs)).unwrap();
+    let back = listed(&b, &on_b);
+    assert!(!back.removed && !back.rejoining, "b is in the Vault again");
+
+    // The round after: a takes the record b wrote after the last one a held, as one that changes nothing, and what b writes again at the new
+    // key epoch; neither is refused as a fork or a gap.
+    let r = round(&b, &a, &collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!((r.reissued, r.pushed), (1, 1), "{r:?}");
+    assert_eq!(a.pass(NOW + 8).taken, 1);
+    assert_eq!(a.label_in(WORK, &record).as_deref(), Some("from b, second"), "a holds b's last write as an edit of the same entry");
+    let back_again = round(&a, &b, &collection);
+    assert!(matches!(back_again.ended, Ended::Synced) && back_again.refused.is_empty(), "{back_again:?}");
+}
+
+#[test]
+fn what_a_removed_machine_wrote_before_the_removal_stays_with_the_machines_that_took_it() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
+    b_edits(&b, &on_b, &record, "from b", NOW + 2);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(a.pass(NOW + 3).taken, 1);
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 5).unwrap();
+    assert_eq!(a.label_in(WORK, &record).as_deref(), Some("from b"), "the removal does not take b's earlier write from a");
+    assert_eq!(a.pass(NOW + 6).taken, 0);
+    assert_eq!(a.label_in(WORK, &record).as_deref(), Some("from b"));
 }

@@ -294,11 +294,16 @@ pub(super) async fn push(state: &AppState, caller: &RemoteCaller, params: Value)
 
 pub(super) async fn members(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let gate = vault_gate(state);
-    run(state, caller, "sync.members", params, move |ctx, who, req: MembersReq| -> Result<MembersAns, OpError> {
+    let answer = run(state, caller, "sync.members", params, move |ctx, who, req: MembersReq| -> Result<MembersAns, OpError> {
         closed_to_vaults(ctx, gate, &req.collection)?;
         ops::members(ctx, who, &req)
     })
-    .await
+    .await;
+    // Entries offered to this machine may be its own removal: the Vault's form says so now, and not at the next look.
+    if answer.as_ref().is_ok_and(|v| v.get("taken").and_then(Value::as_array).is_some_and(|taken| !taken.is_empty())) {
+        crate::server::vault_handlers::publish_event(&state.broker);
+    }
+    answer
 }
 
 pub(super) async fn join(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {

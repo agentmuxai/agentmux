@@ -669,6 +669,8 @@ export const allowJoin = (id: string, machine: string) => call<unknown>("sync_jo
 export type MachineRemoved = { machine: string; epoch: number; held: { id: string; label: string }[] };
 /** Takes another machine out of a shared Vault: a new key it is never given. It keeps what it already has. */
 export const removeMachine = (id: string, machine: string) => call<MachineRemoved>("sync_remove_machine", { id, machine });
+/** A machine that was removed from a shared Vault asks to join it again: a person on a machine that is in it allows it. */
+export const askRejoin = (id: string) => call<unknown>("sync_rejoin", { id });
 /** Deletes an empty Vault; srv refuses one that still holds entries. */
 export const deleteVault = (id: string) => call<unknown>("vault_delete", { id });
 /** Puts an entry in another Vault. Only the person does this: a move can open a value to more agents. */

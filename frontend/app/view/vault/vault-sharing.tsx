@@ -18,7 +18,7 @@ import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import type { VaultSharing } from "@/types/rpc/VaultSharing";
 import { createAsyncAction } from "./vault-action";
 import { formatWhen } from "./vault-format";
-import { allowJoin, removeMachine, shareLan, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
+import { allowJoin, askRejoin, removeMachine, shareLan, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
 
 /** The name a Vault arrived under on the other machine: "Work" for "Work (from maple-laptop)". */
 export function arrivedName(name: string): string {
@@ -209,6 +209,31 @@ function MachineHistory(props: { vault: VaultInfo; lines: HistoryLine[] }): JSX.
     );
 }
 
+/** What a machine that was removed from a shared Vault reads, and what it can do: ask to join again, which a person on a machine that is in it allows. */
+function RemovedLine(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.Element {
+    const { busy, error, run } = createAsyncAction({ keepError: true });
+    return (
+        <>
+            <p class="warden-manager-dim">{t("vault.sharing.removedHere", { name: arrivedName(props.vault.name) })}</p>
+            <Show
+                when={props.sharing.rejoining}
+                fallback={
+                    <Button class="vault-rejoin-button" density="compact" busy={busy()} onClick={() => run(() => askRejoin(props.vault.id))}>
+                        {t("vault.sharing.rejoinButton")}
+                    </Button>
+                }
+            >
+                <p class="warden-manager-dim">{t("vault.sharing.rejoinAsked", { name: arrivedName(props.vault.name) })}</p>
+            </Show>
+            <Show when={error()}>
+                <div class="warden-manager-error" role="alert">
+                    {error()}
+                </div>
+            </Show>
+        </>
+    );
+}
+
 /** In a shared Vault's form: the machines in it, each with Remove (never this machine: that is Stop syncing), what the last removal let
  *  that machine read, and the line a machine that was removed reads. */
 function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
@@ -218,7 +243,7 @@ function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
             {(sharing) => (
                 <div class="vault-machines">
                     <Show when={sharing().removed}>
-                        <p class="warden-manager-dim">{t("vault.sharing.removedHere", { name: arrivedName(props.vault.name) })}</p>
+                        <RemovedLine vault={props.vault} sharing={sharing()} />
                     </Show>
                     <Show when={!sharing().removed}>
                         <SyncLine sharing={sharing()} />
