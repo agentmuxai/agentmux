@@ -168,6 +168,45 @@ describe("a mounted row", () => {
         slot.remove();
     });
 
+    it("drops a frame that was waiting when an ancestor of the row moves", async () => {
+        const s = mountRows([md("a", "alpha beta")]);
+        s.setMatches(new Set(["a"]));
+        s.setSearched("beta");
+        expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
+        const pending = new Map<number, FrameRequestCallback>();
+        let next = 1;
+        const realFrame = window.requestAnimationFrame;
+        const realCancel = window.cancelAnimationFrame;
+        window.requestAnimationFrame = (cb) => {
+            const id = next++;
+            pending.set(id, cb);
+            return id;
+        };
+        window.cancelAnimationFrame = (id) => {
+            pending.delete(id);
+        };
+        try {
+            const leaf = s.utils.container;
+            const row = leaf.querySelector(".agent-document-row")!;
+            row.append(" gamma");
+            await Promise.resolve();
+            expect(pending.size).toBe(1);
+            const slot = document.createElement("div");
+            document.body.append(slot);
+            slot.appendChild(leaf);
+            await Promise.resolve();
+            expect(pending.size).toBe(0);
+            s.setSearched("");
+            for (const cb of pending.values()) cb(0);
+            expect(registry.get(HIGHLIGHT_ALL)?.size ?? 0).toBe(0);
+            expect(registry.get(HIGHLIGHT_CURRENT)?.size ?? 0).toBe(0);
+            slot.remove();
+        } finally {
+            window.requestAnimationFrame = realFrame;
+            window.cancelAnimationFrame = realCancel;
+        }
+    });
+
     it("takes its ranges back when it unmounts", () => {
         const s = mountRows([md("a", "alpha beta")]);
         s.setMatches(new Set(["a"]));

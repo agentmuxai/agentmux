@@ -142,6 +142,8 @@ export function createRowHighlights(
         const sameChain = (a: Node[], b: Node[]) => a.length === b.length && a.every((node, i) => node === b[i]);
         let chain = chainOf();
         const repaint = () => {
+            // A text edit may already have a frame waiting. Drop it, or it paints the old query after this effect is gone.
+            if (frame) cancelAnimationFrame(frame);
             frame = 0;
             release();
             release = paintRanges(findRanges(el, needle), current);
