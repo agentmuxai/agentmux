@@ -413,6 +413,19 @@ describe("MuxBus Cloud visibility setting", () => {
         pairingMock.list = null;
     });
 
+    it("trigger: a request that waits while the pill has no host name yet opens nothing", async () => {
+        pairingMock.list = pairingList([request]);
+        hostName.value = "unknown";
+        try {
+            renderTrigger(signedIn);
+            await new Promise((r) => setTimeout(r, 30));
+            expect(screen.queryByRole("dialog")).toBeNull();
+        } finally {
+            hostName.value = "narko";
+            pairingMock.list = null;
+        }
+    });
+
     it("panel: the request is answered in the network panel, as a panel inside it", async () => {
         pairingMock.list = pairingList([request]);
         const { createPairingState } = await import("@/app/lan-pairing/lan-pairing-state");

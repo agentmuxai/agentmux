@@ -21,18 +21,21 @@ export function createPillPairing(): PairingState | undefined {
     return pairingAvailable() ? createPairingState() : undefined;
 }
 
-/** The pill's pairing state and the count waiting on the person. Call once, under the pill. `open` is called once for each request to pair that arrives. */
-export function usePillPairing(open: () => void): { state: PairingState | undefined; waiting: Accessor<number> } {
+/**
+ * The pill's pairing state and the count waiting on the person. Call once, under the pill. `open` is called once for each request to pair
+ * that arrives, once `ready` says the pill can open its panel (a request that comes before then is opened for as soon as it does).
+ */
+export function usePillPairing(ready: () => boolean, open: () => void): { state: PairingState | undefined; waiting: Accessor<number> } {
     const state = createPillPairing();
-    openOnNewRequest(state, open);
+    openOnNewRequest(state, ready, open);
     return { state, waiting: pairingAttention(state) };
 }
 
 /** Calls `open` once for each request to pair that comes in from another computer, so it is seen where its Pair and Ignore are and not left to expire behind a count. */
-function openOnNewRequest(state: PairingState | undefined, open: () => void): void {
+function openOnNewRequest(state: PairingState | undefined, ready: () => boolean, open: () => void): void {
     const asked = new Set<string>();
     createEffect(() => {
-        if (!state || !state.loaded() || state.error()) return;
+        if (!state || !state.loaded() || state.error() || !ready()) return;
         const fresh = incomingRequests(state.list()).filter((s) => !asked.has(s.sid));
         if (fresh.length === 0) return;
         for (const s of fresh) asked.add(s.sid);
