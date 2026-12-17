@@ -78,6 +78,7 @@ pub const ALWAYS: &[&str] = &[
     "appendagenthistory",
     "asksidequestion",
     "assistantact",
+    "assistantactivity",
     "assistantmint",
     "assistantscopes",
     "attachments.copy-to-workdir",
