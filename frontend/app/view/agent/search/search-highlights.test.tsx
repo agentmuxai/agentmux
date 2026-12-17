@@ -16,12 +16,20 @@ import { findRanges, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT, MAX_RANGES_PER_ROW, paint
 import { SearchPaintContext, type SearchPaint } from "./search-paint";
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 
-class FakeHighlight extends Set<Range> {}
+const painted: string[] = [];
+
+class FakeHighlight extends Set<Range> {
+    override add(range: Range): this {
+        painted.push(range.toString());
+        return super.add(range);
+    }
+}
 
 let registry: Map<string, FakeHighlight>;
 
 beforeEach(() => {
     registry = new Map();
+    painted.length = 0;
     vi.stubGlobal("CSS", { highlights: registry });
     vi.stubGlobal("Highlight", FakeHighlight);
 });
@@ -133,6 +141,31 @@ describe("a mounted row", () => {
         expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
         s.setSearched("");
         expect(registry.get(HIGHLIGHT_ALL)?.size).toBe(0);
+    });
+
+    it("paints the words again when an ancestor of the row is moved", async () => {
+        const s = mountRows([md("a", "alpha beta")]);
+        s.setMatches(new Set(["a"]));
+        s.setSearched("beta");
+        expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
+        painted.length = 0;
+        // Maximize moves the pane leaf, which contains the row. The row's own parent stays the same.
+        const leaf = s.utils.container;
+        const row = leaf.querySelector(".agent-document-row")!;
+        const parent = row.parentNode;
+        const slot = document.createElement("div");
+        document.body.append(slot);
+        slot.appendChild(leaf);
+        await Promise.resolve();
+        expect(row.parentNode).toBe(parent);
+        expect(painted).toEqual(["beta"]);
+        expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
+        painted.length = 0;
+        document.body.appendChild(leaf);
+        await Promise.resolve();
+        expect(row.parentNode).toBe(parent);
+        expect(painted).toEqual(["beta"]);
+        slot.remove();
     });
 
     it("takes its ranges back when it unmounts", () => {
