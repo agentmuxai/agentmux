@@ -218,7 +218,7 @@ function RemovedLine(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.El
             <Show
                 when={props.sharing.rejoining}
                 fallback={
-                    <Button density="compact" busy={busy()} onClick={() => run(() => askRejoin(props.vault.id))}>
+                    <Button class="vault-rejoin-button" density="compact" busy={busy()} onClick={() => run(() => askRejoin(props.vault.id))}>
                         {t("vault.sharing.rejoinButton")}
                     </Button>
                 }
