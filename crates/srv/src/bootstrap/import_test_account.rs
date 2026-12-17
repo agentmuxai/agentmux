@@ -61,7 +61,7 @@ pub(super) fn run_if_requested(identity_store: &Arc<Store>) {
         dst_identities_dir: None,
         now_ms: agentmux_common::time::now_ms(),
     };
-    let secrets = ProcessSecrets { source_channel: "stable".to_string(), source_secrets_dir: source.secrets_dir.clone() };
+    let secrets = ProcessSecrets { source_channel: "stable".to_string(), source_secrets_dir: source.secrets_dir.clone(), may_make_dest_key: true };
     let opts = Options { vault: Some(VaultFilter::Tag(TEST_ACCOUNT_TAG.to_string())), ..Options::default() };
     let report = run(&plan, &secrets, &opts);
     tracing::info!(copied = report.vault_copied.len(), already_here = report.vault_present, unreadable = report.vault_unreadable.len(), "import-test-account: done");

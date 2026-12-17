@@ -274,3 +274,22 @@ fn a_source_is_found_in_the_shared_folder_for_stable_and_in_its_own_state_for_an
         assert!(locate::locate_source(h, bad).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn sign_in_files_made_for_an_account_that_did_not_go_in_are_removed() {
+    let src_files = tempfile::tempdir().unwrap();
+    let login = src_files.path().join("claude");
+    std::fs::create_dir_all(&login).unwrap();
+    std::fs::write(login.join("credentials.json"), "token-file").unwrap();
+    let pointer = serde_json::json!({"backend": "oauth_config_dir", "dir": login}).to_string();
+    let (src, dst) = (Side::new(), Side::new());
+    add_account(&src, "a1", "claude", "oauth", &pointer);
+    dst.store.execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON db_accounts BEGIN SELECT RAISE(ABORT, 'refused'); END").unwrap();
+    let dst_files = tempfile::tempdir().unwrap();
+    let mut p = plan(&src, &dst);
+    p.dst_identities_dir = Some(dst_files.path().to_path_buf());
+    let report = run(&p, &Fake::new(&[]), &Options { accounts: true, copy_oauth: true, ..Options::default() });
+    assert!(report.accounts_copied.is_empty());
+    assert_eq!(report.accounts_unreadable.len(), 1);
+    assert!(!dst_files.path().join("a1").join("claude").exists(), "the copied sign-in files must not stay behind");
+}

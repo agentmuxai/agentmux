@@ -54,13 +54,15 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
         report.accounts_sign_in_again.push(label);
         return;
     }
+    let mut made_folder: Option<PathBuf> = None;
     let copied = atomically(dst, || {
         match &secret_ref {
             SecretRef::OAuthConfigDir { dir } => {
                 let Some(root) = plan.dst_identities_dir.as_deref() else {
                     return Err("no folder to keep its sign-in in".to_string());
                 };
-                let target = copy_sign_in_files(Path::new(dir), root, &id, opts.dry_run)?;
+                let (target, made) = copy_sign_in_files(Path::new(dir), root, &id, opts.dry_run)?;
+                made_folder = made.then(|| target.clone());
                 let moved = SecretRef::OAuthConfigDir { dir: target.to_string_lossy().into_owned() };
                 row.set("secret_ref", Value::Text(serde_json::to_string(&moved).map_err(|e| e.to_string())?));
             }
@@ -83,22 +85,35 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
     });
     match copied {
         Ok(()) => report.accounts_copied.push(label),
-        Err(e) => report.accounts_unreadable.push(format!("{label} ({e})")),
+        Err(e) => {
+            // The row did not go in: the sign-in files this call made would be left with nothing pointing at them.
+            if let Some(folder) = made_folder {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+            report.accounts_unreadable.push(format!("{label} ({e})"));
+        }
     }
 }
 
 /// Copy a sign-in's files into `<root>/<account id>/<last folder name>` and return that folder. Links are not followed.
-fn copy_sign_in_files(from: &Path, root: &Path, account_id: &str, dry_run: bool) -> Result<PathBuf, String> {
+/// The second value is whether this call made the folder (it did not exist before).
+fn copy_sign_in_files(from: &Path, root: &Path, account_id: &str, dry_run: bool) -> Result<(PathBuf, bool), String> {
     let leaf = from.file_name().ok_or("its sign-in folder has no name")?;
     let safe = |s: &str| !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\\']);
     if !safe(account_id) {
         return Err("its id is not one safe folder name".to_string());
     }
     let target = root.join(account_id).join(leaf);
+    let made = !target.exists();
     if !dry_run {
-        copy_tree(from, &target).map_err(|e| format!("copying its sign-in files failed: {e}"))?;
+        if let Err(e) = copy_tree(from, &target) {
+            if made {
+                let _ = std::fs::remove_dir_all(&target);
+            }
+            return Err(format!("copying its sign-in files failed: {e}"));
+        }
     }
-    Ok(target)
+    Ok((target, made && !dry_run))
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {

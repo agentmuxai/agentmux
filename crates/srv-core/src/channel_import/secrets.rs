@@ -17,7 +17,7 @@ pub trait Secrets {
     fn dest_put(&self, account_id: &str, secret: &str) -> Result<(), String>;
     /// The source channel's Vault key (to open its entries).
     fn source_vault_key(&self) -> Result<Key, String>;
-    /// The destination channel's Vault key (to seal copies), made when it has none yet and holds no sealed data.
+    /// The destination channel's Vault key (to seal copies).
     fn dest_vault_key(&self) -> Result<Key, String>;
 }
 
@@ -27,6 +27,9 @@ pub struct ProcessSecrets {
     pub source_channel: String,
     /// The source's folder of secret files, when it keeps them there instead of in the OS keychain.
     pub source_secrets_dir: Option<PathBuf>,
+    /// Whether a destination with no Vault key may be given one. Only a caller that has already told the process about any
+    /// sealed data the destination holds (the server's start does) may say yes: a new key could not open that data.
+    pub may_make_dest_key: bool,
 }
 
 impl Secrets for ProcessSecrets {
@@ -46,6 +49,11 @@ impl Secrets for ProcessSecrets {
     }
 
     fn dest_vault_key(&self) -> Result<Key, String> {
-        crate::backend::vault::seal::key(true)
+        if self.may_make_dest_key {
+            return crate::backend::vault::seal::key(true);
+        }
+        crate::backend::vault::seal::key(false).map_err(|_| {
+            "this channel has no Vault key yet, and a new one is made only when it starts: start it once, stop it, then import".to_string()
+        })
     }
 }

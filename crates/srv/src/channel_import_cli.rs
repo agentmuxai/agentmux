@@ -115,7 +115,7 @@ fn run_inner(args: Args) -> Result<i32, String> {
         dst_identities_dir: Some(args.state_dir.join("identities")),
         now_ms: agentmux_common::time::now_ms(),
     };
-    let secrets = ProcessSecrets { source_channel: args.from.clone(), source_secrets_dir: source.secrets_dir.clone() };
+    let secrets = ProcessSecrets { source_channel: args.from.clone(), source_secrets_dir: source.secrets_dir.clone(), may_make_dest_key: false };
     let mut opts = Options {
         accounts: args.accounts,
         copy_oauth: args.copy_oauth,
