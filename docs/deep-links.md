@@ -33,7 +33,7 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://vault` | Vault |
-| `agentmux://vault/<section>` | `personal` (Personal data), `cards` (Cards and banks), `api-keys` (API keys), `logins` (Logins), `notes` (Notes), `kept` (Kept by AgentMux), `activity` (Activity) |
+| `agentmux://vault/<section>` | `personal` (Personal data), `cards` (Cards and banks), `api-keys` (API keys), `logins` (Logins), `notes` (Notes), `kept` (Kept by AgentMux), `activity` (Activity), `review` (To review) |
 | `agentmux://vault/entry/<entry: opaque>` | Entry |
 | `agentmux://vault/request/<request: id>` | Request |
 | `agentmux://vault/waiting/<waiting: id>` | Waiting for you |
