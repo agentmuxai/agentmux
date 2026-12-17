@@ -466,6 +466,7 @@ where
     let received = super::dream_offers::open_for(state, settings, dream, lessons, now_ms);
     let offers: Vec<Offered<'_>> = received.iter().map(|r| r.as_offered()).collect();
     let today = super::dream_offers::today(now_ms);
+    let targets = super::dream_offers::targets(state, settings, dream, lessons, &files);
     let pass = Pass {
         dream_id: &dream.id,
         memory_kind: &dream.memory_kind,
@@ -481,6 +482,8 @@ where
         lessons,
         offers: &offers,
         today: &today,
+        targets: &targets,
+        source_agent: &dream.agent_id,
     };
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let agent = dream.agent_id.clone();

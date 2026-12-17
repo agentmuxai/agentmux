@@ -11,7 +11,11 @@
 
 use super::dream_run::Settings;
 use super::AppState;
-use crate::backend::memory::pollination_match::Kind;
+use crate::backend::memory::dream_proposal::MemoryFile;
+use crate::backend::memory::pollination_give::{targets_for, Target};
+use crate::backend::memory::pollination_match::{Kind, Receiver};
+use crate::backend::storage::agent_retirements::state as retire_state;
+use crate::backend::storage::AgentDefinition;
 use crate::backend::memory::pollination_receive::Offered;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, op, Dream, DreamOp};
@@ -57,6 +61,28 @@ pub(super) fn open_for(state_: &AppState, settings: &Settings, dream: &Dream, le
             Received { source_name: named.unwrap_or_else(|| offer.source_agent.clone()), offer }
         })
         .collect()
+}
+
+/// An agent as matching sees it: its seat's area and qualifier, and its name.
+fn receiver_of(def: &AgentDefinition) -> Receiver {
+    let seat = def.seat.clone().unwrap_or_default();
+    Receiver { id: def.id.clone(), name: def.name.clone(), area: seat.area.unwrap_or_default(), qualifier: seat.qualifier.unwrap_or_default() }
+}
+
+/// The notes of a personal memory's pass that may be offered, each with the agents whose seat area it matches (Pollination spec
+/// §3). None when Pollination is off, for a lessons pass and for Global Memory, and none when the agent has no area of its own: an
+/// agent with no area neither sends nor receives. A retired agent is never a receiver.
+pub(super) fn targets(state_: &AppState, settings: &Settings, dream: &Dream, lessons: bool, files: &[MemoryFile]) -> Vec<Target> {
+    if !settings.pollination || lessons || dream.memory_kind != memory_kind::PERSONAL || dream.agent_id.is_empty() {
+        return Vec::new();
+    }
+    let Ok(defs) = state_.mstore.agent_def_list() else { return Vec::new() };
+    let Some(source) = defs.iter().find(|d| d.id == dream.agent_id).map(receiver_of).filter(|s| !s.area.trim().is_empty()) else {
+        return Vec::new();
+    };
+    let retired = |id: &str| matches!(state_.id_store.retirement_latest(id), Ok(Some(r)) if r.state == retire_state::RETIRED);
+    let receivers: Vec<Receiver> = defs.iter().filter(|d| !retired(&d.id)).map(receiver_of).collect();
+    targets_for(files, &source, &receivers)
 }
 
 /// Today's date, as srv writes it on a note it keeps from an offer.

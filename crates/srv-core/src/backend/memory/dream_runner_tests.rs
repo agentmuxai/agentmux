@@ -38,6 +38,8 @@ fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protec
         lessons: false,
         offers: &[],
         today: "2026-12-16",
+        targets: &[],
+        source_agent: "agent-a",
     }
 }
 
@@ -251,7 +253,7 @@ fn with_an_omitted_file() -> (Vec<MemoryFile>, Caps) {
     let mut fs = files();
     fs.push(MemoryFile { name: "notes.md".into(), hash: "h9".into(), text: "a long note. ".repeat(400) });
     let small = dream_prompt::build(
-        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[], lessons: false, offers: &[] },
+        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[], lessons: false, offers: &[], targets: &[] },
         &Caps::default(),
     )
     .unwrap();
@@ -701,5 +703,87 @@ mod offers {
         let no = json!([{ "offer": id, "decision": "decline", "reason": "guess" }]);
         run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(says(no)) }).await.unwrap();
         assert_eq!(s.offer_get(&id).unwrap().unwrap().state, ostate::OFFERED);
+    }
+}
+
+mod gives {
+    use super::*;
+    use crate::backend::memory::pollination_give::Target;
+    use crate::backend::memory::pollination_match::{Kind, Receiver};
+    use crate::backend::storage::pollination_offers::state as ostate;
+
+    fn memory() -> Vec<MemoryFile> {
+        let note = "---\nname: cache\ndescription: the cache\nmetadata:\n  type: project\n---\nClean the build cache weekly.\n";
+        vec![
+            MemoryFile { name: "MEMORY.md".into(), hash: "h0".into(), text: "- [Cache](cache.md)\n".into() },
+            MemoryFile { name: "cache.md".into(), hash: "h1".into(), text: note.into() },
+        ]
+    }
+
+    fn targets() -> Vec<Target> {
+        let builder = Receiver { id: "agent-b".into(), name: "Builder".into(), area: "build cache".into(), qualifier: String::new() };
+        vec![Target { file: "cache.md".into(), version: "h1".into(), kind: Kind::Fact, candidates: vec![builder] }]
+    }
+
+    fn gives(to: &str) -> ModelAnswer {
+        let g = json!([{ "file": "cache.md", "to": to, "intent": "share", "reason": "it is about their area" }]);
+        ModelAnswer { text: json!({ "ops": [], "gives": g }).to_string(), ..answer(json!([])) }
+    }
+
+    #[tokio::test]
+    async fn a_pass_shown_receivers_lists_them_and_a_give_to_one_of_them_is_recorded_as_an_offer() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ts) = (memory(), targets());
+        let p = Pass { targets: &ts, source_agent: "agent-a", ..pass("d1", &fs, &[], &[]) };
+        let seen = std::sync::Mutex::new(String::new());
+        let end = run(&s, &p, NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(gives("agent-b")) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        let prompt = seen.lock().unwrap().clone();
+        assert!(prompt.contains("note=cache.md kind=fact") && prompt.contains("  agent id=agent-b name=Builder area=build cache"), "{prompt}");
+        assert!(prompt.contains("you may give it to one agent listed under it"));
+        let made = s.offers_recent(10).unwrap();
+        assert_eq!(made.len(), 1);
+        let o = &made[0];
+        assert_eq!((o.source_agent.as_str(), o.receiver_agent.as_str(), o.source_note.as_str(), o.source_version.as_str()), ("agent-a", "agent-b", "cache.md", "h1"));
+        assert_eq!((o.source_dream_id.as_str(), o.state.as_str(), o.intent.as_str(), o.kind.as_str()), ("d1", ostate::OFFERED, "share", "fact"));
+        assert_eq!(o.text, fs[1].text);
+        assert_eq!(o.reason, "it is about their area");
+    }
+
+    #[tokio::test]
+    async fn a_give_to_an_agent_that_was_not_listed_makes_no_offer_and_is_named_in_the_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ts) = (memory(), targets());
+        let p = Pass { targets: &ts, source_agent: "agent-a", ..pass("d1", &fs, &[], &[]) };
+        run(&s, &p, NOW, |_| async { Ok(gives("agent-z")) }).await.unwrap();
+        assert!(s.offers_recent(10).unwrap().is_empty());
+        let d = s.dream_get("d1").unwrap().unwrap();
+        assert!(d.caps_hit.contains("give of cache.md dropped"), "{}", d.caps_hit);
+    }
+
+    #[tokio::test]
+    async fn a_pass_shown_no_receivers_is_told_nothing_about_giving_and_a_give_it_makes_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let fs = memory();
+        let seen = std::sync::Mutex::new(String::new());
+        run(&s, &pass("d1", &fs, &[], &[]), NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(gives("agent-b")) }
+        })
+        .await
+        .unwrap();
+        assert!(!seen.lock().unwrap().contains("TARGETS"));
+        assert!(s.offers_recent(10).unwrap().is_empty());
     }
 }

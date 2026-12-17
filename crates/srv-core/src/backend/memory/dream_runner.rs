@@ -28,9 +28,11 @@ use super::dream_check::{self, Verdict};
 use super::dream_invariants;
 use super::dream_prompt::{self, Built, Caps, Input, Refused};
 use super::dream_proposal::{self, Context, MemoryFile, Source};
+use super::pollination_give::{self, Planned, Target};
+use super::pollination_match::Kind;
 use super::pollination_receive::{self, Offered, Settled, Verb};
 use crate::backend::storage::dreams::{state, verdict, DreamResult, OpCheck};
-use crate::backend::storage::pollination_offers::{state as offer_state, Outcome as OfferOutcome};
+use crate::backend::storage::pollination_offers::{kind as offer_kind, state as offer_state, NewOffer, Outcome as OfferOutcome, Placed};
 use crate::backend::storage::store::Store;
 
 /// What the model call returned.
@@ -81,6 +83,10 @@ pub struct Pass<'a> {
     pub offers: &'a [Offered<'a>],
     /// Today's date, as srv writes it on a note it keeps from an offer.
     pub today: &'a str,
+    /// The notes of this memory that may be offered, each with the agents whose area it matches; empty when none (Pollination).
+    pub targets: &'a [Target],
+    /// The agent whose memory this is: the source of the offers the pass makes.
+    pub source_agent: &'a str,
 }
 
 /// Where the dream is when `run` returns.
@@ -203,6 +209,7 @@ where
         protected: pass.protected,
         lessons: pass.lessons,
         offers: pass.offers,
+        targets: pass.targets,
     };
     let built = match dream_prompt::build(&input, &pass.caps) {
         Ok(b) => b,
@@ -247,6 +254,7 @@ where
     record_result(store, pass.dream_id, &built, &judged.caps_hit, &answer)?;
     if judged.checked.is_ok() {
         record_settled(store, pass.dream_id, &judged.settled, now_ms)?;
+        record_gives(store, pass, &judged.planned, now_ms)?;
     }
 
     match judged.checked {
@@ -280,6 +288,8 @@ struct Judged {
     checked: Result<dream_proposal::Outcome, String>,
     /// What was decided about the offers the pass carried.
     settled: Vec<Settled>,
+    /// The offers this pass will make: notes it gave to agents on their shortlists.
+    planned: Vec<Planned>,
     /// What the entry says: what the input cap left out, what a rule dropped, the offers not decided, what the model also said.
     caps_hit: Vec<String>,
 }
@@ -330,7 +340,13 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
             caps_hit.push(format!("the model also said: {}", o.note.chars().take(300).collect::<String>()));
         }
     }
-    Judged { checked, settled, caps_hit }
+    let mut planned = Vec::new();
+    if let Ok(o) = &checked {
+        let (plan, dropped) = pollination_give::plan(&o.gives, &built.included, &built.targets);
+        planned = plan;
+        caps_hit.extend(dropped.into_iter().map(|(file, why)| format!("give of {file} dropped: {why}")));
+    }
+    Judged { checked, settled, planned, caps_hit }
 }
 
 /// Record what a pass decided about its offers: a decline is the offer's end (the source's next pass is told why); a keep or a
@@ -346,6 +362,30 @@ fn record_settled(store: &Store, dream_id: &str, settled: &[Settled], now_ms: i6
                 store.offer_link(&s.offer_id, dream_id, op_id).map_err(|e| e.to_string())?;
             }
             (_, None) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Place the offers a pass will make. The store holds the caps and the no-echo rule: an offer it refuses is noted on the pass and
+/// the others still go.
+fn record_gives(store: &Store, pass: &Pass<'_>, planned: &[Planned], now_ms: i64) -> Result<(), String> {
+    for p in planned {
+        let n = NewOffer {
+            source_agent: pass.source_agent,
+            receiver_agent: &p.to,
+            source_note: &p.file,
+            source_version: &p.version,
+            text: &p.text,
+            kind: if p.kind == Kind::Pointer { offer_kind::POINTER } else { offer_kind::FACT },
+            intent: p.intent,
+            reason: &p.reason,
+            source_dream_id: pass.dream_id,
+            source_op_id: "",
+            now_ms,
+        };
+        if let Placed::Refused(why) = store.offer_place(&n).map_err(|e| e.to_string())? {
+            let _ = store.dream_note(pass.dream_id, &format!("{} was not offered to {}: {why}", p.file, p.to));
         }
     }
     Ok(())
