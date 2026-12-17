@@ -163,7 +163,7 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
             class="attention-list notif-panel"
             role="dialog"
             aria-label={t("statusbar.notifications.title")}
-            style={{ width: "380px" }}
+            style={{ width: "min(380px, calc(100vw - 16px))" }}
         >
             <div class="attention-list-header">
                 <span class="attention-list-title">{t("statusbar.notifications.title")}</span>

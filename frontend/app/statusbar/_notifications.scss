@@ -6,6 +6,7 @@
 // the other popovers use, so the panel follows the chrome zoom.
 
 @use "../element/popover-frame" as popoverFrame;
+@use "../mixins.scss";
 
 .status-notifications-anchor {
     display: inline-flex;
@@ -35,6 +36,11 @@
 }
 
 .notif-panel {
+    // The kit's chrome variant is for icons and draws no focus ring of its own; the panel's text buttons are keyboard stops too.
+    .ui-button--chrome:focus-visible {
+        @include mixins.focus-ring;
+    }
+
     .notif-panel__actions {
         display: inline-flex;
         gap: var(--space-1);
