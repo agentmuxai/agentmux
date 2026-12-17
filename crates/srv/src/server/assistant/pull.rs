@@ -16,7 +16,7 @@ use super::gate::{ensure_board, run, seed_first_task, Answer};
 use crate::server::AppState;
 
 /// The audit entry's action for a call an assistant made.
-const AUDIT_CALL: &str = "assistant.call";
+pub(super) const AUDIT_CALL: &str = "assistant.call";
 
 /// How often the connections are listed again.
 const LIST_EVERY: Duration = Duration::from_secs(60);
