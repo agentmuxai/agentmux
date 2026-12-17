@@ -10,10 +10,10 @@
 
 import { followAgentNames, agentRoster } from "@/app/store/agent-names";
 import { LanPairingPanel } from "@/app/lan-pairing/lan-pairing-panel";
-import { attentionCount } from "@/app/lan-pairing/lan-pairing-model";
+import { attentionCount, incomingRequests } from "@/app/lan-pairing/lan-pairing-model";
 import { createPairingState, pairingAvailable, type PairingState } from "@/app/lan-pairing/lan-pairing-state";
 import { t } from "@/app/i18n/i18n";
-import { createMemo, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, Show, untrack, type Accessor, type JSX } from "solid-js";
 import type { HostPopoverPanelProps } from "./host-popover-state";
 
 /** The pairing state for the pill, or none where this window cannot pair (a browser tab that is not signed in). Call once, under the pill. */
@@ -21,10 +21,23 @@ export function createPillPairing(): PairingState | undefined {
     return pairingAvailable() ? createPairingState() : undefined;
 }
 
-/** The pill's pairing state and the count waiting on the person. Call once, under the pill. */
-export function usePillPairing(): { state: PairingState | undefined; waiting: Accessor<number> } {
+/** The pill's pairing state and the count waiting on the person. Call once, under the pill. `open` is called once for each request to pair that arrives. */
+export function usePillPairing(open: () => void): { state: PairingState | undefined; waiting: Accessor<number> } {
     const state = createPillPairing();
+    openOnNewRequest(state, open);
     return { state, waiting: pairingAttention(state) };
+}
+
+/** Calls `open` once for each request to pair that comes in from another computer, so it is seen where its Pair and Ignore are and not left to expire behind a count. */
+function openOnNewRequest(state: PairingState | undefined, open: () => void): void {
+    const asked = new Set<string>();
+    createEffect(() => {
+        if (!state || !state.loaded() || state.error()) return;
+        const fresh = incomingRequests(state.list()).filter((s) => !asked.has(s.sid));
+        if (fresh.length === 0) return;
+        for (const s of fresh) asked.add(s.sid);
+        untrack(open);
+    });
 }
 
 /** How many things wait on the person: a request to answer, a pairing in progress, a machine trusted before pairing to confirm. */
