@@ -8,9 +8,11 @@
  * every highlight back.
  */
 
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { setChromeZoomSignal } from "@/app/store/chrome-zoom";
+import { DEFAULT_ZOOM } from "@/app/store/zoom-factor";
 import { HIGHLIGHT_ALL, HIGHLIGHT_CURRENT } from "@/app/view/agent/search/search-highlights";
 import { createPreviewFind, type PreviewFind } from "./editor-preview-find";
 
@@ -35,6 +37,7 @@ afterEach(() => {
     dispose?.();
     dispose = undefined;
     document.body.innerHTML = "";
+    setChromeZoomSignal(DEFAULT_ZOOM);
     vi.unstubAllGlobals();
 });
 
@@ -178,5 +181,66 @@ describe("a document that changes under the bar", () => {
         await vi.waitFor(() => expect(find.count()).toBe(3));
         expect(find.index()).toBe(1);
         expect(scrolled).toHaveLength(scrolls);
+    });
+});
+
+describe("zoom and resize", () => {
+    it("centres the current match again when chrome zoom changes, and not once the bar is closed", () => {
+        const { find } = mount("<p>a1</p><p>a2</p>");
+        find.open();
+        find.search("a");
+        find.next();
+        const scrolls = scrolled.length;
+        setChromeZoomSignal(1.5);
+        expect(scrolled.length).toBe(scrolls + 1);
+        expect(scrolled.at(-1)).toContain("a2|");
+        find.close();
+        setChromeZoomSignal(1.25);
+        expect(scrolled.length).toBe(scrolls + 1);
+    });
+
+    it("centres the current match again when the Editor's own zoom changes", () => {
+        const [zoom, setZoom] = createSignal(1);
+        const { find } = mount("<p>a1</p><p>a2</p>");
+        find.followZoom(zoom);
+        find.open();
+        find.search("a");
+        find.next();
+        const scrolls = scrolled.length;
+        setZoom(1.5);
+        expect(scrolled.length).toBe(scrolls + 1);
+        expect(scrolled.at(-1)).toContain("a2|");
+    });
+
+    it("centres the current match again when the preview's box changes, and not when it does not", () => {
+        let notify: (() => void) | undefined;
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                constructor(cb: ResizeObserverCallback) {
+                    notify = () => cb([], this as unknown as ResizeObserver);
+                }
+                observe(): void {}
+                unobserve(): void {}
+                disconnect(): void {
+                    notify = undefined;
+                }
+            }
+        );
+        const { find, content } = mount("<p>a1</p><p>a2</p>");
+        let width = 240;
+        let height = 160;
+        Object.defineProperty(content, "clientWidth", { configurable: true, get: () => width });
+        Object.defineProperty(content, "clientHeight", { configurable: true, get: () => height });
+        find.open();
+        find.search("a");
+        find.next();
+        const scrolls = scrolled.length;
+        notify?.();
+        expect(scrolled).toHaveLength(scrolls);
+        width = 80;
+        notify?.();
+        expect(scrolled.length).toBe(scrolls + 1);
+        expect(scrolled.at(-1)).toContain("a2|");
     });
 });

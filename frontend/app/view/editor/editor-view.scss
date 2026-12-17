@@ -587,8 +587,31 @@
     padding: var(--space-1) var(--space-2);
     border-bottom: 1px solid var(--border-color);
     background: var(--main-bg-color);
+    // The strip's own width is what the narrow layout is measured against.
+    container-type: inline-size;
+    container-name: editor-preview-find;
+    min-width: 0;
 
     @include search-bar.search-bar;
+
+    // At about 130px the field was shrunk to nothing and the close control was clipped. The row wraps, and the
+    // field keeps a width that can be typed in.
+    .agent-search-bar {
+        flex-wrap: wrap;
+        row-gap: var(--space-1);
+    }
+
+    .agent-search-input {
+        flex: 1 1 auto;
+        min-width: min(6em, 100%);
+    }
+}
+
+// The step buttons leave before the field or the close control do. Enter and F3 still step.
+@container editor-preview-find (max-width: 220px) {
+    .ui-tooltip-anchor:has(> .ui-icon-button) {
+        display: none;
+    }
 }
 
 .editor-preview-content {

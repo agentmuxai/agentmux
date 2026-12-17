@@ -115,6 +115,7 @@ export function EditorViewComponent(props: { model: EditorViewModel }): JSX.Elem
     const focus = useFocusRegion(root);
     const runEditorCommand = useEditorCommands({ model, cm, root, docTabs, ...shows, focusRegion: focus.focusRegion, triggerSaveAs: names.triggerSaveAs, startRename: () => names.startRename() });
     const { contentZoomed, mainZoom, treeZoom } = useEditorZoom(model, cm, root);
+    shows.previewFind.followZoom(mainZoom);
     useEditorKeys(root, docTabs, runEditorCommand);
 
     const surfaceTheme = useSurfaceTheme();

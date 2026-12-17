@@ -6,12 +6,15 @@
  * same word finder and the same CSS Custom Highlight API buckets (view/agent/search/search-highlights.ts), so the
  * current match is the strong amber on its words and the others the light wash, in every theme. The preview is one
  * document in the page, so the matches are the query's occurrences in its text, counted and stepped in reading order.
- * The current one is scrolled to the middle of the preview (a closed `<details>` around it is opened first). Where
- * `CSS.highlights` is missing nothing is painted, but the count and the scroll still work. In the source view the
- * code editor's own find stays (editor-commands.ts).
+ * The current one is scrolled to the middle of the preview (a closed `<details>` around it is opened first). A change
+ * of chrome zoom, of the Editor's own zoom, or of the preview's box brings that match back to the middle. A change of
+ * the document under the bar looks again and keeps the place, and does not scroll. Where `CSS.highlights` is missing
+ * nothing is painted, but the count and the scroll still work. In the source view the code editor's own find stays
+ * (editor-commands.ts).
  */
 
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { chromeZoomAtom } from "@/app/store/chrome-zoom";
 import { findRanges, paintRanges } from "@/app/view/agent/search/search-highlights";
 
 /** The preview counts and paints at most this many matches. */
@@ -34,6 +37,8 @@ export interface PreviewFind {
     prev: () => void;
     /** The bar's wrapper, for putting the caret back in its field. */
     setBar: (el: HTMLElement | undefined) => void;
+    /** The Editor column's zoom. A change of it, like chrome zoom, brings the current match back. */
+    followZoom: (zoom: Accessor<number>) => void;
 }
 
 /** A closed `<details>` around `node` is opened, so a match inside it can be seen. */
@@ -73,6 +78,8 @@ export function createPreviewFind(): PreviewFind {
     let bar: HTMLElement | undefined;
     let ranges: Range[] = [];
     let release: Array<() => void> = [];
+    // The Editor column's zoom. `() => 1` until the view passes its own.
+    const [paneZoom, setPaneZoom] = createSignal<Accessor<number>>(() => 1);
 
     const unpaint = () => {
         for (const r of release) r();
@@ -89,6 +96,11 @@ export function createPreviewFind(): PreviewFind {
         openAncestors(range.startContainer);
         // Instant, not smooth: nothing moves on its own for a person who asked the system to hold still.
         range.startContainer.parentElement?.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
+    };
+    const revealCurrent = () => {
+        const at = index();
+        if (at < 0) return;
+        reveal(ranges[at]);
     };
     const scan = (el: HTMLElement, needle: string) => {
         ranges = needle ? findRanges(el, needle, PREVIEW_MAX_MATCHES) : [];
@@ -124,6 +136,41 @@ export function createPreviewFind(): PreviewFind {
         onCleanup(unpaint);
     });
 
+    // Zoom scales the preview and leaves the scroll where it was. Bring the current match back. The first value,
+    // when the bar opens, is skipped: the search above already centred it.
+    createEffect(
+        on(
+            () => {
+                if (!visible() || !query() || !content()) return undefined;
+                return [chromeZoomAtom(), paneZoom()()] as const;
+            },
+            (next, prev) => {
+                if (!next || !prev || (next[0] === prev[0] && next[1] === prev[1])) return;
+                revealCurrent();
+            },
+            { defer: true }
+        )
+    );
+
+    // A resize of the preview's own box (the pane, the split) moves the match. The document growing inside that box
+    // does not change it, so a rescan still does not scroll.
+    createEffect(() => {
+        const el = content();
+        if (!el || !visible() || !query() || typeof ResizeObserver === "undefined") return;
+        let width = el.clientWidth;
+        let height = el.clientHeight;
+        const observer = new ResizeObserver(() => {
+            const nextWidth = el.clientWidth;
+            const nextHeight = el.clientHeight;
+            if (nextWidth === width && nextHeight === height) return;
+            width = nextWidth;
+            height = nextHeight;
+            revealCurrent();
+        });
+        observer.observe(el);
+        onCleanup(() => observer.disconnect());
+    });
+
     // A step moves the current match; a rescan keeps its place and says nothing here.
     const step = (by: 1 | -1) => {
         const n = ranges.length;
@@ -157,5 +204,7 @@ export function createPreviewFind(): PreviewFind {
         setBar: (el) => {
             bar = el;
         },
+        // `zoom` is itself a function, so the setter must not take it as an updater.
+        followZoom: (zoom) => setPaneZoom(() => zoom),
     };
 }
