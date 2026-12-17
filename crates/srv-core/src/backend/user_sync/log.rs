@@ -457,6 +457,18 @@ pub fn settle_hold(conn: &Connection, collection: &str, me: &str, theirs: &Vecto
     Ok(false)
 }
 
+/// The highest sequence this machine holds of its own records in `collection` (a floor counts as held).
+pub fn own_held(conn: &Connection, collection: &str, me: &str) -> rusqlite::Result<u64> {
+    Ok(vector(conn, collection)?.get(me).copied().unwrap_or(0))
+}
+
+/// How many of this machine's own records the log holds above the sequence `above`: what a round took back after a restore. A version the others
+/// had let go of (the floor) is not a record and is not among them.
+pub fn own_taken(conn: &Connection, collection: &str, me: &str, above: u64) -> rusqlite::Result<u64> {
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM db_sync_log WHERE collection = ?1 AND origin = ?2 AND seq > ?3", params![collection, me, above as i64], |r| r.get(0))?;
+    Ok(n as u64)
+}
+
 /// Records a second record signed for a place the log already holds one: who, where, the signature of each and when it was first seen.
 fn record_fork(conn: &Connection, h: &Header, held_sig: &str, got_sig: &str, now_ms: i64) -> rusqlite::Result<()> {
     conn.execute(FORK_TABLE, [])?;

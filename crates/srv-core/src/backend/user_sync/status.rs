@@ -94,8 +94,39 @@ pub fn ended_changed(collection: &str, peer: &str, label: &'static str) -> bool 
     last.insert((collection.to_string(), peer.to_string()), label) != Some(label)
 }
 
+/// How long a restore that a round put right stays in the pane's word.
+pub const RESTORED_MS: i64 = 60 * 60 * 1000;
+
+/// What a round that found this machine restored from a backup took back: how many of its own records, from which machine (its id), when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restored {
+    pub count: u64,
+    pub by: String,
+    pub at_ms: i64,
+}
+
+static RESTORED: Mutex<BTreeMap<String, Restored>> = Mutex::new(BTreeMap::new());
+
+fn restored_map() -> MutexGuard<'static, BTreeMap<String, Restored>> {
+    RESTORED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Notes that a round with the machine `by` took back `count` of this machine's own records of `collection`, which it had lost. It is
+/// kept for [`RESTORED_MS`] and not across a start: the hold that kept this machine's writes back lasts only as long as the round that ends it.
+pub fn note_restored(collection: &str, count: u64, by: &str, at_ms: i64) {
+    if count > 0 {
+        restored_map().insert(collection.to_string(), Restored { count, by: by.to_string(), at_ms });
+    }
+}
+
+/// The restore a round put right in `collection` within [`RESTORED_MS`], if there was one.
+pub fn restored(collection: &str, now_ms: i64) -> Option<Restored> {
+    restored_map().get(collection).filter(|r| now_ms - r.at_ms <= RESTORED_MS).cloned()
+}
+
 /// Forgets what was noted of `collection` (it was stopped here).
 pub fn forget(collection: &str) {
+    restored_map().remove(collection);
     seen().retain(|(c, _), _| c != collection);
     LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _), _| c != collection);
 }

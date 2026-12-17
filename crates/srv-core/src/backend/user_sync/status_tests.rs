@@ -20,6 +20,20 @@ fn nothing_is_said_before_a_round_and_the_line_follows_what_the_machines_that_an
 }
 
 #[test]
+fn a_restore_that_a_round_put_right_is_said_for_an_hour_and_not_when_nothing_was_taken_back() {
+    let c = "status-restored";
+    assert_eq!(restored(c, NOW), None, "none yet");
+    note_restored(c, 0, "a", NOW);
+    assert_eq!(restored(c, NOW), None, "nothing taken back is not a restore");
+    note_restored(c, 3, "a", NOW);
+    assert_eq!(restored(c, NOW + RESTORED_MS), Some(Restored { count: 3, by: "a".into(), at_ms: NOW }));
+    assert_eq!(restored(c, NOW + RESTORED_MS + 1), None, "an hour later it is not said any more");
+    note_restored(c, 3, "a", NOW);
+    forget(c);
+    assert_eq!(restored(c, NOW), None, "stopping the Vault here forgets it");
+}
+
+#[test]
 fn a_machine_that_did_not_answer_is_only_noted_when_none_did() {
     let c = "status-2";
     note(c, "a", NOW, &Ended::Unreachable("no route".into()), 9);

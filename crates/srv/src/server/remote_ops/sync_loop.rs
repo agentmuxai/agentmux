@@ -313,12 +313,13 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
                 status::note(&target.collection, &target.machine, agentmux_common::time::now_ms(), &r.ended, r.behind);
                 if r.rewound {
                     name_the_machine_that_holds_more(&store, target);
+                    note_restore(&store, target, &r);
                 }
                 if matches!(r.ended, Ended::Synced) {
                     contacted.insert((target.collection.clone(), target.machine.clone()));
                 }
                 // What a round brought into a Vault's membership shows in its form now.
-                if target.kind == sync_capture::KIND && (r.changed() || matches!(r.ended, Ended::Removed { .. })) {
+                if target.kind == sync_capture::KIND && (r.changed() || r.rewound || matches!(r.ended, Ended::Removed { .. })) {
                     crate::server::vault_handlers::publish_event(&state.broker);
                 }
                 let failed_before = last.get(&key).map_or(0, |l| l.failures);
@@ -456,6 +457,15 @@ fn name_the_machine_that_holds_more(store: &Store, target: &Target) {
     let Ok(conn) = store.conn().lock() else { return };
     if let Err(e) = log::note_peer_who(&conn, &target.collection, &target.machine) {
         tracing::debug!(error = %e, "sync: could not note which machine holds more of this machine's records");
+    }
+}
+
+/// A round that found this machine restored from a backup and left its writes free again: the pane says how many of its own earlier
+/// changes it took back and from which machine. While they are still missing, the held notice says that instead.
+fn note_restore(store: &Store, target: &Target, r: &Round) {
+    let Ok(conn) = store.conn().lock() else { return };
+    if matches!(r.ended, Ended::Synced) && !log::is_held(&conn, &target.collection).unwrap_or(true) {
+        status::note_restored(&target.collection, r.taken_back, &target.machine, agentmux_common::time::now_ms());
     }
 }
 
