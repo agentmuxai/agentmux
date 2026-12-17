@@ -503,6 +503,10 @@ fn a_peer_that_says_it_is_locked_is_asked_again_later_and_is_not_read_as_having_
     use super::round::{stop, CallError};
     assert_eq!(stop(CallError::Refused("locked".into())), Ended::PeerIdle);
     assert_eq!(stop(CallError::Refused("not_member".into())), Ended::NotAMemberThere);
+    for code in ["unknown_sender", "unverified_sender", "needs_certificate", "install_not_trusted"] {
+        assert_eq!(stop(CallError::Refused(code.into())), Ended::PeerIdle, "{code}: the peer has not let this machine's agent in yet");
+    }
+    assert!(matches!(stop(CallError::Refused("bad_signature".into())), Ended::Distrusted(_)));
 }
 
 #[test]

@@ -137,6 +137,9 @@ pub(super) fn stop(e: CallError) -> Ended {
         CallError::Unreachable(why) => Ended::Unreachable(why),
         CallError::Refused(code) if code == OpError::NotActive.code() || code == OpError::Locked.code() => Ended::PeerIdle,
         CallError::Refused(code) if code == OpError::NotMember.code() => Ended::NotAMemberThere,
+        // The peer's door did not let this machine's agent in yet (it has not heard of the agent, or has not judged its install): asked again
+        // later, as a peer that is not ready, and not read as something the peer sent.
+        CallError::Refused(code) if ["unknown_sender", "unverified_sender", "needs_certificate", "install_not_trusted"].contains(&code.as_str()) => Ended::PeerIdle,
         CallError::Refused(code) => Ended::Distrusted(format!("the peer refused: {code}")),
     }
 }

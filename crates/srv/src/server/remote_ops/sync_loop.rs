@@ -44,11 +44,16 @@ const RESYNC: Duration = Duration::from_secs(10 * 60);
 /// A machine on the LAN is asked what Vaults it offers when it appears, when it says it has something (`knock`), and
 /// otherwise this often.
 const OFFER_EVERY: Duration = Duration::from_secs(5 * 60);
-/// A peer that failed is left alone this long.
+/// A peer that failed is left alone this long at most.
 const RETRY: Duration = Duration::from_secs(5 * 60);
-/// A peer that said it could not serve yet (it has not read its Vault key, or does not hold the computer's sync lock) is asked again
-/// this soon: it is a machine that was just set up, and it is not going to be ready in five minutes' time more than now.
-const RETRY_IDLE: Duration = Duration::from_secs(30);
+/// A peer that failed is left alone this long the first time, then twice as long each time it fails again, up to [`RETRY`]: a machine that
+/// came back after a restart or a cable is asked again within the minute, and one that stays away is not asked every few seconds.
+const RETRY_FIRST: Duration = Duration::from_secs(30);
+
+/// How long a peer is left alone after it failed `failures` times in a row (this one included).
+pub(super) fn retry_after(failures: u32) -> Duration {
+    RETRY_FIRST.saturating_mul(1u32 << failures.saturating_sub(1).min(8)).min(RETRY)
+}
 const REASON: &str = "sync layer";
 
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -109,6 +114,8 @@ pub(super) struct Last {
     at: Instant,
     /// Set after a round that did not finish: the peer is skipped until then.
     retry_at: Option<Instant>,
+    /// How many rounds in a row did not finish.
+    failures: u32,
 }
 
 /// Start the loop. Does nothing while remote operations are off.
@@ -226,15 +233,15 @@ pub(super) fn due(last: Option<&Last>, fingerprint: &str, now: Instant) -> bool 
 /// What to remember of a round: a peer that answered is left alone until something changes; one that did not is left
 /// alone for a while. A round that changed what this machine holds is looked at again at the next tick, so what it
 /// took goes on to the other members.
-pub(super) fn remember(round: &Round, fingerprint: &str, now: Instant) -> Last {
+pub(super) fn remember(round: &Round, fingerprint: &str, now: Instant, failed_before: u32) -> Last {
     let finished = matches!(round.ended, Ended::Synced);
     if finished && !round.changed() {
-        Last { fingerprint: fingerprint.to_string(), at: now, retry_at: None }
+        Last { fingerprint: fingerprint.to_string(), at: now, retry_at: None, failures: 0 }
     } else if finished {
-        Last { fingerprint: String::new(), at: now, retry_at: None }
+        Last { fingerprint: String::new(), at: now, retry_at: None, failures: 0 }
     } else {
-        let wait = if matches!(round.ended, Ended::PeerIdle) { RETRY_IDLE } else { RETRY };
-        Last { fingerprint: String::new(), at: now, retry_at: Some(now + wait) }
+        let failures = failed_before.saturating_add(1);
+        Last { fingerprint: String::new(), at: now, retry_at: Some(now + retry_after(failures)), failures }
     }
 }
 
@@ -309,10 +316,12 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
                 if target.kind == sync_capture::KIND && (r.changed() || matches!(r.ended, Ended::Removed { .. })) {
                     crate::server::vault_handlers::publish_event(&state.broker);
                 }
-                last.insert(key, remember(&r, &target.fingerprint, Instant::now()));
+                let failed_before = last.get(&key).map_or(0, |l| l.failures);
+                last.insert(key, remember(&r, &target.fingerprint, Instant::now(), failed_before));
             }
             None => {
-                last.insert(key, Last { fingerprint: String::new(), at: now, retry_at: Some(now + RETRY) });
+                let failures = last.get(&key).map_or(0, |l| l.failures).saturating_add(1);
+                last.insert(key, Last { fingerprint: String::new(), at: now, retry_at: Some(now + retry_after(failures)), failures });
             }
         }
     }
