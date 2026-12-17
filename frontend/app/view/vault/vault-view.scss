@@ -307,7 +307,9 @@
 .vault-entry-under > .vault-entry-main {
     padding-inline-start: calc(var(--space-3) * 2);
     box-shadow: inset 2px 0 0 color-mix(in srgb, var(--vault-type, var(--secondary-text-color)) 55%, transparent);
-}.vault-kind-chip {
+}
+
+.vault-kind-chip {
     display: inline-grid;
     place-items: center;
     flex: none;
