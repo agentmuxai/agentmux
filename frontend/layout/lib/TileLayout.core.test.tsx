@@ -485,14 +485,22 @@ describe("createTileLayout: a tile", () => {
         expect(h.markBehind).toHaveBeenCalledWith("n1");
     });
 
-    it("makes a pane behind a maximized one inert, so its controls leave the tab order as display: none would", () => {
+    it("makes a pane behind a maximized one inert in its own turn after the layout change, so its controls leave the tab order as display: none would", async () => {
         // `inert` is set as the DOM property (Solid's boolean-attribute path), so read it there.
         const { el } = mountWithTile(makePlatform());
         expect(el.inert).toBe(false);
         h.model.set.setMagnifiedId("other");
-        expect(el.inert).toBe(true);
-        h.model.set.setMagnifiedId(undefined);
+        // Not in the task of the layout change (tileInert.ts): the tile is already transparent and takes no pointer.
         expect(el.inert).toBe(false);
+        await vi.waitFor(() => expect(el.inert).toBe(true));
+        h.model.set.setMagnifiedId(undefined);
+        await vi.waitFor(() => expect(el.inert).toBe(false));
+    });
+
+    it("draws a pane that starts behind a maximized one inert at once", () => {
+        h.model.set.setMagnifiedId("other");
+        const { el } = mountWithTile(makePlatform());
+        expect(el.inert).toBe(true);
     });
 
     it("hides a leaf that is mid-remount", () => {

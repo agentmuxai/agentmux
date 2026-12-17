@@ -118,6 +118,56 @@ export function summary(rows: readonly OfferRow[]): Summary {
     return { total: rows.length, open: count("offered"), kept: count("accepted", "merged"), declined: count("declined") };
 }
 
+/**
+ * An entry a lessons pass proposed for Global Memory (Pollination spec §3.5): one operation of a Global dream that adds it. `state`
+ * is the dream's, so a person reads what waits for them and what became of the rest, and applies or rejects it in Dreams.
+ */
+export interface ProposalRow {
+    dream_id: string;
+    op_id: string;
+    title: string;
+    text: string;
+    reason: string;
+    state: string;
+    created_at_ms: number;
+}
+
+/** How a proposed entry stands, as the Global dream's state says it (storage/dreams.rs `state`); the rest read as their own word. */
+export const PROPOSAL_STATES: readonly StateName[] = [
+    { id: "ready", labelKey: "memory.pollination.proposal.state.ready", tone: "accent" },
+    { id: "applied", labelKey: "memory.pollination.proposal.state.applied", tone: "ok" },
+    { id: "partly_applied", labelKey: "memory.pollination.proposal.state.applied", tone: "ok" },
+    { id: "rejected", labelKey: "memory.pollination.proposal.state.rejected", tone: "neutral" },
+    { id: "reverted", labelKey: "memory.pollination.proposal.state.reverted", tone: "neutral" },
+];
+
+/** The proposed entries an answer holds, in the order srv sent them (newest first); anything without a dream and operation is left out. */
+export function parseProposals(answer: unknown): ProposalRow[] {
+    const list = (answer as { proposals?: unknown } | null | undefined)?.proposals;
+    if (!Array.isArray(list)) return [];
+    const rows: ProposalRow[] = [];
+    for (const raw of list as Record<string, unknown>[]) {
+        const dream_id = str(raw?.dream_id);
+        const op_id = str(raw?.op_id);
+        if (!dream_id || !op_id) continue;
+        rows.push({
+            dream_id,
+            op_id,
+            title: str(raw.title),
+            text: str(raw.text),
+            reason: str(raw.reason),
+            state: str(raw.state),
+            created_at_ms: num(raw.created_at_ms),
+        });
+    }
+    return rows;
+}
+
+/** Whether a proposed entry waits for the person: its dream is ready and nobody has applied or rejected it. */
+export function isWaiting(p: ProposalRow): boolean {
+    return p.state === "ready";
+}
+
 /** Whether the source holds a pointer in place of the fact: a hand over whose pointer was written. */
 export function hasPointer(o: OfferRow): boolean {
     return o.pointer_op_id !== "";
