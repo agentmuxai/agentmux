@@ -350,13 +350,12 @@
         padding: 0 var(--space-2);
     }
 
-    // The tabs share the width up to 10rem each. Past that they stop
-    // growing and sit at the left, so a maximised pane has no wide tabs.
+    // Each tab takes the width its label needs and they sit at the left, so a
+    // maximised pane has no wide tabs and a long name is not cut short.
     > .ui-tabs > .ui-tooltip-anchor {
         display: flex;
-        flex: 1 1 0;
+        flex: 0 1 auto;
         min-width: 0;
-        max-width: 10rem;
 
         > .ui-tab {
             flex: 1 1 auto;

@@ -10,7 +10,7 @@ import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-r
 import { DreamsManager } from "@/app/view/dreams/dreams-manager";
 import { GlobalBundleManager } from "@/app/view/global-bundle/global-bundle-manager";
 import { NativeMemoryManager } from "@/app/view/native-memory/native-memory-manager";
-import { PollinationManager } from "@/app/view/pollination/pollination-manager";
+import { PollinationTab } from "@/app/view/pollination/pollination-tab";
 import {
     MEMORY_DREAMS_GROUP_KEY,
     MEMORY_SECTION_KEY,
@@ -40,7 +40,7 @@ const MEMORY_SPEC = sectionPaneSpec<MemorySection>(MEMORY_VIEW, "Memory section"
     global: () => <GlobalBundleManager />,
     personal: (pane) => <NativeMemoryManager pane={pane} />,
     dreams: (pane) => <DreamsManager pane={pane} />,
-    pollination: () => <PollinationManager />,
+    pollination: () => <PollinationTab />,
     "conversation-history": (pane) => (
         <LazySection pane={pane} section="conversation-history">
             {() => <ConversationHistoryManager visible={pane.sectionAtom() === "conversation-history"} />}

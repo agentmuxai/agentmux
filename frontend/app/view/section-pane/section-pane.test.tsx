@@ -39,8 +39,8 @@ vi.mock("@/app/view/mcp/mcp-manager", () => ({
 vi.mock("@/app/view/skill/skill-manager", () => ({
     SkillManager: () => <div data-testid="skill-manager" />,
 }));
-vi.mock("@/app/view/pollination/pollination-manager", () => ({
-    PollinationManager: () => <div data-testid="pollination-manager" />,
+vi.mock("@/app/view/pollination/pollination-tab", () => ({
+    PollinationTab: () => <div data-testid="pollination-tab" />,
 }));
 vi.mock("@/app/view/memory/conversation-history-manager", () => ({
     ConversationHistoryManager: () => <div data-testid="conversation-history-manager" />,
@@ -203,7 +203,7 @@ describe("Mind pane (view id memory)", () => {
         ["global", "global-bundle-manager"],
         ["personal", "native-memory-manager"],
         ["dreams", "dreams-manager"],
-        ["pollination", "pollination-manager"],
+        ["pollination", "pollination-tab"],
         ["conversation-history", "conversation-history-manager"],
     ])("opens on memory:section=%s", async (section, testId) => {
         const { container } = mount(memoryPaneTab, { "memory:section": section });

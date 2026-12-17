@@ -10,7 +10,7 @@ vi.mock("@/app/store/global", async (orig) => ({
     getSettingsKeyAtom: (key: string) => () => (key === "pollination:enabled" ? setting.enabled : undefined),
 }));
 
-import { PollinationManager } from "./pollination-manager";
+import { PollinationTab } from "./pollination-tab";
 
 beforeEach(() => {
     setting.enabled = false;
@@ -19,7 +19,7 @@ afterEach(() => cleanup());
 
 describe("Mind → Pollination", () => {
     it("says Pollination is off, names its setting and what it will do", () => {
-        render(() => <PollinationManager />);
+        render(() => <PollinationTab />);
         const line = screen.getByText(/Pollination is off/);
         expect(line).toHaveTextContent("pollination:enabled");
         expect(line).toHaveTextContent("move knowledge an agent picked up outside its specialty to the specialist who owns it");
@@ -27,7 +27,7 @@ describe("Mind → Pollination", () => {
 
     it("says Pollination is on when the pollination:enabled setting is on", () => {
         setting.enabled = true;
-        render(() => <PollinationManager />);
+        render(() => <PollinationTab />);
         expect(screen.getByText(/Pollination is on/)).toHaveTextContent(
             "Dreams moves knowledge an agent picked up outside its specialty to the specialist who owns it"
         );
