@@ -255,6 +255,69 @@ describe("connecting an assistant", () => {
             vi.useRealTimers();
         }
     });
+
+    it("keeps the card up when the new connection appears before the mint answer", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            const token = "amct_fake_shown_once";
+            let finish: (value: unknown) => void = () => {};
+            list.mockResolvedValue(answer([]));
+            mint.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+            render(() => <AssistantsSection visible={() => true} />);
+            fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+            fireEvent.click(await screen.findByRole("radio", { name: "Grok" }));
+            fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+            fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+            await waitFor(() => expect(mint).toHaveBeenCalled());
+            expect(screen.queryByText(token)).toBeNull();
+            list.mockResolvedValue(answer([row({ id: "conn_NewMint1234", name: "Desk Grok", vendor: "grok" })]));
+            await vi.advanceTimersByTimeAsync(3_100);
+            expect(screen.getByRole("region", { name: "Connect an assistant" })).toBeTruthy();
+            finish({ id: "conn_NewMint1234", token, expires_at: 1_800_000_000 });
+            expect(await screen.findByText(token)).toBeTruthy();
+            expect(screen.getByRole("region", { name: "Connect an assistant" })).toBeTruthy();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("closes for a later sign-in when a mint is refused, and after a mint is cancelled", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            list.mockResolvedValue(answer([]));
+            mint.mockRejectedValue(new Error("CONFLICT: five connections made with a token are already live; revoke one first"));
+            render(() => <AssistantsSection visible={() => true} />);
+            fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+            fireEvent.click(await screen.findByRole("radio", { name: "Grok" }));
+            fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+            fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+            expect(await screen.findByText("five connections made with a token are already live; revoke one first")).toBeTruthy();
+            list.mockResolvedValue(answer([row()]));
+            await vi.advanceTimersByTimeAsync(3_100);
+            await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+
+            let finish: (value: unknown) => void = () => {};
+            list.mockResolvedValue(answer([]));
+            mint.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+            fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+            fireEvent.click(await screen.findByRole("radio", { name: "Grok" }));
+            fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+            fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+            await waitFor(() => expect(mint).toHaveBeenCalled());
+            fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+            await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+            finish({ id: "conn_LateMint1234", token: "amct_fake_shown_once", expires_at: 1_800_000_000 });
+            await Promise.resolve();
+            expect(screen.queryByText("amct_fake_shown_once")).toBeNull();
+            list.mockResolvedValue(answer([row({ id: "conn_OAuth9876" })]));
+            fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+            expect(await screen.findByRole("region", { name: "Connect an assistant" })).toBeTruthy();
+            await vi.advanceTimersByTimeAsync(3_100);
+            await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
 
 describe("a change that fails", () => {

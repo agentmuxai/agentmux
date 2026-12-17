@@ -162,9 +162,8 @@ describe("the token panel", () => {
 
 const URL = "https://cloud.example.test/api/assistant/mcp";
 
-function answer(vendor: string) {
+function answer() {
     mint.mockResolvedValue({ id: "conn_FakeMint1234", token: TOKEN, expires_at: 1_800_000_000 });
-    return vendor;
 }
 
 async function mintFor(vendorLabel: string, vendorId: string) {
@@ -188,7 +187,7 @@ describe("a connection token's name", () => {
 
 describe("the connect card", () => {
     it("shows the token only after a mint, inside the person-only panel", async () => {
-        answer("grok");
+        answer();
         await mintFor("Grok", "grok");
         expect(document.querySelector(".assistants-connect .assistants-token")).not.toBeNull();
         expect(screen.getByText(TOKEN)).toBeTruthy();
@@ -197,7 +196,7 @@ describe("the connect card", () => {
     });
 
     it("sends Meta Muse as the token command's vendor id", async () => {
-        answer("meta-muse");
+        answer();
         await mintFor("Meta Muse", "meta-muse");
     });
 
@@ -219,10 +218,13 @@ describe("the connect card", () => {
         const button = screen.getByRole("button", { name: "Create a connection token" });
         fireEvent.click(button);
         await waitFor(() => expect(button).toHaveProperty("disabled", true));
+        expect(screen.getByRole("radio", { name: "Grok" })).toHaveProperty("disabled", true);
+        fireEvent.click(screen.getByRole("radio", { name: "Meta Muse" }));
         fireEvent.click(button);
         expect(mint).toHaveBeenCalledTimes(1);
         finish({ id: "conn_FakeMint1234", token: TOKEN, expires_at: 1_800_000_000 });
         expect(await screen.findByText(TOKEN)).toBeTruthy();
+        expect(screen.getByRole("radio", { name: "Meta Muse" })).toHaveProperty("disabled", true);
         cleanup();
 
         mint.mockRejectedValue(new Error("CONFLICT: five connections made with a token are already live; revoke one first"));
@@ -236,7 +238,7 @@ describe("the connect card", () => {
     });
 
     it("drops the token on Done, after two minutes, and when the section is no longer shown", async () => {
-        answer("grok");
+        answer();
         const timers: (() => void)[] = [];
         const real = window.setTimeout;
         vi.spyOn(window, "setTimeout").mockImplementation(((fn: TimerHandler, ms?: number, ...rest: unknown[]) => {
@@ -267,5 +269,37 @@ describe("the connect card", () => {
         expect(await screen.findByText(TOKEN)).toBeTruthy();
         setAlive(false);
         await waitFor(() => expect(screen.queryByText(TOKEN)).toBeNull());
+    });
+
+    it("starts a fresh name when the vendor changes", () => {
+        render(() => <ConnectCard url={URL} onClose={() => {}} />);
+        fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+        fireEvent.click(screen.getByRole("radio", { name: "Meta Muse" }));
+        expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("");
+    });
+
+    it("drops an answer that arrives after the card closes", async () => {
+        let finish: (value: unknown) => void = () => {};
+        mint.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+        const [open, setOpen] = createSignal(true);
+        const shown: boolean[] = [];
+        render(() => (
+            <Show when={open()}>
+                <ConnectCard url={URL} onClose={() => setOpen(false)} onTokenShown={(value) => shown.push(value)} />
+            </Show>
+        ));
+        fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+        await waitFor(() => expect(mint).toHaveBeenCalled());
+        expect(shown.at(-1)).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+        finish({ id: "conn_FakeMint1234", token: TOKEN, expires_at: 1_800_000_000 });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(document.body.textContent ?? "").not.toContain(TOKEN);
+        expect(shown.at(-1)).toBe(false);
     });
 });

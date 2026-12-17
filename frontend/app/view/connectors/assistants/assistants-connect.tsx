@@ -17,7 +17,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { plainError } from "./assistants-model";
 import { TOKEN_ON_SCREEN_MS, TOKEN_SCOPES, tokenNameOk, type MintedToken } from "./assistants-token";
 import { AssistantTokenOnce } from "./assistants-token-panel";
-import { ASSISTANT_VENDORS } from "./assistants-vendors";
+import { ASSISTANT_VENDORS, type AssistantVendor } from "./assistants-vendors";
 
 /** The address with its Copy button: shown on the card and, once an assistant is connected, under the list. */
 export function Address(props: { url: string }): JSX.Element {
@@ -43,12 +43,23 @@ export function Address(props: { url: string }): JSX.Element {
 }
 
 /** The name and the button that make a token. The answer is not kept here: it is handed to the card and then dropped. */
-function TokenMint(props: { vendorId: string; onMinted: (minted: MintedToken) => void }): JSX.Element {
+function TokenMint(props: {
+    vendorId: string;
+    onMinted: (minted: MintedToken) => void;
+    /** The request has left. The section holds the card open until the answer or a failure. */
+    onMintStart: () => void;
+    /** The answer was dropped or the request failed. No token was shown. */
+    onMintFail: () => void;
+}): JSX.Element {
     const [name, setName] = createSignal("");
     const [nameError, setNameError] = createSignal("");
     const [failed, setFailed] = createSignal("");
     const [busy, setBusy] = createSignal(false);
     let flying = false;
+    let disposed = false;
+    onCleanup(() => {
+        disposed = true;
+    });
     const mint = async () => {
         if (flying) return;
         const trimmed = name().trim();
@@ -57,18 +68,26 @@ function TokenMint(props: { vendorId: string; onMinted: (minted: MintedToken) =>
             setFailed("");
             return;
         }
+        const vendorAtClick = props.vendorId;
         flying = true;
         setBusy(true);
         setNameError("");
         setFailed("");
+        props.onMintStart();
         try {
-            const made = await RpcApi.AssistantMintCommand(TabRpcClient, { name: trimmed, vendor: props.vendorId, scopes: [...TOKEN_SCOPES] });
+            const made = await RpcApi.AssistantMintCommand(TabRpcClient, { name: trimmed, vendor: vendorAtClick, scopes: [...TOKEN_SCOPES] });
+            // A closed card, or a vendor that is no longer the one that was asked, must not receive the token.
+            if (disposed || props.vendorId !== vendorAtClick) {
+                props.onMintFail();
+                return;
+            }
             props.onMinted({ id: made.id, token: made.token, expiresAt: made.expires_at > 0 ? made.expires_at : null });
         } catch (e) {
-            setFailed(plainError(e));
+            if (!disposed) setFailed(plainError(e));
+            props.onMintFail();
         } finally {
             flying = false;
-            setBusy(false);
+            if (!disposed) setBusy(false);
         }
     };
     return (
@@ -99,12 +118,29 @@ export function ConnectCard(props: {
 }): JSX.Element {
     const [chosen, setChosen] = createSignal(ASSISTANT_VENDORS[0].id);
     const vendor = () => ASSISTANT_VENDORS.find((v) => v.id === chosen()) ?? ASSISTANT_VENDORS[0];
-    // The minted answer lives in this signal only. Done, the two-minute timer, a vendor change, and the card or the
-    // section closing all drop it. Nothing else stores it.
+    // The minted answer lives in this signal only. Done, the two-minute timer, and the card or the section closing
+    // drop it. Nothing else stores it. The vendor control stays off while a request is out and while the token is up.
     const [minted, setMinted] = createSignal<MintedToken | null>(null);
+    const [minting, setMinting] = createSignal(false);
+    let closed = false;
+    onCleanup(() => {
+        closed = true;
+        // A mint still out must not leave the section thinking a token is on screen.
+        if (!minted()) props.onTokenShown?.(false);
+    });
+    const beginMint = () => {
+        setMinting(true);
+        props.onTokenShown?.(true);
+    };
+    const endMint = () => {
+        if (closed || minted()) return;
+        setMinting(false);
+        props.onTokenShown?.(false);
+    };
     const hold = (made: MintedToken) => {
         props.onMintedId?.(made.id);
         setMinted(made);
+        setMinting(false);
     };
     const clearToken = () => {
         setMinted(null);
@@ -115,8 +151,8 @@ export function ConnectCard(props: {
         props.onClose();
     };
     const pick = (id: string) => {
+        if (minted() || minting()) return;
         setChosen(id);
-        clearToken();
     };
     createEffect(() => {
         if (props.alive && !props.alive()) finish();
@@ -136,30 +172,40 @@ export function ConnectCard(props: {
                 ariaLabel={t("connectors.assistants.connect.which")}
                 options={ASSISTANT_VENDORS.map((v) => ({ value: v.id, label: v.name() }))}
                 value={chosen()}
+                disabled={minted() !== null || minting()}
                 onChange={pick}
             />
-            <Show when={!minted() ? vendor().tokenVendor : undefined}>
-                {(id) => <TokenMint vendorId={id()} onMinted={hold} />}
+            <Show when={!minted() ? vendor().tokenVendor : undefined} keyed>
+                {(id) => <TokenMint vendorId={id} onMinted={hold} onMintStart={beginMint} onMintFail={endMint} />}
             </Show>
+            <ConnectSteps vendor={vendor()} url={props.url} onClose={props.onClose} />
+        </section>
+    );
+}
+
+/** The marks, the steps, the address and Cancel. The token, when there is one, sits above this. */
+function ConnectSteps(props: { vendor: AssistantVendor; url: string; onClose: () => void }): JSX.Element {
+    return (
+        <>
             <div class="assistants-connect-marks">
-                <Show when={!vendor().verified}>
+                <Show when={!props.vendor.verified}>
                     <Pill tone="warn" title={t("connectors.assistants.connect.notYetTip")}>
                         {t("connectors.assistants.connect.notYet")}
                     </Pill>
                 </Show>
-                <Show when={vendor().publicOnly}>
+                <Show when={props.vendor.publicOnly}>
                     <Pill tone="neutral" title={t("connectors.assistants.connect.publicOnlyTip")}>
                         {t("connectors.assistants.connect.publicOnly")}
                     </Pill>
                 </Show>
             </div>
-            <p class="assistants-connect-steps">{vendor().steps()}</p>
+            <p class="assistants-connect-steps">{props.vendor.steps()}</p>
             <Address url={props.url} />
-            <Notice>{t("connectors.assistants.connect.leaves", { name: vendor().name() })}</Notice>
+            <Notice>{t("connectors.assistants.connect.leaves", { name: props.vendor.name() })}</Notice>
             <div class="assistants-actions">
-                <Show when={vendor().policyUrl}>
-                    <Button density="compact" icon="arrow-up-right-from-square" onClick={() => openLink(vendor().policyUrl)}>
-                        {t("connectors.assistants.connect.policy", { name: vendor().name() })}
+                <Show when={props.vendor.policyUrl}>
+                    <Button density="compact" icon="arrow-up-right-from-square" onClick={() => openLink(props.vendor.policyUrl)}>
+                        {t("connectors.assistants.connect.policy", { name: props.vendor.name() })}
                     </Button>
                 </Show>
                 <Button density="compact" onClick={() => props.onClose()}>
@@ -167,8 +213,8 @@ export function ConnectCard(props: {
                 </Button>
             </div>
             <p class="assistants-note" role="status">
-                {t("connectors.assistants.connect.waiting", { name: vendor().name() })}
+                {t("connectors.assistants.connect.waiting", { name: props.vendor.name() })}
             </p>
-        </section>
+        </>
     );
 }
