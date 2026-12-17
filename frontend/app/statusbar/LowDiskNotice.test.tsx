@@ -70,10 +70,10 @@ describe("LowDiskNotice", () => {
         expect(b.onDismiss).toHaveBeenCalledTimes(1);
     });
 
-    it("Open Storage dismisses it and opens the Audit pane", () => {
+    it("Open Storage dismisses it and opens Mind at Conversation history", () => {
         const { getByText, onDismiss } = mount("warn");
         fireEvent.click(getByText("Open Storage"));
         expect(onDismiss).toHaveBeenCalledTimes(1);
-        expect(h.opened).toEqual(["audit/storage"]);
+        expect(h.opened).toEqual(["memory/conversation-history"]);
     });
 });

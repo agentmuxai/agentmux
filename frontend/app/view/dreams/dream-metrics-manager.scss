@@ -10,6 +10,22 @@
     padding-inline: var(--space-3);
 }
 
+.metrics-manager--embedded {
+    padding-inline: 0;
+}
+
+.metrics-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding-bottom: var(--space-1-5);
+}
+
+.metrics-scroll {
+    overflow-x: auto;
+}
+
 .metrics-explainer,
 .metrics-counted {
     margin: 0;

@@ -728,7 +728,7 @@
               <button type="button" class="ui-button ui-tone-neutral">
                 "Open Storage"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "How much disk the recorded conversations, what you typed and the event history use, where they are kept and for how long. Opens the Audit pane's Storage section"
+          "How much disk the recorded conversations, what you typed and the event history use, where they are kept and for how long. Opens Mind's Conversation history tab"
     <div class="setting-row" id="setting-advanced.move_in">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

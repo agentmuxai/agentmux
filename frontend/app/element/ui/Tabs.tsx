@@ -132,6 +132,11 @@ export function tabbedPaneLayout(width: number, tabCount: number, labelsFrom?: n
     return width < (labelsFrom ?? tabCount * TAB_LABEL_MIN_WIDTH) ? "top-icons" : "top";
 }
 
+/** The width a TabbedPane needs to show every tab's full label, estimated from the label text. */
+export function labelsWidthOf(items: readonly { label: string }[]): number {
+    return items.reduce((total, item) => total + Math.max(TAB_LABEL_MIN_WIDTH, item.label.length * 8 + 56), 0);
+}
+
 export interface TabbedPaneProps<T extends string> {
     items: TabItem<T>[];
     value: T;
@@ -140,7 +145,7 @@ export interface TabbedPaneProps<T extends string> {
     idPrefix?: string;
     ariaLabel: string;
     density?: UiDensity;
-    /** Width below which the tabs show icons only. Default: `TAB_LABEL_MIN_WIDTH` per tab. */
+    /** Width below which the tabs show icons only. Default: the full width of their labels (`labelsWidthOf`). */
     labelsFrom?: number;
     class?: string;
     /** Extra class on the panel that holds the content. */
@@ -166,7 +171,7 @@ export function TabbedPane<T extends string>(props: TabbedPaneProps<T>): JSX.Ele
         if (!root || typeof ResizeObserver === "undefined") return;
         const observer = new ResizeObserver((entries) => {
             const width = entries[entries.length - 1].contentRect.width;
-            setLayout(tabbedPaneLayout(width, props.items.length, props.labelsFrom));
+            setLayout(tabbedPaneLayout(width, props.items.length, props.labelsFrom ?? labelsWidthOf(props.items)));
         });
         observer.observe(root);
         onCleanup(() => observer.disconnect());

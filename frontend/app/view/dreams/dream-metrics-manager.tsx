@@ -138,7 +138,8 @@ function MetricsLine(props: { row: MetricsRow; swarm?: boolean }): JSX.Element {
     );
 }
 
-export function DreamMetricsManager(): JSX.Element {
+/** The metrics table's state, load, sorting and row rendering helpers. */
+function createMetricsState() {
     const [days, setDays] = createSignal<Window>(30);
     const [answer, setAnswer] = createSignal<MetricsAnswer | null>(null);
     const [loading, setLoading] = createSignal(true);
@@ -180,34 +181,43 @@ export function DreamMetricsManager(): JSX.Element {
         const at = answer()?.taken_at_ms;
         return at ? t("memory.metrics.counted", { when: new Date(at).toLocaleString(formatLocale()) }) : "";
     };
+    return { days, setDays, loading, error, load, rows, sortBy, arrow, counted };
+}
 
-    return (
-        <PaneBody class="metrics-manager">
-            <SectionHeader title={t("memory.metrics.title")} count={rows()?.agents.length}>
-                <SegmentedControl
-                    density="compact"
-                    ariaLabel={t("memory.metrics.window")}
-                    value={String(days())}
-                    options={WINDOWS.map((w) => ({ value: String(w), label: t(`memory.metrics.window${w}`) }))}
-                    onChange={(v) => {
-                        const w = Number(v);
-                        if (!isWindow(w)) return;
-                        setDays(w);
-                        void load(w, false);
-                    }}
-                />
-                <Button density="compact" busy={loading()} title={t("memory.metrics.refreshTip")} onClick={() => load(days(), true)}>
-                    {t("memory.metrics.refresh")}
-                </Button>
-            </SectionHeader>
-            <p class="metrics-explainer">{t("memory.metrics.explainer")}</p>
+export function DreamMetricsManager(props: { embedded?: boolean } = {}): JSX.Element {
+    const { days, setDays, loading, error, load, rows, sortBy, arrow, counted } = createMetricsState();
+
+    const controls = (
+        <>
+            <SegmentedControl
+                density="compact"
+                ariaLabel={t("memory.metrics.window")}
+                value={String(days())}
+                options={WINDOWS.map((w) => ({ value: String(w), label: t(`memory.metrics.window${w}`) }))}
+                onChange={(v) => {
+                    const w = Number(v);
+                    if (!isWindow(w)) return;
+                    setDays(w);
+                    void load(w, false);
+                }}
+            />
+            <Button density="compact" busy={loading()} title={t("memory.metrics.refreshTip")} onClick={() => load(days(), true)}>
+                {t("memory.metrics.refresh")}
+            </Button>
+        </>
+    );
+    const content = (embedded: boolean) => (
+        <>
+            <Show when={!embedded}>
+                <p class="metrics-explainer">{t("memory.metrics.explainer")}</p>
+            </Show>
             <Show when={counted()}>
                 <p class="metrics-counted">{counted()}</p>
             </Show>
             <Show when={error()}>
                 <Notice tone="danger">{t("memory.metrics.loadError", { error: error() })}</Notice>
             </Show>
-            <PaneScroll>
+            <div class="metrics-scroll">
                 <Show when={!loading() && !error() && rows()?.agents.length === 0}>
                     <EmptyState icon="chart-line">{t("memory.metrics.empty")}</EmptyState>
                 </Show>
@@ -233,7 +243,24 @@ export function DreamMetricsManager(): JSX.Element {
                         <For each={rows()!.agents}>{(row) => <MetricsLine row={row} />}</For>
                     </ul>
                 </Show>
-            </PaneScroll>
+            </div>
+        </>
+    );
+
+    if (props.embedded) {
+        return (
+            <div class="metrics-manager metrics-manager--embedded">
+                <div class="metrics-toolbar">{controls}</div>
+                {content(true)}
+            </div>
+        );
+    }
+    return (
+        <PaneBody class="metrics-manager">
+            <SectionHeader title={t("memory.metrics.title")} count={rows()?.agents.length}>
+                {controls}
+            </SectionHeader>
+            <PaneScroll>{content(false)}</PaneScroll>
         </PaneBody>
     );
 }

@@ -16,7 +16,7 @@ import { Field } from "./Field";
 import { NumberInput, Select, Switch, TextArea, TextInput } from "./inputs";
 import { SegmentedControl } from "./SegmentedControl";
 import { rovingTarget } from "./shared";
-import { TabbedPane, tabbedPaneLayout, tabTip, Tabs } from "./Tabs";
+import { labelsWidthOf, TabbedPane, tabbedPaneLayout, tabTip, Tabs } from "./Tabs";
 
 afterEach(() => {
     cleanup();
@@ -256,6 +256,20 @@ describe("TabbedPane", () => {
         expect(tabbedPaneLayout(783, 7)).toBe("top-icons");
         expect(tabbedPaneLayout(784, 7)).toBe("top");
         expect(tabbedPaneLayout(500, 4, 600)).toBe("top-icons");
+    });
+
+    it("keeps long tab labels from being clipped when a pane has room", () => {
+        const long = [
+            { label: "Skills" },
+            { label: "Workspace instructions" },
+            { label: "Agent memory" },
+            { label: "Dreams" },
+            { label: "Pollination" },
+            { label: "Conversation history" },
+        ];
+        expect(labelsWidthOf(long)).toBeGreaterThan(labelsWidthOf([{ label: "Skills" }, { label: "Dreams" }]));
+        expect(tabbedPaneLayout(1400, long.length, labelsWidthOf(long))).toBe("top");
+        expect(tabbedPaneLayout(900, long.length, labelsWidthOf(long))).toBe("top-icons");
     });
 
     it("labels its panel with the selected tab", () => {
