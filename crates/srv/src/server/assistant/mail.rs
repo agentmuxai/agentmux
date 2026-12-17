@@ -191,7 +191,7 @@ pub(crate) async fn reply_to_assistant(state: &AppState, caller_uid: &str, mut r
     if text.is_empty() || text.chars().count() > MAX_TEXT {
         return fail(format!("the message is required, at most {MAX_TEXT} characters"));
     }
-    if let Err(why) = super::outbound_scan::screen(text) {
+    if let Err(why) = super::outbound_scan::screen(text, &state.hostname) {
         return fail(format!("not sent: {why}"));
     }
     put_in_inbox(&id, text, agentmux_common::time::now_ms());

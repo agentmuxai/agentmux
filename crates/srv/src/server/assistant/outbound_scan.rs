@@ -24,13 +24,13 @@ const PATH: &str = "a path on this computer";
 const INTERNAL_SUFFIXES: [&str; 7] = [".local", ".internal", ".lan", ".corp", ".home", ".localdomain", ".intranet"];
 
 /// The kinds of private text in `text`, each once and in a fixed order; empty when it is clean.
-pub(super) fn find(text: &str) -> Vec<&'static str> {
-    find_with(text, &own_host_names())
+pub(super) fn find(text: &str, hostname: &str) -> Vec<&'static str> {
+    find_with(text, &own_host_names(hostname))
 }
 
 /// `Ok` when `text` may leave for a vendor, or the refusal to give whoever wrote it.
-pub(super) fn screen(text: &str) -> Result<(), String> {
-    let kinds = find(text);
+pub(super) fn screen(text: &str, hostname: &str) -> Result<(), String> {
+    let kinds = find(text, hostname);
     if kinds.is_empty() {
         Ok(())
     } else {
@@ -46,14 +46,21 @@ fn refusal(kinds: &[&str]) -> String {
     )
 }
 
-/// This computer's own name, which a text must not give away.
-fn own_host_names() -> Vec<String> {
-    ["COMPUTERNAME", "HOSTNAME"]
-        .iter()
-        .filter_map(|key| std::env::var(key).ok())
-        .map(|name| name.trim().to_ascii_lowercase())
-        .filter(|name| name.len() >= 3)
-        .collect()
+/// This computer's own name, which a text must not give away: the OS hostname srv reports (its short form too) and, where a
+/// shell set them, the usual environment variables.
+fn own_host_names(hostname: &str) -> Vec<String> {
+    let from_env = ["COMPUTERNAME", "HOSTNAME"].iter().filter_map(|key| std::env::var(key).ok());
+    let mut names: Vec<String> = Vec::new();
+    for full in std::iter::once(hostname.to_string()).chain(from_env) {
+        let full = full.trim().to_ascii_lowercase();
+        let short = full.split('.').next().unwrap_or("").to_string();
+        for name in [full, short] {
+            if name.len() >= 3 && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
 }
 
 fn find_with(text: &str, own_hosts: &[String]) -> Vec<&'static str> {
@@ -181,7 +188,7 @@ mod tests {
 
     #[test]
     fn screen_refuses_a_hit_and_names_only_its_kind() {
-        let why = screen("use ghp_abcdefghijklmnop1234567890 for it").unwrap_err();
+        let why = screen("use ghp_abcdefghijklmnop1234567890 for it", "").unwrap_err();
         assert!(why.starts_with("the text holds a secret or token."), "{why}");
         assert!(!why.contains("ghp_"), "{why}");
     }
@@ -204,6 +211,14 @@ mod tests {
         assert_eq!(kinds("see /Users/jo/work"), vec![PATH]);
         assert_eq!(kinds("see (/home/jo/work)"), vec![PATH]);
         assert_eq!(kinds("under .agentmux/agents"), vec![PATH]);
+    }
+
+    #[test]
+    fn this_computers_name_is_refused_from_the_os_hostname_and_its_short_form() {
+        assert!(screen("it ran on Narko.lan.example last night", "narko.lan.example").is_err());
+        assert!(screen("it ran on narko last night", "Narko.local").is_err(), "the short form of a dotted hostname");
+        assert!(screen("it ran on a build machine last night", "narko").is_ok());
+        assert_eq!(own_host_names("  ").iter().filter(|n| n.is_empty()).count(), 0, "no empty name is ever a match");
     }
 
     #[test]
