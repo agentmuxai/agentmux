@@ -11,6 +11,8 @@ import { createSignal, Show, type JSX } from "solid-js";
 import { Button, Notice, Pill, SegmentedControl } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { openLink } from "@/app/store/global";
+import { AssistantTokenOnce } from "./assistants-token-panel";
+import type { MintedToken } from "./assistants-token";
 import { ASSISTANT_VENDORS } from "./assistants-vendors";
 
 /** The address with its Copy button: shown on the card and, once an assistant is connected, under the list. */
@@ -36,12 +38,15 @@ export function Address(props: { url: string }): JSX.Element {
     );
 }
 
-export function ConnectCard(props: { url: string; onClose: () => void }): JSX.Element {
+export function ConnectCard(props: { url: string; onClose: () => void; minted?: MintedToken | null; onMintedDismiss?: () => void }): JSX.Element {
     const [chosen, setChosen] = createSignal(ASSISTANT_VENDORS[0].id);
     const vendor = () => ASSISTANT_VENDORS.find((v) => v.id === chosen()) ?? ASSISTANT_VENDORS[0];
     return (
         <section class="assistants-connect" aria-label={t("connectors.assistants.connect.title")}>
             <h3 class="assistants-connect-title">{t("connectors.assistants.connect.title")}</h3>
+            <Show when={props.minted}>
+                {(minted) => <AssistantTokenOnce token={minted().token} expiresAt={minted().expiresAt} onDismiss={() => props.onMintedDismiss?.()} />}
+            </Show>
             <SegmentedControl
                 ariaLabel={t("connectors.assistants.connect.which")}
                 options={ASSISTANT_VENDORS.map((v) => ({ value: v.id, label: v.name() }))}
