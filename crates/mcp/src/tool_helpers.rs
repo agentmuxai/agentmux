@@ -358,6 +358,15 @@ pub(crate) fn send_message_outcome(to: &str, result: &Value) -> Result<String> {
     delivery_failure(to, result)
 }
 
+/// What to add when srv left the `quote_of` off a message: the peer did not take it as a Jekt v2 envelope, which is the only way a quote travels.
+fn quote_note(result: &Value) -> &'static str {
+    if result.get("quote_left_off").and_then(|v| v.as_bool()) == Some(true) {
+        " Your quote_of did NOT travel: that machine took the message as version 1, so the words reach it only as your own claim (QUOTE=unattested), never as your person's."
+    } else {
+        ""
+    }
+}
+
 /// The reply to `success: true`, which is either a delivery or a message queued at the relay.
 fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
     // `success: true` spans two very different outcomes and the old
@@ -382,7 +391,7 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
         if result.get("deferred").and_then(|v| v.as_bool()) == Some(true) {
             return Ok(format!("{}{id}", deferred_delivery_text(to)));
         }
-        return Ok(format!("Delivered to {to} — injected into their running conversation.{id}"));
+        return Ok(format!("Delivered to {to} — injected into their running conversation.{}{id}", quote_note(result)));
     }
     // The relay accepts any name; it says when the target is not one of
     // the sender's own account's agents. An agent

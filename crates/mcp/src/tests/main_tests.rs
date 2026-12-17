@@ -350,6 +350,8 @@ fn send_message_outcome_reads_the_answer_in_a_fixed_order() {
     assert!(ok(json!({ "success": true, "held": true })).starts_with("QUEUED for Camper via the cloud relay"));
     // An empty id adds nothing.
     assert_eq!(ok(json!({ "success": true, "block_id": "b1", "request_id": "" })), "Delivered to Camper — injected into their running conversation.");
+    let said = ok(json!({ "success": true, "block_id": "b1", "request_id": "1-2-3", "quote_left_off": true }));
+    assert!(said.starts_with("Delivered to Camper") && said.contains("quote_of did NOT travel") && said.ends_with(" id=1-2-3"), "{said}");
     // `deferred` only counts with a receiving block.
     assert!(ok(json!({ "success": true, "deferred": true })).starts_with("QUEUED for Camper via the cloud relay"));
 
