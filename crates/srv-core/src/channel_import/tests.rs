@@ -175,7 +175,8 @@ fn a_providers_own_sign_in_is_left_to_sign_in_again_unless_a_copy_is_asked_for()
     let copied = dst_files.path().join("a1").join("claude").join("credentials.json");
     assert_eq!(std::fs::read_to_string(copied).unwrap(), "token-file");
     let stored: String = dst.store.query_row("SELECT secret_ref FROM db_accounts WHERE id = 'a1'", [], |r| r.get(0)).unwrap();
-    assert!(stored.contains(&*dst_files.path().to_string_lossy()), "the copy points at its own folder: {stored}");
+    let dir = serde_json::from_str::<serde_json::Value>(&stored).unwrap()["dir"].as_str().unwrap().to_string();
+    assert!(std::path::Path::new(&dir).starts_with(dst_files.path()), "the copy points at its own folder: {stored}");
 }
 
 #[test]
