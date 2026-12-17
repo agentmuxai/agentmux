@@ -1571,3 +1571,13 @@
     flex-wrap: wrap;
     gap: 0.25rem;
 }
+
+// A long label wraps at spaces inside its button instead of running past the pane (labels are up to 200 characters).
+.vault-review__row > button {
+    height: auto;
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: left;
+    white-space: normal;
+}
