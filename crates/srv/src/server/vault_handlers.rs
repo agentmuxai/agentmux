@@ -98,6 +98,11 @@ pub(crate) fn publish(state: &AppState) {
 pub(crate) fn publish_change(broker: &crate::backend::mps::Broker) {
     // A shared Vault's change is written into the sync log and offered to the person's other machines now.
     super::remote_ops::sync_loop::wake();
+    publish_event(broker);
+}
+
+/// Tells every UI the Vault changed, without waking the sync loop: for what the loop itself changed.
+pub(crate) fn publish_event(broker: &crate::backend::mps::Broker) {
     let event = crate::backend::mps_events::VaultEvent {
         requests: requests::requests().list(),
         uses: crate::backend::vault::uses::uses().list(),
