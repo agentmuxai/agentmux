@@ -31,6 +31,8 @@ pub mod label {
     pub const PERSON: &str = "person";
     pub const AGENT: &str = "agent";
     pub const MEMORY: &str = "memory";
+    /// A note another agent offered (Pollination): carried as data, so a decision about it may cite it.
+    pub const OFFER: &str = "offer";
 }
 
 /// What an operation is marked with (the strings the Dreams pane shows).
@@ -100,10 +102,27 @@ pub struct Dropped {
     pub why: String,
 }
 
+/// What the model says about one offer another agent made (Pollination, spec §5.1): keep it as a new note, merge it into a
+/// note, or decline it. It carries no text: srv builds the note from the offer.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decision {
+    pub offer: String,
+    /// `keep`, `merge` or `decline`.
+    pub decision: String,
+    /// The new note's name (keep) or the note to merge into (merge).
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub ops: Vec<DreamOp>,
     pub dropped: Vec<Dropped>,
+    /// What the model said about the offers it was given, as it said it: `pollination_receive::settle` holds them to the rules.
+    pub decisions: Vec<Decision>,
     /// What the model said after its JSON object, cut to `MAX_NOTE_CHARS`. It is shown with the pass and used for nothing.
     pub note: String,
 }
@@ -112,6 +131,8 @@ pub struct Outcome {
 #[serde(deny_unknown_fields)]
 struct Answer {
     ops: Vec<Wanted>,
+    #[serde(default)]
+    offers: Vec<Decision>,
 }
 
 #[derive(Deserialize)]
@@ -313,7 +334,7 @@ pub fn validate(raw: &str, dream_id: &str, ctx: &Context) -> Result<Outcome, Str
     if answer.ops.len() > ctx.max_ops {
         return Err(format!("{} operations, at most {} allowed", answer.ops.len(), ctx.max_ops));
     }
-    let mut out = Outcome { note, ..Outcome::default() };
+    let mut out = Outcome { note, decisions: answer.offers, ..Outcome::default() };
     let mut touched: Vec<String> = Vec::new();
     for (index, w) in answer.ops.iter().enumerate() {
         match check_one(w, ctx, &touched) {
@@ -387,6 +408,30 @@ fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, S
         return Err("no change".into());
     }
     Ok(build(w, ctx, base, &text, by_srv))
+}
+
+/// An operation srv built itself (a receiver keeping or merging an offer), held to the same rules as one the model wrote: names,
+/// protection, size, the flags on what it adds, and a quote of the offer as its evidence.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_built(
+    op: &str,
+    file: &str,
+    new_text: String,
+    reason: &str,
+    evidence_source: &str,
+    evidence_quote: &str,
+    ctx: &Context,
+    touched: &[String],
+) -> Result<DreamOp, String> {
+    let w = Wanted {
+        op: op.to_string(),
+        file: file.to_string(),
+        merged_from: Vec::new(),
+        new_text,
+        reason: reason.to_string(),
+        evidence: vec![Quote { source: evidence_source.to_string(), quote: evidence_quote.to_string() }],
+    };
+    check_one(&w, ctx, touched)
 }
 
 /// A merge of index files into an index file: srv writes its text (the union by link target), not the model.

@@ -219,3 +219,20 @@ fn a_source_is_told_what_became_of_its_offers_and_the_tab_reads_the_newest_first
     assert_eq!(s.offers_recent(10).unwrap().len(), 3);
     assert_eq!(s.offers_recent(10).unwrap()[0].source_agent, "else");
 }
+
+#[test]
+fn an_open_offer_is_tied_to_the_operation_that_carries_it_out_until_that_is_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    let o = placed(&s, &new_offer("src", "rcv", "p1", "A fact to keep.", NOW));
+    assert_eq!(s.offer_of_op("d9", "d9-op0").unwrap(), None);
+    assert!(s.offer_link(&o.id, "d9", "d9-op0").unwrap());
+    let got = s.offer_of_op("d9", "d9-op0").unwrap().unwrap();
+    assert_eq!((got.id.as_str(), got.state.as_str()), (o.id.as_str(), state::OFFERED));
+    // Linking does not decide it, and a decided offer is not linked again.
+    assert_eq!(s.offers_open_for("rcv", NOW + 1, RECEIVER_PASS_LIMIT).unwrap().len(), 1);
+    assert!(s.offer_move(&o.id, state::ACCEPTED, &Outcome::default(), NOW + 2).unwrap());
+    assert!(!s.offer_link(&o.id, "d10", "d10-op0").unwrap());
+    assert_eq!(s.offer_of_op("d9", "d9-op0").unwrap().unwrap().state, state::ACCEPTED);
+    assert!(!s.offer_link("nope", "d9", "d9-op1").unwrap());
+}

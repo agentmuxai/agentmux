@@ -152,6 +152,7 @@ pub fn enforce(files: &[MemoryFile], omitted: &[String], ops: Vec<DreamOp>) -> R
 /// `validate`'s outcome with the rules applied: a refused operation moves to `dropped` with why.
 pub fn apply_rules(outcome: Outcome, files: &[MemoryFile], omitted: &[String]) -> Result<Outcome, String> {
     let note = outcome.note;
+    let decisions = outcome.decisions;
     let mut dropped = outcome.dropped;
     let (ops, refused) = enforce(files, omitted, outcome.ops)?;
     for r in refused {
@@ -159,7 +160,7 @@ pub fn apply_rules(outcome: Outcome, files: &[MemoryFile], omitted: &[String]) -
         dropped.push(Dropped { index, why: r.why });
     }
     dropped.sort_by_key(|d| d.index);
-    Ok(Outcome { ops, dropped, note })
+    Ok(Outcome { ops, dropped, note, decisions })
 }
 
 #[cfg(test)]

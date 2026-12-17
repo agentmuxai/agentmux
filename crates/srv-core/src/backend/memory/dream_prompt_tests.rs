@@ -14,7 +14,7 @@ fn session(label: &'static str, name: &str, text: &str) -> Source {
 }
 
 fn input<'a>(files: &'a [MemoryFile], sessions: &'a [Source], protected: &'a [String]) -> Input<'a> {
-    Input { dream_id: "d1", memory_kind: "personal", files, sessions, protected, lessons: false }
+    Input { dream_id: "d1", memory_kind: "personal", files, sessions, protected, lessons: false, offers: &[] }
 }
 
 #[test]

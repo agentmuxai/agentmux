@@ -158,7 +158,7 @@ fn the_lines_a_change_took_away_are_listed() {
 fn a_refused_operation_moves_to_dropped_with_its_place_in_the_answer() {
     let m = memory();
     let remove = op_of("d9-op2", op::REMOVE, &m.older.name, &[], Some(&m.older), "");
-    let outcome = Outcome { ops: vec![remove], dropped: vec![Dropped { index: 0, why: "no change".into() }], note: "all clean".into() };
+    let outcome = Outcome { ops: vec![remove], dropped: vec![Dropped { index: 0, why: "no change".into() }], note: "all clean".into(), ..Default::default() };
     let out = apply_rules(outcome, &m.files, &[]).unwrap();
     assert!(out.ops.is_empty());
     assert_eq!(out.note, "all clean");

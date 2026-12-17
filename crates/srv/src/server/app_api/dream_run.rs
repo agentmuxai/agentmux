@@ -469,6 +469,8 @@ where
         },
         max_file_bytes: crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize,
         lessons,
+        offers: &[],
+        today: "",
     };
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let agent = dream.agent_id.clone();

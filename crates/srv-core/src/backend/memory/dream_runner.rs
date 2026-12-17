@@ -28,7 +28,9 @@ use super::dream_check::{self, Verdict};
 use super::dream_invariants;
 use super::dream_prompt::{self, Built, Caps, Input, Refused};
 use super::dream_proposal::{self, Context, MemoryFile, Source};
+use super::pollination_receive::{self, Offered, Settled, Verb};
 use crate::backend::storage::dreams::{state, verdict, DreamResult, OpCheck};
+use crate::backend::storage::pollination_offers::{state as offer_state, Outcome as OfferOutcome};
 use crate::backend::storage::store::Store;
 
 /// What the model call returned.
@@ -74,6 +76,11 @@ pub struct Pass<'a> {
     pub max_file_bytes: usize,
     /// A lessons pass (spec §5.6): the sessions are places the history layer picked, and only adds and rewrites are allowed.
     pub lessons: bool,
+    /// The open offers other agents made this agent (Pollination), oldest first, at most eight; empty when there are none or the
+    /// feature is off. The pass decides them and srv writes what it decides.
+    pub offers: &'a [Offered<'a>],
+    /// Today's date, as srv writes it on a note it keeps from an offer.
+    pub today: &'a str,
 }
 
 /// Where the dream is when `run` returns.
@@ -195,6 +202,7 @@ where
         sessions: pass.sessions,
         protected: pass.protected,
         lessons: pass.lessons,
+        offers: pass.offers,
     };
     let built = match dream_prompt::build(&input, &pass.caps) {
         Ok(b) => b,
@@ -235,28 +243,13 @@ where
 
     let omitted: Vec<String> =
         pass.files.iter().filter(|f| !built.included.iter().any(|i| i.name == f.name)).map(|f| f.name.clone()).collect();
-    let ctx = Context {
-        files: &built.included,
-        omitted: &omitted,
-        sources: &built.sources,
-        protected: pass.protected,
-        max_file_bytes: pass.max_file_bytes,
-        max_ops: pass.caps.max_ops,
-        lessons: pass.lessons,
-        global: pass.memory_kind == crate::backend::storage::dreams::memory_kind::GLOBAL,
-    };
-    let checked = dream_proposal::validate(&answer.text, pass.dream_id, &ctx)
-        .and_then(|outcome| dream_invariants::apply_rules(outcome, &built.included, &omitted));
-    let mut caps_hit = built.caps_hit.clone();
-    if let Ok(o) = &checked {
-        caps_hit.extend(o.dropped.iter().map(|d| format!("operation {} dropped: {}", d.index, d.why)));
-        if !o.note.trim().is_empty() {
-            caps_hit.push(format!("the model also said: {}", o.note.chars().take(300).collect::<String>()));
-        }
+    let judged = judge(pass, &built, &omitted, &answer.text);
+    record_result(store, pass.dream_id, &built, &judged.caps_hit, &answer)?;
+    if judged.checked.is_ok() {
+        record_settled(store, pass.dream_id, &judged.settled, now_ms)?;
     }
-    record_result(store, pass.dream_id, &built, &caps_hit, &answer)?;
 
-    match checked {
+    match judged.checked {
         Err(why) => {
             let why = format!("the answer was refused: {why}");
             finish(store, pass.dream_id, state::FAILED, &why, now_ms)?;
@@ -279,6 +272,83 @@ where
             }
         },
     }
+}
+
+/// What an answer came to once it was held to the rules.
+struct Judged {
+    /// The checked proposal, or why the whole answer was refused.
+    checked: Result<dream_proposal::Outcome, String>,
+    /// What was decided about the offers the pass carried.
+    settled: Vec<Settled>,
+    /// What the entry says: what the input cap left out, what a rule dropped, the offers not decided, what the model also said.
+    caps_hit: Vec<String>,
+}
+
+/// Hold the model's answer to the rules. What the model said about the offers it was shown is held to them too: srv builds the
+/// notes for a keep or a merge and they go through the same checks as the model's own operations; a decline changes no note.
+fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) -> Judged {
+    let ctx = Context {
+        files: &built.included,
+        omitted,
+        sources: &built.sources,
+        protected: pass.protected,
+        max_file_bytes: pass.max_file_bytes,
+        max_ops: pass.caps.max_ops,
+        lessons: pass.lessons,
+        global: pass.memory_kind == crate::backend::storage::dreams::memory_kind::GLOBAL,
+    };
+    let carried: Vec<Offered<'_>> = pass.offers.iter().filter(|o| built.offers.iter().any(|id| id == o.id)).copied().collect();
+    let mut settled: Vec<Settled> = Vec::new();
+    let mut undecided: Vec<String> = Vec::new();
+    let checked = dream_proposal::validate(answer_text, pass.dream_id, &ctx)
+        .map(|mut outcome| {
+            if !carried.is_empty() {
+                let first = outcome.ops.len() + outcome.dropped.len();
+                let mut used: Vec<String> = Vec::new();
+                for o in &outcome.ops {
+                    used.push(o.filename.clone());
+                    used.extend(serde_json::from_str::<Vec<String>>(&o.merged_from).unwrap_or_default());
+                }
+                let s = pollination_receive::settle(&outcome.decisions, &carried, pass.today, pass.dream_id, first, &used, &ctx);
+                outcome.ops.extend(s.ops);
+                settled = s.settled;
+                undecided = s.dropped.into_iter().map(|(id, why)| format!("offer {id} not decided: {why}")).collect();
+            }
+            outcome
+        })
+        .and_then(|outcome| dream_invariants::apply_rules(outcome, &built.included, omitted));
+    let mut caps_hit = built.caps_hit.clone();
+    if let Ok(o) = &checked {
+        // A keep or a merge whose operation a rule then dropped is not decided: the offer stays open.
+        settled.retain(|s| match &s.op_id {
+            None => true,
+            Some(id) => o.ops.iter().any(|x| x.id == *id),
+        });
+        caps_hit.extend(o.dropped.iter().map(|d| format!("operation {} dropped: {}", d.index, d.why)));
+        caps_hit.extend(undecided);
+        if !o.note.trim().is_empty() {
+            caps_hit.push(format!("the model also said: {}", o.note.chars().take(300).collect::<String>()));
+        }
+    }
+    Judged { checked, settled, caps_hit }
+}
+
+/// Record what a pass decided about its offers: a decline is the offer's end (the source's next pass is told why); a keep or a
+/// merge is tied to the operation that carries it out, and the offer moves when that operation is applied.
+fn record_settled(store: &Store, dream_id: &str, settled: &[Settled], now_ms: i64) -> Result<(), String> {
+    for s in settled {
+        match (s.verb, &s.op_id) {
+            (Verb::Decline, _) => {
+                let outcome = OfferOutcome { reason: &s.reason, receiver_dream_id: dream_id, ..Default::default() };
+                store.offer_move(&s.offer_id, offer_state::DECLINED, &outcome, now_ms).map_err(|e| e.to_string())?;
+            }
+            (_, Some(op_id)) => {
+                store.offer_link(&s.offer_id, dream_id, op_id).map_err(|e| e.to_string())?;
+            }
+            (_, None) => {}
+        }
+    }
+    Ok(())
 }
 
 fn problems_json(v: &Verdict) -> String {
