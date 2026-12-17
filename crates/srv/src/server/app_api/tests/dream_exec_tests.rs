@@ -410,3 +410,79 @@ async fn a_flagged_operation_left_unchecked_in_review_mode_is_applied_by_the_per
     assert_eq!(dream_apply_impl(&state, "d1", "person", NOW).unwrap(), Ran::Done { steps: 5 });
     assert_eq!(dream_state(&state), dstate::APPLIED, "unchecked is not refused");
 }
+
+mod offers {
+    use super::*;
+    use crate::backend::storage::pollination_offers::{intent, kind, state as ostate, NewOffer, Placed};
+    use crate::server::app_api::dream_undo::dream_undo_op_impl;
+
+    /// An open offer to `AGENT`, tied to operation `o1` of dream `d1`.
+    fn tied_offer(state: &AppState) -> String {
+        let n = NewOffer {
+            source_agent: "src",
+            receiver_agent: AGENT,
+            source_note: "cache.md",
+            source_version: "v1",
+            text: "Clean the cache weekly.\n",
+            kind: kind::FACT,
+            intent: intent::SHARE,
+            reason: "fits",
+            source_dream_id: "sp1",
+            source_op_id: "",
+            now_ms: NOW,
+        };
+        let id = match state.id_store.offer_place(&n).unwrap() {
+            Placed::Placed(o) => o.id,
+            Placed::Refused(why) => panic!("refused: {why}"),
+        };
+        assert!(state.id_store.offer_link(&id, "d1", "o1").unwrap());
+        id
+    }
+
+    fn offer_state(state: &AppState, id: &str) -> String {
+        state.id_store.offer_get(id).unwrap().unwrap().state
+    }
+
+    #[tokio::test]
+    async fn applying_a_kept_offer_accepts_it_with_a_receipt_and_reverting_the_dream_undoes_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = state_with_agent(tmp.path());
+        seed(&state, &[("a.md", "A")]);
+        ready_dream(&state, vec![add("o1", "kept.md", "KEPT")]);
+        let id = tied_offer(&state);
+        assert_eq!(offer_state(&state, &id), ostate::OFFERED);
+        dream_apply_impl(&state, "d1", "person", NOW).unwrap();
+        let got = state.id_store.offer_get(&id).unwrap().unwrap();
+        assert_eq!(got.state, ostate::ACCEPTED);
+        assert_eq!(got.receipt, format!("kept.md:{}", content_hash("KEPT")));
+        dream_revert_impl(&state, "d1", "person", NOW).unwrap();
+        assert_eq!(offer_state(&state, &id), ostate::UNDONE);
+    }
+
+    #[tokio::test]
+    async fn a_merge_is_merged_and_one_operation_undone_alone_undoes_its_offer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = state_with_agent(tmp.path());
+        seed(&state, &[("a.md", "A")]);
+        ready_dream(&state, vec![rewrite("o1", "a.md", "A", "A and more")]);
+        let id = tied_offer(&state);
+        dream_apply_impl(&state, "d1", "person", NOW).unwrap();
+        assert_eq!(offer_state(&state, &id), ostate::MERGED);
+        dream_undo_op_impl(&state, "d1", "o1", false, "person", NOW).unwrap();
+        assert_eq!(offer_state(&state, &id), ostate::UNDONE);
+    }
+
+    #[tokio::test]
+    async fn an_operation_a_check_refused_never_accepts_its_offer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = state_with_agent(tmp.path());
+        seed(&state, &[("a.md", "A")]);
+        ready_dream(&state, vec![add("o1", "kept.md", "KEPT"), add("o2", "other.md", "OTHER")]);
+        let id = tied_offer(&state);
+        let refused = crate::backend::storage::dreams::OpCheck::refused("o1", "checker", "no", "[]", "m");
+        state.id_store.dream_checks_insert("d1", &[refused]).unwrap();
+        dream_apply_impl(&state, "d1", "person", NOW).unwrap();
+        assert_eq!(offer_state(&state, &id), ostate::OFFERED);
+        assert_eq!(read(&state, "kept.md"), None);
+    }
+}

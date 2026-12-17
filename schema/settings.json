@@ -1341,6 +1341,12 @@
           "description": "Agents whose Dreams passes wait for you even when Dreams apply on their own (the mode above): each of these agents' passes runs both checks and then waits with the checker's verdicts shown. List an agent by its id; it is set in Dreams, under how a dream is applied. Empty: none.",
           "x-section": "Agents"
         },
+        "pollination:enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let agents offer a note to the agent whose area it matches, and let that agent keep, merge or decline it in its next Dreams pass. A kept note is written by AgentMux under a line saying which agent reported it and that this agent has not checked it, and it is never passed on again. Nothing is deleted from the agent that offered it. Needs Dreams on. Off by default.",
+          "x-section": "Agents"
+        },
         "dreams:lessons": {
           "type": "boolean",
           "default": false,
