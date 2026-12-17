@@ -26,6 +26,7 @@ import { debounce, throttle } from "throttle-debounce";
 import { LayoutModel } from "./layoutModel";
 import { leavingForMs } from "./layoutClosing";
 import { markedGhostCarryMs } from "./layoutControlMark";
+import { isRestorePreview } from "./layoutRestorePreview";
 import { containerRectOf } from "./containerRect";
 import { computeMoveNode } from "./layoutTree";
 import { useNodeModel } from "./layoutModelHooks";
@@ -181,6 +182,7 @@ export function NodeBackdrops(props: { layoutModel: LayoutModel }) {
             <Show when={showMagnifiedBackdrop()}>
                 <div
                     class="magnified-node-backdrop"
+                    classList={{ "is-restoring": isRestorePreview(props.layoutModel) }}
                     onClick={() => {
                         props.layoutModel.magnifyNodeToggle(magnifiedNodeId());
                     }}
@@ -246,7 +248,7 @@ export const MagnifiedPaneOverlay = (props: { layoutModel: LayoutModel }) => {
     // SPEC_MAGNIFY_ZOOM_IMPLEMENTATION_2026-05-21.md.
     return (
         <Show when={magnifiedNode()}>
-            <div class="magnify-container" style={containerStyle()}>
+            <div class="magnify-container" classList={{ "is-restoring": isRestorePreview(props.layoutModel) }} style={containerStyle()}>
                 <div
                     class="magnify-pane"
                     ref={(el) => {

@@ -422,6 +422,15 @@
         z-index: var(--z-layout-magnified-backdrop);
     }
 
+    // The Restore click's own frame (layoutRestorePreview.ts): the maximized pane and its backdrop are not drawn, and every
+    // tile shows its frame with the loading logo, until the layout change that brings the panes back is made. Opacity, like
+    // the hidden tiles below: one compositor change, no style recalculation of what is inside.
+    .magnified-node-backdrop.is-restoring,
+    .magnify-container.is-restoring {
+        opacity: 0;
+        pointer-events: none;
+    }
+
     .ephemeral-node-backdrop {
         z-index: var(--z-layout-ephemeral-backdrop);
     }
