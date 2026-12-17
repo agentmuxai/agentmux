@@ -6,7 +6,8 @@
  * §4.4): `agent-search` for every occurrence in a mounted matching row and `agent-search-current` for those in the
  * current row, coloured in styles/_search.scss. A mounted row walks its text nodes after it renders and on every change
  * to them, finds the query with the same fold as the index (`toLowerCase`), and takes its ranges back when it
- * unmounts or the query changes. A match that spans nodes (a word split by emphasis) is not painted; the row is still
+ * unmounts or the query changes. Moving the pane's leaf (maximize, then restore) does not remount the row, so a
+ * change of parent paints the words again. A match that spans nodes (a word split by emphasis) is not painted; the row is still
  * counted and current. Where `CSS.highlights` is missing nothing is painted and the row treatment stands alone.
  */
 
@@ -115,7 +116,8 @@ export function createCurrentMatchReveal(root: () => HTMLElement | undefined, pa
 
 /**
  * Keep a mounted row's words painted while it matches. `isMatch` is the row's one boolean; the row's text can change
- * without a signal (markdown renders late, a tool opens), so a change under it repaints on the next frame.
+ * without a signal (markdown renders late, a tool opens), so a change under it repaints on the next frame. A parent
+ * change (the pane leaf moved for maximize or restore) repaints at once: the same ranges no longer paint.
  */
 export function createRowHighlights(
     root: () => HTMLElement | undefined,
@@ -130,15 +132,26 @@ export function createRowHighlights(
         const current = paint.currentId() === nodeId();
         let release = paintRanges(findRanges(el, needle), current);
         let frame = 0;
+        let parent = el.parentNode;
         const repaint = () => {
             frame = 0;
             release();
             release = paintRanges(findRanges(el, needle), current);
         };
-        const observer = new MutationObserver(() => {
-            if (!frame) frame = requestAnimationFrame(repaint);
+        const watch = { childList: true, subtree: true, characterData: true } as const;
+        const observer = new MutationObserver((records) => {
+            if (el.parentNode !== parent) {
+                observer.disconnect();
+                parent = el.parentNode;
+                observer.observe(el, watch);
+                if (parent) observer.observe(parent, { childList: true });
+                repaint();
+                return;
+            }
+            if (records.some((r) => r.target === el || el.contains(r.target)) && !frame) frame = requestAnimationFrame(repaint);
         });
-        observer.observe(el, { childList: true, subtree: true, characterData: true });
+        observer.observe(el, watch);
+        if (parent) observer.observe(parent, { childList: true });
         onCleanup(() => {
             observer.disconnect();
             if (frame) cancelAnimationFrame(frame);

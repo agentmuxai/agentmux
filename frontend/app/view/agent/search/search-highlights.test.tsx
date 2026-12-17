@@ -16,12 +16,20 @@ import { findRanges, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT, MAX_RANGES_PER_ROW, paint
 import { SearchPaintContext, type SearchPaint } from "./search-paint";
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 
-class FakeHighlight extends Set<Range> {}
+const painted: string[] = [];
+
+class FakeHighlight extends Set<Range> {
+    override add(range: Range): this {
+        painted.push(range.toString());
+        return super.add(range);
+    }
+}
 
 let registry: Map<string, FakeHighlight>;
 
 beforeEach(() => {
     registry = new Map();
+    painted.length = 0;
     vi.stubGlobal("CSS", { highlights: registry });
     vi.stubGlobal("Highlight", FakeHighlight);
 });
@@ -133,6 +141,26 @@ describe("a mounted row", () => {
         expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
         s.setSearched("");
         expect(registry.get(HIGHLIGHT_ALL)?.size).toBe(0);
+    });
+
+    it("paints the words again when the row is moved to another parent", async () => {
+        const s = mountRows([md("a", "alpha beta")]);
+        s.setMatches(new Set(["a"]));
+        s.setSearched("beta");
+        expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
+        painted.length = 0;
+        const row = s.utils.container.querySelector(".agent-document-row")!;
+        const slot = document.createElement("div");
+        document.body.append(slot);
+        slot.appendChild(row);
+        await Promise.resolve();
+        expect(painted).toEqual(["beta"]);
+        expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
+        painted.length = 0;
+        s.utils.container.appendChild(row);
+        await Promise.resolve();
+        expect(painted).toEqual(["beta"]);
+        slot.remove();
     });
 
     it("takes its ranges back when it unmounts", () => {
