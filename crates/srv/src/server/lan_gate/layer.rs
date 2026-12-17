@@ -185,7 +185,7 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
     }
     if let (Some(c), LanOrigin::Install(id)) = (&proven, &origin) {
         if c.state == PeerState::Account {
-            if let Some(key) = super::origin::install_key(&parts.headers, id) {
+            if let Some(key) = super::origin::account_install_key(&state, &parts.headers, id, agentmux_common::time::now_secs()) {
                 parts.extensions.insert(AccountInstallKey(key));
             }
         }
