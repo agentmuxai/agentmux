@@ -54,7 +54,9 @@ function show(n: NoticeView): void {
                       ? t("agentNotice.awsRefused")
                       : n.kind === "memorylimit"
                         ? t("agentNotice.memoryLimit")
-                        : n.headline,
+                        : n.kind === "exchangelimit"
+                          ? t("agentNotice.exchangeLimit")
+                          : n.headline,
             waits: false,
         });
         // A refused credential stays until srv says it works again (`cleared`) or the person dismisses it.

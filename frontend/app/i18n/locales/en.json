@@ -1914,6 +1914,7 @@
     "agentNotice.githubRefused": "GitHub access refused",
     "agentNotice.awsRefused": "AWS access refused",
     "agentNotice.memoryLimit": "Memory limit reached",
+    "agentNotice.exchangeLimit": "Messages between two agents stopped",
     "statusBar.hostPanel.thisComputer": "This computer",
     "statusBar.hostPanel.lan": "LAN",
     "statusBar.hostPanel.publish": "Publish to my devices",
