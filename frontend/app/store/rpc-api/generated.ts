@@ -73,6 +73,8 @@ import type { AskSideQuestionResult } from "@/types/rpc/AskSideQuestionResult";
 import type { AssistantActReq } from "@/types/rpc/AssistantActReq";
 import type { AssistantDone } from "@/types/rpc/AssistantDone";
 import type { AssistantList } from "@/types/rpc/AssistantList";
+import type { AssistantMintReq } from "@/types/rpc/AssistantMintReq";
+import type { AssistantMinted } from "@/types/rpc/AssistantMinted";
 import type { AssistantScopesReq } from "@/types/rpc/AssistantScopesReq";
 import type { AttachmentsCopyToWorkdirResult } from "@/types/rpc/AttachmentsCopyToWorkdirResult";
 import type { AttachmentsInfoResult } from "@/types/rpc/AttachmentsInfoResult";
@@ -1227,6 +1229,10 @@ export const GeneratedApi = {
   // command "assistantact"
   AssistantActCommand(client: RpcClient, data: AssistantActReq, opts?: RpcOpts): Promise<AssistantDone> {
     return client.rpcCall("assistantact", data, opts);
+  },
+  // command "assistantmint"
+  AssistantMintCommand(client: RpcClient, data: AssistantMintReq, opts?: RpcOpts): Promise<AssistantMinted> {
+    return client.rpcCall("assistantmint", data, opts);
   },
   // command "assistantscopes"
   AssistantScopesCommand(client: RpcClient, data: AssistantScopesReq, opts?: RpcOpts): Promise<AssistantDone> {
