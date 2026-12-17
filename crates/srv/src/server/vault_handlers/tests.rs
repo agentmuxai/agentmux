@@ -775,3 +775,22 @@ async fn the_notices_are_the_hosts_and_a_made_up_kind_is_refused() {
     let (s, _) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "notice_fine", "agent": "a", "entry_id": "e", "kind": "bogus" }))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+// What is worth the person's review is the window's: the host's token reaches it, the agent route does not, and the answer
+// names entries by id and label with the counts of each group.
+#[tokio::test]
+async fn the_review_is_the_hosts_and_answers_each_group_with_a_count() {
+    let app = app().await;
+    let ask = json!({ "op": "review" });
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[], ask.clone())).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = send(&app, post("/api/v1/vault", &[], ask.clone())).await;
+    assert_ne!(s, StatusCode::OK, "the agent route does not reach the review: {body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], ask)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    for group in ["expired", "refused", "no_site", "unused", "never_used", "proposals"] {
+        assert_eq!(body["data"][group]["count"], 0, "{group}: {body}");
+        assert!(body["data"][group]["entries"].is_array(), "{group}: {body}");
+    }
+    assert!(body["data"]["duplicates"]["groups"].is_array() && body["data"]["agent_changes"]["seqs"].is_array(), "{body}");
+}

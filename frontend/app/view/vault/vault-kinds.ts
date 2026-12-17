@@ -11,7 +11,7 @@ import type { PaneSections } from "@/app/store/pane-sections";
 import type { VaultSection } from "@/types/rpc/VaultSection";
 import { t } from "@/app/i18n/i18n";
 
-export type VaultPaneSection = VaultSection | "kept" | "activity" | "archived";
+export type VaultPaneSection = VaultSection | "kept" | "activity" | "archived" | "review";
 
 export interface VaultInput {
     name: string;
@@ -168,6 +168,7 @@ export const SECTION_LABELS: Record<VaultPaneSection, string> = {
     get kept() { return t("deeplinks.places.vault.kept"); },
     get activity() { return t("deeplinks.places.vault.activity"); },
     get archived() { return t("vaultKinds.archived"); },
+    get review() { return t("vaultKinds.review"); },
 };
 
 export function isVaultPaneSection(v: unknown): v is VaultPaneSection {
@@ -185,6 +186,7 @@ export const VAULT_SECTIONS: PaneSections<VaultPaneSection> = {
         { id: "notes", get label() { return SECTION_LABELS.notes; }, icon: "note-sticky" },
         { id: "kept", get label() { return SECTION_LABELS.kept; }, icon: "box-archive" },
         { id: "activity", get label() { return SECTION_LABELS.activity; }, icon: "list-check" },
+        { id: "review", get label() { return SECTION_LABELS.review; }, icon: "clipboard-check" },
     ],
 };
 
