@@ -13,6 +13,7 @@
  */
 
 import type { NotificationRow } from "@/types/rpc/NotificationRow";
+import { durableActionJson } from "./durable-action";
 
 /** The most rows that wait for srv. */
 export const MAX_QUEUED_ROWS = 50;
@@ -57,7 +58,7 @@ export function rowOf(n: NotificationType, nowMs: number): NotificationRow {
         text: n.message ?? "",
         message_key: n.messageKey ?? "",
         message_params: n.messageParams ? JSON.stringify(n.messageParams) : "",
-        action: "",
+        action: durableActionJson(n.durableAction),
         state: "unread",
     };
 }

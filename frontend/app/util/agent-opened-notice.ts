@@ -49,6 +49,7 @@ export async function handleAgentOpened(d: PaneAgentOpenedEvent | undefined, dep
         timestamp: new Date().toISOString(),
         type: "info",
         expiration: Date.now() + NOTICE_MS,
+        durableAction: { kind: "open-pane", blockId: d.block_id },
         actions: [{ label: t("browserPopups.show"), actionKey: `${id}:show` }],
     });
     return true;

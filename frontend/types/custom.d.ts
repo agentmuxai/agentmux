@@ -1376,6 +1376,9 @@ declare global {
         /** `false` keeps the toast out of the history of notifications (progress that goes when the work ends, a confirmation of
          *  the person's own click, a toast that only repeats a state another item keeps live). Absent, it is kept. */
         history?: boolean;
+        /** What the toast's button can still do from its row in the notifications history, described as data (the toast's own button
+         *  is a closure that goes with the toast). Absent for a button that only means something at the moment (an Undo). */
+        durableAction?: import("@/app/notification/durable-action").DurableAction;
         /** The area the toast comes from, shown as a small label in the history (`agents`, `vault`, `update`, `network`,
          *  `files`, `app`). Absent, `app`. */
         source?: string;

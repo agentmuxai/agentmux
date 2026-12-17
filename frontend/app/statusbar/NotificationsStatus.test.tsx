@@ -24,6 +24,12 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
+const d = vi.hoisted(() => ({ run: vi.fn(), panes: new Set<string>() }));
+vi.mock("@/app/notification/durable-action", async (orig) => ({
+    ...(await orig<typeof import("@/app/notification/durable-action")>()),
+    runDurableAction: (...a: unknown[]) => d.run(...a),
+}));
+vi.mock("./durable-lookup", () => ({ liveTargets: { paneExists: (id: string) => d.panes.has(id), agentExists: () => true } }));
 
 import { notificationsTip, NotificationsStatus } from "./NotificationsStatus";
 import { sourceLabel, whenText } from "./NotificationsPanel";
@@ -126,6 +132,18 @@ describe("the panel", () => {
         fireEvent.click(screen.getByText("Clear"));
         await vi.waitFor(() => expect(h.clear).toHaveBeenCalled());
         expect(screen.queryAllByTestId("notif-row")).toHaveLength(0);
+    });
+
+    it("shows a row's button while its target exists, runs it, reads the row and closes the panel", async () => {
+        d.panes.add("b1");
+        const act = JSON.stringify({ kind: "open-pane", blockId: "b1" });
+        await open([row("a", "info", "unread", { action: act }), row("b", "info", "unread", { action: JSON.stringify({ kind: "open-pane", blockId: "gone" }) })]);
+        const buttons = screen.getAllByText("Show");
+        expect(buttons).toHaveLength(1);
+        fireEvent.click(buttons[0]);
+        await vi.waitFor(() => expect(d.run).toHaveBeenCalledWith({ kind: "open-pane", blockId: "b1" }));
+        expect(h.markRead).toHaveBeenCalledWith({}, { ids: ["a"] });
+        expect(screen.queryByRole("dialog")).toBeNull();
     });
 
     it("says what the empty list means", async () => {
