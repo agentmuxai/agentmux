@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { canUndo, hasPointer, INTENTS, parseOffers, receiptFile, STATES, summary, type OfferRow } from "./pollination-model";
+import { canUndo, hasPointer, INTENTS, isWaiting, parseOffers, parseProposals, PROPOSAL_STATES, receiptFile, STATES, summary, type OfferRow } from "./pollination-model";
 
 function row(over: Partial<OfferRow> = {}): OfferRow {
     return {
@@ -61,5 +61,23 @@ describe("the tables", () => {
     it("name every state and intent srv writes, each once", () => {
         expect(STATES.map((s) => s.id)).toEqual(["offered", "accepted", "merged", "declined", "expired", "withdrawn", "undone"]);
         expect(INTENTS.map((i) => i.id)).toEqual(["share", "hand_over"]);
+    });
+});
+
+describe("proposed entries", () => {
+    it("reads what srv sent and leaves out what has no dream and operation", () => {
+        const rows = parseProposals({
+            proposals: [{ dream_id: "d1", op_id: "d1-op0", title: "T", text: "# T", reason: "why", state: "ready", created_at_ms: 5 }, { dream_id: "d2" }, null, {}],
+        });
+        expect(rows).toEqual([{ dream_id: "d1", op_id: "d1-op0", title: "T", text: "# T", reason: "why", state: "ready", created_at_ms: 5 }]);
+        expect(parseProposals(undefined)).toEqual([]);
+        expect(parseProposals({ proposals: "x" })).toEqual([]);
+    });
+
+    it("waits for the person only while its dream is ready", () => {
+        const p = parseProposals({ proposals: [{ dream_id: "d", op_id: "o", state: "ready" }] })[0];
+        expect(isWaiting(p)).toBe(true);
+        expect(isWaiting({ ...p, state: "applied" })).toBe(false);
+        expect(PROPOSAL_STATES.map((s) => s.id)).toEqual(["ready", "applied", "partly_applied", "rejected", "reverted"]);
     });
 });
