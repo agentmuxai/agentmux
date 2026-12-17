@@ -236,3 +236,29 @@ fn an_open_offer_is_tied_to_the_operation_that_carries_it_out_until_that_is_appl
     assert_eq!(s.offer_of_op("d9", "d9-op0").unwrap().unwrap().state, state::ACCEPTED);
     assert!(!s.offer_link("nope", "d9", "d9-op1").unwrap());
 }
+
+
+#[test]
+fn an_offer_tied_to_a_dream_still_to_be_decided_is_not_given_to_another_pass_until_that_dream_is_rejected() {
+    use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    let o = placed(&s, &new_offer("src", "rcv", "p1", "A fact to keep.", NOW));
+    for id in ["d1", "d2"] {
+        s.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, "rcv", trigger::PERSON, NOW)).unwrap();
+    }
+    for to in [dstate::RUNNING, dstate::READY] {
+        let from = if to == dstate::RUNNING { dstate::QUEUED } else { dstate::RUNNING };
+        assert!(s.dream_move("d1", from, to, "", "", NOW + 1).unwrap());
+    }
+    assert!(s.offer_link(&o.id, "d1", "d1-op0").unwrap());
+    // While d1 waits for a person, another pass is not handed the offer and cannot take its operation over.
+    assert!(s.offers_open_for("rcv", NOW + 2, RECEIVER_PASS_LIMIT).unwrap().is_empty());
+    assert!(!s.offer_link(&o.id, "d2", "d2-op0").unwrap());
+    assert_eq!(s.offer_of_op("d1", "d1-op0").unwrap().unwrap().id, o.id);
+    // The same pass may link it again; a rejected dream frees it.
+    assert!(s.offer_link(&o.id, "d1", "d1-op1").unwrap());
+    assert!(s.dream_move("d1", dstate::READY, dstate::REJECTED, "", "person", NOW + 3).unwrap());
+    assert_eq!(s.offers_open_for("rcv", NOW + 4, RECEIVER_PASS_LIMIT).unwrap().len(), 1);
+    assert!(s.offer_link(&o.id, "d2", "d2-op0").unwrap());
+}
