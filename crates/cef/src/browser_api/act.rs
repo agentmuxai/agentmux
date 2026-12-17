@@ -353,7 +353,11 @@ const COMMIT_INFO: &str = concat!(
   }
   const sub = ["formmethod", "formenctype", "formtarget", "name", "value"].map(a => this.getAttribute(a));
   const fingerprint = JSON.stringify([action, form ? [formGet("method"), formGet("enctype"), formGet("target")] : null, sub, this.outerHTML, link ? link.outerHTML : null, sent]);
-  return { committing, why, unreadable: !!unreadable, link: !!link, name, description, action, fields, fingerprint, secrets };
+  // A link that goes somewhere: not an anchor the page gives a button's role, and not one whose href is only a
+  // fragment (\x23) or a javascript: address, which is how a console draws a button.
+  const hrefAttr = link ? String(Element.prototype.getAttribute.call(link, "href") || "").trim() : "";
+  const goes = !!link && !buttonLike && !/^(javascript:|\x23)/i.test(hrefAttr);
+  return { committing, why, unreadable: !!unreadable, link: goes, name, description, action, fields, fingerprint, secrets };
 }"#
 );
 
@@ -1267,7 +1271,8 @@ mod tests {
         assert!(COMMIT_INFO.contains("}, axName);"), "the accessible name reaches the rule");
         assert!(COMMIT_INFO.trim_end().ends_with('}'));
         // check_click reads whether the click is a link, for a site where every other click asks.
-        assert!(COMMIT_INFO.contains("unreadable: !!unreadable, link: !!link,"));
+        assert!(COMMIT_INFO.contains("unreadable: !!unreadable, link: goes,"));
+        assert!(COMMIT_INFO.contains("!!link && !buttonLike && !/^(javascript:|\\x23)/i.test(hrefAttr)"), "a button drawn as an anchor is not a link");
     }
 
     /// POST `body` to a local server with the set_files body limit and
