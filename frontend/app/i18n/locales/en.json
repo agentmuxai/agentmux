@@ -3465,6 +3465,8 @@
     "vault.sharing.syncInSync": "In sync, checked {{when}}",
     "vault.sharing.syncBehind.one": "{{count}} change from your other computers is still to come",
     "vault.sharing.syncBehind.other": "{{count}} changes from your other computers are still to come",
+    "vault.sharing.syncNoAgent": "This computer cannot share yet: it has no agent to sign its requests with. It starts when it has one.",
+    "vault.sharing.syncNoKey": "This computer cannot share yet: its Vault key could not be read. Open the Vault here once; if that does not help, the reason is in the log.",
     "vault.sharing.syncUnreachable": "Your other computers could not be reached, last tried {{when}}",
     "vault.sharing.refused.one": "{{count}} record from {{machine}} was refused: it does not match what this computer already holds of {{machine}}'s changes to {{name}}.",
     "vault.sharing.refused.other": "{{count}} records from {{machine}} were refused: they do not match what this computer already holds of {{machine}}'s changes to {{name}}.",

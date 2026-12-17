@@ -55,11 +55,15 @@ fn a_round_that_took_something_is_looked_at_again_so_it_goes_on_to_the_others() 
 #[test]
 fn a_peer_that_did_not_finish_is_left_alone_until_its_retry_time() {
     let now = Instant::now();
-    for ended in [Ended::Unreachable("no route".into()), Ended::PeerIdle, Ended::NotAMemberThere, Ended::Distrusted("x".into()), Ended::Failed("x".into())] {
+    for ended in [Ended::Unreachable("no route".into()), Ended::NotAMemberThere, Ended::Distrusted("x".into()), Ended::Failed("x".into())] {
         let l = remember(&round(ended, 0), "f", now);
         assert!(!due(Some(&l), "g", now + RETRY - Duration::from_secs(1)), "even if this machine changed");
         assert!(due(Some(&l), "g", now + RETRY));
     }
+    // A peer that is not ready yet (its Vault key is not read) is asked again soon.
+    let l = remember(&round(Ended::PeerIdle, 0), "f", now);
+    assert!(!due(Some(&l), "g", now + RETRY_IDLE - Duration::from_secs(1)));
+    assert!(due(Some(&l), "g", now + RETRY_IDLE));
 }
 
 #[test]
