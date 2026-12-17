@@ -260,6 +260,12 @@ partial list.
 |---|---|---|---|---|
 | [`SPEC_AGENT_WAITING_AMBIENT_SOUND_2026_06_19`](SPEC_AGENT_WAITING_AMBIENT_SOUND_2026_06_19.md) | SPEC: Agent Waiting Ambient Sound | proposed | 2026-06-19 |  |
 
+### status bar
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_STATUS_BAR_SEPARATE_ITEMS_2026_12_17`](SPEC_STATUS_BAR_SEPARATE_ITEMS_2026_12_17.md) | Spec: each status-bar part is its own item, with its own panel | active | 2026-12-17 |  |
+
 ### themes
 
 | Spec | Title | Status | Date | Replaces / replaced by |

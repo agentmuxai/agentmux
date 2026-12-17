@@ -18,7 +18,7 @@ vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: 
 vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: (view: string) => open(view) }));
 vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rows: () => [] }) }));
 // The live Kanban count would start the board's feed; a test that wants tasks passes `tasks`.
-vi.mock("@/app/view/kanban/kanban-held", () => ({ useKanbanNeeds: () => () => 0 }));
+vi.mock("@/app/view/kanban/kanban-held", () => ({ useKanbanNeeds: () => () => 0, HeldTaskChip: () => null }));
 const goTo = vi.hoisted(() => vi.fn());
 vi.mock("@/app/notification/attention-go", () => ({ goToAttention: goTo, isParkedItem: (i: { blockId: string }) => i.blockId === "parked" }));
 vi.mock("@/app/notification/attention-list", () => ({ attentionItems: () => [], sharedAttentionRows: () => [], attentionTint: (hex?: string) => hex }));
@@ -85,9 +85,12 @@ const gone = (key: string, over: Partial<EndedAsk> = {}): EndedAsk => ({
 });
 
 describe("SummaryStatus", () => {
-    it("draws nothing while no agent runs and nothing waits", () => {
+    it("draws the agents item for stopped agents, and nothing else at zero", () => {
         const { container } = render(() => <SummaryStatus {...base} rows={() => [agent("a", "stopped"), agent("b", "error")]} />);
-        expect(container.querySelector(".status-summary")).toBeNull();
+        expect(part(container, "agents")?.textContent).toBe("2");
+        expect(part(container, "agents")?.getAttribute("data-tip")).toBe("2 agents");
+        expect(part(container, "asks")).toBeNull();
+        expect(container.querySelector(".status-summary__badge")).toBeNull();
     });
 
     // The summary is rebuilt on every refresh. A button drawn anew each time left a tip anchored to an element that was gone.
@@ -99,7 +102,7 @@ describe("SummaryStatus", () => {
         setRows([agent("a", "working"), agent("b", "working"), agent("c", "working")]);
         expect(part(container, "agents")).toBe(before);
         expect(before.textContent).toBe("3");
-        expect(before.getAttribute("data-tip")).toBe("3 agents are running");
+        expect(before.getAttribute("data-tip")).toBe("3 agents");
         // Same count, rebuilt inputs: still the one button.
         setRows([agent("a", "working"), agent("b", "working"), agent("c", "working")]);
         expect(part(container, "agents")).toBe(before);
@@ -112,20 +115,22 @@ describe("SummaryStatus", () => {
         expect(part(container, "signedout")?.getAttribute("data-tip")).toBe("1 agent is signed out");
         expect(part(container, "quota")?.textContent).toBe("2");
         expect(part(container, "quota")?.getAttribute("data-tip")).toBe("2 agents are out of quota");
-        // They wait on the person, so the one badge counts them and the narrow bar keeps the item.
-        expect(container.querySelector(".status-summary__badge")?.textContent).toBe("3");
-        expect(container.querySelector(".status-summary")?.hasAttribute("data-core")).toBe(true);
+        expect(container.querySelector(".status-summary__badge")).toBeNull();
+        expect(container.querySelector("[data-core]")).toBeNull();
     });
 
-    it("lists a signed-out agent and one out of quota with a button to its pane, and the part that was clicked first", () => {
+    it("opens only the part that was clicked, with that part's row and its button", () => {
         const { container } = render(() => <SummaryStatus {...base} rows={() => [agent("a", "signed_out"), agent("b", "limited")]} tasks={() => 1} />);
         fireEvent.click(part(container, "quota")!);
-        const list = screen.getByRole("dialog", { name: "Waiting on you" });
-        expect(within(list).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Out of quota", "Signed out", "Tasks"]);
-        expect(within(list).getByText("needs you to sign in again")).toBeTruthy();
-        expect(within(list).getByText("is out of quota")).toBeTruthy();
-        fireEvent.click(within(list).getByRole("button", { name: "Go to a" }));
-        expect(goTo).toHaveBeenCalledWith(expect.objectContaining({ blockId: "a", agentId: "a" }));
+        const quota = screen.getByRole("dialog", { name: "Out of quota" });
+        expect(within(quota).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Out of quota"]);
+        expect(within(quota).queryByText("needs you to sign in again")).toBeNull();
+        expect(within(quota).getByText("is out of quota")).toBeTruthy();
+        fireEvent.click(within(quota).getByRole("button", { name: "Go to b" }));
+        expect(goTo).toHaveBeenCalledWith(expect.objectContaining({ blockId: "b", agentId: "b" }));
+        fireEvent.click(part(container, "signedout")!);
+        const signedOut = screen.getByRole("dialog", { name: "Signed out" });
+        expect(within(signedOut).getByText("needs you to sign in again")).toBeTruthy();
     });
 
     it("shows the stopped agents that have messages waiting, lists each with its count, and opens the Swarm from its button", () => {
@@ -137,7 +142,7 @@ describe("SummaryStatus", () => {
         expect(part(container, "held")?.textContent).toBe("1");
         expect(part(container, "held")?.getAttribute("data-tip")).toBe("1 stopped agent has messages waiting");
         fireEvent.click(part(container, "held")!);
-        const list = screen.getByRole("dialog", { name: "Waiting on you" });
+        const list = screen.getByRole("dialog", { name: "Messages waiting" });
         expect(within(list).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Messages waiting"]);
         expect(within(list).getByText("Korp")).toBeTruthy();
         expect(within(list).getByText("has 3 messages waiting: it is not running")).toBeTruthy();
@@ -149,7 +154,7 @@ describe("SummaryStatus", () => {
     it("opens the list, not the Swarm, when only an agent out of quota waits", () => {
         const { container } = render(() => <SummaryStatus {...base} rows={() => [agent("b", "limited")]} />);
         fireEvent.click(part(container, "quota")!);
-        expect(screen.getByRole("dialog", { name: "Waiting on you" })).toBeTruthy();
+        expect(screen.getByRole("dialog", { name: "Out of quota" })).toBeTruthy();
         expect(open).not.toHaveBeenCalled();
     });
 
@@ -169,10 +174,9 @@ describe("SummaryStatus", () => {
         expect(part(container, "vault")?.getAttribute("data-tip")).toBe("2 Vault requests wait on you");
         expect(part(container, "browser")?.getAttribute("data-tip")).toBe("1 browser pane needs you");
         expect(part(container, "tasks")?.getAttribute("data-tip")).toBe("4 Kanban tasks need you");
-        expect(container.querySelector(".status-summary")?.getAttribute("aria-label")).toBe(
-            "2 agents are running, 2 agents ask you something, 1 browser pane needs you, 2 Vault requests wait on you, 4 Kanban tasks need you. Click to see who"
-        );
-        expect(container.querySelector(".status-summary__badge")?.textContent).toBe("9");
+        expect(part(container, "agents")?.getAttribute("aria-label")).toBe("2 agents");
+        expect(part(container, "asks")?.getAttribute("aria-label")).toBe("2 agents ask you something");
+        expect(container.querySelector(".status-summary__badge")).toBeNull();
     });
 
     it("follows the rows, and goes with the last agent", () => {
@@ -182,36 +186,44 @@ describe("SummaryStatus", () => {
         expect(part(container, "asks")).toBeNull();
         expect(container.querySelector(".status-summary__badge")).toBeNull();
         setRows([]);
-        expect(container.querySelector(".status-summary")).toBeNull();
+        expect(part(container, "agents")?.textContent).toBe("0");
+        expect(part(container, "agents")?.getAttribute("data-tip")).toBe("There are no agents.");
     });
 
-    it("opens the Swarm on a click while nothing waits", () => {
+    it("opens the agents panel on a click while nothing waits, and the Swarm from that panel", () => {
         const { container } = render(() => <SummaryStatus {...base} rows={() => [agent("a", "working")]} />);
         fireEvent.click(part(container, "agents")!);
+        const list = screen.getByRole("dialog", { name: "Agents" });
+        expect(open).not.toHaveBeenCalled();
+        fireEvent.click(within(list).getByRole("button", { name: "Open the Swarm" }));
         expect(open).toHaveBeenCalledWith("swarm");
         expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("lists a stopped agent, and a waiting one first", () => {
+        const { container } = render(() => <SummaryStatus {...base} rows={() => [agent("quiet", "stopped"), agent("hot", "signed_out")]} />);
+        fireEvent.click(part(container, "agents")!);
+        const ids = [...screen.getByRole("dialog", { name: "Agents" }).querySelectorAll("[data-agent]")].map((el) => el.getAttribute("data-agent"));
+        expect(ids).toEqual(["hot", "quiet"]);
+        expect(screen.getByRole("dialog").querySelector("[data-agent='hot']")?.hasAttribute("data-waiting")).toBe(true);
+        expect(screen.getByRole("dialog").querySelector("[data-agent='quiet']")?.hasAttribute("data-waiting")).toBe(false);
     });
 
     it("stays while only a Vault request or a task waits, with no agent running", () => {
         const { container } = render(() => <SummaryStatus {...base} uses={() => [use("u1")]} tasks={() => 2} />);
         expect(container.querySelector(".status-summary")).not.toBeNull();
-        expect(part(container, "agents")).toBeNull();
+        expect(part(container, "agents")?.textContent).toBe("0");
         expect(part(container, "vault")?.textContent).toBe("1");
         expect(part(container, "tasks")?.textContent).toBe("2");
     });
 
-    it("marks an item that has an ask, a browser wait or a Vault request, so a narrow bar sheds the tasks only while one is left", () => {
-        const group = (c: HTMLElement) => c.querySelector(".status-summary") as HTMLElement;
+    it("draws no shared badge, so a wait and the agents item are separate buttons", () => {
         const a = render(() => <SummaryStatus {...base} items={() => [item("q1")]} tasks={() => 2} />);
-        expect(group(a.container).hasAttribute("data-core")).toBe(true);
-        cleanup();
-        const b = render(() => <SummaryStatus {...base} uses={() => [use("u1")]} />);
-        expect(group(b.container).hasAttribute("data-core")).toBe(true);
-        cleanup();
-        // Tasks alone, or with agents running: no core, so the badge takes over from tier 3 and the item is never blank.
-        const c = render(() => <SummaryStatus {...base} rows={() => [agent("a", "working")]} tasks={() => 2} />);
-        expect(group(c.container).hasAttribute("data-core")).toBe(false);
-        expect(c.container.querySelector(".status-summary__badge")?.textContent).toBe("2");
+        expect(a.container.querySelector(".status-summary__badge")).toBeNull();
+        expect(a.container.querySelector("[data-core]")).toBeNull();
+        expect(part(a.container, "asks")?.textContent).toBe("1");
+        expect(part(a.container, "tasks")?.textContent).toBe("2");
+        expect(part(a.container, "agents")?.textContent).toBe("0");
     });
 
     it("keeps counting when the Vault's store has no list yet: a reply that leaves one out does not stop it", () => {
@@ -221,12 +233,10 @@ describe("SummaryStatus", () => {
         expect(part(container, "vault")).toBeNull();
     });
 
-    it("keeps the one badge to the operator while a Vault request waits, as its part is", () => {
+    it("keeps only the Vault item to the operator, so an ask does not hide its own count", () => {
         const a = render(() => <SummaryStatus {...base} items={() => [item("q1")]} uses={() => [use("u1")]} />);
-        expect(a.container.querySelector(".status-summary__badge")?.hasAttribute("data-operator-only")).toBe(true);
-        cleanup();
-        const b = render(() => <SummaryStatus {...base} items={() => [item("q1")]} />);
-        expect(b.container.querySelector(".status-summary__badge")?.hasAttribute("data-operator-only")).toBe(false);
+        expect(part(a.container, "vault")?.hasAttribute("data-operator-only")).toBe(true);
+        expect(part(a.container, "asks")?.hasAttribute("data-operator-only")).toBe(false);
     });
 
     it("keeps the Vault part to the operator: a widget cannot read or click it", () => {
@@ -246,33 +256,38 @@ describe("SummaryStatus", () => {
                 />
             ));
             fireEvent.click(part(container, "asks")!);
-            const list = screen.getByRole("dialog", { name: "Waiting on you" });
-            expect(within(list).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Asks", "Vault", "Tasks"]);
-            expect(within(list).getByText("Korp")).toBeTruthy();
-            expect(within(list).getByText("asks to approve a Bash call")).toBeTruthy();
-            expect(within(list).getByText("asks you a question (in another window)")).toBeTruthy();
-            expect(within(list).getByText("Clare")).toBeTruthy();
-            expect(within(list).getByText("asks to use Deploy key")).toBeTruthy();
-            expect(within(list).getByText("3 tasks need you")).toBeTruthy();
-            expect(within(list).getAllByText(/1? ?min/).length).toBeGreaterThan(0);
+            const asks = screen.getByRole("dialog", { name: "Asks" });
+            expect(within(asks).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Asks"]);
+            expect(within(asks).getByText("Korp")).toBeTruthy();
+            expect(within(asks).getByText("asks to approve a Bash call")).toBeTruthy();
+            expect(within(asks).getByText("asks you a question (in another window)")).toBeTruthy();
+            expect(within(asks).queryByText("Clare")).toBeNull();
+            expect(within(asks).queryByRole("button", { name: "Open the Swarm" })).toBeNull();
+            expect(within(asks).getAllByText(/1? ?min/).length).toBeGreaterThan(0);
+            fireEvent.click(part(container, "asks")!);
+            fireEvent.click(part(container, "vault")!);
+            const vault = screen.getByRole("dialog", { name: "Vault" });
+            expect(within(vault).getByText("Clare")).toBeTruthy();
+            expect(within(vault).getByText("asks to use Deploy key")).toBeTruthy();
+            fireEvent.click(part(container, "vault")!);
+            fireEvent.click(part(container, "tasks")!);
+            expect(within(screen.getByRole("dialog", { name: "Tasks" })).getByText("3 tasks need you")).toBeTruthy();
         });
 
         it("keeps the Vault's rows to the operator too: their agents, entries and Answer buttons are not for a widget to read or click", () => {
             const { container } = render(() => <SummaryStatus {...base} items={() => [item("b1")]} uses={() => [use("u1")]} />);
             fireEvent.click(part(container, "vault")!);
-            const list = screen.getByRole("dialog");
+            const list = screen.getByRole("dialog", { name: "Vault" });
             const sections = [...list.querySelectorAll("section")];
-            expect(sections.map((x) => [x.getAttribute("aria-label"), x.hasAttribute("data-operator-only")])).toEqual([
-                ["Vault", true],
-                ["Asks", false],
-            ]);
+            expect(sections.map((x) => [x.getAttribute("aria-label"), x.hasAttribute("data-operator-only")])).toEqual([["Vault", true]]);
             expect(within(sections[0] as HTMLElement).getByText("asks to use Token")).toBeTruthy();
+            expect(within(list).queryByText("asks you a question")).toBeNull();
         });
 
-        it("lists the part that was clicked first", () => {
+        it("opens only the Vault when that item is clicked", () => {
             const { container } = render(() => <SummaryStatus {...base} items={() => [item("b1")]} uses={() => [use("u1")]} tasks={() => 1} />);
             fireEvent.click(part(container, "vault")!);
-            expect(within(screen.getByRole("dialog")).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Vault", "Asks", "Tasks"]);
+            expect(within(screen.getByRole("dialog", { name: "Vault" })).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Vault"]);
         });
 
         it("takes the person to the pane from its row and closes the list", () => {
@@ -315,9 +330,10 @@ describe("SummaryStatus", () => {
             expect(openSettingsAt).toHaveBeenCalledWith("widgets");
         });
 
-        it("opens the Swarm from its footer", () => {
-            const { container } = render(() => <SummaryStatus {...base} items={() => [item("b1")]} />);
-            fireEvent.click(part(container, "asks")!);
+        it("opens the Swarm from the agents panel, including when the count is zero", () => {
+            const { container } = render(() => <SummaryStatus {...base} />);
+            fireEvent.click(part(container, "agents")!);
+            expect(screen.getByText("There are no agents.")).toBeTruthy();
             fireEvent.click(screen.getByRole("button", { name: "Open the Swarm" }));
             expect(open).toHaveBeenCalledWith("swarm");
             expect(screen.queryByRole("dialog")).toBeNull();
@@ -412,9 +428,9 @@ describe("SummaryStatus", () => {
             expect(container.querySelector(".status-summary__badge"), "nothing waits, so no badge").toBeNull();
         });
 
-        it("leaves the bar to what waits: the part is not drawn while anything waits", () => {
+        it("stays in the bar while an ask waits, and is not that ask", () => {
             const { container } = render(() => <SummaryStatus {...base} items={() => [item("q1")]} ended={() => [gone("a")]} />);
-            expect(part(container, "ended")).toBeNull();
+            expect(part(container, "ended")?.textContent).toBe("1");
             expect(part(container, "asks")?.textContent).toBe("1");
         });
 
@@ -423,23 +439,25 @@ describe("SummaryStatus", () => {
                 <SummaryStatus {...base} ended={() => [gone("a"), gone("b", { name: "Clare", what: "asks you to confirm", how: "closed", since: Date.now() - 20_000, endedAt: Date.now() - 12_000 })]} />
             ));
             fireEvent.click(part(container, "ended")!);
-            const list = screen.getByRole("dialog", { name: "Waiting on you" });
-            expect(within(list).getByText("Nothing waits on you.")).toBeTruthy();
+            const list = screen.getByRole("dialog", { name: "Recently ended" });
+            expect(within(list).queryByText("Nothing waits on you.")).toBeNull();
             expect(within(list).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Recently ended"]);
             expect(within(list).getByText("answered after 1:12")).toBeTruthy();
             expect(within(list).getByText("closed unanswered after 0:08")).toBeTruthy();
             expect(within(list).getByText("Clare")).toBeTruthy();
-            expect(within(list).queryAllByRole("button", { name: /^(Go to|Answer|Open (?!the Swarm))/ })).toHaveLength(0);
-            // Only the Swarm is one click away.
-            fireEvent.click(within(list).getByRole("button", { name: "Open the Swarm" }));
-            expect(open).toHaveBeenCalledWith("swarm");
+            expect(within(list).queryByRole("button", { name: "Open the Swarm" })).toBeNull();
+            expect(within(list).queryAllByRole("button")).toHaveLength(0);
         });
 
-        it("lists them under what waits, and a click on the agents part still opens it", () => {
+        it("opens on its own while an ask waits, and the agents item opens the roster", () => {
             const { container } = render(() => <SummaryStatus {...base} rows={() => [agent("a", "working")]} items={() => [item("q1")]} ended={() => [gone("a")]} />);
+            fireEvent.click(part(container, "ended")!);
+            expect(screen.getByRole("dialog", { name: "Recently ended" })).toBeTruthy();
+            fireEvent.click(part(container, "ended")!);
             fireEvent.click(part(container, "agents")!);
-            const list = screen.getByRole("dialog");
-            expect(within(list).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Asks", "Recently ended"]);
+            const list = screen.getByRole("dialog", { name: "Agents" });
+            expect(within(list).getByText("a")).toBeTruthy();
+            expect(within(list).queryByText("Recently ended")).toBeNull();
         });
 
         it("goes when the last one leaves its two minutes, and closes the list with it", () => {
@@ -449,26 +467,28 @@ describe("SummaryStatus", () => {
             expect(screen.getByRole("dialog")).toBeTruthy();
             setEnded([]);
             expect(screen.queryByRole("dialog")).toBeNull();
-            expect(container.querySelector(".status-summary")).toBeNull();
+            expect(part(container, "ended")).toBeNull();
+            expect(part(container, "agents")?.textContent).toBe("0");
         });
 
-        it("does not open a list for an agent that merely runs when nothing waits or ended: it opens the Swarm", () => {
+        it("opens the roster for an agent that merely runs", () => {
             const { container } = render(() => <SummaryStatus {...base} rows={() => [agent("a", "working")]} />);
             fireEvent.click(part(container, "agents")!);
-            expect(open).toHaveBeenCalledWith("swarm");
-            expect(screen.queryByRole("dialog")).toBeNull();
+            expect(open).not.toHaveBeenCalled();
+            expect(screen.getByRole("dialog", { name: "Agents" })).toBeTruthy();
         });
     });
 
-    it("keeps the list's own total to the operator while a Vault request waits, or it gives the Vault count away by subtraction", () => {
+    it("keeps the Vault panel's count to the operator, and leaves an ask's count visible", () => {
         const { container } = render(() => <SummaryStatus {...base} items={() => [item("q1")]} uses={() => [use("u1")]} />);
+        fireEvent.click(part(container, "vault")!);
+        const vaultCount = screen.getByRole("dialog", { name: "Vault" }).querySelector(".attention-list-count") as HTMLElement;
+        expect(vaultCount.textContent).toBe("1");
+        expect(vaultCount.hasAttribute("data-operator-only")).toBe(true);
+        fireEvent.click(part(container, "vault")!);
         fireEvent.click(part(container, "asks")!);
-        const count = screen.getByRole("dialog").querySelector(".attention-list-count") as HTMLElement;
-        expect(count.textContent).toBe("2");
-        expect(count.hasAttribute("data-operator-only")).toBe(true);
-        cleanup();
-        const b = render(() => <SummaryStatus {...base} items={() => [item("q1")]} />);
-        fireEvent.click(part(b.container, "asks")!);
-        expect((screen.getByRole("dialog").querySelector(".attention-list-count") as HTMLElement).hasAttribute("data-operator-only")).toBe(false);
+        const askCount = screen.getByRole("dialog", { name: "Asks" }).querySelector(".attention-list-count") as HTMLElement;
+        expect(askCount.textContent).toBe("1");
+        expect(askCount.hasAttribute("data-operator-only")).toBe(false);
     });
 });

@@ -40,7 +40,19 @@ describe("summarize", () => {
     it("counts running agents without counting them as waiting", () => {
         const s = summarize(input({ running: 20 }));
         expect(counts(s).agents).toBe(20);
+        expect(s.roster).toEqual([]);
         expect(s.waiting).toBe(0);
+    });
+
+    it("lists every named agent, a waiting one first, and counts a stopped one", () => {
+        const quiet = agentRow("q", "stopped", { name: "Quiet" });
+        const asked = agentRow("k", "signed_out", { name: "Korp" });
+        const s = summarize(input({ agents: [quiet, asked] }));
+        expect(counts(s).agents).toBe(2);
+        expect(s.roster.map((row) => row.name)).toEqual(["Korp", "Quiet"]);
+        expect(s.roster[0].waiting).toBe(true);
+        expect(s.roster[1].waiting).toBe(false);
+        expect(s.waiting).toBe(1);
     });
 
     it("sorts a pane into Asks, or Browser when all it waits on is a browser request", () => {
