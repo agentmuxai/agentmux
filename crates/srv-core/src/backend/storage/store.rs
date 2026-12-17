@@ -269,10 +269,8 @@ impl Store {
     /// but runs [`run_identity_store_schema`] — a strict subset of
     /// [`open_shared`](Self::open_shared)'s tables (everything except
     /// `db_accounts`) — instead of `run_shared_store_schema`. Crucially,
-    /// this store's PATH is never gated by `isolated_auth_enabled()` (see
-    /// its resolver, `registry::resolve_identity_store_path`): unlike
-    /// `open_shared`, there is no isolated/per-channel variant of this
-    /// store at all.
+    /// this store's PATH comes from its resolver,
+    /// `registry::resolve_identity_store_path`, which follows the channel's state folder.
     pub fn open_identity_store(path: &Path) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
         conn.execute_batch(

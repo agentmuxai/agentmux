@@ -419,7 +419,7 @@ pub async fn relay_inject(
 /// general steer toward `identity_store` for new muxbus call sites: the
 /// credentials are written to `id_store`, and reading from a store the writer
 /// doesn't use would reintroduce the same bug whenever
-/// `isolated_auth_enabled()` redirects one but not the other.
+/// one of two stores is redirected and the other is not.
 ///
 /// Ordering matters. The shared account token is a purely local read, so it is
 /// checked FIRST: no credential means the account isn't logged in, and there is

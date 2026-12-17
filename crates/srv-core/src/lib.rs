@@ -12,7 +12,6 @@
 #[cfg(all(feature = "test-support", not(test), not(debug_assertions)))]
 compile_error!("the `test-support` feature is for test builds only; a release build must not enable it");
 
-pub mod adoption;
 pub mod channel_import;
 pub mod agents;
 pub mod ambient;

@@ -45,15 +45,8 @@ pub fn resolve_shared_definitions_dir() -> Option<PathBuf> {
 /// `AGENTMUX_HOME_OVERRIDE` and `AGENTMUX_SHARED_DIR` work consistently.
 /// Returns `None` only when the shared root itself can't be resolved.
 ///
-/// When `agentmux_common::isolated_auth_enabled()` is set, resolves to
-/// `<instance_dir>/identity-store.db` instead — a channel-scoped store for
-/// destructive account testing (delete-account flows) that can never touch
-/// the real global store other channels/instances depend on. Falls back
-/// to the global path if `AGENTMUX_INSTANCE_DIR` isn't set (e.g. a bare
-/// `cargo run` outside the launcher) rather than failing outright — this
-/// function's existing `None`-on-unresolvable contract is preserved, just
-/// with an extra source to try first. See
-/// `docs/specs/SPEC_ISOLATED_AUTH_DEV_TESTING_2026_07_27.md`.
+/// `stable` and headless keep the shared folder; every other channel keeps its own state folder
+/// (`SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md`), so the path is that folder's `store.db`.
 ///
 /// IMPORTANT: `MigrationContext.home` (`migrations/runner.rs`) must NEVER
 /// be derived from this function's return value (e.g. via
@@ -61,13 +54,6 @@ pub fn resolve_shared_definitions_dir() -> Option<PathBuf> {
 /// regardless of isolation, and must call `resolve_state_root()`
 /// directly instead. See that module's comments.
 pub fn resolve_shared_store_path() -> Option<std::path::PathBuf> {
-    if agentmux_common::isolated_auth_enabled() && !agentmux_common::channel_state_is_own() {
-        if let Some(instance_dir) = std::env::var_os("AGENTMUX_INSTANCE_DIR") {
-            if !instance_dir.is_empty() {
-                return Some(std::path::PathBuf::from(instance_dir).join("identity-store.db"));
-            }
-        }
-    }
     resolve_state_root().map(|h| h.join("store.db"))
 }
 
@@ -130,10 +116,8 @@ pub fn resolve_shared_transcripts_dir() -> Option<PathBuf> {
 /// muxbus credentials, per-agent M2M credentials, native memory, and cron
 /// jobs. See `docs/specs/SPEC_IDENTITY_STORE_SPLIT_2026_08_17.md`.
 ///
-/// Unlike [`resolve_shared_store_path`], this is **never** redirected by
-/// [`agentmux_common::isolated_auth_enabled`] — none of the tables this
-/// store holds have a legitimate per-channel-isolation use case (that
-/// audit is §2.3 of the design doc above). Uses the same
+/// Like [`resolve_shared_store_path`], this follows the channel's state folder (`stable` and headless keep the shared
+/// folder). Uses the same
 /// `AGENTMUX_HOME_OVERRIDE`/`AGENTMUX_SHARED_DIR` resolution as every
 /// other `resolve_shared_*` function in this file, via
 /// [`resolve_state_root`], so tests/overrides behave consistently.
@@ -181,9 +165,9 @@ pub fn resolve_shared_folder_overlap_choices_dir() -> Option<PathBuf> {
 }
 
 /// The root of this channel's user state: accounts, agent definitions and registry, transcripts, provider logins,
-/// the identity stores. Deliberately UNAFFECTED by `isolated_auth_enabled()`: callers that need the true
+/// the identity stores. Callers that need the true
 /// `~/.agentmux` home (e.g. `migrations/runner.rs`'s `MigrationContext.home`) call [`resolve_agentmux_home`]
-/// instead of deriving it from this or from `resolve_shared_store_path()`, which does vary with isolation.
+/// instead of deriving it from this or from `resolve_shared_store_path()`, which follow the channel.
 pub fn resolve_state_root() -> Option<PathBuf> {
     // A srv that gave the folder up to an earlier srv of another version runs as if there were none.
     if crate::registry::shared_guard::deferred() {
@@ -244,7 +228,7 @@ mod tests {
 
     // Process-global env access — shared with migrations::runner and
     // migrations::m0011_shared_store_backfill's tests, which mutate the SAME
-    // AGENTMUX_ISOLATED_AUTH/AGENTMUX_INSTANCE_DIR vars. A module-local lock
+    // AGENTMUX_INSTANCE_DIR vars. A module-local lock
     // only serializes tests within this file; Cargo runs a crate's tests in
     // one multi-threaded process, so a local-only lock still let this
     // module's tests race against those two (reagent/codex on PR #2318).
@@ -254,7 +238,6 @@ mod tests {
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
         std::env::remove_var("AGENTMUX_DATA_DIR");
         std::env::remove_var("AGENTMUX_SHARED_DIR");
-        std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
         std::env::remove_var("AGENTMUX_ISOLATED_WORK");
         std::env::remove_var("AGENTMUX_INSTANCE_DIR");
         std::env::remove_var("AGENTMUX_CHANNEL");
@@ -454,9 +437,7 @@ mod tests {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", "/tmp/test-home");
-        // SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md: no AGENTMUX_ISOLATED_AUTH
-        // set at all — a dev branch and a local-package build share the global
-        // store, like `stable`. Only an explicit `=1` isolates.
+        // A launcher that exports no state folder (a bare run) leaves every channel on the shared store.
         for channel in ["dev-some-branch", "local-main-b28b7a-051fbf53"] {
             std::env::set_var("AGENTMUX_CHANNEL", channel);
             std::env::set_var("AGENTMUX_INSTANCE_DIR", "/tmp/test-home/dev/some-branch");
@@ -464,42 +445,9 @@ mod tests {
             assert_eq!(
                 r,
                 PathBuf::from("/tmp/test-home/shared/store.db"),
-                "{channel}: channels share the global store by default"
+                "{channel}: without an exported state folder the shared store is used"
             );
         }
-        clear();
-    }
-
-    #[test]
-    fn shared_store_path_explicit_opt_out_stays_global_on_non_stable_channel() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        clear();
-        std::env::set_var("AGENTMUX_HOME_OVERRIDE", "/tmp/test-home");
-        std::env::set_var("AGENTMUX_CHANNEL", "dev-some-branch");
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "0");
-        std::env::set_var("AGENTMUX_INSTANCE_DIR", "/tmp/test-home/dev/some-branch");
-        let r = resolve_shared_store_path().unwrap();
-        assert_eq!(
-            r,
-            PathBuf::from("/tmp/test-home/shared/store.db"),
-            "AGENTMUX_ISOLATED_AUTH=0 keeps the global store on a non-stable channel"
-        );
-        clear();
-    }
-
-    #[test]
-    fn shared_store_path_isolated_uses_instance_dir() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        clear();
-        std::env::set_var("AGENTMUX_HOME_OVERRIDE", "/tmp/test-home");
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-        std::env::set_var("AGENTMUX_INSTANCE_DIR", "/tmp/test-home/dev/some-branch");
-        let r = resolve_shared_store_path().unwrap();
-        assert_eq!(
-            r,
-            PathBuf::from("/tmp/test-home/dev/some-branch/identity-store.db"),
-            "isolated shared store must live under the channel's own instance dir"
-        );
         clear();
     }
 
@@ -541,47 +489,6 @@ mod tests {
     }
 
     #[test]
-    fn identity_store_path_stays_global_even_with_isolated_auth_explicitly_on() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        clear();
-        std::env::set_var("AGENTMUX_HOME_OVERRIDE", "/tmp/test-home");
-        std::env::set_var("AGENTMUX_CHANNEL", "local-somebranch-abcd1234-ef56789a");
-        std::env::set_var("AGENTMUX_INSTANCE_DIR", "/tmp/test-home/channels/local-somebranch-abcd1234-ef56789a");
-        // Explicit isolation (the flag account testing relies on for
-        // db_accounts / identities_dir()) must have NO effect here — this
-        // store never had a legitimate isolation use case (design doc §2.3).
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-        let r = resolve_identity_store_path().unwrap();
-        assert_eq!(r, PathBuf::from("/tmp/test-home/shared/identity-store.db"));
-        clear();
-    }
-
-    #[test]
-    fn identity_store_path_diverges_from_shared_store_path_under_isolation() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        clear();
-        std::env::set_var("AGENTMUX_HOME_OVERRIDE", "/tmp/test-home");
-        std::env::set_var("AGENTMUX_CHANNEL", "local-somebranch-abcd1234-ef56789a");
-        std::env::set_var("AGENTMUX_INSTANCE_DIR", "/tmp/test-home/channels/local-somebranch-abcd1234-ef56789a");
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-        // Deliberately proves the two resolvers now disagree under
-        // isolation — resolve_shared_store_path (accounts, still
-        // isolatable for account testing) redirects per-channel;
-        // resolve_identity_store_path (links/bundles/drones/muxbus) does
-        // not. If a future change accidentally re-couples them, this test
-        // fails immediately instead of silently reintroducing the bug.
-        let identity = resolve_identity_store_path().unwrap();
-        let shared = resolve_shared_store_path().unwrap();
-        assert_ne!(
-            identity, shared,
-            "identity store and shared store must resolve to DIFFERENT paths under isolation \
-             — same failure mode as identities_dir() vs identity_history_dir(), see \
-             docs/specs/SPEC_IDENTITY_STORE_SPLIT_2026_08_17.md §3.1"
-        );
-        clear();
-    }
-
-    #[test]
     fn identity_store_path_default_is_global_when_channel_unset() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
@@ -606,20 +513,6 @@ mod tests {
         let identity = resolve_identity_store_path().unwrap();
         let shared = resolve_shared_store_path().unwrap();
         assert_eq!(identity.parent(), shared.parent());
-        clear();
-    }
-
-    #[test]
-    fn shared_store_path_isolated_without_instance_dir_falls_back() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        clear();
-        std::env::set_var("AGENTMUX_HOME_OVERRIDE", "/tmp/test-home");
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-        // AGENTMUX_INSTANCE_DIR deliberately left unset — e.g. a bare
-        // `cargo run` outside the launcher. Must degrade to the global
-        // path rather than returning None unnecessarily.
-        let r = resolve_shared_store_path().unwrap();
-        assert_eq!(r, PathBuf::from("/tmp/test-home/shared/store.db"));
         clear();
     }
 

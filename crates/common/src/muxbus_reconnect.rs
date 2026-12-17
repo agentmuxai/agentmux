@@ -64,17 +64,16 @@
 ///    #3248, round 1 + round 2: dev sessions losing automatic MuxBus
 ///    reconnect, and thus WAN notifications, for the entire session).
 ///    This is a **deliberate narrowing** relative to
-///    [`crate::isolated_auth_enabled`]/[`crate::isolated_settings_enabled`], which
-///    isolate `dev-*` too — those exist to make local testing exercise
-///    the real accounts/settings flow, a goal `dev-*`'s stability doesn't
+///    [`crate::isolated_settings_enabled`], which
+///    isolates `dev-*` too — that exists to make local testing exercise
+///    the real settings flow, a goal `dev-*`'s stability doesn't
 ///    undermine the same way it undermines this flag's actual, narrower
 ///    motivation (avoiding a repeat OS prompt from a randomized
 ///    per-build identity).
 /// 3. If `AGENTMUX_CHANNEL` isn't set yet, stays global — conservative
 ///    default when channel context is unknown, not a guess.
 ///
-/// Deliberately a separate flag from `AGENTMUX_ISOLATED_AUTH`/
-/// `AGENTMUX_ISOLATED_SETTINGS`, not folded into either — MuxBus's cloud
+/// Deliberately a separate flag from `AGENTMUX_ISOLATED_SETTINGS`, not folded into it — MuxBus's cloud
 /// session is a different kind of credential (one real cloud account, not
 /// per-provider OAuth or local UI prefs) and callers should be able to
 /// isolate one without the others.
@@ -83,7 +82,7 @@ pub fn isolated_muxbus_reconnect_enabled() -> bool {
 }
 
 /// Which rule decided [`isolated_muxbus_reconnect_enabled`]'s result —
-/// mirrors [`crate::data_paths::IsolatedAuthReason`]/[`crate::data_paths::IsolatedSettingsReason`] exactly, same
+/// mirrors [`crate::data_paths::IsolatedSettingsReason`] exactly, same
 /// rationale (one resolution, two views).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsolatedMuxbusReconnectReason {
@@ -91,7 +90,7 @@ pub enum IsolatedMuxbusReconnectReason {
     ExplicitOptIn,
     /// `AGENTMUX_ISOLATED_MUXBUS` is set to anything other than exactly
     /// `"1"` — fail-safe by construction, same rule as
-    /// `IsolatedAuthReason::ExplicitOptOut` and for the same reason: a
+    /// `IsolatedSettingsReason::ExplicitOptOut` and for the same reason: a
     /// typo'd opt-out attempt must not silently isolate a non-stable
     /// channel instead of falling back to the safe (global/reconnect)
     /// state.

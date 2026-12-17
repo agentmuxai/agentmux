@@ -52,12 +52,12 @@ fn rig() -> Rig {
     let lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     file_store();
     let tmp = tempfile::tempdir().unwrap();
-    let keys = ["AGENTMUX_CHANNEL", "AGENTMUX_HOME_OVERRIDE", "AGENTMUX_SHARED_DIR", "AGENTMUX_INSTANCE_DIR", "AGENTMUX_ISOLATED_AUTH"];
+    let keys = ["AGENTMUX_CHANNEL", "AGENTMUX_HOME_OVERRIDE", "AGENTMUX_SHARED_DIR", "AGENTMUX_INSTANCE_DIR"];
     let env = EnvRestore(keys.iter().map(|k| (*k, std::env::var_os(k))).collect());
     let channel = format!("loadtest-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
     std::env::set_var("AGENTMUX_CHANNEL", &channel);
     std::env::set_var("AGENTMUX_HOME_OVERRIDE", tmp.path());
-    for k in ["AGENTMUX_SHARED_DIR", "AGENTMUX_INSTANCE_DIR", "AGENTMUX_ISOLATED_AUTH"] {
+    for k in ["AGENTMUX_SHARED_DIR", "AGENTMUX_INSTANCE_DIR"] {
         std::env::remove_var(k);
     }
     let ns = keychain_namespace();
