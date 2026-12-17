@@ -17,6 +17,12 @@
         gap: var(--space-1);
     }
 
+    // The step buttons and the close control are one group where a host asks for it. Here the box is not drawn, so
+    // the agent pane's row is unchanged.
+    .agent-search-actions {
+        display: contents;
+    }
+
     // The band measures a copy of the bar with the field at its narrowest, so the bar is never asked for more room
     // than it needs.
     .agent-search-bar--measuring .agent-search-input {
