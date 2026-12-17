@@ -4,7 +4,24 @@
 
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { JSX, Show } from "solid-js";
+import { splitTip } from "./tip-text";
 import { createTooltip, type TooltipProps } from "./tooltip-state";
+
+/** A tip written as text with a title, a blank line and an explanation (tip-text.ts) shows as two parts, as the
+ *  delegated and status bar tooltips show it; any other content is shown as it is. */
+function TipContent(props: { content: JSX.Element }): JSX.Element {
+    const parts = () => (typeof props.content === "string" ? splitTip(props.content) : null);
+    return (
+        <Show when={parts()} fallback={props.content}>
+            {(p) => (
+                <>
+                    <div class="tip-title">{p().title}</div>
+                    <div class="tip-body">{p().body}</div>
+                </>
+            )}
+        </Show>
+    );
+}
 
 function TooltipInner(props: TooltipProps): JSX.Element {
     const t = createTooltip(props);
@@ -38,7 +55,7 @@ function TooltipInner(props: TooltipProps): JSX.Element {
                         transition: t.immediate() ? "none" : "opacity var(--duration-instant) var(--ease-out)",
                     }}
                 >
-                    {props.content}
+                    <TipContent content={props.content} />
                 </AnchoredPopover>
             </Show>
         </>

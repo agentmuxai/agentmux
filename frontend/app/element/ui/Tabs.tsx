@@ -51,6 +51,12 @@ export interface TabsProps<T extends string> {
     class?: string;
 }
 
+/** A tab's tooltip: its name, a blank line, then its description (the tooltip shows the name bold over the
+ *  description); the name alone when it has no description. */
+export function tabTip(item: { label: string; tooltip?: string }): string {
+    return item.tooltip ? `${item.label}\n\n${item.tooltip}` : item.label;
+}
+
 /**
  * Section navigation (SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md §5.4).
  * The selected tab gets a 2px accent line, never a fill: underneath when
@@ -87,7 +93,7 @@ export function Tabs<T extends string>(props: TabsProps<T>): JSX.Element {
                     const selected = () => item.id === props.value;
                     return (
                         <Tooltip
-                            content={item.tooltip ?? item.label}
+                            content={tabTip(item)}
                             placement={orientation() === "vertical" ? "right" : "bottom"}
                             disable={!props.iconOnly && props.tooltips !== "always" && !item.tooltip}
                             divClassName="ui-tooltip-anchor"
