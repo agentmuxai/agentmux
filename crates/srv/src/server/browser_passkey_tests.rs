@@ -71,7 +71,9 @@ async fn setup() -> Setup {
 /// A passkey the browser made for the site of `s`, kept for its profile.
 fn passkey(s: &Setup) -> String {
     let registered = Registered::from_host(&json!({ "credential_id": "Y3JlZC1pZA==", "rp_id": host_of(&s.site), "user_handle": "dXNlcg==", "private_key": KEY, "sign_count": 1, "resident": true, "user_name": "pat@example.test" })).unwrap();
-    let w = Where { origin: &s.site, profile: &s.profile, login_label: "Intranet", login_user: "pat" };
+    // The pace is one budget per entry id for the whole test process, so each test names its own.
+    let label = format!("Intranet {}", s.block);
+    let w = Where { origin: &s.site, profile: &s.profile, login_label: &label, login_user: "pat" };
     vault::create(&s.state.identity_store, passkeys::new_entry(&w, &registered)).unwrap()
 }
 
