@@ -32,8 +32,8 @@ fn place(state: &AppState, source: &str, receiver: &str, note: &str, at: i64) ->
     }
 }
 
-#[test]
-fn offers_come_newest_first_with_the_names_of_both_agents_and_what_became_of_them() {
+#[tokio::test]
+async fn offers_come_newest_first_with_the_names_of_both_agents_and_what_became_of_them() {
     let state = crate::server::tests::test_state();
     add_agent(&state, "src", "Korp");
     add_agent(&state, "rcv", "Rafe");
@@ -51,8 +51,8 @@ fn offers_come_newest_first_with_the_names_of_both_agents_and_what_became_of_the
     assert_eq!((rows[0]["state"].as_str(), rows[0]["receipt"].as_str()), (Some("offered"), Some("")));
 }
 
-#[test]
-fn an_agent_that_is_gone_is_shown_by_its_id_and_the_limit_is_kept_in_range() {
+#[tokio::test]
+async fn an_agent_that_is_gone_is_shown_by_its_id_and_the_limit_is_kept_in_range() {
     let state = crate::server::tests::test_state();
     add_agent(&state, "rcv", "Rafe");
     place(&state, "gone", "rcv", "cache", NOW);
@@ -65,8 +65,8 @@ fn an_agent_that_is_gone_is_shown_by_its_id_and_the_limit_is_kept_in_range() {
     assert_eq!(offers(&state, Some(9999)).unwrap()["offers"].as_array().unwrap().len(), 2);
 }
 
-#[test]
-fn nothing_offered_is_an_empty_list() {
+#[tokio::test]
+async fn nothing_offered_is_an_empty_list() {
     let state = crate::server::tests::test_state();
     assert_eq!(offers(&state, None).unwrap()["offers"].as_array().unwrap().len(), 0);
 }
