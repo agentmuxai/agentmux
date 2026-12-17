@@ -143,6 +143,15 @@ describe("the toast stylesheet uses the pair", () => {
         }
     });
 
+    it("draws the line buttons' lines from the inverse colours, so a button reads as a button on the card", () => {
+        // The rest lines are :root tokens built from the theme's colours: re-pointing the colour alone leaves them faint.
+        expect(scss).toContain("--ui-line-accent: color-mix(in srgb, var(--inverse-accent-color) 55%, transparent)");
+        expect(scss).toContain("--ui-line-danger: color-mix(in srgb, var(--inverse-error-color) 60%, transparent)");
+        expect(scss).toContain("--border-color: color-mix(in srgb, var(--inverse-text-color) 45%, transparent)");
+        expect(stack).toContain("--border-color: color-mix(in srgb, var(--inverse-text-color) 45%, transparent)");
+        expect(stack).toContain("--accent-line: color-mix(in srgb, var(--inverse-accent-color) 55%, transparent)");
+    });
+
     it("keeps the line buttons' tint off the inverted surface", () => {
         expect(scss).toContain("--ui-tint-rest: 0%;");
         expect(scss).toContain("--ui-tint-hover: 0%;");

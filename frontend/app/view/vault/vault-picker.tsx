@@ -13,7 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import { errorText } from "./vault-action";
 import { VaultManagePanel } from "./vault-manage";
-import { VaultArrivalCards } from "./vault-sharing";
+import { VaultArrivalCards, VaultJoinCards } from "./vault-sharing";
 import { deleteVault, vaultList } from "./vault-store";
 import { agentsSummary, ALL_VAULTS } from "./vault-vaults";
 
@@ -74,6 +74,7 @@ export function VaultPicker(props: { value: string; onChange: (id: string) => vo
                 {props.extra}
             </div>
             <VaultArrivalCards />
+            <VaultJoinCards />
             <Show when={s.error()}>
                 <div class="warden-manager-error vault-problem" role="alert">
                     {s.error()}

@@ -26,6 +26,8 @@ import { Rich } from "@/app/i18n/rich";
 export function AgentLaunchCost(props: { cost: LaunchCost; window: AgentWindow | null }): JSX.Element {
     const total = () => deliveredTotal(props.cost);
     const budget = () => (props.window ? launchBudget(total(), props.window.window) : null);
+    // The Global Memory entries a limited agent was not given; absent from an older srv's answer.
+    const withheld = () => props.cost.withheld ?? [];
     const top = () => topContributors(deliveredParts(props.cost).map((p) => p.tokens_est));
     return (
         <section class="agent-launch-cost" aria-label={t("launchCost.label")} data-testid="agent-launch-cost">
@@ -84,6 +86,14 @@ export function AgentLaunchCost(props: { cost: LaunchCost; window: AgentWindow |
                     </For>
                 </tbody>
             </table>
+            <Show when={withheld().length > 0}>
+                <div class="agent-launch-cost-withheld" data-testid="agent-launch-cost-withheld">
+                    <p class="agent-launch-cost-note">{t("launchCost.withheld", { count: withheld().length })}</p>
+                    <ul>
+                        <For each={withheld()}>{(p) => <li>{p.name}</li>}</For>
+                    </ul>
+                </div>
+            </Show>
             <Show when={top()}>
                 {(lead) => <p class="agent-launch-cost-note">{topContributorsLabel(lead(), "parts", "the launch")}.</p>}
             </Show>

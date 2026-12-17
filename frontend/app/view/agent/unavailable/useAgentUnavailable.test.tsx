@@ -534,6 +534,37 @@ describe("useAgentUnavailable", () => {
         expect(sendNow).toHaveBeenCalledTimes(1);
     });
 
+    // Connectivity is back and nothing else is wrong, but a held message is still queued (its send
+    // was rejected or unconfirmed): the panel must stay for it alone, with its controls (#50057).
+    it("keeps a held message's controls after connectivity returns, until the queue empties", async () => {
+        const sendNow = vi.fn(() => Promise.resolve());
+        const cancel = vi.fn();
+        const [held, setHeld] = createSignal<Array<{ id: string; text: string; heldAt: number }>>([]);
+        const c = mount({ offline: { held, apiRetry: () => null, sendNow, cancel, notices: () => [] } });
+        // Healthy API, no failure: no panel while nothing is held.
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+
+        // A held message remains (a rejected or unconfirmed send): the panel stays for it alone,
+        // at once — no entry debounce to wait out.
+        setHeld([{ id: "m1", text: "hello?", heldAt: NOW - 5000 }]);
+        await vi.advanceTimersByTimeAsync(0);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("held_waiting");
+        expect(view.held).toHaveLength(1);
+        expect(view.waiting).toBe(1);
+        expect(view.primary.id).toBe("send_now");
+        view.primary.onClick();
+        expect(sendNow).toHaveBeenCalledTimes(1);
+        view.onCancelHeld("m1");
+        expect(cancel).toHaveBeenCalledWith("m1");
+
+        // Queue empty: the panel goes.
+        setHeld([]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+    });
+
     // A network-failed turn the recovery tracks is retried there — guarded, with its mark — not by
     // a bare re-send; while that retry is in flight, Retry now sends nothing more (#50061).
     it("Retry now on a tracked network failure goes through the guarded recovery and is a no-op while a retry is in flight", async () => {

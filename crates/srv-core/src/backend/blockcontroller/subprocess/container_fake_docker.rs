@@ -176,7 +176,7 @@ impl FakeDocker {
 
 fn kind_of(cmd: &[String]) -> Kind {
     let at = |i: usize| cmd.get(i).map(String::as_str).unwrap_or("");
-    if at(0) == "pkill" {
+    if at(0) == "sh" && at(3) == "agentmux-signal" {
         Kind::Interrupt
     } else if at(0) == "bash" && at(3) == "agentmux-turn" {
         Kind::Turn

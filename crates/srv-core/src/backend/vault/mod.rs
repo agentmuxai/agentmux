@@ -22,6 +22,9 @@ pub mod changes;
 pub mod card;
 pub mod card_fill;
 pub mod card_target;
+pub mod code_add;
+pub mod code_backup;
+pub mod code_files;
 pub mod code_import;
 pub mod code_pace;
 pub mod expiry;
@@ -41,6 +44,7 @@ pub mod no_card;
 pub mod pace;
 pub mod pass;
 pub mod proposals;
+pub mod qr_read;
 pub mod plain_export;
 pub mod prompt_match;
 pub mod request_match;
@@ -56,6 +60,7 @@ pub mod signups;
 pub mod slots;
 pub mod source_link;
 pub mod sharing;
+pub mod sharing_history;
 pub mod sharing_remove;
 pub mod sharing_stop;
 pub mod sync_activity;
@@ -192,6 +197,9 @@ pub struct VaultEntryInfo {
     pub tail: String,
     /// Earlier values kept for 7 days, which the person can put back.
     pub versions: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub conflicts: Option<u32>,
     /// The newest check of the entry's machine copy (`source_link`) against its value; absent when the entry has no
     /// link, or the place it names now was never checked.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -564,8 +572,13 @@ fn insert_unrecorded_bound(store: &Store, mut entry: NewEntry, vault_id: &str, l
     signins::settle_profile(kind.name, &mut fields);
     card::settle(kind.name, &mut fields, &mut entry.parts)?;
     validate(kind, &entry.label, &fields, &entry.tags, &entry.parts)?;
+    if let Some(code) = entry.parts.get("totp").filter(|_| kind.name == "login") {
+        totp::Totp::parse(code)?;
+    }
+    // A login that holds only a one-time code key (an authenticator account with no password yet) is a login too.
+    let code_only = kind.name == "login" && entry.parts.get("totp").is_some();
     // A linked entry is the one kind of entry with no value: it says where the key lives.
-    if !linked::is_linked(&fields) && entry.parts.get(kind.parts[0]).is_none() {
+    if !linked::is_linked(&fields) && !code_only && entry.parts.get(kind.parts[0]).is_none() {
         return Err(format!("a {} entry needs its {}", kind.name, kind.parts[0]));
     }
     let key = seal::key(store.vault_count().map_err(|e| e.to_string())? == 0)?;
@@ -695,7 +708,14 @@ pub fn generate_entry_in(store: &Store, req: GenerateRequest, actor: &str, own_p
 }
 
 /// Changes an entry's label, fields, tags and the parts given.
-pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
+pub fn update(store: &Store, change: EntryChange) -> Result<(), String> {
+    update_as(store, change, PERSON, "", None)
+}
+
+/// [`update`] as `actor`, with the reason it gives, the history line saying `action` (when given) in place of "changed" or
+/// "replaced". A one-time code key that can't make codes is refused here, so a bad key fails when it is saved and not at a
+/// sign-in.
+pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &str, action: Option<&str>) -> Result<(), String> {
     let _writing = write_lock();
     let row = store.vault_get(&change.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", change.id))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
@@ -720,6 +740,9 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     }
     let key = seal::key(false)?;
     let mut parts = seal::open(&key, &row.id, &row.sealed)?;
+    if let Some(new) = change.parts.0.get("totp").filter(|n| kind.name == "login" && parts.0.get("totp") != Some(*n)) {
+        totp::Totp::parse(new)?;
+    }
     for p in &change.clear {
         if let Some(mut v) = parts.0.remove(p) {
             zeroize::Zeroize::zeroize(&mut v);
@@ -735,7 +758,7 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     // A login's one-time code key is a second factor with no other copy: a different one replacing it is kept for 7 days
     // like a replaced password, so a wrong key put on a login can be put back. The same key again changes nothing.
     let key_replaced = kind.name == "login" && matches!((parts.0.get("totp"), change.parts.0.get("totp")), (Some(old), Some(new)) if old != new);
-    let kept = (replaced || key_replaced).then(|| versions::of(&row, PERSON, "replaced"));
+    let kept = (replaced || key_replaced).then(|| versions::of(&row, &history::actor_label(actor), "replaced"));
     if replaced || key_replaced {
         versions::prune(store);
     }
@@ -768,7 +791,8 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     if let Err(e) = keep_one_default(store, kind.name, &changed.vault_id, &changed.id, &fields) {
         tracing::warn!(entry = %changed.id, error = %e, "vault: the new default card is saved, but another card still has the default flag");
     }
-    record(store, &changed.id, &label, PERSON, if replaced || key_replaced { "replaced" } else { "changed" }, &target, "done");
+    let action = action.unwrap_or(if replaced || key_replaced { "replaced" } else { "changed" });
+    record_line(store, Line { entry_id: &changed.id, label: &label, actor, action, target: &target, outcome: "done", reason });
     Ok(())
 }
 
@@ -1074,6 +1098,7 @@ pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<Strin
     let mut grants = store.vault_grants().map_err(|e| e.to_string())?;
     versions::prune(store);
     let counts = store.vault_version_counts().map_err(|e| e.to_string())?;
+    let conflicts = store.vault_kept_counts(versions::KEPT_PREFIX).map_err(|e| e.to_string())?;
     let mut links = link_ids(store, &rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>())?;
     let key = if rows.is_empty() { Ok(None) } else { seal::key(false).map(Some) };
     let mut problem = key.as_ref().err().cloned();
@@ -1100,6 +1125,7 @@ pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<Strin
             section: kind.section,
             grants: grants.remove(&row.id).unwrap_or_default(),
             versions: counts.get(&row.id).filter(|(created, _)| *created == row.created_at).map(|(_, n)| *n).unwrap_or(0),
+            conflicts: conflicts.get(&row.id).filter(|(created, _)| *created == row.created_at).map(|(_, n)| *n),
             link_id: links.remove(&row.id),
             id: row.id,
             kind: row.kind,

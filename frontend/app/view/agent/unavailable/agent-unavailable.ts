@@ -48,7 +48,8 @@ export type UnavailableKind =
     | "spend_cap"
     | "api_offline"
     | "account_removed"
-    | "moved";
+    | "moved"
+    | "held_waiting";
 
 /** The action the person can take from the panel. The hook binds each id to its real command. */
 export type UnavailableActionId =
@@ -124,6 +125,12 @@ export interface UnavailableFacts {
     moved: { to: string; from?: string; fromId?: string } | null;
     /** Messages waiting: the pane's held messages, plus the ones AgentMux holds for it. */
     waiting: number;
+    /**
+     * The pane's own held messages, when the facts separate them out. The held-waiting state is
+     * about those: they are the ones with Send now / Cancel controls here. Falls back to
+     * `waiting` for facts built without it.
+     */
+    heldHere?: number;
     /** The stream dropped: nothing on screen is current, so the panel yields. */
     disconnected: boolean;
     /** The sign-in flow is running: it has its own card, so the panel yields. */
@@ -363,6 +370,8 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             return {
                 sentence: t("unavailable.sentence.moved", { account: f.moved?.to ?? "", previous: f.moved?.from ?? "" }),
             };
+        case "held_waiting":
+            return { sentence: t("unavailable.sentence.heldWaiting") };
     }
 }
 
@@ -588,6 +597,23 @@ function describeMoved(f: UnavailableFacts): DescribedState {
     };
 }
 
+/**
+ * Nothing else is wrong, but messages written while the agent couldn't be reached are still
+ * held here (a rejected or unconfirmed send stays queued after the API is back). The panel is
+ * the only place they can be seen, sent now or cancelled, so it stays for them alone.
+ */
+function describeHeld(f: UnavailableFacts): DescribedState {
+    return {
+        tone: "neutral",
+        sigil: "✉",
+        title: t("unavailable.title.heldWaiting"),
+        primary: "send_now",
+        secondaries: ["details"],
+        dismissible: false,
+        dismissKey: "held_waiting",
+    };
+}
+
 function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): UnavailableDescriptor {
     const { sentence, suffix } = sentenceFor(kind, f);
     const base = {
@@ -613,7 +639,9 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
                       ? describeApi(f)
                       : kind === "account_removed"
                         ? describeRemoved(f)
-                        : describeMoved(f);
+                        : kind === "moved"
+                          ? describeMoved(f)
+                          : describeHeld(f);
     return { ...base, ...state };
 }
 
@@ -663,6 +691,10 @@ export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor |
     if (f.accountRemoved.length > 0) return describe("account_removed", f);
     if (f.moved) return describe("moved", f);
 
+    // 13. Everything else has healed, but messages this pane holds are still queued (a rejected
+    // or unconfirmed held send stays after the API returns). They must keep their controls.
+    if ((f.heldHere ?? f.waiting) > 0) return describe("held_waiting", f);
+
     return null;
 }
 
@@ -697,7 +729,7 @@ export function layoutZoom(zooms: Array<number | undefined>, fallback: number): 
 }
 
 export function panelTier(visualWidth: number): PanelTier {
-    if (visualWidth >= 520) return "wide";
+    if (visualWidth >= 640) return "wide";
     if (visualWidth >= 360) return "medium";
     if (visualWidth >= 250) return "narrow";
     return "very-narrow";
@@ -713,7 +745,7 @@ export interface SplitActions {
 export function splitActions(tier: PanelTier, d: UnavailableDescriptor): SplitActions {
     const secondaries = d.secondaries;
     if (tier === "wide") return { primary: d.primary, inline: secondaries, more: [] };
-    // Medium: one secondary keeps its label (three labelled buttons and More don't fit 360 to 520 px with the longer
+    // Medium: one secondary keeps its label (three labelled buttons and More don't fit 360 to 640 px with the longer
     // labels); the rest go behind More.
     if (tier === "medium") return { primary: d.primary, inline: secondaries.slice(0, 1), more: secondaries.slice(1) };
     // Narrow and very narrow: the primary stands alone, every secondary is behind More.
@@ -722,5 +754,5 @@ export function splitActions(tier: PanelTier, d: UnavailableDescriptor): SplitAc
 
 /** The panel is a blocking (error/warning) state, not an informational one. */
 export function isBlockingKind(kind: UnavailableKind): boolean {
-    return kind !== "none" && kind !== "account_removed" && kind !== "moved";
+    return kind !== "none" && kind !== "account_removed" && kind !== "moved" && kind !== "held_waiting";
 }

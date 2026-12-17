@@ -22,13 +22,15 @@ use tokio::runtime::Handle;
 
 use super::op::{OpStatus, RemoteOpResult};
 use super::sync_ops::{self, HelloAns, OffersAns};
+use super::sync_rewind;
 use super::{enabled, fleet_sync, send};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::members::Kind;
+use crate::backend::user_sync::rewind::Marks;
 use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
-use crate::backend::user_sync::{chain_store, log};
+use crate::backend::user_sync::{chain_store, log, status};
 use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_capture;
@@ -118,6 +120,9 @@ pub(crate) fn install(state: AppState) {
         // after one, so a machine restored from a backup does not write over sequences its peers hold.
         let mut verified: BTreeSet<String> = BTreeSet::new();
         let mut contacted: BTreeSet<(String, String)> = BTreeSet::new();
+        // What this machine last kept of its own records, outside the data folder (`user_sync::rewind`): a collection whose log is not
+        // behind it may be written to without every member having been heard.
+        let mut marks: Option<Marks> = None;
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -128,9 +133,11 @@ pub(crate) fn install(state: AppState) {
             if enabled(&state) {
                 // Vault sync is off unless the person turned it on: then no Vault is looked at, offered or taken.
                 let vaults = sync_ops::vault_sync_on(&state);
+                let heard: BTreeSet<String> = contacted.iter().map(|(collection, _)| collection.clone()).collect();
+                let clean = sync_rewind::clean(&state, &stores, &verified, &heard, &mut marks).await;
                 // What changed in the shared Vaults is written into the log before the rounds, so they carry it; what the rounds bring
                 // is taken into the Vaults after them.
-                if vaults && super::vault_share::pass(&state, false, &verified).await {
+                if vaults && super::vault_share::pass(&state, false, &verified.union(&clean).cloned().collect()).await {
                     WAKE.notify_one();
                 }
                 for (store, last) in stores.iter().zip(last.iter_mut()) {
@@ -140,7 +147,7 @@ pub(crate) fn install(state: AppState) {
                     }
                 }
                 // A change the pass writes here reaches the peers at the next look, which this makes the next moment.
-                if vaults && super::vault_share::pass(&state, true, &verified).await {
+                if vaults && super::vault_share::pass(&state, true, &verified.union(&clean).cloned().collect()).await {
                     WAKE.notify_one();
                 }
                 if vaults {
@@ -271,6 +278,10 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
         match done {
             Some(r) => {
                 report(target, &r);
+                status::note(&target.collection, &target.machine, agentmux_common::time::now_ms(), &r.ended, r.behind);
+                if r.rewound {
+                    name_the_machine_that_holds_more(&store, target);
+                }
                 if matches!(r.ended, Ended::Synced) {
                     contacted.insert((target.collection.clone(), target.machine.clone()));
                 }
@@ -344,14 +355,22 @@ async fn join_offered(state: &AppState, store: &Arc<Store>, wan: &Arc<WanIdentit
     };
     let Ok(params) = serde_json::to_value(JoinReq { collection: offer.collection.clone(), subject }) else { return };
     // A join that waits for a person is left: this machine asks again on the next look.
-    let Ok(Joined::Added { entries, keys }) = answer_of::<Joined>(send::call(state, slug, &peer.host, "sync.join", params, REASON).await) else { return };
+    let Ok(Joined::Added { entries, keys, sigs }) = answer_of::<Joined>(send::call(state, slug, &peer.host, "sync.join", params, REASON).await) else { return };
     let (store, wan, from, label) = (store.clone(), wan.clone(), peer.install_id.clone(), peer.host.split('/').next().unwrap_or_default().to_string());
     let vault = offer.collection.clone();
-    let arrived = tokio::task::spawn_blocking(move || sync_ops::with_ctx(&store, &wan, false, |ctx| sharing::arrive(ctx, &from, &label, &offer, entries, keys))).await;
+    let arrived = tokio::task::spawn_blocking(move || sync_ops::with_ctx(&store, &wan, false, |ctx| sharing::arrive(ctx, &from, &label, &offer, entries, keys, sigs))).await;
     match arrived {
         Ok(Ok(Ok(_))) => tracing::info!(vault = %vault, peer = %peer.host, "sync: a Vault from another machine arrived, with no agent allowed"),
         Ok(Ok(Err(e))) => tracing::warn!(vault = %vault, peer = %peer.host, error = %e, "sync: a Vault from another machine did not arrive"),
         _ => {}
+    }
+}
+
+/// Notes which machine showed that it holds more of this machine's own records than this machine does, for the pane to name.
+fn name_the_machine_that_holds_more(store: &Store, target: &Target) {
+    let Ok(conn) = store.conn().lock() else { return };
+    if let Err(e) = log::note_peer_who(&conn, &target.collection, &target.machine) {
+        tracing::debug!(error = %e, "sync: could not note which machine holds more of this machine's records");
     }
 }
 

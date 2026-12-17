@@ -247,11 +247,11 @@ async fn apply_and_publish(
 /// not fit inside the OS's shutdown budget (historically ~5s total, and
 /// Windows kills apps that overstay it). Save, then let the process die.
 ///
-/// Takes no window ids: during shutdown the caller is a native wndproc with no
-/// convenient window-id/label mapping in hand, and srv already knows its own
-/// current topology. Captures every live window (`session_windows`), so a
-/// restore after an OS shutdown reconstructs exactly what a restore after a
-/// quit would have.
+/// Needs no window ids: srv already knows its own current topology, and
+/// captures every live window (`session_windows`), so a restore after an OS
+/// shutdown reconstructs exactly what a restore after a quit would have. The
+/// host may say which windows it has open (arg 2), and a row it does not list
+/// is then left out of the record.
 ///
 /// The host's quit calls it too, with `for_quit` (arg 0) set, before it closes
 /// any window: the record is then marked as a quit's, and the close that
@@ -279,7 +279,13 @@ pub(crate) async fn handle_save_session_snapshot(
     // Arg 1 (default true): whether a quit's save also records the agents' background work. A Store
     // update's save is marked as a quit's (its closes keep the record) but is no quit until the app closes.
     let run_at_quit = crate::backend::service::get_optional_arg::<bool>(&call.args, 1).ok().flatten().unwrap_or(true);
-    let result = flush_snapshot(store, for_quit);
+    // Arg 2 (optional): the srv ids of the windows the host has open. A row not among them is no window
+    // (`session_windows::snapshot_session_of`).
+    let open: Option<std::collections::HashSet<String>> = crate::backend::service::get_optional_arg::<Vec<String>>(&call.args, 2)
+        .ok()
+        .flatten()
+        .map(|ids| ids.into_iter().collect());
+    let result = flush_snapshot(store, for_quit, open.as_ref());
     // A quit closes every pane, and with them what agents left running:
     // record it for their note, and let another AgentMux among it save its
     // own session first (`background_work`). After this session's own save.
@@ -290,7 +296,7 @@ pub(crate) async fn handle_save_session_snapshot(
 }
 
 /// Save the session now, for a quit or an OS shutdown.
-fn flush_snapshot(store: &Store, for_quit: bool) -> WebReturnType {
+fn flush_snapshot(store: &Store, for_quit: bool, open: Option<&std::collections::HashSet<String>>) -> WebReturnType {
     let why = if for_quit { "quit" } else { "OS shutdown" };
     if !super::session_windows::has_live_window(store) {
         // No client, no window, or no workspace — nothing to capture. Not an
@@ -311,7 +317,7 @@ fn flush_snapshot(store: &Store, for_quit: bool) -> WebReturnType {
     // failures (connection refused/timeout) the client can already detect on
     // its own. Both paths below now propagate `success: false` instead of
     // this handler always claiming success once it started running.
-    match super::session_windows::snapshot_session(store, for_quit) {
+    match super::session_windows::snapshot_session_of(store, for_quit, open) {
         Some(snapshot) => {
             let windows = snapshot["windows"].as_array().map_or(1, Vec::len);
             // The open workspace keeps the same record (`user_workspace`). Its

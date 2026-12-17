@@ -581,9 +581,54 @@ fn a_task_whose_claims_ran_out_with_work_on_it_but_no_recorded_merge_is_held_not
         assert!(claim(&s, holder, "").is_some());
     }
     assert_eq!(s.work_queue_reap(1_000_000).unwrap(), (0, 1), "only the untouched one is failed");
-    for id in ["linked", "noted"] {
-        let held = s.work_queue_get(id).unwrap().unwrap();
-        assert_eq!((held.state.as_str(), held.result.as_str()), (work_state::HELD, LEASE_EXPIRED_STARTED), "{id}");
-    }
+    let held = s.work_queue_get("noted").unwrap().unwrap();
+    assert_eq!((held.state.as_str(), held.result.as_str()), (work_state::HELD, LEASE_EXPIRED_STARTED));
+    // A pull request still open is not abandoned work: the task is in Review with its holder (below).
+    assert_eq!(s.work_queue_get("linked").unwrap().unwrap().state, work_state::REVIEW);
     assert_eq!(s.work_queue_get("untouched").unwrap().unwrap().state, work_state::FAILED);
+}
+
+fn claimed_with_pr(s: &Store, id: &str, pr: &str) {
+    s.work_queue_enqueue(&item(id, 1000)).unwrap();
+    s.work_card_create(id, &NewCard::default(), 1000).unwrap();
+    s.work_card_update(id, &CardUpdate { pr_url: Some(pr.into()), ..Default::default() }, 1500).unwrap();
+}
+
+#[test]
+fn a_task_whose_holder_stopped_with_its_pull_request_open_goes_to_review_with_the_holder() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/7");
+    s.work_queue_enqueue(&item("plain", 1100)).unwrap();
+    let first = claim(&s, "mirin", "uid-m").unwrap();
+    assert_eq!(first.id, "open-pr");
+    assert_eq!(claim(&s, "korp", "uid-k").unwrap().id, "plain");
+    // Both leases run out (the claim above took 60 s from 5000); attempts are left.
+    assert_eq!(s.work_queue_reap(1_000_000).unwrap(), (1, 0), "the one with no pull request reopens; the other does not");
+    let kept = s.work_queue_get("open-pr").unwrap().unwrap();
+    assert_eq!((kept.state.as_str(), kept.claimed_by.as_str(), kept.claimed_by_uid.as_str(), kept.claim_expires), (work_state::REVIEW, "mirin", "uid-m", None));
+    assert_eq!(s.work_queue_get("plain").unwrap().unwrap().state, work_state::OPEN);
+    // No claim hands it to another agent as new work.
+    assert_eq!(claim(&s, "other", "uid-o").unwrap().id, "plain", "only the reopened task is claimable");
+    assert!(claim(&s, "other", "uid-o").is_none());
+    // A reap again leaves it where it is (the other task, claimed since, is the one that reopens).
+    s.work_queue_reap(2_000_000).unwrap();
+    assert_eq!(s.work_queue_get("open-pr").unwrap().unwrap().state, work_state::REVIEW);
+}
+
+#[test]
+fn a_task_whose_pull_request_closed_unmerged_or_merged_is_not_sent_to_review_by_its_lease() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "closed-pr", "https://github.com/o/r/pull/8");
+    claimed_with_pr(&s, "merged-pr", "https://github.com/o/r/pull/9");
+    assert!(claim(&s, "a", "").is_some());
+    assert!(claim(&s, "a", "").is_some());
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_card_prs SET state = 'closed' WHERE work_id = 'closed-pr'", []).unwrap();
+        conn.execute("UPDATE db_work_card_prs SET state = 'merged', merged_at = 1900 WHERE work_id = 'merged-pr'", []).unwrap();
+    }
+    s.work_queue_reap(1_000_000).unwrap();
+    for id in ["closed-pr", "merged-pr"] {
+        assert_eq!(s.work_queue_get(id).unwrap().unwrap().state, work_state::OPEN, "{id}");
+    }
 }

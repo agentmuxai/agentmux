@@ -15,12 +15,20 @@ vi.mock("@/app/store/block-atom-cache", () => ({
 // The window's theme, which window-appearance.ts resolves from the window's
 // own value or the default; this test drives it directly.
 const [windowTheme, setWindowTheme] = createSignal("default");
+const [settledTheme, setSettledTheme] = createSignal("default");
 vi.mock("@/app/store/window-appearance", () => ({
     currentWindowTheme: () => windowTheme(),
-    settledWindowTheme: () => windowTheme(),
+    settledWindowTheme: () => settledTheme(),
 }));
 
-import { blockRoleColor, isLightThemeActive, resolvePaneIdentity, widgetColorView, widgetColorFor } from "./pane-identity";
+import {
+    blockRoleColor,
+    isLightThemeActive,
+    isLightThemeCurrent,
+    resolvePaneIdentity,
+    widgetColorView,
+    widgetColorFor,
+} from "./pane-identity";
 import { paneRoleColor } from "./pane-color-scheme";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 
@@ -29,6 +37,8 @@ const meta = (m: Record<string, unknown>) => m as Block["meta"];
 let unregister: Array<() => void> = [];
 beforeEach(() => {
     setSettings({});
+    setWindowTheme("default");
+    setSettledTheme("default");
     const create = () => ({}) as never;
     unregister = [
         registerPaneTab({ apiVersion: 1, view: "t-term", aliases: ["t-old"], label: "T", icon: "terminal", defaultHue: 240, create }),
@@ -124,13 +134,27 @@ describe("blockRoleColor", () => {
 });
 
 describe("isLightThemeActive", () => {
-    it("is true only when this window's theme is a light one", () => {
-        setWindowTheme("omarchy-white");
+    it("is true only when this window's settled theme is a light one", () => {
+        setSettledTheme("omarchy-white");
         expect(isLightThemeActive()).toBe(true);
-        setWindowTheme("omarchy-anduril-bluechip");
+        setSettledTheme("omarchy-anduril-bluechip");
         expect(isLightThemeActive()).toBe(false);
         // The setting is only the default; the window's own theme decides.
+        setWindowTheme("omarchy-anduril-bluechip");
         setSettings({ "window:theme": "omarchy-white" });
         expect(isLightThemeActive()).toBe(false);
+    });
+});
+
+describe("isLightThemeCurrent", () => {
+    it("follows the window's chosen theme before it settles", () => {
+        setWindowTheme("omarchy-white");
+        setSettledTheme("omarchy-anduril-bluechip");
+        expect(isLightThemeCurrent()).toBe(true);
+        expect(isLightThemeActive()).toBe(false);
+        setWindowTheme("omarchy-anduril-bluechip");
+        setSettledTheme("omarchy-white");
+        expect(isLightThemeCurrent()).toBe(false);
+        expect(isLightThemeActive()).toBe(true);
     });
 });

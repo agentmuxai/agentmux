@@ -969,7 +969,7 @@ async fn vault_fill(
 
 async fn browser_capture(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, arguments: &Value) -> Result<String> {
     let mut body = json!({ "auth": auth, "pane": pane });
-    for k in ["ref", "as", "entry", "download", "reason", "card", "near", "prefix", "shape", "min_length", "max_length", "copy"] {
+    for k in ["ref", "as", "entry", "download", "reason", "card", "near", "prefix", "shape", "min_length", "max_length", "copy", "part", "qr"] {
         if let Some(v) = arguments.get(k).filter(|v| !v.is_null()) {
             body[k] = v.clone();
         }
@@ -1054,6 +1054,10 @@ fn signin_text(body: &Value) -> String {
 /// The agent's answer to a capture: the entry, never the value.
 fn capture_text(body: &Value) -> String {
     let s = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("");
+    // A login's one-time code key: kept as the login's, and what the answer says is all there is.
+    if let Some(outcome) = body.get("outcome").and_then(Value::as_str) {
+        return format!("Browser capture: the one-time code key was {outcome} on the login {} ({}), captured from {}. {}", s("id"), s("label"), s("captured_from"), s("note"));
+    }
     let page = if let Some(file) = body.get("file").and_then(Value::as_str) {
         format!("The file ({file}) was never written to disk: give it to a command with Terminal run's secret_files.")
     } else if body.get("copied").and_then(Value::as_bool).unwrap_or(false) {

@@ -21,7 +21,7 @@ import { openOrFocusPaneByView } from "@/store/block-component-registry";
 import { isSingletonView } from "@/app/store/widget-singleton";
 import { getPaneTab } from "@/app/store/pane-tab-registry";
 import { fireAndForget } from "@/util/util";
-import { isLightThemeActive, widgetRoleColor } from "@/app/block/pane-identity";
+import { isLightThemeCurrent, widgetRoleColor } from "@/app/block/pane-identity";
 import { movedMeta, sectionKeysIn } from "@/app/store/pane-sections";
 import { paneRoleColor, type PaneColorRole } from "@/app/block/pane-color-scheme";
 import type { JSX } from "solid-js";
@@ -49,7 +49,7 @@ export function getGroupedChildKeys(wmap: Record<string, WidgetConfigType>): Set
  *  palette can't read (any CSS color but `#rrggbb`) is used as written at
  *  full strength, and gives way to the view's color for the other roles. */
 export function widgetEntryColor(widget: WidgetConfigType, role: PaneColorRole): string | undefined {
-    const isLight = isLightThemeActive();
+    const isLight = isLightThemeCurrent();
     if (widget.color) {
         const color = paneRoleColor(undefined, widget.color, isLight, role);
         if (color) return color;

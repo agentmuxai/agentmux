@@ -1256,7 +1256,8 @@ fn flush_session_snapshot_once(
     // blocking call rather than holding a lock across it during shutdown.
     let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
     let auth_key = state.auth_key.lock().clone();
-    let saved = super::helpers::backend_save_session_snapshot(&web_endpoint, &auth_key, false);
+    // No list of open windows here: an OS shutdown is no quit, so no start after it forgets the rows left out.
+    let saved = super::helpers::backend_save_session_snapshot(&web_endpoint, &auth_key, false, None);
 
     if saved {
         SESSION_END_SUCCEEDED.store(true, Ordering::SeqCst);

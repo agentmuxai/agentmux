@@ -24,7 +24,7 @@ import { getApi } from "@/util/app-api";
 import { beginThemeClick, type ThemeTiming } from "@/perf/theme-timing";
 import { afterPaint } from "@/perf/instant-path";
 import { getObjectValue, makeORef } from "./mos";
-import { applyThemeAttrs, clearRememberedTheme, clearThemeAttrs, rememberTheme, themeScopes } from "./theme-scope";
+import { applyThemeAttrs } from "./theme-scope";
 import { ObjectService, WindowService } from "./services";
 import { activeTabId, muxWindow, windowId } from "./window-identity";
 
@@ -70,13 +70,18 @@ let choiceBaseTheme: string | undefined;
 let memos: { theme: () => string; opacity: () => number } | undefined;
 function getMemos(): { theme: () => string; opacity: () => number } {
     memos ??= createRoot(() => {
-        // A resolution that is neither the choice, what it replaced, nor one of our own writes in flight means another
-        // writer, or a settings change, changed the theme after a choice that did not land: drop the stale choice so
-        // that theme is shown. Our own (possibly older) write's echo is not someone else's choice.
+        // A resolution that changes to neither the choice, what it replaced, nor one of our own writes in flight
+        // means another writer, or a settings change, changed the theme after a choice that did not land: drop the
+        // stale choice so that theme is shown (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.6). Only a change of the
+        // resolved theme counts: an unrelated window-object update that still carries the older theme (an opacity
+        // commit, say) must not drop a newer pending choice.
+        let lastResolved: string | undefined;
         createEffect(() => {
-            const choice = themeChoice();
-            if (!choice) return;
             const resolved = themeFor(muxWindow()?.meta, settingsAtom());
+            const changed = resolved !== lastResolved;
+            lastResolved = resolved;
+            const choice = themeChoice();
+            if (!choice || !changed) return;
             if (resolved === choice || resolved === choiceBaseTheme) return;
             if (resolved === writingTheme || resolved === queuedWrite?.theme) return;
             choiceBaseTheme = undefined;
@@ -121,44 +126,18 @@ function displayedPaneCount(): number {
 }
 
 /**
- * Writes the theme attributes for the next frame: on the scoped elements when the shell is mounted,
- * else on `<html>`. `data-skin` stays on `<html>` (it is constant, so it restyles nothing on a click).
- * No reads, no layout (spec §4.8).
+ * Writes the theme attributes on `<html>` in the click's task. One attribute swap, one style recalc for
+ * the whole document before the first themed frame (spec §4.8: the scoped first frame wrote the theme
+ * twice and recalculated the displayed DOM twice; this is the single-recalc design).
+ * No reads, no layout.
  */
 function writeDocumentTheme(theme: string): void {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
     if (!root) return;
-    const light = isLightTheme(theme);
-    rememberTheme(theme, light);
     if (root.getAttribute("data-skin") !== "omarchy") root.setAttribute("data-skin", "omarchy");
-    const scopes = themeScopes();
-    if (scopes.length === 0) {
-        applyThemeAttrs(root, theme, light);
-    } else {
-        for (const el of scopes) applyThemeAttrs(el, theme, light);
-    }
-    appliedTheme = theme;
-    // A polarity flip changes root-level variables that the light-only rules supply by inheritance
-    // (color-scheme, the seat and model edge colours) and that the `[data-theme-polarity="light"] &`
-    // selectors match through the <html> ancestor. Keeping <html>'s marker in step costs the root
-    // restyle on that click, and only that click: a palette change within one polarity stays scoped.
-    if (light !== (root.getAttribute("data-theme-polarity") === "light")) {
-        if (light) root.setAttribute("data-theme-polarity", "light");
-        else root.removeAttribute("data-theme-polarity");
-    }
-}
-
-/** Phase B: the whole document takes the theme, so hidden window tabs restyle once, after the paint. */
-function hoistDocumentTheme(theme: string): void {
-    if (typeof document === "undefined") return;
-    const root = document.documentElement;
-    if (!root) return;
     applyThemeAttrs(root, theme, isLightTheme(theme));
-    for (const el of themeScopes()) clearThemeAttrs(el);
-    // A tab that stopped being the displayed one between the click and here carries no theme of its own.
-    for (const el of document.querySelectorAll<HTMLElement>("[data-theme-tab]")) clearThemeAttrs(el);
-    clearRememberedTheme();
+    appliedTheme = theme;
 }
 
 /**
@@ -195,15 +174,52 @@ function settleTheme(generation: number, theme: string, timing?: ThemeTiming): v
         timing?.cancel();
         return;
     }
+    // A window that is not on screen (minimised, another desktop) paints nothing: apply its phase A attributes
+    // and wait for its next show/focus to hoist and settle, so it never re-renders while backgrounded (§4.5).
+    if (deferSettleWhileHidden(generation, theme, timing)) return;
+    settleThemeNow(generation, theme, timing);
+}
+
+/** Runs the settle (hoist, JS consumers, persist) unless a newer theme has superseded it since it was queued. */
+function settleThemeNow(generation: number, theme: string, timing?: ThemeTiming): void {
+    if (generation !== themeGeneration) {
+        timing?.cancel();
+        return;
+    }
     timing?.settleStarted();
     const began = performance.now();
-    // The themed frame is on screen: let the whole document take it now, so hidden
-    // window tabs restyle once, off the click's frame (spec §4.8).
-    hoistDocumentTheme(theme);
     markWindowThemeSettled(theme);
     const settleTaskMs = performance.now() - began;
     timing?.settled(settleTaskMs);
     if (timing) enqueueWrite(theme, generation);
+}
+
+let cancelDeferredSettle: (() => void) | undefined;
+
+/** True when the settle was moved to the window's next show/focus (it is hidden now). */
+function deferSettleWhileHidden(generation: number, theme: string, timing?: ThemeTiming): boolean {
+    if (typeof document === "undefined" || document.visibilityState !== "hidden") return false;
+    cancelDeferredSettle?.();
+    const run = () => {
+        cleanup();
+        if (generation !== themeGeneration) {
+            timing?.cancel();
+            return;
+        }
+        settleThemeNow(generation, theme, timing);
+    };
+    const onVisible = () => {
+        if (document.visibilityState !== "hidden") run();
+    };
+    const cleanup = () => {
+        document.removeEventListener("visibilitychange", onVisible);
+        if (typeof window !== "undefined") window.removeEventListener("focus", run);
+        if (cancelDeferredSettle === cleanup) cancelDeferredSettle = undefined;
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    if (typeof window !== "undefined") window.addEventListener("focus", run);
+    cancelDeferredSettle = cleanup;
+    return true;
 }
 
 // One write per settled choice, in order: a click while a write is in flight is written after it, so the last choice

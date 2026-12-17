@@ -19,7 +19,6 @@ import type { EditorViewModel } from "./editor-model";
 import { editorTheme, isLightPolarity } from "./editor-theme";
 import { cursorAtLine } from "./open-at-line";
 import { isLightTheme } from "@/app/menu/base-menus";
-import { settledWindowTheme } from "@/app/store/window-appearance";
 
 // ── Language loader ─────────────────────────────────────────────────────────
 // Lazy-load language extensions to keep initial bundle small.
@@ -115,14 +114,15 @@ export class CodeMirrorSession {
 
     /**
      * Resyncs the theme when the app theme's light/dark side flips, once the theme has settled after its paint (never
-     * in the click that asked for it: SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4).
+     * in the click that asked for it: SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4). `surfaceTheme` is the pane's
+     * visibility-gated accessor, so a hidden editor does not re-theme on the settle and does so when shown (§4.5).
      */
-    watchPolarity(): void {
+    watchPolarity(surfaceTheme: Accessor<string>): void {
         // The document's marker is already right when the session is built; the settled theme below is what moves it.
         let light = isLightPolarity();
         createEffect(
             on(
-                settledWindowTheme,
+                surfaceTheme,
                 (theme) => {
                     const next = isLightTheme(theme);
                     if (next === light) return;

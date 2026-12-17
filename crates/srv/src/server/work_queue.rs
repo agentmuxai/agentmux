@@ -178,6 +178,8 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
         Some(actor) => super::work_tasks::remote_card(actor, filing),
         None => super::work_tasks::prepare_card(&state, caller, &item.created_by, filing).await,
     };
+    // A task for a limited agent that names a private repository, or is of a kind the person treats as private.
+    let privacy = super::privacy_notice::enqueue_notice(&state, &target.0, &target.1, &item.kind, &card.repo).await;
     let Some(first) = first else {
         return match enqueue_one(&state, &item, &after, &card) {
             Ok(num) => {
@@ -186,14 +188,15 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
                 publish_changed(&state);
                 let note = super::availability_view::enqueue_note(&state, &target.0, &target.1).await;
                 let body = json!({ "id": item.id, "num": num, "ref": num.map(|n| board.task_ref(n)), "board": board.slug });
-                (StatusCode::OK, Json(super::availability_view::with_note(body, note)))
+                let body = super::availability_view::with_note(body, note);
+                (StatusCode::OK, Json(super::availability_view::with_note(body, privacy)))
             }
             Err(e) => e,
         };
     };
     let (status, answer) = file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await;
     filer.remember_filed(&answer);
-    (status, answer)
+    (status, Json(super::availability_view::with_note(answer.0, privacy)))
 }
 
 /// Why a request can't be filed on any board, if so: a missing title, a payload that is no prompt, or
@@ -576,6 +579,29 @@ fn reap_before_claim(state: &AppState, now: i64) {
         if to != crate::backend::storage::work_queue::work_state::CLAIMED {
             super::work_tasks::record(state, &gone.id, &gone.claimed_by, "system", "expired", "claimed", &to, "lease expired");
         }
+        if to == crate::backend::storage::work_queue::work_state::REVIEW {
+            tell_leader_pr_open(state, &gone);
+        }
+    }
+}
+
+/// The words of the note to the lead of a holder that stopped with a pull request of its task still open.
+fn pr_open_note(holder: &str, title: &str, pr_url: &str) -> String {
+    format!(
+        "{holder} stopped while holding \"{title}\", whose pull request is still open ({pr_url}). The task is in Review, still {holder}'s: it closes when the pull request merges, and no claim gives it to another agent. If the pull request is approved and green, merge it; else {holder} or a new holder takes it up."
+    )
+}
+
+/// Tell the lead (once: the task has left Claimed) that the holder stopped with the pull request open.
+fn tell_leader_pr_open(state: &AppState, gone: &crate::backend::storage::work_queue::WorkItem) {
+    let Some(task) = state.work_store.work_board_get(&gone.id).ok().flatten() else { return };
+    if gone.claimed_by_uid.is_empty() {
+        return;
+    }
+    let note = pr_open_note(&gone.claimed_by, &task.item.title, &task.card.pr_url);
+    let key = format!("pr-open-{}", gone.id);
+    if !crate::backend::worker_notes::tell_leader_held(&state.mstore, &gone.claimed_by_uid, &note, &key) {
+        tracing::info!(target: "workqueue", task = %gone.id, "no leader to tell that the holder stopped with a pull request open");
     }
 }
 
@@ -915,5 +941,19 @@ mod review_for_tests {
         assert_eq!(review_for(Some(true), true), Some(true), "asked for stands");
         assert_eq!(review_for(None, false), None, "a single task keeps the provenance default");
         assert_eq!(review_for(Some(false), false), Some(false));
+    }
+}
+
+#[cfg(test)]
+mod pr_open_note_tests {
+    use super::pr_open_note;
+
+    #[test]
+    fn the_note_names_the_holder_the_task_the_pull_request_and_what_happens_next() {
+        let note = pr_open_note("Mirin", "Fix: the sign-in loop", "https://github.com/o/r/pull/7");
+        assert!(note.starts_with("Mirin stopped while holding \"Fix: the sign-in loop\""), "{note}");
+        assert!(note.contains("https://github.com/o/r/pull/7"), "{note}");
+        assert!(note.contains("in Review, still Mirin's"), "{note}");
+        assert!(note.contains("closes when the pull request merges"), "{note}");
     }
 }

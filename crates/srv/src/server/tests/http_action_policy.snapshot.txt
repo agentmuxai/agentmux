@@ -274,6 +274,7 @@ POST /api/v1/ui/shortcuts/reset	Always
 POST /api/v1/ui/shortcuts/run	Always
 POST /api/v1/ui/shortcuts/set	Always
 POST /api/v1/ui/zoom/:action	Always
+POST /api/v1/vault/add_code	Always
 POST /api/v1/vault/archive	Always
 POST /api/v1/vault/check	Always
 POST /api/v1/vault/generate	Always

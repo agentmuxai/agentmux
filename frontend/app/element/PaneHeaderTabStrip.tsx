@@ -28,6 +28,7 @@
 
 import { splitProps, type Accessor, type JSX } from "solid-js";
 import { BlockFrame_Header } from "@/app/block/blockframe";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
 import { NodeModel } from "@/layout/index";
 import { PaneTabStrip, type PaneTabStripProps } from "./PaneTabStrip";
 
@@ -76,6 +77,7 @@ export type PaneHeaderTabStripProps<T> = PaneHeaderOwnProps &
 export function PaneHeaderTabStrip<T>(props: PaneHeaderTabStripProps<T>): JSX.Element {
     // Every strip prop goes through as it was given: a prop added to the strip reaches a Pane's header with no line here.
     const [, strip] = splitProps(props, HEADER_OWN_PROPS);
+    const surfaceTheme = useSurfaceTheme();
     const pillStrip = (
         <PaneTabStrip<T>
             {...strip}
@@ -104,6 +106,7 @@ export function PaneHeaderTabStrip<T>(props: PaneHeaderTabStripProps<T>): JSX.El
             error={props.error}
             leadingTabStrip={pillStrip}
             headerBgOverride={props.headerBgOverride}
+            surfaceTheme={surfaceTheme}
         />
     );
 }

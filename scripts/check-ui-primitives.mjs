@@ -428,10 +428,6 @@ export const TS_COLOURS_ALLOWLIST = {
         max: 1,
         reason: "a placeholder example string (#1a1a1a), not a colour the app draws",
     },
-    "frontend/app/block/blockframe.tsx": {
-        max: 1,
-        reason: "the default header wash for a non-agent pane, held at the lightness of the tinted header (see its comment)",
-    },
 };
 
 /**
@@ -1093,7 +1089,7 @@ export function collect(files) {
         for (const name of definedVars(source, isStyle ? "style" : "script")) defined.add(name);
         for (const name of usedVars(isStyle ? stripComments(source) : stripScriptComments(source))) used.add(name);
 
-        if (isScript && !path.endsWith(".d.ts")) countInto(tsColours, path, tsColourLiterals(source).length);
+        if (isScript && !path.endsWith(".d.ts") && !THEME_FILE.test(path)) countInto(tsColours, path, tsColourLiterals(source).length);
         if (path.endsWith(".tsx") && !path.startsWith(UI_DIR)) {
             const n = countButtons(source);
             if (n > 0) buttons[path] = n;
@@ -1178,7 +1174,7 @@ export function colourList(files, kind) {
         if (isTest(path)) continue;
         let found = [];
         if (kind === "colours" && /\.s?css$/.test(path) && !THEME_FILE.test(path)) found = colourLiterals(source);
-        else if (kind === "tsColours" && /\.tsx?$/.test(path) && !path.endsWith(".d.ts")) found = tsColourLiterals(source);
+        else if (kind === "tsColours" && /\.tsx?$/.test(path) && !path.endsWith(".d.ts") && !THEME_FILE.test(path)) found = tsColourLiterals(source);
         if (found.length > 0) rows.push({ path, literals: found.map(({ line, literal }) => ({ line, literal })) });
     }
     return rows.sort((a, b) => b.literals.length - a.literals.length || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

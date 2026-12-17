@@ -283,6 +283,33 @@ describe("an agent at its memory limit", () => {
     });
 });
 
+describe("two agents stopped from messaging each other with nobody to tell", () => {
+    const STOPPED: NoticeView = {
+        ...LINE,
+        id: "x1",
+        kind: "exchangelimit",
+        headline: "Quen and Loap have sent each other 12 messages in 15 min with nobody else in between, so their next message to each other is refused.",
+        body: "",
+        quote: "",
+    };
+
+    it("stays in the pane, named by what it is about in the dock's \"N more\" row", () => {
+        onEvent!(STOPPED);
+        vi.advanceTimersByTime(LINE_SHOWN_MS * 10);
+        expect(requestOf("agent-notice-line"), "a sentence to read, not a note that goes by").toBeTruthy();
+        expect(paneRequests.of("b1").map((r) => r.summary)).toEqual(["Messages between two agents stopped"]);
+    });
+
+    it("says srv's sentence and can be dismissed", () => {
+        onEvent!(STOPPED);
+        const r = requestOf("agent-notice-line")!;
+        const Line = r.Component;
+        render(() => <Line {...r.props} close={vi.fn()} />);
+        expect(screen.getByText(/sent each other 12 messages/)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    });
+});
+
 describe("an event with no pane", () => {
     it("shows nothing: there is no pane to put it in", () => {
         onEvent!({ ...CARD, id: "n9", block_id: "" });

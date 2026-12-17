@@ -69,6 +69,9 @@ beforeEach(() => {
     made.charts.length = 0;
     vi.useFakeTimers();
     vi.stubGlobal("ResizeObserver", FixedSizeObserver);
+    // jsdom has no requestIdleCallback: the idle helper falls back to a task the fake clock drives.
+    vi.stubGlobal("requestIdleCallback", undefined);
+    vi.stubGlobal("cancelIdleCallback", undefined);
 });
 
 afterEach(() => {
@@ -176,13 +179,18 @@ describe("SingleLinePlot on uPlot", () => {
         expect(x.values(plotArea(600), [t + 60], 0, 80, 30)).toEqual([""]);
     });
 
-    it("is built again when the theme changes, so its canvas takes the new colors", async () => {
+    it("is built again at idle time when the theme changes, so its canvas takes the new colors", async () => {
         mount(() => series(sample(base, 40)));
         await vi.advanceTimersByTimeAsync(200);
         markWindowThemeSettled("monokai");
+        // Not in the settle's own task: the rebuild waits for idle (or its timeout).
+        expect(made.charts).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(200);
         expect(made.charts).toHaveLength(2);
         expect(made.charts[0].destroyed).toBe(true);
         markWindowThemeSettled("default");
+        await vi.advanceTimersByTimeAsync(200);
+        expect(made.charts).toHaveLength(3);
     });
 
     it("is destroyed with the pane", async () => {
