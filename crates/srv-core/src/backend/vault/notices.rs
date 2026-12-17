@@ -41,7 +41,8 @@ pub struct Notice {
 /// The notices of the last week that the person has not said are fine, newest first.
 pub fn list(store: &Store, now: i64) -> Vec<Notice> {
     let since = now - WINDOW_MS;
-    let uses = store.vault_agent_use_lines(since).unwrap_or_default();
+    // All of the record, so a host or a burst is judged against the entry's earlier uses too; only what falls in the window is shown.
+    let uses = store.vault_agent_use_lines(0).unwrap_or_default();
     let mut out: Vec<Notice> = Vec::new();
     for first in store.vault_first_uses(since).unwrap_or_default() {
         out.push(Notice { kind: FIRST, agent: agent_of(&first.actor).to_string(), entry_id: first.entry_id, label: first.label, at: first.at, detail: String::new() });
@@ -52,11 +53,11 @@ pub fn list(store: &Store, now: i64) -> Vec<Notice> {
     }
     for ((actor, entry_id), lines) in &by_pair {
         let agent = agent_of(actor).to_string();
-        if let Some((at, n)) = latest_burst(lines.iter().map(|l| l.at)) {
+        if let Some((at, n)) = latest_burst(lines.iter().map(|l| l.at)).filter(|(at, _)| *at >= since) {
             out.push(Notice { kind: BURST, agent: agent.clone(), entry_id: entry_id.clone(), label: lines[0].label.clone(), at, detail: n.to_string() });
         }
-        if let Some((at, host)) = other_host(lines.iter().map(|l| (l.at, l.host.as_str()))) {
-            out.push(Notice { kind: HOST, agent, entry_id: entry_id.clone(), label: lines[0].label.clone(), at, detail: host });
+        for (at, host) in new_hosts(lines.iter().map(|l| (l.at, l.host.as_str()))).into_iter().filter(|(at, _)| *at >= since) {
+            out.push(Notice { kind: HOST, agent: agent.clone(), entry_id: entry_id.clone(), label: lines[0].label.clone(), at, detail: host });
         }
     }
     let fines = store.vault_notice_fines().unwrap_or_default();
@@ -94,16 +95,19 @@ fn latest_burst(times: impl Iterator<Item = i64>) -> Option<(i64, usize)> {
     best
 }
 
-/// When an entry was first used from a host other than the one it was first used from in the window: that time and that host.
-fn other_host<'a>(lines: impl Iterator<Item = (i64, &'a str)>) -> Option<(i64, String)> {
-    let mut first_host: Option<&str> = None;
-    let mut found = None;
+/// The first use from each host after the first one the entry was used from, each as that time and host. A host that has
+/// been used before is not new again, so a "This is fine" for a second computer holds while it goes on being used.
+fn new_hosts<'a>(lines: impl Iterator<Item = (i64, &'a str)>) -> Vec<(i64, String)> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut found = Vec::new();
     for (at, host) in lines.filter(|(_, h)| !h.is_empty()) {
-        match first_host {
-            None => first_host = Some(host),
-            Some(first) if first != host => found = Some((at, host.to_string())),
-            Some(_) => {}
+        if seen.contains(&host) {
+            continue;
         }
+        if !seen.is_empty() {
+            found.push((at, host.to_string()));
+        }
+        seen.push(host);
     }
     found
 }

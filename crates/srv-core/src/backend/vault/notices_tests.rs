@@ -80,6 +80,20 @@ fn a_use_from_another_host_than_the_earlier_ones_is_a_notice_naming_it() {
 }
 
 #[test]
+fn a_host_marked_fine_stays_quiet_while_it_goes_on_being_used_and_a_host_seen_before_the_window_is_not_new() {
+    let s = store();
+    used(&s, "old", "e0", NOW - WINDOW_MS - 10, "host-a");
+    used(&s, "old", "e0", NOW - WINDOW_MS - 5, "host-b");
+    used(&s, "old", "e0", NOW - 9_000, "host-b");
+    assert!(list(&s, NOW).iter().all(|n| n.kind != HOST), "a host used before the window is not new");
+    used(&s, "old", "e0", NOW - 8_000, "host-c");
+    assert_eq!(list(&s, NOW).iter().filter(|n| n.kind == HOST).count(), 1);
+    fine(&s, "old", "e0", HOST, NOW - 7_000).unwrap();
+    used(&s, "old", "e0", NOW - 3_000, "host-c");
+    assert!(list(&s, NOW).iter().all(|n| n.kind != HOST), "a later use from the accepted host is no new notice");
+}
+
+#[test]
 fn this_is_fine_hides_a_notice_until_something_newer_stands_out() {
     let s = store();
     used(&s, "builder", "e1", NOW - 5_000, "host-a");
