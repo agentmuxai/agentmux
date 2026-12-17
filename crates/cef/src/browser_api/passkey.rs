@@ -53,6 +53,16 @@ pub(super) enum Outcome {
 }
 
 impl Outcome {
+    /// What ended it, for the log: never the credential.
+    fn name(&self) -> &'static str {
+        match self {
+            Outcome::Asserted { .. } => "asserted",
+            Outcome::Registered(_) => "registered",
+            Outcome::TimedOut => "timeout",
+            Outcome::Failed(_) => "failed",
+        }
+    }
+
     fn to_json(&self) -> Value {
         match self {
             Outcome::Asserted { sign_count } => json!({ "outcome": "asserted", "sign_count": sign_count }),
@@ -149,6 +159,7 @@ async fn run(mut cdp: CdpSession, armed: Armed, mut events: (cdp::Subscription, 
     };
     webauthn::tear_down(&mut cdp, &armed).await;
     drop(events);
+    tracing::info!(outcome = outcome.name(), "[passkey] a step ended");
     let _ = tx.send(Some(outcome));
 }
 

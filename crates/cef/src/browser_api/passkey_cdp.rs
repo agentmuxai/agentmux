@@ -50,7 +50,31 @@ pub(super) async fn set_up(cdp: &mut CdpSession, credentials: &[Value]) -> Resul
             Err(_) => {}
         }
     }
+    // The page's own answer is the proof: a browser that took the call but whose page finds no platform authenticator would let the
+    // site's button fail with nothing said about why, so say it now, and leave nothing armed.
+    let seen = page_finds_one(&mut cdp.in_session(None)).await;
+    tracing::info!(frames = armed.parts.len().saturating_sub(1), credentials = credentials.len(), page_finds_authenticator = ?seen, "[passkey] a step was set up");
+    if seen == Some(false) {
+        tear_down(cdp, &armed).await;
+        return Err("this browser took the authenticator, but the page does not find one, so a passkey step can't work in this pane".to_string());
+    }
     Ok(armed)
+}
+
+/// What the page says to `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` right now: `None` when it could not
+/// be asked (no such API, no answer), which is not a reason to refuse.
+async fn page_finds_one(on: &mut CdpSession) -> Option<bool> {
+    let expression = "(async () => typeof PublicKeyCredential === 'function' && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())()";
+    let answer = on.call("Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true })).await;
+    found_in(&answer.ok()?)
+}
+
+/// The boolean a `Runtime.evaluate` answer holds.
+fn found_in(answer: &Value) -> Option<bool> {
+    if answer.pointer("/exceptionDetails").is_some() {
+        return None;
+    }
+    answer.pointer("/result/value").and_then(Value::as_bool)
 }
 
 async fn add_one(on: &mut CdpSession, credentials: &[Value]) -> Result<String, String> {
@@ -153,6 +177,14 @@ mod tests {
         assert_eq!(r["rp_id"], "");
         assert_eq!(r["sign_count"], 0);
         assert_eq!(r["resident"], false);
+    }
+
+    #[test]
+    fn what_the_page_says_of_an_authenticator_is_read_from_the_evaluate_answer_and_an_exception_is_no_answer() {
+        assert_eq!(found_in(&json!({ "result": { "type": "boolean", "value": true } })), Some(true));
+        assert_eq!(found_in(&json!({ "result": { "type": "boolean", "value": false } })), Some(false));
+        assert_eq!(found_in(&json!({ "result": { "type": "undefined" } })), None);
+        assert_eq!(found_in(&json!({ "result": { "type": "object" }, "exceptionDetails": { "text": "x" } })), None);
     }
 
     #[test]
