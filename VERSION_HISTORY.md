@@ -1,5 +1,91 @@
 # AgentMux Version History
 
+## 0.60.83 — 2026-12-17
+
+- Agent panel: held messages keep their Send now/Cancel controls after connectivity returns
+- An assistant can read its own memory folder and the brief for outside assistants, and set its status line
+- The Vault pane has a switch to share a Vault with the person's other machines on the network, a card when a Vault arrives, and a way to stop syncing on this computer
+- A shared Vault's sync key is kept sealed under the Vault key and never in the clear in the database file; a machine that has not read its Vault key yet tells a peer to ask again later.
+- A shared Vault's sync holds a machine's own writes after a restore from a backup until it has taken back what its peers hold of them, and a record that differs from one already held at the same place is refused and recorded.
+- A record from another machine no longer moves or changes an entry that lives in one of your Vaults that is not shared.
+- A connected assistant can message the person's leader agent and read the leader's answers, labelled as an outside assistant's words
+- Theme switch: JS theme consumers read the generated token table instead of computed styles, and hidden panes re-theme on show.
+- Status bar: a blinking LED of its own, with a count, while any prompt waits for you; hover lists who, click goes to the oldest
+- Vault sync: a shared Vault's log lets go of old versions once every machine in it holds them, and a machine that joins or is restored is told what was let go of
+- Vault: a login's one-time code goes ahead on an agent's reason like a password (a person-only login still asks), a command can be given the code with <login>.totp, a login with a code key is marked in the pane and in the agent's list, and the person can show or copy the current code
+- Vault: a login an agent imports from another service takes its site only after review
+- A window asks srv only for the output of the blocks it reads, not every block's
+- Vault sync: a machine that only the account lists waits for one yes on a machine that holds a shared Vault before it is given a key; the pane asks, and every member's history shows who joined
+- The Swarm reads the status of a block when it starts to track it, not of every tracked block each time one changes
+- Vault sync: a change made after the version a removal had seen wins over the removal on every machine, whichever arrived first
+- Dreams: a Global Memory dream can be applied and undone as a versioned Global write, and its operations are held to the Global rules (no add or merge, the title and every quoted span kept); nothing queues one yet
+- A privacy level (private, trusted or limited) per provider and model route, answered by one function, with the person's overrides in settings
+- macOS: AgentMux no longer reaches into Documents, Desktop, Downloads or other protected folders by itself, so no surprise permission prompts at launch or while idle
+- Pollination: the rules for which notes may be offered to another agent and to whom (a shortlist by seat area, no echo); nothing is offered yet
+- Vault sync: remove a machine from a shared Vault (a new key it is never given, and what it could read), from the Vault's form
+- An agent's output lines are written to disk off the async runtime, so a frozen volume no longer stops srv
+- Pollination: the record of offers between agents, with the caps and the no-echo rule held in one transaction (nothing offers yet)
+- Messaging: two agents that exchange more than 12 messages asking for an answer in 15 minutes, with no person, Kanban action or leader in between, are stopped: the next message is refused, the sender is told and each leader gets one note (settings message:exchange_limit_max and message:exchange_limit_window_minutes)
+- A slow CI runner no longer fails the event-name check in the merge queue: its two source scans get a longer time limit
+- Schedule create refuses an agent's drone job up front when its drone starts an agent or spawns a worker, and allows drones with no spending step through the same first-run check Drone fire has
+- Pollination: what a receiving agent writes when it keeps or merges an offered note, and the rule that holds a source to its receipt (not wired yet)
+- A task whose holder stops with its pull request still open goes to Review with its holder, and the holder's lead is told
+- A toast's action buttons have a visible outline on the inverted card, so they read as buttons
+- The agent panel's wide row starts at 640 px, so a pane near 520 px no longer squeezes the sentence into a narrow column
+- CI: the merge queue's Ubuntu check gets 45 minutes instead of 32, and the macOS compile check runs in the merge queue only, so a release's macOS build no longer waits behind every pull request push
+- Pollination: a receiving agent's pass can be given offers and answer keep, merge or decline; srv writes the note (not switched on yet)
+- Vault: an agent can bring authenticator keys in from a file in its own workspace (a QR picture, otpauth links, an Aegis or 2FAS backup) with add_code, and every import checks a one-time code key can make codes
+- Pollination: a setting that gives an agent's Dreams pass the notes other agents offered it, and moves an offer when its note is kept, merged or undone (off by default)
+- Settings › Advanced has a Privacy level group: choose how far each model route and each harness or CLI sign-in is trusted (private, trusted or limited)
+- Vault sync: a removed machine waits for a person to join again, a delivered key must be signed by a member and open what is held, and an offered name arrives clean
+- Pollination: with it on, an agent's Dreams pass is shown the agents whose area its notes match and can give a note to one of them
+- Vault sync: a machine whose log holds what it last kept of its own records writes without every member being heard; the board is held the same way
+- An agent card says Limited when the agent's provider or model route is one you trust less
+- An urgent message to a container agent waiting in a long command is delivered after five silent minutes, not after the command
+- A Global Memory entry can be marked to share with limited providers, and an agent on a limited route or harness is given only the marked entries and the ones AgentMux ships
+- A Vault shared from another of your computers arrives only with keys that computer signed for this one
+- Theme switch: one style recalc per change (no phase-B hoist recalc) and the Sysinfo chart rebuild runs at idle instead of inside the theme settle.
+- feat(vault): Browser capture keeps a login's authenticator key, as text or read out of a QR picture
+- An urgent message no longer ends a container agent's turn that is still working, until the command it waits in can survive it
+- Global Memory has a switch on each entry to share it with limited providers, a badge on the shared entries' tiles, and a count of how many are shared
+- A finished tool's result is no longer drawn again row by row when its node only gains a duration or a new but identical result
+- A container agent's stop and its yield now signal only that turn's CLI, not every process named like it, and the note says a background command may be left running
+- A limited agent's launch cost lists the Global Memory entries it was not given, and a task filed for a limited agent that names a private repository or a private kind tells the filer
+- feat(vault): Add one-time code takes Aegis and 2FAS backups (also password protected ones) and text files of links
+- The Vault pane settles a sync conflict: Keep this or Keep that, and a Settle a conflict button on the entry
+- A shared Vault's form says how this computer stands with the others, what it waits for, and which machines joined or were removed
+- CI: the macOS compile check runs on pushes to main only, so a release's macOS jobs are not queued behind the merge queue's checks
+- Theme switch: an unrelated window-object update that still carries the previous theme no longer drops a newer pending theme choice.
+- A pane dialog with a footer keeps its header and footer in view at any chrome zoom, with the body scrolling between them
+- fix(browser): a QR picture on a setup page can be named for capture (a picture named as a code, or any picture found by role image, has a reference)
+- A limited agent is refused a GitHub credential for a repository that is not public, with the reason and the setting to change
+- Theme click timing: forced-layout-ms now counts frames that began before the press, clipping each script's forced style/layout to the part inside the press-to-paint interval.
+- Theme switch: windowOpacity() returns 1 while am-uniform-fade is set, matching the Wayland page fade instead of the translucent inline --window-opacity.
+- The Vault reveal dialog's Hide and Copy buttons wrap inside the dialog in a narrow pane at high chrome zoom
+- An error line in a manager pane reads as an error in every theme: the theme's error colour and a bar on its edge, not its warning colour
+- Vault: a passkey kind, and Browser passkey lets an agent sign in with a saved passkey or register one in a browser pane, with the key never reaching the agent
+- A narrow composer chip with an unknown account address shows the provider's name whole instead of half a sentence, and its short form is a translatable string
+- Theme switch: top-bar widget icons and pane header/view icons recolour in the click's first frame instead of one frame late.
+- Vault sync: after every start a machine writes its Vault changes to the shared log only after one round with another machine, and names drop more characters that are not drawn
+- Vault form: names each machine whose records were refused and how many
+- The privacy-level spec records which slices are built
+- Messages: when neither agent in a stopped exchange has a leader here, the machine's steward is told, and otherwise the person sees a line in the pane
+- An upgrade or a quit no longer brings back windows that were gone: a window the host does not have open is left out of the saved session
+- Memory > Global: a memory you just added opens on its own text instead of saying it no longer exists
+- Vault: a login's passkeys are listed under it, and a passkey's key is shown to no one
+- Vault sync: a machine says why it cannot share, reads its Vault key for a shared Vault, asks a machine that is not ready again after 30 seconds, follows the network setting without a restart, and the Vault pane refreshes when sync changes it
+- Vault: import passkeys from Bitwarden, KeePassXC and a KeePassXC passkey file
+- Browser passkey: after arming, the page is asked whether it finds the authenticator, and the step says so when it does not
+- Vault sync: a machine that just restarted still answers a sync request from an agent whose key and install it already holds, a peer that did not let the agent in is asked again with a growing wait starting at 30 seconds, and the log filter in use is written at start
+- The network panel opens when another computer asks to pair, so the request is seen and not left to expire behind a count
+- Spec status: Vault passkey slices 3, 3b and 4 shipped
+- Every tooltip wraps at the same width (about 45 characters) in one shared panel, so a long tip no longer runs across the pane
+- Vault sync: a machine removed from a shared Vault is told at once, can ask to join again (a person on a machine in the Vault allows it), and what it wrote stays or is written again as an edit
+- Mind pane: tabs now read Skills, Workspace instructions, Agent memory, Dreams, Pollination and Conversation history (Skills by default); Dreams folds its passes, history dream and metrics into one compact tab with collapsible groups, and the old History and Metrics sections still open Dreams at their group. Conversation history reuses the history storage panel, and old Settings and status-bar openers go there.
+- Pollination: a note a source offered for hand over is not dropped by its own pass until a receiver holds it
+- Pollination: once a receiver holds a handed-over note the source replaces its fact with a pointer srv writes, and undoing the receiver's copy restores the source's fact
+- A shared Vault's form says how many of its own earlier changes a restored computer took back, and from which computer
+
 ## 0.60.82 — 2026-12-16
 
 - Auto-approve on a browser pane now covers every ask on its site: Enter, Space, uploads, the web terminal and Vault fills in the site's own page
