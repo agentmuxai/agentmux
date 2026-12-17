@@ -151,6 +151,22 @@ impl Store {
         Ok(conn.query_row("SELECT COUNT(*) FROM db_notification_history WHERE state = ?1", params![state::UNREAD], |r| r.get(0))?)
     }
 
+    /// The worst type among the unread rows: `error`, else `warning`, else none (an empty string).
+    pub fn notification_worst_unread(&self) -> Result<&'static str, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        let rank: Option<i64> = conn.query_row(
+            "SELECT MAX(CASE kind WHEN 'error' THEN 2 WHEN 'warning' THEN 1 ELSE 0 END) FROM db_notification_history WHERE state = ?1",
+            params![state::UNREAD],
+            |r| r.get(0),
+        )?;
+        Ok(match rank {
+            Some(2) => "error",
+            Some(1) => "warning",
+            _ => "",
+        })
+    }
+
     /// Mark the rows with these ids read, or every row when `ids` is none; how many changed.
     pub fn notification_mark_read(&self, ids: Option<&[String]>) -> Result<usize, StoreError> {
         let mut conn = self.conn.lock().unwrap();

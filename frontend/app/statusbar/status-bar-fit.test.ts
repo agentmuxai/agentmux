@@ -1,9 +1,14 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
-import { DREAMS_ID, GPU_ID, SUMMARY_ID, slotDropAt, TOKEN_USAGE_ID } from "./status-bar-fit";
+import { DREAMS_ID, GPU_ID, NOTIFICATIONS_ID, SUMMARY_ID, slotDropAt, TOKEN_USAGE_ID } from "./status-bar-fit";
 
 describe("slotDropAt", () => {
+    it("keeps the notifications item while anything is unread, so its badge stays visible, and drops it at its tier otherwise", () => {
+        expect(slotDropAt(NOTIFICATIONS_ID, 3, false, false, false, false, true)).toBeUndefined();
+        expect(slotDropAt(NOTIFICATIONS_ID, 3, false, false, false, false, false)).toBe(3);
+        expect(slotDropAt(TOKEN_USAGE_ID, 2, false, false, false, false, true)).toBe(2);
+    });
     it("never drops the agent entry while anything waits, and drops it at its own tier otherwise", () => {
         expect(slotDropAt(SUMMARY_ID, 3, true)).toBeUndefined();
         expect(slotDropAt(SUMMARY_ID, 3, false)).toBe(3);

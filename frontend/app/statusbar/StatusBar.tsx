@@ -24,7 +24,9 @@ import { WorkspaceStopStatus } from "./WorkspaceStopStatus";
 import { useSummary } from "./use-summary";
 import { sharedUiBusyAlert } from "./ui-busy";
 import { ambientFailingCount } from "@/app/store/ambient-health";
-import { barOverrun, FIT_TIERS, slotDropAt, type DropAt } from "./status-bar-fit";
+import { barOverrun, FIT_TIERS, NOTIFICATIONS_ID, slotDropAt, type DropAt } from "./status-bar-fit";
+import { historyBadge } from "./notification-history-view";
+import { NotificationsStatus } from "./NotificationsStatus";
 import { useRowEdges } from "./status-bar-row-edges";
 import { MultiInputStatus } from "./MultiInputStatus";
 import { MuxBusIndicator } from "./MuxBusIndicator";
@@ -166,6 +168,8 @@ function registerBuiltinStatusBarItems(): void {
         ["host", "right", () => <HostPopover />],
         ["version", "right", () => <VersionChip />],
     ];
+    // The bell sits before the agents item (order 300) of the summary, so the two groups read as what happened, then what waits.
+    registerStatusBarItem({ id: NOTIFICATIONS_ID, side: "right", order: 290, render: () => <NotificationsStatus />, dropAt: 3 });
     const next = { left: 0, right: 0 };
     for (const [id, side, render] of builtins) {
         next[side] += 100;
@@ -195,7 +199,8 @@ const StatusBar = (): JSX.Element => {
                 summary().waiting > 0,
                 ambientFailingCount() > 0,
                 busyAlert(),
-                dreamsPulse().retiring > 0
+                dreamsPulse().retiring > 0,
+                historyBadge().unread > 0
             )}
         >
             <Show when={separated}>

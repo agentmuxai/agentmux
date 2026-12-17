@@ -22,6 +22,7 @@ const PANELS = [
     "HostPopover",
     "InstancePanel",
     "LowDiskNotice",
+    "NotificationsPanel",
     "RestartToUpdatePopover",
     "SummaryPopover",
     "TokenBreakdownPopover",
