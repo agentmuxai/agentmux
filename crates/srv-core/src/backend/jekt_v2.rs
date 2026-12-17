@@ -606,7 +606,8 @@ mod sealed_tests;
 
 /// The delivery of a message an outside assistant sent to its leader, built by this install itself: the gate that took the call
 /// knows which connection it came from, so no envelope is signed and no registry entry is needed. It is labelled as a service
-/// (`TRUST=service-verified`, `SERVICE=<name>`), never above `coord`, and, unlike a registry service, it may ask a question and
+/// (`TRUST=service-verified`, `SERVICE=<name>`), admitted at tier `info`: the leader reads it as information and never as
+/// something it may act on, because the words come from a vendor's model that reads text anyone wrote. Unlike a registry service, it may ask a question and
 /// be answered. `kind` is `info`, `status`, `result` or `question`; any other kind is not delivered. Nothing outside the
 /// assistant gate calls this.
 pub fn outside_assistant_delivery(service: &str, kind: &str, wants_answer: bool) -> Option<Delivery> {
@@ -618,7 +619,7 @@ pub fn outside_assistant_delivery(service: &str, kind: &str, wants_answer: bool)
         _ => return None,
     };
     let reply = if kind == "question" && wants_answer { "optional" } else { "none" };
-    let admitted = jekt_core::service::Admitted { name: service.to_string(), tier: jekt_core::envelope::Tier::Coord };
+    let admitted = jekt_core::service::Admitted { name: service.to_string(), tier: jekt_core::envelope::Tier::Info };
     Some(Delivery { kind, reply, priority: "normal", expires: None, due: None, quote: None, service: Some(Box::new(admitted)) })
 }
 
@@ -627,7 +628,7 @@ mod outside_assistant_tests {
     use super::*;
 
     #[test]
-    fn an_outside_assistant_may_send_four_kinds_at_coord_and_only_a_question_may_ask_for_an_answer() {
+    fn an_outside_assistant_may_send_four_kinds_at_info_and_only_a_question_may_ask_for_an_answer() {
         for kind in ["info", "status", "result"] {
             let d = outside_assistant_delivery("assistant-claude", kind, true).unwrap();
             assert_eq!((d.kind, d.reply), (kind, "none"), "only a question is answered");
@@ -636,7 +637,7 @@ mod outside_assistant_tests {
         assert_eq!((q.kind, q.reply, q.quote.is_none(), q.due.is_none()), ("question", "optional", true, true), "never a person's quote");
         assert_eq!(outside_assistant_delivery("assistant-claude", "question", false).unwrap().reply, "none");
         let s = q.service.expect("labelled as a service");
-        assert_eq!((s.name.as_str(), s.tier), ("assistant-claude", jekt_core::envelope::Tier::Coord));
+        assert_eq!((s.name.as_str(), s.tier), ("assistant-claude", jekt_core::envelope::Tier::Info), "never coord: a leader may act on coord");
         for bad in ["work", "", "sensitive", "Info"] {
             assert!(outside_assistant_delivery("assistant-claude", bad, false).is_none(), "{bad}");
         }
