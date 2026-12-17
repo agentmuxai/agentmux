@@ -4926,6 +4926,8 @@
     "connectors.assistants.lastUsed": "Last used {{age}} ago",
     "connectors.assistants.neverUsed": "Not used yet",
     "connectors.assistants.board": "Works from the board \"Assistant: {{name}}\"",
+    "connectors.assistants.permissions": "Allowed: {{what}}",
+    "connectors.assistants.permissions.none": "Nothing allowed yet",
     "connectors.assistants.pause": "Pause",
     "connectors.assistants.pauseTip": "Stops its calls without ending the connection. Resume it any time.",
     "connectors.assistants.resume": "Resume",

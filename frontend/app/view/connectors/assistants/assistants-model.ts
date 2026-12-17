@@ -34,6 +34,14 @@ export function scopeLabel(id: string): string {
     return ASSISTANT_SCOPES.find((s) => s.id === id)?.label() ?? id;
 }
 
+/** One line for the row: what the connection may do, in the same order as the switches. */
+export function permissionsLine(scopes: readonly string[]): string {
+    if (scopes.length === 0) return t("connectors.assistants.permissions.none");
+    const known = ASSISTANT_SCOPES.map((s) => s.id).filter((id) => scopes.includes(id));
+    const rest = scopes.filter((id) => !known.includes(id));
+    return t("connectors.assistants.permissions", { what: [...known, ...rest].map(scopeLabel).join(", ") });
+}
+
 /** The scopes after one is switched on or off, in the shown order, each once. */
 export function scopesWith(current: readonly string[], id: string, on: boolean): string[] {
     const next = new Set(current);
