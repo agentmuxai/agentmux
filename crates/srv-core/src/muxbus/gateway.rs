@@ -21,6 +21,7 @@
 //! addresses are production's: they are used only while production, or the environment variable, is the gateway
 //! ([`compiled_defaults_apply`]).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
 
 use super::discovery::{PRODUCTION_HOSTS, STAGING_HOSTS};
@@ -145,6 +146,8 @@ struct State {
     refused: Option<String>,
 }
 
+/// Set once the channel is known to carry its gateway record, so later sign-in reads skip the file.
+static BOUND: AtomicBool = AtomicBool::new(false);
 /// Set at start when the channel's recorded gateway differs from the one in use ([`super::gateway_binding`]).
 static MISMATCH: RwLock<Option<super::gateway_binding::Mismatch>> = RwLock::new(None);
 
@@ -201,19 +204,22 @@ pub fn signed_out_by_binding() -> bool {
 /// Record the gateway in use as this channel's, when it has none yet (a sign-in was just read or made). Best effort: a channel
 /// that cannot write its folder is simply not bound.
 pub fn bind_if_unbound() {
-    if env_override().is_some() {
+    if env_override().is_some() || BOUND.load(Ordering::Relaxed) {
         return;
     }
     let Some(dir) = crate::registry::resolve_state_root() else { return };
     if super::gateway_binding::read_in(&dir).is_none() {
         if let Err(e) = super::gateway_binding::write_in(&dir, &active().label()) {
             tracing::warn!(error = %e, "could not record which gateway this channel's cloud state belongs to");
+            return;
         }
     }
+    BOUND.store(true, Ordering::Relaxed);
 }
 
 /// Forget the recorded gateway, when the person signs out here: the next sign-in binds to the gateway then in use.
 pub fn clear_binding() {
+    BOUND.store(false, Ordering::Relaxed);
     if let Some(dir) = crate::registry::resolve_state_root() {
         super::gateway_binding::clear_in(&dir);
     }
