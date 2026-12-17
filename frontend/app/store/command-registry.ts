@@ -158,7 +158,7 @@ function registerOpenCommands(): void {
         id: "open:agent",
         get label() { return t("cmd.open.agent"); },
         category: "Open",
-        icon: "wand-magic-sparkles",
+        icon: "robot",
         iconColor: "#cc785c",
         execute: () =>
             createBlock({ meta: { view: "agent", controller: "cmd", cmd: "", "cmd:args": [], "cmd:interactive": true, "cmd:runonstart": false } }),

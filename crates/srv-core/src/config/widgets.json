@@ -2,7 +2,7 @@
     "defwidget@agent": {
         "display:order": 1,
         "display:pinned": true,
-        "icon": "wand-magic-sparkles",
+        "icon": "robot",
         "label": "Agent",
         "description": "Unified AI agent with streaming output and tool execution",
         "blockdef": {

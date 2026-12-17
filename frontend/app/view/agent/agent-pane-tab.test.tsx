@@ -27,7 +27,7 @@ import { iconInputFor, paneIconInput } from "./pane-icon-input";
 import type { ModelFacts } from "@/app/agent-model/model-tag";
 
 // As in block-registry.ts's agent manifest.
-registerPaneTab(stubPaneTab("agent", { label: "Agent", icon: "sparkles", tab: agentPaneTab }));
+registerPaneTab(stubPaneTab("agent", { label: "Agent", icon: "robot", tab: agentPaneTab }));
 
 function describeAgent(meta: Record<string, unknown>) {
     return describePaneTab({ blockId: "b1", view: "agent", meta: { view: "agent", ...meta }, ordinal: 1, liveViewModel: null });
@@ -46,7 +46,7 @@ describe("agent pane tab", () => {
 
     it("an unlaunched picker tab still has an icon and reads as 'Agent' (PR #3341)", () => {
         const tab = describeAgent({});
-        expect(tab.icon).toEqual({ kind: "fa", name: "sparkles" });
+        expect(tab.icon).toEqual({ kind: "fa", name: "robot" });
         expect(tab.label).toBe("Agent");
         expect(tab.rename).toBeUndefined();
     });

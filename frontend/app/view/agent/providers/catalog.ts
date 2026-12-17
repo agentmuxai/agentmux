@@ -123,7 +123,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         docsUrl: "https://docs.anthropic.com/claude-code",
         windowsInstallCommand: "irm https://claude.ai/install.ps1 | iex",
         unixInstallCommand: "curl -fsSL https://claude.ai/install.sh | bash",
-        icon: "wand-magic-sparkles",
+        icon: "robot",
         unsetEnv: ["CLAUDECODE"],
         authConfigDirEnvVar: "CLAUDE_CONFIG_DIR",
         authDirName: "claude",

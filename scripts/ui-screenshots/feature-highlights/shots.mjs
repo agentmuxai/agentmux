@@ -59,7 +59,7 @@ async function openFeatureWidget(session, key, ready) {
 /** The agent picker opened beside the others (a new agent is made from one). */
 async function openPicker(session) {
     const before = new Set(await session.evaluate(BLOCK_IDS));
-    await openWidget(session, { label: "Agent", icon: "wand-magic-sparkles" });
+    await openWidget(session, { label: "Agent", icon: "robot" });
     for (let t = 0; t < 60; t++) {
         const id = (await session.evaluate(BLOCK_IDS)).find((b) => !before.has(b));
         if (id) return id;
