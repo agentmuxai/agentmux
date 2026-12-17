@@ -117,6 +117,17 @@ const EMPTY: Record<HistoryFilter, string> = {
     errors: "statusbar.notifications.emptyErrors",
 };
 
+/** A row that names a pane asks srv whether it is still there; an answer of "gone" hides the row's button. */
+function watchPaneTargets(): void {
+    createEffect(() => {
+        const panes = historyRows().flatMap((r) => {
+            const a = parseDurableAction(r.action);
+            return a?.kind === "open-pane" ? [a.blockId] : [];
+        });
+        if (panes.length > 0) void checkPaneTargets(panes);
+    });
+}
+
 export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () => void }): JSX.Element {
     const [filter, setFilter] = createSignal<HistoryFilter>("all");
     const [asking, setAsking] = createSignal(false);
@@ -138,14 +149,7 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
         setHistoryPanelOpen(false);
         void markHistoryRead();
     });
-    // A row that names a pane asks srv once whether it is still there; an answer of "gone" hides the row's button.
-    createEffect(() => {
-        const panes = historyRows().flatMap((r) => {
-            const a = parseDurableAction(r.action);
-            return a?.kind === "open-pane" ? [a.blockId] : [];
-        });
-        if (panes.length > 0) void checkPaneTargets(panes);
-    });
+    watchPaneTargets();
     const shown = createMemo(() => filterRows(historyRows(), filter()));
     const unread = () => historyRows().filter((r) => r.state === "unread").length;
     const errors = () => historyRows().filter((r) => r.type === "error").length;
