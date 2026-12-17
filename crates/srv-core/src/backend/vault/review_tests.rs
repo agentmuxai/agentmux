@@ -88,7 +88,7 @@ fn duplicate_logins_are_grouped_by_account_and_other_profiles_or_users_are_not_d
     let b = login(&s, "Pulp two", "https://g.example.com", "pat");
     let _other_user = login(&s, "Other user", "https://g.example.com", "sam");
     let _other_site = login(&s, "Other site", "https://h.example.com", "pat");
-    let _other_profile = add(&s, "login", "Other profile", &[("site", "https://g.example.com"), ("username", "pat"), (signins::PROFILE, "work")], &[]);
+    let _other_profile = add(&s, "login", "Other profile", &[("site", "https://g.example.com"), ("username", "pat"), (signins::PROFILE, "profile:work")], &[]);
     let r = review(&s, today(), now()).unwrap();
     assert_eq!(r.duplicates.count, 1);
     let mut ids: Vec<&str> = r.duplicates.groups[0].iter().map(|e| e.id.as_str()).collect();
