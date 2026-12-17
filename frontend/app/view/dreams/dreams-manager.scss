@@ -245,17 +245,8 @@
 }
 
 .dreams-control-note {
-    display: grid;
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
-
-    > span {
-        grid-area: 1 / 1;
-    }
-
-    > .dreams-note-unused {
-        visibility: hidden;
-    }
 }
 
 // What the checks said of one operation, and the controls for it. The pane's own tokens; no new colours.

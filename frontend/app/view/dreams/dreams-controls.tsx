@@ -141,13 +141,3 @@ export function DreamPassControls(props: { agents: DreamAgent[]; secondModel: bo
         </div>
     );
 }
-
-/** The controls together, for a caller that wants the whole set in one block. */
-export function DreamControls(props: { agents: DreamAgent[]; secondModel: boolean | null; onQueued: () => void }): JSX.Element {
-    return (
-        <>
-            <DreamTopControls secondModel={props.secondModel} />
-            <DreamPassControls agents={props.agents} secondModel={props.secondModel} onQueued={props.onQueued} />
-        </>
-    );
-}
