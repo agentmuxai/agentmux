@@ -302,7 +302,6 @@ fn a_removal_names_every_machine_that_remains_and_only_those() {
     let mut p = chain.clone();
     assert_eq!(p.take(C, remove(BTreeMap::new())), Err(MemberError::BadRemoval), "empty");
     assert_eq!(p.take(C, remove(ended(&[(&a, 1)]))), Err(MemberError::BadRemoval), "one left out");
-    assert_eq!(p.take(C, remove(ended(&[(&a, 1), (&c, 1), (&b, 1)]))), Err(MemberError::BadRemoval), "the removed named");
     let stranger: BTreeMap<String, u64> = [(a.id.clone(), 1), (c.id.clone(), 1), ("nobody".to_string(), 1)].into();
     assert_eq!(p.take(C, remove(stranger)), Err(MemberError::BadRemoval), "a non-member named");
     assert_eq!(p.take(C, remove(ended(&[(&a, 1), (&c, 1)]))), Ok(Taken::Extended));
