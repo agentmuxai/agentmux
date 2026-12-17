@@ -353,7 +353,11 @@ const COMMIT_INFO: &str = concat!(
   }
   const sub = ["formmethod", "formenctype", "formtarget", "name", "value"].map(a => this.getAttribute(a));
   const fingerprint = JSON.stringify([action, form ? [formGet("method"), formGet("enctype"), formGet("target")] : null, sub, this.outerHTML, link ? link.outerHTML : null, sent]);
-  return { committing, why, unreadable: !!unreadable, name, description, action, fields, fingerprint, secrets };
+  // A link that goes somewhere: not an anchor the page gives a button's role, and not one whose href is only a
+  // fragment (\x23) or a javascript: address, which is how a console draws a button.
+  const hrefAttr = link ? String(Element.prototype.getAttribute.call(link, "href") || "").trim() : "";
+  const goes = !!link && !buttonLike && !/^(javascript:|\x23)/i.test(hrefAttr);
+  return { committing, why, unreadable: !!unreadable, link: goes, name, description, action, fields, fingerprint, secrets };
 }"#
 );
 
@@ -550,8 +554,17 @@ pub(super) async fn check_click(
         .get("committing")
         .and_then(|v| v.as_bool())
         .ok_or_else(|| unclassified("no answer from the page".to_string()))?;
+    // On a site where one click can change an account or cost money, anything but a link asks, whatever
+    // its name says (`common::high_stakes_sites`); a link goes where it goes, as everywhere.
+    let link = info.get("link").and_then(|v| v.as_bool()).unwrap_or(false);
+    let site_asks = !link && agentmux_common::high_stakes_sites::is_high_stakes(now);
+    let committing = committing || site_asks;
     let name = info.get("name").and_then(|v| v.as_str()).unwrap_or("");
     let unreadable = info.get("unreadable").and_then(|v| v.as_bool()).unwrap_or(false);
+    let why = match info.get("why").and_then(|v| v.as_str()).unwrap_or("") {
+        "" if site_asks => "every click here asks: this site can change an account or cost money",
+        why => why,
+    };
     let ask = json!({
         "what": if unreadable {
             format!("Click an element whose name could not be read{in_a_frame}")
@@ -565,7 +578,7 @@ pub(super) async fn check_click(
         "description": info.get("description").and_then(|v| v.as_str()).unwrap_or(""),
         // What made it commit, for the banner: "it submits a form",
         // "its name says \"Delete\"".
-        "why": info.get("why").and_then(|v| v.as_str()).unwrap_or(""),
+        "why": why,
         "page": now,
         "action": info.get("action").cloned().unwrap_or(Value::Null),
         "fields": info.get("fields").cloned().unwrap_or(json!([])),
@@ -1257,6 +1270,9 @@ mod tests {
         assert!(COMMIT_INFO.contains("const { name, description, committing, why, unreadable } = clickLabel("));
         assert!(COMMIT_INFO.contains("}, axName);"), "the accessible name reaches the rule");
         assert!(COMMIT_INFO.trim_end().ends_with('}'));
+        // check_click reads whether the click is a link, for a site where every other click asks.
+        assert!(COMMIT_INFO.contains("unreadable: !!unreadable, link: goes,"));
+        assert!(COMMIT_INFO.contains("!!link && !buttonLike && !/^(javascript:|\\x23)/i.test(hrefAttr)"), "a button drawn as an anchor is not a link");
     }
 
     /// POST `body` to a local server with the set_files body limit and

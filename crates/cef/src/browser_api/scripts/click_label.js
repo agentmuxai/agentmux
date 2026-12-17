@@ -68,9 +68,10 @@ function clickLabel(ariaLabel, labelledBy, text, el, axName) {
     const m = re.exec(s);
     return m ? m[1] : "";
   };
-  // A name that saves or changes a setting commits too ("Save", "Update", "Enable"). These words are for names
-  // only: in a sentence ("Terms apply", "Updated 3 days ago") they say nothing of this click.
-  const NAME_VERBS = VERBS + "|save|update|apply|approve|authorize|enable|disable|revoke|reset|upgrade|downgrade";
+  // A name that saves or changes a setting commits too ("Save", "Update", "Enable"), and so does one that runs or
+  // makes something ("Execute change set", "Create stack", "Deploy"). These words are for names only: in a
+  // sentence ("Terms apply", "Updated 3 days ago", "Created by you") they say nothing of this click.
+  const NAME_VERBS = VERBS + "|save|update|apply|approve|authorize|enable|disable|revoke|reset|upgrade|downgrade|execute|create|deploy|terminate|rollback";
   const anywhere = new RegExp("\\b(" + NAME_VERBS + ")\\b", "i");
   let committing = false;
   let why = "";
