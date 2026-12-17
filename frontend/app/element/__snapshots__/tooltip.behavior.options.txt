@@ -9,7 +9,7 @@ popover mounted placement=bottom gutter=10 hideUntilPlaced=true shellClass="anch
     <div class="anchor-class" style="color: red;">
       <span>
         "a"
-    <div data-popover="" class="bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl" style="opacity: 0; transition: opacity var(--duration-instant) var(--ease-out);">
+    <div data-popover="" class="tip-panel" style="opacity: 0; transition: opacity var(--duration-instant) var(--ease-out);">
       <span>
         "a"
         "content"
@@ -20,7 +20,7 @@ popover mounted placement=bottom gutter=10 hideUntilPlaced=true shellClass="anch
     <div class="anchor-class" style="color: red;">
       <span>
         "a"
-    <div data-popover="" class="bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl" style="opacity: 0; transition: opacity var(--duration-instant) var(--ease-out);">
+    <div data-popover="" class="tip-panel" style="opacity: 0; transition: opacity var(--duration-instant) var(--ease-out);">
       <span>
         "a"
         "content"
@@ -34,7 +34,7 @@ click on a
     <div class="anchor-class" style="color: red;">
       <span>
         "a"
-    <div data-popover="" class="bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl" style="opacity: 0; transition: opacity var(--duration-instant) var(--ease-out);">
+    <div data-popover="" class="tip-panel" style="opacity: 0; transition: opacity var(--duration-instant) var(--ease-out);">
       <span>
         "a"
         "content"
@@ -62,7 +62,7 @@ popover mounted placement=left gutter=10 hideUntilPlaced=true shellClass="anchor
     <div>
       <span>
         "b"
-    <div data-popover="" class="bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl" style="opacity: 0; transition: none;">
+    <div data-popover="" class="tip-panel" style="opacity: 0; transition: none;">
       <span>
         "b"
         "content"
@@ -77,7 +77,7 @@ popover mounted placement=left gutter=10 hideUntilPlaced=true shellClass="anchor
     <div>
       <span>
         "b"
-    <div data-popover="" class="bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl" style="opacity: 1; transition: none;">
+    <div data-popover="" class="tip-panel" style="opacity: 1; transition: none;">
       <span>
         "b"
         "content"
@@ -114,7 +114,7 @@ popover mounted placement=right gutter=10 hideUntilPlaced=true shellClass="ancho
     <div>
       <span>
         "c"
-    <div data-popover="" class="bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl" style="opacity: 1; transition: opacity var(--duration-instant) var(--ease-out);">
+    <div data-popover="" class="tip-panel" style="opacity: 1; transition: opacity var(--duration-instant) var(--ease-out);">
       <span>
         "c"
         "content"
@@ -145,7 +145,7 @@ popover mounted placement=top gutter=10 hideUntilPlaced=true shellClass="anchore
     <div>
       <span>
         "d"
-    <div data-popover="" class="bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl" style="opacity: 1; transition: none;">
+    <div data-popover="" class="tip-panel" style="opacity: 1; transition: none;">
       <span>
         "d"
         "content"

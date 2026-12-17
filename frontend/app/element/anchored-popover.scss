@@ -16,11 +16,24 @@
     z-index: var(--z-tooltip);
 }
 
-// A tooltip stands on the same opaque surface a menu does (menu-frame.scss), so it reads at any window opacity and
-// over a pane with a backdrop; the utility classes on the body (`bg-modalbg`, `border-border`) are the fallback.
-.anchored-popover--tooltip > .anchored-popover-body {
+// The one panel every tooltip is drawn in: the shared `<Tooltip>`, the delegated `title=` / `data-hover-tip` tooltip
+// (title-tooltip.ts) and the status bar's balloon (StatusBarTip.tsx). It stands on the same opaque surface a menu does
+// (menu-frame.scss), so it reads at any window opacity and over a pane with a backdrop. Its width is one rule
+// (`--tooltip-max-width`, theme.scss): a short tip is as wide as its text, a longer one wraps at about 45 characters
+// instead of running across the pane. A deliberate line break is kept, and a path or URL with no space breaks anywhere.
+.tip-panel {
     background: var(--menu-bg-color, var(--modal-bg-color));
-    border-color: var(--menu-edge-color, var(--border-color));
+    border: 1px solid var(--menu-edge-color, var(--border-color));
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+    padding: var(--space-1) var(--space-2);
+    color: var(--main-text-color);
+    font-size: var(--text-xs);
+    width: max-content;
+    max-width: var(--tooltip-max-width);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
 }
 
 // A tip written as a title, a blank line and an explanation (tip-text.ts): two sizes, the title bold and the explanation
