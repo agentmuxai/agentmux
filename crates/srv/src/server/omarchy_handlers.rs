@@ -25,7 +25,7 @@ pub fn register_omarchy_handlers(engine: &Arc<WshRpcEngine>, _state: &AppState) 
 
 /// The answer for `roots`. PATH is searched only on Omarchy. The model probe runs everywhere.
 pub(crate) async fn omarchy_detect(roots: &Roots) -> OmarchyDetectResult {
-    let local_models = crate::backend::local_models::discover().await;
+    let local_models = crate::backend::local_models::discover_with_context().await;
     if !roots.is_omarchy() {
         return OmarchyDetectResult { local_models, ..OmarchyDetectResult::default() };
     }

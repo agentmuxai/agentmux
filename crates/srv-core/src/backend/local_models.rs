@@ -4,10 +4,10 @@
 //! The models running on this computer behind Ollama and LM Studio, for the picker's "On this computer" choices.
 //!
 //! A read-only probe of two fixed loopback addresses (`127.0.0.1:11434` for Ollama, `127.0.0.1:1234` for LM Studio):
-//! one short `GET` each, no key sent, no proxy used, no redirect followed, the answer capped. For each Ollama model, one
-//! `POST /api/show` reads the context the server reports. Nothing else is probed, nothing here starts a model or a
-//! server, and nothing changes a model's `num_ctx`. A program that does not answer in a moment, answers with something
-//! that is not a model list, or is not there, adds nothing.
+//! one short `GET` each, no key sent, no proxy used, no redirect followed, the answer capped. The context read is
+//! separate, and only for the picker: one `GET /api/ps` plus one `POST /api/show` per Ollama model. Nothing else is
+//! probed, nothing here starts a model or a server, and nothing changes a model's `num_ctx`. A program that does not
+//! answer in a moment, answers with something that is not a model list, or is not there, adds nothing.
 
 use std::time::Duration;
 
@@ -54,7 +54,7 @@ pub struct LocalModel {
     pub id: String,
     /// The address an agent is pointed at (the program's own, on this computer).
     pub base_url: String,
-    /// The context Ollama reports, in tokens (`num_ctx` when set, otherwise `context_length`). Absent when it did not say.
+    /// The context Ollama reports, in tokens (the size a loaded model is running at, otherwise `num_ctx`). Absent when it did not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub context_tokens: Option<u64>,
@@ -141,8 +141,8 @@ fn show_request(model: &str) -> serde_json::Value {
     serde_json::json!({ "model": model })
 }
 
-/// The context `/api/show` reports. `num_ctx` in `parameters` is the size the model is set to run at. `context_length`
-/// in `model_info` is the most the model can hold. The served size is the smaller of the two when both are present.
+/// The context `/api/show` reports. `num_ctx` in `parameters` is the size the model is set to run at, capped by the
+/// model's own maximum. `context_length` alone is that maximum, not the size Ollama runs, so it is not a window.
 pub fn parse_ollama_context(body: &str) -> Option<u64> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     let configured = value.get("parameters").and_then(serde_json::Value::as_str).and_then(num_ctx_of);
@@ -150,10 +150,27 @@ pub fn parse_ollama_context(body: &str) -> Option<u64> {
     match (configured, native) {
         (Some(set), Some(max)) => Some(set.min(max)),
         (Some(set), None) => Some(set),
-        (None, Some(max)) => Some(max),
-        (None, None) => None,
+        _ => None,
     }
     .filter(|n| (MIN_CONTEXT..=MAX_CONTEXT).contains(n))
+}
+
+/// The context `/api/ps` reports for `model`: the size that loaded model is running at. A model that is not loaded has none.
+pub fn running_context(body: &str, model: &str) -> Option<u64> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    value.get("models")?.as_array()?.iter().find_map(|entry| {
+        let name = entry.get("name").and_then(serde_json::Value::as_str);
+        let id = entry.get("model").and_then(serde_json::Value::as_str);
+        (name == Some(model) || id == Some(model))
+            .then(|| entry.get("context_length").and_then(json_u64))
+            .flatten()
+            .filter(|n| (MIN_CONTEXT..=MAX_CONTEXT).contains(n))
+    })
+}
+
+/// The window to show. A loaded model's size is the one it is running at. Otherwise `num_ctx`. A maximum alone is not one.
+fn served_context(configured: Option<u64>, running: Option<u64>) -> Option<u64> {
+    running.or(configured)
 }
 
 fn num_ctx_of(parameters: &str) -> Option<u64> {
@@ -187,23 +204,50 @@ async fn show_context(client: &reqwest::Client, model: &str) -> Option<u64> {
     parse_ollama_context(&read_capped(response, SHOW_BODY_BYTES).await?)
 }
 
+async fn running_body(client: &reqwest::Client) -> Option<String> {
+    let Ok(response) = client.get(format!("{}/api/ps", SOURCES[0].origin)).send().await else { return None };
+    if !response.status().is_success() {
+        return None;
+    }
+    read_capped(response, MAX_BODY_BYTES).await
+}
+
 async fn fill_ollama_context(client: &reqwest::Client, models: Vec<LocalModel>) -> Vec<LocalModel> {
-    let found = futures_util::future::join_all(models.iter().map(|model| show_context(client, &model.id))).await;
+    let (running, found) = tokio::join!(
+        running_body(client),
+        futures_util::future::join_all(models.iter().map(|model| show_context(client, &model.id))),
+    );
     models
         .into_iter()
         .zip(found)
-        .map(|(mut model, context)| {
-            model.context_tokens = context;
+        .map(|(mut model, configured)| {
+            let loaded = running.as_deref().and_then(|body| running_context(body, &model.id));
+            model.context_tokens = served_context(configured, loaded);
             model
         })
         .collect()
 }
 
-/// The models Ollama and LM Studio serve on this computer now, in that order. Both list probes run at once, then each
-/// Ollama model's context is read.
+fn http_client() -> reqwest::Client {
+    crate::http_client::client_with(|b| b.no_proxy().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()))
+}
+
+async fn list_both(client: &reqwest::Client) -> (Vec<LocalModel>, Vec<LocalModel>) {
+    tokio::join!(probe(client, &SOURCES[0]), probe(client, &SOURCES[1]))
+}
+
+/// The models Ollama and LM Studio serve on this computer now, in that order. List probes only, so a caller that needs
+/// a name and an address does not wait on a context read.
 pub async fn discover() -> Vec<LocalModel> {
-    let client = crate::http_client::client_with(|b| b.no_proxy().timeout(PROBE_TIMEOUT).redirect(reqwest::redirect::Policy::none()));
-    let (ollama, lm_studio) = tokio::join!(probe(&client, &SOURCES[0]), probe(&client, &SOURCES[1]));
+    let client = http_client();
+    let (ollama, lm_studio) = list_both(&client).await;
+    ollama.into_iter().chain(lm_studio).collect()
+}
+
+/// [`discover`] plus the context Ollama reports for each of its models. The picker and the pane use this.
+pub async fn discover_with_context() -> Vec<LocalModel> {
+    let client = http_client();
+    let (ollama, lm_studio) = list_both(&client).await;
     let ollama = fill_ollama_context(&client, ollama).await;
     ollama.into_iter().chain(lm_studio).collect()
 }
@@ -280,7 +324,7 @@ mod tests {
         let only_set = r#"{"parameters":"num_ctx 8192"}"#;
         assert_eq!(parse_ollama_context(only_set), Some(8192));
         let only_max = r#"{"model_info":{"gemma4.context_length":131072,"gemma4.audio.embedding_length":1024}}"#;
-        assert_eq!(parse_ollama_context(only_max), Some(131072));
+        assert_eq!(parse_ollama_context(only_max), None, "the model maximum is not the size it runs at");
         let over = r#"{"parameters":"num_ctx 200000","model_info":{"llama.context_length":131072.0}}"#;
         assert_eq!(parse_ollama_context(over), Some(131072), "a setting above the model is the model's own maximum");
     }
@@ -291,5 +335,18 @@ mod tests {
         {
             assert_eq!(parse_ollama_context(body), None, "{body}");
         }
+    }
+
+    #[test]
+    fn a_loaded_model_reports_the_context_it_is_running_at() {
+        let body = r#"{"models":[{"name":"llama3.2:1b","model":"llama3.2:1b","context_length":4096},{"name":"other:7b","context_length":8192}]}"#;
+        assert_eq!(running_context(body, "llama3.2:1b"), Some(4096));
+        assert_eq!(running_context(body, "other:7b"), Some(8192));
+        assert_eq!(running_context(body, "missing"), None);
+        assert_eq!(running_context("{}", "llama3.2:1b"), None);
+        assert_eq!(running_context(r#"{"models":[{"name":"llama3.2:1b","context_length":0}]}"#, "llama3.2:1b"), None);
+        assert_eq!(served_context(Some(8192), Some(4096)), Some(4096), "the loaded size is the one running now");
+        assert_eq!(served_context(Some(8192), None), Some(8192));
+        assert_eq!(served_context(None, None), None);
     }
 }

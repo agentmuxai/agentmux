@@ -17,6 +17,6 @@ id: string,
  */
 baseUrl: string, 
 /**
- * The context Ollama reports, in tokens (`num_ctx` when set, otherwise `context_length`). Absent when it did not say.
+ * The context Ollama reports, in tokens (the size a loaded model is running at, otherwise `num_ctx`). Absent when it did not say.
  */
 contextTokens?: number, };
