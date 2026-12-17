@@ -303,7 +303,11 @@
     gap: var(--space-2);
 }
 
-.vault-kind-chip {
+// A passkey under the login of its account: set in a step, with a line of its section's colour down its left side, so the pair reads as one account.
+.vault-entry-under > .vault-entry-main {
+    padding-inline-start: calc(var(--space-3) * 2);
+    box-shadow: inset 2px 0 0 color-mix(in srgb, var(--vault-type, var(--secondary-text-color)) 55%, transparent);
+}.vault-kind-chip {
     display: inline-grid;
     place-items: center;
     flex: none;

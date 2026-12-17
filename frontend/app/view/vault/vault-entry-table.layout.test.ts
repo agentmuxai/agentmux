@@ -41,6 +41,8 @@ interface Row {
     value?: string;
     count?: boolean;
     linked?: boolean;
+    /** A passkey set under its login (vault-passkey-groups.ts). */
+    under?: boolean;
 }
 
 const ROWS: Row[] = [
@@ -62,13 +64,16 @@ const ROWS: Row[] = [
     },
     // A linked entry's two badges (LinkedBadges, vault-linked.tsx).
     { label: "Example linked key", subtitle: "Example", pills: [], linked: true },
+    // A passkey under the login of its account: set in a step, with a line down its left side.
+    { label: "Example passkey", subtitle: "pat@example.test · accounts.example.test", pills: [], under: true },
+    { label: "A second passkey with a long made-up label that has to wrap beside its chip", subtitle: "pat@example.test · accounts.example.test", pills: [], under: true },
 ];
 
 function row(r: Row): string {
     const pills = r.pills.length ? `<span class="vault-status-pills">${r.pills.map(PILL).join("")}</span>` : "";
     const badges = r.linked ? `<span class="vault-linked-badges">${PILL("Managed in an example secrets manager")}${PILL("Readable outside the Vault")}</span>` : "";
     return (
-        `<tr><td class="vault-entry-main"><div class="vault-entry-zone"><span class="vault-entry-title"><span class="vault-kind-chip"><i class="fa-solid fa-key"></i></span>` +
+        `<tr${r.under ? ' class="vault-entry-under"' : ""}><td class="vault-entry-main"><div class="vault-entry-zone"><span class="vault-entry-title"><span class="vault-kind-chip"><i class="fa-solid fa-key"></i></span>` +
         `<span class="vault-entry-label">${r.label}</span></span></div></td>` +
         `<td class="vault-entry-meta"><div class="warden-manager-dim vault-entry-subtitle">${r.subtitle}</div>${pills}${badges}</td>` +
         `<td class="warden-manager-mono vault-value">${r.value ?? '<span class="vault-last-four">•••• 4321</span>'}${r.count ? COUNT : ""}</td>` +

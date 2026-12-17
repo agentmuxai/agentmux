@@ -2706,6 +2706,7 @@
     "vault.entries.deleteTitle": "Delete {{label}}?",
     "vault.entries.deleteAbout": "Its value is deleted from this computer. Agents that use it by name will be told it's gone.",
     "vault.entries.colLabel": "Label",
+    "vault.entries.passkeyOf": "Passkey for the login {{login}}",
     "vault.entries.colKind": "Kind",
     "vault.entries.colDetails": "Details",
     "vault.entries.colValue": "Value",
