@@ -64,8 +64,19 @@ fn paired_instance(req: &InjectionRequest) -> Option<(String, [u8; 32], Relation
     if req.delivery_tier.as_deref() != Some("lan") || req.lan_verified != Some(true) {
         return None;
     }
-    let pairing = crate::backend::storage::wan_identity::global()?.lan_pairing_get(id).ok().flatten()?;
-    Some((pairing.person_id, agentmux_common::jekt_sign::decode_public_key_b64(&pairing.public_key)?, pairing.relation))
+    let stored = crate::backend::storage::wan_identity::global().and_then(|w| w.lan_pairing_get(id).ok().flatten());
+    if let Some(pairing) = stored {
+        return Some((pairing.person_id, agentmux_common::jekt_sign::decode_public_key_b64(&pairing.public_key)?, pairing.relation));
+    }
+    account_instance(req, id)
+}
+
+/// An install the signed-in account lists live and whose envelope held is one of my own machines though no pairing is stored for it: its
+/// key is the one that envelope came with (the gate sets it only for such an install, and only when it is the install's own key), and
+/// it names no person, as for a pairing as my own.
+fn account_instance(req: &InjectionRequest, id: &str) -> Option<(String, [u8; 32], Relation)> {
+    let key = **req.lan_account_key.as_ref()?;
+    (agentmux_common::jekt_sign::wan_instance_id(&key) == id).then(|| (String::new(), key, Relation::Own))
 }
 
 /// A message whose text is a Jekt v2 envelope (`backend::jekt_v2`): checked against the key the LAN signature was proved with,
@@ -117,6 +128,17 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_install_the_account_lists_is_one_of_mine_by_the_key_its_envelope_came_with_and_by_no_other() {
+        let key = [7u8; 32];
+        let id = agentmux_common::jekt_sign::wan_instance_id(&key);
+        let mut req = InjectionRequest::default();
+        assert!(account_instance(&req, &id).is_none(), "the gate gave no key: nothing ties the install to a person");
+        req.lan_account_key = Some(Box::new(key));
+        assert_eq!(account_instance(&req, &id), Some((String::new(), key, Relation::Own)));
+        assert!(account_instance(&req, "some-other-install").is_none(), "a key is the install's only when its id is the install's");
+    }
 
     #[test]
     fn a_quote_from_one_of_my_own_machines_names_no_person_and_another_persons_must() {

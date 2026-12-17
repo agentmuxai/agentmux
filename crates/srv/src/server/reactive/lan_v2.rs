@@ -231,6 +231,22 @@ async fn peer_jekt_versions(state: &AppState, url: &str, auth_key: &str, target:
 pub(super) async fn wrap_for_peer(
     state: &AppState,
     caller_uid: &str,
+    req: InjectionRequest,
+    peer_url: &str,
+    peer_auth_key: &str,
+) -> InjectionRequest {
+    let (target, asked_quote) = (req.target_agent.clone(), crate::backend::jekt_v2::Terms::of(&req).quote_of.is_some());
+    let out = wrap_for_peer_inner(state, caller_uid, req, peer_url, peer_auth_key).await;
+    if asked_quote && !out.message.starts_with(crate::backend::jekt_v2::PREFIX) {
+        // Version 1 carries no quote: the words arrive as the sender's claim only.
+        tracing::warn!(target = %target, peer = %peer_url, "a quote was asked for and goes without: the message did not go as a Jekt v2 envelope to this peer");
+    }
+    out
+}
+
+async fn wrap_for_peer_inner(
+    state: &AppState,
+    caller_uid: &str,
     mut req: InjectionRequest,
     peer_url: &str,
     peer_auth_key: &str,

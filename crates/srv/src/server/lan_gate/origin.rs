@@ -37,6 +37,13 @@ pub(crate) fn from_headers(state: &AppState, method: &str, path_and_query: &str,
     }
 }
 
+/// The key an envelope that held came with, for the install `install_id` it proved: `None` unless the key's own id is that install.
+pub(crate) fn install_key(headers: &HeaderMap, install_id: &str) -> Option<[u8; 32]> {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    let key: [u8; 32] = BASE64.decode(headers.get(envelope::KEY_HEADER)?.to_str().ok()?).ok()?.try_into().ok()?;
+    (agentmux_common::jekt_sign::wan_instance_id(&key) == install_id).then_some(key)
+}
+
 /// The install behind another person's agent `claimed`, when the install that sent the request shared it with this machine: the key a person's
 /// jekt was checked against is the one that install gave over the pairing, so the install is the one that sent it.
 pub(crate) fn person_signer(state: &AppState, envelope_install: Option<&str>, claimed: &str) -> Option<String> {

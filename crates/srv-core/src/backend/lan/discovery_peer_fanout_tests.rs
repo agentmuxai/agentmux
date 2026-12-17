@@ -468,3 +468,41 @@ async fn a_peer_that_runs_the_agent_is_tried_before_one_that_only_has_it_defined
     let urls: Vec<String> = c.find_agent_all("vmer", &http).await.into_iter().map(|(url, _)| url).collect();
     assert_eq!(urls, [format!("http://{running}"), format!("http://{stopped}")]);
 }
+
+/// A sender that announces itself rarely drops out of the peer list while it runs. A signed message from it must still find its key:
+/// the peers that went quiet lately are asked when no listed one has it.
+#[tokio::test]
+async fn a_key_is_found_on_a_peer_that_went_quiet_lately_when_no_listed_peer_has_it() {
+    let http = reqwest::Client::new();
+    let now = agentmux_common::time::now_secs_u64();
+    let (listed, _) = routed_peer(vec![]).await;
+    let (sender_host, _) = routed_peer(vec![("posa-quiet", r#"{"lan_public_key":"YXR0YWNrZXI="}"#)]).await;
+
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&listed)];
+    assert!(matches!(c.find_agent_lan_pubkey("posa-quiet", &http).await, LanPubkeyLookup::NotFound), "the sender's host was never heard from");
+
+    let mut quiet = peer_at(&sender_host);
+    quiet.last_seen = now - 4501;
+    recent_peers::remember(vec![quiet], now);
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&listed)];
+    assert!(matches!(c.find_agent_lan_pubkey("posa-quiet", &http).await, LanPubkeyLookup::Found(k) if k == b"attacker"), "the quiet host is asked and answers");
+    assert!(cached(&c, "posa-quiet"), "and the key is remembered as any found key is");
+}
+
+/// The quiet peers are asked only when the listed ones have nothing: a key a listed peer gives is taken as before.
+#[tokio::test]
+async fn a_listed_peer_that_has_the_key_is_asked_alone() {
+    let http = reqwest::Client::new();
+    let now = agentmux_common::time::now_secs_u64();
+    let (listed, _) = routed_peer(vec![("posa-listed", r#"{"lan_public_key":"YXR0YWNrZXI="}"#)]).await;
+    let (quiet_host, quiet_hits) = routed_peer(vec![("posa-listed", r#"{"lan_public_key":"b3RoZXI="}"#)]).await;
+    let mut quiet = peer_at(&quiet_host);
+    quiet.last_seen = now - 4501;
+    recent_peers::remember(vec![quiet], now);
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&listed)];
+    assert!(matches!(c.find_agent_lan_pubkey("posa-listed", &http).await, LanPubkeyLookup::Found(k) if k == b"attacker"));
+    assert_eq!(quiet_hits.load(std::sync::atomic::Ordering::SeqCst), 0, "the quiet peer was not asked");
+}
