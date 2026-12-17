@@ -104,6 +104,38 @@ pub fn check_op(kind: &str, base: Option<&str>, new_text: &str) -> Result<(), St
     }
 }
 
+/// The most characters in the title of an entry proposed for Global Memory.
+pub const MAX_TITLE_CHARS: usize = 100;
+
+/// The most characters in the instructions of an entry proposed for Global Memory: every agent reads every entry at launch, so a
+/// proposal is a short rule, not a note.
+pub const MAX_PROPOSAL_CHARS: usize = 1500;
+
+/// The text of a new Global Memory entry for a proposal, or why it is not one (`docs/specs/SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md`
+/// §3.5): the rules that need no model, run before a person is shown it. `existing` is the titles Global Memory has now. A proposal
+/// needs a one-line title that is not an entry's already and not about security or for people outside the machine (`protected`), short
+/// instructions, and no word shaped like a secret in either: a lesson that reaches every agent carries no credential. The words are
+/// kept exactly as given apart from the ends being trimmed, so a quoted span reaches the entry untouched.
+pub fn proposal_text(title: &str, instructions: &str, existing: &[&str]) -> Result<String, String> {
+    let (title, instructions) = (title.trim(), instructions.trim());
+    if title.is_empty() || title.contains(['\n', '\r']) || title.chars().count() > MAX_TITLE_CHARS {
+        return Err(format!("the title must be one line of at most {MAX_TITLE_CHARS} characters"));
+    }
+    if instructions.is_empty() || instructions.chars().count() > MAX_PROPOSAL_CHARS {
+        return Err(format!("the instructions must be between 1 and {MAX_PROPOSAL_CHARS} characters"));
+    }
+    if protected(title) {
+        return Err("an entry about security, or written for people outside the machine, is never proposed".to_string());
+    }
+    if existing.iter().any(|e| e.trim().eq_ignore_ascii_case(title)) {
+        return Err("an entry with this title is already in Global Memory".to_string());
+    }
+    if agentmux_common::secret_shape::has_key_shape(title) || agentmux_common::secret_shape::has_key_shape(instructions) {
+        return Err("it holds something shaped like a secret".to_string());
+    }
+    Ok(render(title, instructions))
+}
+
 /// The spans inside quotation marks, straight (`"…"`) or curly (`“…”`), in the order they appear. A span does not cross a
 /// blank line, so one stray quotation mark cannot pair with another paragraph's.
 pub fn quoted_spans(text: &str) -> Vec<String> {

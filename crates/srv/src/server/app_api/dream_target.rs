@@ -123,6 +123,22 @@ impl<'a> GlobalTarget<'a> {
         }
     }
 
+    /// A new entry of Global Memory: the one thing a pass of its own never does (`global_dream::check_op` drops a model's `add`), so
+    /// it is reached only by an operation srv itself built from a proposal (`global_dream::proposal_text`) that a person then
+    /// approved. The entry is named after the file (its id), takes its title from the text's first line, and is shared with no
+    /// limited provider: that mark lives in the `memory:share_with_limited` setting, which a new entry is not in. Nothing is
+    /// recorded there, so the mark stays off until the person turns it on.
+    fn create(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
+        let id = global_dream::entry_id(file).filter(|id| !id.starts_with("seed-")).ok_or_else(|| format!("{file} is not a name a new Global Memory entry may have"))?;
+        let title = global_dream::title_of(content).filter(|t| !t.trim().is_empty()).ok_or_else(|| format!("{file}: a Global entry's text starts with its title"))?;
+        let instructions = global_dream::instructions_of(content, title).map_err(|e| format!("{file}: {e}"))?;
+        let mut entry: Bundle = serde_json::from_value(json!({ "id": id, "name": title, "instructions": instructions, "is_global": true }))
+            .map_err(|e| format!("{file}: {e}"))?;
+        entry.created_at = agentmux_common::time::now_ms();
+        entry.updated_at = entry.created_at;
+        self.save(&entry, source, detail, None, file)
+    }
+
     fn save(&self, entry: &Bundle, source: &str, detail: &str, base: Option<&str>, file: &str) -> Result<(), String> {
         self.state
             .id_store
@@ -138,7 +154,7 @@ impl Target for GlobalTarget<'_> {
     }
 
     fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
-        let mut entry = self.entry(file)?.ok_or_else(|| format!("{file}: the entry is gone"))?;
+        let Some(mut entry) = self.entry(file)? else { return self.create(file, content, source, detail) };
         // The store checks the write against the entry as it is read here: an edit made in between stops it. An entry the
         // pass removed comes back as it was written, and has nothing to be checked against.
         let base = entry.is_global.then(|| bundle_content_hash(&entry.name, &entry.instructions));
