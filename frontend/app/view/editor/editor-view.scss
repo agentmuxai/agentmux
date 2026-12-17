@@ -601,9 +601,20 @@
         row-gap: var(--space-1);
     }
 
+    // Basis 0, not the field's content width. A content-sized basis pushes the close onto its own row while the
+    // step buttons are still on the first.
     .agent-search-input {
-        flex: 1 1 auto;
+        flex: 1 1 0%;
         min-width: min(6em, 100%);
+    }
+
+    // Previous, next and close stay together, so a wrap takes all of them or none.
+    .agent-search-actions {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        flex-wrap: nowrap;
+        gap: var(--space-1);
     }
 }
 

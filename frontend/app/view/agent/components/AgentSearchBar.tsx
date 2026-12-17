@@ -141,18 +141,20 @@ export const AgentSearchBar = (props: AgentSearchBarProps): JSX.Element => {
                         {announced()}
                     </span>
                 </Show>
-                <IconButton icon="caret-up" label={t("agentSearchBar.prev", { primary: keyLabel("shift+Enter"), secondary: keyLabel("shift+F3") })} density="compact" onClick={() => props.onPrev()} />
-                <IconButton icon="caret-down" label={t("agentSearchBar.next", { primary: keyLabel("Enter"), secondary: keyLabel("F3") })} density="compact" onClick={() => props.onNext()} />
-                <Show when={props.dim && props.onDimChange}>
-                    <IconButton
-                        icon="circle-half-stroke"
-                        label={t("agentSearchBar.dim")}
-                        density="compact"
-                        pressed={props.dim!()}
-                        onClick={() => props.onDimChange!(!props.dim!())}
-                    />
-                </Show>
-                <CloseButton size="sm" label={t("agentSearchBar.close", { key: keyLabel("Escape") })} onClick={() => props.onClose()} />
+                <div class="agent-search-actions">
+                    <IconButton icon="caret-up" label={t("agentSearchBar.prev", { primary: keyLabel("shift+Enter"), secondary: keyLabel("shift+F3") })} density="compact" onClick={() => props.onPrev()} />
+                    <IconButton icon="caret-down" label={t("agentSearchBar.next", { primary: keyLabel("Enter"), secondary: keyLabel("F3") })} density="compact" onClick={() => props.onNext()} />
+                    <Show when={props.dim && props.onDimChange}>
+                        <IconButton
+                            icon="circle-half-stroke"
+                            label={t("agentSearchBar.dim")}
+                            density="compact"
+                            pressed={props.dim!()}
+                            onClick={() => props.onDimChange!(!props.dim!())}
+                        />
+                    </Show>
+                    <CloseButton size="sm" label={t("agentSearchBar.close", { key: keyLabel("Escape") })} onClick={() => props.onClose()} />
+                </div>
             </div>
         </Show>
     );

@@ -50,6 +50,14 @@ describe("AgentSearchBar", () => {
         expect(counter()).toBe("1 of 3");
     });
 
+    it("keeps the close control with the step buttons", () => {
+        const { view } = bar(3, 0);
+        const actions = view.container.querySelector(".agent-search-actions");
+        expect(actions?.querySelector(".ui-close")).toBeTruthy();
+        expect(actions?.querySelectorAll(".ui-icon-button")).toHaveLength(2);
+        expect(view.container.querySelector(".agent-search-input")?.closest(".agent-search-actions")).toBeNull();
+    });
+
     it("steps and closes from the keyboard", () => {
         const { props, view } = bar(3, 0);
         const input = view.container.querySelector("input") as HTMLInputElement;
