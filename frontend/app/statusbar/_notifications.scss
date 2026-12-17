@@ -19,7 +19,7 @@
     gap: 3px;
 
     &[data-worst="error"] {
-        color: var(--error-color);
+        color: var(--error-text-color);
     }
 
     &[data-worst="warning"] {
@@ -84,7 +84,7 @@
         padding: var(--space-1-5) var(--space-3);
 
         &[data-type="error"] .notif-row__icon {
-            color: var(--error-color);
+            color: var(--error-text-color);
         }
 
         &[data-type="warning"] .notif-row__icon {
