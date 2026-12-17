@@ -561,11 +561,14 @@ export class GlobalBundleViewModel {
             // Append the new section to the end of the order.
             // ordinarySectionsAtom, not sectionsAtom — see move()'s doc
             // comment below (reagent P1, PR #2782).
-            // The entry exists from here on: open it first, so a failed
-            // reorder can't leave the draft in "new" mode, where a retry
-            // would collide with the entry just created.
+            // The entry exists from here on. Load the list that has it BEFORE
+            // opening its view: a view over an id the list does not have yet
+            // says "This memory no longer exists." The refresh never throws,
+            // so a failed reorder below still can't leave the draft in "new"
+            // mode, where a retry would collide with the entry just created.
+            await this.refresh();
             this.setView({ kind: "entry", id: saved.id });
-            const order = [...this.ordinarySectionsAtom().map((s) => s.id), saved.id];
+            const order = [...this.ordinarySectionsAtom().map((s) => s.id).filter((id) => id !== saved.id), saved.id];
             try {
                 await RpcApi.ReorderGlobalBundlesCommand(TabRpcClient, { ids: order });
             } catch (e) {
