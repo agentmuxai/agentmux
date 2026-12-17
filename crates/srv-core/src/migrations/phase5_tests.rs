@@ -48,7 +48,6 @@ fn clear_env() {
         "AGENTMUX_HOME_OVERRIDE",
         "AGENTMUX_DATA_DIR",
         "AGENTMUX_SHARED_DIR",
-        "AGENTMUX_ISOLATED_AUTH",
         "AGENTMUX_INSTANCE_DIR",
         "AGENTMUX_CHANNEL",
     ] {

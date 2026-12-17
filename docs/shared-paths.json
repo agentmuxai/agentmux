@@ -186,17 +186,15 @@
       "scope": "host"
     },
     {
-      "name": "provider logins, native memory and the adoption ledger",
+      "name": "provider logins and native memory",
       "paths": [
         "identities/",
-        "providers/",
-        "adoption-ledger.json"
+        "providers/"
       ],
       "why": "A provider login and an agent's native memory follow the person: no re-login on upgrade (SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03).",
       "gate": "None of ours; the provider CLI owns the format of its folder.",
       "lock": "None beyond the provider's own; srv-writers across versions for what srv writes.",
       "users": [
-        "crates/srv-core/src/adoption.rs",
         "crates/srv-core/src/backend/memory/adopt.rs",
         "crates/srv-core/src/backend/memory/history_import.rs",
         "crates/srv-core/src/backend/memory/native_files.rs",

@@ -3,8 +3,8 @@
 
 //! A config dir inside another channel's `identities/` folder.
 //!
-//! Auth is shared across channels (`<home>/shared/identities/<account>/…`) unless a build opts into
-//! `AGENTMUX_ISOLATED_AUTH=1`, which keeps its accounts' dirs under `<home>/channels/<channel>/identities/`.
+//! `stable` and headless keep their accounts' dirs in the shared folder (`<home>/shared/identities/<account>/…`); every
+//! other channel keeps them under its own state folder (`<home>/channels/<channel>/identities/`).
 //! A dir recorded by one of those builds (an account row, or a pane's `cmd:env`) is no place for
 //! another channel's agent to run: it holds no sign-in this channel can see, and a session recorded
 //! there can't be resumed from the shared dir. Two readings of the same agent that disagree on it

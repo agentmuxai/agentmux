@@ -56,8 +56,7 @@ pub use state_scope::{
     channel_state_is_own, keychain_name, owns_legacy_state, state_dir_env, user_state_root, CHANNEL_STATE_DIR, HEADLESS_CHANNEL, HOST_COORDINATION, STABLE_CHANNEL,
 };
 pub use isolation::{
-    isolated_auth_enabled, isolated_auth_reason, isolated_settings_enabled, isolated_settings_reason,
-    IsolatedAuthReason, IsolatedSettingsReason,
+    isolated_settings_enabled, isolated_settings_reason, IsolatedSettingsReason,
 };
 
 /// Build-time default channel for `Installed` / `Portable` modes.
@@ -409,42 +408,22 @@ impl DataPaths {
         })
     }
 
-    /// `~/.agentmux/shared/identities/` — root for per-bundle OAuth
-    /// credential directories. Lives under `shared_dir` so it's
-    /// account-wide and version-independent: upgrading agentmux does
-    /// not move a user's bundle credentials. Per
-    /// `docs/specs/archive/SPEC_OAUTH_IDENTITY_BUNDLES_2026_05_22.md` §4.1.
+    /// The root of the per-bundle OAuth credential directories, inside the channel's own state folder
+    /// (`<state>/identities/`): `stable` and headless keep the shared folder, every other channel its own, so a channel's
+    /// provider logins never sit where another channel can reach them
+    /// (`SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md`). Upgrading AgentMux does not move a bundle's credentials.
     ///
-    /// When [`isolated_auth_enabled`] is set, this resolves to
-    /// `instance_dir/identities/` instead — a channel-scoped credential
-    /// tree, used only with `AGENTMUX_ISOLATED_AUTH=1`: auth is shared on
-    /// every channel by default
-    /// (`docs/specs/SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md`).
-    /// Originally scoped to destructive
-    /// account testing (delete-account flows) that must never touch the
-    /// real global identity store other channels/instances use.
-    ///
-    /// **Isolating this directory isolates a provider's conversation
-    /// transcripts too**, since e.g. Claude Code's `projects/` lives
-    /// inside the same per-bundle directory tree as its credentials —
-    /// see [`identity_history_dir`] for the always-global path those
-    /// transcripts are kept reachable at regardless of this flag, and
-    /// `docs/specs/SPEC_AGENT_IDENTITY_HISTORY_PERSISTENCE_PROTOCOL_2026_08_16.md`
-    /// §4.1 for why that split exists.
-    /// See `docs/specs/SPEC_ISOLATED_AUTH_DEV_TESTING_2026_07_27.md`.
+    /// A provider's conversation transcripts (e.g. Claude Code's `projects/`) live inside the same per-bundle tree, so
+    /// they follow the channel too; see [`identity_history_dir`] for the always-global path they are kept reachable at.
     pub fn identities_dir(&self) -> PathBuf {
-        if isolated_auth_enabled() {
-            self.instance_dir.join("identities")
-        } else {
-            self.state_dir.join("identities")
-        }
+        self.state_dir.join("identities")
     }
 
     /// `~/.agentmux/shared/identities/<bundle_id>/<provider_dir>/<history_subdir>/`
-    /// — ALWAYS this location, regardless of [`isolated_auth_enabled`].
+    /// — ALWAYS this location, whatever channel runs.
     /// Conversation transcripts must survive a channel/build change even
     /// when the surrounding credential directory ([`identities_dir`]) is
-    /// isolated per-channel for account testing — history and credentials
+    /// the channel's own — history and credentials
     /// are different data-persistence categories (CONVERSATION HISTORY
     /// vs CREDENTIAL in
     /// `docs/specs/SPEC_AGENT_IDENTITY_HISTORY_PERSISTENCE_PROTOCOL_2026_08_16.md`

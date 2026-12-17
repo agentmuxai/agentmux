@@ -40,12 +40,10 @@ fn namespace_for(channel: Option<&str>) -> String {
 }
 
 /// Whether the store this process reads is already this channel's own file
-/// (isolated auth with an instance dir: `registry::paths::resolve_shared_store_path`),
+/// (a channel with state of its own: `registry::paths::resolve_shared_store_path`),
 /// where the channel needs no per-row scoping.
 fn store_is_channel_local() -> bool {
     agentmux_common::channel_state_is_own()
-        || (agentmux_common::isolated_auth_enabled()
-            && std::env::var_os("AGENTMUX_INSTANCE_DIR").is_some_and(|d| !d.is_empty()))
 }
 
 /// The `db_muxbus_credentials` row id: `global` for `stable` and for a store

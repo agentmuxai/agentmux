@@ -354,7 +354,6 @@ impl BindingInjector<'_> {
             self.instance.identity_id,
             binding.account_id,
         );
-        self.link_conversation_history(binding, &dir);
         self.refresh_oauth_status(binding, account, account_store, &dir);
         Ok(())
     }
@@ -425,32 +424,6 @@ impl BindingInjector<'_> {
             }
         }
         Ok(())
-    }
-
-    /// Re-verify the conversation-history link on every spawn, best-effort and non-blocking.
-    fn link_conversation_history(&self, binding: &IdentityBinding, dir: &str) {
-        // (#2605) `dir` is read from this
-        // account's PREVIOUSLY STORED SecretRef::OAuthConfigDir —
-        // this is the ordinary spawn path, not `auth.start`, which
-        // is the only place that used to (re-)create the history
-        // link. An account provisioned before this whole feature
-        // shipped, or since its last `auth.start`, would otherwise
-        // never get linked at all. Re-verify/re-create it on every
-        // spawn instead, same best-effort, non-blocking guarantee
-        // as the rest of this function.
-        if let Some(paths) = agentmux_common::DataPaths::from_env() {
-            if let Some(provider_cfg) =
-                crate::backend::providers::get_provider(resolve_provider_alias(&binding.provider))
-            {
-                crate::identity::auth_dirs::link_history_if_isolated(
-                    &paths,
-                    std::path::Path::new(dir),
-                    provider_cfg,
-                    &binding.account_id,
-                    "inject_identity_env (spawn)",
-                );
-            }
-        }
     }
 
     /// Refine the account's status from the CLI's token file on disk. Best-effort: failures are logged.
