@@ -22,6 +22,9 @@ use super::global_dream::proposal_text;
 use crate::backend::storage::dreams::{memory_kind, op, state, trigger, Dream, DreamOp};
 use crate::backend::storage::store::Store;
 
+/// What the file of every entry a pass proposes starts with, so the Pollination tab can tell its Global dreams from any other.
+pub const ROUTED_PREFIX: &str = "routed-";
+
 /// The most entries one pass may propose for Global Memory.
 pub const MAX_PER_PASS: usize = 2;
 const MAX_REASON_CHARS: usize = 300;
@@ -118,7 +121,7 @@ fn try_record(store: &Store, pass_dream_id: &str, source_agent: &str, proposed: 
             dream_id: id.clone(),
             seq: n as i64,
             op: op::ADD.to_string(),
-            filename: format!("routed-{pass_dream_id}-{n}.md"),
+            filename: format!("{ROUTED_PREFIX}{pass_dream_id}-{n}.md"),
             merged_from: "[]".to_string(),
             base_hash: String::new(),
             base_text: String::new(),
