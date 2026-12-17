@@ -293,3 +293,13 @@ fn sign_in_files_made_for_an_account_that_did_not_go_in_are_removed() {
     assert_eq!(report.accounts_unreadable.len(), 1);
     assert!(!dst_files.path().join("a1").join("claude").exists(), "the copied sign-in files must not stay behind");
 }
+
+#[test]
+fn an_account_that_points_outside_the_channel_copies_as_its_row_alone() {
+    let (src, dst) = (Side::new(), Side::new());
+    add_account(&src, "a1", "aws", "env_ref", r#"{"backend":"env","env_var":"SOME_TOKEN"}"#);
+    let secrets = Fake::new(&[]);
+    let report = run(&plan(&src, &dst), &secrets, &Options { accounts: true, ..Options::default() });
+    assert_eq!(report.accounts_copied, vec!["aws: name-a1".to_string()]);
+    assert!(secrets.put.borrow().is_empty());
+}

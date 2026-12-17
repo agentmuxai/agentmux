@@ -76,6 +76,9 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
             SecretRef::Vault { entry, .. } => {
                 vault::copy_by_id(plan, keys, entry, opts.dry_run)?;
             }
+            // These point at something outside the channel (an environment variable, a cloud secret path) or hold the value
+            // in the row itself, so the row is the whole copy.
+            SecretRef::Env { .. } | SecretRef::SecretsManager { .. } | SecretRef::PlaintextDev { .. } => {}
         }
         if !opts.dry_run {
             insert(dst, "db_accounts", &row).map_err(|e| e.to_string())?;
