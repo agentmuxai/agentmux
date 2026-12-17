@@ -48,7 +48,7 @@ impl MarkStore for KeyStoreMarks {
 }
 
 /// The collections of `store` that this machine is a member of, with what the look found.
-fn look_in(store: &Store, wan: &WanIdentityStore, marks: &mut Marks, verified: &BTreeSet<String>) -> Result<Vec<String>, String> {
+fn look_in(store: &Store, wan: &WanIdentityStore, marks: &mut Marks, verified: &BTreeSet<String>, heard: &BTreeSet<String>) -> Result<Vec<String>, String> {
     // A store that holds no collection is left alone, and never asked for the computer's sync lock.
     {
         let conn = store.conn().lock().map_err(|_| "the store is busy".to_string())?;
@@ -68,20 +68,28 @@ fn look_in(store: &Store, wan: &WanIdentityStore, marks: &mut Marks, verified: &
             .map(|(c, _)| c.clone())
             .collect();
         let found = rewind::look(ctx.conn, ctx.me.id, &member_of, marks, verified, ctx.now_ms).map_err(|e| e.to_string())?;
-        Ok(found.into_iter().filter(|(_, l)| *l == Look::Clean).map(|(c, _)| c).collect())
+        let clean: BTreeSet<String> = found.into_iter().filter(|(_, l)| *l == Look::Clean).map(|(c, _)| c).collect();
+        // A collection with another machine in it is written to only after a round with one of them has finished since this run began.
+        let others: BTreeSet<String> = ctx
+            .chains
+            .iter()
+            .filter(|(c, chain)| chain.state(c).ok().is_some_and(|st| st.members.values().any(|m| m.kind == Kind::Machine && m.id != ctx.me.id)))
+            .map(|(c, _)| c.clone())
+            .collect();
+        Ok(rewind::after_a_round(clean, &others, heard).into_iter().collect())
     })
     .map_err(|e| e.message)?
 }
 
 /// Looks at every collection of every store: the ones found clean. `marks` is kept between looks (read from the key store the first time).
-pub(super) async fn clean(state: &AppState, stores: &[Arc<Store>], verified: &BTreeSet<String>, marks: &mut Option<Marks>) -> BTreeSet<String> {
+pub(super) async fn clean(state: &AppState, stores: &[Arc<Store>], verified: &BTreeSet<String>, heard: &BTreeSet<String>, marks: &mut Option<Marks>) -> BTreeSet<String> {
     let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return BTreeSet::new() };
-    let (stores, verified, held) = (stores.to_vec(), verified.clone(), marks.take());
+    let (stores, verified, heard, held) = (stores.to_vec(), verified.clone(), heard.clone(), marks.take());
     let done = tokio::task::spawn_blocking(move || {
         let mut marks = held.unwrap_or_else(|| Marks::load(&KeyStoreMarks));
         let mut clean = BTreeSet::new();
         for store in &stores {
-            match look_in(store, &wan, &mut marks, &verified) {
+            match look_in(store, &wan, &mut marks, &verified, &heard) {
                 Ok(found) => clean.extend(found),
                 Err(e) => tracing::debug!(error = %e, "sync: could not look at what this machine holds of its own records"),
             }

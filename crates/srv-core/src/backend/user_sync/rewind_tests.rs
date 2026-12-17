@@ -11,7 +11,7 @@ use rusqlite::Connection;
 
 use super::hlc::Clock;
 use super::log::{self, Signer};
-use super::rewind::{look, Look, MarkStore, Marks};
+use super::rewind::{after_a_round, look, Look, MarkStore, Marks};
 
 const NOW: i64 = 1_800_000_000_000;
 const SEED: [u8; 32] = [7; 32];
@@ -140,4 +140,14 @@ fn a_hold_the_mark_made_is_let_go_once_every_member_was_heard_and_none_showed_mo
     assert!(log::settle_hold(&again.conn, "vault.c", &again.id, &theirs, NOW).unwrap());
     assert_eq!(again.look(&mut marks, &["vault.c"], NOW + 1), Look::Behind, "a member shows exactly the mark and the pull has not finished");
     assert!(log::is_held(&again.conn, "vault.c").unwrap());
+}
+
+#[test]
+fn a_clean_collection_with_other_machines_is_written_only_after_one_round_with_a_peer() {
+    let set = |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
+    let clean = set(&["shared", "alone"]);
+    let others = set(&["shared"]);
+    assert_eq!(after_a_round(clean.clone(), &others, &set(&[])), set(&["alone"]), "the mark and the log agree, and no peer has been heard: held");
+    assert_eq!(after_a_round(clean.clone(), &others, &set(&["shared"])), set(&["shared", "alone"]), "a round with one peer has finished");
+    assert_eq!(after_a_round(set(&[]), &others, &set(&["shared"])), set(&[]), "a collection that is not clean is not made clean by a round");
 }

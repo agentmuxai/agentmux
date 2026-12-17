@@ -49,6 +49,7 @@ const root = document.documentElement;
 afterEach(() => {
     root.style.removeProperty("--window-opacity");
     root.removeAttribute("data-theme");
+    root.classList.remove("am-uniform-fade");
 });
 
 /** The custom-property declarations in a palette's generated SCSS block. */
@@ -116,6 +117,15 @@ describe("the generated theme token table", () => {
         root.style.removeProperty("--window-opacity");
         expect(themeTokens("omarchy-white")["--main-bg-color"]).toBe("rgba(255, 255, 255, 0.45)");
         expect(themeTokens("not-a-theme")).toEqual(themeTokens("omarchy-anduril-bluechip"));
+    });
+
+    it("uses opacity 1 while am-uniform-fade is set, before the inline --window-opacity", () => {
+        root.style.setProperty("--window-opacity", "0.8");
+        root.classList.add("am-uniform-fade");
+        expect(windowOpacity()).toBe("1");
+        expect(themeTokens("omarchy-white")["--main-bg-color"]).toBe("rgba(255, 255, 255, 1)");
+        root.classList.remove("am-uniform-fade");
+        expect(windowOpacity()).toBe("0.8");
     });
 
     it("resolves scope-style var() and color-mix values", () => {
