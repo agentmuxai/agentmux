@@ -48,7 +48,7 @@ const RESULT_WITH_CRONS_MS = 15_000;
 
 const toastId = (agents: ParkedAgent[]) => `keeps-running:${agents.map((a) => a.agentId).join(",")}`;
 
-type Face = Pick<NotificationType, "icon" | "title" | "message" | "type" | "expiration" | "actions" | "debug">;
+type Face = Pick<NotificationType, "icon" | "title" | "message" | "type" | "expiration" | "actions" | "debug" | "history">;
 
 /**
  * Put `face` on the agents' toast. A click on a toast action removes the toast right after its handler runs, so a
@@ -106,6 +106,7 @@ function working(all: ParkedAgent[], targets: Target[], finished: number): void 
         title: shuttingDownTitle(targets.map((t) => t.name)),
         message: targets.length > 1 ? shuttingDownProgress(finished, targets.length) : "",
         type: "info",
+        history: false,
     });
 }
 
@@ -139,7 +140,7 @@ async function shutDown(all: ParkedAgent[], targets: Target[], left: string[]): 
     const ok = answered.filter((o) => o.summary?.status !== "already_quitting");
     const underWayNote = underWay.length ? [tr("keepsRunning.underWay", { count: underWay.length, names: underWay.map((o) => o.target.name).join(", ") })] : [];
     if (failed.length === 0 && ok.length === 0) {
-        show(all, { icon: "fa-power-off", title: tr("keepsRunning.alreadyShuttingDown"), message: [...underWayNote, ...left].join(" "), type: "info", expiration: Date.now() + RESULT_MS });
+        show(all, { icon: "fa-power-off", title: tr("keepsRunning.alreadyShuttingDown"), message: [...underWayNote, ...left].join(" "), type: "info", expiration: Date.now() + RESULT_MS, history: false });
         return;
     }
     if (failed.length === 0) {
@@ -155,6 +156,7 @@ async function shutDown(all: ParkedAgent[], targets: Target[], left: string[]): 
             message: [detail, ...underWayNote, ...left].join(" "),
             type: "info",
             expiration: Date.now() + (crons ? RESULT_WITH_CRONS_MS : RESULT_MS),
+            history: false,
         });
         return;
     }
@@ -184,6 +186,7 @@ async function ask(all: ParkedAgent[], targets: Target[], left: string[]): Promi
         title: targets.length === 1 ? shutdownConfirmText(targets[0].name, previews[0]).title : tr("shutDownAgent.confirmTitle", { name: targets.map((t) => t.name).join(", ") }),
         message: lines.join(" "),
         type: "warning",
+        history: false,
         actions: [button(all, "confirm", tr("keepsRunning.shutdown"), () => void recheck(all, targets, left, shutDown)), button(all, "keep", tr("workspaceStop.keep"), () => {})],
     });
 }
@@ -196,6 +199,7 @@ function nothingToDo(all: ParkedAgent[], left: string[]): void {
         message: left.length === 1 ? "" : left.join(" "),
         type: "info",
         expiration: Date.now() + RESULT_MS,
+        history: false,
     });
 }
 
@@ -206,7 +210,7 @@ function nothingToDo(all: ParkedAgent[], left: string[]): void {
  */
 async function recheck(all: ParkedAgent[], agents: ParkedAgent[], left: string[], go: (all: ParkedAgent[], targets: Target[], left: string[]) => Promise<void>): Promise<void> {
     // The click removed the toast: say at once that it is working.
-    show(all, { icon: "fa-power-off", title: shuttingDownTitle(agents.map((a) => a.name)), message: "", type: "info" });
+    show(all, { icon: "fa-power-off", title: shuttingDownTitle(agents.map((a) => a.name)), message: "", type: "info", history: false });
     const now = await sortOut(agents);
     const rest = [...left, ...now.left];
     if (now.targets.length === 0) return nothingToDo(all, rest);

@@ -9,8 +9,9 @@ import { focusManager } from "@/app/store/focusManager";
 import { Button } from "@/element/ui";
 import { atoms } from "@/store/global";
 import clsx from "clsx";
-import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
 import "./notificationbubbles.scss";
+import { startNotificationHistory } from "./notification-history";
 import { NotificationItem } from "./notificationitem";
 import { ToastAnnouncer } from "./toast-announcer";
 import { toastRight, useToastPlacement } from "./use-toast-placement";
@@ -91,6 +92,8 @@ const NotificationBubbles = (): JSX.Element => {
         pauseToast,
         resumeToast,
     } = useNotification();
+    // The window is up: the toasts raised so far, and each one from now on, go to the history.
+    onMount(startNotificationHistory);
     const [isOpen, setIsOpen] = createSignal(notifications().length > 0);
     const [expanded, setExpanded] = createSignal(false);
     const notificationPopoverMode = atoms.notificationPopoverMode;

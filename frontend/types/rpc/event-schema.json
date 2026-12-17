@@ -914,6 +914,15 @@
     }
   },
   {
+    "event": "notifications:changed",
+    "payloadTs": {
+      "imports": [
+        "NotificationsUnread"
+      ],
+      "name": "NotificationsUnread"
+    }
+  },
+  {
     "event": "openfloatingpane",
     "payloadTs": {
       "imports": [

@@ -172,7 +172,8 @@ export function createAttentionToast(deps: AttentionToastDeps): { update: () => 
             // the controller it is gone, so a list that changes later does not bring back what it already said.
             cancelExpiry?.();
             cancelExpiry = later(close, TOAST_LIFETIME_MS);
-            deps.push({ ...toast, timestamp: new Date(now).toISOString(), expiration: now + TOAST_LIFETIME_MS });
+            // The summary keeps the row; the history does not repeat it.
+            deps.push({ ...toast, history: false, timestamp: new Date(now).toISOString(), expiration: now + TOAST_LIFETIME_MS });
         },
     };
 }
