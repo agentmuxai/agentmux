@@ -459,9 +459,11 @@ pub(super) async fn handle_reactive_inject(
     Extension(auth_via): Extension<super::ReactiveAuthVia>,
     caller: Option<Extension<super::caller::Caller>>,
     origin: Option<Extension<super::lan_gate::layer::OriginExt>>,
+    account_key: Option<Extension<super::lan_gate::layer::AccountInstallKey>>,
     Json(mut req): Json<InjectionRequest>,
 ) -> Json<serde_json::Value> {
     req.lan_origin = origin.map(|Extension(o)| o.0).unwrap_or_default();
+    req.lan_account_key = account_key.map(|Extension(k)| Box::new(k.0));
     if let Err(error) = super::lan_watch::acting(req.source_agent.as_deref(), super::actor::require_actor(&state, caller.as_deref(), super::actor::ActorSite::Inject, req.source_agent.as_deref())).await {
         return Json(serde_json::json!({ "success": false, "error": error }));
     }

@@ -95,7 +95,8 @@
                                 { "id": "logins", "label": "deeplinks.places.vault.logins" },
                                 { "id": "notes", "label": "deeplinks.places.vault.notes" },
                                 { "id": "kept", "label": "deeplinks.places.vault.kept" },
-                                { "id": "activity", "label": "deeplinks.places.vault.activity" }
+                                { "id": "activity", "label": "deeplinks.places.vault.activity" },
+                                { "id": "review", "label": "deeplinks.places.vault.review" }
                             ]
                         }
                     ],

@@ -32,7 +32,8 @@ import { DONT_ASK_AGAIN, warnsBeforeClosing, workingLine } from "./window-close"
 import { WindowCloseConfirm } from "./window-close-confirm";
 import { DeleteWorkspaceConfirm, WorkspaceNameModal, WorkspacePickerModal } from "./workspace-modals";
 
-function notify(type: "info" | "warning" | "error", title: string, message: string): void {
+/** `kept: false` for the confirmation of the person's own click (deleted, exported), which the history does not keep. */
+function notify(type: "info" | "warning" | "error", title: string, message: string, kept = true): void {
     pushNotification({
         icon: type === "error" ? "triangle-exclamation" : "window-restore",
         title,
@@ -40,6 +41,7 @@ function notify(type: "info" | "warning" | "error", title: string, message: stri
         timestamp: new Date().toISOString(),
         type,
         expiration: Date.now() + (type === "info" ? 6000 : 15000),
+        history: kept,
     });
 }
 
@@ -165,7 +167,7 @@ export async function deleteWorkspace(w: UserWorkspaceInfo): Promise<void> {
         return;
     }
     await refreshWorkspaceList();
-    notify("info", t("workspaces.deleted", { name: w.name }), t("workspaces.agentsKept"));
+    notify("info", t("workspaces.deleted", { name: w.name }), t("workspaces.agentsKept"), false);
 }
 
 /** Delete workspace…: choose one of the others, then confirm. */
@@ -194,7 +196,7 @@ export async function exportWorkspace(): Promise<void> {
         if (result.warnings.length > 0) {
             notify("warning", t("workspaces.exportedCheck", { name }), [result.path, ...result.warnings].join("\n"));
         } else {
-            notify("info", t("workspaces.exported", { name }), result.path);
+            notify("info", t("workspaces.exported", { name }), result.path, false);
         }
     } catch (err) {
         notify("error", t("workspaces.exportFailed"), errorText(err));

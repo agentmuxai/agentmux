@@ -13,8 +13,9 @@ import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, S
 import { t } from "@/app/i18n/i18n";
 import "@/app/view/identity/identity-view.scss";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
-import { ageOf, ASSISTANT_SCOPES, createAssistantsModel, scopeLabel, scopesWith, type AssistantsModel } from "./assistants-model";
+import { ageOf, ASSISTANT_SCOPES, createAssistantsModel, permissionsLine, scopeLabel, scopesWith, type AssistantsModel } from "./assistants-model";
 import { Address, ConnectCard } from "./assistants-connect";
+import { vendorName } from "./assistants-vendors";
 import "./assistants.scss";
 
 /** The scopes a connection holds that this build can switch, never fewer than one stays on. */
@@ -102,12 +103,14 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
                     label={paused() ? t("connectors.assistants.status.paused") : t("connectors.assistants.status.active")}
                 />
                 <span class="assistants-name">{props.row.name}</span>
+                <span class="assistants-vendor" data-vendor={props.row.vendor}>{vendorName(props.row.vendor)}</span>
                 <Pill tone={paused() ? "warn" : "ok"}>
                     {paused() ? t("connectors.assistants.status.paused") : t("connectors.assistants.status.active")}
                 </Pill>
                 <span class="assistants-meta">{used()}</span>
             </div>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
+            <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
             <Show when={props.row.public_only}>
                 <PublicMark row={props.row} m={props.m} />
             </Show>

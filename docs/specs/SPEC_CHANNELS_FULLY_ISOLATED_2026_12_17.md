@@ -364,6 +364,14 @@ folder as `stable` does. A migration that reads other channels' folders (the bac
 and from the machine's shared folder) is recorded as applied without running in a channel that keeps state of its own,
 since that channel starts empty.
 
+Read in slice 5: every cloud-tied row is reached through the one sign-in read (`muxbus_load`), the per-agent credentials,
+people and boards' cloud-read consent follow from being signed in, so the binding is one check in that read plus the
+sign-in's begin and save: while the recorded gateway differs from the one in use, the stored sign-in is not read, none is
+begun, and `muxbus.status` answers `login_state: "other_gateway"` with the reason (shown in the status bar and by
+`agentmux status` and `agentmux account status`). The record is `cloud-gateway.json` in the channel's own state folder,
+written the first time a sign-in is read or made (so an existing sign-in is bound by its next read), never written under the
+environment override. Signing out in the channel clears the record, which is how it starts fresh on the gateway then named.
+
 Read in slice 6: which providers rotate refresh tokens is not known from the code, so every provider the resolver
 classifies as an OAuth login (a provider's own program keeping its sign-in in files) counts as one that can rotate: it is
 listed to sign in again here, and copied only with `--copy-oauth`. A test pins the set. The rows an import reads live in

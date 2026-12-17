@@ -299,6 +299,9 @@ events! {
     /// An agent's model server was changed through `Agents env_set`, or the change was undone: the agent's pane and
     /// My Agents say so, with an Undo for a short while (`backend::endpoint_notice`).
     AgentEndpointNotice: "agent:endpoint-notice" => crate::backend::endpoint_notice::EndpointNoticeEvent,
+    /// The history of toasts changed (a row was kept, read, removed or cleared): every window sets its bell's badge from the
+    /// unread count it carries, and reads the list itself only when its panel opens (`notifications_handlers`).
+    NotificationsChanged: "notifications:changed" => crate::backend::rpc_types::NotificationsUnread,
 
     // Published by a client through the HTTP relay, which checks the payload (`client_events!`).
     /// A line of a Bash call's output, its exit, its pid or which call it is (`agentmux-bashwrap`).

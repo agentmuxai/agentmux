@@ -435,6 +435,19 @@
         "crates/srv/src/channel_import_cli.rs"
       ],
       "scope": "state"
+    },
+    {
+      "name": "The gateway a channel's cloud state belongs to",
+      "paths": [
+        "cloud-gateway.json"
+      ],
+      "why": "A channel records the cloud gateway its sign-in was made on, in its own state folder, so a later start on another gateway does not reuse that cloud state (SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17 section 5.1).",
+      "gate": "The record is read once at start and compared with the gateway in use; a difference leaves the channel signed out of the cloud (nothing stored is read, no sign-in is begun) and the status says why. The environment override is never bound.",
+      "lock": "Written whole through a temporary file and a rename, only when none exists; cleared only by signing out in the channel.",
+      "users": [
+        "crates/srv-core/src/muxbus/gateway.rs"
+      ],
+      "scope": "state"
     }
   ]
 }

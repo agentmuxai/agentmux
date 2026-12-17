@@ -1067,3 +1067,60 @@ async fn an_open_fleet_stream_ends_when_its_device_is_unpaired_and_when_its_inst
     wan.lan_pairing_end(&own, now(), "this machine").unwrap();
     assert!(guard_ends(&state, &install).await, "the install was unpaired");
 }
+
+/// The key an install's envelope came with is kept for the account-listed install only when it is that install's own key.
+#[test]
+fn the_envelope_key_is_the_installs_own_or_nothing() {
+    let (seed, id) = peer(60);
+    let (_, other) = peer(61);
+    let (_, to) = peer(62);
+    let mut headers = axum::http::HeaderMap::new();
+    for (k, v) in envelope::sign(&seed, "POST", "/agentmux/reactive/inject", b"{}", &to, now()) {
+        headers.insert(k, v.parse().unwrap());
+    }
+    let public = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+    assert_eq!(super::origin::install_key(&headers, &id), Some(public));
+    assert_eq!(super::origin::install_key(&headers, &other), None, "a key that is not the named install's is nobody's");
+    assert_eq!(super::origin::install_key(&axum::http::HeaderMap::new(), &id), None, "no envelope, no key");
+}
+
+/// A quote from an install the account lists, with no stored pairing, is taken as my person's words only once the directory has listed that install for
+/// a week: a new install, which a sign-in that is not the person's could register, stays unattested. A pairing is not touched by this.
+#[tokio::test]
+async fn an_account_listed_install_attests_a_quote_only_after_it_has_stood_a_week() {
+    let (state, _d, wan, _me) = machine();
+    let (seed, id) = peer(70);
+    let (_, to) = peer(71);
+    let mut headers = axum::http::HeaderMap::new();
+    for (k, v) in envelope::sign(&seed, "POST", "/agentmux/reactive/inject", b"{}", &to, now()) {
+        headers.insert(k, v.parse().unwrap());
+    }
+    let week = super::origin::ACCOUNT_QUOTE_AFTER_SECS;
+    assert!(super::origin::account_install_key(&state, &headers, &id, now()).is_none(), "never listed: no key");
+    wan.lan_live_seen(&id, now()).unwrap();
+    assert!(super::origin::account_install_key(&state, &headers, &id, now() + 3600).is_none(), "listed an hour ago: a new install is not taken as my person's");
+    assert!(super::origin::account_install_key(&state, &headers, &id, now() + week - 60).is_none(), "one minute short of the week");
+    assert!(super::origin::account_install_key(&state, &headers, &id, now() + week + 60).is_some(), "listed for a week");
+    // Listed again later does not restart it; the directory saying it is not live does.
+    wan.lan_live_seen(&id, now() + week).unwrap();
+    assert!(super::origin::account_install_key(&state, &headers, &id, now() + week + 120).is_some());
+    wan.lan_live_forget(&id).unwrap();
+    assert!(super::origin::account_install_key(&state, &headers, &id, now() + 3 * week).is_none(), "dropped from the account: the clock starts again");
+}
+
+/// An install listed before the first-listed time was kept counts as long listed, so an upgrade does not make my own machines wait a week.
+#[tokio::test]
+async fn an_install_listed_before_the_first_listed_time_was_kept_counts_as_long_listed() {
+    let (_state, _d, wan, _me) = machine();
+    let (_, old) = peer(72);
+    {
+        // As an older version left it: only the last-listed time.
+        let conn = rusqlite::Connection::open(_d.path().join("wan.db")).unwrap();
+        conn.execute("INSERT INTO wan_meta (key, value) VALUES (?1, ?2)", rusqlite::params![format!("lan_live:{old}"), now() - 100]).unwrap();
+    }
+    wan.lan_live_seen(&old, now()).unwrap();
+    assert_eq!(wan.lan_live_first_at(&old).unwrap(), Some(0));
+    let (_, fresh) = peer(73);
+    wan.lan_live_seen(&fresh, now()).unwrap();
+    assert_eq!(wan.lan_live_first_at(&fresh).unwrap(), Some(now()));
+}

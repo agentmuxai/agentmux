@@ -1077,6 +1077,13 @@ pub const COMMAND_DREAM_NOW: &str = "agent:memory:dream_now";
 pub const COMMAND_DREAM_APPLY: &str = "agent:memory:dream_apply";
 pub const COMMAND_DREAM_REJECT: &str = "agent:memory:dream_reject";
 pub const COMMAND_DREAM_REVERT: &str = "agent:memory:dream_revert";
+/// The history of toasts (SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md §4): the window records each toast it raises, reads
+/// the list when its panel opens, and marks, removes or clears rows. Window only.
+pub const COMMAND_NOTIFICATIONS_RECORD: &str = "notifications.record";
+pub const COMMAND_NOTIFICATIONS_LIST: &str = "notifications.list";
+pub const COMMAND_NOTIFICATIONS_MARK_READ: &str = "notifications.mark_read";
+pub const COMMAND_NOTIFICATIONS_REMOVE: &str = "notifications.remove";
+pub const COMMAND_NOTIFICATIONS_CLEAR: &str = "notifications.clear";
 
 // ---- Client type constants ----
 
@@ -1087,6 +1094,7 @@ pub const CLIENT_TYPE_BLOCK_CONTROLLER: &str = "blockcontroller";
 
 pub const COMMAND_LIST_ASSISTANTS: &str = "listassistants";
 pub const COMMAND_ASSISTANT_ACT: &str = "assistantact";
+pub const COMMAND_ASSISTANT_MINT: &str = "assistantmint";
 pub const COMMAND_ASSISTANT_SCOPES: &str = "assistantscopes";
 
 // ---- Tool store commands ----

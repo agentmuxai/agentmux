@@ -107,6 +107,7 @@ function undoNow(agent: string, changes: ZoomChange[], inScope?: (c: ZoomChange)
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + 8000,
+            history: false,
         });
     }
     return { restored: restore, left };

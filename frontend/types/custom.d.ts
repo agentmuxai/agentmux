@@ -1373,6 +1373,12 @@ declare global {
         /** Runs when the user closes the toast with its X (not when it expires
          *  or an action button runs), e.g. to record that a notice was read. */
         onClose?: () => void;
+        /** `false` keeps the toast out of the history of notifications (progress that goes when the work ends, a confirmation of
+         *  the person's own click, a toast that only repeats a state another item keeps live). Absent, it is kept. */
+        history?: boolean;
+        /** The area the toast comes from, shown as a small label in the history (`agents`, `vault`, `update`, `network`,
+         *  `files`, `app`). Absent, `app`. */
+        source?: string;
     };
 
     interface AbstractRpcClient {

@@ -29,3 +29,8 @@ export const ASSISTANT_VENDORS: readonly AssistantVendor[] = [
     { id: "muse", name: () => "Meta Muse", steps: () => t("connectors.assistants.vendor.muse.steps"), policyUrl: "https://www.facebook.com/privacy/policy/", publicOnly: true, verified: false },
     { id: "other", name: () => t("connectors.assistants.vendor.otherName"), steps: () => t("connectors.assistants.vendor.other.steps"), policyUrl: "", publicOnly: false, verified: false },
 ];
+
+/** The name a row shows for a vendor id. An id this build does not know is shown as it is. */
+export function vendorName(id: string): string {
+    return ASSISTANT_VENDORS.find((v) => v.id === id)?.name() ?? id;
+}

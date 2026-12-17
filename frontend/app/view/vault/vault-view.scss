@@ -401,7 +401,8 @@
 
 .vault-section--kept,
 .vault-section--activity,
-.vault-section--archived {
+.vault-section--archived,
+.vault-section--review {
     --vault-type: var(--vault-type-other);
 
     // Their tables are wide: they take the full width, under the columns of entries.
@@ -1541,4 +1542,42 @@
 // (the macOS look check: flush against the cards above and below at 320 px).
 .vault-arrival-card + .warden-manager-error {
     margin: 0.35rem 0;
+}
+
+.vault-review__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.5rem;
+}
+
+.vault-review__group {
+    margin-bottom: 0.5rem;
+}
+
+.vault-review__title {
+    font-weight: 600;
+    margin-bottom: 0.2rem;
+}
+
+.vault-review__rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.vault-review__row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+// A long label wraps at spaces inside its button instead of running past the pane (labels are up to 200 characters).
+.vault-review__row > button {
+    height: auto;
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: left;
+    white-space: normal;
 }

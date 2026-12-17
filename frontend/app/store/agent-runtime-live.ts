@@ -63,6 +63,7 @@ function noteStarting(name: string, agentId: string): () => void {
             timestamp: new Date().toISOString(),
             type: "info",
             persistent: true,
+            history: false,
         });
     }, STARTING_NOTICE_AFTER_MS);
     return () => {
@@ -170,6 +171,7 @@ function noteSlowShow(name: string): void {
         timestamp: new Date().toISOString(),
         type: "info",
         expiration: Date.now() + SLOW_SHOW_NOTICE_MS,
+        history: false,
     });
 }
 

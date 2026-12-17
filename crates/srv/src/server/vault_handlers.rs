@@ -532,6 +532,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "hold_use" => hold_use(&body),
         "grants" => op_grants(store),
         "revoke_grant" => op_revoke_grant(store, &body),
+        "review" => op_review(store),
         // The agents that have used the Vault lately, and the person's switch for each (the window's, never an agent's).
         "agent_use_list" => Ok((json!({ "agents": vault::agent_off::list(store, agentmux_common::time::now_ms()) }), false)),
         "agent_use_off" => {
@@ -598,6 +599,13 @@ fn op_list(state: &AppState, store: &Store) -> OpResult {
         }),
         false,
     ))
+}
+
+/// What is worth the person's review: entries past their date, refused logins, logins with no site, duplicates, unused and never
+/// used entries, agent changes and proposals waiting. Read from the rows with no key: ids and labels only, never a value.
+fn op_review(store: &Store) -> OpResult {
+    let review = vault::review::review(store, vault::expiry::today(), agentmux_common::time::now_ms())?;
+    Ok((json!(review), false))
 }
 
 /// A new entry, which may fill an agent's request.
