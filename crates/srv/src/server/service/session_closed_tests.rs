@@ -541,6 +541,30 @@ async fn deleting_an_open_window_deletes_its_contents() {
     assert!(exists(&state, &main.workspaceid));
 }
 
+/// An upgrade is a quit and a start: what the quit saves is what comes back. A window the person deleted is in no
+/// later quit's record, so the upgrade cannot reopen it (#50374).
+#[tokio::test]
+async fn a_deleted_window_is_in_no_later_quit_record() {
+    let state = fresh_state().await;
+    let main = open_window(&state, "main", false).await;
+    let kept = open_window(&state, "window-2", false).await;
+    let gone = open_window(&state, "window-3", false).await;
+    add_user_pane(&state, &gone.workspaceid, "term").await;
+    assert!(rpc(&state, "DiscardWorkspaceOnClose", vec![json!(gone.oid)]).await.success);
+    close(&state, &gone.oid).await;
+
+    // The host's quit: the record of every window it has open, before any close.
+    let open = json!([main.oid, kept.oid]);
+    let ret = rpc(&state, "SaveSessionSnapshot", vec![json!(true), json!(false), open]).await;
+    assert!(ret.success, "{:?}", ret.error);
+    let record = load_last_session_snapshot(&state.mstore).unwrap();
+    let saved: Vec<String> = windows_of(&record).iter().filter_map(|w| w["workspaceid"].as_str().map(str::to_string)).collect();
+    assert_eq!(saved, [main.workspaceid.clone(), kept.workspaceid.clone()]);
+    assert!(!saved.contains(&gone.workspaceid));
+    let known: Vec<&str> = record["window_ids"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+    assert!(!known.contains(&gone.oid.as_str()), "its row is gone, so the quit does not even know it");
+}
+
 #[tokio::test]
 async fn the_only_open_window_cant_be_deleted() {
     let state = fresh_state().await;
