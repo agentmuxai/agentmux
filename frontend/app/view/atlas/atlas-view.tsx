@@ -225,7 +225,7 @@ function Card(props: {
                         {(seat) => (
                             <>
                                 <span class="atlas-card__seat-line">
-                                    <SeatTag seat={seat()} size="xs" title={specialtyTitle(seat())} />
+                                    <SeatTag seat={seat()} size="xs" class="atlas-card__tag" title={specialtyTitle(seat())} />
                                     <SeatSpecialty seat={seat()} class="atlas-card__specialty" />
                                 </span>
                                 <span class="atlas-card__note">

@@ -778,6 +778,20 @@
     align-items: center;
     gap: var(--space-1);
     min-width: 0;
+    // A qualifier lives on the tag. A long one is wider than the card, so the tag shrinks and cuts
+    // and the line does not scroll sideways.
+    overflow: hidden;
+}
+
+// The seat tag (element/ui/tag.scss) is an inline flex, which will not cut its words. A block
+// with a capped width does, the same way the node tag does.
+.atlas-card__tag {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .atlas-card__specialty {
