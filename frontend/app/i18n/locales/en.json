@@ -3465,6 +3465,8 @@
     "vault.sharing.syncBehind.one": "{{count}} change from your other computers is still to come",
     "vault.sharing.syncBehind.other": "{{count}} changes from your other computers are still to come",
     "vault.sharing.syncUnreachable": "Your other computers could not be reached, last tried {{when}}",
+    "vault.sharing.refused.one": "{{count}} record from {{machine}} was refused: it does not match what this computer already holds of {{machine}}'s changes to {{name}}.",
+    "vault.sharing.refused.other": "{{count}} records from {{machine}} were refused: they do not match what this computer already holds of {{machine}}'s changes to {{name}}.",
     "vault.sharing.heldTitle": "{{name}} is waiting for this computer's own earlier changes",
     "vault.sharing.heldBody.one": "This computer is missing {{count}} of its own earlier changes to {{name}}. Until it is back, changes made here are saved here and not shared.",
     "vault.sharing.heldBody.other": "This computer is missing {{count}} of its own earlier changes to {{name}}. Until they are back, changes made here are saved here and not shared.",

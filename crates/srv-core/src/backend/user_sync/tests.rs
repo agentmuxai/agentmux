@@ -521,6 +521,8 @@ fn a_different_record_at_a_place_already_held_is_refused_and_recorded_and_the_sa
     assert_eq!(refused(log::apply_remote(&b.conn, &other, &all, &mut clock, NOW + 20, &NewestWins)), Refused::Fork { origin: "a".into(), seq: 1 });
     assert_eq!(b.state("card").as_deref(), Some("v1"), "the record held stays");
     assert_eq!(log::forks(&b.conn, COLLECTION).unwrap(), vec![("a".to_string(), 1, NOW + 10)], "recorded once, when it was first seen");
+    assert_eq!(log::fork_counts(&b.conn, COLLECTION).unwrap(), vec![("a".to_string(), 1)], "and counted once, for the machine that sent it");
+    assert!(log::fork_counts(&b.conn, "other").unwrap().is_empty());
     assert_eq!(log::apply_remote(&b.conn, &first, &all, &mut clock, NOW + 30, &NewestWins).unwrap(), Outcome::Duplicate, "the record held is still a duplicate");
 }
 

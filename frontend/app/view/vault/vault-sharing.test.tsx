@@ -295,6 +295,18 @@ describe("how this computer stands with the others", () => {
         expect(document.querySelector(".vault-arrival-card")).toBeNull();
     });
 
+    it("names each machine whose records were refused and how many, and says nothing when none were", () => {
+        setVaults([withSharing({ forks: [{ machine: "studio-pc", count: 1 }, { machine: "desk", count: 4 }] })]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        const lines = [...document.querySelectorAll('.vault-sync-line[data-state="refused"]')].map((n) => n.textContent);
+        expect(lines[0]).toContain("1 record from studio-pc was refused");
+        expect(lines[1]).toContain("4 records from desk were refused");
+        cleanup();
+        setVaults([withSharing({})]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(document.querySelector('[data-state="refused"]')).toBeNull();
+    });
+
     it("lists the machines that joined and were removed, the latest last", () => {
         setVaults([
             withSharing({
