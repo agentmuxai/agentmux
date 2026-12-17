@@ -112,9 +112,10 @@ describe("what the person can decide about a dream", () => {
         expect(decisionsFor({ state: "applied", memory_kind: "personal" })).toEqual(["revert"]);
     });
 
-    it("is only reject for a Global Memory dream, which is not applied from here yet", () => {
-        expect(decisionsFor({ state: "ready", memory_kind: "global" })).toEqual(["reject"]);
-        expect(decisionsFor({ state: "applied", memory_kind: "global" })).toEqual([]);
+    it("is the same for a Global Memory dream: apply or reject when ready, revert once applied", () => {
+        expect(decisionsFor({ state: "ready", memory_kind: "global" })).toEqual(["apply", "reject"]);
+        expect(decisionsFor({ state: "applied", memory_kind: "global" })).toEqual(["revert"]);
+        expect(decisionsFor({ state: "held", memory_kind: "global" })).toEqual([]);
     });
 
     it("is nothing while a dream is queued, running, held, failed, rejected or reverted", () => {

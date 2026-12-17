@@ -136,14 +136,13 @@ export function mergeFresh(list: readonly DreamView[], page: readonly DreamView[
 export type Decision = "apply" | "reject" | "revert";
 
 /**
- * What the person can decide about a dream: a ready one is applied or rejected, an applied one reverted. Applying and
- * reverting write an agent's memory files, which only a personal memory's dream does so far; a Global Memory dream can
- * still be rejected.
+ * What the person can decide about a dream: a ready one is applied or rejected, an applied one reverted. It is the same for an
+ * agent's memory and for Global Memory: srv applies and reverts either through the same plan (a Global dream writes entries,
+ * and only a person applies one, because Global Memory is review-first).
  */
 export function decisionsFor(d: Pick<DreamView, "state" | "memory_kind">): Decision[] {
-    const personal = d.memory_kind === "personal";
-    if (d.state === "ready") return personal ? ["apply", "reject"] : ["reject"];
-    if ((d.state === "applied" || d.state === "partly_applied") && personal) return ["revert"];
+    if (d.state === "ready") return ["apply", "reject"];
+    if (d.state === "applied" || d.state === "partly_applied") return ["revert"];
     return [];
 }
 

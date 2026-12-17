@@ -302,10 +302,10 @@ describe("Memory → Dreams", () => {
         expect(await screen.findByText(/Couldn't apply this dream: dream.apply: the dream is held/)).toBeTruthy();
     });
 
-    it("offers a Global Memory dream only Reject, and a held or failed dream nothing", async () => {
+    it("offers a Global Memory dream Apply and Reject like any other, and a held or failed dream nothing", async () => {
         await open(dream({ memory_kind: "global", agent_id: "" }));
         expect(screen.getByRole("button", { name: "Reject" })).toBeTruthy();
-        expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
         cleanup();
         await open(dream({ state: "held", hold_reason: "typing" }));
         expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
