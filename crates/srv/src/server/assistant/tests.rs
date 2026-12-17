@@ -518,7 +518,7 @@ async fn only_the_leader_answers_and_a_claimed_sender_is_no_proof() {
     assert!(from("not-an-agent", Some(&lead.slug)).is_err());
     let mut hopped = InjectionRequest { forward_hops: 1, message: "x".into(), ..Default::default() };
     assert!(sender_of(&state, &lead.id, &mut hopped).is_err());
-    // A public-only vendor is sent nothing until the shared scan is on this path.
+    // A public-only vendor is sent nothing: a scan cannot tell private prose from public.
     let mut grok = e.clone();
     grok.vendor = "grok".into();
     let refused = leader_answers(&state, &grok, &lead.slug).unwrap_err();

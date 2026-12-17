@@ -19,6 +19,7 @@ mod leader;
 mod mail;
 mod manage;
 mod memory_read;
+mod outbound_scan;
 mod public_mark;
 mod pull;
 mod roster;

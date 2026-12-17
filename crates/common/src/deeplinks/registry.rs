@@ -471,7 +471,7 @@ const VIEWS: &[View] = &[
         id: "agent",
         pane_view: Some("agent"),
         label_key: "deeplinks.views.agent",
-        icon: "wand-magic-sparkles",
+        icon: "robot",
         build: 2,
         effect: Effect::Starts,
         sensitivity: Sensitivity::Private,

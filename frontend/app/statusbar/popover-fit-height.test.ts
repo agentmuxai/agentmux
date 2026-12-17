@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const PANELS = [
+    "AgentsPanel",
     "BackendStatus",
     "CpuCoresPopover",
     "DiskVolumesPopover",

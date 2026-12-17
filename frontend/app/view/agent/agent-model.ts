@@ -201,7 +201,7 @@ export class AgentViewModel {
             const meta = this.blockAtom()?.meta;
             const icon = meta?.["agentIcon"];
             if (typeof icon === "string" && icon.length > 0) return icon;
-            return "sparkles";
+            return "robot";
         };
         this.viewName = () => {
             const meta = this.blockAtom()?.meta;

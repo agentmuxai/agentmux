@@ -87,16 +87,20 @@ fn read_personal(dir: &Path, path: &str) -> Answer {
 }
 
 /// The brief's text when the entry is an ordinary Global Memory entry, or why it is not served.
-fn brief_text(is_global: bool, is_system: bool, instructions: &str) -> Result<String, &'static str> {
+fn brief_text(is_global: bool, is_system: bool, instructions: &str, hostname: &str) -> Result<String, String> {
     if is_system || !is_global {
-        return Err("the brief for outside assistants is not an ordinary Global Memory entry on this computer, so it is not served");
+        return Err("the brief for outside assistants is not an ordinary Global Memory entry on this computer, so it is not served".to_string());
+    }
+    // Any agent can edit this entry and it goes to the vendor: a private fact written into it is not served.
+    if let Err(why) = super::outbound_scan::screen(instructions, hostname) {
+        return Err(format!("the brief for outside assistants is not served: {why}"));
     }
     Ok(instructions.to_string())
 }
 
 fn brief(state: &AppState) -> Answer {
     match state.id_store.bundle_get(BRIEF_ENTRY_ID) {
-        Ok(Some(b)) => match brief_text(b.is_global, b.is_system, &b.instructions) {
+        Ok(Some(b)) => match brief_text(b.is_global, b.is_system, &b.instructions, &state.hostname) {
             Ok(text) => {
                 let (text, cut) = capped(&text);
                 Answer::ok(json!({ "scope": "brief", "truncated": cut, "text": text }).to_string())
@@ -174,8 +178,10 @@ mod tests {
 
     #[test]
     fn the_brief_is_served_only_as_an_ordinary_global_memory_entry() {
-        assert_eq!(brief_text(true, false, "rules").unwrap(), "rules");
-        assert!(brief_text(true, true, "rules").is_err(), "a system entry is not it");
-        assert!(brief_text(false, false, "rules").is_err(), "an agent's own bundle is not it");
+        assert_eq!(brief_text(true, false, "rules", "narko").unwrap(), "rules");
+        assert!(brief_text(true, true, "rules", "narko").is_err(), "a system entry is not it");
+        assert!(brief_text(false, false, "rules", "narko").is_err(), "an agent's own bundle is not it");
+        let leaky = brief_text(true, false, "rules; the box at 10.0.0.12 and ghp_abcdefghijklmnop1234567890", "narko").unwrap_err();
+        assert!(leaky.contains("not served") && leaky.contains("an IP address") && !leaky.contains("10.0.0"), "{leaky}");
     }
 }

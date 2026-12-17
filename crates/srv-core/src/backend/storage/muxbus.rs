@@ -802,7 +802,8 @@ impl MuxBusCredentials {
 
 impl Store {
     pub fn muxbus_load(&self) -> Result<Option<MuxBusCredentials>, StoreError> {
-        self.muxbus_load_impl(true)
+        // A sign-in that is read is cloud state that exists: the channel belongs to the gateway in use from here on.
+        self.muxbus_load_impl(true).inspect(|c| if c.is_some() { crate::muxbus::gateway::bind_if_unbound() })
     }
 
     /// [`Self::muxbus_load`] for a caller where a busy store must not read as
@@ -835,11 +836,11 @@ impl Store {
             .unwrap_or(false)
     }
 
-    /// `allow_migration` gates only the lazy-migration self-heal WRITES in
-    /// `muxbus_load_tokens` below (`false` for `muxbus_is_fresh`'s
-    /// side-effect-free contract, `true` for the normal `muxbus_load`
-    /// path) — it does NOT gate the lock below, which every call takes.
+    /// `allow_migration` gates only the lazy-migration self-heal WRITES in `muxbus_load_tokens` below (`false` for
+    /// `muxbus_is_fresh`'s side-effect-free contract, `true` for the normal `muxbus_load` path), not the lock below.
     fn muxbus_load_impl(&self, allow_migration: bool) -> Result<Option<MuxBusCredentials>, StoreError> {
+        // A channel whose cloud state belongs to another gateway is signed out of the cloud: nothing is read.
+        if crate::muxbus::gateway::signed_out_by_binding() { return Ok(None); }
         // reagent P1 on #2260 (write-vs-write race) + reagent P1 on this PR
         // (torn read): held for the ENTIRE keychain-read sequence, not just
         // when `allow_migration` is true. Two independent reasons this must

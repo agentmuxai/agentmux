@@ -26,6 +26,7 @@ import { ProviderLogo } from "@/element/ProviderLogo";
 import { CopyableErrorMessage } from "@/app/errors/CopyableErrorMessage";
 import { createMuxBusCloudConfig } from "./muxbus-cloud-config";
 import { muxbusNeedsSignInAgain } from "./muxbus-session";
+import { OTHER_GATEWAY_STATE } from "./muxbus-gateway";
 import { CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
@@ -62,6 +63,9 @@ interface MuxBusStatus {
     delivery?: MuxBusDeliveryStatus;
     /** Which AgentMux Cloud gateway srv uses and what is pending (`cloud:gateway`). */
     gateway?: MuxBusGatewayStatus;
+    /** `other_gateway` when this channel is signed out because its cloud state belongs to another gateway; `loginError` says why. */
+    loginState?: string;
+    loginError?: string;
 }
 
 const DISCONNECTED: MuxBusStatus = {
@@ -362,6 +366,16 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                     fallback={
                         <>
                             <div class="oauth-byo-note">{t("signin.panel.note")}</div>
+                            <Show when={muxbus.status()?.loginState === OTHER_GATEWAY_STATE}>
+                                <div class="oauth-byo-note">{muxbus.status()?.loginError}</div>
+                                <div class="identity-key-actions">
+                                    <MuxBusSignOutButton
+                                        muxbus={muxbus}
+                                        class="identity-btn identity-btn-secondary"
+                                        label={t("signin.panel.disconnect")}
+                                    />
+                                </div>
+                            </Show>
                             <MuxBusSignInChoices
                                 identityProviders={muxbus.identityProviders()}
                                 loading={muxbus.loading()}

@@ -44,7 +44,7 @@ export const SUMMARY_TEXT = {
 export function partTip(id: PartId, n: number): string {
     switch (id) {
         case "agents":
-            return t("summaryText.tip.agents", { count: n });
+            return n === 0 ? t("summaryText.noAgents") : t("summaryText.tip.agents", { count: n });
         case "asks":
             return t("summaryText.tip.asks", { count: n });
         case "browser":

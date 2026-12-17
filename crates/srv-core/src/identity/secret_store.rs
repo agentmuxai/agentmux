@@ -278,7 +278,7 @@ fn credential_store() -> Result<(), String> {
 fn entry(account_id: &str) -> Result<Entry, String> {
     keychain_without_dialogs()?;
     credential_store()?;
-    Entry::new(SERVICE, &account_key(account_id))
+    Entry::new(SERVICE, &super::keychain_names::keychain_account(account_id))
         .map_err(|e| format!("keychain entry init failed: {e}"))
 }
 
@@ -392,7 +392,7 @@ fn untrusted_item(e: &keyring_core::Error) -> bool {
 fn delete_untrusted(account_id: &str) -> Result<(), keyring_core::Error> {
     #[cfg(target_os = "macos")]
     {
-        delete_without_reading(&account_key(account_id))
+        delete_without_reading(&super::keychain_names::keychain_account(account_id))
             .map(|_| ())
             .map_err(|e| keyring_core::Error::PlatformFailure(Box::new(std::io::Error::other(e))))
     }

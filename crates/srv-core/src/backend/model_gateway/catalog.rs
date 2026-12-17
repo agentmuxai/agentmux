@@ -162,21 +162,23 @@ const OPENROUTER_MODELS: &[Model] = &[
         price_out: 10.0,
         price_cache_read: 0.2,
     },
-    // The free group: OpenRouter's `:free` variants, read from its public models API on 2026-12-09, each run once through the
-    // harness (a read, an edit and a shell command) the same day. Each is counted at no price, so it never moves an agent's or
-    // the route's daily cap. The two Gemma 4 free models are listed upstream but answered `unrecognized_model` to that run, so
-    // they are not here.
+    // Muse Ember 1.1 ended its free period on OpenRouter: the `:free` slug answers 400 and names this one. Read from the
+    // models API on 2026-12-17.
     Model {
-        id: "meta/muse-ember-1.1:free",
-        label: "Muse Ember 1.1 (free)",
+        id: "meta/muse-ember-1.1",
+        label: "Muse Ember 1.1",
         context: 1_048_576,
         tools: true,
         thinking: true,
         images: true,
-        price_in: 0.0,
-        price_out: 0.0,
-        price_cache_read: 0.0,
+        price_in: 0.07,
+        price_out: 0.35,
+        price_cache_read: 0.002,
     },
+    // The free group: OpenRouter's `:free` variants, read from its public models API on 2026-12-09, each run once through the
+    // harness (a read, an edit and a shell command) the same day. Each is counted at no price, so it never moves an agent's or
+    // the route's daily cap. The two Gemma 4 free models are listed upstream but answered `unrecognized_model` to that run, so
+    // they are not here.
     Model {
         id: "nvidia/nemotron-3-ultra-550b-a55b:free",
         label: "Nemotron 3 Ultra (free)",
@@ -456,6 +458,15 @@ mod tests {
             assert_eq!(cache_write_price(m), 0.0, "{}", m.id);
         }
         assert!(!route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap().is_free());
+    }
+
+    #[test]
+    fn muse_ember_is_served_under_its_paid_slug_only() {
+        let or = route("openrouter").unwrap();
+        let m = or.model("meta/muse-ember-1.1").expect("the paid slug is served");
+        assert!(!m.is_free() && m.tools && m.context == 1_048_576);
+        assert_eq!((m.price_in, m.price_out, m.price_cache_read), (0.07, 0.35, 0.002));
+        assert!(or.model("meta/muse-ember-1.1:free").is_none(), "the :free slug answers 400 upstream");
     }
 
     /// The app's Free tag on an agent type reads this file (`defaults/free-routes.ts`): it names the harnesses that reach a

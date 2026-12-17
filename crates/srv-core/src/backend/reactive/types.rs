@@ -390,6 +390,11 @@ pub struct InjectionRequest {
     /// Which install sent this request over a LAN route (see [`LanOrigin`]). `serde(skip)`: set by srv, never by a body.
     #[serde(skip)]
     pub lan_origin: LanOrigin,
+    /// The key of the install that sent this request, when its envelope held and the signed-in account lists that install live (my own
+    /// machine that this one is not paired with): what ties the install to my person where there is no stored pairing. `serde(skip)`:
+    /// set by srv from the envelope, never by a body. Boxed: the request is carried everywhere.
+    #[serde(skip)]
+    pub lan_account_key: Option<Box<[u8; 32]>>,
     /// The sending instance's channel id, as declared by the sender and bound
     /// into `channel_sig`'s signed material
     /// (`SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md` §D5). Client-supplied,

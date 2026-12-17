@@ -144,7 +144,7 @@ The canonical list is [`crates/srv-core/src/config/widgets.json`](crates/srv-cor
 
 | Widget | Icon | View | What it is |
 |--------|------|------|-------------|
-| **Agent** | wand-magic-sparkles | `agent` | An AI agent with streaming output and tool execution |
+| **Agent** | robot | `agent` | An AI agent with streaming output and tool execution |
 | **Swarm** | people-group | `swarm` | Every agent, its subagents and background work, across machines |
 | **Memory** | brain | `memory` | Global and Personal Memory, Skills and Bundles |
 | **Connectors** | plug | `connectors` | Accounts, MCP servers, and SSH/WSL remotes |

@@ -219,6 +219,7 @@ async fn ask_then_click_within(
                 }
                 let settled = match settle_approval(&asked, &block_id, &ask, answer, waiting) {
                     Ok((_waiting, asked_at)) => {
+                        super::browser_code_fresh::refresh_before_click(&state, &block_id).await;
                         let clicked = proxy_value(&state, &route, approved_body, std::time::Duration::from_secs(20)).await;
                         let made = super::browser_actions::approved_by_user(clicked, asked_at.elapsed());
                         let result = match &made {
@@ -249,6 +250,7 @@ async fn ask_then_click_within(
     };
     match settled {
         Ok((_waiting, asked_at)) => {
+            super::browser_code_fresh::refresh_before_click(state, block_id).await;
             let clicked = proxy_value(state, route, approved_body, std::time::Duration::from_secs(20)).await;
             log().asked(ask).how(How::Approved).outcome(state, super::browser_actions::approved_by_user(clicked, asked_at.elapsed()))
         }
