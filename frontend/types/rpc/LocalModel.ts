@@ -15,4 +15,8 @@ id: string,
 /**
  * The address an agent is pointed at (the program's own, on this computer).
  */
-baseUrl: string, };
+baseUrl: string, 
+/**
+ * The context Ollama reports, in tokens (the size a loaded model is running at, otherwise `num_ctx`). Absent when it did not say.
+ */
+contextTokens?: number, };
