@@ -250,6 +250,11 @@ async fn chosen(state: &AppState, block_id: &str, agent: &str, profile: &str, en
             // A login the agent may use for this page, which the person hasn't shared with it: say how to ask (A8).
             let e = match (&own, entry) {
                 (Some(uid), Some(want)) if signins::unshared_for(&state.identity_store, want, &origins, agent, uid) => NOT_SHARED.to_string(),
+                // Otherwise say which part failed: the page's form, the site, or the tab's profile.
+                (_, Some(want)) => {
+                    let agent_uid = state.reactive_handler.get_agent(agent).and_then(|a| a.uid);
+                    signins::why_not_offered(&state.identity_store, want, profile, &origins, agent, own.as_deref(), agent_uid.as_deref()).unwrap_or(e)
+                }
                 _ => e,
             };
             noted(state, block_id, agent, How::Refused(e.clone()));

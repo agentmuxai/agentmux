@@ -35,7 +35,7 @@ const ANSWER_WAIT: Duration = Duration::from_secs(10 * 60);
 const HOST_WAIT: Duration = Duration::from_secs(30);
 
 /// The time step of the last code typed for a pane and an entry: a second code in the same step is refused.
-static LAST: LazyLock<Mutex<HashMap<(String, String), u64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+pub(super) static LAST: LazyLock<Mutex<HashMap<(String, String), u64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// What the call asks, as `handle_signin` has settled it.
 pub(crate) struct Ask<'a> {
@@ -186,6 +186,20 @@ async fn make_code(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<(zeroize
     Ok((code, step))
 }
 
+/// Whether a code may still be made for the login a code was typed for, by the checks the code step makes again after a wait:
+/// the agent is still on the pane, the login is still the one that was approved (the same site and version), and the agent may
+/// still use it. A login the person holds back is never retyped without a question, so it is not usable here.
+pub(super) async fn still_usable(state: &AppState, a: &Ask<'_>, typed: (&str, i64, i64)) -> bool {
+    if super::browser_signin::still_allowed(state, a.agent_id, a.pane, a.block_id).is_err() {
+        return false;
+    }
+    let Some(entry) = a.entry else { return false };
+    match target(state, a, entry).await {
+        Ok(now) => !now.held_back && (now.origin.as_str(), now.created, now.updated) == typed,
+        Err(_) => false,
+    }
+}
+
 /// `Browser signin` with `part: "totp"`.
 pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
     let Some(entry) = a.entry.map(str::trim).filter(|e| !e.is_empty()) else {
@@ -239,7 +253,9 @@ pub(crate) async fn handle(state: &AppState, a: Ask<'_>) -> Response {
             let _ = state.identity_store.vault_touch(&t.entry, agentmux_common::time::now_ms());
             super::vault_handlers::publish(state);
             noted(state, a.block_id, a.agent, How::Allowed);
-            let mut out = json!({ "typed": true, "entry": t.entry, "site": t.origin, "code": "[secret: hidden]", "next": "the code is in the field, marked secret: submit the page's own button yourself" });
+            // The approved click that submits it may come minutes later: it types a fresh code if this one has expired.
+            super::browser_code_fresh::remember(state, &a, &t.entry, &t.label, &t.origin, (t.created, t.updated), step).await;
+            let mut out = json!({ "typed": true, "entry": t.entry, "site": t.origin, "code": "[secret: hidden]", "next": "the code is in the field, marked secret: submit the page's own button yourself (if the person's approval of that click takes longer than the code lives, a fresh code is typed before the click)" });
             if went_ahead {
                 out["approval"] = json!(vault::uses::WENT_AHEAD);
             }

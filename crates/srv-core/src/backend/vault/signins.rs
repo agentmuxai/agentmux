@@ -305,6 +305,38 @@ pub fn unshared_for(store: &Store, id: &str, origins: &[String], agent: &str, ui
     row.kind == "login" && placed_on(&f, origins).is_some() && !super::shares::names(&f, uid) && super::vaults::entry_usable(store, id, Some(agent)).unwrap_or(false)
 }
 
+/// Which part of an agent's `Browser` `signin` for entry `id` failed, when none of the sign-ins the page can take is that
+/// entry: the page shows no form, the entry is saved for another site, or the tab is not a profile the entry is offered in
+/// (a login shared with the agent is typed only in the agent's own profile's tabs). `tab_profile` is the tab's profile,
+/// `own_uid` the agent's uid when the tab is its own profile, `agent_uid` its uid whatever the tab. `None` when the entry is
+/// not one the agent may use (it is told nothing more than it already is), or no one part explains it.
+pub fn why_not_offered(store: &Store, id: &str, tab_profile: &str, origins: &[String], agent: &str, own_uid: Option<&str>, agent_uid: Option<&str>) -> Option<String> {
+    let row = store.vault_get(id).ok().flatten()?;
+    if row.kind != "login" || !super::vaults::entry_usable(store, id, Some(agent)).unwrap_or(false) {
+        return None;
+    }
+    let f = fields_of(&row);
+    if f.contains_key(REALM) || f.contains_key(PROXY) {
+        return Some("that sign-in is for a site's own HTTP prompt or a proxy, which the browser answers itself: it is never typed into a form".to_string());
+    }
+    if origins.is_empty() {
+        return Some("this tab has not shown AgentMux a sign-in form: the page may still be loading, or the tab is stale (reload it, or open a fresh Browser pane), so nothing was typed".to_string());
+    }
+    if placed_on(&f, origins).is_none() {
+        let site = f.get(SITE).map_or("", String::as_str);
+        return Some(format!("that sign-in is saved for {site}, and the sign-in form this tab shows is of {}: the site does not match, so nothing was typed", origins.join(", ")));
+    }
+    let shared = agent_uid.is_some_and(|uid| super::shares::names(&f, uid));
+    let saved_here = f.get(PROFILE).map(String::as_str) == Some(tab_profile);
+    if shared && own_uid.is_none() && !saved_here {
+        return Some("that sign-in is shared with you, but this tab is not your own browser profile, and a shared sign-in is typed only there: sign in from a tab of your own profile (open the pane without a profile, or open a fresh one if this tab was opened before the share), so nothing was typed".to_string());
+    }
+    if !saved_here && !shared {
+        return Some("that sign-in is saved for another browser profile than this tab's and is not shared with you: ask for it with Vault share (the entry and a reason), so nothing was typed".to_string());
+    }
+    None
+}
+
 /// What a fill of entry `id` types: `(origin, user name, password, label)`, if it
 /// is a sign-in `profile` holds for one of the frame origins the page shows a
 /// form for. Anything else is refused: a sign-in never goes to another site or
