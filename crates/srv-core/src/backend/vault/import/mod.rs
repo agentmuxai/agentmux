@@ -25,6 +25,7 @@ pub use kdbx::{MAX_ARGON_ITERATIONS, MAX_ARGON_MEMORY, MAX_ARGON_PARALLELISM, MA
 pub mod logins;
 pub mod nordpass;
 pub mod onepux;
+pub mod passkey;
 pub mod proton;
 pub mod roboform;
 pub mod shared;
@@ -58,6 +59,7 @@ pub enum Source {
     ProtonPass,
     Enpass,
     StickyPassword,
+    PasskeyFile,
 }
 
 impl Source {
@@ -81,6 +83,7 @@ impl Source {
             Source::ProtonPass => "Proton Pass",
             Source::Enpass => "Enpass",
             Source::StickyPassword => "Sticky Password",
+            Source::PasskeyFile => "a passkey file (KeePassXC)",
         }
     }
 }
@@ -232,6 +235,9 @@ fn read_raw(bytes: &[u8], file_name: &str, mapping: Option<&Mapping>, passphrase
     let text = text.trim_start_matches('\u{feff}');
     let trimmed = text.trim_start();
     if trimmed.starts_with('{') {
+        if passkey::looks_like_file(text) {
+            return passkey::read_file(text);
+        }
         if let Some(own) = read_own_json(text) {
             return own;
         }
@@ -343,6 +349,8 @@ fn read_own_json(text: &str) -> Option<Result<Imported, ReadError>> {
 mod tests;
 #[cfg(test)]
 mod fuzz_tests;
+#[cfg(test)]
+mod passkey_tests;
 #[cfg(test)]
 mod second_wave_tests;
 #[cfg(test)]

@@ -3078,6 +3078,8 @@
     "vault.import.profileHelpOne.one": "{{count}} login with a site goes to this profile's sign-in Vault ({{vault}}), where its browser offers it.",
     "vault.import.profileHelpOne.other": "{{count}} logins with a site go to this profile's sign-in Vault ({{vault}}), where its browser offers them.",
     "vault.import.profile": "Browser profile for the sign-ins",
+    "vault.import.profilePasskeys.one": "{{count}} passkey goes to this profile's sign-in Vault ({{vault}}). An agent can use it only in a tab of this profile, and only if it may use that Vault.",
+    "vault.import.profilePasskeys.other": "{{count}} passkeys go to this profile's sign-in Vault ({{vault}}). An agent can use them only in a tab of this profile, and only if it may use that Vault.",
     "vault.import.alreadyIn": "already in your Vault",
     "vault.import.andMore": "and {{n}} more",
     "vault.import.cantImport": "{{n}} can't be imported",

@@ -20,4 +20,8 @@ plaintext_file: boolean,
  * How many logins a browser's export gave a site: they go to one browser profile's sign-in Vault
  * (`commit`'s `profile`), where the browser offers them; none for any other file.
  */
-browser_signins: number, };
+browser_signins: number, 
+/**
+ * How many passkeys the file gave: they go to the same profile's sign-in Vault, and no other tab is offered them.
+ */
+passkeys: number, };

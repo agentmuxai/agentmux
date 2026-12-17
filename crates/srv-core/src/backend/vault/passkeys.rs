@@ -228,6 +228,23 @@ impl Registered {
     }
 }
 
+/// A passkey that comes in from a file (an import, or an export of this Vault by another way): the checks of one the browser made.
+pub fn check_incoming(fields: &BTreeMap<String, String>, parts: &Parts) -> Result<(), String> {
+    if !parts.get(KEY).is_some_and(is_es256_key) {
+        return Err("its key is not ES256 (P-256), the only kind the Vault keeps".to_string());
+    }
+    if !fields.get(CREDENTIAL_ID).is_some_and(|c| is_base64(c)) {
+        return Err("its credential id could not be read".to_string());
+    }
+    if fields.get(USER_HANDLE).is_some_and(|h| !h.is_empty() && !is_base64(h)) {
+        return Err("its user handle could not be read".to_string());
+    }
+    if fields.get(RP_ID).map_or(true, |r| r.trim().is_empty()) {
+        return Err("it names no relying party (the site the passkey is for)".to_string());
+    }
+    Ok(())
+}
+
 /// Where a new passkey was made and for whom.
 pub struct Where<'a> {
     pub origin: &'a str,
