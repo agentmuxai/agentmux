@@ -59,7 +59,7 @@ impl ClaudeHistoryAdapter {
     pub fn new() -> Self {
         // `AGENTMUX_SHARED_DIR` is exported by the launcher; fall back to
         // ~/.agentmux/shared so discovery still works in plain/test contexts.
-        let shared_dir = std::env::var_os("AGENTMUX_SHARED_DIR")
+        let shared_dir = agentmux_common::state_dir_env()
             .map(PathBuf::from)
             .or_else(|| crate::srv_info::agentmux_root().map(|root| root.join("shared")));
         // The account-wide root, not `DataPaths::from_env().home_dir`: inside

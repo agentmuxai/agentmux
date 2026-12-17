@@ -1,7 +1,7 @@
 # SPEC: Channels fully isolated: nothing shared between channels, one explicit import instead
 
 **Date:** 2026-12-17
-**Status:** active. Approved with the decisions in section 10 as recommended. Build in slices (section 11); slice 1 in #10369.
+**Status:** active. Approved with the decisions in section 10 as recommended. Build in slices (section 11); slices 1 and 2 in #10369.
 **Author:** Mirin
 **Supersedes, if approved:** `SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md` (the shared-auth default) and the
 cross-channel half of `SPEC_CROSS_CHANNEL_AGENT_PERSISTENCE_2026-06-13.md`.
@@ -33,6 +33,11 @@ the freeze exception it needs is small (section 9).
 Read from `crates/common/src/data_paths.rs`, `crates/srv-core/src/registry/paths.rs`, the storage modules and the
 two specs above. "Today" is the shared-auth default (#4281) in which `AGENTMUX_ISOLATED_AUTH` is off. Rows marked
 *not verified* were not read to the end.
+
+The authoritative list of every source file that reaches the shared folder is `docs/shared-paths.json`, checked in CI by
+`scripts/check-shared-paths.mjs`. This build gives each entry a `scope`: `host` (machine-wide, and its folders must be on
+`HOST_COORDINATION` in `crates/common/src/data_paths/state_scope.rs`) or `state` (a channel's user state). The tables
+below were read from the code first and are checked against that list as each slice lands.
 
 ### 1.1 User state that is shared, and moves to per channel
 
@@ -331,12 +336,14 @@ All five were approved as recommended on 2026-12-17: the headless service is `st
 ## 11. Slices
 
 1. This spec, the resolver (`user_state_root`, `keychain_name`, the channels that own the legacy state) and its tests. No behaviour change.
-2. Route the callers of the shared folder: host coordination versus user state; non-`stable` channels move to their own state
-   and identity store with the work-store carve-out; the machine-wide-only test.
-3. Per-channel keychain account names.
-4. The gateway bound to the channel, and the banner; look checks on macOS and Linux.
-5. The import command and MuxAPI action.
-6. Remove the isolated-auth flag, the shared-auth default and the adoption code; user docs for all of it.
+2. Route the callers of the shared folder: host coordination versus user state, with a `state_dir` beside `shared_dir` in
+   `DataPaths` and `resolve_state_root` / `resolve_host_root` in the registry; every manifest entry gets a scope and the
+   machine-wide ones are checked against `HOST_COORDINATION`. Both roots are still the shared folder, so no behaviour change.
+3. The flip: non-`stable` channels move to their own state folder and identity store, with the work-store carve-out.
+4. Per-channel keychain account names.
+5. The gateway bound to the channel, and the banner; look checks on macOS and Linux.
+6. The import command and MuxAPI action.
+7. Remove the isolated-auth flag, the shared-auth default and the adoption code; user docs for all of it.
 
 Each slice reads its section 12 points first and corrects this spec in the same PR.
 

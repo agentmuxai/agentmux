@@ -130,7 +130,7 @@ fn lock_in(
 }
 
 pub(super) fn lock_namespace(ns: &str) -> Result<Option<CrossProcessGuard>, StoreError> {
-    lock_in(crate::registry::resolve_global_shared_root(), ns, XPROC_LOCK_WAIT)
+    lock_in(crate::registry::resolve_state_root(), ns, XPROC_LOCK_WAIT)
 }
 
 /// How long a refresh waits for another process's refresh of the same
@@ -913,7 +913,7 @@ impl Store {
     /// so reads aren't held up by the token request.
     pub fn muxbus_refresh_lock(&self) -> Result<Option<CrossProcessGuard>, StoreError> {
         let ns = format!("{}:refresh", keychain_namespace());
-        lock_in(crate::registry::resolve_global_shared_root(), &ns, REFRESH_LOCK_WAIT)
+        lock_in(crate::registry::resolve_state_root(), &ns, REFRESH_LOCK_WAIT)
     }
 
     pub fn muxbus_save(&self, creds: &MuxBusCredentials) -> Result<(), StoreError> {

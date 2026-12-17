@@ -275,7 +275,7 @@ impl HistoryService {
         // on the machine reuses one cache; entries are only trusted while the
         // transcript's mtime is unchanged.
         let mut index = SessionIndex::new(adapters);
-        if let Some(shared) = crate::registry::resolve_global_shared_root() {
+        if let Some(shared) = crate::registry::resolve_state_root() {
             index = index.with_cache_file(shared.join("history").join("session-meta-cache.json"));
         }
         HistoryService {

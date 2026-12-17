@@ -44,7 +44,7 @@ pub(crate) struct ImportTrust {
 
 impl ImportTrust {
     pub(crate) fn live() -> Self {
-        let shared = crate::registry::shared_guard::shared_dir();
+        let shared = crate::registry::shared_guard::host_dir();
         ImportTrust {
             own_instance: crate::backend::storage::wan_identity::global()
                 .and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok())

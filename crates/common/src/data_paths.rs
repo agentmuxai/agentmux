@@ -53,7 +53,7 @@ mod state_scope;
 
 pub use dir_links::{ensure_history_link, ensure_owner_only_dir, OwnerOnlyOutcome};
 pub use state_scope::{
-    keychain_name, owns_legacy_state, user_state_root, CHANNEL_STATE_DIR, HEADLESS_CHANNEL, HOST_COORDINATION, STABLE_CHANNEL,
+    keychain_name, owns_legacy_state, state_dir_env, user_state_root, CHANNEL_STATE_DIR, HEADLESS_CHANNEL, HOST_COORDINATION, STABLE_CHANNEL,
 };
 pub use isolation::{
     isolated_auth_enabled, isolated_auth_reason, isolated_settings_enabled, isolated_settings_reason,
@@ -139,9 +139,16 @@ pub struct DataPaths {
     /// lockfile, ipc-port, named-pipe). One set per version+mode.
     pub instance_runtime_dir: PathBuf,
 
-    /// `~/.agentmux/shared/` — version-independent, account-wide
-    /// state (cookies, OAuth tokens, API keys, dictionary downloads).
+    /// `~/.agentmux/shared/` — what the machine shares between channels:
+    /// the records that let one instance find another, the locks, the
+    /// provider CLI installs and tools (`HOST_COORDINATION`). Where
+    /// `stable` and the headless service also keep their user state.
     pub shared_dir: PathBuf,
+
+    /// The root of this channel's user state: accounts, agent definitions,
+    /// transcripts, provider logins, secrets, the identity stores
+    /// (see [`user_state_root`]).
+    pub state_dir: PathBuf,
 
     /// Snapshot of the [`RuntimeMode`] this resolution used. Helpful
     /// for logging and feature gates.
@@ -235,6 +242,7 @@ impl DataPaths {
         let config_dir = instance_dir.join("config");
         let agents_dir = instance_dir.join("agents");
         let shared_dir = root.join("shared");
+        let state_dir = shared_dir.clone();
 
         Ok(Self {
             home_dir: root,
@@ -247,6 +255,7 @@ impl DataPaths {
             agents_dir,
             instance_runtime_dir,
             shared_dir,
+            state_dir,
             mode: mode.clone(),
         })
     }
@@ -291,6 +300,7 @@ impl DataPaths {
             &self.agents_dir,
             &self.instance_runtime_dir,
             &self.shared_dir,
+            &self.state_dir,
         ] {
             std::fs::create_dir_all(d)
                 .map_err(|e| format!("failed to create {}: {}", d.display(), e))?;
@@ -328,6 +338,7 @@ impl DataPaths {
                 self.instance_runtime_dir.clone().into_os_string(),
             ),
             ("AGENTMUX_SHARED_DIR", self.shared_dir.clone().into_os_string()),
+            ("AGENTMUX_STATE_DIR", self.state_dir.clone().into_os_string()),
             ("AGENTMUX_RUNTIME_MODE", OsString::from(self.mode.to_env_string())),
             // Channel propagated so downstream binaries can log it +
             // surface in diagnostics. NOT used to recompute paths
@@ -360,6 +371,10 @@ impl DataPaths {
         let agents_dir = std::env::var_os("AGENTMUX_AGENTS_DIR")?;
         let instance_runtime_dir = std::env::var_os("AGENTMUX_INSTANCE_RUNTIME_DIR")?;
         let shared_dir = std::env::var_os("AGENTMUX_SHARED_DIR")?;
+        // A launcher that predates the state folder exports none: its user state is the shared folder.
+        let state_dir = std::env::var_os("AGENTMUX_STATE_DIR")
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| PathBuf::from(&shared_dir), PathBuf::from);
         // Pair AGENTMUX_RUNTIME_MODE with AGENTMUX_CLONE_ID so the Dev
         // variant carries its clone discriminator. Legacy single-var
         // form (no AGENTMUX_CLONE_ID set) leaves clone_id as None,
@@ -389,6 +404,7 @@ impl DataPaths {
             agents_dir: PathBuf::from(agents_dir),
             instance_runtime_dir: PathBuf::from(instance_runtime_dir),
             shared_dir: PathBuf::from(shared_dir),
+            state_dir,
             mode,
         })
     }
@@ -420,7 +436,7 @@ impl DataPaths {
         if isolated_auth_enabled() {
             self.instance_dir.join("identities")
         } else {
-            self.shared_dir.join("identities")
+            self.state_dir.join("identities")
         }
     }
 
@@ -452,7 +468,7 @@ impl DataPaths {
     /// must use [`sanitize_path_segment`]-checked values, same
     /// requirement as [`identity_dir`].
     pub fn identity_history_dir(&self, bundle_id: &str, provider_dir: &str, history_subdir: &str) -> PathBuf {
-        self.shared_dir
+        self.state_dir
             .join("identities")
             .join(bundle_id)
             .join(provider_dir)
@@ -497,7 +513,7 @@ impl DataPaths {
     /// `~/.agentmux/shared/providers/` — the folder every provider's default config + auth dir hangs off
     /// (`provider_auth_dir`).
     pub fn providers_dir(&self) -> PathBuf {
-        self.shared_dir.join("providers")
+        self.state_dir.join("providers")
     }
 
     /// `instance_dir/wan-identity/` — the channel-wide WAN identity store

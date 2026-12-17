@@ -81,7 +81,7 @@ pub(super) fn cmd_vault_key(paths: &DataPaths, args: &VaultKeyArgs) -> i32 {
     };
     let mut command = Command::new(&srv);
     command.no_window().arg("vault-key").arg(action).arg(file);
-    command.args(["--secret-store", store.flag(), "--shared-dir"]).arg(&paths.shared_dir);
+    command.args(["--secret-store", store.flag(), "--shared-dir"]).arg(&paths.state_dir);
     command.arg("--data-dir").arg(&paths.data_dir);
     command.arg("--instance-dir").arg(&paths.instance_dir);
     command.arg("--home-dir").arg(&paths.home_dir);

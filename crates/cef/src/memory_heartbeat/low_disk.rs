@@ -171,7 +171,7 @@ pub fn payload(level: DiskLevel, r: &DiskReading, path: &str) -> serde_json::Val
 }
 
 /// The shared transcript store's folder, where srv puts it
-/// (`registry/paths.rs`, `resolve_global_shared_root`): `<root>/shared`,
+/// (`registry/paths.rs`, `resolve_state_root`): `<root>/shared`,
 /// unless `AGENTMUX_SHARED_DIR` names another and no home override is set.
 pub fn shared_transcripts_dir(
     root: &std::path::Path,

@@ -110,6 +110,7 @@ mod tests {
             agents_dir: channel.join("agents"),
             instance_runtime_dir: version.join("runtime"),
             shared_dir: PathBuf::from("home").join("shared"),
+            state_dir: PathBuf::from("home").join("shared"),
             mode: crate::RuntimeMode::Installed,
         };
         let dir = record_dir_in(&paths);

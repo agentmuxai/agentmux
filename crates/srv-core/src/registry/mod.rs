@@ -51,10 +51,12 @@ pub use paths::{
     resolve_shared_reactive_dir, resolve_shared_registry_dir, resolve_shared_store_path,
     resolve_shared_transcripts_dir,
 };
-// crate-internal only — see resolve_global_shared_root's doc comment for why
+// crate-internal only — see resolve_agentmux_home's doc comment for why
 // migrations/runner.rs must call this directly instead of deriving `home`
 // from resolve_shared_store_path()'s (isolation-aware) return value.
-pub use paths::{resolve_global_shared_root, shared_root_ignoring_deferral};
+pub use paths::{
+    host_root_ignoring_deferral, resolve_agentmux_home, resolve_host_root, resolve_state_root, state_root_ignoring_deferral,
+};
 pub use complete_enumeration::enumerate_objects_dbs_complete;
 pub use def_schema::{
     DefContentBlob, DefSkillBlob, DefValidationError, DefinitionRecord, DefinitionRecordV1,

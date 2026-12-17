@@ -433,7 +433,7 @@ pub fn list_memory_targets_with(
 pub fn claude_config_dir_for_identity(identity_id: Option<&str>) -> String {
     match identity_id {
         Some(id) if !id.is_empty() && id != "default" => {
-            let shared = std::env::var_os("AGENTMUX_SHARED_DIR")
+            let shared = agentmux_common::state_dir_env()
                 .map(PathBuf::from)
                 .or_else(|| dirs::home_dir().map(|h| h.join(".agentmux").join("shared")));
             match shared {

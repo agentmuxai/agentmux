@@ -68,7 +68,7 @@ pub struct Roots {
 
 impl Roots {
     pub fn from_env() -> Self {
-        let shared = std::env::var_os("AGENTMUX_SHARED_DIR").map(PathBuf::from).or_else(|| crate::srv_info::agentmux_root().map(|r| r.join("shared")));
+        let shared = agentmux_common::state_dir_env().map(PathBuf::from).or_else(|| crate::srv_info::agentmux_root().map(|r| r.join("shared")));
         Self { shared, agentmux_home: crate::srv_info::agentmux_root(), attachments: Some(crate::backend::base::get_mux_data_dir().join("attachments")), definitions: crate::registry::resolve_shared_definitions_dir() }
     }
 

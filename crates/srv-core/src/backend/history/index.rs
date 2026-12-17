@@ -506,7 +506,7 @@ pub(crate) fn search_candidates(
 /// (the user's personal `~/.claude` / `~/.config/claude-*`) is OFF-LIMITS so a
 /// "clear all" can never nuke transcripts AgentMux didn't create.
 fn default_isolated_roots() -> Vec<PathBuf> {
-    let shared = std::env::var_os("AGENTMUX_SHARED_DIR")
+    let shared = agentmux_common::state_dir_env()
         .map(PathBuf::from)
         .or_else(|| crate::srv_info::agentmux_root().map(|root| root.join("shared")));
     match shared {

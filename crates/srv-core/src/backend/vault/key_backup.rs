@@ -310,7 +310,7 @@ pub fn probe_live(
     let db_home = extra.first().and_then(|p| seal_probe::agentmux_home_from_db_path(p));
     let env_paths = agentmux_common::DataPaths::from_env();
     let home = db_home.or_else(|| env_paths.as_ref().map(|p| p.home_dir.clone()));
-    let shared = env_paths.as_ref().map(|p| p.shared_dir.clone()).or_else(|| home.as_ref().map(|h| h.join("shared")));
+    let shared = env_paths.as_ref().map(|p| p.state_dir.clone()).or_else(|| home.as_ref().map(|h| h.join("shared")));
     let scope = seal_probe::ProbePaths { home_dir: home, shared_dir: shared, extra };
     probe.merge(seal_probe::probe_paths(&scope, key)?);
     Ok(probe)

@@ -27,7 +27,7 @@
 //!    ever fell back to `mstore`, e.g. before `0011_shared_store_backfill`
 //!    applied).
 //! 2. The true global `shared/store.db`, resolved via
-//!    `registry::resolve_global_shared_root()` — NOT `MigrationContext`'s own
+//!    `registry::resolve_state_root()` — NOT `MigrationContext`'s own
 //!    `shared_store_path` field, which is `resolve_shared_store_path()`'s
 //!    result and therefore DOES redirect to a per-channel path under
 //!    isolation (reagentx P1 review on this PR — the first version of this
@@ -124,11 +124,11 @@ impl Migration for M0022IdentityStoreLinksBackfill {
         // ctx.shared_store_path itself is meant to vary"). Using it here
         // silently skipped the real global store on every non-`"stable"`
         // channel — exactly the isolation-unaware bug this migration exists
-        // to route around. `resolve_global_shared_root()` is the
+        // to route around. `resolve_state_root()` is the
         // unconditional root every other always-global resolver in this
         // crate uses (`identity_store_path` itself, `resolve_shared_registry_dir`,
         // etc.) — never redirected, per its own doc comment.
-        if let Some(global_root) = registry::resolve_global_shared_root() {
+        if let Some(global_root) = registry::resolve_state_root() {
             let global_store_path = global_root.join("store.db");
             if global_store_path.exists() {
                 source_paths.push(global_store_path);

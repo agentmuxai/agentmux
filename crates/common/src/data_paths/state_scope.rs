@@ -37,7 +37,21 @@ pub const HOST_COORDINATION: &[&str] = &[
     "folder-overlap-choices",
     "layouts",
     "workspaces",
+    "task-media",
+    "cache",
+    "appimage-channels.json",
+    "appimage-channels.json.lock",
+    "agents/reactive",
+    "messages",
 ];
+
+/// The root of this channel's user state as the launcher exported it (`AGENTMUX_STATE_DIR`), else the shared folder's
+/// (`AGENTMUX_SHARED_DIR`) for a launcher that exports none. `None` when neither is set.
+pub fn state_dir_env() -> Option<std::ffi::OsString> {
+    std::env::var_os("AGENTMUX_STATE_DIR")
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var_os("AGENTMUX_SHARED_DIR"))
+}
 
 /// Whether `channel` owns the legacy shared folder. An empty name (a bare run that knows no channel) does, so a run
 /// that cannot say what it is never lands somewhere new.

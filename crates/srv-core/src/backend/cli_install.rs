@@ -760,6 +760,7 @@ mod tests {
             agents_dir: root.join("channels").join("c").join("agents"),
             instance_runtime_dir: version_dir.join("runtime"),
             shared_dir: root.join("shared"),
+            state_dir: root.join("shared"),
             mode: agentmux_common::RuntimeMode::Portable,
         }
     }

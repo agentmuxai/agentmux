@@ -24,8 +24,10 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "docs/shared-paths.json";
-const USE = /resolve_global_shared_root|resolve_shared_[a-z_]+\(|resolve_identity_store_path\(|\bshared_dir\b|join\("shared"\)|AGENTMUX_SHARED_DIR|\b(?:identities_dir|identity_dir|identity_history_dir|provider_auth_dir)\(/;
-const FIELDS = ["name", "paths", "why", "gate", "lock", "users"];
+const USE = /resolve_state_root|resolve_host_root|resolve_agentmux_home|_root_ignoring_deferral|resolve_shared_[a-z_]+\(|resolve_identity_store_path\(|\bshared_dir\b|\.state_dir\b|shared_guard::(?:host|state)_dir|state_dir_env|join\("shared"\)|AGENTMUX_SHARED_DIR|AGENTMUX_STATE_DIR|\b(?:identities_dir|identity_dir|identity_history_dir|provider_auth_dir|providers_dir)\(/;
+const FIELDS = ["name", "scope", "paths", "why", "gate", "lock", "users"];
+const SCOPES = ["host", "state"];
+const STATE_SCOPE_RS = "crates/common/src/data_paths/state_scope.rs";
 
 function walk(dir, out) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -70,7 +72,19 @@ function globToRegex(glob) {
   return new RegExp(`^${re}$`);
 }
 
-export function check(manifest, users) {
+/** The folder names the machine shares between channels, from `HOST_COORDINATION` in state_scope.rs. */
+export function hostCoordination(rustSource) {
+  const body = /HOST_COORDINATION: &\[&str\] = &\[([^\]]*)\]/.exec(rustSource)?.[1] ?? "";
+  return [...body.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+}
+
+/** A host entry's path must be one of those folders or inside one; `shared/` itself names the folder. */
+export function onHostList(entryPath, host) {
+  const p = entryPath.replace(/\/$/, "");
+  return p === "shared" || host.some((h) => p === h || p.startsWith(`${h}/`));
+}
+
+export function check(manifest, users, host = []) {
   const errors = [];
   const entries = manifest.entries ?? [];
   const claimed = new Map();
@@ -80,6 +94,16 @@ export function check(manifest, users) {
       const v = e[f];
       if (v === undefined || v === null || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && v.length === 0)) {
         errors.push(`${MANIFEST}: ${label} has no ${f}`);
+      }
+    }
+    if (e.scope !== undefined && !SCOPES.includes(e.scope)) {
+      errors.push(`${MANIFEST}: ${label} has scope "${e.scope}": it is one of ${SCOPES.join(", ")}`);
+    }
+    if (e.scope === "host") {
+      for (const ep of e.paths ?? []) {
+        if (!onHostList(ep, host)) {
+          errors.push(`${MANIFEST}: ${label} is host-wide but ${ep} is not on HOST_COORDINATION in ${STATE_SCOPE_RS}: a folder every channel shares holds no user state; add it there only if it holds none`);
+        }
       }
     }
     for (const glob of e.users ?? []) {
@@ -112,7 +136,8 @@ function main() {
     }
     return;
   }
-  const { errors } = check(manifest, users);
+  const host = hostCoordination(fs.readFileSync(path.join(root, STATE_SCOPE_RS), "utf8"));
+  const { errors } = check(manifest, users, host);
   if (errors.length) {
     console.error(errors.map((e) => `check-shared-paths: ${e}`).join("\n"));
     process.exit(1);

@@ -35,7 +35,7 @@ const PROVEN_SOURCES: &[&str] = &["agent", "armory-ui", "human", "revert", "jekt
 /// each channel's and dev instance's identity store, and the stable
 /// channel's (the shared store).
 fn history_store_paths() -> Vec<PathBuf> {
-    let Some(shared) = crate::registry::resolve_global_shared_root() else {
+    let Some(shared) = crate::registry::resolve_state_root() else {
         return Vec::new();
     };
     history_store_paths_under(&shared)

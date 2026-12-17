@@ -23,19 +23,19 @@ use std::path::PathBuf;
 /// Returns `None` only if the global shared root can't be resolved — caller
 /// treats this as "registry disabled," no write attempts.
 pub fn resolve_shared_registry_dir() -> Option<PathBuf> {
-    resolve_global_shared_root().map(|h| h.join("agents").join("registry"))
+    resolve_state_root().map(|h| h.join("agents").join("registry"))
 }
 
 /// Resolve the GLOBAL `<home>/shared/agents/definitions/` directory.
 ///
 /// Sibling of [`resolve_shared_registry_dir`]: since P0.3 both the definition
 /// store and the instance registry are **channel-independent**, resolved via
-/// the same [`resolve_global_shared_root`] so an agent created/named in one
+/// the same [`resolve_state_root`] so an agent created/named in one
 /// channel is visible in every channel (cross-channel agent persistence,
 /// P0.2/P0.3). Resolves via the launcher-exported `AGENTMUX_SHARED_DIR`, with
 /// a test override and a `~/.agentmux/shared` fallback.
 pub fn resolve_shared_definitions_dir() -> Option<PathBuf> {
-    resolve_global_shared_root().map(|h| h.join("agents").join("definitions"))
+    resolve_state_root().map(|h| h.join("agents").join("definitions"))
 }
 
 /// Resolve `~/.agentmux/shared/store.db` — the global store for
@@ -58,7 +58,7 @@ pub fn resolve_shared_definitions_dir() -> Option<PathBuf> {
 /// IMPORTANT: `MigrationContext.home` (`migrations/runner.rs`) must NEVER
 /// be derived from this function's return value (e.g. via
 /// `.parent().parent()`) — it needs the unconditional global root
-/// regardless of isolation, and must call `resolve_global_shared_root()`
+/// regardless of isolation, and must call `resolve_state_root()`
 /// directly instead. See that module's comments.
 pub fn resolve_shared_store_path() -> Option<std::path::PathBuf> {
     if agentmux_common::isolated_auth_enabled() {
@@ -68,7 +68,7 @@ pub fn resolve_shared_store_path() -> Option<std::path::PathBuf> {
             }
         }
     }
-    resolve_global_shared_root().map(|h| h.join("store.db"))
+    resolve_state_root().map(|h| h.join("store.db"))
 }
 
 /// Resolve the GLOBAL `<home>/shared/agents/reactive/` directory — the
@@ -88,7 +88,7 @@ pub fn resolve_shared_store_path() -> Option<std::path::PathBuf> {
 /// caller treats this as "cross-channel delivery disabled," falling back
 /// to same-channel-only Tier 2 (no behavior regression).
 pub fn resolve_shared_reactive_dir() -> Option<PathBuf> {
-    resolve_global_shared_root().map(|h| h.join("agents").join("reactive"))
+    resolve_host_root().map(|h| h.join("agents").join("reactive"))
 }
 
 /// Resolve the GLOBAL `<home>/shared/lan/instances/` directory: one file per
@@ -97,7 +97,7 @@ pub fn resolve_shared_reactive_dir() -> Option<PathBuf> {
 /// (SPEC_LAN_FLEET_FEED_2026_10_03.md §3). Beside `agents/`, not inside the
 /// reactive registry: these are instances, not agents.
 pub fn resolve_shared_lan_instances_dir() -> Option<PathBuf> {
-    resolve_global_shared_root().map(|h| h.join("lan").join("instances"))
+    resolve_host_root().map(|h| h.join("lan").join("instances"))
 }
 
 /// Resolve the GLOBAL `<home>/shared/instances/` directory: one record per running srv on this
@@ -105,7 +105,7 @@ pub fn resolve_shared_lan_instances_dir() -> Option<PathBuf> {
 /// (`backend::instance_registry`). Not the LAN sibling directory above, which lists only
 /// LAN-enabled instances and holds the LAN key instead of the auth key.
 pub fn resolve_shared_instances_dir() -> Option<PathBuf> {
-    resolve_global_shared_root().map(|h| h.join("instances"))
+    resolve_host_root().map(|h| h.join("instances"))
 }
 
 /// Resolve the GLOBAL `<home>/shared/agents/transcripts/` directory.
@@ -122,7 +122,7 @@ pub fn resolve_shared_instances_dir() -> Option<PathBuf> {
 /// treats this as "global transcripts disabled" and falls back to the
 /// per-channel store.
 pub fn resolve_shared_transcripts_dir() -> Option<PathBuf> {
-    resolve_global_shared_root().map(|h| h.join("agents").join("transcripts"))
+    resolve_state_root().map(|h| h.join("agents").join("transcripts"))
 }
 
 /// Resolve `~/.agentmux/shared/identity-store.db` — the permanently-global
@@ -136,10 +136,10 @@ pub fn resolve_shared_transcripts_dir() -> Option<PathBuf> {
 /// audit is §2.3 of the design doc above). Uses the same
 /// `AGENTMUX_HOME_OVERRIDE`/`AGENTMUX_SHARED_DIR` resolution as every
 /// other `resolve_shared_*` function in this file, via
-/// [`resolve_global_shared_root`], so tests/overrides behave consistently.
+/// [`resolve_state_root`], so tests/overrides behave consistently.
 /// Returns `None` only when the shared root itself can't be resolved.
 pub fn resolve_identity_store_path() -> Option<std::path::PathBuf> {
-    resolve_global_shared_root().map(|h| h.join("identity-store.db"))
+    resolve_state_root().map(|h| h.join("identity-store.db"))
 }
 
 /// Where this channel keeps its own work store (the Kanban queue, Presence
@@ -167,38 +167,56 @@ pub fn resolve_isolated_work_store_path(fallback_dir: &std::path::Path) -> Optio
 /// plain text, written once and never changed, the same whichever srv writes it: so it is read and written
 /// by a srv that has given the shared stores up to a srv of another version too.
 pub fn resolve_shared_container_agent_folders_dir() -> Option<PathBuf> {
-    shared_root_ignoring_deferral().map(|h| h.join("container-agent-folders"))
+    host_root_ignoring_deferral().map(|h| h.join("container-agent-folders"))
 }
 
 /// The GLOBAL `<home>/shared/folder-overlap-choices/` directory: one small file per pair of agents whose folders
 /// overlap (`backend::folder_overlap`), written when the person goes ahead. Like the marks of
 /// [`resolve_shared_container_agent_folders_dir`] it outlives an upgrade and is bound into no container.
 pub fn resolve_shared_folder_overlap_choices_dir() -> Option<PathBuf> {
-    shared_root_ignoring_deferral().map(|h| h.join("folder-overlap-choices"))
+    host_root_ignoring_deferral().map(|h| h.join("folder-overlap-choices"))
 }
 
-/// The global, channel-independent `<home>/shared` root. Deliberately
-/// UNAFFECTED by `isolated_auth_enabled()` — callers that need the true
-/// `~/.agentmux` home (e.g. `migrations/runner.rs`'s `MigrationContext.home`)
-/// must call this directly rather than deriving it from
-/// `resolve_shared_store_path()`, which DOES vary with isolation.
-pub fn resolve_global_shared_root() -> Option<PathBuf> {
+/// The root of this channel's user state: accounts, agent definitions and registry, transcripts, provider logins,
+/// the identity stores. Deliberately UNAFFECTED by `isolated_auth_enabled()`: callers that need the true
+/// `~/.agentmux` home (e.g. `migrations/runner.rs`'s `MigrationContext.home`) call [`resolve_agentmux_home`]
+/// instead of deriving it from this or from `resolve_shared_store_path()`, which does vary with isolation.
+pub fn resolve_state_root() -> Option<PathBuf> {
     // A srv that gave the folder up to an earlier srv of another version runs as if there were none.
     if crate::registry::shared_guard::deferred() {
         return None;
     }
-    shared_root_ignoring_deferral()
+    state_root_ignoring_deferral()
 }
 
 /// The same root while this srv has given the folder up: only for a plain file it reads and never
 /// writes (the jekt audit file), where an earlier srv's lines are still the account's record.
-pub fn shared_root_ignoring_deferral() -> Option<PathBuf> {
+pub fn state_root_ignoring_deferral() -> Option<PathBuf> {
+    // A test's home override puts everything under one root; otherwise the launcher's state folder, else the host's.
+    if std::env::var_os("AGENTMUX_HOME_OVERRIDE").is_some_and(|s| !s.is_empty()) {
+        return host_root_ignoring_deferral();
+    }
+    if let Some(s) = std::env::var_os("AGENTMUX_STATE_DIR").filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(s));
+    }
+    host_root_ignoring_deferral()
+}
+
+/// The folder the machine shares between channels: the records that let one instance find another, the locks,
+/// the provider CLI installs and tools. It holds no user state (`agentmux_common::HOST_COORDINATION`).
+pub fn resolve_host_root() -> Option<PathBuf> {
+    if crate::registry::shared_guard::deferred() {
+        return None;
+    }
+    host_root_ignoring_deferral()
+}
+
+/// The host folder while this srv has given the shared folder up.
+pub fn host_root_ignoring_deferral() -> Option<PathBuf> {
     // `var_os` throughout: a path that isn't valid UTF-8 must not read as unset.
     if let Some(s) = std::env::var_os("AGENTMUX_HOME_OVERRIDE") {
         if !s.is_empty() {
-            // Consistent with data_paths everywhere else: the override is the
-            // ~/.agentmux root, with the shared dir at root/shared. (reagent
-            // P2 on #1385.)
+            // The override is the ~/.agentmux root, with the shared dir at root/shared.
             return Some(PathBuf::from(s).join("shared"));
         }
     }
@@ -207,13 +225,14 @@ pub fn shared_root_ignoring_deferral() -> Option<PathBuf> {
             return Some(PathBuf::from(s));
         }
     }
-    // Fallible on purpose: this function documents "Returns None only when
-    // the shared root itself can't be resolved", and callers across
-    // migrations/runner, bootstrap, reactive, muxspect and native-memory rely
-    // on that None to disable cleanly ("No shared root (CI, a bare cargo
-    // run) — nothing to re-key"). An infallible resolver made every one of
-    // those branches unreachable.
+    // Fallible on purpose: callers across migrations/runner, bootstrap, reactive, muxspect and native-memory
+    // rely on None to disable cleanly ("No shared root (CI, a bare cargo run) — nothing to re-key").
     crate::srv_info::agentmux_root().map(|root| root.join("shared"))
+}
+
+/// The `~/.agentmux` root itself: the host folder's parent.
+pub fn resolve_agentmux_home() -> Option<PathBuf> {
+    resolve_host_root().and_then(|shared| shared.parent().map(PathBuf::from))
 }
 
 #[cfg(test)]

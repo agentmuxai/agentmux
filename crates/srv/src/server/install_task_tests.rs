@@ -94,6 +94,7 @@ fn data_paths(root: &Path) -> DataPaths {
         agents_dir: instance.join("agents"),
         instance_runtime_dir: version.join("runtime"),
         shared_dir: root.join("shared"),
+        state_dir: root.join("shared"),
         mode: RuntimeMode::Portable,
     }
 }

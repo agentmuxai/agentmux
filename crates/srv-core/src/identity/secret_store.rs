@@ -518,7 +518,7 @@ fn isolated_secrets_dir(home_override: Option<&std::ffi::OsStr>, store: Option<&
 /// could not read it (nor would an account key it saved be theirs). Called once at startup, before anything reads a
 /// secret; true when it chose the file store.
 pub fn isolate_for_home_override() -> Result<bool, String> {
-    let shared = agentmux_common::DataPaths::from_env().map(|p| p.shared_dir);
+    let shared = agentmux_common::DataPaths::from_env().map(|p| p.state_dir);
     let home = std::env::var_os("AGENTMUX_HOME_OVERRIDE");
     let store = std::env::var("AGENTMUX_SECRET_STORE").ok();
     match isolated_secrets_dir(home.as_deref(), store.as_deref(), shared) {

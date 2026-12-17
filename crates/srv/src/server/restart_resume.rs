@@ -67,7 +67,7 @@ pub(crate) async fn record_running_at_exit(state: &AppState, ids: &[String]) {
         save_exit_snapshot(&EXIT_SNAPSHOT, &paths.instance_dir, &running);
         // And every agent that is up, with or without a pane, for a server of another channel with no windows to take over (the desktop quits, Headless starts).
         let up: Vec<String> = super::agent_lifecycle::live_agents(state).into_iter().map(|l| l.uid).collect();
-        handover::record_exit(&paths.shared_dir, &crate::backend::reactive::registry::local_channel_id(), agentmux_common::server_kind::server_kind().name(), agentmux_common::time::now_ms_u64(), &up);
+        handover::record_exit(&paths.state_dir, &crate::backend::reactive::registry::local_channel_id(), agentmux_common::server_kind::server_kind().name(), agentmux_common::time::now_ms_u64(), &up);
     }
 }
 
@@ -194,7 +194,7 @@ pub(crate) fn install(state: &AppState) {
     // running are taken now (and marked as taken), and started below with the auto-start ones.
     let handed_over = if agentmux_common::server_kind::server_kind().is_hostless() {
         agentmux_common::DataPaths::from_env()
-            .map(|p| handover::take(&p.shared_dir, &crate::backend::reactive::registry::local_channel_id(), agentmux_common::server_kind::server_kind().name(), agentmux_common::time::now_ms_u64()))
+            .map(|p| handover::take(&p.state_dir, &crate::backend::reactive::registry::local_channel_id(), agentmux_common::server_kind::server_kind().name(), agentmux_common::time::now_ms_u64()))
             .unwrap_or_default()
     } else {
         Vec::new()
