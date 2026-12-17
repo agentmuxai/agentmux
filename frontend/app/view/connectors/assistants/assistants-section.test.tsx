@@ -10,9 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantList } from "@/types/rpc/AssistantList";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
 
-const { list, act, scopes } = vi.hoisted(() => ({ list: vi.fn(), act: vi.fn(), scopes: vi.fn() }));
+const { list, act, scopes, mint } = vi.hoisted(() => ({ list: vi.fn(), act: vi.fn(), scopes: vi.fn(), mint: vi.fn() }));
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { ListAssistantsCommand: list, AssistantActCommand: act, AssistantScopesCommand: scopes },
+    RpcApi: { ListAssistantsCommand: list, AssistantActCommand: act, AssistantScopesCommand: scopes, AssistantMintCommand: mint },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
@@ -46,6 +46,7 @@ afterEach(() => {
     list.mockReset();
     act.mockReset();
     scopes.mockReset();
+    mint.mockReset();
 });
 
 describe("the words and the arithmetic", () => {
@@ -222,6 +223,31 @@ describe("connecting an assistant", () => {
             await vi.advanceTimersByTimeAsync(3_100);
             await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
             expect(screen.getByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps a minted token on screen when that connection appears in the list", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            const token = "amct_fake_shown_once";
+            list.mockResolvedValue(answer([]));
+            mint.mockResolvedValue({ id: "conn_NewMint1234", token, expires_at: 1_800_000_000 });
+            render(() => <AssistantsSection visible={() => true} />);
+            fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+            fireEvent.click(await screen.findByRole("radio", { name: "Grok" }));
+            fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Desk Grok" } });
+            fireEvent.click(screen.getByRole("button", { name: "Create a connection token" }));
+            expect(await screen.findByText(token)).toBeTruthy();
+            list.mockResolvedValue(answer([row({ id: "conn_NewMint1234", name: "Desk Grok", vendor: "grok" })]));
+            await vi.advanceTimersByTimeAsync(3_100);
+            expect(screen.getByText(token)).toBeTruthy();
+            expect(screen.getByRole("region", { name: "Connect an assistant" })).toBeTruthy();
+            expect(screen.getByText("Desk Grok", { selector: ".assistants-name" })).toBeTruthy();
+            fireEvent.click(screen.getByRole("button", { name: "Done" }));
+            await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+            expect(screen.queryByText(token)).toBeNull();
         } finally {
             vi.useRealTimers();
         }

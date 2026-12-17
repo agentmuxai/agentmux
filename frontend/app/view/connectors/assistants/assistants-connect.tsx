@@ -63,7 +63,7 @@ function TokenMint(props: { vendorId: string; onMinted: (minted: MintedToken) =>
         setFailed("");
         try {
             const made = await RpcApi.AssistantMintCommand(TabRpcClient, { name: trimmed, vendor: props.vendorId, scopes: [...TOKEN_SCOPES] });
-            props.onMinted({ token: made.token, expiresAt: made.expires_at > 0 ? made.expires_at : null });
+            props.onMinted({ id: made.id, token: made.token, expiresAt: made.expires_at > 0 ? made.expires_at : null });
         } catch (e) {
             setFailed(plainError(e));
         } finally {
@@ -77,7 +77,7 @@ function TokenMint(props: { vendorId: string; onMinted: (minted: MintedToken) =>
                 <TextInput value={name()} onInput={(e) => setName(e.currentTarget.value)} />
             </Field>
             <div class="assistants-actions">
-                <Button density="compact" disabled={busy()} onClick={() => void mint()}>
+                <Button density="compact" disabled={busy()} onClick={() => mint()}>
                     {t("connectors.assistants.token.create")}
                 </Button>
             </div>
@@ -88,29 +88,49 @@ function TokenMint(props: { vendorId: string; onMinted: (minted: MintedToken) =>
     );
 }
 
-export function ConnectCard(props: { url: string; onClose: () => void; alive?: () => boolean }): JSX.Element {
+export function ConnectCard(props: {
+    url: string;
+    onClose: () => void;
+    alive?: () => boolean;
+    /** The new connection's id. Not the token. */
+    onMintedId?: (id: string) => void;
+    /** False once the token panel is gone and the card is still open. */
+    onTokenShown?: (shown: boolean) => void;
+}): JSX.Element {
     const [chosen, setChosen] = createSignal(ASSISTANT_VENDORS[0].id);
     const vendor = () => ASSISTANT_VENDORS.find((v) => v.id === chosen()) ?? ASSISTANT_VENDORS[0];
     // The minted answer lives in this signal only. Done, the two-minute timer, a vendor change, and the card or the
     // section closing all drop it. Nothing else stores it.
     const [minted, setMinted] = createSignal<MintedToken | null>(null);
+    const hold = (made: MintedToken) => {
+        props.onMintedId?.(made.id);
+        setMinted(made);
+    };
+    const clearToken = () => {
+        setMinted(null);
+        props.onTokenShown?.(false);
+    };
+    const finish = () => {
+        clearToken();
+        props.onClose();
+    };
     const pick = (id: string) => {
         setChosen(id);
-        setMinted(null);
+        clearToken();
     };
     createEffect(() => {
-        if (props.alive && !props.alive()) setMinted(null);
+        if (props.alive && !props.alive()) finish();
     });
     createEffect(() => {
         if (!minted()) return;
-        const timer = window.setTimeout(() => setMinted(null), TOKEN_ON_SCREEN_MS);
+        const timer = window.setTimeout(finish, TOKEN_ON_SCREEN_MS);
         onCleanup(() => window.clearTimeout(timer));
     });
     return (
         <section class="assistants-connect" aria-label={t("connectors.assistants.connect.title")}>
             <h3 class="assistants-connect-title">{t("connectors.assistants.connect.title")}</h3>
             <Show when={minted()}>
-                {(held) => <AssistantTokenOnce token={held().token} expiresAt={held().expiresAt} onDismiss={() => setMinted(null)} />}
+                {(held) => <AssistantTokenOnce token={held().token} expiresAt={held().expiresAt} onDismiss={finish} />}
             </Show>
             <SegmentedControl
                 ariaLabel={t("connectors.assistants.connect.which")}
@@ -119,7 +139,7 @@ export function ConnectCard(props: { url: string; onClose: () => void; alive?: (
                 onChange={pick}
             />
             <Show when={!minted() ? vendor().tokenVendor : undefined}>
-                {(id) => <TokenMint vendorId={id()} onMinted={setMinted} />}
+                {(id) => <TokenMint vendorId={id()} onMinted={hold} />}
             </Show>
             <div class="assistants-connect-marks">
                 <Show when={!vendor().verified}>
