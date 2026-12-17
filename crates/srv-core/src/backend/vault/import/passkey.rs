@@ -120,7 +120,7 @@ pub fn incoming(f: &Foreign<'_>) -> Result<Incoming, String> {
     let origin = origin_of(f.url, &rp_id);
     let label = if f.label.trim().is_empty() { rp_id.as_str() } else { f.label.trim() };
     let new = passkeys::new_entry(&passkeys::Where { origin: &origin, profile: crate::backend::vault::signins::PERSONAL, login_label: label, login_user: f.user_name.trim() }, &registered);
-    Ok(Incoming { kind: new.kind, label: new.label, fields: new.fields, tags: new.tags, parts: new.parts.0, ..Incoming::default() })
+    Ok(Incoming { kind: new.kind, label: new.label, fields: new.fields, tags: new.tags, parts: new.parts.0.clone(), ..Incoming::default() })
 }
 
 fn text(v: &Value, key: &str) -> String {
