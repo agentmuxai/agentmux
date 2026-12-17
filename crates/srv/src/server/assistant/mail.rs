@@ -10,8 +10,9 @@
 //! - **`inbox`** is what the leader answered, kept in memory for a day (50 at most) and handed over once.
 //! - The leader answers with `Message send` to `assistant:<connection>`. That address belongs to no agent: srv puts the text in the
 //!   connection's inbox and says plainly that it goes to the assistant's vendor, under the vendor's terms. Only the leader may.
-//!   A public-only vendor (Grok, Meta Muse) is sent nothing until the local scan for secrets and identifiers is shared with this
-//!   path: refused, never sent unscanned.
+//!   Every answer, to every vendor, is scanned first for secrets, addresses, hosts, account ids and paths of this computer, and a
+//!   hit refuses it (`outbound_scan`). A public-only vendor (Grok, Meta Muse) is sent nothing at all: a scan cannot tell private
+//!   prose from public, so what it needs goes on its board's tasks.
 
 use std::sync::Mutex;
 
@@ -164,7 +165,7 @@ pub(super) fn leader_answers(state: &AppState, entry: &Entry, sender: &str) -> R
         None => return Err("that assistant has no leader set up".to_string()),
     }
     if entry.public_only() {
-        return Err(format!("{} may see public work only. Nothing is sent to it until the local scan for secrets and identifiers is on this path: put what it needs on its board's tasks instead", entry.name));
+        return Err(format!("{} may see public work only, and a scan cannot tell private text from public, so nothing is sent to it: put what it needs on its board's tasks instead", entry.name));
     }
     Ok(())
 }
@@ -189,6 +190,9 @@ pub(crate) async fn reply_to_assistant(state: &AppState, caller_uid: &str, mut r
     let text = req.message.trim();
     if text.is_empty() || text.chars().count() > MAX_TEXT {
         return fail(format!("the message is required, at most {MAX_TEXT} characters"));
+    }
+    if let Err(why) = super::outbound_scan::screen(text) {
+        return fail(format!("not sent: {why}"));
     }
     put_in_inbox(&id, text, agentmux_common::time::now_ms());
     json!({

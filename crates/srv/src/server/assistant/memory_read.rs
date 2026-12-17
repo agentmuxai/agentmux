@@ -87,9 +87,13 @@ fn read_personal(dir: &Path, path: &str) -> Answer {
 }
 
 /// The brief's text when the entry is an ordinary Global Memory entry, or why it is not served.
-fn brief_text(is_global: bool, is_system: bool, instructions: &str) -> Result<String, &'static str> {
+fn brief_text(is_global: bool, is_system: bool, instructions: &str) -> Result<String, String> {
     if is_system || !is_global {
-        return Err("the brief for outside assistants is not an ordinary Global Memory entry on this computer, so it is not served");
+        return Err("the brief for outside assistants is not an ordinary Global Memory entry on this computer, so it is not served".to_string());
+    }
+    // Any agent can edit this entry and it goes to the vendor: a private fact written into it is not served.
+    if let Err(why) = super::outbound_scan::screen(instructions) {
+        return Err(format!("the brief for outside assistants is not served: {why}"));
     }
     Ok(instructions.to_string())
 }
@@ -177,5 +181,7 @@ mod tests {
         assert_eq!(brief_text(true, false, "rules").unwrap(), "rules");
         assert!(brief_text(true, true, "rules").is_err(), "a system entry is not it");
         assert!(brief_text(false, false, "rules").is_err(), "an agent's own bundle is not it");
+        let leaky = brief_text(true, false, "rules; the box at 10.0.0.12 and ghp_abcdefghijklmnop1234567890").unwrap_err();
+        assert!(leaky.contains("not served") && leaky.contains("an IP address") && !leaky.contains("10.0.0"), "{leaky}");
     }
 }
