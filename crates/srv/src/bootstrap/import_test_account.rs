@@ -54,6 +54,14 @@ pub(super) fn run_if_requested(identity_store: &Arc<Store>) {
         Ok(c) => c,
         Err(e) => e.into_inner(),
     };
+    // The Vault's own rule for a key made at start: none while the destination Vault holds an entry or sealed data exists,
+    // none where the keychain could ask a person, none on a build that must not make it. Otherwise the import has no key to
+    // seal with and stops here.
+    let entries: i64 = guard.query_row("SELECT COUNT(*) FROM db_vault_entries", [], |r| r.get(0)).unwrap_or(0);
+    if let Err(why) = crate::backend::vault::seal::prime_for_sync(entries) {
+        tracing::warn!(why = %why, "import-test-account: no Vault key to seal the copy with yet; skipped");
+        return;
+    }
     let plan = Plan {
         from: "stable",
         src: Stores { store: None, identity: Some(&src_identity), objects: None },
@@ -61,7 +69,7 @@ pub(super) fn run_if_requested(identity_store: &Arc<Store>) {
         dst_identities_dir: None,
         now_ms: agentmux_common::time::now_ms(),
     };
-    let secrets = ProcessSecrets { source_channel: "stable".to_string(), source_secrets_dir: source.secrets_dir.clone(), may_make_dest_key: true };
+    let secrets = ProcessSecrets { source_channel: "stable".to_string(), source_secrets_dir: source.secrets_dir.clone() };
     let opts = Options { vault: Some(VaultFilter::Tag(TEST_ACCOUNT_TAG.to_string())), ..Options::default() };
     let report = run(&plan, &secrets, &opts);
     tracing::info!(copied = report.vault_copied.len(), already_here = report.vault_present, unreadable = report.vault_unreadable.len(), "import-test-account: done");
