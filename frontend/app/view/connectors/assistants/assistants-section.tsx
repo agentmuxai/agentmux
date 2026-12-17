@@ -15,6 +15,7 @@ import "@/app/view/identity/identity-view.scss";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
 import { ageOf, ASSISTANT_SCOPES, createAssistantsModel, permissionsLine, scopeLabel, scopesWith, type AssistantsModel } from "./assistants-model";
 import { Address, ConnectCard } from "./assistants-connect";
+import { tokenUnshown, unshownTokenIds } from "./assistants-unshown";
 import { vendorName } from "./assistants-vendors";
 import "./assistants.scss";
 
@@ -111,6 +112,9 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
             </div>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
             <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
+            <Show when={tokenUnshown(props.row.id)}>
+                <Notice tone="warning">{t("connectors.assistants.token.notShown")}</Notice>
+            </Show>
             <Show when={props.row.public_only}>
                 <PublicMark row={props.row} m={props.m} />
             </Show>
@@ -166,6 +170,13 @@ export function AssistantsSection(props: { visible: () => boolean }): JSX.Elemen
     const [tokenShown, setTokenShown] = createSignal(false);
     const m = createAssistantsModel(props.visible, () => connecting() !== null);
     const rows = () => m.list()?.assistants ?? [];
+    // A mint that finishes after the card is gone leaves a live connection. Read the list again so its row can say so.
+    createEffect(
+        on(unshownTokenIds, (ids, prev) => {
+            if (prev == null || ids.size === prev.size) return;
+            void m.refresh();
+        })
+    );
     const closeCard = () => {
         setTokenShown(false);
         setConnecting(null);
