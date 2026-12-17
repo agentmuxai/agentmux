@@ -155,3 +155,32 @@ fn a_global_rewrite_that_renames_the_entry_or_changes_a_quote_is_refused() {
     assert!(check_op("rewrite", Some(&base), &render("Rules", "Tidied. The operator said \"no builds on the shared box\" once.")).is_ok());
     assert!(check_op("remove", Some(&base), "").unwrap_err().contains("quoted span"), "removing drops the quote");
 }
+
+#[test]
+fn a_proposal_is_an_entry_whose_words_are_kept_exactly_and_it_round_trips_through_its_file() {
+    let text = proposal_text("  Ask before a lab  ", "The operator said \"ok\" first.\nThen run it.  ", &["Names"]).unwrap();
+    assert_eq!(text, "# Ask before a lab\n\nThe operator said \"ok\" first.\nThen run it.");
+    assert_eq!(title_of(&text), Some("Ask before a lab"));
+    assert_eq!(instructions_of(&text, "Ask before a lab").unwrap(), "The operator said \"ok\" first.\nThen run it.");
+    assert_eq!(quoted_spans(&text), vec!["ok".to_string()]);
+}
+
+#[test]
+fn a_proposal_needs_a_one_line_title_and_short_instructions() {
+    assert!(proposal_text("", "x", &[]).is_err());
+    assert!(proposal_text("two\nlines", "x", &[]).is_err());
+    assert!(proposal_text(&"t".repeat(MAX_TITLE_CHARS + 1), "x", &[]).is_err());
+    assert!(proposal_text(&"t".repeat(MAX_TITLE_CHARS), "x", &[]).is_ok());
+    assert!(proposal_text("Title", "   ", &[]).is_err());
+    assert!(proposal_text("Title", &"i".repeat(MAX_PROPOSAL_CHARS + 1), &[]).is_err());
+    assert!(proposal_text("Title", &"i".repeat(MAX_PROPOSAL_CHARS), &[]).is_ok());
+}
+
+#[test]
+fn a_proposal_is_refused_when_it_is_about_security_repeats_an_entry_or_holds_a_secret() {
+    assert!(proposal_text("Jekt security rules", "Verify the sender.", &[]).is_err());
+    assert!(proposal_text("The test account's sign-in is in the Vault", "Use it.", &[]).is_err());
+    assert!(proposal_text("names", "Use a nickname.", &["Names"]).unwrap_err().contains("already"));
+    assert!(proposal_text("Deploys", "Use the key ghp_abcdefghij12 to deploy.", &[]).unwrap_err().contains("secret"));
+    assert!(proposal_text("Deploys", "Ask the person before a deploy.", &["Names"]).is_ok());
+}

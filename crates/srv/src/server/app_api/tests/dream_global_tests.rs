@@ -137,3 +137,41 @@ async fn a_name_that_is_not_an_entry_file_is_refused_by_the_target() {
     assert!(target.write("missing-9.md", "# Missing\n\nx", "dream", "").unwrap_err().contains("gone"));
     assert!(target.write("names-1.md", "# Renamed\n\nx", "dream", "").unwrap_err().contains("title"), "a pass never renames an entry");
 }
+
+fn add_lesson() -> DreamOp {
+    DreamOp { new_text: render("Ask before a lab", "Get a yes first."), ..op_on("o1", op::ADD, "lesson-1.md", "", "") }
+}
+
+#[tokio::test]
+async fn an_added_entry_is_a_new_global_entry_with_its_title_and_the_undo_takes_it_out_again_keeping_its_history() {
+    let state = state_with_entries();
+    global_ready(&state, vec![add_lesson()]);
+    assert_eq!(dream_apply_impl(&state, "g1", "person", NOW).unwrap(), Ran::Done { steps: 1 });
+    let entry = state.id_store.bundle_get("lesson-1").unwrap().unwrap();
+    assert!(entry.is_global && !entry.is_system);
+    assert_eq!((entry.name.as_str(), entry.instructions.as_str()), ("Ask before a lab", "Get a yes first."));
+    assert_eq!(instructions(&state, "rules-2").as_deref(), Some("Ask first."), "another entry is untouched");
+    let latest = state.id_store.bundle_version_latest("lesson-1").unwrap().unwrap();
+    assert_eq!((latest.source.as_str(), latest.written_by.as_str()), ("dream", "dreams"));
+    assert_eq!(state.id_store.dream_ops("g1").unwrap()[0].applied_version_id, latest.id);
+    assert!(!crate::backend::global_recipient::shared_ids(&state.config_watcher.get_settings().extra).contains("lesson-1"), "not shared with a limited provider until the person marks it");
+
+    assert_eq!(dream_revert_impl(&state, "g1", "person", NOW).unwrap(), Ran::Done { steps: 1 });
+    assert_eq!(instructions(&state, "lesson-1"), None, "no longer Global Memory");
+    assert!(state.id_store.bundle_list_removed_global().unwrap().iter().any(|b| b.id == "lesson-1"), "kept in the removed list, restorable");
+}
+
+#[tokio::test]
+async fn an_add_of_an_entry_that_already_exists_or_has_a_name_that_is_not_an_id_writes_nothing() {
+    let state = state_with_entries();
+    let clash = DreamOp { new_text: render("Rules", "Replace it."), ..op_on("o1", op::ADD, "rules-2.md", "", "") };
+    global_ready(&state, vec![clash]);
+    assert_eq!(dream_apply_impl(&state, "g1", "person", NOW).unwrap(), Ran::Stale(vec!["rules-2.md".into()]));
+    assert_eq!(instructions(&state, "rules-2").as_deref(), Some("Ask first."));
+
+    let state = state_with_entries();
+    let seeded = DreamOp { new_text: render("Seeded", "x"), ..op_on("o1", op::ADD, "seed-x.md", "", "") };
+    global_ready(&state, vec![seeded]);
+    assert!(dream_apply_impl(&state, "g1", "person", NOW).is_err());
+    assert!(state.id_store.bundle_get("seed-x").unwrap().is_none());
+}
