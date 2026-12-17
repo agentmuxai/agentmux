@@ -49,6 +49,9 @@
 
 .pollination-who {
     font-weight: 600;
+    // A name with no place to break wraps instead of cutting at the edge of a narrow pane.
+    overflow-wrap: anywhere;
+    min-width: 0;
 }
 
 .pollination-note,

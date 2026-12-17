@@ -7960,7 +7960,7 @@
     "memory.pollination.offered": "What was offered",
     "memory.pollination.undo": "Undo",
     "memory.pollination.undoTip": "Take the note out of {{receiver}}'s memory again, and put {{source}}'s own note back if it became a pointer",
-    "memory.pollination.undoStale": "{{files}} was edited since, so nothing was undone. Open the pass in Dreams to see the difference first.",
+    "memory.pollination.undoStale": "Edited since it was written: {{files}}. Nothing was undone. Open the pass in Dreams to see the difference first.",
     "memory.pollination.undoFailed": "The undo failed: {{error}}",
     "memory.dreams.sizeChange": "{{chars}} characters",
     "memory.dreams.mergedFrom": "Merged from {{files}}",

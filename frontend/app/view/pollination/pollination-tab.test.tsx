@@ -135,7 +135,7 @@ describe("Mind → Pollination", () => {
         await screen.findAllByText("Korp → Rafe");
         fireEvent.click(screen.getByText("Kept"));
         fireEvent.click(screen.getByText("Undo"));
-        expect(await screen.findByText(/build\.md was edited since, so nothing was undone/)).toBeInTheDocument();
+        expect(await screen.findByText(/Edited since it was written: build\.md\. Nothing was undone/)).toBeInTheDocument();
         expect(rpc.PollinationCommand).toHaveBeenCalledTimes(1);
     });
 
