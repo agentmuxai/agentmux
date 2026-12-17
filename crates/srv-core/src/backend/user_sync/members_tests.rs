@@ -302,7 +302,6 @@ fn a_removal_names_every_machine_that_remains_and_only_those() {
     let mut p = chain.clone();
     assert_eq!(p.take(C, remove(BTreeMap::new())), Err(MemberError::BadRemoval), "empty");
     assert_eq!(p.take(C, remove(ended(&[(&a, 1)]))), Err(MemberError::BadRemoval), "one left out");
-    assert_eq!(p.take(C, remove(ended(&[(&a, 1), (&c, 1), (&b, 1)]))), Err(MemberError::BadRemoval), "the removed named");
     let stranger: BTreeMap<String, u64> = [(a.id.clone(), 1), (c.id.clone(), 1), ("nobody".to_string(), 1)].into();
     assert_eq!(p.take(C, remove(stranger)), Err(MemberError::BadRemoval), "a non-member named");
     assert_eq!(p.take(C, remove(ended(&[(&a, 1), (&c, 1)]))), Ok(Taken::Extended));
@@ -454,4 +453,21 @@ fn the_entries_held_beside_the_chain_are_kept_to_a_limit_and_read_back() {
     // An entry that follows nothing held is not held.
     let stray = Entry::sign(&ka, C, 7, Some("ab".repeat(32)), Change::SetPolicy { policy: Policy::Approve }, &a.id).unwrap();
     assert_eq!(Chain::restore(C, p.entries.clone(), vec![stray]), Err(MemberError::DoesNotExtend));
+}
+
+#[test]
+fn a_removal_may_name_the_machine_removed_besides_the_ones_that_remain_and_no_other() {
+    let (mut chain, ka, a) = founded();
+    let (_, b) = machine(2);
+    let (_, c) = machine(3);
+    let (_, d) = machine(4);
+    add(&mut chain, &ka, &a, &b);
+    add(&mut chain, &ka, &a, &c);
+    add(&mut chain, &ka, &a, &d);
+    let with_removed = chain.next(&ka, C, &a.id, Change::Remove { id: b.id.clone(), ended: ended(&[(&a, 7), (&c, 3), (&d, 1), (&b, 5)]) }).unwrap();
+    assert_eq!(chain.take(C, with_removed), Ok(Taken::Extended), "the last record of the machine removed that the remover held is named too");
+    let without = chain.next(&ka, C, &a.id, Change::Remove { id: c.id.clone(), ended: ended(&[(&a, 7), (&d, 1)]) }).unwrap();
+    assert_eq!(chain.take(C, without), Ok(Taken::Extended), "naming only the ones that remain is still a removal");
+    let names_another = chain.next(&ka, C, &a.id, Change::Remove { id: d.id.clone(), ended: ended(&[(&a, 7), (&b, 5)]) }).unwrap();
+    assert_eq!(chain.take(C, names_another), Err(MemberError::BadRemoval), "a machine that is not in the Vault is not named in its place");
 }

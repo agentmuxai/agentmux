@@ -1463,6 +1463,11 @@
     gap: var(--space-2);
 }
 
+// Ask to join again keeps the width of its words, like Stop syncing above it (the macOS look check: it filled the form).
+.vault-machines .vault-rejoin-button {
+    align-self: flex-start;
+}
+
 .vault-machine-history {
     margin: 0;
     padding-left: var(--space-4);

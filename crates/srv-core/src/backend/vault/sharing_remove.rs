@@ -102,7 +102,9 @@ fn sign_removal(ctx: &mut Ctx, vault_id: &str, machine: &str) -> Result<(String,
     }
     // Each machine that remains, with the last record of it this machine holds: what the removal says each had written at the epoch it ends.
     let held = log::vector(ctx.conn, &s.collection).map_err(db)?;
-    let ended: BTreeMap<String, u64> = state.members.values().filter(|m| m.kind == Kind::Machine && m.id != machine).map(|m| (m.id.clone(), held.get(&m.id).copied().unwrap_or(0))).collect();
+    let mut ended: BTreeMap<String, u64> = state.members.values().filter(|m| m.kind == Kind::Machine && m.id != machine).map(|m| (m.id.clone(), held.get(&m.id).copied().unwrap_or(0))).collect();
+    // The machine removed too: what it wrote that this machine holds stays, and what it writes after is not taken in as a change.
+    ended.insert(machine.to_string(), held.get(machine).copied().unwrap_or(0));
     ops::change(ctx, &s.collection, Change::Remove { id: machine.to_string(), ended }).map_err(layer)?;
     let epoch = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).map_or(0, |st| st.epoch);
     Ok((s.collection, name, epoch))

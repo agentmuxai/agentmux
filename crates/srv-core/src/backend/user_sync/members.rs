@@ -132,7 +132,9 @@ pub enum Change {
     Found { member: Subject, policy: Policy },
     Add { member: Subject },
     /// A member leaves or is removed: the collection moves to the next key epoch. `ended` is, for each member that
-    /// remains, the last sequence it wrote at the epoch being left (the `ended` of `log::set_epoch`).
+    /// remains, the last sequence it wrote at the epoch being left (the `ended` of `log::set_epoch`), and for a machine
+    /// removed the last record of its own that the remover held: what it wrote up to there stays, and what it wrote after
+    /// is kept apart, as a record that changes nothing, if it is let in again.
     Remove { id: String, ended: BTreeMap<String, u64> },
     /// Changes how machines join; signed like any change, so no peer can quietly relax `approve`.
     SetPolicy { policy: Policy },
@@ -283,10 +285,11 @@ impl State {
                 if removed.kind == Kind::Machine && self.machines() == 1 {
                     return Err(MemberError::BadRemoval);
                 }
-                // `ended` names every machine that remains, and only those: a machine left out would have its
-                // old-epoch records refused for good.
+                // `ended` names every machine that remains, and may name the machine removed too (the last record of its own that the
+                // remover held, which stays): a machine left out would have its old-epoch records refused for good.
                 let remaining: Vec<&String> = self.members.values().filter(|m| m.kind == Kind::Machine && m.id != *id).map(|m| &m.id).collect();
-                if ended.len() != remaining.len() || remaining.iter().any(|m| !ended.contains_key(*m)) {
+                let names_removed = removed.kind == Kind::Machine && ended.contains_key(id);
+                if ended.len() != remaining.len() + usize::from(names_removed) || remaining.iter().any(|m| !ended.contains_key(*m)) {
                     return Err(MemberError::BadRemoval);
                 }
                 self.members.remove(id);

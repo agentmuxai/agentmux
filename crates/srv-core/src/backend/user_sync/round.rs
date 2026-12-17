@@ -120,6 +120,7 @@ impl Round {
             Refused::Fork { .. } => "fork",
             Refused::Held => "held",
             Refused::Floor { .. } => "floor",
+            Refused::Capped { .. } => "capped",
         };
         if !self.refused.iter().any(|r| r == name) {
             self.refused.push(name.to_string());
@@ -400,6 +401,27 @@ fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
 fn behind_by<S: Session>(s: &mut S, collection: &str, theirs: &Vector) -> Result<u64, Ended> {
     let mine = lent(s, |ctx| log::vector(ctx.conn, collection))?.map_err(db)?;
     Ok(theirs.iter().map(|(origin, n)| n.saturating_sub(mine.get(origin).copied().unwrap_or(0))).sum())
+}
+
+/// Tells a machine this machine removed, and that may not know yet, that it was: the membership entries it lacks, the removal among them, are
+/// offered to it as any member's are, so it reads removed now and not at its next round of its own. Nothing else is exchanged: no record is
+/// pulled or pushed, and no key is given. A machine that already knows is offered nothing new, which ends the same.
+pub fn tell_removed<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str) -> Round {
+    let mut out = Round::new();
+    let start = lent(s, |ctx| if !ctx.active { Err(Ended::NotActive) } else if !is_member(ctx, collection) { Err(Ended::NotHere) } else { Ok(()) }).and_then(|r| r);
+    if let Err(ended) = start {
+        return out.end(ended);
+    }
+    let held = match peer.hello(&[collection.to_string()]) {
+        Ok(held) => held,
+        Err(e) => return out.end(stop(e)),
+    };
+    // A peer that does not name the collection to this machine has nothing of it to be told.
+    let Some(held) = held.into_iter().find(|h| h.collection == collection) else { return out };
+    match exchange_members(s, peer, collection, held.n, held.head, &mut out) {
+        Ok(()) => out,
+        Err(ended) => out.end(ended),
+    }
 }
 
 /// One round with one peer for one collection.

@@ -15,6 +15,7 @@ const [vaults, setVaults] = createSignal<VaultInfo[]>([]);
 const shareLan = vi.fn<(id: string) => Promise<unknown>>();
 const stopSync = vi.fn<(id: string) => Promise<unknown>>();
 const removeMachine = vi.fn<(id: string, machine: string) => Promise<unknown>>();
+const askRejoin = vi.fn<(id: string) => Promise<unknown>>();
 const [sharingSetting, setSharingSetting] = createSignal<boolean | undefined>(true);
 vi.mock("@/app/store/global", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/global")>()),
@@ -28,22 +29,23 @@ vi.mock("./vault-store", () => ({
     stopSync: (id: string) => stopSync(id),
     allowJoin: (id: string, machine: string) => allowJoin(id, machine),
     removeMachine: (id: string, machine: string) => removeMachine(id, machine),
+    askRejoin: (id: string) => askRejoin(id),
     updateVault: (id: string, name: string, agents: unknown) => updateVault(id, name, agents),
 }));
 
 import { VaultArrivalCards, VaultJoinCards, VaultSharingSection, arrivedName } from "./vault-sharing";
 
 const here: VaultInfo = { id: "vault-w", name: "Work", agents: { mode: "all" }, entries: 2, label: "Work", sharing: null };
-const shared: VaultInfo = { ...here, sharing: { tier: "lan", role: "origin", from: "", joins: [], machines: [], removed: false } };
+const shared: VaultInfo = { ...here, sharing: { tier: "lan", role: "origin", from: "", joins: [], machines: [], removed: false, rejoining: false } };
 const arrived: VaultInfo = {
     id: "vault-r",
     name: "Work (from maple-laptop)",
     agents: { mode: "none" },
     entries: 2,
     label: "Work (from maple-laptop)",
-    sharing: { tier: "lan", role: "replica", from: "maple-laptop", joins: [], machines: [], removed: false },
+    sharing: { tier: "lan", role: "replica", from: "maple-laptop", joins: [], machines: [], removed: false, rejoining: false },
 };beforeEach(() => {
-    for (const f of [shareLan, stopSync, updateVault, allowJoin, removeMachine]) f.mockReset().mockResolvedValue({});
+    for (const f of [shareLan, stopSync, updateVault, allowJoin, removeMachine, askRejoin]) f.mockReset().mockResolvedValue({});
     setVaults([]);
     setSharingSetting(true);
 });
@@ -147,7 +149,7 @@ describe("the card for a Vault that arrived", () => {
 });
 
 describe("a machine that asks to join a shared Vault", () => {
-    const asked: VaultInfo = { ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [{ machine: "3fa91c27d0aa", name: "studio-pc" }], machines: [], removed: false } };
+    const asked: VaultInfo = { ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [{ machine: "3fa91c27d0aa", name: "studio-pc" }], machines: [], removed: false, rejoining: false } };
 
     it("is shown under the Vaults row with what it is and what it would be shown, and is allowed only by the person's yes", async () => {
         setVaults([asked]);
@@ -188,6 +190,7 @@ describe("the machines in a shared Vault", () => {
             from: "",
             joins: [],
             removed: false,
+            rejoining: false,
             machines: [
                 { id: "aaaa1111bbbb", name: "maple-laptop", here: true },
                 { id: "3fa91c27d0aa", name: "studio-pc", here: false },
@@ -238,9 +241,28 @@ describe("the machines in a shared Vault", () => {
         render(() => <VaultSharingSection vaultId="vault-w" />);
         expect(screen.queryByText("Machines in Work")).toBeNull();
         cleanup();
-        setVaults([{ ...arrived, sharing: { tier: "lan", role: "replica", from: "maple-laptop", joins: [], machines: [], removed: true } }]);
+        setVaults([{ ...arrived, sharing: { tier: "lan", role: "replica", from: "maple-laptop", joins: [], machines: [], removed: true, rejoining: false } }]);
         render(() => <VaultSharingSection vaultId="vault-r" />);
         expect(screen.getByText(/This computer was removed from Work\. It keeps what it had and receives nothing new/)).toBeTruthy();
+    });
+
+    it("lets a machine that was removed ask to join again, and says it asked while it waits for a person on another machine", async () => {
+        const removed: VaultInfo = { ...arrived, sharing: { ...arrived.sharing!, removed: true } };
+        setVaults([removed]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        fireEvent.click(screen.getByRole("button", { name: "Ask to join again" }));
+        await waitFor(() => expect(askRejoin).toHaveBeenCalledWith("vault-r"));
+        cleanup();
+        setVaults([{ ...removed, sharing: { ...removed.sharing!, rejoining: true } }]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        expect(screen.queryByRole("button", { name: "Ask to join again" })).toBeNull();
+        expect(screen.getByText(/Asked to join Work again. Someone has to allow it on one of your other computers that is in it/)).toBeTruthy();
+    });
+
+    it("offers no ask to join again to a machine that is in the Vault", () => {
+        setVaults([arrived]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        expect(screen.queryByRole("button", { name: "Ask to join again" })).toBeNull();
     });
 
     it("says in the question to stop that stopping does not cut this computer off", () => {
@@ -254,7 +276,7 @@ describe("the machines in a shared Vault", () => {
 describe("how this computer stands with the others", () => {
     const withSharing = (extra: Partial<NonNullable<VaultInfo["sharing"]>>): VaultInfo => ({
         ...shared,
-        sharing: { tier: "lan", role: "origin", from: "", joins: [], machines: [], removed: false, ...extra },
+        sharing: { tier: "lan", role: "origin", from: "", joins: [], machines: [], removed: false, rejoining: false, ...extra },
     });
 
     it("says in sync with when it was checked, how many changes are still to come, or that the others could not be reached", () => {
