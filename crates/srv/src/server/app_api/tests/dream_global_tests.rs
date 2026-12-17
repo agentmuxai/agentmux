@@ -134,7 +134,10 @@ async fn a_name_that_is_not_an_entry_file_is_refused_by_the_target() {
     assert!(target.head("names-1").is_err());
     assert_eq!(target.head("missing-9.md").unwrap(), None, "an entry that is not there has no head");
     assert!(target.head("names-1.md").unwrap().is_some());
-    assert!(target.write("missing-9.md", "# Missing\n\nx", "dream", "").unwrap_err().contains("gone"));
+    // A file that is no entry yet is a new one (an `add`), which needs its title; a name that is not an id, or a seeded one, is never made.
+    assert!(target.write("missing-9.md", "no title line", "dream", "").unwrap_err().contains("title"));
+    assert!(target.write("seed-9.md", "# Seeded\n\nx", "dream", "").unwrap_err().contains("not a name"));
+    assert_eq!(target.head("missing-9.md").unwrap(), None, "nothing was made");
     assert!(target.write("names-1.md", "# Renamed\n\nx", "dream", "").unwrap_err().contains("title"), "a pass never renames an entry");
 }
 
