@@ -17,6 +17,8 @@ import { Modal } from "@/element/modal";
 import { createCommandSearch } from "./command-palette-search";
 import { destinationEntries } from "./palette-destinations";
 import { usePaletteAgents } from "./palette-agents";
+import { usePaletteTasks } from "./palette-tasks";
+import { usePaletteFiles } from "./palette-files";
 import { peekSettingsEntries } from "./palette-settings";
 import { arrangeRecent, paletteRows, paletteSegments, sortCommands, type PaletteRowModel } from "./palette-groups";
 import { watchCutLabels } from "./palette-cut-labels";
@@ -121,6 +123,9 @@ function runPicked(cmd: CommandEntry, forceNew: boolean): void {
 function usePaletteResults(query: () => string, selectedIdx: () => number, live: () => boolean) {
     // The agents AgentMux knows, listed after the commands and found by name, seat or state.
     const agents = usePaletteAgents();
+    // The Kanban's tasks and the Files pane folder's files, on the same held-snapshot pattern as the agents.
+    const tasks = usePaletteTasks();
+    const files = usePaletteFiles();
     // What can run now, in browsing order. It does not read the query: a keystroke only searches this list and never
     // sorts it again. The settings entries join it as they load (palette-settings.ts starts that load at its own
     // import, so they are normally in place before the palette opens; peekSettingsEntries() is reactive, and its
@@ -129,7 +134,14 @@ function usePaletteResults(query: () => string, selectedIdx: () => number, live:
         return !live() && prev
             ? prev
             : sortCommands(
-                  [...commandRegistry.all(), ...agents(), ...destinationEntries(), ...peekSettingsEntries()].filter(
+                  [
+                      ...commandRegistry.all(),
+                      ...agents(),
+                      ...destinationEntries(),
+                      ...peekSettingsEntries(),
+                      ...tasks(),
+                      ...files(),
+                  ].filter(
                       (c) => !c.hidden && isCommandAvailable(c)
                   )
               );

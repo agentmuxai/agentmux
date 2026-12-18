@@ -43,6 +43,8 @@ vi.mock("@/app/store/command-registry", () => ({
 vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
 vi.mock("./palette-agents", () => ({ usePaletteAgents: () => () => h.agents }));
 vi.mock("./palette-destinations", () => ({ destinationEntries: () => [] }));
+vi.mock("./palette-tasks", () => ({ usePaletteTasks: () => () => [] }));
+vi.mock("./palette-files", () => ({ usePaletteFiles: () => () => [] }));
 vi.mock("./palette-settings", () => ({ peekSettingsEntries: () => [], loadSettingsEntries: async () => {} }));
 vi.mock("@/app/store/keymodel", () => ({ disableGlobalKeybindings: () => {}, enableGlobalKeybindings: () => {} }));
 vi.mock("@/app/keybindings", () => ({

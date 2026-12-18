@@ -1,11 +1,12 @@
 # SPEC: Command palette reaches anything — every menu item, settings, and global search
 
 **Date:** 2026-12-18
-**Status:** implemented (Phase 1, PR #10489; Phases 2–3 follow). Approved 2026-12-18, with
-the freeze exception granted for this feature. Phase 1 (registry destinations
-with breadcrumbs, settings results, the coverage guard) is built alongside this
-spec; §4 records one deliberate change from the first draft, made in that build
-(unified ranking while typing).
+**Status:** implemented (Phase 1, PR #10489; Phase 2 in this change; Phase 3
+follows). Approved 2026-12-18, with the freeze exception granted for this
+feature. Phase 1 (registry destinations with breadcrumbs, settings results, the
+coverage guard) shipped in PR #10489; Phase 2 (Kanban tasks and workspace
+files) is built alongside this spec; §4 records one deliberate change from the
+first draft, made in the Phase 1 build (unified ranking while typing).
 **Related:** [`docs/specs/command-palette.md`](command-palette.md) (the palette's original
 spec), [`docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md`](SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md)
 (the destination registry and executor this spec builds on),
