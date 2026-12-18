@@ -25,6 +25,11 @@ export function gatewaySourceText(source: string): string {
     return t("muxbusGateway.sourceDefault");
 }
 
+/** Whether the instance's Cloud gateway is not production (staging, or a custom one): its pill is yellow. */
+export function isOffProduction(gateway: MuxBusGatewayStatus | undefined): boolean {
+    return !!gateway && gateway.label !== "production";
+}
+
 /** `muxbus.status().loginState` of a channel signed out because its cloud state belongs to another gateway. */
 export const OTHER_GATEWAY_STATE = "other_gateway";
 

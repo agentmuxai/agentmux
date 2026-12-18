@@ -222,6 +222,11 @@
     // that keeps the words legible on the lighter squares goes the other way, so it is --on-error-edge, not black.
     --on-error-color: #fff;
     --on-error-edge: #000;
+    // The status bar's Cloud pill while the instance's Cloud gateway is not production (staging): a bright yellow fill with dark
+    // words, the same in every theme so it is always plain which Cloud an instance talks to (themes/staging-pill.test.ts holds
+    // every theme to 4.5:1).
+    --staging-pill-bg: #ffd60a;
+    --staging-pill-text: #1a1400;
     // The Remote banner of a pane that shows an agent on another computer (view/agent/RemotePaneBanner.tsx): a bright red
     // with dark words here (the dark themes), a deep red with white words in the light themes, each at 4.5:1 for the words
     // and 3:1 against the pane (themes/remote-banner.test.ts holds every theme to both).
