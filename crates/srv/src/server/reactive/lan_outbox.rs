@@ -55,8 +55,9 @@ async fn settle(state: &AppState, row: &Row, now: i64) {
 /// A refusal of an attempt of `sent` (this machine's own, or the peer's in its answer) ends the message: no receipt will come for it,
 /// so it is not sent again.
 fn end_if_refused(sent: &InjectionRequest, outcome: &ForwardOutcome) {
-    if let (ForwardOutcome::Refused(_), Some(msg)) = (outcome, sent.request_id.as_deref()) {
-        jekt_outbox::ended(msg, now_unix_secs());
+    if let (ForwardOutcome::Refused(body), Some(msg)) = (outcome, sent.request_id.as_deref()) {
+        let reason = body.get("refused_reason").and_then(|r| r.as_str()).unwrap_or("refused");
+        jekt_outbox::refused(msg, reason, now_unix_secs());
     }
 }
 

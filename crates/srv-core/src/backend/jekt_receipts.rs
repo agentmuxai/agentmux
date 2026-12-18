@@ -93,13 +93,18 @@ fn ledger() -> std::sync::MutexGuard<'static, Ledger> {
 
 /// Remember a v2 message that was sent to `agent` (and to `install`, when the route names one), whose signed bytes hash to `hash`.
 pub fn record(msg: &str, hash: &str, from: &str, agent: &str, install: Option<&str>, now: i64) {
-    let mut l = ledger();
+    let mut guard = ledger();
+    let l = &mut *guard;
     // Sent again (Jekt 2.1): the same message, a new envelope. Its hash joins the earlier ones, so a receipt for any attempt checks.
     if let Some(sent) = l.sent.get_mut(msg).filter(|s| s.from == from.to_lowercase() && s.agent == agent.to_lowercase()) {
         if !sent.hashes.iter().any(|h| h == hash) && sent.hashes.len() < MAX_ATTEMPT_HASHES {
             sent.hashes.push(hash.to_string());
             sent.attempts += 1;
             sent.last_at = now;
+            // A refusal of an earlier attempt (this machine's own, as of another candidate) does not settle a message that goes on.
+            if l.kept.get(msg).is_some_and(|k| k.state == State::Refused) {
+                l.kept.remove(msg);
+            }
         }
         return;
     }
@@ -226,6 +231,15 @@ pub fn take_waiting(request_id: &str) -> Vec<Owed> {
 pub fn resend_landed(request_id: Option<&str>) {
     let Some(id) = request_id.filter(|id| !id.is_empty()) else { return };
     take_waiting(id).iter().for_each(|o| o.send(State::Delivered));
+}
+
+/// `msg` was refused without a receipt (this machine's own refusal to send it, or the answer of the peer's AgentMux to the forward): it is
+/// `refused` as far as this machine knows, with `reason`, unless a receipt already settled it. A later attempt takes this back.
+pub fn refused_here(msg: &str, reason: &str, now: i64) {
+    let mut l = ledger();
+    if l.sent.contains_key(msg) && !l.kept.get(msg).is_some_and(|k| k.state.is_terminal()) {
+        l.kept.insert(msg.to_string(), Kept { state: State::Refused, reason: Some(reason.to_string()), at: now, probably: false });
+    }
 }
 
 /// The latest state a checked receipt gave a message sent from here, if any.
@@ -674,6 +688,27 @@ mod tests {
         assert!(take(&line_for("ledger-restart-1", &first, State::Delivered, None), &proof("parlo", &instance())) == Taken::Dropped("not a message sent from here"));
         restore(kept);
         assert!(matches!(take(&line_for("ledger-restart-1", &first, State::Delivered, None), &proof("parlo", &instance())), Taken::Kept(_)));
+    }
+
+    #[test]
+    fn a_message_refused_without_a_receipt_says_refused_until_another_attempt_is_made() {
+        let (first, second) = (keys::sha256_b64url(b"attempt 1"), keys::sha256_b64url(b"attempt 2"));
+        record("ledger-local-1", &first, "beeb", "parlo", None, NOW);
+        put_in_outbox("ledger-local-1", NOW + 86_400, true, 0);
+        refused_here("ledger-local-1", "not_paired", NOW + 1);
+        let s = status_at("beeb", "ledger-local-1", NOW + 2).unwrap();
+        assert_eq!((s.state, s.reason.as_deref(), s.next_at), ("refused", Some("not_paired"), None));
+        assert!(schedule_of("ledger-local-1").unwrap().terminal, "it is not sent again");
+        // Another candidate for the same message is a new attempt, and the earlier refusal is not the answer.
+        record("ledger-local-1", &second, "beeb", "parlo", None, NOW + 2);
+        assert_eq!(status_at("beeb", "ledger-local-1", NOW + 3).unwrap().state, "resending");
+        // A receipt that settled it stays.
+        let p = proof("parlo", &instance());
+        take(&line_for("ledger-local-1", &second, State::Delivered, None), &p);
+        refused_here("ledger-local-1", "not_paired", NOW + 4);
+        assert_eq!(status_at("beeb", "ledger-local-1", NOW + 5).unwrap().state, "delivered");
+        refused_here("ledger-never-1", "not_paired", NOW);
+        assert!(status_at("beeb", "ledger-never-1", NOW).is_none());
     }
 
     #[test]

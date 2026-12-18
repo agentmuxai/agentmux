@@ -157,6 +157,12 @@ pub fn ended(msg: &str, now: i64) {
     keep_in(store, &row, now);
 }
 
+/// `msg` was refused with no receipt to say so (`reason`): the ledger says refused, and it is not sent again.
+pub fn refused(msg: &str, reason: &str, now: i64) {
+    jekt_receipts::refused_here(msg, reason, now);
+    changed(msg, now);
+}
+
 /// The live rows whose attempt or end is due at `now`, at most `limit`.
 pub fn due(now: i64, limit: usize) -> Vec<Row> {
     let Some(store) = STORE.get() else { return Vec::new() };
