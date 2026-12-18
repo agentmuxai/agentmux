@@ -18,6 +18,8 @@ import { BlockNodeModel } from "@/app/block/blocktypes";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { paneZoom } from "@/app/store/pane-zoom-local";
+import { sectionKeyOf, sectionOf } from "@/app/store/pane-sections";
+import { DRONE_SECTIONS, type DroneSection } from "./drone-sections";
 import {
     dispatch as dispatchDroneRun,
     registerPane,
@@ -66,9 +68,30 @@ export class DroneViewModel {
     /** The pane's zoom (`term:zoom`): its bar, controls and run panel, not the graph. */
     zoom: Accessor<number>;
 
-
     /** The block's meta — the host context's, reactive. */
     meta: Accessor<MetaType | undefined>;
+    /** Whether the pane is on screen (its tab active, its window shown). */
+    shown: Accessor<boolean>;
+    private setMeta: (patch: Record<string, unknown>) => void;
+    /** The selected section: Jobs (default) or Drones. */
+    sectionAtom: Accessor<DroneSection>;
+    selectSection = (section: DroneSection): void => {
+        this.setMeta({ [sectionKeyOf("drone")]: section });
+    };
+    /** How many jobs are failing: shown in the title while on Jobs. Set by the Jobs view. */
+    private _jobsFailing = createSignal(0);
+    jobsFailing: Accessor<number> = this._jobsFailing[0];
+    setJobsFailing = (n: number): void => {
+        this._jobsFailing[1](n);
+    };
+    /** One-shot job to open in the Jobs view (`drone:job`), or null. */
+    jobRequest = (): string | null => {
+        const id = this.meta()?.["drone:job"];
+        return typeof id === "string" && id ? id : null;
+    };
+    clearJobRequest = (): void => {
+        if (this.meta()?.["drone:job"] != null) this.setMeta({ "drone:job": null });
+    };
 
     // --- list of saved drones
     private _list = createSignal<DroneDefinition[]>([]);
@@ -239,8 +262,23 @@ export class DroneViewModel {
     constructor(ctx: PaneTabHostContext) {
         this.blockId = ctx.blockId;
         this.meta = ctx.meta;
+        this.setMeta = (patch) => {
+            if (ctx.setMeta) void ctx.setMeta(patch);
+        };
         this.zoom = createMemo(() => paneZoom(this.blockId, this.meta()));
-        this.viewName = createMemo(() => (this.meta()?.["frame:title"] as string) ?? this.draftAtom().name);
+        this.shown = createMemo(() => (ctx.visibility?.() ?? "active") === "active");
+        this.sectionAtom = createMemo<DroneSection>(() => sectionOf(DRONE_SECTIONS, "drone", this.meta() as Record<string, unknown> | undefined));
+        this.viewName = createMemo(() => {
+            if (this.sectionAtom() === "jobs") {
+                const failing = this.jobsFailing();
+                return failing > 0
+                    ? t("wardenTitle.failing", { name: t("drone.section.jobs"), n: String(failing) })
+                    : t("drone.section.jobs");
+            }
+            // On Drones: the cards read Drones; a drone open on the builder reads its name, as today.
+            if (this.screenAtom() === "cards") return t("drone.section.drones");
+            return (this.meta()?.["frame:title"] as string) ?? this.draftAtom().name;
+        });
 
         // Register the slot SYNCHRONOUSLY so the first dispatch (in
         // `run()`) never races against a missing pane.

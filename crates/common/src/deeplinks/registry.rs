@@ -290,6 +290,14 @@ const VIEWS: &[View] = &[
         requires_place: false,
         places: &[
             Place {
+                id: "job",
+                label_key: Some("deeplinks.places.drone.job"),
+                segments: &[Segment::Lit("job"), Segment::Var(Var { name: "job", kind: Kind::Id, values: &[], min: None, max: None, agent_own: false })],
+                sections: false,
+                anchor: None,
+                params: &[],
+            },
+            Place {
                 id: "graph",
                 label_key: Some("deeplinks.places.drone.graph"),
                 segments: &[Segment::Lit("graph"), Segment::Var(Var { name: "drone", kind: Kind::Id, values: &[], min: None, max: None, agent_own: false })],

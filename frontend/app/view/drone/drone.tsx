@@ -6,6 +6,8 @@
 
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
 import { t } from "@/app/i18n/i18n";
+import { sectionTitleOf } from "@/app/store/pane-sections";
+import { DRONE_SECTIONS } from "./drone-sections";
 
 /** Drone as a native pane tab (Pane Tab contract Phase 2c). */
 export const dronePaneTab = lazyPaneTab({
@@ -16,11 +18,13 @@ export const dronePaneTab = lazyPaneTab({
     // "workflows".
     aliases: ["workflows"],
     get label() { return t("deeplinks.views.drone"); },
+    title: (meta) => sectionTitleOf(DRONE_SECTIONS, "drone", meta),
     icon: "diagram-project",
     defaultColor: "blue",
     // The shared per-pane zoom scales its bar, controls and run panel, not the graph, which has its
     // own zoom (REPORT_PANE_ZOOM_COVERAGE_2026_10_22.md §3.4); 13 px is its text size.
     capabilities: { noPadding: true, paneZoom: { baseFontSize: 13 } },
+    sections: DRONE_SECTIONS,
     members: ["liveTitle"],
     load: () => import("./drone-instance"),
 });

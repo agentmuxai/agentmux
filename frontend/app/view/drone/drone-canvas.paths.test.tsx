@@ -30,15 +30,15 @@ import { DroneView } from "./drone-view";
 const RECT = { left: 50, top: 20, width: 800, height: 600 };
 let rect = { ...RECT };
 
-const observers: Array<{ cb: () => void; observe: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }> =
+const observers: Array<{ cb: (entries?: ResizeObserverEntry[]) => void; observe: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }> =
     [];
 vi.stubGlobal(
     "ResizeObserver",
     class {
         disconnect = vi.fn();
         observe = vi.fn();
-        constructor(cb: () => void) {
-            observers.push({ cb, observe: this.observe, disconnect: this.disconnect });
+        constructor(cb: (entries: ResizeObserverEntry[]) => void) {
+            observers.push({ cb: (entries = []) => cb(entries), observe: this.observe, disconnect: this.disconnect });
         }
         unobserve() {}
     }
@@ -68,7 +68,7 @@ afterEach(() => {
 });
 
 function mount() {
-    model = new DroneViewModel({ blockId: "drone-canvas-block", meta: () => ({}) } as unknown as PaneTabHostContext);
+    model = new DroneViewModel({ blockId: "drone-canvas-block", meta: () => ({ "drone:section": "drones" }) } as unknown as PaneTabHostContext);
     model.showCanvas();
     const m = model;
     const result = render(() => <DroneView model={m} />);
@@ -545,17 +545,17 @@ describe("the canvas's size", () => {
         // the middle of 800 x 600, less half a node and 30
         expect(nodes(m)[0].position).toEqual({ x: 400 - 124, y: 300 - 30 });
         rect = { ...rect, width: 400, height: 200 };
-        observers[0].cb();
+        observers.forEach((o) => o.cb());
         click(q(".drone-chip"));
         expect(nodes(m)[1].position).toEqual({ x: 200 - 124, y: 100 - 30 });
     });
 
     it("is the canvas element that is watched, until the pane is closed", () => {
         const { canvas, unmount } = mount();
-        expect(observers).toHaveLength(1);
-        expect(observers[0].observe).toHaveBeenCalledWith(canvas);
+        const watched = observers.filter((o) => o.observe.mock.calls.some(([el]) => el === canvas));
+        expect(watched).toHaveLength(1);
         unmount();
-        expect(observers[0].disconnect).toHaveBeenCalledTimes(1);
+        expect(watched[0].disconnect).toHaveBeenCalledTimes(1);
     });
 });
 

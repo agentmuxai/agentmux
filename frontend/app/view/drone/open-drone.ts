@@ -3,12 +3,24 @@
 
 import { openDestination } from "@/app/deeplinks/open";
 
+/** The pane meta that selects the Drone pane's section: Jobs (its default) or Drones. */
+export const DRONE_SECTION_META_KEY = "drone:section";
+
 /** The pane meta that asks a Drone pane to open a saved drone; the pane clears it once the graph is shown. */
 export const DRONE_OPEN_META_KEY = "drone:open";
+
+/** The pane meta that asks a Drone pane's Jobs view to open one job; cleared once the job is selected. */
+export const DRONE_JOB_META_KEY = "drone:job";
 
 /** The drone id in a pane's meta, or null when none is asked for. */
 export function droneOpenRequest(meta: Record<string, unknown> | null | undefined): string | null {
     const id = meta?.[DRONE_OPEN_META_KEY];
+    return typeof id === "string" && id ? id : null;
+}
+
+/** The job id in a pane's meta, or null when none is asked for. */
+export function droneJobRequest(meta: Record<string, unknown> | null | undefined): string | null {
+    const id = meta?.[DRONE_JOB_META_KEY];
     return typeof id === "string" && id ? id : null;
 }
 
@@ -17,5 +29,13 @@ export function droneOpenRequest(meta: Record<string, unknown> | null | undefine
 export async function openDroneGraph(droneId: string): Promise<void> {
     const person = { source: { kind: "person", via: "click" } } as const;
     const out = await openDestination({ view: "drone", place: "graph", values: { drone: droneId } }, person);
+    if (out.outcome === "refused" && out.reason?.code === "invalid_link") await openDestination({ view: "drone" }, person);
+}
+
+/** Switches the Drone pane (this tab's, or a new one) to its Jobs section and opens this job's history, through the
+ *  resolver (R15): `agentmux://drone/job/<job>`. An id a link can't carry opens the Drone pane as it is. */
+export async function openDroneJob(jobId: string): Promise<void> {
+    const person = { source: { kind: "person", via: "click" } } as const;
+    const out = await openDestination({ view: "drone", place: "job", values: { job: jobId } }, person);
     if (out.outcome === "refused" && out.reason?.code === "invalid_link") await openDestination({ view: "drone" }, person);
 }

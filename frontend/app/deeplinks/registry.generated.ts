@@ -629,6 +629,17 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             group: "views",
             places: [
                 {
+                    id: "job",
+                    labelKey: "deeplinks.places.drone.job",
+                    segments: [
+                        "job",
+                        {
+                            var: "job",
+                            kind: "id"
+                        }
+                    ]
+                },
+                {
                     id: "graph",
                     labelKey: "deeplinks.places.drone.graph",
                     segments: [

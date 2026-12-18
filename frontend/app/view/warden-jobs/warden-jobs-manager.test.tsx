@@ -47,7 +47,7 @@ function listOf(jobs: JobView[], pausedAll = false, dropped: JobsListResult["dro
 
 const CLOUD = { reporter: "nightly-bot", reporter_pinned: true, grace_minutes: 30, max_run_minutes: 120, run_now_link: null, run_now_ask_owner: null, approved_at_ms: 0 };
 const cloudJob = (over: Partial<JobView> = {}, cloud: Partial<NonNullable<JobView["cloud"]>> = {}) =>
-    mkJob({ id: "c1", source: "cloud", name: "Cloud backup", trigger_kind: "manual", expression: "", target: "", actions: false, cloud: { ...CLOUD, ...cloud }, ...over });
+    mkJob({ id: "c1", source: "cloud", name: "Cloud backup", action: { kind: "cloud", name: "" }, trigger_kind: "manual", expression: "", target: "", actions: false, cloud: { ...CLOUD, ...cloud }, ...over });
 
 afterEach(() => {
     cleanup();
@@ -211,11 +211,12 @@ describe("WardenJobsManager", () => {
     });
 
     it("shows a Drone graph read-only, and doesn't ask while hidden", async () => {
-        rpc.list.mockResolvedValue(listOf([mkJob({ id: "d1", source: "drone", name: "Graph", expression: "", owner: "", actions: false, next_run_ms: null, recent: [mkRun()] })]));
+        rpc.list.mockResolvedValue(listOf([mkJob({ id: "d1", source: "drone", name: "Graph", action: { kind: "drone", name: "Graph" }, expression: "", owner: "", actions: false, next_run_ms: null, recent: [mkRun()] })]));
         rpc.runs.mockResolvedValue({ runs: [mkRun()] });
         const { unmount } = render(() => <WardenJobsManager visible />);
         await waitFor(() => expect(screen.getByText("Graph")).toBeInTheDocument());
         expect(screen.getByText("by hand")).toBeInTheDocument();
+        expect(screen.getByText("Runs Graph")).toBeInTheDocument();
         fireEvent.click(screen.getByText("Graph"));
         await waitFor(() => expect(rpc.runs).toHaveBeenCalled());
         expect(screen.queryByRole("button", { name: /Run now/ })).toBeNull();
@@ -229,7 +230,7 @@ describe("WardenJobsManager", () => {
     it("opens a Drone graph's own graph from its history, and offers that to no other job", async () => {
         rpc.list.mockResolvedValue(
             listOf([
-                mkJob({ id: "d1", source: "drone", name: "Graph", expression: "", owner: "", actions: false, next_run_ms: null, recent: [mkRun()] }),
+                mkJob({ id: "d1", source: "drone", name: "Graph", action: { kind: "drone", name: "Graph" }, expression: "", owner: "", actions: false, next_run_ms: null, recent: [mkRun()] }),
                 mkJob({ id: "c9", name: "Nightly" }),
             ]),
         );
@@ -310,6 +311,18 @@ describe("WardenJobsManager", () => {
         fireEvent.click(screen.getByRole("button", { name: /Forget it/ }));
         await waitFor(() => expect(rpc.forgetReporter).toHaveBeenCalledWith({ name: "nightly-bot" }));
         await waitFor(() => expect(screen.getByText("No reporter is pinned.")).toBeInTheDocument());
+    });
+
+    it("refreshes the list before deciding a one-shot job request, so a job made while hidden is found", async () => {
+        rpc.list
+            .mockResolvedValueOnce(listOf([mkJob()]))
+            .mockResolvedValueOnce(listOf([mkJob(), mkJob({ id: "j-new", name: "New job", action: { kind: "message", name: "Builder" } })]));
+        rpc.runs.mockResolvedValue({ runs: [] });
+        const shown = vi.fn();
+        render(() => <WardenJobsManager visible jobRequest="j-new" onJobRequestShown={shown} />);
+        await waitFor(() => expect(rpc.runs).toHaveBeenCalledWith({ job_id: "j-new", limit: 50 }));
+        expect(screen.queryByText(/not on this computer any more/)).toBeNull();
+        await waitFor(() => expect(shown).toHaveBeenCalled());
     });
 
     it("shows a refused pin with its reason", async () => {

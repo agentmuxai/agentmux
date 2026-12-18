@@ -15,6 +15,80 @@
     overflow: hidden;
 }
 
+// The Drone pane's sections (Jobs, Drones): element/ui's TabbedPane, as in Connectors and Memory
+// (SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md §3.1). The section row stays visible on both
+// views and on the builder; only the two section panes scroll or clip.
+.drone-tabs {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+// The section row follows chrome zoom like the pane header (and never pane zoom): scale the
+// tab tokens rather than the box, so the row never outgrows the pane width on either platform.
+.ui-tabbed-pane.drone-tabs > .ui-tabs {
+    gap: calc(var(--space-0-5) * var(--zoomfactor));
+    padding: 0 calc(var(--space-2) * var(--zoomfactor));
+
+    .ui-tab {
+        gap: calc(var(--space-1-5) * var(--zoomfactor));
+        padding: calc(var(--space-1) * 2 * var(--zoomfactor)) calc(var(--space-3) * var(--zoomfactor));
+        font-size: calc(var(--text-sm) * var(--zoomfactor));
+
+        i {
+            width: calc(16px * var(--zoomfactor));
+            font-size: calc(12px * var(--zoomfactor));
+        }
+    }
+}
+
+.ui-tabbed-pane-panel.drone-tab-panel {
+    position: relative;
+    overflow: hidden;
+}
+
+.drone-section-pane {
+    @include mixins.abs-fill;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+
+    &.is-hidden {
+        display: none;
+    }
+}
+
+// The Drones section holds the landing or the builder.
+.drone-drones-pane {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+
+// The Jobs view: its own named inline-size container so the editor's @container rule still
+// answers at narrow widths, with the pane's own zoom (`term:zoom`, base 13 px) around the whole
+// view and its open panels. The container is INSIDE the zoom, so its width is the width the view
+// actually lays out at (a 747 px pane at 150% pane zoom is a 498 px view, so the cards apply).
+.drone-jobs-container {
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background: var(--main-bg-color);
+    overflow: hidden;
+}
+
+.drone-jobs-view {
+    width: 100%;
+    height: 100%;
+    container-type: inline-size;
+    container-name: warden;
+    overflow: hidden;
+}
+
 // ── Top node-type bar ─────────────────────────────────────────────────
 
 .drone-bar {

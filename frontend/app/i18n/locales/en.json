@@ -4515,7 +4515,7 @@
     "filesToolbar.filterKey": "Filter ({{key}})",
     "jobs.manager.reportsAs": "reports as {{reporter}}",
     "jobs.manager.neverRun": "never run",
-    "jobs.manager.about": "Everything that runs by itself: scheduled jobs, Drone graphs that have run, and approved cloud jobs that report in. A schedule is read in its own time zone.",
+    "jobs.manager.about": "Everything that runs by itself is a job: a job is when it runs, a drone is what runs. A schedule is read in its own time zone.",
     "jobs.manager.newJob": "New job",
     "jobs.manager.reporters": "Cloud reporters",
     "jobs.manager.resumeAll": "Resume all jobs",
@@ -9316,5 +9316,14 @@
     "turnGate.clearHelp": "Clear the mark lets this agent go on with every call. Read what marked it first.",
     "turnGate.summary": "Agent needs you",
     "turnGate.notification": "An agent that a message AgentMux could not prove reached is waiting for you",
-    "turnGate.what": "needs you before it goes on"
+    "turnGate.what": "needs you before it goes on",
+    "jobs.manager.action.message": "Messages {{name}}",
+    "jobs.manager.action.task": "Files a task",
+    "jobs.manager.action.spawn": "Starts a worker",
+    "jobs.manager.action.drone": "Runs {{name}}",
+    "jobs.manager.jobGone": "That job is not on this computer any more.",
+    "drone.section.jobs": "Jobs",
+    "drone.section.drones": "Drones",
+    "drone.sections.aria": "Drone section",
+    "deeplinks.places.drone.job": "Job"
 }

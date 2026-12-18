@@ -39,6 +39,16 @@ describe("dronePaneTab", () => {
         expect(dronePaneTab.capabilities).toEqual({ noPadding: true, paneZoom: { baseFontSize: 13 } });
     });
 
+    it("declares its two sections, Jobs (default) and Drones, and titles itself from the selected one", () => {
+        expect(dronePaneTab.sections?.default).toBe("jobs");
+        expect(dronePaneTab.sections?.items.map((s) => [s.id, s.label])).toEqual([
+            ["jobs", "Jobs"],
+            ["drones", "Drones"],
+        ]);
+        expect(dronePaneTab.title!({})).toBe("Jobs");
+        expect(dronePaneTab.title!({ "drone:section": "drones" })).toBe("Drones");
+    });
+
     it("titles the pane from its model and disposes the model with the instance", () => {
         const ctx = { blockId: "d1", meta: () => ({ "frame:title": "Nightly" }) } as any;
         const inst = create(ctx);

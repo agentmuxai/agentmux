@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createMemo, createResource, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
 import { RpcApi } from "@/app/store/rpc-api";
@@ -9,6 +9,8 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { showCopyContextMenu, showTextInputContextMenu, type CopyMenuEntry } from "@/app/store/contextmenu";
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
+import { DRONE_SECTIONS, type DroneSection } from "./drone-sections";
+import { DroneJobsSection } from "./drone-jobs-section";
 import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
 import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
@@ -24,7 +26,7 @@ import { ApprovalFields } from "./drone-approval-fields";
 import type { BlockKind, FlowEdge, FlowNode } from "./drone-types";
 import "./drone-view.scss";
 import type { Bundle } from "@/app/store/rpc-api";
-import { Button, CloseButton, Field, TextArea, TextInput, useField } from "@/app/element/ui";
+import { Button, CloseButton, Field, TabbedPane, TextArea, TextInput, useField } from "@/app/element/ui";
 import { focusWhenRendered } from "@/util/focusutil";
 import { isModKey } from "@/util/platformutil";
 import { tip } from "@/app/element/tip";
@@ -45,24 +47,49 @@ const endChipDrag = (reason: DragEndReason) => {
 export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
     const m = props.model;
     const [templatesOpen, setTemplatesOpen] = createSignal(false);
+    const section = m.sectionAtom;
+    // The Jobs view mounts the first time its section is shown, then stays mounted (as the other section panes do),
+    // so switching back keeps its selection and an open panel. A pane opened on Drones never touches the Jobs model.
+    const [jobsShown, setJobsShown] = createSignal(section() === "jobs");
+    createEffect(() => {
+        if (section() === "jobs") setJobsShown(true);
+    });
 
     return (
         <div class="drone-pane">
-            <Show when={m.screenAtom() === "canvas"} fallback={<DroneLanding model={m} />}>
-                <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
-                <DroneChangedNotice model={m} />
-                <div class="drone-stage">
-                    <Show when={templatesOpen()}>
-                        <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
+            <TabbedPane
+                class="drone-tabs"
+                items={DRONE_SECTIONS.items.map((s) => ({ id: s.id, label: s.label, icon: s.icon }))}
+                value={section()}
+                onChange={(id) => m.selectSection(id as DroneSection)}
+                ariaLabel={t("drone.sections.aria")}
+                panelClass="drone-tab-panel"
+            >
+                <div class="drone-section-pane" classList={{ "is-hidden": section() !== "jobs" }}>
+                    <Show when={jobsShown()}>
+                        <DroneJobsSection model={m} />
                     </Show>
-                    <TriggerCard model={m} />
-                    <DroneApprovals droneId={() => m.draftAtom().id} />
-                    <div class="drone-stage-body">
-                        <Canvas model={m} />
-                        <RunPanel model={m} />
+                </div>
+                <div class="drone-section-pane" classList={{ "is-hidden": section() !== "drones" }}>
+                    <div class="drone-drones-pane" data-testid="drone-drones-section">
+                        <Show when={m.screenAtom() === "canvas"} fallback={<DroneLanding model={m} />}>
+                            <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
+                            <DroneChangedNotice model={m} />
+                            <div class="drone-stage">
+                                <Show when={templatesOpen()}>
+                                    <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
+                                </Show>
+                                <TriggerCard model={m} />
+                                <DroneApprovals droneId={() => m.draftAtom().id} />
+                                <div class="drone-stage-body">
+                                    <Canvas model={m} />
+                                    <RunPanel model={m} />
+                                </div>
+                            </div>
+                        </Show>
                     </div>
                 </div>
-            </Show>
+            </TabbedPane>
         </div>
     );
 };

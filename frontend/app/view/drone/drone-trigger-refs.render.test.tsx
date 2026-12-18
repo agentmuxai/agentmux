@@ -41,7 +41,7 @@ afterEach(() => {
 const field = (path: string, clean: boolean) => ({ path, kind: "text", clean, note: "" });
 
 function mountMessage(body: string) {
-    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({ "drone:section": "drones" }) } as any);
     model.showCanvas();
     const node = model.addNode("message", { x: 0, y: 0 });
     model.updateNodeData(node.id, { body });
