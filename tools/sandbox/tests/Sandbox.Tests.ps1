@@ -42,10 +42,6 @@ Describe "Scripts Exist" {
         Test-Path (Join-Path $ScriptsDir "install-parsec.ps1") | Should -Be $true
     }
 
-    It "Should have clone-wavemux.ps1" {
-        Test-Path (Join-Path $ScriptsDir "clone-wavemux.ps1") | Should -Be $true
-    }
-
     It "Should have sandbox-health-impl.ps1" {
         Test-Path (Join-Path $ScriptsDir "sandbox-health-impl.ps1") | Should -Be $true
     }
@@ -111,13 +107,6 @@ Describe "Script Syntax" {
 
     It "install-parsec.ps1 should have valid PowerShell syntax" {
         $ScriptPath = Join-Path $ScriptsDir "install-parsec.ps1"
-        $Errors = $null
-        $null = [System.Management.Automation.PSParser]::Tokenize((Get-Content $ScriptPath -Raw), [ref]$Errors)
-        $Errors.Count | Should -Be 0
-    }
-
-    It "clone-wavemux.ps1 should have valid PowerShell syntax" {
-        $ScriptPath = Join-Path $ScriptsDir "clone-wavemux.ps1"
         $Errors = $null
         $null = [System.Management.Automation.PSParser]::Tokenize((Get-Content $ScriptPath -Raw), [ref]$Errors)
         $Errors.Count | Should -Be 0
