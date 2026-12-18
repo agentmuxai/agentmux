@@ -22,8 +22,8 @@ interface OpenPosition {
 }
 
 /** A new pane's meta: where its initial `file` opens (pane.open's `offset`, `page`), cleared once used. */
-export const META_OFFSET = "editor:offset";
-export const META_PAGE = "editor:page";
+const META_OFFSET = "editor:offset";
+const META_PAGE = "editor:page";
 export const POSITION_META_CLEARED = { [META_OFFSET]: null, [META_PAGE]: null };
 
 /** The offset and page a new pane's meta asks its initial file to open at. */

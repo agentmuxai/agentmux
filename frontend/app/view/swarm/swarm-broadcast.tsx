@@ -124,7 +124,7 @@ function useAutoGrow(draft: Accessor<string>): (el: HTMLTextAreaElement) => void
 }
 
 /** "1 agent", "3 agents". */
-export function agentsOf(n: number): string {
+function agentsOf(n: number): string {
     return t("swarm.broadcast.agents", { count: n });
 }
 

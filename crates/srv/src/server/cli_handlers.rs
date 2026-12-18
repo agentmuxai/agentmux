@@ -1023,7 +1023,7 @@ async fn resolve_by_download(
 /// The CLI a launch of `provider_id` would run, without installing anything:
 /// AgentMux's own install, for every provider. The person's own copy on PATH
 /// or in its installer's folder only when they listed the provider in
-/// `cli:usepath` ("Use the CLI on my PATH"), and then it comes first. Never
+/// `cli:usepath` ("Use my own installed harness"), and then it comes first. Never
 /// otherwise, so a copy on PATH can't make a missing install read as "found".
 /// The one lookup behind `install.check`, `resolvecli`, the launch
 /// (`agent.open`) and the ambient calls, so the agent picker and the Toolchain

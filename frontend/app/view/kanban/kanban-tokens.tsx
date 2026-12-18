@@ -79,7 +79,7 @@ interface TokenRow {
 const percentOf = (n: number, whole: number): number => (whole > 0 ? Math.round((n / whole) * 100) : 0);
 
 /** The rows of `parts`, each with its share of the list's own sum (so the shares add up); the nameless ones are dropped. */
-export function rowsOf(parts: readonly KanbanTokenPart[], label: (name: string) => string): TokenRow[] {
+function rowsOf(parts: readonly KanbanTokenPart[], label: (name: string) => string): TokenRow[] {
     const live = parts.filter((p) => p.total > 0);
     const whole = live.reduce((sum, p) => sum + p.total, 0);
     return live.map((p) => ({ key: p.name, label: label(p.name), total: p.total, pct: percentOf(p.total, whole) }));

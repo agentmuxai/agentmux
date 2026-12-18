@@ -12,7 +12,7 @@ import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
 import type { JobTemplateInfo } from "@/types/rpc/JobTemplateInfo";
 
 /** The templates about developing AgentMux itself: they stay in the catalog, under a group of their own. */
-export const DEVELOPMENT_TEMPLATES: readonly string[] = [
+const DEVELOPMENT_TEMPLATES: readonly string[] = [
     "agentmux.after-upgrade-check",
     "agentmux.triage-failed-nightly",
     "agentmux.rerun-flaky-job",
@@ -118,7 +118,7 @@ export function runWord(status: string): string {
 }
 
 /** When a drone was last used: its newest run's end, else when it was last saved. */
-export function lastUsed(drone: DroneDefinition, card: DroneCardInfo | undefined): number {
+function lastUsed(drone: DroneDefinition, card: DroneCardInfo | undefined): number {
     return Math.max(card?.last_run?.ended_at ?? 0, drone.updated_at);
 }
 

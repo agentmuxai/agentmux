@@ -20,7 +20,7 @@
  */
 
 const PERF_LOG_PREFIX = "[perf]";
-export const CENSUS_WINDOW_MS = 60_000;
+const CENSUS_WINDOW_MS = 60_000;
 /** How long of each window the DOM changes are counted. */
 export const MUTATION_SAMPLE_MS = 5_000;
 /** The things a line lists. */

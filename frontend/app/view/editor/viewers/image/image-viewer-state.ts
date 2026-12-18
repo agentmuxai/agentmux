@@ -40,7 +40,7 @@ function isZoomOutModifier(e: { altKey: boolean; ctrlKey: boolean }): boolean {
 
 /** The background an image starts on: a checkerboard for formats that can be
  *  transparent, the pane's own for those that can't. */
-export function defaultBackground(mime: string): ImageBackground {
+function defaultBackground(mime: string): ImageBackground {
     return /jpeg|bmp/.test(mime) ? "dark" : "checker";
 }
 

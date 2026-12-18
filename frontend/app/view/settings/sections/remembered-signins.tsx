@@ -35,12 +35,12 @@ function askRemembered(args: {
 }
 
 /** Every remembered sign-in. An empty answer is no list, not a failure. */
-export async function loadRemembered(): Promise<RememberedSignin[]> {
+async function loadRemembered(): Promise<RememberedSignin[]> {
     return rowsOf(await askRemembered({}));
 }
 
 /** Forget one remembered yes and return the list that remains. */
-export async function forgetRemembered(row: RememberedSignin): Promise<RememberedSignin[]> {
+async function forgetRemembered(row: RememberedSignin): Promise<RememberedSignin[]> {
     return rowsOf(
         await askRemembered({
             forget: true,

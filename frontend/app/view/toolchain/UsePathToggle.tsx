@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * UsePathToggle: "Use the CLI on my PATH" for one agent CLI. AgentMux runs its
+ * UsePathToggle: "Use my own installed harness" for one agent harness. AgentMux runs its
  * own installed, pinned copy of every CLI; this lists the provider in
  * `cli:usepath` so a launch runs the person's own copy instead, which AgentMux
  * only reads and never changes

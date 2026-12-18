@@ -20,7 +20,7 @@ const KIND_ICON: Record<ChatConversationKind, string> = {
 };
 
 /** The conversations of a section, most recent first, then by name. */
-export function sectionConversations(all: readonly ChatConversation[], kinds: readonly ChatConversationKind[]): ChatConversation[] {
+function sectionConversations(all: readonly ChatConversation[], kinds: readonly ChatConversationKind[]): ChatConversation[] {
     return all
         .filter((c) => kinds.includes(c.kind))
         .slice()

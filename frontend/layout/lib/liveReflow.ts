@@ -248,7 +248,7 @@ function settlingTargets(pass: SettlingPass | undefined): Targets | undefined {
 }
 
 /** Run `fn` on the next frame, or at once where there are no frames (a test). Returns what cancels it. */
-export function onNextFrame(fn: () => void): () => void {
+function onNextFrame(fn: () => void): () => void {
     if (typeof requestAnimationFrame !== "function") {
         fn();
         return () => {};

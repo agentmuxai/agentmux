@@ -27,7 +27,7 @@ import { redockFloaterPane } from "@/app/workspace/floater-panes";
 import { Logger } from "@/util/logger";
 
 /** How long a pane moved from another tab is waited for before the move is called failed (the layout update arrives after the RPC). */
-export const ARRIVAL_WAIT_MS = 3000;
+const ARRIVAL_WAIT_MS = 3000;
 const ARRIVAL_POLL_MS = 40;
 
 /** What the move reads and does, so the decision can be tested without a window. */

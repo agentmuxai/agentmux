@@ -109,7 +109,7 @@ export function floaterEdgeDirection(x: number, y: number, width: number, height
  *  one is a click on the control, never a resize; the band still covers the gap around it. A button in the
  *  pane's content is not one: a sidebar or toolbar button can reach the window's edge (a floating Files pane's
  *  Places list starts at x 0), and the band wins there. */
-export const FLOATER_BAND_CONTROL_SELECTOR =
+const FLOATER_BAND_CONTROL_SELECTOR =
     '[data-role="block-header"] button, [data-role="block-header"] [role="button"]';
 
 /** The square at each top corner of the window, in CSS px, where the band wins even over a header control: a press

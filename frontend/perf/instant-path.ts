@@ -13,7 +13,7 @@
 export const INSTANT_FIRST_PAINT_MS = 100;
 export const INSTANT_WORST_FRAME_MS = 50;
 /** How long after the paint the frames are watched for the worst one. */
-export const INSTANT_WATCH_MS = 300;
+const INSTANT_WATCH_MS = 300;
 
 /**
  * Runs `cb` after the next frame is drawn: a requestAnimationFrame (before the draw), then a task queued from it (after
@@ -100,7 +100,7 @@ export function instantTrace(): readonly InstantSample[] {
  * Says what a sample found: `console.info` within the budget (when `quiet` is not set) and `console.warn` over it, the
  * warning naming which number went over. A sample is kept in the ring either way.
  */
-export function reportInstant(sample: InstantSample, budget: InstantBudget, opts?: { quiet?: boolean }): void {
+function reportInstant(sample: InstantSample, budget: InstantBudget, opts?: { quiet?: boolean }): void {
     ring.push(sample);
     if (ring.length > RING_SIZE) ring.shift();
     const over: string[] = [];

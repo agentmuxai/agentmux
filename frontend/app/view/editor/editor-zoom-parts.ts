@@ -13,7 +13,7 @@ import { focusIsInPart, subjectId, zoomPartsSeed } from "@/app/store/zoom-parts"
 
 export const TREE_PART = "tree";
 /** Block meta: the file tree's zoom level (`term:zoom` is the document's). */
-export const TREE_ZOOM_KEY = "editor:tree_zoom";
+const TREE_ZOOM_KEY = "editor:tree_zoom";
 
 export const EDITOR_ZOOM: PaneZoomCapability = {
     baseFontSize: 13,

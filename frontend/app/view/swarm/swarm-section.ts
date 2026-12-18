@@ -12,7 +12,7 @@ type SwarmSection = "supervisor" | "broadcast";
 
 // Label text only, so the title can read it without importing the view. The id stays `supervisor`:
 // saved panes, links and the settings page name it.
-export const SWARM_SECTION_LABELS: Record<SwarmSection, string> = {
+const SWARM_SECTION_LABELS: Record<SwarmSection, string> = {
     supervisor: "Supervise",
     broadcast: "Broadcast",
 };

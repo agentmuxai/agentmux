@@ -31,7 +31,7 @@ const partLabel = (id: TowerMemoryPartId): string => t(`tower.memory.part.${part
 const partHint = (id: TowerMemoryPartId): string => t(`tower.memory.hint.${partWord(id)}`);
 
 /** A part's share of the whole, as a word: "44%", "<1%". */
-export function formatShare(part: number, whole: number): string {
+function formatShare(part: number, whole: number): string {
     if (whole <= 0 || part <= 0) return "0%";
     const pct = (part / whole) * 100;
     return pct < 1 ? "<1%" : `${Math.round(pct)}%`;

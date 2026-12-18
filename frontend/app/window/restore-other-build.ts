@@ -81,7 +81,7 @@ function action(fn: () => void): string {
 }
 
 /** Rebuild `l` in this window. */
-export async function restoreLayoutFromOtherBuild(l: OtherBuildLayout): Promise<void> {
+async function restoreLayoutFromOtherBuild(l: OtherBuildLayout): Promise<void> {
     let result;
     try {
         result = await RpcApi.RestoreOtherBuildLayoutCommand(TabRpcClient, {

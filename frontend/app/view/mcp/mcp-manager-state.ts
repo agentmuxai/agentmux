@@ -17,7 +17,7 @@ import { McpObservedModel, notLoadedBy, notLoadedText, sourceLabel, type Observe
 export const NEW_KEY = "\u0000new";
 export const CUSTOM_KEY = "\u0000custom";
 
-export const observedKey = (row: ObservedServerRow) => `${row.source}\u0000${row.name}`;
+const observedKey = (row: ObservedServerRow) => `${row.source}\u0000${row.name}`;
 
 export function createMcpState() {
     const model = new McpCatalogModel();

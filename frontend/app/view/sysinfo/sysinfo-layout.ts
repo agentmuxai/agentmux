@@ -9,9 +9,9 @@
  */
 
 /** The axis label font at 100% zoom, in px. */
-export const AXIS_FONT_PX = 12;
+const AXIS_FONT_PX = 12;
 /** Least plot height (after its text) that still gets axes; below it a chart is a bare sparkline. */
-export const MIN_PLOT_PX = 28;
+const MIN_PLOT_PX = 28;
 /** Tick marks and the gap between a tick and its label (graphics: they don't zoom). */
 export const TICK_PX = 3;
 export const TICK_GAP_PX = 3;

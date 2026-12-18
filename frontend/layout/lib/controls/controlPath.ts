@@ -23,7 +23,7 @@ import { afterPaint } from "@/perf/instant-path";
 import { timeControl, type ControlAction } from "../controlTiming";
 
 /** How long to wait for a frame before running the steps anyway (a hidden window draws none). */
-export const CONTROL_PAINT_FALLBACK_MS = 100;
+const CONTROL_PAINT_FALLBACK_MS = 100;
 
 interface ControlQueueDeps {
     /** Calls `cb` once after the next frame is drawn, or after a fallback when frames do not come. */

@@ -11,7 +11,7 @@
 
 export const MIN_RATE = 0.25;
 export const MAX_RATE = 4;
-export const RATE_STEP = 0.25;
+const RATE_STEP = 0.25;
 
 /** What a video's frame lasts until the real rate is measured. */
 export const DEFAULT_FRAME_SECONDS = 1 / 30;

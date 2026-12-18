@@ -41,7 +41,7 @@ const VIEW_KEYS = new Set([
     "launcher",
 ]);
 
-export function viewName(view: string): string {
+function viewName(view: string): string {
     // A view's former ids (workflows, warden, media, ...) read as the pane they are now.
     const canonical = resolvePaneTabView(view);
     if (VIEW_KEYS.has(canonical)) return t(`tower.panes.view.${canonical}`);
@@ -49,7 +49,7 @@ export function viewName(view: string): string {
 }
 
 /** A pane's name in its row: its title, else what kind of pane it is. */
-export function paneName(p: TowerPane): string {
+function paneName(p: TowerPane): string {
     return p.title.trim() || viewName(p.view);
 }
 

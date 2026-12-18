@@ -151,13 +151,13 @@ export function columnOf(t: KanbanTask): ColumnId {
 type CoveringEpisode = Pick<AccountAvailability, "agent_ids" | "block_ids">;
 
 /** Whether a task is in Needs you only because its holder is out of quota or signed out. */
-export function isUnavailableHolder(t: KanbanTask): boolean {
+function isUnavailableHolder(t: KanbanTask): boolean {
     return t.state === "claimed" && (t.holder?.state === "limited" || t.holder?.state === "signed_out");
 }
 
 /** Whether an open account episode already covers this task's holder: the episode is one item for all its
  *  agents (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §6.2), so its tasks aren't counted again. */
-export function coveredByEpisode(t: KanbanTask, episodes: readonly CoveringEpisode[]): boolean {
+function coveredByEpisode(t: KanbanTask, episodes: readonly CoveringEpisode[]): boolean {
     const block = t.holder?.block_id;
     const uids = [t.claimed_by_uid, t.holder?.uid].filter((u): u is string => !!u);
     return episodes.some((e) => (!!block && e.block_ids.includes(block)) || uids.some((u) => e.agent_ids.includes(u)));
@@ -316,7 +316,7 @@ export function reviewLimitOf(settings: Record<string, unknown> | undefined): nu
 }
 
 /** The default size, in px, of a section's heading in the list view (the narrow pane): large so the sections read at a glance, not overwhelming. */
-export const KANBAN_HEADING_SIZE_DEFAULT = 18;
+const KANBAN_HEADING_SIZE_DEFAULT = 18;
 export const KANBAN_HEADING_SIZE_MIN = 12;
 export const KANBAN_HEADING_SIZE_MAX = 32;
 
@@ -350,7 +350,7 @@ export function prLabel(url: string): string {
 const listed = (card: KanbanTask["card"]) => (card.prs ?? []).filter((p) => !p.unlinked);
 
 /** Whether a card's pull request is named by `q`: its number (`12`, `#12`) or `owner/repo#12`. */
-export function matchesPr(card: KanbanTask["card"], q: string): boolean {
+function matchesPr(card: KanbanTask["card"], q: string): boolean {
     const s = q.trim().toLowerCase().replace(/^#/, "");
     return !!s && listed(card).some((p) => String(p.number) === s || `${p.repo}#${p.number}`.toLowerCase() === s);
 }

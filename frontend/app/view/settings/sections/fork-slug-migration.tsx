@@ -42,14 +42,14 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The candidates an update would migrate now: those whose new id is free. */
-export function readyOf(plan: ForkSlugPlan | null | undefined): ForkSlugCandidate[] {
+function readyOf(plan: ForkSlugPlan | null | undefined): ForkSlugCandidate[] {
     return plan?.candidates.filter((c) => !c.refused) ?? [];
 }
 
 /** What blocks a run that stopping the affected panes can't clear: an
  *  older AgentMux running, another update under way, an unreadable
  *  definition. While any is there, no pane is stopped. */
-export function unclearable(plan: ForkSlugPlan | null | undefined): ForkSlugBlocker[] {
+function unclearable(plan: ForkSlugPlan | null | undefined): ForkSlugBlocker[] {
     return plan?.blockers.filter((b) => !b.clearable_by_stopping) ?? [];
 }
 

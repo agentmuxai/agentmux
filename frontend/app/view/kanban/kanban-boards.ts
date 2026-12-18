@@ -11,7 +11,7 @@ import { needsCountOf } from "./kanban-columns";
 import type { KanbanBoard, KanbanBoardInfo, KanbanTask } from "./kanban-types";
 
 /** The slug the default board has when srv names none (an older srv has one board, "main"). */
-export const FALLBACK_BOARD = "main";
+const FALLBACK_BOARD = "main";
 
 export function defaultSlugOf(raw: KanbanBoard | null): string {
     return raw?.default_board ?? raw?.boards?.find((b) => b.default)?.slug ?? FALLBACK_BOARD;
@@ -84,7 +84,7 @@ export function refOf(t: KanbanTask): string {
 }
 
 /** A task that is on a board other than the default one shows its full ref. */
-export function isOffDefault(t: KanbanTask): boolean {
+function isOffDefault(t: KanbanTask): boolean {
     return !!t.card.task_ref && !t.card.task_ref.startsWith("#");
 }
 

@@ -32,7 +32,7 @@ interface DropSplit {
 const SPLITS = list.splits as DropSplit[];
 
 /** The split srv commits for `direction`; none where it has no split (the middle, a band, no direction). */
-export function dropSplitOf(direction: DropDirection | undefined): DropSplit | undefined {
+function dropSplitOf(direction: DropDirection | undefined): DropSplit | undefined {
     return SPLITS.find((s) => s.direction === direction);
 }
 

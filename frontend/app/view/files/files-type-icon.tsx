@@ -12,7 +12,7 @@ import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid
 import { cachedIcon, iconTarget, snapPx, systemIcon } from "./files-icons";
 import type { FilesModel } from "./files-model";
 
-export function iconOf(e: FsEntry): string {
+function iconOf(e: FsEntry): string {
     if (e.is_dir) return "folder";
     const n = e.name.toLowerCase();
     if (/\.(ts|tsx|js|jsx|mjs|cjs|py|rs|go|java|kt|swift|c|cpp|h|hpp|cs|rb|php|lua|sh|bash|zsh|ps1)$/.test(n)) return "file-code";

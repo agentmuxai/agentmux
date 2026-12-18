@@ -18,7 +18,7 @@ import { chromeZoomAtom } from "@/app/store/chrome-zoom";
 import { findRanges, paintRanges } from "@/app/view/agent/search/search-highlights";
 
 /** The preview counts and paints at most this many matches. */
-export const PREVIEW_MAX_MATCHES = 5000;
+const PREVIEW_MAX_MATCHES = 5000;
 
 export interface PreviewFind {
     /** The bar is showing. */

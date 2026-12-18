@@ -36,15 +36,15 @@ createPickerLaunch blk-1
         <span>
           "New Agent"
       <p class="agent-picker-templates-hint" data-testid="agent-templates-hint">
-        "Each card is a"
+        "Your agents work in a software factory. Each card is a"
         <strong>
           "harness"
-        "(the CLI that runs the agent, e.g. Claude Code, Codex CLI) — you'll pick which"
+        ", the machine that does the work (Claude Code, Codex and others). Next you pick the"
         <strong>
           "model"
-        "it uses next."
+        ", the brain that drives it."
       <p class="agent-picker-templates-hint" data-testid="agent-templates-managed-note">
-        "AgentMux installs and runs its own copy of each agent CLI, kept apart from any you installed yourself (to run yours instead, switch on "Use the CLI on my PATH" for it in Toolchain), and keeps each agent's login and settings in its own folders. This isolates the tools, not what an agent can do on your computer."
+        "AgentMux sets up and keeps its own copy of each harness, apart from any you installed yourself (to use yours instead, switch on "Use my own installed harness" for it in Toolchain), and keeps each agent's login and settings in its own folders. AgentMux keeps its files in its own folders. What it does outside them is what you choose or what the installer sets up: its folder on your PATH, a start-at-login entry you switch on, optional pairing with your other computers (your system may ask about it), and, on Windows, a small service that guards the Vault key. Agents are the one thing to know about: a native agent works with your account's permissions, like any program you run, while a container agent stays inside its fence and cannot leave it."
       <div data-stand="AgentCardFilters" data-props="{\"cards\":\"[\\\"fc\\\"]\",\"disabled\":\"false\",\"installedKnown\":\"true\",\"onChange\":\"<fn>\",\"selected\":\"[\\\"f1\\\"]\",\"shown\":\"1\"}">
         <span data-cb="onChange">
           "onChange"
@@ -111,15 +111,15 @@ createPickerLaunch blk-1
         <span>
           "New Agent"
       <p class="agent-picker-templates-hint" data-testid="agent-templates-hint">
-        "Each card is a"
+        "Your agents work in a software factory. Each card is a"
         <strong>
           "harness"
-        "(the CLI that runs the agent, e.g. Claude Code, Codex CLI) — you'll pick which"
+        ", the machine that does the work (Claude Code, Codex and others). Next you pick the"
         <strong>
           "model"
-        "it uses next."
+        ", the brain that drives it."
       <p class="agent-picker-templates-hint" data-testid="agent-templates-managed-note">
-        "AgentMux installs and runs its own copy of each agent CLI, kept apart from any you installed yourself (to run yours instead, switch on "Use the CLI on my PATH" for it in Toolchain), and keeps each agent's login and settings in its own folders. This isolates the tools, not what an agent can do on your computer."
+        "AgentMux sets up and keeps its own copy of each harness, apart from any you installed yourself (to use yours instead, switch on "Use my own installed harness" for it in Toolchain), and keeps each agent's login and settings in its own folders. AgentMux keeps its files in its own folders. What it does outside them is what you choose or what the installer sets up: its folder on your PATH, a start-at-login entry you switch on, optional pairing with your other computers (your system may ask about it), and, on Windows, a small service that guards the Vault key. Agents are the one thing to know about: a native agent works with your account's permissions, like any program you run, while a container agent stays inside its fence and cannot leave it."
       <div data-stand="AgentCardFilters" data-props="{\"cards\":\"[\\\"fc\\\"]\",\"disabled\":\"false\",\"installedKnown\":\"true\",\"onChange\":\"<fn>\",\"selected\":\"[\\\"f1\\\"]\",\"shown\":\"1\"}">
         <span data-cb="onChange">
           "onChange"

@@ -21,7 +21,7 @@ import { createImageViewer, type ImageViewerProps } from "./image-viewer-state";
 import { ImageStage, ImageTools } from "./image-viewer-parts";
 import "./image-viewer.scss";
 
-export { defaultBackground, type ImageViewerProps } from "./image-viewer-state";
+export { type ImageViewerProps } from "./image-viewer-state";
 
 export function ImageViewer(props: ImageViewerProps): JSX.Element {
     const t = createImageViewer(props);

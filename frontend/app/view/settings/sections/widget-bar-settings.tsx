@@ -78,7 +78,7 @@ function sourceNote(key: string): string | null {
 
 /** What's wrong with an entry's `"section"` (widgets.json), or null: a section its pane doesn't
  *  declare would quietly open the pane's default one. */
-export function sectionNote(widget: WidgetConfigType): string | null {
+function sectionNote(widget: WidgetConfigType): string | null {
     if (!widget.section) return null;
     const view = widget.blockdef?.meta?.view as string | undefined;
     return sectionProblem(view, widget.section);

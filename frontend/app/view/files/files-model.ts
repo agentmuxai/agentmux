@@ -52,7 +52,6 @@ import { sortEntries, type SortDir, type SortKey } from "./files-sort";
 // In files-path.ts, so the pane's manifest (files.tsx) needn't load the model.
 import { META_PATH } from "./files-path";
 import { t } from "@/app/i18n/i18n";
-export { META_PATH };
 const META_SELECT = "files:select";
 const META_SORT = "files:sort";
 const META_SORTDIR = "files:sortdir";

@@ -10,7 +10,7 @@ import type { PaneSections } from "@/app/store/pane-sections";
 
 export type DroneSection = "jobs" | "drones";
 
-export const DRONE_SECTION_LABELS: Record<DroneSection, string> = {
+const DRONE_SECTION_LABELS: Record<DroneSection, string> = {
     get jobs() {
         return t("drone.section.jobs");
     },
