@@ -18,8 +18,8 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-const openWarden = vi.fn(() => Promise.resolve());
-vi.mock("@/app/view/warden/open-warden", () => ({ openWarden: (...a: unknown[]) => (openWarden as any)(...a) }));
+const openDroneJob = vi.fn(() => Promise.resolve());
+vi.mock("./open-drone", () => ({ openDroneJob: (...a: unknown[]) => (openDroneJob as any)(...a) }));
 
 import { DroneViewModel } from "./drone-model";
 import { DroneView } from "./drone-view";
@@ -40,13 +40,13 @@ afterEach(() => {
     cleanup();
     model?.dispose();
     model = null;
-    openWarden.mockClear();
+    openDroneJob.mockClear();
 });
 
 const field = (path: string, clean: boolean) => ({ path, kind: "text", clean, note: "" });
 
 function mount(jobs: { job_id: string; job_name: string; trigger: string }[]) {
-    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({ "drone:section": "drones" }) } as any);
     model.showCanvas();
     model.setPayloadSchema({ by_hand: [field("*", false)], jobs: jobs.map((j) => ({ ...j, fields: [field("*", false)] })) });
     return render(() => <DroneView model={model!} />);
@@ -71,11 +71,11 @@ describe("the Trigger card", () => {
         expect(rows(container)).toEqual(["By hand▶ Run", "NightlytimerOpen job", "IssuespollOpen job", "Oddsomething_newOpen job"]);
     });
 
-    it("opens the Jobs pane from a job's row", () => {
+    it("opens that job in this pane's Jobs view from a job's row", () => {
         const { container } = mount([{ job_id: "a", job_name: "Nightly", trigger: "timer" }]);
         const open = [...container.querySelectorAll(".drone-trigger button")].find((b) => b.textContent === "Open job")!;
         fireEvent.click(open);
-        expect(openWarden).toHaveBeenCalledWith("jobs");
+        expect(openDroneJob).toHaveBeenCalledWith("a");
     });
 
     it("keeps its Run in step with the bar's: off when the drone cannot run", () => {

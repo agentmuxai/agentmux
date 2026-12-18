@@ -104,6 +104,7 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://drone` | Drone |
+| `agentmux://drone/job/<job: id>` | Job |
 | `agentmux://drone/graph/<drone: id>` | Graph |
 
 ## Toolchain (`toolchain`)

@@ -59,7 +59,7 @@ afterEach(() => {
 });
 
 function mount() {
-    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({ "drone:section": "drones" }) } as any);
     model.showCanvas();
     const escaped = { count: 0 };
     const result = render(() => (

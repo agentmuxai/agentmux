@@ -286,6 +286,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18`](SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md) | Spec: one Drone pane: Jobs move into it, and the separate Jobs pane goes away | active | 2026-12-18 |  |
 | [`SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17`](SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md) | SPEC: Channels fully isolated: nothing shared between channels, one explicit import instead | active | 2026-12-17 |  |
 | [`SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17`](SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md) | Spec: a notifications item in the status bar: the history of every toast, and notices raised at start | active | 2026-12-17 |  |
 | [`SPEC_WINDOWS_VAULT_KEY_ONLY_AGENTMUX_CAN_UNLOCK_2026_12_17`](SPEC_WINDOWS_VAULT_KEY_ONLY_AGENTMUX_CAN_UNLOCK_2026_12_17.md) | SPEC: Windows: the Vault key only AgentMux's own signed server can unlock | active | 2026-12-17 |  |

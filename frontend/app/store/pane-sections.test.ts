@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SETTINGS_SECTIONS } from "@/app/view/settings/settings-model";
 import { CONNECTORS_SECTIONS, MEMORY_SECTIONS } from "@/app/store/section-panes";
+import { DRONE_SECTIONS } from "@/app/view/drone/drone-sections";
 import { WARDEN_SECTIONS } from "@/app/view/warden/warden-model";
 import { VAULT_SECTIONS } from "@/app/view/vault/vault-kinds";
 import { AUDIT_SECTIONS } from "@/app/view/audit/audit-sections";
@@ -157,6 +158,7 @@ describe("pane sections", () => {
         const ids = (s: PaneSections) => s.items.map((i) => i.id);
         expect(sdk).toEqual({
             swarm: ids(SWARM_SECTIONS),
+            drone: ids(DRONE_SECTIONS),
             warden: ids(WARDEN_SECTIONS),
             vault: ids(VAULT_SECTIONS),
             connectors: ids(CONNECTORS_SECTIONS),

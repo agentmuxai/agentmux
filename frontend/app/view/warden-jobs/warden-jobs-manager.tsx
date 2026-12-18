@@ -9,10 +9,11 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX 
 
 import { Button, Notice, Pill } from "@/app/element/ui";
 import type { JobView } from "@/types/rpc/JobView";
+import type { JobsListResult } from "@/types/rpc/JobsListResult";
 import { formatTimeAgo } from "@/util/format-time";
 
 import { CloudReporters } from "./cloud-reporters";
-import { costText, describeTrigger, droppedText, failingCount, inWords, runBadge, stateText } from "./jobs-format";
+import { costText, describeAction, describeTrigger, droppedText, failingCount, inWords, runBadge, stateText } from "./jobs-format";
 import { JobEditor, type EditorStart } from "./job-editor";
 import { JobUpdateDiff } from "./job-update-diff";
 import { JobHistory } from "./jobs-history";
@@ -38,14 +39,25 @@ function Strip(props: { job: JobView }): JSX.Element {
     );
 }
 
-function JobRow(props: { job: JobView; now: number; selected: boolean; onOpen: () => void }): JSX.Element {
+function JobRow(props: {
+    job: JobView;
+    now: number;
+    selected: boolean;
+    marked: boolean;
+    setRow: (el: HTMLTableRowElement) => void;
+    onOpen: () => void;
+}): JSX.Element {
     const last = () => props.job.recent[0];
     const state = () => stateText(props.job.state);
     const trigger = () => describeTrigger(props.job);
+    const action = () => describeAction(props.job);
     return (
         <tr
             class="warden-jobs-row"
+            ref={props.setRow}
+            data-job-id={props.job.id}
             data-selected={props.selected ? "true" : undefined}
+            data-marked={props.marked ? "true" : undefined}
             data-failing={props.job.failing ? "true" : undefined}
             tabIndex={0}
             onClick={() => props.onOpen()}
@@ -59,7 +71,7 @@ function JobRow(props: { job: JobView; now: number; selected: boolean; onOpen: (
             <td>
                 <div class="warden-jobs-name">
                     {props.job.name}
-                    <Show when={props.job.source === "drone"}>
+                    <Show when={props.job.action.kind === "drone"}>
                         <Pill>{t("jobs.manager.drone")}</Pill>
                     </Show>
                     <Show when={props.job.cloud}>
@@ -86,16 +98,17 @@ function JobRow(props: { job: JobView; now: number; selected: boolean; onOpen: (
                         )}
                     </Show>
                 </div>
+                <Show when={action()}>{(text) => <div class="warden-jobs-action">{text()}</div>}</Show>
                 <div class="warden-manager-dim">
                     {props.job.owner ? t("jobs.manager.by", { owner: props.job.owner }) : t("jobs.manager.yours")}
                     <Show when={props.job.cloud}>{(c) => ` · ${t("jobs.manager.reportsAs", { reporter: c().reporter })}`}</Show>
                 </div>
             </td>
-            <td {...tip(props.job.expression || undefined)}>
+            <td data-label={t("jobs.manager.colTrigger")} {...tip(props.job.expression || undefined)}>
                 <div>{trigger()}</div>
                 <Show when={props.job.next_run_ms}>{(next) => <div class="warden-manager-dim">{inWords(next(), props.now)}</div>}</Show>
             </td>
-            <td>
+            <td data-label={t("jobs.manager.colLastRun")}>
                 <Show when={last()} fallback={<span class="warden-manager-dim">{t("jobs.manager.neverRun")}</span>}>
                     {(run) => {
                         const b = () => runBadge(run());
@@ -110,14 +123,14 @@ function JobRow(props: { job: JobView; now: number; selected: boolean; onOpen: (
                     }}
                 </Show>
             </td>
-            <td>
+            <td data-label={t("jobs.manager.colRecent")}>
                 <Strip job={props.job} />
             </td>
-            <td class="warden-jobs-num" {...tip("Today, and the last 7 days")}>
+            <td class="warden-jobs-num" data-label={t("jobs.manager.colCost")} {...tip("Today, and the last 7 days")}>
                 {costText(props.job.cost_today_usd, props.job.cost_known)}
                 <span class="warden-manager-dim"> / {costText(props.job.cost_week_usd, props.job.cost_known)}</span>
             </td>
-            <td>
+            <td data-label={t("jobs.manager.colState")}>
                 <Pill tone={state().tone}>{state().label}</Pill>
             </td>
         </tr>
@@ -157,21 +170,83 @@ function Toolbar(props: {
     );
 }
 
-export const WardenJobsManager = (props: {
+interface WardenJobsManagerProps {
     visible?: boolean;
     /** How many jobs are failing, for the pane's title. */
     onFailingCount?: (n: number) => void;
-}): JSX.Element => {
+    /** One-shot job to open (the Drone pane's `drone:job` meta): selected, scrolled to and marked once. */
+    jobRequest?: string | null;
+    /** Called once `jobRequest` has been handled, so the pane can clear its one-shot meta. */
+    onJobRequestShown?: () => void;
+}
+
+/** Follows a pane's one-shot job request (`drone:job`): refreshes the list first (the view may have sat hidden on
+ *  Drones with an old one), then selects, scrolls to and marks that job, or says it is gone and leaves the list as
+ *  it is; then the pane's meta is cleared. */
+function installJobRequest(
+    props: WardenJobsManagerProps,
+    deps: {
+        list: () => JobsListResult | null;
+        refresh: () => Promise<void>;
+        rows: Map<string, HTMLTableRowElement>;
+        select: (id: string) => void;
+        mark: (id: string) => void;
+        note: (text: string | null) => void;
+    }
+): void {
+    let handled: string | null = null;
+    createEffect(() => {
+        const id = props.jobRequest ?? null;
+        if (!id) {
+            handled = null;
+            return;
+        }
+        if (handled === id) return;
+        handled = id;
+        void (async () => {
+            await deps.refresh();
+            if (props.jobRequest !== id) return;
+            const current = deps.list();
+            deps.note(null);
+            if (current?.jobs.some((j) => j.id === id)) {
+                deps.select(id);
+                deps.mark(id);
+                const scroll = () => deps.rows.get(id)?.scrollIntoView?.({ block: "nearest" });
+                if (typeof requestAnimationFrame === "function") requestAnimationFrame(scroll);
+                else setTimeout(scroll, 0);
+            } else {
+                deps.note(t("jobs.manager.jobGone"));
+            }
+            props.onJobRequestShown?.();
+        })();
+    });
+}
+
+async function togglePauseAll(model: JobsModel, paused: boolean, busy: (b: boolean) => void, note: (n: string | null) => void): Promise<void> {
+    busy(true);
+    note(null);
+    try {
+        await model.act({ action: paused ? "resume_all" : "pause_all" });
+    } catch (e) {
+        note(String(e));
+    } finally {
+        busy(false);
+    }
+}
+
+export const WardenJobsManager = (props: WardenJobsManagerProps): JSX.Element => {
     const model = new JobsModel();
     onCleanup(() => model.stop());
     createEffect(() => model.setVisible(props.visible ?? true));
 
     const [selected, setSelected] = createSignal<string | null>(null);
+    const [marked, setMarked] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal(false);
     const [note, setNote] = createSignal<string | null>(null);
     const [editor, setEditor] = createSignal<EditorStart | null>(null);
     const [updating, setUpdating] = createSignal<string | null>(null);
     const [reportersOpen, setReportersOpen] = createSignal(false);
+    const rowEls = new Map<string, HTMLTableRowElement>();
 
     const list = model.list;
     const jobs = createMemo(() => list()?.jobs ?? []);
@@ -184,17 +259,7 @@ export const WardenJobsManager = (props: {
     };
     createEffect(() => props.onFailingCount?.(failingCount(jobs())));
 
-    const togglePauseAll = async () => {
-        setBusy(true);
-        setNote(null);
-        try {
-            await model.act({ action: pausedAll() ? "resume_all" : "pause_all" });
-        } catch (e) {
-            setNote(String(e));
-        } finally {
-            setBusy(false);
-        }
-    };
+    installJobRequest(props, { list, refresh: () => model.refresh(), rows: rowEls, select: setSelected, mark: setMarked, note: setNote });
 
     return (
         <div class="warden-manager-body warden-jobs">
@@ -203,7 +268,7 @@ export const WardenJobsManager = (props: {
                 busy={busy()}
                 onNew={() => openEditor({ mode: "new" })}
                 onReporters={() => setReportersOpen(!reportersOpen())}
-                onTogglePause={() => void togglePauseAll()}
+                onTogglePause={() => void togglePauseAll(model, pausedAll() != null, setBusy, setNote)}
             />
             {/* keyed: opening Edit on another job starts a fresh editor. */}
             <Show when={editor()} keyed>
@@ -262,7 +327,12 @@ export const WardenJobsManager = (props: {
                                     job={job}
                                     now={now()}
                                     selected={selected() === job.id}
-                                    onOpen={() => setSelected(selected() === job.id ? null : job.id)}
+                                    marked={marked() === job.id}
+                                    setRow={(el) => rowEls.set(job.id, el)}
+                                    onOpen={() => {
+                                        setMarked(null);
+                                        setSelected(selected() === job.id ? null : job.id);
+                                    }}
                                 />
                             )}
                         </For>

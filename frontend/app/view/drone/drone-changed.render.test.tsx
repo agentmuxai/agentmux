@@ -68,7 +68,7 @@ beforeEach(async () => {
     current = drone("Mine");
     rpc.state.mockImplementation(async () => ({ revision, saved_by: "agent:opaz", saved_at: 1 }));
     rpc.get.mockImplementation(async () => current);
-    model = new DroneViewModel({ blockId: "drone-changed-render-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-changed-render-block", meta: () => ({ "drone:section": "drones" }) } as any);
     await flush();
     await model.openDrone("d1");
     await flush();

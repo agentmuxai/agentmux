@@ -170,7 +170,9 @@ export function TabbedPane<T extends string>(props: TabbedPaneProps<T>): JSX.Ele
         // jsdom (unit tests) has no ResizeObserver; labels are the default.
         if (!root || typeof ResizeObserver === "undefined") return;
         const observer = new ResizeObserver((entries) => {
-            const width = entries[entries.length - 1].contentRect.width;
+            const entry = entries[entries.length - 1];
+            if (!entry) return;
+            const width = entry.contentRect.width;
             setLayout(tabbedPaneLayout(width, props.items.length, props.labelsFrom ?? labelsWidthOf(props.items)));
         });
         observer.observe(root);
