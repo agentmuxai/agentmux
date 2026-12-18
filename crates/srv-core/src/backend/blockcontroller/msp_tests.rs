@@ -835,3 +835,25 @@ fn a_model_given_while_the_agent_runs_moves_the_open_session_and_the_next_start(
     assert_eq!(idle.switch_model("muse-spark-1.3"), None, "no session yet: the next start asks for it");
     assert_eq!(idle.chosen_model.as_deref(), Some("muse-spark-1.3"));
 }
+
+#[test]
+fn a_model_given_while_the_session_is_starting_is_set_once_it_opens() {
+    let mut s = MspSession::new();
+    let init = s.begin("C:/a".into(), Map::new(), None);
+    s.chosen_model = Some("muse-wonder-1.0".to_string());
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    let start = parse(&fx.send[1]);
+    assert_eq!(start["params"]["modelId"], "muse-wonder-1.0");
+    assert_eq!(s.switch_model("muse-spark-1.3"), None, "no session is open yet");
+    s.prompt("hi").unwrap();
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "result": {"session": {"sessionId": "s1"}}}));
+    assert_eq!(methods(&fx), ["session/setModel", "turn/start", "model/list"]);
+    assert_eq!(parse(&fx.send[0])["params"]["model"]["modelId"], "muse-spark-1.3");
+}
+
+#[test]
+fn a_session_started_on_the_model_asked_for_is_not_set_again() {
+    let (mut s, start) = given_model("muse-spark-1.3", None);
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "result": {"session": {"sessionId": "s1"}}}));
+    assert_eq!(methods(&fx), ["model/list"]);
+}

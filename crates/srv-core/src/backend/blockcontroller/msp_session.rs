@@ -95,6 +95,8 @@ pub(super) struct MspSession {
     /// The model the agent was given (a Muse catalog id), asked for in `session/start` and set again on a resumed session; the
     /// host's own default when none. Set by the controller after `begin`.
     pub(super) chosen_model: Option<String>,
+    /// The model the `session/start` in flight asked for: a model given while it is in flight is set once the session opens.
+    asked_model: Option<String>,
     /// The `model/list` in flight.
     model_list_req: Option<u64>,
 }
@@ -120,6 +122,7 @@ impl MspSession {
             decided: HashSet::new(),
             host_has_ours: false,
             chosen_model: None,
+            asked_model: None,
             model_list_req: None,
         }
     }
@@ -178,6 +181,7 @@ impl MspSession {
         let id = self.id();
         self.session_req = Some((id, resume));
         let resume_id = if resume { self.resume.clone() } else { None };
+        self.asked_model = if resume { None } else { self.chosen_model.clone() };
         let (method, params) = proto::session_request(resume_id.as_deref(), &self.cwd, &self.mcp_servers, self.chosen_model.as_deref());
         proto::request(id, method, params)
     }
@@ -426,10 +430,11 @@ impl MspSession {
         }
     }
 
-    /// A resumed session is moved to the chosen model (a start was asked for it, and a resume takes none). Sent before a waiting
+    /// A resumed session is moved to the chosen model (a resume takes none), and so is a new one when the model changed while its
+    /// start was in flight. Sent before a waiting
     /// message's turn, so that turn runs on the model.
     fn move_to_chosen_model(&mut self, sid: &str, was_resume: bool, fx: &mut Effects) {
-        let Some(model) = self.chosen_model.clone().filter(|_| was_resume) else { return };
+        let Some(model) = self.chosen_model.clone().filter(|m| was_resume || self.asked_model.as_deref() != Some(m.as_str())) else { return };
         let id = self.id();
         self.quiet.insert(id);
         fx.send.push(proto::request(id, "session/setModel", proto::set_model_params(sid, &model)));

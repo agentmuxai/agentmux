@@ -48,7 +48,12 @@ pub(super) fn pick(state: &AppState, agent: &AgentDefinition, model: Option<&str
     for pane in &panes {
         let mut runtime = pane.meta.get("agent:runtime").and_then(Value::as_object).cloned().unwrap_or_default();
         runtime.insert("model".to_string(), json!(model));
-        let updates = vec![("agent:runtime", Value::Object(runtime))];
+        let mut updates = vec![("agent:runtime", Value::Object(runtime))];
+        // The pane's own saved pick outranks the runtime at launch (`chosen_model`): it moves with it.
+        if let Some(mut choice) = pane.meta.get(crate::backend::harness_options::CHOICE_META_KEY).and_then(Value::as_object).cloned() {
+            choice.insert("model".to_string(), json!(model));
+            updates.push((crate::backend::harness_options::CHOICE_META_KEY, Value::Object(choice)));
+        }
         crate::server::prep::set_block_meta(state, &[pane.oid.as_str()], &updates);
     }
     state
