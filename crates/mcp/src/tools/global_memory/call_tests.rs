@@ -20,8 +20,25 @@ struct Case {
 
 fn cases() -> Vec<Case> {
     let c = |tool, args, reply, path, sent, says| Case { tool, args, reply, path, sent, says };
+    let many: Vec<Value> = (0..21).map(|i| json!({ "id": format!("e{i}") })).collect();
     vec![
         c("GlobalMemoryList", json!({}), json!({ "entries": [{ "id": "e1" }] }), "/api/v1/agent/globalmemory/list", json!({}), &["\"id\": \"e1\""]),
+        c(
+            "GlobalMemoryList",
+            json!({ "query": "billing", "since": 1_797_000_000_000_i64, "limit": 5 }),
+            json!({ "entries": [{ "id": "e1" }] }),
+            "/api/v1/agent/globalmemory/list?query=billing&since=1797000000000&limit=5",
+            json!({}),
+            &["\"id\": \"e1\""],
+        ),
+        c(
+            "GlobalMemoryList",
+            json!({}),
+            json!({ "entries": many }),
+            "/api/v1/agent/globalmemory/list",
+            json!({}),
+            &["21 entries; narrow with query or since"],
+        ),
         c(
             "GlobalMemoryRead",
             json!({ "id": "e1" }),
