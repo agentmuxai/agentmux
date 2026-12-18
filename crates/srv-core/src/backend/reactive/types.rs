@@ -251,6 +251,10 @@ pub struct InjectionRequest {
     /// `#[serde(skip)]` both ways, so it never rides a hop and a body can never set it.
     #[serde(skip)]
     pub unproven: bool,
+    /// Server-set only: why this machine will not forward the message (the outbox of unanswered Jekt messages is full). The forward answers
+    /// with it as a refusal. `#[serde(skip)]` both ways, so it never rides a hop.
+    #[serde(skip)]
+    pub refuse: Option<String>,
     /// Identity M4d-6: the UID a LAN v2 signature proved under the answering
     /// peer's pinned key (`server/reactive/lan_v2.rs`). Claimed by that LAN
     /// path only, never verified attribution; `#[serde(skip)]` like

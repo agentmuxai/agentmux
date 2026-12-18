@@ -20,7 +20,7 @@ use super::{now_unix_secs, replay, InjectionRequest};
 const POLL: Duration = Duration::from_millis(100);
 /// Messages waiting in one conversation at most (section 5.3): a message past that is delivered as it came, with no `ORDER`.
 const MAX_WAITING: usize = 64;
-/// Conversations kept at most; the idle ones go first.
+/// Conversations kept at most; the idle ones go first, and a new one past the limit takes no place in the order.
 const MAX_CONVERSATIONS: usize = 10_000;
 /// A conversation with nothing waiting that has been idle this long can be dropped when the book is full.
 const IDLE_DROP_SECS: i64 = 2 * 3600;
@@ -57,17 +57,30 @@ impl Conv {
 }
 
 /// The conversations this machine orders.
-#[derive(Default)]
 struct Book {
     conversations: HashMap<Conversation, Conv>,
+    max_conversations: usize,
+}
+
+impl Default for Book {
+    fn default() -> Book {
+        Book::with_limit(MAX_CONVERSATIONS)
+    }
 }
 
 impl Book {
-    /// A first copy of the message numbered `seq` arrived. False when its conversation already has as many waiting as it may: the
-    /// message then takes no place in the order.
+    fn with_limit(max_conversations: usize) -> Book {
+        Book { conversations: HashMap::new(), max_conversations }
+    }
+
+    /// A first copy of the message numbered `seq` arrived. False when its conversation already has as many waiting as it may, or when it
+    /// is a new conversation and the book is full: the message then takes no place in the order.
     fn arrive(&mut self, conversation: &Conversation, seq: u64, now: i64, wait_secs: i64) -> bool {
-        if self.conversations.len() >= MAX_CONVERSATIONS && !self.conversations.contains_key(conversation) {
+        if self.conversations.len() >= self.max_conversations && !self.conversations.contains_key(conversation) {
             self.conversations.retain(|_, c| !c.queue.is_empty() || !c.tracker.waiting().is_empty() || now - c.last_seen < IDLE_DROP_SECS);
+            if self.conversations.len() >= self.max_conversations {
+                return false;
+            }
         }
         let conv = self.conversations.entry(conversation.clone()).or_default();
         if conv.tracker.waiting().len() >= MAX_WAITING {
@@ -124,14 +137,32 @@ fn wait_secs() -> i64 {
     DEFAULT_WAIT_SECS
 }
 
+/// Whether a message signed to expire at `expires` is past it at `now` (part 1, section 7.1: never delivered after its `expires`).
+fn expired(expires: Option<i64>, now: i64) -> bool {
+    expires.is_some_and(|at| at <= now)
+}
+
+/// The answer for a message that expired while it waited for its turn.
+fn expired_answer(req: &InjectionRequest) -> serde_json::Value {
+    serde_json::json!({
+        "success": false,
+        "refused": true,
+        "refused_reason": "jekt_v2_expired",
+        "request_id": req.request_id.clone().unwrap_or_default(),
+        "error": "refused: the message expired while it waited for the messages before it",
+        "timestamp": agentmux_common::time::now_ms_u64(),
+    })
+}
+
 /// The message in `req` takes its turn in its conversation (section 5.3). One with no `seq` goes at once. The turn is kept by `replay`,
-/// the claim on the message, until the message has been delivered, so the ones that follow it are delivered after it.
-pub(super) async fn take_turn(req: &mut InjectionRequest, replay: &mut replay::Reservation) {
-    let Some((conversation, seq)) = req.v2.as_ref().and_then(|d| d.order.as_deref()).map(|o| (o.conversation.clone(), o.seq)) else { return };
+/// the claim on the message, until the message has been delivered, so the ones that follow it are delivered after it. `Some` is the answer
+/// for a message that expired while it waited.
+pub(super) async fn take_turn(req: &mut InjectionRequest, replay: &mut replay::Reservation) -> Option<serde_json::Value> {
+    let (conversation, seq) = req.v2.as_ref().and_then(|d| d.order.as_deref()).map(|o| (o.conversation.clone(), o.seq))?;
     let started = now_unix_secs();
     if !book().arrive(&conversation, seq, started, wait_secs()) {
         tracing::warn!(seq, "a conversation has as many messages waiting for their turn as it may: the message is delivered as it came");
-        return;
+        return None;
     }
     let turn = Turn { conversation: conversation.clone(), seq };
     let order = loop {
@@ -142,14 +173,18 @@ pub(super) async fn take_turn(req: &mut InjectionRequest, replay: &mut replay::R
         // The wait of the tracker ends by itself; this only keeps a mistake from holding a message for good.
         if now - started > MAX_WAIT_SECS + 5 {
             tracing::warn!(seq, "a message waited past the longest order wait: it is delivered as it came");
-            return;
+            return None;
         }
         tokio::time::sleep(POLL).await;
     };
+    if expired(req.v2.as_ref().and_then(|d| d.expires), now_unix_secs()) {
+        return Some(expired_answer(req)); // the turn is given up with `turn`
+    }
     if let Some(ordered) = req.v2.as_mut().and_then(|d| d.order.as_deref_mut()) {
         ordered.shown = Some(order.marker());
     }
     replay.keep(Box::new(turn));
+    None
 }
 
 #[cfg(test)]
