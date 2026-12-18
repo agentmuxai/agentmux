@@ -10,6 +10,7 @@
 import { snapshot as snapshotLayout, type LayoutView } from "@/app/store/agent-pane-layout-store";
 import { onCleanup, type Accessor } from "solid-js";
 import { scrollTranscriptTo } from "../scroll/one-way-flow";
+import { scrollPreviewTo } from "../scroll/preview-follow";
 import { createNodeSettler, type NodeSettler } from "../scroll/settle-on-node";
 import { findRangeAt } from "../search/search-highlights";
 
@@ -86,8 +87,8 @@ export function clippedScroller(range: Range, row: HTMLElement): HTMLElement | n
 
 /**
  * Bring a clipped occurrence into view inside its own scroll container(s) before the transcript aims at it, so the
- * match is visible inside the preview rather than clipped, and the outer aim lands on the row holding it. Writes the
- * inner box's scrollTop directly (not the transcript's); the transcript scroll still goes through scrollTranscriptTo.
+ * match is visible inside the preview rather than clipped, and the outer aim lands on the row holding it. The inner
+ * preview box is moved through scrollPreviewTo; the transcript scroll still goes through scrollTranscriptTo.
  */
 export function revealClippedRange(range: Range, row: HTMLElement, zoom: number): void {
     for (let pass = 0; pass < 4; pass++) {
@@ -95,7 +96,7 @@ export function revealClippedRange(range: Range, row: HTMLElement, zoom: number)
         if (!scroller) return;
         const top = scrollTopForRange(scroller, range, zoom);
         if (Math.abs(top - scroller.scrollTop) < 0.5) return;
-        scroller.scrollTop = top;
+        scrollPreviewTo(scroller, top);
     }
 }
 

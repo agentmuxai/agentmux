@@ -58,6 +58,15 @@ export interface PreviewFollowOptions {
 const logLine = (tag: string, change: string, cause: string, detail?: string): void =>
     console.info("[scroll-follow]", `tool=${tag}`, `${change} cause=${cause}${detail ? ` ${detail}` : ""}`);
 
+/**
+ * Move a tool preview box to `top` (unzoomed CSS px), e.g. to reveal a search occurrence inside its clipped content.
+ * Previews own their boxes' scrollTop writes (EXEMPT in check-transcript-scroll-writers.mjs); the transcript's writer
+ * is scroll/one-way-flow.ts.
+ */
+export function scrollPreviewTo(el: HTMLElement, top: number): void {
+    el.scrollTop = top;
+}
+
 /** The preview's FOLLOWING / DETACHED is the shared reducer's. */
 export function createPreviewFollow(opts: PreviewFollowOptions): PreviewFollow {
     let initial = opts.following;
