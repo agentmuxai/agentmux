@@ -478,7 +478,6 @@ impl Store {
     /// Finished tasks (done, cancelled, failed) last changed before the `(before_ms, before_id)` cursor (or before
     /// `before_ms` when no id is given), newest first, at most `limit`; the bool says whether older finished tasks
     /// remain after this page. The tie-breaker on `id` means rows sharing one millisecond are paged, never skipped.
-    #[allow(clippy::too_many_arguments)]
     pub fn work_board_finished_before(
         &self,
         board_id: Option<&str>,

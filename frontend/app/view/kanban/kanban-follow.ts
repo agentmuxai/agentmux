@@ -56,6 +56,7 @@ let stale = false;
 const [finishedMore, setFinishedMore] = createSignal(false);
 let loadingOlder = false;
 
+const FINISHED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const isFinishedState = (state: string): boolean => state === "done" || state === "cancelled" || state === "failed";
 
 /** Merge an incremental or older-finished-page answer into the board already held. `stamp` is kept on a page so a
@@ -88,16 +89,15 @@ async function read(): Promise<void> {
         const since = latest?.stamp ?? 0;
         let answer = await RpcApi.KanbanListCommand(TabRpcClient, since > 0 ? { board: "all", since } : { board: "all" });
         let board = latest && answer.partial ? mergeBoard(latest, answer) : answer;
-        // A delta cannot name a purged task: when the merged count differs from srv's full count, resync once.
-        if (
-            latest &&
-            answer.partial &&
-            answer.page == null &&
-            answer.task_total != null &&
-            board.tasks.length !== answer.task_total
-        ) {
-            answer = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all" });
-            board = answer;
+        // A delta cannot name a purged task: compare only the tasks in the server's live window (open, or finished
+        // within the 7-day window), so paged-in older finished rows never look like a deletion.
+        if (latest && answer.partial && answer.page == null && answer.task_total != null) {
+            const cutoff = answer.now - FINISHED_WINDOW_MS;
+            const heldInWindow = board.tasks.filter((t) => !isFinishedState(t.state) || t.updated_at >= cutoff).length;
+            if (heldInWindow !== answer.task_total) {
+                answer = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all" });
+                board = answer;
+            }
         }
         latest = board;
         setFinishedMore(board.finished_more === true);

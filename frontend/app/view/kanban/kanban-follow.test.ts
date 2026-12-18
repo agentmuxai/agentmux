@@ -376,6 +376,32 @@ describe("the one follower of the board", () => {
         stop();
     });
 
+    it("does not treat paged-in older finished tasks as a deletion on the next delta", async () => {
+        const now = 1_000_000_000_000;
+        const full = {
+            tasks: [{ id: "open", title: "Open", state: "open", updated_at: now - 10, v: "1" }],
+            agents: [], stamp: 10, now, finished_more: true,
+        } as unknown as KanbanBoard;
+        const page = {
+            tasks: [{ id: "old", title: "Old", state: "done", updated_at: 50, v: "1" }],
+            agents: [], stamp: now, now, partial: true, page: "finished", finished_more: false,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [], stamp: 20, now, partial: true, finished_more: null, task_total: 1,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(full).mockResolvedValueOnce(page).mockResolvedValueOnce(delta);
+        const stop = followBoard({ onBoard: () => {} });
+        await settle();
+        await loadOlderFinished(25);
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + MIN_GAP_MS);
+        await settle();
+        expect(h.list).toHaveBeenCalledTimes(3);
+        expect(h.list).toHaveBeenNthCalledWith(3, {}, { board: "all", since: 10 });
+        stop();
+    });
+
     it("keeps an unchanged task object when merging a delta and replaces one with a new version", () => {
         const prev = board(1);
         prev.stamp = 5;

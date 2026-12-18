@@ -160,7 +160,7 @@ impl Store {
         }
         for m in moves {
             take_from(&tx, &m.from, m.calls, &m.buckets)?;
-            touch_board(&tx, &m.from.work_id, m.at)?;
+            touch_board(&tx, &m.from.work_id, agentmux_common::time::now_ms())?;
             upsert(&tx, &SpendAdd { key: m.to.clone(), calls: m.calls, buckets: m.buckets, at: m.at })?;
         }
         for c in calls {
@@ -210,7 +210,8 @@ fn upsert(tx: &rusqlite::Transaction, add: &SpendAdd) -> Result<(), StoreError> 
     let k = &add.key;
     let [a, b, c, d, e, f] = counter_values(&add.buckets);
     tx.execute(&sql, params![k.work_id, k.stage, k.agent, k.host, k.provider, k.model, k.cause, k.basis, add.calls as i64, a, b, c, d, e, f, add.at])?;
-    touch_board(tx, &k.work_id, add.at)?;
+    // Mark it changed at the write time, not the call's line time: a late flush must not land behind `since`.
+    touch_board(tx, &k.work_id, agentmux_common::time::now_ms())?;
     Ok(())
 }
 
