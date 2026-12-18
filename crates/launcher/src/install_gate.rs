@@ -75,6 +75,66 @@ pub(crate) fn repair_message(missing: &Path, installer: Option<&Path>) -> String
     body
 }
 
+/// Show the repair notice where a desktop launch can see it: a native dialog (Windows MessageBoxW, macOS
+/// osascript alert, Linux zenity/kdialog or a notification), falling back to standard error when none is available.
+fn show_repair_notice(title: &str, body: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        crate::show_fatal_dialog(title, body);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let shown = std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                "on run argv",
+                "-e",
+                "display alert (item 1 of argv) message (item 2 of argv) as critical buttons {\"OK\"} default button \"OK\"",
+                "-e",
+                "end run",
+            ])
+            .arg(title)
+            .arg(body)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if !shown {
+            eprintln!("{title}\n\n{body}");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let zenity_title = format!("--title={title}");
+        let zenity_text = format!("--text={}", crate::upgrade_linux::pango_escape(body));
+        let dialogs: [(&str, Vec<&str>); 2] = [
+            ("zenity", vec!["--error", &zenity_title, &zenity_text, "--width=460"]),
+            ("kdialog", vec!["--title", title, "--error", body]),
+        ];
+        for (program, args) in dialogs {
+            let mut cmd = std::process::Command::new(program);
+            cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+            match cmd.status() {
+                Ok(_) => return,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => break,
+            }
+        }
+        let notified = std::process::Command::new("notify-send")
+            .args(["--app-name=AgentMux", "--urgency=critical", "--icon=dialog-error", title, body])
+            .stdin(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !notified {
+            eprintln!("{title}\n\n{body}");
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = title;
+        eprintln!("{body}");
+    }
+}
+
 /// Check the packaged install before the supervisor spawns srv and the host. Returns the launcher's exit code when the
 /// install is incomplete and starting the host must not happen.
 pub(crate) fn check_before_start(real_exe: &Path, exe_dir: &Path, version: &str) -> Option<i32> {
@@ -89,7 +149,7 @@ pub(crate) fn check_before_start(real_exe: &Path, exe_dir: &Path, version: &str)
     if let Some(path) = installer.as_deref() {
         crate::logging::log(&format!("repair: run the staged installer again: {}", path.display()));
     }
-    crate::show_fatal_dialog("AgentMux — install incomplete", &body);
+    show_repair_notice("AgentMux — install incomplete", &body);
     Some(1)
 }
 
