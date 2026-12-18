@@ -300,6 +300,8 @@ impl<'a> Tiers<'a> {
         let candidates = state.lan_discovery.find_agent_all(&req.target_agent, &state.http_client).await;
         // This machine's own refusal to send to a copy it is not paired with: the answer if no other copy takes the message.
         let mut unpaired = None;
+        // The answer if no copy takes a message that asks for a sensitive action as an envelope: it is never sent to one as words.
+        let mut action_refused = None;
         for (peer_url, peer_auth_key) in candidates {
             match crate::server::jekt_files::lan_peer_takes(
                 &state.http_client,
@@ -318,7 +320,12 @@ impl<'a> Tiers<'a> {
             let enveloped = Box::pin(lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key)).await;
             let quote_left_off = crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX);
             if crate::backend::jekt_v2::Terms::of(req).action.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX) {
-                return Some(refused_answer(req, "that machine takes messages only as version 1 words, and a message that asks for a `sensitive_action` goes only as a signed Jekt v2 envelope; nothing was sent".to_string()));
+                // This machine's own reason, when it refused to make the envelope; else that copy only takes words, and the next may not.
+                if let Some(why) = lan_v2::refused_forward(&enveloped) {
+                    return Some(lan_v2::refusal(req, &why));
+                }
+                action_refused.get_or_insert_with(|| refused_answer(req, "that machine takes messages only as version 1 words, and a message that asks for a `sensitive_action` goes only as a signed Jekt v2 envelope; nothing was sent".to_string()));
+                continue;
             }
             let lan_forwarded = lan_v2::sign_and_log(&state.mstore, caller_uid, enveloped, &peer_url);
             let outcome = forward_inject_to_peer(
@@ -372,7 +379,7 @@ impl<'a> Tiers<'a> {
                 ForwardOutcome::Inconclusive => self.candidate_seen = true,
             }
         }
-        unpaired
+        unpaired.or(action_refused)
     }
 
     /// The holds for a message to another machine's agent, before the relay and the hold for an absent local agent: a peer that
