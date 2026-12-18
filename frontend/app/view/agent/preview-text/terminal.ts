@@ -28,16 +28,36 @@ const ECHOED_CURSOR_REPORT_RE = /^(?:\^\[\[\d+;\d+R)+/;
 /** Characters that need the full decoder; text without any is split as is. */
 const NEEDS_DECODE_RE = /[\x00-\x08\x0b-\x1f\x7f\t]/;
 
+/**
+ * The largest column a cursor-position escape (`ESC[nG`) may move to, and the default cell budget: an escape like
+ * `ESC[1000000G` would otherwise fill a million cells from eleven characters, freezing or exhausting the pane.
+ * The search index passes its own smaller budget (the row's remaining cap).
+ */
+export const MAX_TERMINAL_COLUMNS = 10_000;
+export const MAX_TERMINAL_CELLS = 1_000_000;
+
 interface Cell {
     ch: string;
     classes: string;
 }
 
-/** Decode `text` into lines. `tabWidth` is in columns. */
-export function decodeTerminal(text: string, tabWidth: number): PreviewLine[] {
+/**
+ * Decode `text` into lines. `tabWidth` is in columns. At most `maxCells` visible cells are built across all lines
+ * (plain text included); a text or cursor move that would need more is clipped rather than grown.
+ */
+export function decodeTerminal(text: string, tabWidth: number, maxCells: number = MAX_TERMINAL_CELLS): PreviewLine[] {
     const src = text.replace(ECHOED_CURSOR_REPORT_RE, "");
+    const budget = Number.isFinite(maxCells) ? Math.max(0, Math.floor(maxCells)) : MAX_TERMINAL_CELLS;
     // Fast path: plain text, the common case for tool output.
-    if (!NEEDS_DECODE_RE.test(src)) return src.split("\n").map((line) => ({ text: line }));
+    if (!NEEDS_DECODE_RE.test(src)) {
+        if (src.length <= budget) return src.split("\n").map((line) => ({ text: line }));
+        let left = budget;
+        return src.split("\n").map((line) => {
+            const text = line.length <= left ? line : line.slice(0, Math.max(0, left));
+            left -= text.length;
+            return { text };
+        });
+    }
 
     const lines: PreviewLine[] = [];
     const state: AnsiState = makeInitialState();
@@ -45,10 +65,24 @@ export function decodeTerminal(text: string, tabWidth: number): PreviewLine[] {
     let cells: Cell[] = [];
     let col = 0;
     let colored = false;
+    let totalCells = 0;
 
-    const put = (ch: string) => {
-        while (cells.length < col) cells.push({ ch: " ", classes: "" });
-        cells[col] = { ch, classes };
+    const put = (ch: string): void => {
+        if (col >= budget) return;
+        if (cells.length < col) {
+            while (cells.length < col && totalCells < budget) {
+                cells.push({ ch: " ", classes: "" });
+                totalCells++;
+            }
+            if (cells.length < col) return;
+        }
+        if (cells.length === col) {
+            if (totalCells >= budget) return;
+            cells.push({ ch, classes });
+            totalCells++;
+        } else {
+            cells[col] = { ch, classes };
+        }
         if (classes) colored = true;
         col++;
     };
@@ -79,10 +113,18 @@ export function decodeTerminal(text: string, tabWidth: number): PreviewLine[] {
                     classes = stateToClasses(state);
                 } else if (final === "K") {
                     const mode = params === "" ? 0 : Number(params);
-                    if (mode === 0) cells.length = Math.min(cells.length, col);
-                    else if (mode === 2) cells = [];
+                    if (mode === 0) {
+                        const keep = Math.min(cells.length, col);
+                        totalCells -= cells.length - keep;
+                        cells.length = keep;
+                    } else if (mode === 2) {
+                        totalCells -= cells.length;
+                        cells = [];
+                    }
                 } else if (final === "G") {
-                    col = Math.max(0, (params === "" ? 1 : Number(params)) - 1);
+                    const n = params === "" ? 1 : Number(params);
+                    const target = Number.isFinite(n) ? n : MAX_TERMINAL_COLUMNS;
+                    col = Math.max(0, Math.min(target, MAX_TERMINAL_COLUMNS, budget) - 1);
                 }
             });
         } else if (ch < " " || ch === "\x7f") {

@@ -47,7 +47,7 @@ function terminalDisplayText(value: string, room: number): string {
     if (!NEEDS_TERMINAL_DECODE.test(capped) && !ECHOED_CURSOR_REPLY.test(capped)) {
         return capped.length > room ? capped.slice(0, room) : capped;
     }
-    return decodeTerminal(capped, OUTPUT_TAB_WIDTH)
+    return decodeTerminal(capped, OUTPUT_TAB_WIDTH, room)
         .map((line) => line.text)
         .join("\n");
 }
