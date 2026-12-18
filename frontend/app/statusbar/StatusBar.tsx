@@ -25,6 +25,7 @@ import { useSummary } from "./use-summary";
 import { sharedUiBusyAlert } from "./ui-busy";
 import { ambientFailingCount } from "@/app/store/ambient-health";
 import { barOverrun, FIT_TIERS, NOTIFICATIONS_ID, slotDropAt, type DropAt } from "./status-bar-fit";
+import { openNotices } from "@/app/notification/notices";
 import { historyBadge } from "./notification-history-view";
 import { NotificationsStatus } from "./NotificationsStatus";
 import { useRowEdges } from "./status-bar-row-edges";
@@ -224,7 +225,7 @@ const StatusBar = (): JSX.Element => {
                 ambientFailingCount() > 0,
                 busyAlert(),
                 dreamsPulse().retiring > 0,
-                historyBadge().unread > 0
+                historyBadge().unread + openNotices().length > 0
             )}
         >
             <Show when={separated}>

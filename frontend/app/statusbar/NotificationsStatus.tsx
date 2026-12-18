@@ -7,8 +7,9 @@
  * amber for an unread warning. It never asks for attention itself: no sound, no motion, no toast. A narrow bar keeps it while
  * anything is unread (`slotDropAt`).
  */
-import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
+import { noticePanelRequest, openNotices } from "@/app/notification/notices";
 import { badgeText, historyBadge, startHistoryBadge } from "./notification-history-view";
 import { NotificationsPanel } from "./NotificationsPanel";
 import { StatusChip } from "./StatusChip";
@@ -21,6 +22,8 @@ export function notificationsTip(unread: number): string {
 export const NotificationsStatus = (): JSX.Element => {
     onMount(startHistoryBadge);
     const [open, setOpen] = createSignal(false);
+    // The toast at start has a button that opens the list.
+    createEffect(on(noticePanelRequest, (_, before) => before !== undefined && setOpen(true)));
     let root: HTMLSpanElement | undefined;
     // A narrow bar can hide the item while its panel is open; the panel has no anchor then and would jump to a corner.
     const watchAnchor = (el: HTMLSpanElement) => {
@@ -32,7 +35,8 @@ export const NotificationsStatus = (): JSX.Element => {
         watch.observe(el);
         onCleanup(() => watch.disconnect());
     };
-    const unread = () => historyBadge().unread;
+    // What waits for the person: the toasts not yet seen, and the notices to review.
+    const unread = () => historyBadge().unread + openNotices().length;
     return (
         <span ref={watchAnchor} class="status-notifications-anchor">
             <StatusChip

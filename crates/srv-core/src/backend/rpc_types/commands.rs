@@ -1084,6 +1084,8 @@ pub const COMMAND_NOTIFICATIONS_LIST: &str = "notifications.list";
 pub const COMMAND_NOTIFICATIONS_MARK_READ: &str = "notifications.mark_read";
 pub const COMMAND_NOTIFICATIONS_REMOVE: &str = "notifications.remove";
 pub const COMMAND_NOTIFICATIONS_CLEAR: &str = "notifications.clear";
+pub const COMMAND_NOTIFICATIONS_NOTICES: &str = "notifications.notices";
+pub const COMMAND_NOTIFICATIONS_NOTICE_SET: &str = "notifications.notice_set";
 
 // ---- Client type constants ----
 

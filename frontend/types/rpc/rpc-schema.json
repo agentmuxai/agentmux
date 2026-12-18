@@ -7389,6 +7389,44 @@
     }
   },
   {
+    "command": "notifications.notice_set",
+    "request": "agentmux_srv_core::backend::rpc_types::notifications::CommandNoticeSetData",
+    "requestName": "CommandNoticeSetData",
+    "requestTs": {
+      "imports": [
+        "CommandNoticeSetData"
+      ],
+      "name": "CommandNoticeSetData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NoticeSetResult",
+    "responseName": "NoticeSetResult",
+    "responseTs": {
+      "imports": [
+        "NoticeSetResult"
+      ],
+      "name": "NoticeSetResult"
+    }
+  },
+  {
+    "command": "notifications.notices",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NoticesResult",
+    "responseName": "NoticesResult",
+    "responseTs": {
+      "imports": [
+        "NoticesResult"
+      ],
+      "name": "NoticesResult"
+    }
+  },
+  {
     "command": "notifications.record",
     "request": "agentmux_srv_core::backend::rpc_types::notifications::NotificationRow",
     "requestName": "NotificationRow",
