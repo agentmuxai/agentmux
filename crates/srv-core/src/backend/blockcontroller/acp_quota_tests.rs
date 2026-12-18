@@ -194,6 +194,10 @@ impl Pane {
 
     /// The clock runs past the longest wait, so a prompt srv held back for a busy provider goes out.
     async fn past_the_wait(&self) {
+        // The waiting task starts its sleep when it is first polled: let it, then run the clock past it.
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
         tokio::time::advance(std::time::Duration::from_secs(900)).await;
         for _ in 0..5 {
             tokio::task::yield_now().await;
