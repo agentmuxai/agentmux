@@ -65,7 +65,7 @@ export function hasUploadsPower(powers: readonly string[] | undefined): boolean 
 }
 
 /** A power beyond clicks, as a chip on the Auto-approve strip: a short name, and what it lets the agent do in full. */
-export interface PowerChip {
+interface PowerChip {
     label: string;
     tip: string;
 }

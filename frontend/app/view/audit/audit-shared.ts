@@ -111,7 +111,7 @@ export function pageEntries(res: AuditQueryResult): AuditEntry[] {
 }
 
 /** The entries that came from one channel, in the order of the list. */
-export interface AuditSection {
+interface AuditSection {
     key: string;
     /** "host · channel · version", as far as the entries say. */
     label: string;

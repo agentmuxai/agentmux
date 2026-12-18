@@ -22,7 +22,7 @@ export const MATCH_MS = 2000;
 /** How long after it played a sound is still "the last sound". */
 const LAST_SOUND_MS = 60_000;
 
-export type RowSound = PlayedSound["event"];
+type RowSound = PlayedSound["event"];
 
 /** The sound a row makes when sounds are on: the same mapping the sound service uses, one place for the Audit. */
 export function soundFor(entry: AuditEntry): RowSound | null {
@@ -78,7 +78,7 @@ function clipSoundWhat(s: string, max = SOUND_WHAT_MAX): string {
     return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 }
 
-export interface SoundLine {
+interface SoundLine {
     /** The agent, when it is known. */
     name?: string;
     /** What the call was about, short. */

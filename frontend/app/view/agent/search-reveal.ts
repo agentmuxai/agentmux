@@ -12,7 +12,7 @@
 import type { DocumentNode, HiddenRunNode } from "../../agent-model/types";
 import { afterTwoFrames } from "../../util/after-two-frames";
 
-export interface SearchRevealOptions {
+interface SearchRevealOptions {
     /** The rows the pane shows now, hidden-run lines included. */
     shown: () => DocumentNode[];
     /** Change the pane's pinned set (a hidden run is open while its id is in it). */

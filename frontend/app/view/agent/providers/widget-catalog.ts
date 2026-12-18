@@ -20,7 +20,7 @@ type InstallMethod =
     | { kind: "npm"; package: string; version?: string }
     | { kind: "manual" }; // user installs themselves; we only detect + health-check
 
-export interface ExternalWidget {
+interface ExternalWidget {
     /** Stable ID — also the view type string for the pane. */
     id: string;
     label: string;

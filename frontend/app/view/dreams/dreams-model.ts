@@ -19,7 +19,7 @@ interface Named {
     labelKey: string;
 }
 
-export interface StateName extends Named {
+interface StateName extends Named {
     tone: PillTone;
 }
 
@@ -79,7 +79,7 @@ export function listOf(json: string): string[] {
 }
 
 /** How a dream's cost reads: nothing yet, tokens only (a login's plan quota), or dollars. */
-export type DreamCost = { kind: "none" } | { kind: "quota" } | { kind: "usd"; usd: number };
+type DreamCost = { kind: "none" } | { kind: "quota" } | { kind: "usd"; usd: number };
 
 export function costOf(d: Pick<DreamView, "input_tokens" | "output_tokens" | "cost_known" | "cost_usd">): DreamCost {
     if (d.input_tokens === 0 && d.output_tokens === 0) return { kind: "none" };
@@ -161,7 +161,7 @@ export const REFUSERS: readonly Named[] = [
 ];
 
 /** One thing the checker found wrong with an operation; `checked` says its quote is a literal piece of the notes. */
-export interface CheckProblem {
+interface CheckProblem {
     kind: string;
     quote: string;
     checked: boolean;

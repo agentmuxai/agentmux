@@ -6,7 +6,7 @@
 
 const MIN_CAP_USD = 0.01;
 
-export type CapInput = { ok: true; usd: number } | { ok: false; reason: "empty" | "number" | "least" };
+type CapInput = { ok: true; usd: number } | { ok: false; reason: "empty" | "number" | "least" };
 
 /** The dollars in the text, or why it is not a cap. */
 export function parseCapInput(text: string): CapInput {

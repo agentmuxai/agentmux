@@ -37,7 +37,7 @@ export interface ProfileCardInput {
     agentName: (id: string) => string;
 }
 
-export interface ProfileCardRows {
+interface ProfileCardRows {
     name: string;
     /** What the profile is: the person's sign-ins, an agent's own profile, Incognito, a shared one. */
     kind: string;

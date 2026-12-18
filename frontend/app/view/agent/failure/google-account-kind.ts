@@ -10,7 +10,7 @@
 
 const PERSONAL_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
 
-export type GoogleAccountKind = "personal" | "workspace";
+type GoogleAccountKind = "personal" | "workspace";
 
 /** The kind of the Google account behind `email`, or undefined when it is not an address. */
 export function googleAccountKind(email: string | undefined): GoogleAccountKind | undefined {

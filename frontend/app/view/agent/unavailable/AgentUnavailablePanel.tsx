@@ -29,7 +29,7 @@ import {
 } from "./agent-unavailable";
 import "./AgentUnavailablePanel.scss";
 
-export interface AgentUnavailablePanelProps {
+interface AgentUnavailablePanelProps {
     view: AgentUnavailableView;
 }
 

@@ -13,7 +13,7 @@ export function findBookmark(list: BrowserBookmark[], url: string): BrowserBookm
     return list.find((b) => b.url === url);
 }
 
-export interface ToggleBookmarkInput {
+interface ToggleBookmarkInput {
     url: string;
     title: string;
     faviconUrl: string;

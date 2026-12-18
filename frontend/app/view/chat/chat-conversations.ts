@@ -11,7 +11,7 @@ import { principalKeyOf, type ChatConversation, type ChatPerson, type ChatPrinci
 import { chatSelf, reloadChat } from "./chat-store";
 
 // Each side names the other's field (as undefined) so `result.refused` reads on either: this project's compiler settings do not narrow on `ok`.
-export type ActionResult<T = void> = { ok: true; value: T; refused?: undefined } | { ok: false; refused: string; value?: undefined };
+type ActionResult<T = void> = { ok: true; value: T; refused?: undefined } | { ok: false; refused: string; value?: undefined };
 
 async function act<T>(run: (client: ChatClient) => Promise<T>): Promise<ActionResult<T>> {
     const client = getChatClient();

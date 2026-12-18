@@ -43,7 +43,7 @@ export interface SpendCard {
     context?: number;
 }
 
-export interface SpendToday {
+interface SpendToday {
     spent: number;
     /** Null when the agent has no cap. */
     cap: number | null;

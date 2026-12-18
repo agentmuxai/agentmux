@@ -27,7 +27,7 @@
 export type PaneRectUpdate = { blockId: string } & HostRect;
 
 /** Which batch this is, so the host can tell an older one that arrives late. */
-export interface RectsOrder {
+interface RectsOrder {
     /** This page's start, so a reloaded page's batches are always newer. */
     epoch: number;
     /** Counts up per window within the page. */
@@ -35,9 +35,9 @@ export interface RectsOrder {
 }
 
 /** Sends one batch; resolves when the host has applied it. */
-export type SendRects = (updates: PaneRectUpdate[]) => Promise<unknown>;
+type SendRects = (updates: PaneRectUpdate[]) => Promise<unknown>;
 
-export interface PaneRectBatcher {
+interface PaneRectBatcher {
     /** Record a pane's newest rect; it goes in the next batch. */
     set(blockId: string, rect: HostRect): void;
     /** Drop a pane's unsent rect, e.g. when its view unmounts. */

@@ -15,11 +15,11 @@ const ROUTE = "/me/browser";
 const POLL_MS = 2000;
 
 /** `ok`: go on to the socket. Otherwise `message` is what to tell the person (empty when the pane itself went away: `aborted`). */
-export type LeaseOutcome = { ok: boolean; message?: string; aborted?: boolean };
+type LeaseOutcome = { ok: boolean; message?: string; aborted?: boolean };
 
 type Fetch = (input: string, init: RequestInit) => Promise<{ status: number; json(): Promise<unknown> }>;
 
-export interface LeaseOptions {
+interface LeaseOptions {
     signal: AbortSignal;
     /** The browser is not up yet: called for each answer that says so. */
     onStarting: () => void;

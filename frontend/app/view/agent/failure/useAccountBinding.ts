@@ -68,7 +68,7 @@ const defaultDeps: AccountBindingDeps = {
         }),
 };
 
-export interface AccountBinding {
+interface AccountBinding {
     /** The bound account's login email, for the composer's sign-in chip. */
     authEmail: Accessor<string | undefined>;
     /** The account linked for this agent's provider, if any. */
@@ -101,7 +101,7 @@ export interface AccountBinding {
 }
 
 // ---- Bind-account (SPEC_AGENT_LOGIN_FLOW_TIGHTENING_2026_09_04.md §2/§3) ----
-export interface AccountBindingOptions {
+interface AccountBindingOptions {
     /** The agent pane: its sign-in covers this pane only. */
     blockId: string;
     agentDefinitionId: Accessor<string | undefined>;

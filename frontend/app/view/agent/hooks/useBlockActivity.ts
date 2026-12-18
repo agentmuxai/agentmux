@@ -43,7 +43,7 @@ import { META_AWAITING_USER, META_LAST_PROMPT, META_LAST_PROMPT_AT, META_RESTORE
 import { META_HUMAN_TURNS, resetHumanTurns } from "@/app/store/title-schedule";
 import { META_OSC_TITLE, META_SUGGESTION, META_TITLE, META_TITLE_AT, META_TITLE_TURN } from "@/app/store/meta-keys";
 
-export interface UseBlockActivityOptions {
+interface UseBlockActivityOptions {
     blockId: string;
 }
 

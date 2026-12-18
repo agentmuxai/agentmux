@@ -60,7 +60,7 @@ const timeOf = (ms: number): string => new Date(ms).toLocaleTimeString([], { hou
 
 const firstLine = (text: string): string => text.split("\n").find((l) => l.trim()) ?? "";
 
-export interface MessagesPanelProps {
+interface MessagesPanelProps {
     blockId: string;
     controls: MessagesPanelControls;
     nodes: Accessor<readonly DocumentNode[]>;

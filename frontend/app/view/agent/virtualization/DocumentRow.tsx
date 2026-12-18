@@ -35,7 +35,7 @@ import { useTick } from "@/app/hook/useTick";
 import { createCurrentMatchReveal, createRowHighlights } from "../search/search-highlights";
 import { useSearchPaint } from "../search/search-paint";
 
-export interface DocumentRowProps {
+interface DocumentRowProps {
     /**
      * Reactive accessor for the current node at this row's slot. Must
      * be an accessor (not a value) so streaming updates that replace

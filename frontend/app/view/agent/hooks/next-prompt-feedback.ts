@@ -11,7 +11,7 @@
  * it needs no call of its own; one that never gets a next request (the pane closed) is not counted.
  */
 
-export type SuggestionEnding = "tab" | "dismissed";
+type SuggestionEnding = "tab" | "dismissed";
 
 /** The suggestion on screen, by pane, and whether it has been taken. */
 const onScreen = new Map<string, { taken: boolean }>();

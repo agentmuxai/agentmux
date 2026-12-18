@@ -25,7 +25,7 @@ const NOTE_MARKER = "[AgentMux] ";
 /** What srv puts first on a message delivered more than two minutes after it was sent. */
 const DELAY_PREFIX_RE = /^\((sent \d{1,2}:\d{2}, delivered \d{1,2}:\d{2})\) /;
 
-export interface SplitMessage {
+interface SplitMessage {
     /** The message without its notes: a jekt block, the human's text, ... Empty when the turn was only notes. */
     head: string;
     /** "sent 14:30, delivered 14:41" when the message came late, without the parentheses. */

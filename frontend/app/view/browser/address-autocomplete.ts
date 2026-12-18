@@ -18,7 +18,7 @@
 
 import { createSignal, type Accessor } from "solid-js";
 
-export type AutocompleteQuery = (text: string) => Promise<BrowserAutocompleteResult | undefined>;
+type AutocompleteQuery = (text: string) => Promise<BrowserAutocompleteResult | undefined>;
 
 export interface AddressAutocomplete {
     /** The current suggestions, best first; empty when closed. */

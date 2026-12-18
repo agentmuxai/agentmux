@@ -25,7 +25,7 @@ import {
 } from "./atlas-viewport";
 
 /** What the pane needs from the map to fit it. */
-export interface MapSize {
+interface MapSize {
     width: number;
     height: number;
     /** Where each node stands (its top left), for a zoom to keep the one under the pointer in place. */

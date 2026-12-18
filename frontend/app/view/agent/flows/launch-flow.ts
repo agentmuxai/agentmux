@@ -68,7 +68,7 @@ import { markAgentOpen } from "../open-trace";
 import type { BlockControllerRuntimeStatus } from "@/types/rpc/BlockControllerRuntimeStatus";
 import { isContainerAgentMode } from "@/util/runtime-kind";
 import { getCliCatalogEntry } from "../defaults/cli-catalog";
-export interface LaunchFlowOptions {
+interface LaunchFlowOptions {
     blockId: string;
     provider: ProviderDefinition | undefined;
     log: LogFn;
@@ -121,7 +121,7 @@ export interface LaunchFlowOptions {
     onAuthCheckResult?: (confirmed: boolean) => void;
 }
 
-export type LaunchFlowResult = "success" | "auth_failed" | "fatal";
+type LaunchFlowResult = "success" | "auth_failed" | "fatal";
 
 /** What the activity log says an install will do if the CLI is missing. */
 function plannedInstallLine(provider: Pick<ProviderDefinition, "id" | "npmPackage" | "managedInstall" | "pinnedVersion">): string {

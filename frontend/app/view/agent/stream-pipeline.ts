@@ -44,7 +44,7 @@ import { fillCompactionCard, pushContextCompactedNodes } from "./compaction-card
 type StreamEvent = ReturnType<ReturnType<typeof createTranslator>["translate"]>[number];
 
 /** What the pipeline keeps between calls. The hook replaces the parser, translator and sets on a new subscription. */
-export interface StreamState {
+interface StreamState {
     lineBuffer: string;
     translator: ReturnType<typeof createTranslator>;
     /** Pairs each compact_boundary with Claude Code's summary frame, which becomes a card instead of a user message. */
@@ -65,7 +65,7 @@ export interface StreamState {
     pendingStreamedKind: StreamedKind | undefined;
 }
 
-export interface StreamDeps {
+interface StreamDeps {
     blockId: string;
     agentName: string | undefined;
     model: AgentPaneModel;
@@ -84,7 +84,7 @@ export interface StreamDeps {
     finalizeTurn: ReturnType<typeof useTurnLifecycle>["finalizeTurn"];
 }
 
-export interface StreamPipeline {
+interface StreamPipeline {
     st: StreamState;
     deps: StreamDeps;
     sink: FrameSink;

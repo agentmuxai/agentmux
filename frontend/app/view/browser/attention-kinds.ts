@@ -8,7 +8,7 @@ import { PROMPT_CARDS, promptClassOf, type PromptClass } from "@/app/element/ui/
 import type { UiTone } from "@/app/element/ui/shared";
 import { siteLabel } from "./bypass";
 
-export type AttentionLook = {
+type AttentionLook = {
     /**
      * The class of the card (spec SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §3): its colour, icon and
      * label come from it, and so does the tone of the main button. Magenta (your turn) is the hand-off's alone.

@@ -15,7 +15,7 @@ import { showMessage } from "../messages/show-message";
 /** How long "Show message" marks the row it scrolled to. */
 const MARK_MS = 2400;
 
-export interface UseShowMessageOptions {
+interface UseShowMessageOptions {
     blockId: string;
     /** The whole document, with the messages the panel holds. */
     document: Accessor<readonly DocumentNode[]>;

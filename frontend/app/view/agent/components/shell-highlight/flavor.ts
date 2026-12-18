@@ -11,7 +11,7 @@
 
 import { MAX_TOKENIZE_CHARS, tokenizeShell, type TokenKind } from "./tokenize";
 
-export type ShellFlavor = "posix" | "powershell" | "cmd";
+type ShellFlavor = "posix" | "powershell" | "cmd";
 
 // `pwsh`, `powershell.exe`, or either by path, quoted or not
 // (`"C:\Program Files\PowerShell\7\pwsh.exe" -Command …`).

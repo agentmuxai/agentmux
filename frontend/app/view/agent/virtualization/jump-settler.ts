@@ -15,7 +15,7 @@ import { createNodeSettler, type NodeSettler } from "../scroll/settle-on-node";
 import { findRangeAt } from "../search/search-highlights";
 
 /** What the jump reads of the list's props. */
-export interface JumpProps {
+interface JumpProps {
     blockId?: string;
     layoutView?: Accessor<LayoutView | null>;
     zoomFactor?: Accessor<number>;
@@ -23,7 +23,7 @@ export interface JumpProps {
 }
 
 /** What the jump reads and holds of the list's state. */
-export interface JumpHost {
+interface JumpHost {
     scrollRef: HTMLDivElement;
     partition: Accessor<{ splitIndex: number }>;
     input: { windowOpen: () => boolean; pointerHeld: () => boolean };

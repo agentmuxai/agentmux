@@ -26,7 +26,7 @@ import type { ServiceAsk } from "@/types/rpc/ServiceAsk";
 import { createAskFeed, createCardAnswer } from "./ask-feed";
 import "./vault-request-card/vault-request-card.scss";
 
-export interface ServiceAskCardProps extends PaneRequestProps {
+interface ServiceAskCardProps extends PaneRequestProps {
     ask: ServiceAsk;
     answer: (allow: boolean) => Promise<void>;
 }

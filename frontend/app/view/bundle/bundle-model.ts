@@ -385,7 +385,7 @@ export interface ProviderInstruction {
     content: string;
 }
 
-export interface ParsedInstructionsByProvider {
+interface ParsedInstructionsByProvider {
     entries: ProviderInstruction[];
     /** True when the stored value is not a flat object of string values. The
      *  caller MUST leave the raw string untouched in this case — an empty

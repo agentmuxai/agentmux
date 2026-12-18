@@ -62,7 +62,7 @@ export class AwayArrivals {
     }
 }
 
-export interface AwayHoldInput {
+interface AwayHoldInput {
     ids: Iterable<string>;
     held: ReadonlySet<string>;
     pinned: ReadonlySet<string>;

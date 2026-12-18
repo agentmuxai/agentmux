@@ -3,7 +3,7 @@
 
 // What the person is told when `agent.account.switch` answers: nothing for a switch that happened cleanly.
 
-export type SwitchNotice = ["info" | "warning", title: string, message: string];
+type SwitchNotice = ["info" | "warning", title: string, message: string];
 
 export function switchNotice(r: { status: string; failed: string[] }, label: string): SwitchNotice | undefined {
     if (r.status === "unchanged") return ["info", `Staying on ${label}`, "The queued switch was cancelled."];

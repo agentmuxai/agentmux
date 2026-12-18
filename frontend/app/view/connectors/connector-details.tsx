@@ -20,7 +20,7 @@ import { AccountDetailPanel, DeleteAccountPanel } from "@/app/view/identity/iden
 import type { Account, IdentityViewModel } from "@/app/view/identity/identity-model";
 import type { ConnectorEntry } from "./connector-entries";
 
-export interface ConnectorDetailsProps {
+interface ConnectorDetailsProps {
     /** The connector, read live: its accounts change while its details are open (an account added, deleted or updated). */
     entry: Accessor<ConnectorEntry>;
     model: IdentityViewModel;

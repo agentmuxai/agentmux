@@ -39,14 +39,14 @@ export interface Token {
 }
 
 /** One simple command at the top level: the text between `| && ; newline`. */
-export interface Segment {
+interface Segment {
     start: number;
     end: number;
     /** The program word, or null for a segment with none (a bare assignment). */
     program: { start: number; end: number } | null;
 }
 
-export interface Tokenized {
+interface Tokenized {
     tokens: Token[];
     segments: Segment[];
 }

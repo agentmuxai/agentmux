@@ -20,7 +20,7 @@ import type { AmbientNarrationNode, DocumentNode, ToolNode } from "../../../agen
 /** A launch first seen later than this after it started is replayed history, not news. */
 export const RECENT_MS = 60_000;
 
-export interface HandoffState {
+interface HandoffState {
     /** When this pane began watching: a launch that started before it is restored history, not news. */
     since: number;
     /** Launch id to the phrase narrated for it and when the launch started. */

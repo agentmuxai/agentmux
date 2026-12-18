@@ -17,7 +17,7 @@ import type { AgentFailure } from "@/types/rpc/AgentFailure";
 
 type FailureModel = Pick<AgentPaneModel, "dispatchPane">;
 
-export interface RaiseFailure {
+interface RaiseFailure {
     source: FailureSource;
     failure: AgentFailure;
     /** When it landed (ms); the live event's time, or the stored one. */
@@ -51,7 +51,7 @@ export function raiseFailure(model: FailureModel, r: RaiseFailure): void {
     else model.dispatchPane(command);
 }
 
-export interface ClearFailure {
+interface ClearFailure {
     reason: FailureClearReason;
     /** Clear it only when it is this class, decided in the reducer. Unset clears whatever is showing. */
     onlyCode?: AgentFailure["code"];
