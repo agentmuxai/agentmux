@@ -157,8 +157,8 @@ pub fn ended(msg: &str, now: i64) {
     keep_in(store, &row, now);
 }
 
-/// `msg` was refused with no receipt to say so (`reason`): the ledger says refused, and it is not sent again.
-pub fn refused(msg: &str, reason: &str, now: i64) {
+/// `msg` was refused with no receipt to say so (`reason`, when the refusal has one): the ledger says refused, and it is not sent again.
+pub fn refused(msg: &str, reason: Option<&str>, now: i64) {
     jekt_receipts::refused_here(msg, reason, now);
     changed(msg, now);
 }

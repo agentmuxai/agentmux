@@ -53,11 +53,13 @@ async fn settle(state: &AppState, row: &Row, now: i64) {
 }
 
 /// A refusal of an attempt of `sent` (this machine's own, or the peer's in its answer) ends the message: no receipt will come for it,
-/// so it is not sent again.
+/// so it is not sent again. A peer that kept the message (`held`) has not refused it: it sends the receipt itself.
 fn end_if_refused(sent: &InjectionRequest, outcome: &ForwardOutcome) {
     if let (ForwardOutcome::Refused(body), Some(msg)) = (outcome, sent.request_id.as_deref()) {
-        let reason = body.get("refused_reason").and_then(|r| r.as_str()).unwrap_or("refused");
-        jekt_outbox::refused(msg, reason, now_unix_secs());
+        if body.get("held").and_then(|h| h.as_bool()) == Some(true) {
+            return;
+        }
+        jekt_outbox::refused(msg, body.get("refused_reason").and_then(|r| r.as_str()), now_unix_secs());
     }
 }
 
@@ -100,4 +102,33 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
     }
     tracing::info!(msg, attempt = row.state.attempts + 1, answered = matches!(outcome, ForwardOutcome::Delivered(_)), "a message in the outbox was sent again");
     jekt_outbox::changed(msg, now_unix_secs());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::jekt_receipts;
+
+    fn sent(msg: &str) -> InjectionRequest {
+        jekt_receipts::record(msg, "hash-1", "beeb", "parlo", None, 1_790_000_000);
+        jekt_receipts::put_in_outbox(msg, 1_790_086_400, true, 0);
+        InjectionRequest { request_id: Some(msg.to_string()), ..Default::default() }
+    }
+
+    #[test]
+    fn a_refusal_settles_the_message_and_a_peer_that_kept_it_has_not_refused() {
+        let held = sent("outbox-held-1");
+        end_if_refused(&held, &ForwardOutcome::Refused(serde_json::json!({ "held": true, "refused_reason": "agent_stopped" })));
+        assert!(jekt_receipts::state_of("outbox-held-1").is_none(), "the peer's own receipt says what became of it");
+        let refused = sent("outbox-refused-1");
+        end_if_refused(&refused, &ForwardOutcome::Refused(serde_json::json!({ "refused_reason": "not_paired" })));
+        let kept = jekt_receipts::state_of("outbox-refused-1").unwrap();
+        assert_eq!((kept.state, kept.reason.as_deref()), (jekt_receipts::State::Refused, Some("not_paired")));
+        let files = sent("outbox-files-1");
+        end_if_refused(&files, &ForwardOutcome::Refused(serde_json::json!({ "files_refused": true })));
+        assert_eq!(jekt_receipts::state_of("outbox-files-1").unwrap().reason, None, "no reason is made up");
+        let answered = sent("outbox-ok-1");
+        end_if_refused(&answered, &ForwardOutcome::Stale);
+        assert!(jekt_receipts::state_of("outbox-ok-1").is_none());
+    }
 }

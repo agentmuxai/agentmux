@@ -235,10 +235,10 @@ pub fn resend_landed(request_id: Option<&str>) {
 
 /// `msg` was refused without a receipt (this machine's own refusal to send it, or the answer of the peer's AgentMux to the forward): it is
 /// `refused` as far as this machine knows, with `reason`, unless a receipt already settled it. A later attempt takes this back.
-pub fn refused_here(msg: &str, reason: &str, now: i64) {
+pub fn refused_here(msg: &str, reason: Option<&str>, now: i64) {
     let mut l = ledger();
     if l.sent.contains_key(msg) && !l.kept.get(msg).is_some_and(|k| k.state.is_terminal()) {
-        l.kept.insert(msg.to_string(), Kept { state: State::Refused, reason: Some(reason.to_string()), at: now, probably: false });
+        l.kept.insert(msg.to_string(), Kept { state: State::Refused, reason: reason.map(str::to_string), at: now, probably: false });
     }
 }
 
@@ -695,7 +695,7 @@ mod tests {
         let (first, second) = (keys::sha256_b64url(b"attempt 1"), keys::sha256_b64url(b"attempt 2"));
         record("ledger-local-1", &first, "beeb", "parlo", None, NOW);
         put_in_outbox("ledger-local-1", NOW + 86_400, true, 0);
-        refused_here("ledger-local-1", "not_paired", NOW + 1);
+        refused_here("ledger-local-1", Some("not_paired"), NOW + 1);
         let s = status_at("beeb", "ledger-local-1", NOW + 2).unwrap();
         assert_eq!((s.state, s.reason.as_deref(), s.next_at), ("refused", Some("not_paired"), None));
         assert!(schedule_of("ledger-local-1").unwrap().terminal, "it is not sent again");
@@ -705,9 +705,9 @@ mod tests {
         // A receipt that settled it stays.
         let p = proof("parlo", &instance());
         take(&line_for("ledger-local-1", &second, State::Delivered, None), &p);
-        refused_here("ledger-local-1", "not_paired", NOW + 4);
+        refused_here("ledger-local-1", Some("not_paired"), NOW + 4);
         assert_eq!(status_at("beeb", "ledger-local-1", NOW + 5).unwrap().state, "delivered");
-        refused_here("ledger-never-1", "not_paired", NOW);
+        refused_here("ledger-never-1", Some("not_paired"), NOW);
         assert!(status_at("beeb", "ledger-never-1", NOW).is_none());
     }
 
