@@ -8,9 +8,9 @@
 
 ## 1. The problem, and what this closes
 
-Today on Windows the Vault key is an item in the Credential Manager, and that store opens for **any program running as the same account**: there is no per-program access list as on macOS. A program that never touches AgentMux's memory can read the key and, with the Vault file, open every secret. This is what common credential-stealing programs do to browsers and password managers.
+On Windows the Vault key is kept in the Credential Manager, which scopes access to the account rather than to a program. This spec adds a per-program check in front of the key.
 
-Chrome closed the same hole for its cookie key with *app-bound encryption*: a small service running as the system holds the key's wrapping and gives it back only to a caller that is Chrome's own signed program. This spec does the same for AgentMux.
+Chrome protects its cookie key with *app-bound encryption*: a small service running as the system holds the key's wrapping and gives it back only to a caller that is Chrome's own signed program. This spec does the same for AgentMux.
 
 **What it guarantees (when turned on):**
 - **G1.** A program that only reads the Credential Manager, DPAPI blobs, or AgentMux's data folder gets no usable key.
@@ -19,7 +19,7 @@ Chrome closed the same hole for its cookie key with *app-bound encryption*: a sm
 - **G4.** Every release of the server unlocks at once (the check is the signature, not a file hash), a build that is not signed by us (a development build, a local build) does not, and a downgrade to an older server than the floor the service keeps does not.
 - **G5.** Every unlock, refusal and update is written to the Windows event log with the caller's image and version, never a value.
 
-**What it does not close** (the same honest limits as the baseline spec): an administrator or the system, a debugger with the debug privilege, kernel code, and code running inside AgentMux's own processes. A program that can drive AgentMux's own server through its own interfaces is a different question (the agent routes and the person-facing host calls have their own rules). Details of what an attacker can still try are kept in a private note, not here.
+**Out of scope** (the same honest limits as the baseline spec): an administrator or the system, a debugger with the debug privilege, kernel code, and code running inside AgentMux's own processes. A program that can drive AgentMux's own server through its own interfaces is a different question (the agent routes and the person-facing host calls have their own rules).
 
 ## 2. The design in one paragraph
 
@@ -95,9 +95,9 @@ The service is small and changes rarely, but a fixed service would be a problem.
 
 **Also shown in:** `agentmux doctor` (a `vault-key` line: home, layers, service state, last unlock), the start-up log's `secrets` line, and the user docs (agentmux-docs, same release).
 
-## 7. The same gap on Linux (said, not built here)
+## 7. Linux (said, not built here)
 
-The Linux desktop's Secret Service gives an unlocked collection to any program of the same user, and `systemd-creds` opens for any program of the user. The equivalent is a root-owned helper (a systemd socket-activated service, installed once with one `polkit` prompt) that checks the caller with `SO_PEERCRED` and `/proc/<pid>/exe`, wraps the key with the TPM through `systemd-creds` where there is one, and answers only to AgentMux's own server. Two things make it harder than Windows and need their own spec: there is **no Authenticode on Linux**, so "our own server" would have to be a file hash taken from a signed release manifest (the signed-checksums work), and a per-user install puts the server where the user can write, so a path check means nothing; it only makes sense for a system-wide package install (`.deb`, `.rpm`). **Recommendation: leave it for a later spec** after this one has shipped, and keep the protocol of section 3 the same so the server's client code is shared.
+A Linux equivalent would be a root-owned helper (a systemd socket-activated service, installed once with one `polkit` prompt) that checks the caller with `SO_PEERCRED` and `/proc/<pid>/exe`, wraps the key with the TPM through `systemd-creds` where there is one, and answers only to AgentMux's own server. Two things make it harder than Windows and need their own spec: there is **no Authenticode on Linux**, so "our own server" would have to be a file hash taken from a signed release manifest (the signed-checksums work), and a per-user install puts the server where the user can write, so a path check means nothing; it only makes sense for a system-wide package install (`.deb`, `.rpm`). **Recommendation: leave it for a later spec** after this one has shipped, and keep the protocol of section 3 the same so the server's client code is shared.
 
 ## 8. Does a Microsoft Store (MSIX) install carry the service?
 

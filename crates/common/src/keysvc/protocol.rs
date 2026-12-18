@@ -23,7 +23,7 @@ pub fn valid_account(account: &str) -> bool {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     /// Whether the service is up, which version it is, and what wraps this user's key.
-    Status,
+    Status {},
     /// The user's key.
     Get { account: String },
     /// Keep a key for the user (wrapped by the service).
@@ -36,7 +36,7 @@ pub enum Request {
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Request::Status => write!(f, "Status"),
+            Request::Status {} => write!(f, "Status"),
             Request::Get { account } => write!(f, "Get({account})"),
             Request::Put { account, .. } => write!(f, "Put({account}, [secret])"),
             Request::Delete { account } => write!(f, "Delete({account})"),
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn a_request_and_an_answer_read_back_as_written() {
-        for r in [Request::Status, Request::Get { account: ACCOUNT.into() }, Request::Put { account: ACCOUNT.into(), value: "k".into() }, Request::Delete { account: ACCOUNT.into() }, Request::Update { path: "C:/x.exe".into() }] {
+        for r in [Request::Status {}, Request::Get { account: ACCOUNT.into() }, Request::Put { account: ACCOUNT.into(), value: "k".into() }, Request::Delete { account: ACCOUNT.into() }, Request::Update { path: "C:/x.exe".into() }] {
             let frame = encode(&r).unwrap();
             assert_eq!(decode::<Request>(&frame).unwrap(), (r, frame.len()));
         }
@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn a_frame_that_is_cut_short_says_how_many_bytes_it_needs() {
-        let frame = encode(&Request::Status).unwrap();
+        let frame = encode(&Request::Status {}).unwrap();
         assert_eq!(decode::<Request>(&frame[..2]), Err(FrameError::Short(4)));
         assert_eq!(decode::<Request>(&frame[..frame.len() - 1]), Err(FrameError::Short(frame.len())));
     }
