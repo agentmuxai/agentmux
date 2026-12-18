@@ -229,8 +229,6 @@ function Show-Summary {
         Write-Host "NEXT STEPS:" -ForegroundColor Yellow
         Write-Host "1. Launch Parsec and sign in" -ForegroundColor White
         Write-Host "2. From your main workstation, connect via Parsec" -ForegroundColor White
-        Write-Host "3. Open terminal and run: cd D:\Code\sandbox\wavemux && task dev" -ForegroundColor White
-        Write-Host "4. Test with: wavemux --instance=dev" -ForegroundColor White
         return 0
     }
     elseif ($AllOK) {
