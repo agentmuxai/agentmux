@@ -870,7 +870,7 @@ impl WidgetConfigType {
             self.section.clear();
             return;
         }
-        if let Some((from, _, to)) = MOVED_SECTIONS.iter().find(|(from, moved, _)| *from == view && *moved == id) {
+        if let Some((from, moved, to)) = MOVED_SECTIONS.iter().find(|(from, moved, _)| *from == view && *moved == id) {
             self.block_def.meta.remove(&format!("{from}:section"));
             view = (*to).to_owned();
             self.block_def.meta.insert("view".to_owned(), Value::String(view.clone()));
