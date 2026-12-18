@@ -164,7 +164,7 @@ wrap_client! {
         fn on_process_message_received(
             &self,
             browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
+            mut frame: Option<&mut Frame>,
             source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> ::std::os::raw::c_int {

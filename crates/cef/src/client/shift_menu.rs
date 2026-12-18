@@ -102,13 +102,13 @@ pub(crate) fn install(context: &V8Context) {
 fn enter_if_needed(context: &V8Context) -> bool {
     let current = v8_context_get_current_context();
     match current {
-        Some(mut c) if c.is_same(Some(&mut context.clone())) != 0 => false,
+        Some(c) if c.is_same(Some(&mut context.clone())) != 0 => false,
         _ => context.enter() != 0,
     }
 }
 
 fn bind_callback(context: &V8Context) -> Option<()> {
-    let mut global = context.global()?;
+    let global = context.global()?;
     let mut handler = ShiftMenuHandler::new();
     let mut fun = v8_value_create_function(Some(&CefString::from(CALLBACK_NAME)), Some(&mut handler))?;
     global.set_value_bykey(Some(&CefString::from(CALLBACK_NAME)), Some(&mut fun), V8Propertyattribute::default());
@@ -132,7 +132,7 @@ wrap_v8_handler! {
             _object: Option<&mut V8Value>,
             arguments: Option<&[Option<V8Value>]>,
             _retval: Option<&mut Option<V8Value>>,
-            _exception: Option<&mut Option<CefString>>,
+            _exception: Option<&mut CefStringUtf16>,
         ) -> ::std::os::raw::c_int {
             let args = arguments.unwrap_or(&[]);
             report(int_arg(args, 0), int_arg(args, 1), int_arg(args, 2), int_arg(args, 3));
@@ -150,7 +150,7 @@ fn int_arg(args: &[Option<V8Value>], idx: usize) -> i32 {
 /// frame.
 fn report(x: i32, y: i32, offset_x: i32, offset_y: i32) {
     let Some(context) = v8_context_get_current_context() else { return };
-    let Some(mut frame) = context.frame() else { return };
+    let Some(frame) = context.frame() else { return };
     let Some(mut message) = process_message_create(Some(&CefString::from(MESSAGE_NAME))) else { return };
     let Some(args) = message.argument_list() else { return };
     args.set_int(0, x);
@@ -218,7 +218,7 @@ pub(crate) fn record(
     if let Some(f) = frame.as_deref() {
         state.browser_pane_context_menu_frame.lock().insert(block_id.clone(), f.clone());
     }
-    let page_url = frame.as_deref().and_then(|f| f.url()).map(|u| CefString::from(&u).to_string()).unwrap_or_default();
+    let page_url = frame.as_deref().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
     let (can_go_back, can_go_forward) = (b.can_go_back() != 0, b.can_go_forward() != 0);
     let (x, y) = view_point(args.int(0), args.int(1), args.int(2), args.int(3), zoom_factor(b));
     // Device-metrics emulation (the agent browser API's zoom) scales the page
