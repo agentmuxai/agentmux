@@ -90,6 +90,8 @@ export interface FollowScroll extends ScrollInput {
     scrolled(geo: ScrollGeometry, user: boolean): void;
     jumpToBottom(reason: string): void;
     jumpToNode(nodeId: string): void;
+    /** Leave FOLLOWING for a named reason that is no gesture on this scroller (a search reveal moving its box). */
+    detach(reason: string): void;
     reset(): void;
     dispose(): void;
 }
@@ -277,6 +279,9 @@ export function createFollowScroll(
         },
         jumpToNode(nodeId) {
             dispatch(c, { type: "JumpToNode", nodeId }, true);
+        },
+        detach(reason) {
+            dispatch(c, { type: "Detach", reason }, true);
         },
         reset() {
             c.fill.restart();
