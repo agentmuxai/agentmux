@@ -140,6 +140,96 @@ fn is_fault_code(code: i32) -> bool {
     code < 0 && code != STATUS_CONTROL_C_EXIT
 }
 
+/// Resolve + create the launcher's data dirs (shared by both supervisors).
+#[cfg(any(target_os = "windows", unix))]
+pub(super) fn prepare_launcher_paths(
+    launcher_exe_dir: &std::path::Path,
+    version: &str,
+) -> crate::data_dir::DataPaths {
+    use crate::logging::log;
+    let paths = match crate::data_dir::resolve_paths(launcher_exe_dir, version) {
+        Ok(p) => p,
+        Err(e) => {
+            log(&format!("FATAL: path resolution failed: {}", e));
+            eprintln!("Failed to resolve AgentMux data directories: {}", e);
+            std::process::exit(1);
+        }
+    };
+    // What the user is told after a recovery (SPEC_RECOVERY_NOTICES_AND_TOASTS §4.4).
+    crate::incidents::init(&paths.data_dir);
+    log(&format!(
+        "paths resolved: data={} config={} user_home={} portable={}",
+        paths.data_dir.display(),
+        paths.config_dir.display(),
+        paths.user_home_dir.display(),
+        paths.portable_root.is_some(),
+    ));
+    if let Err(e) = crate::data_dir::ensure_dirs(&paths) {
+        log(&format!("FATAL: failed to create data dirs: {}", e));
+        eprintln!("{}", e);
+        std::process::exit(1);
+    }
+    paths
+}
+
+/// Read-only detection of older AgentMux instances still running, off the
+/// async workers (blocking pool) once this launcher holds the single instance.
+#[cfg(any(target_os = "windows", unix))]
+pub(super) fn log_older_instances(paths: &crate::data_dir::DataPaths, version: &str) {
+    let channels_root = paths.common.home_dir.join("channels");
+    let own_channel = paths.common.channel.clone();
+    let own_version = version.to_string();
+    tokio::task::spawn_blocking(move || {
+        crate::other_instances::log_older_running_instances(&channels_root, &own_channel, &own_version);
+    });
+}
+
+/// Create the in-memory saga log and best-effort clean the legacy durable files.
+#[cfg(any(target_os = "windows", unix))]
+pub(super) fn new_saga_log_with_cleanup(
+    paths: &crate::data_dir::DataPaths,
+) -> std::sync::Arc<crate::saga::LauncherSagaLog> {
+    use crate::logging::log;
+    let saga_log = std::sync::Arc::new(crate::saga::LauncherSagaLog::new());
+    for legacy in [
+        paths.data_dir.join("db").join("launcher-sagas.db"),
+        paths.data_dir.join("launcher-sagas.db"),
+    ] {
+        for suffix in ["", "-wal", "-shm"] {
+            let p = std::path::PathBuf::from(format!("{}{}", legacy.display(), suffix));
+            if p.exists() && std::fs::remove_file(&p).is_ok() {
+                log(&format!(
+                    "[saga] removed legacy durable saga log file {:?} (Step 6: registry is in-memory)",
+                    p
+                ));
+            }
+        }
+    }
+    saga_log
+}
+
+/// Construct and spawn the platform-neutral saga coordinator.
+#[cfg(any(target_os = "windows", unix))]
+pub(super) fn start_saga_coordinator(
+    events_tx: &tokio::sync::broadcast::Sender<agentmux_common::ipc::Event>,
+    state: &std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
+    saga_log: &std::sync::Arc<crate::saga::LauncherSagaLog>,
+    host_pipe: &std::sync::Arc<crate::host_pipe::HostPipe>,
+) -> std::sync::Arc<crate::saga::SagaCoordinator> {
+    use crate::logging::log;
+    let saga_coord_inner = crate::saga::SagaCoordinator::new(events_tx.clone(), std::sync::Arc::clone(state))
+        .with_log(std::sync::Arc::clone(saga_log))
+        .unwrap_or_else(|e| {
+            log(&format!("[main] FATAL: failed to seed saga_id allocator: {}", e));
+            std::process::exit(1);
+        })
+        .with_host_pipe(std::sync::Arc::clone(host_pipe));
+    let saga_coord = std::sync::Arc::new(saga_coord_inner);
+    let saga_rx = events_tx.subscribe();
+    tokio::spawn(crate::saga::run_coordinator(std::sync::Arc::clone(&saga_coord), saga_rx));
+    saga_coord
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
