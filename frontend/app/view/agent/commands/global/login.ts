@@ -204,7 +204,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
             // SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.2 dropped it for
             // Claude, so /login runs the in-app tier 1 for Claude too.
             skipTier1: prov.headlessLoginUrlUnsupported === true,
-            allowTerminalFallback: false,
+            allowTerminalFallback: prov.headlessLoginUrlUnsupported === true,
         });
         switch (result.kind) {
             case "signed-in":

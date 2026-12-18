@@ -126,7 +126,7 @@ export function createLoginSession(s: LoginState) {
             // The in-app tier 1 runs first; "Use terminal instead" re-runs
             // with it skipped.
             skipTier1,
-            allowTerminalFallback: skipTier1,
+            allowTerminalFallback: skipTier1 || provider.headlessLoginUrlUnsupported === true,
             awaitTier1Completion: true,
             setAuthUrl: (url) => {
                 s.setAuthUrl(url ?? undefined);
