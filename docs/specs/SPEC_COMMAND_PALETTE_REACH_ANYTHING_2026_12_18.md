@@ -1,8 +1,8 @@
 # SPEC: Command palette reaches anything — every menu item, settings, and global search
 
 **Date:** 2026-12-18
-**Status:** implemented (Phase 1, PR #10489; Phase 2, PR #10500; Vault labels
-in this change; Phase 3 follows). Approved 2026-12-18, with the freeze exception granted for this
+**Status:** implemented (Phase 1, PR #10489; Phase 2, PR #10500; Vault labels,
+PR #10529; Phase 3 in this change). Approved 2026-12-18, with the freeze exception granted for this
 feature. Phase 1 (registry destinations with breadcrumbs, settings results, the
 coverage guard) shipped in PR #10489; Phase 2 (Kanban tasks and workspace
 files) shipped in PR #10500; the Vault labels phase follows it as its own
