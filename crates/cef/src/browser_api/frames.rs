@@ -31,8 +31,7 @@ pub struct RawFrame {
     /// `None` for the page's main frame.
     pub parent_id: Option<String>,
     pub url: String,
-    /// What follows `#` in its address (`urlFragment`, with the `#`), which CDP reports apart from `url`. Not part of `url`, so a
-    /// change of fragment alone is not the frame moving on.
+    /// What follows `#` in its address (`urlFragment`, with the `#`), which CDP reports apart from `url`.
     pub fragment: String,
     pub origin: String,
     /// The session that reaches it: `None` for the page's own.
@@ -205,7 +204,8 @@ pub async fn check_frame(root: &mut CdpSession, f: &FrameRef, r: &str) -> Result
     let (all, _) = current_frames(root).await;
     match all.iter().find(|x| x.id == f.frame_id) {
         None => Err(format!("the frame holding {r} is gone from the page; take a new snapshot")),
-        Some(now) if now.url != f.url => {
+        // A fragment that changed counts too: a frame's test-mode marker lives in it, and a click is judged on the address it has now.
+        Some(now) if now.url != f.url || now.fragment != f.fragment => {
             Err(format!("the frame holding {r} has moved on (now {}); take a new snapshot", agentmux_common::shown_url::shown_url(&now.url)))
         }
         Some(now) if now.session != f.session => {
@@ -686,7 +686,7 @@ mod tests {
             "securityOrigin": "https://js.stripe.com"
         } } });
         let f = flatten(&tree, None);
-        assert_eq!(f[0].url, "https://js.stripe.com/v3/elements-inner-card.html", "the fragment is not in the url, so a change of it is not the frame moving on");
+        assert_eq!(f[0].url, "https://js.stripe.com/v3/elements-inner-card.html", "the fragment is not in the url");
         assert_eq!(f[0].fragment, "#keyMode=test&publishableKey=pk_test_1");
     }
 
