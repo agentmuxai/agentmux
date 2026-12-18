@@ -413,7 +413,13 @@ export async function openWidget(widget: WidgetConfigType, opts: { forceNew?: bo
     const blockdef = meta === widget.blockdef?.meta ? widget.blockdef : { ...widget.blockdef, meta: meta as MetaType };
     const view = meta?.["view"] as string | undefined;
     if (view && (widget.singleton ?? isSingletonView(view)) && !opts.forceNew && !widget.magnified) {
-        await openOrFocusPaneByView(view, blockdef, focusKeysIn(meta));
+        let focus = focusKeysIn(meta);
+        // The Drone pane opens on its default Jobs section: a widget entry that names no section
+        // brings an open Drone pane left on Drones back to Jobs.
+        if (view === "drone" && focus?.["drone:section"] === undefined) {
+            focus = { ...(focus ?? {}), "drone:section": "jobs" } as MetaType;
+        }
+        await openOrFocusPaneByView(view, blockdef, focus);
         return;
     }
     createBlock(blockdef, widget.magnified);

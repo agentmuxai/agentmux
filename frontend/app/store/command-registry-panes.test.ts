@@ -11,13 +11,14 @@ import { describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
     openOrFocusPaneByView: vi.fn((_view?: string) => Promise.resolve()),
+    openViewForPerson: vi.fn((_view?: string, _via?: string) => Promise.resolve()),
     openSectionForPerson: vi.fn((_view?: string, _section?: string, _via?: string) => Promise.resolve()),
     openPane: vi.fn((_def?: unknown, _force?: boolean) => Promise.resolve()),
 }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: h.openOrFocusPaneByView }));
 // A bare view is opened through the resolver (deeplinks/open-view.ts).
 vi.mock("@/app/deeplinks/open-view", () => ({
-    openViewForPerson: (view: string) => h.openOrFocusPaneByView(view),
+    openViewForPerson: (view: string, via?: string) => (h.openViewForPerson(view, via), h.openOrFocusPaneByView(view)),
     openSectionForPerson: (view: string, section: string, via?: string) => h.openSectionForPerson(view, section, via),
 }));
 vi.mock("@/app/store/palette-open-pane", () => ({ openPane: (def: unknown, force?: boolean) => h.openPane(def, force) }));
@@ -54,5 +55,14 @@ describe("palette commands for panes that left the ☰ menu", () => {
         expect(jobs.label).toBeTruthy();
         // The Drone view's Open command: open:drone (its provider reads the widget config; a fresh install has none).
         expect(commandRegistry.get("open:drone")).toBeDefined();
+    });
+
+    it("Open Drone opens the Drone pane on Jobs; Shift+Enter opens a new pane on Jobs", async () => {
+        h.openViewForPerson.mockClear();
+        h.openPane.mockClear();
+        await commandRegistry.get("open:drone")!.execute();
+        expect(h.openViewForPerson).toHaveBeenCalledWith("drone", "palette");
+        await commandRegistry.get("open:drone")!.execute({ forceNew: true });
+        expect(h.openPane).toHaveBeenCalledWith({ meta: { view: "drone", "drone:section": "jobs" } }, true);
     });
 });

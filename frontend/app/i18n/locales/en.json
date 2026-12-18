@@ -8399,7 +8399,7 @@
     "cmd.view.animations": "Animations: {{name}}",
     "cmd.open.editor": "Open Editor",
     "cmd.open.browser": "Open Browser",
-    "cmd.open.drone": "Open Drone (Workflows)",
+    "cmd.open.drone": "Open Drone",
     "cmd.window.clearRecent": "Clear Recently Used Commands",
     "paletteKeys.paneNew": "New Pane",
     "paletteKeys.tabRename": "Rename Tab",

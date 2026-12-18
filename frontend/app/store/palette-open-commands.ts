@@ -13,6 +13,8 @@ import { t } from "@/app/i18n/i18n";
 import { atoms } from "@/app/store/global";
 import type { CommandEntry } from "@/app/store/command-registry";
 import { openPane } from "@/app/store/palette-open-pane";
+import { openViewForPerson } from "@/app/deeplinks/open-view";
+import { sectionMetaOf } from "@/app/store/pane-sections";
 
 /** The palette command that opens each built-in pane view (Shift+Enter makes a new one). */
 export const OPEN_COMMAND_FOR_VIEW: Readonly<Record<string, string>> = {
@@ -93,7 +95,14 @@ export function openWidgetCommands(): CommandEntry[] {
         category: "Open",
         icon: spec.icon,
         keywords: spec.keywords,
-        execute: (opts) => openPane(blockdefFor(spec), opts?.forceNew),
+        // Open Drone opens the Drone pane on its default Jobs section: a bare drone link (which
+        // switches an open Drone pane left on Drones); Shift+Enter opens a new pane on Jobs.
+        execute: (opts) =>
+            spec.view === "drone"
+                ? opts?.forceNew
+                    ? openPane({ meta: { view: "drone", ...sectionMetaOf("drone", "jobs") } }, true)
+                    : openViewForPerson("drone", "palette")
+                : openPane(blockdefFor(spec), opts?.forceNew),
     }));
 }
 
