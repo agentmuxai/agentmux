@@ -15,7 +15,7 @@ import { keyLabel } from "@/app/keybindings";
 import { For, Show, type JSX } from "solid-js";
 import { ViewerBar } from "../viewer-bar";
 import { contentHeight, ROW_H } from "../hex/hex-layout";
-import { LargeFindBar } from "./large-find-bar";
+import { ViewerFindBar } from "../viewer-find-bar";
 import { splitHits } from "./large-find";
 import { createLargeText, type LargeTextProps, type LargeTextState } from "./large-text-state";
 import "./large-text-viewer.scss";
@@ -36,7 +36,7 @@ export function LargeTextViewer(props: LargeTextProps): JSX.Element {
                 </div>
             </Show>
             <Show when={t.find.open()}>
-                <LargeFindBar find={t.find} />
+                <ViewerFindBar find={t.find} variant="large" />
             </Show>
             <div class="large-text-body">
                 <Show when={t.total() !== 0} fallback={<div class="editor-viewer-message">{tr("editor.table.empty")}</div>}>

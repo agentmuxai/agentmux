@@ -16,7 +16,7 @@ import { t } from "@/app/i18n/i18n";
 import { keyLabel } from "@/app/keybindings";
 import { For, Show, type JSX } from "solid-js";
 import { ViewerBar } from "../viewer-bar";
-import { HexFindBar } from "./hex-find-bar";
+import { ViewerFindBar } from "../viewer-find-bar";
 import { contentHeight, hexOf, offsetText, ROW_H, ROW_WIDTHS, type RowWidth } from "./hex-layout";
 import { createHexViewer, type HexViewerProps, type HexViewerState } from "./hex-viewer-state";
 import "./hex-viewer.scss";
@@ -37,7 +37,7 @@ export function HexViewer(props: HexViewerProps): JSX.Element {
                 </div>
             </Show>
             <Show when={hv.find.open()}>
-                <HexFindBar find={hv.find} />
+                <ViewerFindBar find={hv.find} variant="hex" />
             </Show>
             <div class="hex-viewer-body">
                 <Show when={hv.size() > 0} fallback={<div class="editor-viewer-message">{t("hexViewer.empty")}</div>}>
