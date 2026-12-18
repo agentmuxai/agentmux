@@ -17,7 +17,7 @@ export const FIT_IGNORE_VIEWS: ReadonlySet<string> = new Set(["term", "agent", "
 const SECRET = "input[type=password], [data-redact], [data-secret], [data-operator-only]";
 const IGNORED = "[data-fit-ignore], [aria-hidden=true]";
 
-export type MeasureOpts = { axis: "x" | "y" | "both"; minTextPx: number; view?: string };
+type MeasureOpts = { axis: "x" | "y" | "both"; minTextPx: number; view?: string };
 
 const style = (el: Element): CSSStyleDeclaration => getComputedStyle(el);
 /** Whether `el` is in something marked to be skipped, inside `root`. */

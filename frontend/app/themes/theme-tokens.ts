@@ -16,7 +16,7 @@ import { DEFAULT_THEME_ID, isKnownTheme } from "@/app/menu/base-menus";
 import { BACKDROP_ALIASES } from "@/app/backdrop/aliases";
 import { OMARCHY_THEME_TOKENS } from "./omarchy/omarchy-themes";
 
-export type ThemeTokens = Readonly<Record<string, string>>;
+type ThemeTokens = Readonly<Record<string, string>>;
 
 const WINDOW_OPACITY = "--window-opacity";
 const MAX_DEPTH = 16;

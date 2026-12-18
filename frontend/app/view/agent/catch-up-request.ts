@@ -22,7 +22,7 @@ export const CATCH_UP_REQUEST_MAX_AGE_MS = 2 * 60_000;
 const metaOf = (value: string | null): MetaType => ({ [CATCH_UP_META_KEY]: value }) as unknown as MetaType;
 
 /** What a request can ask for. */
-export type CatchUpRequestReason = "resumed";
+type CatchUpRequestReason = "resumed";
 
 /** Ask the pane of `blockId` to catch up once it is running. */
 export function requestCatchUp(blockId: string, reason: CatchUpRequestReason, now: number = Date.now()): Promise<void> {

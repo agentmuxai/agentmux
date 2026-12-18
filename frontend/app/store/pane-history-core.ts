@@ -109,7 +109,7 @@ export function locatePane(ref: PaneRef, tabs: TabBlocks[]): PaneRef | null {
     return holder ? { ...ref, tabId: holder.tabId } : null;
 }
 
-export interface StepResult {
+interface StepResult {
     /** `h` without the dead entries passed on the way, and the entry to go to re-pointed if its pane
      *  was moved to another tab; the cursor still on the current entry. */
     history: PaneHistory;

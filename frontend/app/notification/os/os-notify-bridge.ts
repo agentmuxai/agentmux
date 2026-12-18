@@ -97,7 +97,7 @@ async function raiseThisWindow(): Promise<void> {
 }
 
 /** The `notification:activate` payload (srv `Router::ack`). */
-export type ActivatePayload = {
+type ActivatePayload = {
     block_id?: string;
     tab_id?: string;
     window_id?: string;

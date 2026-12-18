@@ -55,7 +55,7 @@ import { createSearchPaint, SearchPaintContext } from "./search/search-paint";
 import { useAgentWatermark } from "./watermark/use-watermark";
 
 /** The hook groups AgentPresentationView built, handed to the parts that draw them. */
-export interface AgentViewParts {
+interface AgentViewParts {
     model: AgentViewModel;
     agentId: string;
     /** Where the progress bar portals: a node AgentPaneChrome owns, bridged through the model (`progressBarMount` in agent-model.ts). */

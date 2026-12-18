@@ -16,7 +16,7 @@ import type { HandoverSummary } from "@/types/rpc/HandoverSummary";
 import { AgentMovePanel } from "./components/AgentMovePanel";
 import { bringBackKind } from "./components/my-agents-move";
 
-export interface AgentMovedPaneProps {
+interface AgentMovedPaneProps {
     /** The pane's block: the conversation that would settle its mount watch is not here, so this pane does. */
     blockId: string;
     agentId: string;

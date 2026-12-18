@@ -21,7 +21,7 @@ import { getApi } from "@/app/store/global";
 import { For, Show, type JSX } from "solid-js";
 import { freeGuideFor, type FreeGuide } from "../defaults/provider-access-model";
 
-export interface FreeStartGuideProps {
+interface FreeStartGuideProps {
     provider: string;
     /** The provider's display name, for the heading. */
     name: string;

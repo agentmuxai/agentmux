@@ -13,7 +13,7 @@ import { noteJsonAnswer } from "@/perf/json-continuations";
 /**
  * Detect the current host environment.
  */
-export type HostType = "cef" | "browser";
+type HostType = "cef" | "browser";
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 

@@ -18,7 +18,7 @@
 // css-pixel rect for this registry — two cheap reads of the same
 // `getBoundingClientRect()`.
 
-export interface PaneRect {
+interface PaneRect {
     x: number;
     y: number;
     w: number;

@@ -67,7 +67,7 @@ export function layoutLines(layout: RowsLayout, statsWidth: number): number {
 }
 
 /** What `fits` needs: the measured widths now. */
-export interface LatchFit {
+interface LatchFit {
     /** Each slot's measured width, by key. */
     widths: Record<string, number>;
     /** The stats zone's measured width (0 when there is none). */

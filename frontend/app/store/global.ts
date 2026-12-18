@@ -103,12 +103,12 @@ export const [lanDiscoverabilityAtom, setLanDiscoverabilityAtom] = createSignal<
 // (Windows only for now; elsewhere srv sends nothing and this stays `null`).
 // Set by `laninstances:firewall`. See SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.3.
 export type { LanFirewall };
-export type LanFirewallStatus = LanFirewall["status"];
+type LanFirewallStatus = LanFirewall["status"];
 export const [lanFirewallAtom, setLanFirewallAtom] = createSignal<LanFirewall | null>(null);
 // The device that paired most recently while this window was open, from srv's
 // `viewer:paired` (crates/srv/src/server/http_viewer.rs). The host popover's
 // pairing QR closes when it changes.
-export interface ViewerPaired {
+interface ViewerPaired {
     deviceId: string;
     deviceName: string;
 }

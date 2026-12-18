@@ -20,14 +20,14 @@ export interface SideButtonInput {
     metaKey: boolean;
 }
 
-export interface SideButtonContext {
+interface SideButtonContext {
     enabled: boolean;
     modalOpen: boolean;
     /** A context menu (the pane menu, the "+" picker, a row's menu) is open. */
     menuOpen: boolean;
 }
 
-export interface SideButtonDecision {
+interface SideButtonDecision {
     /** Keep the page and the terminal from seeing it, and Chromium from navigating. */
     consume: boolean;
     /** Back (-1) or Forward (+1) in the selection history; null for nothing. */
@@ -44,7 +44,7 @@ export function decideSideButton(e: SideButtonInput, ctx: SideButtonContext): Si
 }
 
 /** What the host reports of a press the page never saw as its own. */
-export interface HostSideButtonPress {
+interface HostSideButtonPress {
     /** Ctrl was down: over a browser pane that is the page's own history, done in the host. */
     ctrl: boolean;
     /** Shift, Alt, a Windows key or the left button was down: the page listener declines these. */

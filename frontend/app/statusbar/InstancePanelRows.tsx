@@ -82,7 +82,7 @@ export type OpacityControlComponent = (p: {
 }) => JSX.Element;
 
 /** What an open window's row needs from the panel. */
-export interface OpenRowContext {
+interface OpenRowContext {
     OpacityControl: OpacityControlComponent;
     entries: Accessor<WindowEntry[]>;
     myLabel: Accessor<string | null>;

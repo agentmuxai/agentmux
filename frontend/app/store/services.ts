@@ -13,7 +13,7 @@ import type { ConnStatus } from "@/types/rpc/ConnStatus";
 
 /** A window a restore rebuilt beside the main one: its workspace, and where it
  *  was (physical pixels, from srv's window row). srv `session_windows.rs`. */
-export type RestoredWindow = { workspaceid: string; x?: number; y?: number; width?: number; height?: number };
+type RestoredWindow = { workspaceid: string; x?: number; y?: number; width?: number; height?: number };
 
 /** A closed window of the open workspace, for the status bar panel (srv
  *  `session_closed.rs`). `agents` are the names of its agents. */

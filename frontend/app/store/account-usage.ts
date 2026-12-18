@@ -74,7 +74,7 @@ export function barPercent(w: Pick<UsageWindow, "used_percent">): number {
     return Math.min(100, Math.max(0, Math.round(w.used_percent)));
 }
 
-export type UsageTone = "ok" | "warn" | "high";
+type UsageTone = "ok" | "warn" | "high";
 export function usageTone(w: Pick<UsageWindow, "used_percent">): UsageTone {
     return w.used_percent >= HIGH_AT ? "high" : w.used_percent >= WARN_AT ? "warn" : "ok";
 }

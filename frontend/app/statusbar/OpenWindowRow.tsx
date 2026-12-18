@@ -11,7 +11,7 @@ import { keyLabel } from "@/app/keybindings";
 import { t } from "@/app/i18n/i18n";
 
 /** What an open window's row reads from the panel, and what it asks the panel to do. */
-export interface OpenWindowRowProps {
+interface OpenWindowRowProps {
     entry: WindowEntry;
     isCurrent: () => boolean;
     isEditing: () => boolean;

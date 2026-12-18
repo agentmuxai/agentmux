@@ -15,7 +15,7 @@
 import levels from "@/app/store/low-disk-levels.json";
 import { t } from "@/app/i18n/i18n";
 
-export type DiskLevel = "normal" | "warn" | "critical";
+type DiskLevel = "normal" | "warn" | "critical";
 
 /** One reading of the watched volume. */
 export interface DiskReading {
@@ -24,7 +24,7 @@ export interface DiskReading {
     freePct: number;
 }
 
-export interface DiskLevels {
+interface DiskLevels {
     warnPct: number;
     warnGb: number;
     criticalPct: number;
@@ -49,7 +49,7 @@ export function classifyDisk(r: DiskReading, prev: DiskLevel, l: Readonly<DiskLe
 }
 
 /** What one reading did. `crossed` is the once-per-crossing event: the level got worse than it was. */
-export interface DiskStep {
+interface DiskStep {
     level: DiskLevel;
     crossed: boolean;
 }
@@ -82,7 +82,7 @@ export function formatFreeGb(gb: number): string {
     return gb < 100 ? `${gb.toFixed(1)} GB` : `${Math.round(gb)} GB`;
 }
 
-export interface LowDiskText {
+interface LowDiskText {
     title: string;
     free: string;
     why: string;

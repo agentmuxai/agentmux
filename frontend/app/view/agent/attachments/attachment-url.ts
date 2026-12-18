@@ -19,10 +19,10 @@ import { getWebServerEndpoint } from "@/util/endpoints";
 import { firstFrame, tooBigForFrame, type FrameKind } from "./first-frame";
 
 /** `text` is the extracted text version of a document. */
-export type AttachmentFileKind = "thumb" | "send" | "original" | "text";
+type AttachmentFileKind = "thumb" | "send" | "original" | "text";
 
 /** What an entry holds: a stored file, or the picture drawn from a PDF's first page or a video's first frame. */
-export type EntryKind = AttachmentFileKind | "pdf-frame" | "video-frame";
+type EntryKind = AttachmentFileKind | "pdf-frame" | "video-frame";
 
 interface Entry {
     refs: number;

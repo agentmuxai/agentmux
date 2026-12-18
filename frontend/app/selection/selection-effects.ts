@@ -89,7 +89,7 @@ export function createRequestedTabs(now: () => number = Date.now, keepMs = 5000)
     };
 }
 
-export interface SelectionRequest {
+interface SelectionRequest {
     blockId: string;
     source?: string;
     tabHint?: string;
@@ -101,7 +101,7 @@ export interface SelectionRequest {
     quiet?: boolean;
 }
 
-export interface SelectionRunner {
+interface SelectionRunner {
     /** Show the pane. Resolves when this request ends: shown and verified, failed, or superseded. */
     select(req: SelectionRequest): Promise<SelectionResult>;
     /** The user selected something else: end what is in flight, without a notice. */

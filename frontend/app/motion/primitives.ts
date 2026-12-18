@@ -31,7 +31,7 @@ export const DURATION = {
     moderate: DURATION_MODERATE_MS,
     slow: DURATION_SLOW_MS,
 } as const;
-export type DurationName = keyof typeof DURATION;
+type DurationName = keyof typeof DURATION;
 
 export const EASE = {
     standard: EASE_STANDARD,
@@ -42,7 +42,7 @@ export const EASE = {
     decelerate: EASE_DECELERATE,
     bounce: EASE_BOUNCE,
 } as const;
-export type EaseName = keyof typeof EASE;
+type EaseName = keyof typeof EASE;
 
 type Feel = { category: MotionCategory; duration: DurationName; easing: EaseName };
 
@@ -66,7 +66,7 @@ export interface MotionHandle {
     readonly cancelled: boolean;
 }
 
-export interface PlayOptions {
+interface PlayOptions {
     /** Required, so no animation forgets which policy bucket it is in. */
     category: MotionCategory;
     duration: DurationName;
@@ -212,7 +212,7 @@ export function capture(els: Iterable<Element>, keyOf: (el: Element) => string |
 
 export type EnterKind = "fade" | "fadeScale" | "slideY" | "slideX";
 
-export interface MoveOptions {
+interface MoveOptions {
     axis?: "x" | "y" | "both";
     /** The zoom of the box the elements sit in: a transform is in that box's units. */
     zoom?: number;
@@ -267,7 +267,7 @@ export function move(
 
 // ── travel and mergeInto ────────────────────────────────────────────────────
 
-export interface TravelOptions {
+interface TravelOptions {
     category?: MotionCategory;
     /** ms before the copy starts to move. */
     delay?: number;
@@ -335,7 +335,7 @@ export function travel(el: HTMLElement, from: DOMRect, opts: TravelOptions = {})
     return handle;
 }
 
-export interface MergeOptions {
+interface MergeOptions {
     category?: MotionCategory;
     /** ms between pieces; 0 flies them together. */
     stagger?: number;
@@ -566,7 +566,7 @@ export function pulse(el: Element, kind: PulseKind = "bounce", opts: { category?
     return play(el, keyframes, { ...feel, category: opts.category ?? feel.category, key: "pulse" });
 }
 
-export interface GlideOptions {
+interface GlideOptions {
     category?: MotionCategory;
     /** The token to run for; the preset's `moderate` when absent. */
     duration?: DurationName;

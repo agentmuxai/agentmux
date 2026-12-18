@@ -27,7 +27,7 @@ import {
     type InAppLoginPhase,
 } from "./InAppLoginPanelState";
 
-export type { InAppLoginPanelProps, InAppLoginPhase };
+export type { InAppLoginPhase };
 
 export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
     const s = createLoginPaste(p);

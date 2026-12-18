@@ -31,7 +31,7 @@ export function capLine(r: AgentSpendResult): string {
 }
 
 /** Which agent the panel is about: by its id (My Agents, a row with no pane open), or by the pane it runs in (the chip on a Swarm card). */
-export interface SpendTarget {
+interface SpendTarget {
     agentId?: string;
     blockId?: string;
 }

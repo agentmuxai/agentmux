@@ -23,7 +23,7 @@ export type Send = (method: string, params?: object) => Promise<unknown>;
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A browser that is starting: its process, the DevTools port once known, and what it has said on stderr. */
-export interface BrowserHandle {
+interface BrowserHandle {
     child: ChildProcess;
     /** The DevTools port. Rejects with the browser's stderr when it never starts listening, or exits first. */
     port: Promise<number>;
@@ -90,7 +90,7 @@ export function startBrowser(
 }
 
 /** A page's connection: the protocol `send` and a way to close it. */
-export interface PageConnection {
+interface PageConnection {
     send: Send;
     close: () => void;
 }

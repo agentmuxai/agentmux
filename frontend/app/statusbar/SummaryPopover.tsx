@@ -19,7 +19,7 @@ import { waitedFor } from "./waited-for";
 
 export type PanelPart = Exclude<PartId, "agents"> | "ended";
 
-export interface SummaryPopoverProps {
+interface SummaryPopoverProps {
     anchor: PopoverAnchor;
     summary: Accessor<Summary>;
     part: PanelPart;

@@ -26,7 +26,7 @@ import type { FolderAsk } from "@/types/rpc/FolderAsk";
 import { createAskFeed, createCardAnswer } from "./ask-feed";
 import "./vault-request-card/vault-request-card.scss";
 
-export interface FolderOverlapAskCardProps extends PaneRequestProps {
+interface FolderOverlapAskCardProps extends PaneRequestProps {
     ask: FolderAsk;
     goAhead: () => Promise<void>;
     decline: () => Promise<void>;

@@ -24,7 +24,7 @@ import { isRegisteredPaneOverlay } from "@/app/platform/pane-overlay";
 
 // ── Public types (spec §5) ──────────────────────────────────────────────────
 
-export interface MenuPositionRequest {
+interface MenuPositionRequest {
     /** Element rect, a raw DOMRect, or a click point. */
     anchor: HTMLElement | DOMRect | { x: number; y: number };
     /** Preferred side; flips to the opposite side of the anchor if it doesn't fit. */

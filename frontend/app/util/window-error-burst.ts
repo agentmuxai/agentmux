@@ -10,7 +10,7 @@
 export const BURST_COUNT = 5;
 export const BURST_WINDOW_MS = 30_000;
 
-export interface ErrorBurst {
+interface ErrorBurst {
     /** Notes one error. True when this one makes `count` within `windowMs`; the count starts again after that. */
     note: () => boolean;
 }

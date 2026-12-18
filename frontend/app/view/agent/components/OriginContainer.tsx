@@ -38,7 +38,7 @@ const DELAYED_AFTER_MS = 120_000;
 /** A body this long folds to a few lines until opened. */
 const FOLD_CHARS = 280;
 
-export type ContainerKind = MessageOrigin["kind"] | "cli" | "earlier";
+type ContainerKind = MessageOrigin["kind"] | "cli" | "earlier";
 
 interface Variant {
     kind: ContainerKind;
@@ -82,7 +82,7 @@ export function lateBy(origin: MessageOrigin | undefined): string | undefined {
     return t("originContainer.hoursLate", { h: String(Math.floor(min / 60)), min: String(min % 60) });
 }
 
-export interface OriginContainerProps {
+interface OriginContainerProps {
     node: SystemNoteNode | JektMessageNode;
     /** The jekt variant opens and closes like a tool call. */
     collapsed?: boolean;

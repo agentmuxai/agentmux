@@ -38,7 +38,7 @@ let renewTimer: ReturnType<typeof setTimeout> | null = null;
 let refusalHandler: ((refusal: OperatorRefusal) => void) | null = null;
 
 /** An operator-only action srv refused that the app could not put right: the person must be told. */
-export type OperatorRefusal = {
+type OperatorRefusal = {
     /** srv's words, "FORBIDDEN: ..." */
     message: string;
     /** The connection's proof is missing or lapsed and proving it again did not help. */

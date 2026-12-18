@@ -18,7 +18,7 @@ import { registerTabMember, tabLandingMountOf } from "@/layout/lib/tabLanding";
 import { Key } from "@/util/keyed";
 import { createEffect, For, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
 
-export interface PaneMembersInput {
+interface PaneMembersInput {
     keepAlive: Accessor<boolean>;
     scopedNodeModel: Accessor<NodeModel>;
     mountedBlockIds: Accessor<string[]>;
