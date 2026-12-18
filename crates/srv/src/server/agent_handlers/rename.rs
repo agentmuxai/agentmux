@@ -7,7 +7,7 @@
 //! Deliberately separate from `updateagent`, which preserves `branch_label` unconditionally
 //! (`core.rs`: "parent_id + branch_label describe provenance and are immutable post-insert"). That
 //! stays true for every other caller of `updateagent`; this is the one narrow, explicit path that
-//! may change it, and only the field the tab strip's `titleOf()` displays: `branch_label` when the
+//! may change it, and only the field the tab strip displays: `branch_label` when the
 //! row already has one (a fork), else `name` (a lineage root).
 //! See SPEC_PANE_TAB_STRIP_COMPACT_SIZING_AND_RENAME_2026_07_22.md §4.
 

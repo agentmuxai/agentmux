@@ -421,8 +421,7 @@ pub const COMMAND_FORK_AGENT_DEFINITION_SUGGEST: &str = "forkagentdefinitionsugg
 pub const COMMAND_COPY_FORK_HISTORY: &str = "copyforkhistory";
 /// Renames a fork/agent tab's displayed title — SPEC_PANE_TAB_STRIP_COMPACT_SIZING_AND_RENAME_2026_07_22.md §4.
 /// Writes `branch_label` when the definition already has one set (a fork),
-/// else `name` (a lineage root) — whichever field `fork-set.ts`'s `titleOf()`
-/// actually displays. Deliberately separate from `updateagent`, which keeps
+/// else `name` (a lineage root). Deliberately separate from `updateagent`, which keeps
 /// `branch_label` immutable for every other caller.
 pub const COMMAND_RENAME_AGENT_DEFINITION_TITLE: &str = "renameagentdefinitiontitle";
 
