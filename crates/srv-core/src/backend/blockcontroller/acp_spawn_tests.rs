@@ -992,3 +992,17 @@ fn a_replaced_prompts_reply_is_kept_from_the_pane_and_the_last_prompts_is_not() 
     let update = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "plan" } } });
     assert!(!replaced_prompt_reply(&update, &cancelled, &HashSet::from([9])));
 }
+
+/// A start over an agent whose process is running starts nothing: the resync after a sign-in and a message that finds the agent
+/// not running both start it, and the second used to spawn a second process for the pane.
+#[test]
+fn a_start_over_a_running_agent_is_not_a_second_process() {
+    let c = AcpController::new("tab".into(), "double-start-block".into(), None, None, None, None);
+    let (tx, _rx) = mpsc::channel(32);
+    c.set_session_for_test(tx, "sess-1");
+    assert_eq!(c.ensure_started(Default::default()), Ok(()), "running: nothing is started");
+    assert_eq!(Controller::start(&c, Default::default(), None, true), Ok(()), "a resync's start too, even forced");
+
+    let stopped = AcpController::new("tab".into(), "double-start-block-2".into(), None, None, None, None);
+    assert!(stopped.ensure_started(Default::default()).is_err(), "not running: it tries to start, and a pane with no command cannot");
+}
