@@ -7,7 +7,11 @@
 
 pub mod acl;
 #[cfg(windows)]
+mod authenticode;
+#[cfg(windows)]
 mod caller;
+#[cfg(windows)]
+mod fileinfo;
 #[cfg(windows)]
 mod handle;
 pub mod handler;
