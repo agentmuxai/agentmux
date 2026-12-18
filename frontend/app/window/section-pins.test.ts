@@ -65,10 +65,11 @@ afterAll(() => {
 
 const doc: WidgetConfigType = { label: "Drone", blockdef: { meta: { view: "drone" } } };
 const jobs: WidgetConfigType = { label: "Jobs", section: "jobs", blockdef: { meta: { view: "drone", "drone:section": "jobs" } } };
+// An old section@warden-jobs entry as srv resolves it: Drone on Jobs, under its old key.
 const oldJobs: WidgetConfigType = {
     label: "Jobs",
     section: "jobs",
-    blockdef: { meta: { view: "warden", "warden:section": "jobs" } as unknown as MetaType },
+    blockdef: { meta: { view: "drone", "drone:section": "jobs" } },
 };
 const cards: WidgetConfigType = {
     label: "Cards",

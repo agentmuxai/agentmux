@@ -880,6 +880,11 @@ impl WidgetConfigType {
                     self.block_def.meta.insert("vault:section".to_owned(), Value::String(sub));
                 }
             }
+            // Warden's Jobs lands on Drone's Jobs section: say so, so an open Drone pane on Drones
+            // switches to Jobs, and the section@warden-jobs pin still matches Drone on Jobs.
+            if *from == "warden" && *moved == "jobs" {
+                self.block_def.meta.insert("drone:section".to_owned(), Value::String("jobs".to_owned()));
+            }
             self.follow_moved_view();
             return;
         }
@@ -1254,7 +1259,7 @@ mod moved_view_tests {
         let w = resolved(r#"{ "section": "jobs", "blockdef": { "meta": { "view": "warden", "warden:section": "jobs" } } }"#);
         assert_eq!(view_and_section(&w), (Some("drone"), None));
         assert!(!w.block_def.meta.contains_key("warden:section"));
-        assert!(!w.block_def.meta.contains_key("drone:section"));
+        assert_eq!(w.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("jobs"));
         assert!(w.section.is_empty());
     }
 
