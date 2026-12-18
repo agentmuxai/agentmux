@@ -229,8 +229,65 @@
     }
 }
 
+// The History runs table becomes cards below 399 px, so a 340 px pane never scrolls sideways
+// (the seven columns need about 363 px).
+@container warden (max-width: 399px) {
+    .warden-jobs-runs {
+        display: block;
+
+        thead {
+            display: none;
+        }
+
+        tbody {
+            display: block;
+        }
+
+        tr {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            column-gap: var(--space-3);
+            padding: var(--space-2) 0;
+            border-bottom: 1px solid var(--border-color);
+
+            > td {
+                display: block;
+                min-width: 0;
+                padding: 1px 0;
+                border-bottom: 0;
+                overflow-wrap: anywhere;
+                text-align: left;
+                white-space: normal;
+
+                &[data-label]::before {
+                    content: attr(data-label);
+                    display: block;
+                    font-size: 0.85em;
+                    opacity: 0.6;
+                }
+            }
+
+            > td.warden-jobs-summary,
+            > td.warden-jobs-links {
+                grid-column: 1 / -1;
+                max-width: none;
+            }
+
+            &[data-failed="true"] {
+                box-shadow: inset 2px 0 0 var(--error-color);
+                padding-left: var(--space-2);
+            }
+
+            &[data-failed="true"] > td:first-child {
+                box-shadow: none;
+            }
+        }
+    }
+}
+
 @container warden (max-width: 259px) {
-    .warden-jobs-table .warden-jobs-row {
+    .warden-jobs-table .warden-jobs-row,
+    .warden-jobs-runs tr {
         grid-template-columns: minmax(0, 1fr);
     }
 }
