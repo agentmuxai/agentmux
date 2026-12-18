@@ -36,7 +36,7 @@ export function naturalHeight(stack: HTMLElement): number {
  * with `visibility`: the composer of an agent pane there has a place in the window and nothing to cover. Counted, it
  * lifted the stack clear of blocks nobody could see, up to the middle of the window.
  */
-export function isShown(el: Element): boolean {
+function isShown(el: Element): boolean {
     if (typeof el.checkVisibility === "function") {
         return el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true, visibilityProperty: true, opacityProperty: true } as CheckVisibilityOptions);
     }

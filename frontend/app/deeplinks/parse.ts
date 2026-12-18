@@ -68,7 +68,7 @@ const INT = /^(0|[1-9][0-9]{0,9})$/;
 const OPAQUE = /^e_[a-z0-9]{8,32}$/;
 const PARAM_KEY = /^[a-z][a-z0-9_]{0,31}$/;
 /** The parameter every link may take, last: the computer its place is on, `machine[/channel]`, lower case. */
-export const HOST_PARAM = "host";
+const HOST_PARAM = "host";
 const HOST = /^[a-z0-9][a-z0-9._-]{0,62}(\/[a-z0-9][a-z0-9._-]{0,62})?$/;
 const PACKAGE = /^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*$/;
 /** Windows device names, which open a device whatever folder or extension they are written with. */

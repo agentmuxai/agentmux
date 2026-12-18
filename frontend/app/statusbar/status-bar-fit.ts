@@ -65,7 +65,7 @@ export const FIT_TIERS: readonly string[] = FIT_ORDER;
 export const ROW_TIERS: readonly string[] = FIT_ORDER.slice(FIT_ORDER.indexOf("rows"));
 
 /** The most rows the bar takes before it sheds items (the cap is on the bar's height in StatusBar.scss). */
-export const MAX_ROWS = 3;
+const MAX_ROWS = 3;
 
 /** How much taller than its cap the bar's content is, in px, or 0: more than MAX_ROWS rows is too narrow a bar. */
 export function barOverrun(bar: HTMLElement): number {

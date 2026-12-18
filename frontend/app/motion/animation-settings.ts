@@ -23,7 +23,7 @@ export interface AnimationValues {
     reduceMovement: boolean;
 }
 
-export const ANIMATION_PRESETS = ["system", "off", "quick", "smooth", "slow", "custom"] as const satisfies readonly AnimationPreset[];
+const ANIMATION_PRESETS = ["system", "off", "quick", "smooth", "slow", "custom"] as const satisfies readonly AnimationPreset[];
 
 export const PRESET_VALUES = {
     off: { speed: 0, polish: 0, reduceMovement: true },
@@ -58,7 +58,7 @@ export function clampPercent(value: unknown, fallback: number): number {
     return Math.min(SPEED_MAX, Math.round(value / SPEED_STEP) * SPEED_STEP);
 }
 
-export function isPreset(value: unknown): value is AnimationPreset {
+function isPreset(value: unknown): value is AnimationPreset {
     return typeof value === "string" && (ANIMATION_PRESETS as readonly string[]).includes(value);
 }
 

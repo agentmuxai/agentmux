@@ -55,7 +55,7 @@ const MULTI_FRAME = /^image\/(gif|webp|apng)$/i;
 const fail = (reason: string): CopyResult => ({ ok: false, reason });
 
 /** Whether `source` has a picture to copy (an image, or a video's frame). */
-export function copiesAsImage(source: MediaSource): boolean {
+function copiesAsImage(source: MediaSource): boolean {
     return source.kind === "image" || source.kind === "video";
 }
 
@@ -178,7 +178,7 @@ export async function copyMediaWithNote(source: MediaSource): Promise<CopyResult
 }
 
 /** Copy the file's path and say so. */
-export async function copyPathWithNote(path: string): Promise<void> {
+async function copyPathWithNote(path: string): Promise<void> {
     try {
         await writeText(path);
         pushNotification({ icon: "fa-circle-check", title: t("mediaCopy.copiedPath"), message: "", timestamp: new Date().toISOString(), type: "info", expiration: Date.now() + 2500, history: false });
@@ -206,7 +206,7 @@ export function showMediaCopyMenu(e: MouseEvent, source: MediaSource): void {
 }
 
 /** The label of the picture item for a kind. */
-export function copyLabel(kind: MediaKind): string {
+function copyLabel(kind: MediaKind): string {
     return kind === "video" ? t("mediaCopy.copyFrame") : t("blockFrame.copy");
 }
 

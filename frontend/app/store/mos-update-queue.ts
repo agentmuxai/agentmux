@@ -45,7 +45,7 @@ export const COVER_FLUSH_BUDGET_MS = 8;
 /** A slice that took this long, or longer, is logged: it is a burst the budget could not split (one object's flush). */
 export const SLOW_SLICE_MS = 50;
 /** At most one slow-slice line in this window. */
-export const SLOW_SLICE_LOG_WINDOW_MS = 5_000;
+const SLOW_SLICE_LOG_WINDOW_MS = 5_000;
 /** What one update is assumed to cost before any slice has been timed. */
 const INITIAL_UPDATE_MS = 1;
 

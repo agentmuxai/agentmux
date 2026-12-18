@@ -133,7 +133,7 @@ function hostOf(url: string | null): string | null {
 }
 
 /** The most a status bar readout keeps of a call's words: one line beside the agent's name and the time. */
-export const TOOL_WHAT_MAX = 40;
+const TOOL_WHAT_MAX = 40;
 
 /**
  * A tool call in one short readout's worth of words, for the status bar's "last sound" line: the description the

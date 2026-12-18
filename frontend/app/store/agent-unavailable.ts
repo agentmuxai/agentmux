@@ -13,7 +13,7 @@
 import type { UnavailableReason } from "./agent-status";
 
 /** The block meta key srv stores the last classified failure under. */
-export const META_LAST_FAILURE = "agent:last_failure";
+const META_LAST_FAILURE = "agent:last_failure";
 
 /** The title srv gives a usage limit whose cause is a model route with no credits left (`agents/failure.rs`). */
 export const ROUTE_CREDITS_TITLE = "The model route is out of credits";

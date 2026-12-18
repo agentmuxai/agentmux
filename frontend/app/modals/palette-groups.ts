@@ -9,7 +9,7 @@ import { t } from "@/app/i18n/i18n";
 import type { CommandEntry } from "@/app/store/command-registry";
 
 /** The categories in the order the palette lists them; any other follows, by name. */
-export const CATEGORY_ORDER: string[] = ["Open", "View", "Settings", "Split", "Window", "Tab", "Pane", "Agent", "Dev"];
+const CATEGORY_ORDER: string[] = ["Open", "View", "Settings", "Split", "Window", "Tab", "Pane", "Agent", "Dev"];
 
 function categoryRank(category: string): number {
     const i = CATEGORY_ORDER.indexOf(category);

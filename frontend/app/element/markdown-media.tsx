@@ -524,7 +524,7 @@ function VideoStage(props: { s: LocalAvState; path: string; openGallery?: Markdo
 }
 
 /** The player itself: a video's reserved stage, or an audio file's card. */
-export function AvFigure(props: {
+function AvFigure(props: {
     s: LocalAvState;
     path: string;
     kind: "video" | "audio";

@@ -24,7 +24,7 @@ import { createRoot } from "solid-js";
 import { createAgentRuntimeStore, type AgentRuntimeStore } from "./agent-runtime";
 
 /** The store on srv. */
-export function createLiveAgentRuntimeStore(): AgentRuntimeStore {
+function createLiveAgentRuntimeStore(): AgentRuntimeStore {
     return createAgentRuntimeStore({
         list: () => RpcApi.AgentRuntimeListCommand(TabRpcClient, {}),
         subscribe: (agentId, handler) => onMuxEvent(`agentruntime:changed:${agentId}`, handler),

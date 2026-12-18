@@ -31,7 +31,7 @@ export type Incident = {
 };
 
 /** The toast's id for an incident, shared by every window. */
-export function incidentToastId(id: string): string {
+function incidentToastId(id: string): string {
     return `incident-${id}`;
 }
 
@@ -68,7 +68,7 @@ export function incidentNotification(i: Incident, earlier: readonly string[] = [
 const RECOVERED_KINDS = new Set(["host_restarted", "host_restarted_safe_mode", "srv_restarted"]);
 
 /** How long a notice of a `RECOVERED_KINDS` kind stays unread before it is closed for the user. */
-export const RECOVERED_NOTICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const RECOVERED_NOTICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** Everything a notice says, so a repeat of it is the same notice: two crashes of the window are one notice seen
  *  twice, while records that differ in what was kept or may be lost (a service restart that stopped one agent, another
@@ -107,7 +107,7 @@ function render(key: string): void {
 }
 
 /** How many incidents the status bar's history keeps (§4.3). */
-export const HISTORY_MAX = 20;
+const HISTORY_MAX = 20;
 
 const [history, setHistory] = createSignal<Incident[]>([]);
 

@@ -20,7 +20,7 @@ export type ModelSource = "effective" | "observed" | "route" | "requested" | "un
 export type ModelFamily = "fable" | "opus" | "sonnet" | "haiku" | "gpt" | "gemini" | "other";
 
 /** The most characters a tag's words take; the full label is in the tooltip. */
-export const MODEL_TAG_MAX_CHARS = 16;
+const MODEL_TAG_MAX_CHARS = 16;
 
 export interface ModelFacts {
     /** srv's short display label ("Sonnet 5.5"), when it has one. */

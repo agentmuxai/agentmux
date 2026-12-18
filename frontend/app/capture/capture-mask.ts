@@ -94,7 +94,7 @@ export function measure(src: MaskSource): Measured {
     return { width: src.width, height: src.height, scale: src.scale, rects };
 }
 
-export function sameMeasure(a: Measured, b: Measured): boolean {
+function sameMeasure(a: Measured, b: Measured): boolean {
     return JSON.stringify(a) === JSON.stringify(b);
 }
 

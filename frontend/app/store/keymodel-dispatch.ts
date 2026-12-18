@@ -310,7 +310,7 @@ export async function focusPaneForApi(blockId: string): Promise<boolean> {
 }
 
 /** `focusPaneForApi`, with why it failed. */
-export function focusPaneResult(blockId: string): Promise<SelectionResult> {
+function focusPaneResult(blockId: string): Promise<SelectionResult> {
     return revealBlock(blockId, { source: "api", localOnly: true });
 }
 

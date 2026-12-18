@@ -10,7 +10,7 @@ const CLOSED_RECHECK_MS = 600;
 const CLOSED_REQUEST_TIMEOUT_MS = 10_000;
 
 /** `next`, with each window that did not change replaced by the object it was, so a row that did not change is not rebuilt. */
-export function keepUnchanged(prev: ClosedWindow[], next: ClosedWindow[]): ClosedWindow[] {
+function keepUnchanged(prev: ClosedWindow[], next: ClosedWindow[]): ClosedWindow[] {
     const before = new Map(prev.map((w) => [w.workspaceid, w]));
     const merged = next.map((w) => {
         const was = before.get(w.workspaceid);

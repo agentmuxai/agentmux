@@ -26,7 +26,7 @@ export interface Signals {
 }
 
 /** The hues the default app theme paints (theme.scss: `--accent-color`, `--error-color`, ...). */
-export const APP_SIGNALS: Signals = {
+const APP_SIGNALS: Signals = {
     accent: "#419fe0", // colour: fixed (the app's own hue, an input to the derivation)
     error: "#e54d2e", // colour: fixed (the app's own hue, an input to the derivation)
     warning: "#e0b956", // colour: fixed (the app's own hue, an input to the derivation)

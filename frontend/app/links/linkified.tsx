@@ -113,7 +113,7 @@ function sameSegment(a: Segment, b: Segment): boolean {
 /** `next`, with each segment that reads the same as the one at its place in `prev` being that one: the list below
  *  is keyed by the segment, so a recognition run again (the roster or the tasks changed) writes nothing to the
  *  links and texts that came out the same. The same array when nothing differs. */
-export function keepSegments(prev: readonly Segment[], next: Segment[]): Segment[] {
+function keepSegments(prev: readonly Segment[], next: Segment[]): Segment[] {
     let same = prev.length === next.length;
     const kept = next.map((seg, i) => {
         const old = prev[i];

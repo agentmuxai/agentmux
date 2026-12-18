@@ -18,7 +18,7 @@ export type NoticeTone = "accent" | "warning" | "danger" | "success";
  * Blocked (amber, never red: red is for Confirm), information and success are a Notice. None is an Allow, which
  * would label a message as a question.
  */
-export const NOTICE_TONE_CLASS: Record<NoticeTone, PromptClass> = {
+const NOTICE_TONE_CLASS: Record<NoticeTone, PromptClass> = {
     accent: "notice",
     success: "notice",
     warning: "blocked",

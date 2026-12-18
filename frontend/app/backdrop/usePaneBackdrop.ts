@@ -10,7 +10,7 @@ import { resolveBackdrop, sameResolved, type ResolvedBackdrop } from "./meta";
 import { registerPaneScope, releasePaneScope, scopeVars } from "./scope";
 
 /** The app theme backdrops step aside for: it has its own fixed contrast (spec §8, §12). */
-export const BACKDROP_SUPPRESSED_THEME = "high-contrast";
+const BACKDROP_SUPPRESSED_THEME = "high-contrast";
 
 const FORCED_COLORS = "(forced-colors: active)";
 

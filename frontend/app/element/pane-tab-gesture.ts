@@ -15,7 +15,7 @@
 export const PILL_DRAG_THRESHOLD_PX = 5;
 
 /** The button whose plain click expands a collapsed pane: the left one. */
-export const PILL_EXPAND_BUTTON = 0;
+const PILL_EXPAND_BUTTON = 0;
 
 /** A click this soon after a pill drag ended belongs to the drag, not to a new gesture. */
 export const POST_DRAG_CLICK_GUARD_MS = 300;

@@ -18,7 +18,7 @@ import { describeButton, logSlowPress, recordPress, TRACE_LOG_MS } from "./butto
 export const PENDING_SPINNER_DELAY_MS = 120;
 
 /** A button still pending after this adds a status line for a screen reader. */
-export const WORKING_ANNOUNCE_MS = TRACE_LOG_MS;
+const WORKING_ANNOUNCE_MS = TRACE_LOG_MS;
 
 /**
  * What a button does while its click handler's promise is unsettled. Default (omitted): it locks, so a second click

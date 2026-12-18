@@ -60,7 +60,7 @@ const POPOVER_WIDTH = 320;
 // object to persist to, and doesn't survive an app restart anyway).
 // stopPropagation on all three event kinds so a slider drag/keypress
 // never triggers the row's focus or rename handlers.
-export const OpacityControl = (p: {
+const OpacityControl = (p: {
     label: string;
     persistWindowId: string | null;
     currentOpacity: () => number;

@@ -19,7 +19,7 @@ import { firewallMessage, type FirewallSurface } from "./lan-indicator";
 
 /** The verdicts a click can fix: a rule that is missing, or a Block rule. A Public network and an administrator's policy
  *  are not the setup's to change (spec 4.3, 4.4). */
-export function setupCanFix(status: string | null | undefined): boolean {
+function setupCanFix(status: string | null | undefined): boolean {
     return status === "needs-setup" || status === "blocked";
 }
 

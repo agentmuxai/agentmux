@@ -11,7 +11,6 @@ import { TAG_GROUPS, type TagGroup, type TagHue, type TagTone } from "./tag-toke
 import "./tag.scss";
 
 export type { TagGroup, TagHue, TagTone } from "./tag-tokens";
-export { TAG_GROUPS, TAG_HUES } from "./tag-tokens";
 
 /** `chip`: a property, inline. `ribbon`: what a click on the card will do, on its corner. `count`: a number on a corner. */
 export type TagKind = "chip" | "ribbon" | "count";

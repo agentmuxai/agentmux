@@ -45,7 +45,7 @@ export function menuEntriesFrom(items: ContextMenuItem[]): MenuEntry[] {
 }
 
 /** No divider at the top or bottom of a menu, and never two in a row: whatever a hidden or empty group leaves behind goes. */
-export function withoutStrayDividers(entries: MenuEntry[]): MenuEntry[] {
+function withoutStrayDividers(entries: MenuEntry[]): MenuEntry[] {
     const out: MenuEntry[] = [];
     for (const entry of entries) {
         if (entry.divider && (out.length === 0 || out[out.length - 1].divider)) continue;

@@ -140,7 +140,7 @@ let governorBlockersInstalled: Promise<void> | null = null;
  * text see them and say how long each has held): an agent waiting for an answer, an open dialog, a drag. No time
  * limit: a form in a dialog may hold what the person typed and has not saved. Loaded on first use, not at startup.
  */
-export function installGovernorBlockers(): Promise<void> {
+function installGovernorBlockers(): Promise<void> {
     governorBlockersInstalled ??= (async () => {
         const [{ anyAgentWaitingForYou }, { modalsModel }, { anyModalOpen }, { isAnyUnderway, ALL_DRAG_KINDS }] = await Promise.all([
             import("@/app/notification/waiting-for-you"),

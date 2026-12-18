@@ -6,7 +6,7 @@ import { liveRole } from "./toast-live";
 import "./toast-announcer.scss";
 
 /** What a screen reader hears of a toast: its title, then its message. */
-export function announcementOf(n: Pick<NotificationType, "title" | "message">): string {
+function announcementOf(n: Pick<NotificationType, "title" | "message">): string {
     return [n.title, n.message].map((t) => t?.trim()).filter(Boolean).join(". ");
 }
 

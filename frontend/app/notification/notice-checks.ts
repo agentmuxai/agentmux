@@ -168,7 +168,7 @@ async function museSandboxCheck(): Promise<Finding | null> {
 }
 
 /** Every check, in the order the notices show. */
-export const CHECKS: readonly Check[] = [
+const CHECKS: readonly Check[] = [
     { id: "vault-review", run: vaultReviewCheck },
     { id: "muse-sandbox-setup", run: museSandboxCheck },
 ];

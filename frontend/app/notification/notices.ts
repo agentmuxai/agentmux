@@ -29,10 +29,10 @@ import { setNotificationAction } from "./usenotification";
 
 export const NOTICES_TOAST_ID = "notices:start";
 /** After the window opens: the attention toast takes its own grace, and what the checks read arrives a moment later. */
-export const START_DELAY_MS = 8000;
+const START_DELAY_MS = 8000;
 /** Each check at most once an hour. */
-export const RECHECK_MS = 60 * 60 * 1000;
-export const TOAST_LIFETIME_MS = 10_000;
+const RECHECK_MS = 60 * 60 * 1000;
+const TOAST_LIFETIME_MS = 10_000;
 
 type SetRequest = { key: string; op: "told" | "snooze" | "dismiss"; subjects?: string[]; until_ms?: number; version?: string };
 
@@ -115,7 +115,7 @@ let controller: ReturnType<typeof createNotices> | null = null;
 const [panelRequest, setPanelRequest] = createSignal(0);
 /** Counts the times something asked for the notifications panel to open (the toast's button). Reactive. */
 export const noticePanelRequest = panelRequest;
-export const openNoticesPanel = () => setPanelRequest((n) => n + 1);
+const openNoticesPanel = () => setPanelRequest((n) => n + 1);
 
 export const snoozeNotice = (key: string, choice: SnoozeChoice) => controller?.snooze(key, choice);
 export const dismissNotice = (key: string) => controller?.dismiss(key);
@@ -143,7 +143,7 @@ export function toastFor(count: number): NotificationType {
 let installed = false;
 
 /** Start the notices in this window. Call once per window. */
-export function installNotices(): void {
+function installNotices(): void {
     if (installed) return;
     installed = true;
     createRoot(() => {

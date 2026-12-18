@@ -47,7 +47,7 @@ export function paneViewOf(view: DeepLinkView): string | null {
 
 /** The label key of a link's place: its enum value's own label when the place is one enum segment
  *  (`settings.sections.recording`), else the place's label; null for the view as it is. */
-export function placeLabelKey(link: Pick<ParsedDeepLink, "view" | "place" | "values">): string | null {
+function placeLabelKey(link: Pick<ParsedDeepLink, "view" | "place" | "values">): string | null {
     const place = deepLinkPlace(link.view, link.place);
     if (!place) return null;
     if (place.labelKey) return place.labelKey;

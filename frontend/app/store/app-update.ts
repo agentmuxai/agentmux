@@ -347,7 +347,7 @@ export const storeFallbackLine = (why?: string): string => `${why ? `${why} ` : 
 export const storeClosesLine = (version: string): string => (version ? t("storeUpdate.closesVersion", { version }) : t("storeUpdate.closes"));
 
 /** Added when the Scheduled Task that opens AgentMux again after the update could not be registered. */
-export const storeReopenFailedNote = (): string => t("storeUpdate.reopenFailed");
+const storeReopenFailedNote = (): string => t("storeUpdate.reopenFailed");
 
 /** `line`, with the reopen note after it when AgentMux could not open itself again. */
 const withReopenNote = (line: string, failed: boolean | undefined): string => (failed ? `${line} ${storeReopenFailedNote()}` : line);

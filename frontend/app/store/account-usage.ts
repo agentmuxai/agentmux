@@ -16,8 +16,8 @@ import type { UsageWindow } from "@/types/rpc/UsageWindow";
 
 const POLL_MS = 60_000;
 /** The bar turns amber and red here, as the notes to leaders do by default. */
-export const WARN_AT = 75;
-export const HIGH_AT = 90;
+const WARN_AT = 75;
+const HIGH_AT = 90;
 
 const [accounts, setAccounts] = createSignal<AccountView[]>([]);
 let users = 0;

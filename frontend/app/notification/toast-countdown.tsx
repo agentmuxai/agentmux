@@ -19,7 +19,7 @@ export type ToastCountdown = {
 };
 
 /** `ms` is the countdown's length (absent or 0: none, and nothing runs); `onDone` runs once, at the end. */
-export function useToastCountdown(ms: number | undefined, onDone: () => void): ToastCountdown {
+function useToastCountdown(ms: number | undefined, onDone: () => void): ToastCountdown {
     const total = ms && ms > 0 ? Math.ceil(ms / 1000) : 0;
     const [seconds, setSeconds] = createSignal(total);
     const [held, setHeld] = createSignal(false);
