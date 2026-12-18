@@ -12,6 +12,7 @@ import { shortcutsSplitBlockDef } from "@/app/store/split-block-def";
 import { getApi } from "@/app/store/global";
 import { createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/store/block-layout-actions";
 import { readText as clipboardReadText, writeText as clipboardWriteText } from "@/util/clipboard";
+import { pushNotification } from "@/app/store/flash-notifications";
 import { shortcutFor } from "@/app/keybindings";
 import { devModeOn } from "@/app/store/dev-mode";
 import { MENU_ICON } from "@/app/util/menu-icons";
@@ -42,6 +43,36 @@ function getPaneSelection(viewModel?: ViewModel): string {
  */
 function paneAcceptsInput(blockData: Block): boolean {
     return paneTabCapability(blockData.meta?.view, "acceptsInput") === true;
+}
+
+/** Say so when a menu Paste pasted nothing: an empty or unreadable clipboard must not fail silently. */
+function pasteFailedNotice(): void {
+    pushNotification({
+        id: `paste-failed-${Date.now()}`,
+        icon: "clipboard",
+        title: t("paneMenu.paste"),
+        message: t("paneMenu.pasteFailed"),
+        timestamp: new Date().toISOString(),
+        type: "error",
+        history: false,
+    });
+}
+
+/** The pane menu's Paste: the clipboard's text into the pane, then focus it for the next keystroke. */
+async function pasteFromClipboard(viewModel?: ViewModel): Promise<void> {
+    try {
+        const text = await clipboardReadText();
+        if (!text) {
+            pasteFailedNotice();
+            return;
+        }
+        viewModel?.paste?.(text);
+        // The next keystroke (usually Enter) belongs to the pane just pasted into.
+        viewModel?.giveFocus?.();
+    } catch (e) {
+        console.error("[pane-actions] paste failed:", e);
+        pasteFailedNotice();
+    }
 }
 
 // ─── Split ────────────────────────────────────────────────────────────────────
@@ -176,20 +207,7 @@ export function buildPaneContextMenu(
             clipboard.push({
                 label: t("paneMenu.paste"),
                 icon: MENU_ICON.paste,
-                click: () => {
-                    void (async () => {
-                        try {
-                            const text = await clipboardReadText();
-                            if (!text) return;
-                            viewModel?.paste?.(text);
-                            // The next keystroke (usually Enter) belongs to
-                            // the pane just pasted into.
-                            viewModel?.giveFocus?.();
-                        } catch (e) {
-                            console.error("[pane-actions] paste failed:", e);
-                        }
-                    })();
-                },
+                click: () => void pasteFromClipboard(viewModel),
             });
         }
     }

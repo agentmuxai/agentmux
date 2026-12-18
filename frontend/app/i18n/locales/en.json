@@ -5177,6 +5177,7 @@
     "floatingOnTop.alwaysOnTop": "Always on Top",
     "floatingRedock.redock": "Redock",
     "paneMenu.paste": "Paste",
+    "paneMenu.pasteFailed": "Couldn't paste: the clipboard has no readable text",
     "paneMenu.splitRight": "Split Right",
     "paneMenu.splitDown": "Split Down",
     "paneMenu.minimizeToHeader": "Minimize to Header",

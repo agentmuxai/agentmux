@@ -92,6 +92,9 @@ describe("resolveKey", () => {
         expect(resolveKey(ev("T", "KeyT", { ctrlKey: true, shiftKey: true }), TERM, "other")?.row.command).toBe("tab:new");
         expect(resolveKey(ev("F", "KeyF", { ctrlKey: true, shiftKey: true }), TERM, "other")?.row.command).toBe("pane:find");
         expect(resolveKey(ev("V", "KeyV", { ctrlKey: true, shiftKey: true }), TERM, "other")?.row.command).toBe("term:paste");
+        // Plain Ctrl+V pastes in a terminal too (Windows/Linux): left unbound, xterm sends a literal ^V byte to the shell.
+        expect(resolveKey(ev("v", "KeyV", { ctrlKey: true }), TERM, "other")?.row.command).toBe("term:paste");
+        expect(resolveKey(ev("v", "KeyV", { ctrlKey: true }), TERM, "mac")).toBeNull();
     });
 
     it("keeps Ctrl+P for the palette outside a terminal", () => {
