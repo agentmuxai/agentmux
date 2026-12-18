@@ -828,7 +828,6 @@ function makeId(prefix: string): string {
 
 // Re-export the slot's per-block result type for view consumers that
 // still import from the view-model module.
-export type { AgentBlockResult } from "@/app/store/drone-run-state-store";
 
 /** The same value with its keys in order and nothing undefined, so two copies of one drone compare equal however they were built. */
 function inOrder(v: unknown): unknown {
@@ -861,4 +860,4 @@ function savedByName(savedBy: string): string {
 }
 
 /** The open drone was saved by someone else: `reloaded` when the pane had no unsaved edits and now shows theirs. */
-export type DroneChangedNotice = { by: string; reloaded: boolean; stored: DroneDefinition; revision: string };
+type DroneChangedNotice = { by: string; reloaded: boolean; stored: DroneDefinition; revision: string };

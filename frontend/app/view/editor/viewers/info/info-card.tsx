@@ -40,7 +40,7 @@ function kindLabel(kind: string): string {
     return KIND_KEYS.has(key) ? t(`infoCard.kind.${key}`) : t("infoCard.file");
 }
 
-export interface InfoCardProps {
+interface InfoCardProps {
     path: string;
     /** Dropped bytes with no host path. */
     file?: File;

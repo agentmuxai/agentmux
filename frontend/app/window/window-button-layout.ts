@@ -11,7 +11,7 @@ import { createSignal } from "solid-js";
 
 export type WindowButton = "minimize" | "maximize" | "close";
 
-export interface WindowButtonLayout {
+interface WindowButtonLayout {
     left: WindowButton[];
     right: WindowButton[];
 }

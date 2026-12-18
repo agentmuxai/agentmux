@@ -82,7 +82,7 @@ const SLOW_LISTING_MS = 400;
  *  many times; each `git status` is a process). */
 const GIT_DELAY_MS = 300;
 
-export type Phase =
+type Phase =
     /** Listing the folder; nothing to show yet. */
     | "loading"
     /** Rows on screen (more pages may still be coming). */
@@ -93,7 +93,7 @@ export type Phase =
      *  release; it waits for the user to open it (§9.1.4 items 2 and 7). */
     | "gated";
 
-export interface AgentPlace {
+interface AgentPlace {
     name: string;
     path: string;
     /** The agent's identity color (#rrggbb), the one its pane border uses. */
@@ -108,7 +108,7 @@ type UndoEntry =
     | { kind: "move"; items: MovedItem[] };
 
 /** An SSH host in the Remote section of Places. */
-export interface FilesRemote {
+interface FilesRemote {
     /** The connection name. */
     name: string;
     /** Its nickname, else the name. */
@@ -125,7 +125,7 @@ export function filesRemotes(records: RemoteRecord[]): FilesRemote[] {
         .map((r) => ({ name: r.name, label: displayName(r), color: remoteColor(r) }));
 }
 
-export interface StatusMessage {
+interface StatusMessage {
     text: string;
     tone: "info" | "error";
     /** Offers Undo for the operation the message reports. */

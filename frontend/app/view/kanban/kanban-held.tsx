@@ -21,7 +21,7 @@ import type { KanbanBoard, KanbanTask } from "./kanban-types";
 
 import "./kanban-held.scss";
 
-export interface HeldTask {
+interface HeldTask {
     id: string;
     num: number;
     title: string;

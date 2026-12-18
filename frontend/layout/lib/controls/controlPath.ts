@@ -25,7 +25,7 @@ import { timeControl, type ControlAction } from "../controlTiming";
 /** How long to wait for a frame before running the steps anyway (a hidden window draws none). */
 export const CONTROL_PAINT_FALLBACK_MS = 100;
 
-export interface ControlQueueDeps {
+interface ControlQueueDeps {
     /** Calls `cb` once after the next frame is drawn, or after a fallback when frames do not come. */
     paint(cb: () => void): void;
     /** Calls `cb` in a task of its own. */
@@ -155,7 +155,7 @@ export function controlFramePainted(): Promise<void> {
 export const controlPaintPassed = queue.paintPassed;
 
 /** The control's own work: what the click changes on screen. Nothing here reads the page, awaits or calls out. */
-export interface ControlSpec {
+interface ControlSpec {
     action: ControlAction;
     /** The pane's kind for the timing line; read from the store, never the page. */
     kind: () => string;

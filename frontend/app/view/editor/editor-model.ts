@@ -95,7 +95,7 @@ const META_VIEWER = "editor:viewer";
 export type EditorMode = "preview" | "source" | "split";
 
 /** How a file opens: following its folder (a media open), in a named viewer (pane.open's). */
-export interface OpenFileOpts {
+interface OpenFileOpts {
     followFolder?: boolean;
     viewer?: string;
     /** Where to land: a text line, a hex byte offset, a PDF page (the viewer that reads it takes it). */

@@ -23,7 +23,7 @@ import { formatRate } from "./av-controls";
 import { createAvPlayback } from "./av-playback";
 import { t } from "@/app/i18n/i18n";
 
-export interface AvViewerProps {
+interface AvViewerProps {
     path: string;
     file?: File;
     revision: number;

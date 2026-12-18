@@ -30,7 +30,7 @@ export const PINNED_SENDERS_SETTING = settingEntry({
 });
 
 /** What one button press does to one pin. */
-export type PinChange = { kind: "lan" | "wan"; agentId: string; channel?: string; how: "adopt" | "forget"; expect?: string };
+type PinChange = { kind: "lan" | "wan"; agentId: string; channel?: string; how: "adopt" | "forget"; expect?: string };
 
 /** "3 days ago", "just now": when a pin was set or a refusal last seen. */
 export function ago(epochSecs: number, nowSecs: number): string {

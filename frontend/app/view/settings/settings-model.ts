@@ -51,7 +51,7 @@ export interface SettingsIndexEntry {
 
 /** What a registry names about a row: the dictionary keys of its label, its description and the heading it sits
  *  under, and the rest as `SettingsIndexEntry` has it. */
-export interface SettingEntrySpec {
+interface SettingEntrySpec {
     id: string;
     section: SettingsSection;
     labelKey: string;

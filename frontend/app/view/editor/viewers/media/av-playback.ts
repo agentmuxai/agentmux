@@ -14,7 +14,7 @@
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { avKeyAction, DEFAULT_FRAME_SECONDS, plausibleFrameSeconds, stepFrameTime, stepRate, type AvKeyAction } from "./av-controls";
 
-export interface AvPlayback {
+interface AvPlayback {
     loop: Accessor<boolean>;
     rate: Accessor<number>;
     setRate: (rate: number | ((rate: number) => number)) => void;

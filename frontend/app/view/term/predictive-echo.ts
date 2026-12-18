@@ -26,7 +26,7 @@
  */
 
 /** xterm-facing side effects, injected for testability. */
-export interface PredictSink {
+interface PredictSink {
     /** Paint one predicted glyph at the cursor (xterm `write`); advances cursor. */
     paint(glyph: string): void;
     /** Erase the last `count` predicted glyphs, restoring authoritative state.

@@ -17,7 +17,7 @@ import { DropDirection, LayoutTreeActionType, type LayoutNode, type LayoutTreeAc
 export type PlacementSide = "left" | "right" | "up" | "down";
 
 /** One split srv commits: the direction that asks for it, and the split of the hovered pane it makes. */
-export interface DropSplit {
+interface DropSplit {
     direction: DropDirection;
     /** The side of the hovered pane the new pane lands on. */
     side: PlacementSide;

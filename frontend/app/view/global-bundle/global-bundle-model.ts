@@ -163,7 +163,7 @@ export function agentKindLabel(kind: string): string {
  *  `GLOBAL_SECTION_SEPARATOR` (storage/bundles.rs). */
 export const GLOBAL_SECTION_SEPARATOR = "\n\n---\n\n";
 
-export interface DeliveredTotals {
+interface DeliveredTotals {
     /** Every delivered section's tokens. */
     total: number;
     /** Operator Config (system) sections' tokens. */

@@ -80,7 +80,7 @@ export function releaseFloaterHold(root: HTMLElement): void {
 /** A page task this long, in ms, is a long task (the platform's own bar). */
 const LONG_TASK_MS = 50;
 
-export interface FloaterResizeMeter {
+interface FloaterResizeMeter {
     /** One `windows.setRect` call went out. */
     rectSent(): void;
     /** The first pointer move of the drag. Nothing when one is on already. */
@@ -139,7 +139,7 @@ export function createFloaterResizeMeter(): FloaterResizeMeter {
     };
 }
 
-export interface FloaterEdgeHold {
+interface FloaterEdgeHold {
     /** A `windows.setRect` call went out (counted in the drag's line). */
     rectSent(): void;
     /** The first move of an edge drag: holds the page when its panes allow it, and starts the meter. Nothing when on. */

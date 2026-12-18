@@ -19,7 +19,7 @@ import { tip } from "@/app/element/tip";
 
 const MAX_RESULTS = 8;
 
-export interface SettingsSearchBarProps {
+interface SettingsSearchBarProps {
     query: Accessor<string>;
     setQuery: (q: string) => void;
     onSelectResult: (entry: SettingsIndexEntry) => void;

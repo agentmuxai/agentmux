@@ -36,7 +36,7 @@ export const LOG_EVERY_MS = 300_000;
 export const MAX_PANES = 4;
 const OTHER = "block=- view=-";
 /** What the sampled frames were for. A wheel turn and a touch move are `scroll`; a press (and a drag after it) is `pointer`. */
-export type Gesture = "scroll" | "key" | "pointer";
+type Gesture = "scroll" | "key" | "pointer";
 
 interface Counts {
     frames: number;
@@ -44,7 +44,7 @@ interface Counts {
     worst: number;
 }
 
-export interface FrameSampler {
+interface FrameSampler {
     /** A gesture (wheel, key, pointer press, touch move) happened on `target`: sample frames for `ACTIVE_MS` more,
      *  counted against the pane around the target and the gesture (`pointer` when not said). */
     note(target: EventTarget | null, gesture?: Gesture): void;

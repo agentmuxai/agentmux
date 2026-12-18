@@ -28,7 +28,7 @@ interface TermAnchor {
     y: number;
 }
 
-export interface TermZoomAnchorDeps {
+interface TermZoomAnchorDeps {
     terminal: () => ZoomTerminal | undefined;
     /** The viewport is on the last line: it stays there through a refit, and nothing is held. */
     following: () => boolean;

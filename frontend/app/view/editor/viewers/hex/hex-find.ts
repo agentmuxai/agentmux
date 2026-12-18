@@ -20,7 +20,7 @@ export const FIND_MODES: ReadonlyArray<{ value: FindMode; label: string }> = [
 /** The longest pattern srv takes, in bytes. */
 export const MAX_PATTERN_BYTES = 256;
 
-export type FindPattern = { hex: string; length: number } | { error: string } | null;
+type FindPattern = { hex: string; length: number } | { error: string } | null;
 
 export function hexOfBytes(bytes: number[]): string {
     return bytes.map((b) => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
@@ -64,7 +64,7 @@ export interface SearchStep {
 
 export type SearchCall = (req: { path: string; pattern: string; from: number; backward: boolean; align?: number }) => Promise<SearchStep>;
 
-export type FindResult = { found: true; offset: number; length: number; wrapped: boolean } | { found: false };
+type FindResult = { found: true; offset: number; length: number; wrapped: boolean } | { found: false };
 
 /** A search that goes on, call after call, until a match, the end of the file, or `cancelled`. */
 async function sweep(call: SearchCall, path: string, pattern: string, from: number, backward: boolean, align: number | undefined, cancelled: () => boolean): Promise<SearchStep | null> {

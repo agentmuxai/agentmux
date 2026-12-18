@@ -3,7 +3,7 @@
 
 import type { PaneConfirm } from "@/app/element/create-confirm";
 
-export interface MemoryEditorKeyHandlers {
+interface MemoryEditorKeyHandlers {
     /** Is an editor open right now? Keys are ignored otherwise. */
     isEditing: () => boolean;
     isDirty: () => boolean;

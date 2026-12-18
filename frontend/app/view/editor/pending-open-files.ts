@@ -24,7 +24,7 @@
 import { whole } from "./open-position";
 import { isViewerId, type ViewerId } from "./viewers/viewer-choice";
 
-export interface PendingOpen {
+interface PendingOpen {
     path: string;
     followFolder: boolean;
     /** Set when the open named a viewer; else the editor picks one. */

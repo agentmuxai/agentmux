@@ -19,7 +19,7 @@
 /** The most base64 text (about 768 KiB of text) one request may carry. */
 export const OSC52_MAX_BASE64 = 1 << 20;
 
-export type Osc52 =
+type Osc52 =
     /** The text to put on the clipboard. */
     | { kind: "write"; text: string }
     /** Not a request to write: a query, nothing to copy, a malformed payload or one too large. `why` is for the log. */

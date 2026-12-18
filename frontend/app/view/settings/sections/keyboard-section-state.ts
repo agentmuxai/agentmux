@@ -17,7 +17,7 @@ import { matchesEveryWord } from "@/app/util/fuzzysearch";
 
 export type CategoryFilter = KeyCategory | "all";
 
-export interface ShortcutFilters {
+interface ShortcutFilters {
     query: string;
     /** A key (or chord) the person pressed to look for: only commands whose keys start with it. */
     key: string;

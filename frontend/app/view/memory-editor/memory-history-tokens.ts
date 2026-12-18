@@ -10,7 +10,7 @@
 
 import { formatCompactNumber } from "@/util/format-count";
 
-export interface SizedVersion {
+interface SizedVersion {
     created_at: number;
     tokens_est?: number;
 }

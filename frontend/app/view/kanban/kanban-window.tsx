@@ -18,7 +18,7 @@ const OVERSCAN_PX = 800;
 /** A card's height before any card has been measured. */
 const GUESS_PX = 96;
 
-export interface WindowRange {
+interface WindowRange {
     /** The first card drawn. */
     first: number;
     /** One past the last card drawn. */

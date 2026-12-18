@@ -16,7 +16,7 @@ import { supervisorEnabled } from "@/app/store/supervisor";
 import { NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 
-export interface LimitSetting {
+interface LimitSetting {
     /** The setting's key, and the row's id with its colons undone. */
     key: string;
     textKey: string;
@@ -63,7 +63,7 @@ const textValue = (settings: Record<string, unknown> | null | undefined, key: st
     return typeof v === "string" ? v : "";
 };
 
-export interface NoticeSetting {
+interface NoticeSetting {
     key: string;
     textKey: string;
 }

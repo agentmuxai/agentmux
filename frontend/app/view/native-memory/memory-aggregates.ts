@@ -43,7 +43,7 @@ export function topContributorsLabel(t: { count: number; tokens: number; total: 
     return `The ${t.count} largest ${noun} are ${shareLabel(t.tokens, t.total)} of ${of}`;
 }
 
-export interface FileDistribution {
+interface FileDistribution {
     files: number;
     median: number;
     p90: number;
@@ -71,7 +71,7 @@ export interface FleetAgent {
     tokens: number;
 }
 
-export interface FleetSummary {
+interface FleetSummary {
     agents: number;
     /** Agents with any Personal Memory. */
     withMemory: number;

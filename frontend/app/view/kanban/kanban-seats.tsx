@@ -20,7 +20,7 @@ import type { KanbanTask } from "./kanban-types";
 import "./kanban-seats.scss";
 
 /** The seats the board can show: by agent uid, and each agent's uid by its name for a task that names no uid. */
-export interface KanbanSeatIndex {
+interface KanbanSeatIndex {
     byUid: ReadonlyMap<string, SeatSummary>;
     uidByName: ReadonlyMap<string, string>;
 }

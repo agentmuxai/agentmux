@@ -15,9 +15,9 @@ import type { HostSession } from "@/types/rpc/HostSession";
 import { MENU_ICON } from "@/app/util/menu-icons";
 
 /** The backends a listed durable session can be held by (a pane's `remote:backend`). */
-export type HostSessionBackend = "helper" | "tmux";
+type HostSessionBackend = "helper" | "tmux";
 
-export type HostSessionActions = {
+type HostSessionActions = {
     /** Open the session in a new durable pane, on the backend that holds it. */
     open: (id: string, backend: HostSessionBackend) => void;
     /** End the session: its shell and everything it started. */

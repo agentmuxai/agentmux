@@ -16,7 +16,7 @@ import { stageOfSource, type KanbanStage } from "./kanban-stages";
 import type { KanbanCardFields, KanbanCardTokens, KanbanTokenPart, KanbanTokensDetail } from "./kanban-types";
 import "./kanban-tokens.scss";
 
-export interface TokenLineView {
+interface TokenLineView {
     /** "No tokens counted yet" when srv counts for the task and has seen nothing; else the total in words. */
     total: string;
     /** The kinds, largest meaning first, only those with a count: "fresh input 80k". */
@@ -69,7 +69,7 @@ export function tokenLine(card: KanbanCardFields): TokenLineView | null {
 }
 
 /** A row of a breakdown: a name in words, its count and its share of the list. */
-export interface TokenRow {
+interface TokenRow {
     key: string;
     label: string;
     total: number;
@@ -156,7 +156,7 @@ export function worthALook(detail: KanbanTokensDetail): string[] {
     return out;
 }
 
-export type TokenTab = "agents" | "kinds" | "causes";
+type TokenTab = "agents" | "kinds" | "causes";
 const TAB_IDS: TokenTab[] = ["agents", "kinds", "causes"];
 
 /** The drawer's Tokens section: the total, the kinds and the named notes; with the task's detail, the stage bar, the

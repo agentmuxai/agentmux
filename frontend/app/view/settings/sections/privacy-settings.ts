@@ -12,7 +12,7 @@ import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 
 export { PRIVACY_LEVELS, privacyShown, type PrivacyLevel } from "@/app/view/agent/privacy-level";
 
-export interface PrivacySubject {
+interface PrivacySubject {
     kind: "route" | "provider";
     id: string;
     /** The app setting the person's level is kept under. */

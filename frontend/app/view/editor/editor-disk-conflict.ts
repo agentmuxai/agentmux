@@ -25,7 +25,7 @@ export interface DiskConflictTab {
 }
 
 /** What the Editor's model supplies. */
-export interface DiskConflictHost {
+interface DiskConflictHost {
     /** The tab as it is now (a read takes time, and the tab may have been saved, changed or closed meanwhile). */
     current(tabId: string): (DiskConflictTab & { dirty?: boolean }) | undefined;
     /** The connection and block of a read for this tab (a host's file is read there). */

@@ -37,7 +37,7 @@ import { clearPlacement, clearPlacementKeepGuide, previewPlacement, resetDropInt
 type PlaceZone = Extract<PillZone, { kind: "place" }>;
 
 /** What the layout needs of a pane to read a pointer over it, given by the pane's own tab strip. */
-export interface PillPane {
+interface PillPane {
     /** The pane's header row: its height is the band where a tab joins the pane. */
     headerEl: HTMLElement;
     /** False for a header-only pane (minimized, collapsed) and while a pane is maximized: no placing zone. */

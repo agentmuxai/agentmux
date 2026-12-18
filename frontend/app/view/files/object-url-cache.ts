@@ -12,7 +12,7 @@ interface Job {
     interest: number;
 }
 
-export type ObjectUrlMaker = (signal: AbortSignal) => Promise<Blob | null>;
+type ObjectUrlMaker = (signal: AbortSignal) => Promise<Blob | null>;
 
 export function createObjectUrlCache(options: { maxCached: number; maxActive: number; blocked?: () => boolean }) {
     const cache = new Map<string, string>();

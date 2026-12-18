@@ -7,7 +7,7 @@
 // ...) is always one Shift away. No import, so it is tested without the app around it.
 
 /** xterm.js's `terminal.modes.mouseTrackingMode`: `none` when no program asked for mouse reports. */
-export type MouseTrackingMode = "none" | "x10" | "vt200" | "drag" | "any";
+type MouseTrackingMode = "none" | "x10" | "vt200" | "drag" | "any";
 
 /** Whether this right-click belongs to the program in the terminal and not to the pane menu. */
 export function programKeepsRightClick(mode: MouseTrackingMode | string | null | undefined, shiftKey: boolean): boolean {

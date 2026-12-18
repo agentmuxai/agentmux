@@ -11,7 +11,7 @@
 
 import type { LayoutModel } from "./layoutModel";
 
-export type ContainerRect = Pick<DOMRect, "x" | "y" | "left" | "top" | "width" | "height">;
+type ContainerRect = Pick<DOMRect, "x" | "y" | "left" | "top" | "width" | "height">;
 
 export function containerRectOf(model: LayoutModel, container: Element): ContainerRect {
     // A model stood in for by a test may have no such method.

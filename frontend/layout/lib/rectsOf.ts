@@ -10,7 +10,7 @@
 import { FlexDirection, type LayoutNode } from "./types";
 
 /** A rectangle as fractions (0 to 1) of the tab's area. */
-export type FracRect = { left: number; top: number; width: number; height: number };
+type FracRect = { left: number; top: number; width: number; height: number };
 
 const WHOLE: FracRect = { left: 0, top: 0, width: 1, height: 1 };
 

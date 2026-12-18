@@ -15,7 +15,7 @@ import { isHidden, isPinned, REMOTE_COLORS, remoteColor } from "./remotes-sectio
 import { t } from "@/app/i18n/i18n";
 
 /** What a detail view works on: the remote, the model, and the model's `run` with the action's name for the notice. */
-export interface DetailProps {
+interface DetailProps {
     r: () => RemoteRecord;
     model: RemotesViewModel;
     run: (what: string, action: () => Promise<void>) => () => void;

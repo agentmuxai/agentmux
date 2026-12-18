@@ -11,7 +11,7 @@
 
 import { hexOfBytes, MAX_PATTERN_BYTES } from "../hex/hex-find";
 
-export type LargePattern = { hex: string; length: number; align: 1 | 2 } | { error: string } | null;
+type LargePattern = { hex: string; length: number; align: 1 | 2 } | { error: string } | null;
 
 /**
  * The legacy encodings whose trail bytes can equal an ASCII byte (Shift_JIS 83 5C is one katakana; a search for a
@@ -57,7 +57,7 @@ export function largePatternFor(encoding: string | undefined, text: string): Lar
 }
 
 /** How a typed text is read: "Aa" on matches case, ".*" makes it a regular expression. */
-export interface FindOptions {
+interface FindOptions {
     matchCase: boolean;
     regex: boolean;
 }
@@ -121,7 +121,7 @@ export function matcherFor(text: string, o: FindOptions): LineMatcher {
     return "";
 }
 
-export interface TextPart {
+interface TextPart {
     text: string;
     hit: boolean;
 }

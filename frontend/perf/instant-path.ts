@@ -51,7 +51,7 @@ export function afterPaint(cb: () => void): () => void {
 }
 
 /** One timed gesture, as the log line says it. */
-export interface InstantSample {
+interface InstantSample {
     surface: string;
     action: string;
     /** The press to the frame after the one that drew the result. */
@@ -83,7 +83,7 @@ export function formatInstantLine(s: InstantSample): string {
 }
 
 /** How a sample is judged: over either number it is a warning that names what to look at. */
-export interface InstantBudget {
+interface InstantBudget {
     firstPaintMs: number;
     worstFrameMs: number;
 }

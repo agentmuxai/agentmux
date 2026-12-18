@@ -34,7 +34,7 @@ export const CONTROL_GIVE_UP_MS = 5000;
 
 export type ControlAction = "minimize" | "maximize" | "close";
 
-export interface ControlLine {
+interface ControlLine {
     action: ControlAction;
     paneKind: string;
     ms: number;

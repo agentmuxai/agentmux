@@ -13,7 +13,7 @@
 import { fetchMediaBlob } from "@/app/element/local-media";
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 
-export interface FileBytesSource {
+interface FileBytesSource {
     /** The file on disk ("" for none). */
     path: string;
     /** Dropped bytes with no host path, shown instead of `path`. */
@@ -24,7 +24,7 @@ export interface FileBytesSource {
     type?: string;
 }
 
-export interface FileBytes {
+interface FileBytes {
     url: Accessor<string | null>;
     error: Accessor<string>;
     setError: (message: string) => void;

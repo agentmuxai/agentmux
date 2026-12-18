@@ -16,7 +16,7 @@ export const MAX_STEPS = 2;
 
 export { isPlainKey, PLAIN_KEY_GUARD };
 
-export interface WhereChoice {
+interface WhereChoice {
     /** The `when` the setting gets; "" is everywhere. */
     value: string;
     label: string;

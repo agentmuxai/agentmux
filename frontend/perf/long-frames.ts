@@ -66,7 +66,7 @@ export function describeScript(s: LongFrameScript): string {
  * work, another frame's script), or it was free and the frame was simply produced late. A script that does not say when
  * it began is taken to have run before rendering.
  */
-export interface FrameSplit {
+interface FrameSplit {
     script: number;
     render: number;
     other: number;

@@ -23,7 +23,7 @@ import { isLinux, isMacOS, isWindows } from "@/util/platformutil";
 import type { FilesModel } from "./files-model";
 import { extensionOf } from "./files-sort";
 
-export type OpenTarget = "editor" | "os" | "program";
+type OpenTarget = "editor" | "os" | "program";
 
 /** Documents the system's own apps edit: the Editor only lists their facts,
  *  so they open there. Everything else opens in the Editor. */

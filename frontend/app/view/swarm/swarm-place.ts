@@ -12,7 +12,7 @@ import { markPlace } from "@/app/deeplinks/place-mark";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { paneClaimed, releasePaneFocus } from "@/util/link-focus";
 
-export type SwarmPlace = "supervisor" | "broadcast";
+type SwarmPlace = "supervisor" | "broadcast";
 
 /**
  * The control a section place names, in the pane `root`: the broadcast box; for the supervisor, the fleet's supervise

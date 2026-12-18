@@ -26,16 +26,16 @@
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
 
-export type MemoryConflictReason = "changed" | "refused";
+type MemoryConflictReason = "changed" | "refused";
 
-export interface MemoryConflict<T> {
+interface MemoryConflict<T> {
     reason: MemoryConflictReason;
     /** What is saved now — `null` when it no longer exists, `undefined`
      *  while it is still being fetched (a "refused" save). */
     current: T | null | undefined;
 }
 
-export interface MemoryDraftOptions<T> {
+interface MemoryDraftOptions<T> {
     /** Hex SHA-256 of a value, computed exactly as the server does. */
     hash: (value: T) => Promise<string>;
     equals: (a: T, b: T) => boolean;

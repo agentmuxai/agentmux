@@ -50,7 +50,7 @@ export interface HexViewerProps {
     bar: Omit<ViewerBarProps, "start" | "facts">;
 }
 
-export type HexColumn = "hex" | "text";
+type HexColumn = "hex" | "text";
 
 interface Remembered {
     first: number;

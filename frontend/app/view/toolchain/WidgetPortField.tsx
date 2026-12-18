@@ -7,7 +7,7 @@ import { Field, IconButton, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { parsePort } from "./toolchain-status";
 
-export interface WidgetPortFieldProps {
+interface WidgetPortFieldProps {
     /** The port in use: the saved one, or the default. */
     port: number;
     defaultPort: number;

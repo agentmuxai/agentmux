@@ -37,8 +37,8 @@ const MAX_STALLS = 200;
 const RECENT_FRAMES = 512;
 
 /** Where the person is typing. */
-export type Surface = "composer" | "terminal" | "editor" | "palette" | "address-bar" | "input" | "text";
-export type StallCause = FrameCause | "unknown";
+type Surface = "composer" | "terminal" | "editor" | "palette" | "address-bar" | "input" | "text";
+type StallCause = FrameCause | "unknown";
 
 const TEXT_INPUT_TYPES = new Set(["", "text", "search", "url", "email", "tel", "password", "number"]);
 
@@ -96,7 +96,7 @@ function describeWindow(surface: Surface, b: Bucket, causes: ReadonlyMap<StallCa
     );
 }
 
-export interface TypingProbe {
+interface TypingProbe {
     /** A typing key was pressed on `surface` at `startTime` (the event's time stamp). */
     key(surface: Surface, startTime: number): void;
     /** A long frame was seen (so a stall can be matched to what filled it). */

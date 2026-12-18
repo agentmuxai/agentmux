@@ -29,7 +29,7 @@ export const DISPLAY_NAME_MAX_LEN = 64;
  */
 const BOOTSTRAP_WORKSPACE_NAME = "Starter workspace";
 
-export interface ResolveWindowNameOpts {
+interface ResolveWindowNameOpts {
     /** Value of `MuxWindow.meta["window:displayname"]` if set. */
     displayName?: string | null;
     /** Value of the assigned workspace's `name` if any. */
@@ -59,7 +59,7 @@ export function resolveWindowName(opts: ResolveWindowNameOpts): string {
     return `Window ${opts.indexInOpenWindows + 1}`;
 }
 
-export interface ResolveFloatingPaneNameOpts {
+interface ResolveFloatingPaneNameOpts {
     /** Value of `workspace.name` for the workspace hosted in this pane. */
     workspaceName?: string | null;
     /** Human-readable label derived from the pane's block (e.g. view type or agent name). */

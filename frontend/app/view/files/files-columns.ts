@@ -23,7 +23,7 @@ export const COLUMN_LIMITS: Record<SortKey, { min: number; max: number }> = {
     kind: { min: 48, max: 300 },
 };
 
-export type ColumnWidths = Partial<Record<SortKey, number>>;
+type ColumnWidths = Partial<Record<SortKey, number>>;
 
 export function clampColumnWidth(key: SortKey, px: number): number {
     const { min, max } = COLUMN_LIMITS[key];

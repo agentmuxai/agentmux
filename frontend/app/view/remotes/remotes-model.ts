@@ -18,14 +18,14 @@ import { META_REMOTES_EXPAND } from "./remotes-sections";
 import { connectionName, defaultAlias, type Destination } from "./add-remote";
 
 /** Add remote's Advanced section (all optional). */
-export interface AddAdvanced {
+interface AddAdvanced {
     name: string;
     identityfile: string;
     proxyjump: string;
 }
 
 /** A Host block for ~/.ssh/config (`RemoteAdd`); only `alias` is required. */
-export interface NewRemote {
+interface NewRemote {
     alias: string;
     hostname: string;
     user: string;
