@@ -84,6 +84,7 @@ export function mergeBoard(prev: KanbanBoard, delta: KanbanBoard): KanbanBoard {
         ...rest,
         tasks,
         names,
+        agent_colors: { ...(prev.agent_colors ?? {}), ...(delta.agent_colors ?? {}) },
         stamp: delta.page === "finished" ? prev.stamp : delta.stamp,
         finished_more: delta.finished_more ?? prev.finished_more,
     };

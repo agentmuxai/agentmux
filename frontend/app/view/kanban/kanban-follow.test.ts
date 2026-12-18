@@ -425,6 +425,16 @@ describe("the one follower of the board", () => {
         stop();
     });
 
+    it("keeps the held board's agent colours and adds the delta's", () => {
+        const prev = {
+            tasks: [], agents: [], stamp: 10, now: 100, agent_colors: { u1: "#111" },
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [], stamp: 11, now: 110, partial: true, agent_colors: { u2: "#222" },
+        } as unknown as KanbanBoard;
+        expect(mergeBoard(prev, delta).agent_colors).toEqual({ u1: "#111", u2: "#222" });
+    });
+
     it("updates an unchanged task's agent names from a delta's names map", () => {
         const prev = {
             tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1", target_agent_uid: "u1", target_agent_name: "Old" }],
