@@ -18,6 +18,8 @@ pub mod handler;
 #[cfg(windows)]
 pub mod machine;
 #[cfg(windows)]
+mod mitigations;
+#[cfg(windows)]
 mod pipe;
 pub mod paths;
 #[cfg(windows)]

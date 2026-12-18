@@ -4,11 +4,11 @@
 //! What Windows says about the process on the other end of the pipe. Every fact starts at its refusing value and is
 //! set only when Windows answers, so a call that fails leaves the caller refused by the rule it would have passed.
 //! The image is opened with writing denied and the signature, product name and file version are read from that file,
-//! so what is checked is the file that runs. The facts still not read (the process protections, whether the service
-//! started it) leave their refusing values: until they are, no caller passes.
+//! so what is checked is the file that runs. Whether the service started the process is answered by the registry, not
+//! here, and stays refused until the registry says so.
 
 use crate::handle::Owned;
-use crate::{authenticode, fileinfo, process};
+use crate::{authenticode, fileinfo, mitigations, process};
 use agentmux_common::keysvc::policy::{Caller, Protections};
 use agentmux_common::keysvc::registry::Identity;
 use agentmux_common::keysvc::version::Version;
@@ -59,6 +59,7 @@ pub fn inspect(pid: u32, user_session: u32) -> Inspected {
         caller.image_name = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
         read_image(path, &mut caller);
     }
+    caller.protections = mitigations::read(&process);
     let mut session = 0u32;
     // SAFETY: `session` is a live u32 for the call.
     let known = unsafe { ProcessIdToSessionId(pid, &mut session) } != 0;

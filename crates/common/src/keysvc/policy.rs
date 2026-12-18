@@ -23,6 +23,22 @@ impl Protections {
     fn complete(self) -> bool {
         self == Protections::ALL
     }
+
+    /// What the process's mitigation policies, as Windows reports their flag words, add up to. `native_64` is true for a
+    /// 64-bit process on 64-bit Windows, where data execution prevention is always on and has no policy to read.
+    /// Anything not asked for, or not readable (pass 0), counts as absent.
+    ///   dep: bit 0 is enabled. aslr: bit 0 bottom-up and bit 2 high-entropy randomization. dynamic: bit 0 prohibits
+    ///   dynamic code. extension: bit 0 disables extension points. image: bit 0 no remote images and bit 2 prefer the
+    ///   system folder.
+    pub fn from_policy_flags(native_64: bool, dep: u32, aslr: u32, dynamic: u32, extension: u32, image: u32) -> Protections {
+        Protections {
+            data_execution_prevention: native_64 || dep & 1 != 0,
+            address_randomization: aslr & 0b101 == 0b101,
+            no_dynamic_code: dynamic & 1 != 0,
+            extension_points_off: extension & 1 != 0,
+            safe_image_loading: image & 0b101 == 0b101,
+        }
+    }
 }
 
 /// The facts about the process that connected.
@@ -244,6 +260,23 @@ mod tests {
         assert_eq!(decide_as(Role::Child, &rules(), &c), Verdict::Refuse(Rule::VersionFloor));
         c.image_name = "agentmux.exe".into();
         assert_eq!(decide_as(Role::Child, &rules(), &c), Verdict::Refuse(Rule::Image));
+    }
+
+    #[test]
+    fn the_policy_flag_words_add_up_to_the_protections() {
+        assert_eq!(Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b101), Protections::ALL);
+        assert_eq!(Protections::from_policy_flags(false, 1, 0b101, 1, 1, 0b101), Protections::ALL);
+        let none = Protections::from_policy_flags(false, 0, 0, 0, 0, 0);
+        assert!(!none.data_execution_prevention && !none.address_randomization && !none.no_dynamic_code);
+        assert!(!none.extension_points_off && !none.safe_image_loading);
+    }
+
+    #[test]
+    fn a_policy_with_only_part_of_what_is_asked_is_not_enough() {
+        assert!(!Protections::from_policy_flags(true, 0, 0b001, 1, 1, 0b101).address_randomization);
+        assert!(!Protections::from_policy_flags(true, 0, 0b100, 1, 1, 0b101).address_randomization);
+        assert!(!Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b001).safe_image_loading);
+        assert!(!Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b100).safe_image_loading);
     }
 
     #[test]
