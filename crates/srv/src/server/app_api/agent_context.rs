@@ -312,6 +312,23 @@ const FRESH_FAILED_NOTE_KEY: &str = "fresh-failed";
 const TURN_RUNNING: &str = "a turn is running";
 const STOP_PENDING: &str = "the agent's process is already stopping or restarting";
 
+/// How long a fresh session waits for a restart already under way to finish before it gives up.
+const RESTART_WAIT: Duration = Duration::from_secs(120);
+
+/// Whether a refused end of session is tried again. A turn that started in between gets `FRESH_ATTEMPTS` tries; a restart
+/// under way is waited for up to `RESTART_WAIT` from the first time it is seen (not from the start of the task, which
+/// includes the wait for the turn), since it is over in seconds and does not count as a try.
+fn tries_again(why: &str, turn_tries: &mut usize, restart_since: &mut Option<tokio::time::Instant>, now: tokio::time::Instant) -> bool {
+    match why {
+        TURN_RUNNING => {
+            *turn_tries += 1;
+            *turn_tries < FRESH_ATTEMPTS
+        }
+        STOP_PENDING => now.duration_since(*restart_since.get_or_insert(now)) < RESTART_WAIT,
+        _ => false,
+    }
+}
+
 /// End `block_id`'s provider session, so the next message starts a new one. An ACP agent's old session id comes back, so
 /// the new session's first message can name it.
 fn end_session(block_id: &str) -> Result<Option<String>, &'static str> {
@@ -350,14 +367,17 @@ pub(crate) struct TypedNew {
 
 async fn fresh_when_turn_ends(deps: AgentTurnDeps, block_id: String, first_message: String, typed: Option<TypedNew>) {
     let mut ended: Result<Option<String>, &str> = Err("the turn didn't end within 30 minutes");
+    let (mut turn_tries, mut restart_since) = (0, None);
     // A message queued behind the turn can start the next one between the wait
-    // and the stop: wait again, a few times, before giving up.
-    for _ in 0..FRESH_ATTEMPTS {
+    // and the stop: wait again, a few times, before giving up. A restart already
+    // under way (a model change's own) is waited out: its replacement resumes
+    // the old session, and only ending that one makes the next message new.
+    loop {
         if !wait_for_turn_end(&block_id).await {
             break;
         }
         ended = end_session(&block_id);
-        if !matches!(ended, Err(TURN_RUNNING | STOP_PENDING)) {
+        if !ended.as_ref().err().is_some_and(|why| tries_again(why, &mut turn_tries, &mut restart_since, tokio::time::Instant::now())) {
             break;
         }
         tokio::time::sleep(TURN_END_POLL).await;
@@ -540,6 +560,24 @@ mod tests {
         assert!(waits_to_retry("the agent's session is not open yet"));
         assert!(!waits_to_retry("the agent couldn't open a session"));
         assert!(!waits_to_retry(""));
+    }
+
+    #[test]
+    fn a_fresh_session_waits_out_a_restart_under_way_and_gives_a_started_turn_a_few_tries() {
+        let (mut tries, mut since) = (0, None);
+        let start = tokio::time::Instant::now();
+        // A restart is not a try: it is waited for, counted from the first time it is seen.
+        assert!(tries_again(STOP_PENDING, &mut tries, &mut since, start));
+        assert!(tries_again(STOP_PENDING, &mut tries, &mut since, start + RESTART_WAIT - Duration::from_secs(1)));
+        assert_eq!(tries, 0);
+        assert!(!tries_again(STOP_PENDING, &mut tries, &mut since, start + RESTART_WAIT));
+        // A turn that started in between is tried again, up to FRESH_ATTEMPTS in all.
+        for _ in 1..FRESH_ATTEMPTS {
+            assert!(tries_again(TURN_RUNNING, &mut tries, &mut since, start));
+        }
+        assert!(!tries_again(TURN_RUNNING, &mut tries, &mut since, start));
+        // Any other refusal ends it at once.
+        assert!(!tries_again("no controller for the pane", &mut 0, &mut None, start));
     }
 
     #[test]
