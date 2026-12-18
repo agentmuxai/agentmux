@@ -128,7 +128,8 @@ pub struct StateInputs<'a> {
 /// account fails the same way. So does an account the provider refused (no
 /// license, not eligible): `limited`, with no reset, that an account move ends
 /// (it is no sign-out: signing in again changes nothing). Other failure classes
-/// are transient and don't change the state. The `subprocess` controller runs one process per turn, so
+/// are transient and don't change the state (a rate limit with a reset still ahead is the one exception: a provider that stayed
+/// busy through every wait). The `subprocess` controller runs one process per turn, so
 /// its process exiting cleanly between turns is `idle`, not `stopped`.
 pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
     let per_turn_process = match inputs.controller_type {
@@ -148,6 +149,8 @@ pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
         }
         Some((FailureClass::Auth, _)) => return Some(AgentState::SignedOut),
         Some((FailureClass::AccountRefused, _)) => return Some(AgentState::Limited),
+        // A busy provider that outlasted every wait (`acp_busy`) is the one rate limit stored with a reset: held until it passes.
+        Some((FailureClass::RateLimited, Some(resets))) if resets > inputs.now_ms => return Some(AgentState::Limited),
         _ => {}
     }
     match inputs.process_status {
@@ -243,6 +246,9 @@ impl Unavailable {
     pub fn reason(&self) -> String {
         if self.state == AgentState::Limited && self.title == crate::agents::failure::ROUTE_CREDITS_TITLE {
             return "Route out of credits".to_string();
+        }
+        if self.state == AgentState::Limited && self.title == crate::agents::failure::PROVIDER_BUSY_TITLE {
+            return "Provider busy".to_string();
         }
         match (self.state, self.resets_at_ms.and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))) {
             _ if self.code == FailureClass::AccountRefused => "Account refused".to_string(),
@@ -684,6 +690,7 @@ mod tests {
                                 (FailureClass::UsageLimit, Some(r)) if r > now => Some(AgentState::Limited),
                                 (FailureClass::Auth, _) => Some(AgentState::SignedOut),
                                 (FailureClass::AccountRefused, _) => Some(AgentState::Limited),
+                                (FailureClass::RateLimited, Some(r)) if r > now => Some(AgentState::Limited),
                                 _ => plain,
                             };
                             assert_eq!(decide(&failed), expected, "{controller} {process} exit {exit_code} {class:?} {reset:?}");
