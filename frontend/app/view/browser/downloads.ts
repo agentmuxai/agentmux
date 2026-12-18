@@ -62,7 +62,7 @@ function capRows(rows: DownloadRow[]): DownloadRow[] {
 export const IGNORED_KEY = "ignored";
 
 /** What the skipped-downloads line says: how many of the page's downloads were not asked about. */
-export function skippedLine(count: number): string {
+function skippedLine(count: number): string {
     return `${count} ${count === 1 ? "download" : "downloads"} skipped: this page started too many at once.`;
 }
 

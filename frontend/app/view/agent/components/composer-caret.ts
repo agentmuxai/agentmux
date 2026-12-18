@@ -16,7 +16,7 @@
  * shift-click below the original cursor, then Shift+ArrowUp to extend
  * further) — see docs/specs/SPEC_COMPOSER_SHIFT_UP_SELECTION_VS_HISTORY_RACE_2026-08-11.md §2.3.
  */
-export function activeSelectionEdge(ta: HTMLTextAreaElement): number {
+function activeSelectionEdge(ta: HTMLTextAreaElement): number {
     return ta.selectionDirection === "backward" ? ta.selectionStart : ta.selectionEnd;
 }
 

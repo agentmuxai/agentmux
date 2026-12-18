@@ -69,7 +69,7 @@ export function successorIds(id: string, nodes: readonly DocumentNode[]): string
 }
 
 /** Where the row `id` went in the slice's rows; null when it is nowhere (the row left the document). */
-export function successorRow(id: string, view: LayoutView, nodes: readonly DocumentNode[]): RowPosition | null {
+function successorRow(id: string, view: LayoutView, nodes: readonly DocumentNode[]): RowPosition | null {
     for (const next of successorIds(id, nodes).slice(1)) {
         const row = view.rows.find((r) => r.nodeId === next);
         if (row) return row;

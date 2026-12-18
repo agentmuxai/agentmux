@@ -89,7 +89,7 @@ async function paneIsOpen(blockId: string | undefined): Promise<boolean> {
 }
 
 /** Closes the sign-in panes still open (the person cancelled the sign-in): the CLI in each stops with its pane. One already gone is left alone. */
-export async function closeSignInPanes(blockIds: Iterable<string>): Promise<void> {
+async function closeSignInPanes(blockIds: Iterable<string>): Promise<void> {
     for (const blockId of blockIds) {
         if (!(await paneIsOpen(blockId))) continue;
         try {

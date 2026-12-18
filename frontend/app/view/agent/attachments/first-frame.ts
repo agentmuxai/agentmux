@@ -21,7 +21,7 @@ const GIVE_UP_MS = 8000;
 
 export type FrameKind = "pdf" | "video";
 
-export function frameLimit(kind: FrameKind): number {
+function frameLimit(kind: FrameKind): number {
     return kind === "pdf" ? MAX_PDF_BYTES : MAX_VIDEO_BYTES;
 }
 

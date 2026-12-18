@@ -12,8 +12,8 @@ import { DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM } from "./zoom-factor";
 export const UNDO_MS = 60_000;
 
 /** The step the person's keys and wheel take, told to the agent for information. */
-export const PANE_STEP = 0.1;
-export const CHROME_STEP = 0.05;
+const PANE_STEP = 0.1;
+const CHROME_STEP = 0.05;
 
 export type ZoomTarget = "pane" | "chrome";
 
@@ -26,7 +26,7 @@ export type ZoomRefusal = { ok: false; error: string; message: string } & Record
 export const refusal = (error: string, message: string, extra: Record<string, unknown> = {}): ZoomRefusal => ({ ok: false, error, message, ...extra });
 
 /** A zoom as the store keeps it: rounded to 0.01. */
-export const roundZoom = (v: number): number => Math.round(v * 100) / 100;
+const roundZoom = (v: number): number => Math.round(v * 100) / 100;
 
 /** The range an agent's value must be inside; a PDF pane's top is its own. */
 export type ZoomRange = { min: number; max: number; step: number; default: number };

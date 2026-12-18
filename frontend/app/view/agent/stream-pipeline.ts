@@ -114,8 +114,8 @@ export function createStreamPipeline(st: StreamState, deps: StreamDeps): StreamP
     return pipeline;
 }
 
-export const hasNodeId = (st: StreamState, id: string): boolean => st.nodeIdSet.has(id);
-export const addNodeId = (st: StreamState, id: string): void => {
+const hasNodeId = (st: StreamState, id: string): boolean => st.nodeIdSet.has(id);
+const addNodeId = (st: StreamState, id: string): void => {
     st.nodeIdSet.add(id);
 };
 

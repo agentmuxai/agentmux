@@ -69,7 +69,7 @@ export function spliceComposerTokens(root: HTMLElement, tokens: string[]): boole
  * would be refused, so the overlay says so before the files are let go. (Size limits are only known once
  * the files are read, so they are reported after the drop, as before.)
  */
-export function trayVerdict(
+function trayVerdict(
     draft: Pick<AttachmentDraft, "count" | "maxFiles">,
     dragged: number,
     what: string

@@ -88,7 +88,7 @@ let offerAsked: Promise<ClientOffer | null> | null = null;
 
 /** What AgentMux's own Google client offers in this build. It is fixed for a running srv, so every row of every
  *  account shares one question; an unanswered one is asked again. */
-export function loadClientOffer(): Promise<ClientOffer | null> {
+function loadClientOffer(): Promise<ClientOffer | null> {
     offerAsked ??= RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).then(
         (info): ClientOffer => ({ offered: info.offeredServices ?? null, gmailEarly: info.gmailEarly ?? null }),
         () => null,

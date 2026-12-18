@@ -50,7 +50,7 @@ const BAR_TARGET = 3.15;
  * so selection reads by lightness and chroma and by the bar, not by hue alone. `hoverStep` is the lightness step of
  * a hovered tab.
  */
-export const TAB_TONES: Record<Theme, { selected: OklchTone; unselected: OklchTone; hoverStep: number }> = {
+const TAB_TONES: Record<Theme, { selected: OklchTone; unselected: OklchTone; hoverStep: number }> = {
     dark: { selected: { l: 0.52, c: 0.13 }, unselected: { l: 0.33, c: 0.06 }, hoverStep: 0.03 },
     light: { selected: { l: 0.78, c: 0.13 }, unselected: { l: 0.91, c: 0.04 }, hoverStep: -0.03 },
 };
@@ -88,7 +88,7 @@ interface Check {
  * `hex` moved in OKLCH lightness only (hue and chroma kept), toward lighter (`1`) or darker (`-1`), until it passes every
  * check. The same colour when it already does; the end of the scale when none does.
  */
-export function moveTone(hex: string, checks: Check[], direction: 1 | -1): string {
+function moveTone(hex: string, checks: Check[], direction: 1 | -1): string {
     const o = oklchOfHex(hex);
     const holds = (c: string) => checks.every((k) => contrastRatio(c, k.against) >= k.floor);
     if (!o || holds(hex)) return hex;
@@ -123,7 +123,7 @@ export function nearestTone(hex: string, checks: Check[]): string | undefined {
  * The tone of `hex`'s hue and chroma that holds every check and is the furthest from `surface` (the nearest one that reaches
  * `floor` when some does); `hex` itself when no tone is further than it is.
  */
-export function standOff(hex: string, checks: Check[], surface: string, floor: number): string {
+function standOff(hex: string, checks: Check[], surface: string, floor: number): string {
     const reached = nearestTone(hex, [...checks, { against: surface, floor }]);
     if (reached) return reached;
     const o = oklchOfHex(hex);

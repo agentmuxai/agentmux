@@ -4,7 +4,7 @@
 // What a person types as an agent's daily spend cap (AgentSpendPanel.tsx): dollars, with or without a "$". The least a cap
 // may be is what srv takes (crates/srv-core/src/backend/model_gateway/cap.rs, MIN_CAP_USD); "no cap" is its own button.
 
-export const MIN_CAP_USD = 0.01;
+const MIN_CAP_USD = 0.01;
 
 export type CapInput = { ok: true; usd: number } | { ok: false; reason: "empty" | "number" | "least" };
 

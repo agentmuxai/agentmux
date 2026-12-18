@@ -47,7 +47,7 @@ interface Variant {
 }
 
 /** The variant a note shows as: its signed origin's, else what the parser knows about the record. */
-export function variantOf(node: SystemNoteNode): Variant {
+function variantOf(node: SystemNoteNode): Variant {
     const origin = node.origin;
     const from = origin?.from;
     if (!origin) {

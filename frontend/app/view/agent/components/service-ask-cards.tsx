@@ -38,7 +38,7 @@ const toAny = (ask: ServiceAsk): boolean => ask.to.includes("*");
 const recipients = (ask: ServiceAsk): string => (toAny(ask) ? t("serviceAsk.toAny") : ask.to.join(", "));
 
 /** The proposal: who proposes, which service and key, what it may send and to whom, what Allow does, and the two answers. */
-export function ServiceAskCard(props: ServiceAskCardProps): JSX.Element {
+function ServiceAskCard(props: ServiceAskCardProps): JSX.Element {
     const { busy, error, answer } = createCardAnswer(() => props.close());
     const ask = () => props.ask;
     const title = () => t("serviceAsk.title", { agent: ask().agent, name: ask().name });

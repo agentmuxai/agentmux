@@ -9,7 +9,7 @@
  */
 
 /** The rotation of the name, degrees: up and to the right. */
-export const TILE_ANGLE = -30;
+const TILE_ANGLE = -30;
 /** A name over this many characters is cut with an ellipsis. */
 export const NAME_MAX = 16;
 

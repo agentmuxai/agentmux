@@ -32,7 +32,7 @@ export function modelTakesEffort(model: string): boolean {
 }
 
 /** Claude's `--effort` levels, in order. */
-export const CLAUDE_EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
+const CLAUDE_EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
 
 /** A Codex model as its account's list describes it, or undefined while that list is unknown. */
 function codexModel(model: string) {

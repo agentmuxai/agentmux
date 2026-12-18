@@ -36,7 +36,7 @@ export function tmuxWindowOf(tabId: string): { connection: string; session: stri
  * Sends the person's choice to the mirror, which hides the tab or kills the window. False when no mirror holds the
  * tab (the session was detached, or srv restarted): nothing was done, and the tab is only a tab.
  */
-export async function chooseForTmuxWindow(tabId: string, action: "hide" | "kill"): Promise<boolean> {
+async function chooseForTmuxWindow(tabId: string, action: "hide" | "kill"): Promise<boolean> {
     const target = tmuxWindowOf(tabId);
     if (!target) return false;
     const result = await RpcApi.TmuxWindowCommand(TabRpcClient, {

@@ -376,7 +376,7 @@ const rowsOf = (l: AtlasLayout): number => new Set(l.regions.map((r) => r.y)).si
  * its bounding box: a taller, narrower grid under wide trees has the same scale and covers more of the pane, but half
  * of its box is empty), then the most of the pane covered, then the fewest rows.
  */
-export function pickBest(candidates: readonly AtlasLayout[], pane: PaneShape, preferFull = false): AtlasLayout {
+function pickBest(candidates: readonly AtlasLayout[], pane: PaneShape, preferFull = false): AtlasLayout {
     const score = (l: AtlasLayout) => {
         const k = Math.max(MIN_READABLE_K, Math.min(FIT_MAX_K, fitScale(l, pane)));
         const raw = fitScale(l, pane);

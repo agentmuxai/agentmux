@@ -7,7 +7,7 @@ import type { ModalScope } from "@/element/modal";
 import { PROVIDERS } from "@/app/view/agent/providers/catalog";
 import type { ProviderDefinition } from "@/app/view/agent/providers/types";
 
-export const CLAUDE_PROVIDER = PROVIDERS["claude"];
+const CLAUDE_PROVIDER = PROVIDERS["claude"];
 
 /** The provider a panel signs in to: its own, or Claude's for the callers that came first. */
 export const loginProviderOf = (props: { provider?: ProviderDefinition }): ProviderDefinition => props.provider ?? CLAUDE_PROVIDER;

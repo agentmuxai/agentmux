@@ -29,7 +29,7 @@ export interface CompactionHistory {
 }
 
 /** The pane meta key srv sets when it sends a compaction the agent scheduled itself (`{ at }`). */
-export const AGENT_COMPACT_META_KEY = "agent:compact_by_agent";
+const AGENT_COMPACT_META_KEY = "agent:compact_by_agent";
 
 /** How long after srv sent such a compaction a manual one still counts as it (the CLI reports both as `manual`; the compaction itself takes minutes). */
 export const AGENT_COMPACT_WINDOW_MS = 15 * 60_000;

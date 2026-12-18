@@ -16,7 +16,7 @@ import { playShutdownPendingTone } from "@/app/notification/sound/sound-service"
 import type { SensitiveView } from "@/types/rpc/SensitiveView";
 
 /** The second chime, this long before the deadline. */
-export const LAST_CALL_MS = 5_000;
+const LAST_CALL_MS = 5_000;
 /** How many of each event srv keeps for a pane that opens mid-countdown. */
 const REPLAY_EVENTS = 32;
 /** A countdown whose end was never announced is dropped this long after its deadline. */

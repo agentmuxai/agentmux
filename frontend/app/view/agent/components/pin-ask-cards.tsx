@@ -40,7 +40,7 @@ function trusted(ask: PinAsk, value: string, install: string): string {
 }
 
 /** The ask: who asks, which name, what is trusted now and instead, what Allow does, and the two answers. */
-export function PinAskCard(props: PinAskCardProps): JSX.Element {
+function PinAskCard(props: PinAskCardProps): JSX.Element {
     const { busy, error, answer } = createCardAnswer(() => props.close());
     const ask = () => props.ask;
     const moves = () => ask().change === "move";

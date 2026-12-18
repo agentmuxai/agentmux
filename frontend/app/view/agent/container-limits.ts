@@ -24,7 +24,7 @@ function plain(n: number): string {
 }
 
 /** The draft for a stored value; `unit` is how many stored units make one shown unit (1024 for MB to GB, 1 for CPUs). */
-export function draftFromStored(stored: string, unit: number): LimitDraft {
+function draftFromStored(stored: string, unit: number): LimitDraft {
     const text = stored.trim();
     if (text === "" || text.toLowerCase() === "auto") return { mode: "auto", amount: "" };
     const n = Number(text);
@@ -33,7 +33,7 @@ export function draftFromStored(stored: string, unit: number): LimitDraft {
 }
 
 /** The text to store for a draft, or why it can't be stored. */
-export function storedFromDraft(draft: LimitDraft, unit: number, what: string): { value: string } | { error: string } {
+function storedFromDraft(draft: LimitDraft, unit: number, what: string): { value: string } | { error: string } {
     if (draft.mode === "auto") return { value: "" };
     if (draft.mode === "none") return { value: "0" };
     const n = Number(draft.amount.trim());

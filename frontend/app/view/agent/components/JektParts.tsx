@@ -15,14 +15,14 @@ import { JEKT_DELIVERY_ICONS, JEKT_TIER_ICONS } from "../../../agent-model/types
 import { SIG_EXPIRED_TEXT } from "./jekt-trust-wording";
 
 /** Nothing proved a jekt's sender (anything but a `*-verified` trust): shown as a warning. */
-export const unproven = (trust: string): boolean => !trust.endsWith("-verified");
+const unproven = (trust: string): boolean => !trust.endsWith("-verified");
 
-export function formatTimestamp(ts: number): string {
+function formatTimestamp(ts: number): string {
     return new Date(ts).toLocaleString();
 }
 
 /** "45 s", "12 min", "3 h 5 min": how long a held jekt waited. */
-export function formatHeldFor(secs: number): string {
+function formatHeldFor(secs: number): string {
     if (secs < 60) return t("jektParts.secs", { n: String(secs) });
     const mins = Math.floor(secs / 60);
     if (mins < 60) return t("jektParts.mins", { n: String(mins) });

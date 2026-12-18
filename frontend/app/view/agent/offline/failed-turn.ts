@@ -48,7 +48,7 @@ export interface TurnMessage {
     system?: boolean;
 }
 
-export function turnMessage(node: UserMessageNode): TurnMessage | null {
+function turnMessage(node: UserMessageNode): TurnMessage | null {
     const attachments = (node.attachments ?? []).flatMap((a) => (a.id ? [{ id: a.id, name: a.name }] : []));
     if (!node.message && attachments.length === 0) return null;
     return { text: node.message, ...(attachments.length > 0 ? { attachments } : {}), ...(node.system ? { system: true } : {}) };

@@ -60,7 +60,7 @@ export interface PeekVerticalBounds {
 /** Vertical clearance between the pointer and the panel. */
 export const CURSOR_GAP_PX = 12;
 /** Bottom margin inside the transcript container. */
-export const BOTTOM_MARGIN_PX = 4;
+const BOTTOM_MARGIN_PX = 4;
 /** Clearance kept from the window edge when the panel leaves the pane. */
 export const VIEWPORT_MARGIN_PX = 8;
 /** How far past its row's edges a wide panel may reach in total, as a fraction of the row's width. */

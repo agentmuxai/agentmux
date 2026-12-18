@@ -26,7 +26,7 @@ export interface Recalled {
 }
 
 /** The latest message the person typed that srv has accepted and holds behind the agent's running process. */
-export function latestWaiting(pending: readonly PendingMessage[]): PendingMessage | undefined {
+function latestWaiting(pending: readonly PendingMessage[]): PendingMessage | undefined {
     // `system`: what the pane sent on AgentMux's behalf (its start-up document) is never the person's to take back.
     return [...pending].reverse().find((m) => m.enqueuedWhileBusy && m.flushing && m.waiting !== undefined && !m.system);
 }

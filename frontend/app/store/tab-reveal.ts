@@ -337,7 +337,7 @@ export function shellsHandedToFrameAt(tabId: string): number | null {
 }
 
 /** The tab is gone: forget when its shells were handed to the frame, and that it was exempt from turns. */
-export function forgetShellsHandedToFrame(tabId: string): void {
+function forgetShellsHandedToFrame(tabId: string): void {
     shellsAt.delete(tabId);
     noTurnTabs.delete(tabId);
 }

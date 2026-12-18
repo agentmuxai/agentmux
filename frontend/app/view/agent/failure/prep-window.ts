@@ -36,7 +36,7 @@ export function prepCountdownText(prep: PrepMeta | null | undefined, nowMs: numb
 }
 
 /** The time, ticking once a second while a window is open and not at all otherwise. */
-export function usePrepTicker(prep: Accessor<PrepMeta | null | undefined>): Accessor<number> {
+function usePrepTicker(prep: Accessor<PrepMeta | null | undefined>): Accessor<number> {
     const [now, setNow] = createSignal(Date.now());
     createEffect(() => {
         if (!prep()) return;

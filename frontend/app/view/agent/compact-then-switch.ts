@@ -11,7 +11,7 @@
 /** How long the pane may take to start the compaction's turn (a compaction queued behind a running turn starts when that
  *  turn ends). A compaction that has started is waited for however long it runs: it ends when it reports, or when its
  *  turn ends without reporting. */
-export const COMPACT_START_MS = 2 * 60 * 1000;
+const COMPACT_START_MS = 2 * 60 * 1000;
 
 export interface CompactThenSwitchDeps {
     /** Starts `/compact` in the pane. */
