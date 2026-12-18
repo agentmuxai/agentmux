@@ -862,7 +862,7 @@ mod idle_tests {
     fn an_urgent_resend_hands_back_the_receipt_owed_for_each_unread_held_copy_it_replaces() {
         use crate::backend::cold_hold::REASON_IDLE;
         let s = Store::open_in_memory().unwrap();
-        let owed = |msg: &str| crate::backend::jekt_receipts::Owed { msg: msg.into(), env: "hash".into(), from: "lazo".into(), to: "sender".into() };
+        let owed = |msg: &str| crate::backend::jekt_receipts::Owed { msg: msg.into(), env: "hash".into(), from: "lazo".into(), to: "sender".into(), ..Default::default() };
         let copy = |id: &str, json: String| {
             let mut row = held(id, "uid-y", 0);
             row.hold_reason = REASON_IDLE.into();
@@ -890,7 +890,7 @@ mod idle_tests {
     #[test]
     fn the_sweep_hands_back_the_receipt_owed_for_a_message_its_senders_expiry_dropped_and_for_no_other() {
         let s = Store::open_in_memory().unwrap();
-        let owed = |msg: &str| crate::backend::jekt_receipts::Owed { msg: msg.into(), env: "hash".into(), from: "lazo".into(), to: "beeb".into() };
+        let owed = |msg: &str| crate::backend::jekt_receipts::Owed { msg: msg.into(), env: "hash".into(), from: "lazo".into(), to: "beeb".into(), ..Default::default() };
         let wan_json = |msg: &str| serde_json::json!({ "verified": true, "owed": owed(msg) }).to_string();
         let row = |id: &str, expires: Option<i64>, json: String| {
             let mut row = held(id, "uid-y", 0);

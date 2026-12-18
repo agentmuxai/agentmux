@@ -41,6 +41,15 @@ pub fn seal_secret_of(seed: &[u8; 32]) -> [u8; 32] {
 /// The Jekt versions this build speaks, as a peer advertises them (`jekt_versions`).
 pub const VERSIONS: [u64; 2] = [1, 2];
 
+/// The `jekt_features` this build advertises: the file transfer of v1 and `resend` (Jekt 2.1: it takes copies of a message and answers
+/// each from its record of the message, `backend::jekt_dedup`).
+pub fn features() -> Vec<&'static str> {
+    vec![agentmux_common::jekt_files::FEATURE, RESEND_FEATURE]
+}
+
+/// The `jekt_features` entry of a peer that answers copies of a message (Jekt 2.1, section 3).
+pub const RESEND_FEATURE: &str = "resend";
+
 /// Whether a peer's advertised `jekt_versions` includes 2.
 pub fn peer_speaks_v2(versions: Option<&[u64]>) -> bool {
     versions.is_some_and(|v| v.contains(&2))
@@ -53,6 +62,8 @@ pub struct Due {
     pub msg: String,
     /// The hash of its signed bytes (`jekt_core::envelope::envelope_hash`).
     pub env: String,
+    /// What was said (`jekt_core::reliable::message_digest`): a copy of the message, sent again, has the same one.
+    pub digest: String,
 }
 
 /// What a v2 message proved, as the marker shows it.
@@ -350,10 +361,17 @@ pub fn open_with(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_
         },
         (true, None) => return Inbound::Refused(Refusal::UnsupportedBody),
     };
-    let due = (env.receipt == Some(true)).then(|| envelope::envelope_hash(&wire["envelope"]).ok()).flatten().map(|hash| Box::new(Due { msg: env.id.clone(), env: hash }));
+    let due = (env.receipt == Some(true)).then(|| due_of(&env.id, &wire["envelope"])).flatten();
     let quote = env.quote.as_ref().map(|q| Box::new(check_quote_of(q, &env, expect)));
     let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires, due, quote, service: None };
     Inbound::V2 { text, delivery }
+}
+
+/// The receipt owed for the envelope `value`, whose id is `id`: the hash of its signed bytes and the digest of what it says.
+fn due_of(id: &str, value: &serde_json::Value) -> Option<Box<Due>> {
+    let env = envelope::envelope_hash(value).ok()?;
+    let digest = jekt_core::reliable::message_digest(value).ok()?;
+    Some(Box::new(Due { msg: id.to_string(), env, digest }))
 }
 
 /// An envelope that names a service (draft part 4, section 4): the key is the one the registry holds for that name and `from.key`,

@@ -184,6 +184,14 @@ impl Drop for Reservation {
     }
 }
 
+/// Whether another copy of this signed message is being delivered here or was: its reservation is live in this process's memory,
+/// or its key is in the store. A copy that finds no record of the message (`backend::jekt_dedup`) but is claimed is one that is on its
+/// way to being taken: it is not answered, and not delivered.
+pub(super) fn claimed(req: &InjectionRequest, now: i64) -> bool {
+    let Some(key) = Seen::key(req) else { return false };
+    seen().lock().map(|seen| seen.entries.get(&key).is_some_and(|e| e.until > now) || seen.delivered_before_restart(&key, now)).unwrap_or(false)
+}
+
 /// [`Seen::reserve`] against this process's memory.
 pub(in crate::server) fn reserve(req: &mut InjectionRequest, now: i64) -> Reservation {
     Reservation(seen().lock().ok().and_then(|mut seen| seen.reserve(req, now)))

@@ -145,7 +145,7 @@ async fn reading_a_held_urgent_resend_tells_the_senders_of_the_copies_it_replace
     use crate::backend::jekt_receipts::{take_waiting, tell_when_resent, Owed};
     let state = crate::server::tests::test_state();
     state.mstore.jekt_held_insert(&held("resend-read", "uid-resend", "hello there", "", Some(true))).unwrap();
-    let owed = Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "agentx".into() };
+    let owed = Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "agentx".into(), ..Default::default() };
     tell_when_resent("resend-read", vec![owed]);
     assert_eq!(mark_read(&state, "uid-resend", vec!["resend-read".to_string()]).await.unwrap(), 1);
     assert_eq!(take_waiting("resend-read"), vec![], "told when the resend was read, and only then");
