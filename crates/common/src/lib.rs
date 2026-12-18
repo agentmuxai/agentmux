@@ -69,6 +69,7 @@ pub mod popup_rules;
 pub mod url_guard;
 pub mod process;
 pub mod process_hardening;
+pub mod process_restrictions;
 pub mod pii_mask;
 pub mod quit_question;
 pub mod record_events;
