@@ -8,7 +8,7 @@
 // words — and that choosing one opens it through the file opener.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fileEntries } from "./palette-files";
+import { consentRootOf, fileEntries } from "./palette-files";
 import type { FsEntry } from "@/types/rpc/FsEntry";
 
 const h = vi.hoisted(() => ({
@@ -57,6 +57,20 @@ describe("file entries", () => {
         const entry = fileEntries(ROOT, [file("README.md")])[0];
         await entry.execute({ forceNew: true });
         expect(h.openPathLink).toHaveBeenCalledWith("C:/work/project/README.md", { floating: true });
+    });
+
+    it("judges a folder's consent root as the Files pane does: known protected places and volumes, case aside", () => {
+        const places = [
+            { id: "home", kind: "home", path: "/Users/u" },
+            { id: "desktop", kind: "known", path: "/Users/u/Desktop" },
+            { id: "documents", kind: "known", path: "/Users/u/Documents" },
+        ];
+        expect(consentRootOf("/Users/u/Documents/report.txt", places)).toBe("/Users/u/Documents");
+        expect(consentRootOf("/users/u/documents/report.txt", places)).toBe("/Users/u/Documents");
+        expect(consentRootOf("/Users/u/Desktop", places)).toBe("/Users/u/Desktop");
+        expect(consentRootOf("/Volumes/Data/file.bin", places)).toBe("/Volumes");
+        expect(consentRootOf("/Users/u/src/main.ts", places)).toBeNull();
+        expect(consentRootOf("/Users/u", places)).toBeNull();
     });
 
     it("a root written with a trailing separator joins the same way", async () => {

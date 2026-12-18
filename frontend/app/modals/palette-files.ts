@@ -17,7 +17,8 @@
  */
 
 import { createEffect, createSignal, on, onMount } from "solid-js";
-import { META_PATH } from "@/app/view/files/files-path";
+import { loadConsentedFolders, macProtectedFolder } from "@/util/mac-protected-folders";
+import { isWithin, META_PATH, normalizePath } from "@/app/view/files/files-path";
 import { crawlFolders, DEFAULT_CRAWL, whereOf } from "@/app/view/files/files-find";
 import type { CommandEntry } from "@/app/store/command-registry";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -37,6 +38,14 @@ const filesChanged = WpsEvent.FilesChanged;
 
 /** The crawl's own bounds: the Files find's folder/time limits, with fewer entries than its index keeps. */
 const PALETTE_CRAWL = { ...DEFAULT_CRAWL, maxEntries: 8_000 };
+
+/**
+ * How long a finished crawl counts as fresh at a showing. The Files pane watches only its shown and
+ * expanded folders, so a change deep in an unexpanded descendant raises no event here; without an
+ * age limit the palette would keep that stale snapshot (gone files selectable, new ones missing)
+ * until the root itself changed.
+ */
+const FRESH_MS = 120_000;
 
 /** `root` and a crawl-relative path, joined as the listing calls take them (`/` separators). */
 function joinPath(root: string, rel: string): string {
@@ -99,8 +108,41 @@ async function filesPaneRoot(): Promise<string | null> {
     return null;
 }
 
-/** One folder's entries for the crawl, paged like the Files pane's own find reads them. */
-async function listFolder(root: string, rel: string): Promise<FsEntry[] | null> {
+/** A srv place, as far as the consent gate reads it (`FsPlacesCommand`'s rows). */
+interface FsPlaceLike {
+    id: string;
+    kind?: string;
+    path: string;
+}
+
+/** The place ids the Files pane gates on macOS (files-model's MAC_PROTECTED_PLACE_IDS). */
+const PROTECTED_PLACE_IDS = new Set(["desktop", "documents", "downloads"]);
+
+/**
+ * The protected folder `path` is in, by the Files pane's own judgement, or null: a known place
+ * (Desktop/Documents/Downloads as srv names them), a volume, or a folder `macProtectedFolder`
+ * names under home. Compared as the host will spell the path, never by touching the disk.
+ */
+export function consentRootOf(path: string, places: readonly FsPlaceLike[]): string | null {
+    const home = places.find((p) => p.kind === "home")?.path ?? "";
+    const normalized = normalizePath(path, home);
+    const lower = normalized.toLowerCase();
+    for (const p of places) {
+        if (PROTECTED_PLACE_IDS.has(p.id) && isWithin(lower, p.path.toLowerCase())) return p.path;
+    }
+    if (isWithin(lower, "/volumes")) return "/Volumes";
+    return macProtectedFolder(normalized, home)?.root ?? null;
+}
+
+/** Whether listing `path` could raise a macOS prompt nobody asked for: in a protected folder this release has not been let into. */
+function folderNeedsConsent(path: string, places: readonly FsPlaceLike[]): boolean {
+    const root = consentRootOf(path, places);
+    return root !== null && !loadConsentedFolders().has(root);
+}
+
+/** One folder's entries for the crawl, paged like the Files pane's own find reads them; a consent-gated folder is never listed. */
+async function listFolder(root: string, rel: string, places: readonly FsPlaceLike[]): Promise<FsEntry[] | null> {
+    if (folderNeedsConsent(joinPath(root, rel), places)) return null;
     const got: FsEntry[] = [];
     let cursor: string | undefined;
     try {
@@ -124,6 +166,8 @@ let scheduled: ReturnType<typeof setTimeout> | undefined;
 let crawledRoot: string | null = null;
 /** The folder a crawl is in flight for, so re-showing the palette mid-crawl does not restart it. */
 let crawlingRoot: string | null = null;
+/** When the current entries finished crawling. */
+let crawledAt = 0;
 
 /** Crawls the Files pane's folder (when there is one) and swaps the entries in whole when it ends. */
 async function refresh(knownRoot?: string): Promise<void> {
@@ -137,9 +181,18 @@ async function refresh(knownRoot?: string): Promise<void> {
         return;
     }
     crawlingRoot = root;
+    // The consent gate judges against srv's places (home, Desktop, Documents…): without them a crawl
+    // on macOS could list a protected folder unasked, so a failed read keeps the previous entries.
+    const places = await RpcApi.FsPlacesCommand(TabRpcClient, {})
+        .then((res) => res.places ?? [])
+        .catch(() => null);
+    if (places === null) {
+        if (run === runId) crawlingRoot = null;
+        return;
+    }
     const collected: FsEntry[] = [];
     await crawlFolders(
-        (rel) => listFolder(root, rel),
+        (rel) => listFolder(root, rel, places),
         (batch) => collected.push(...batch),
         () => run !== runId,
         false,
@@ -147,6 +200,7 @@ async function refresh(knownRoot?: string): Promise<void> {
     );
     if (run === runId) {
         crawledRoot = root;
+        crawledAt = Date.now();
         crawlingRoot = null;
         setEntries(fileEntries(root, collected));
     }
@@ -160,7 +214,8 @@ async function refresh(knownRoot?: string): Promise<void> {
  */
 async function ensureFresh(): Promise<void> {
     const root = await filesPaneRoot().catch(() => null);
-    if (root === crawledRoot || root === crawlingRoot) return;
+    if (root === crawlingRoot) return;
+    if (root === crawledRoot && Date.now() - crawledAt < FRESH_MS) return;
     void refresh(root ?? undefined);
 }
 
