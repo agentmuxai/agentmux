@@ -7187,6 +7187,8 @@
     "museSandbox.ready": "Muse's sandbox is set up on this computer. Nothing more is needed.",
     "museSandbox.paneTitle": "Muse Code sandbox setup",
     "museSandbox.runFailed": "Muse's sandbox setup didn't open",
+    "museSandbox.required": "This setup has to be done once before a Muse Code agent can be created: without it Muse can't run commands. It adds local sandbox accounts and network rules to this computer, once per computer. Muse has no command to undo it; removing them later is done by hand in Windows. Choose Set up Muse's sandbox, then approve the Windows prompt.",
+    "museSandbox.running": "The setup is running in the terminal beside this panel. Approve the Windows prompt there; Create opens when it finishes. If you declined the prompt or it failed, the terminal says why: choose Check again, then Set up Muse's sandbox to try again.",
     "createPanel.install.copy": "Copy",
     "createPanel.install.instructions": "{{name}}'s install instructions",
     "createPanel.install.cancel": "Cancel",
