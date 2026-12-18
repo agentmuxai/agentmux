@@ -709,41 +709,12 @@ mod tests {
     use crate::backend::storage::store::Store;
 
     fn agent_def(id: &str, name: &str) -> AgentDefinition {
-        AgentDefinition {
-            seat: None,
-            conversation_visibility:
-                crate::backend::storage::agents::default_conversation_visibility(),
-            id: id.to_string(),
-            // Empty on purpose: `agent_def_insert` derives it from `name`
-            // and collision-resolves, exactly as the launch flow does.
-            slug: String::new(),
-            name: name.to_string(),
-            icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
-        }
+        let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 0, "");
+        // Empty on purpose: `agent_def_insert` derives it from `name` and collision-resolves,
+        // exactly as the launch flow does.
+        def.slug.clear();
+        def.icon = "✦".to_string();
+        def
     }
 
     fn block_with_agent_id(store: &Store, block_id: &str, agent_id: &str) {

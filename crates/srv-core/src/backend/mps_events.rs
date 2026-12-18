@@ -456,6 +456,19 @@ pub struct PathChangedEvent {
     pub path: String,
 }
 
+/// Publish a path-changed event of type `E` to every block in `block_ids`.
+pub(crate) fn publish_path_changed<E: Event<Payload = PathChangedEvent>>(
+    broker: &crate::backend::mps::Broker,
+    path: &std::path::Path,
+    block_ids: &[String],
+) {
+    broker.publish_event::<E>(
+        &PathChangedEvent { path: path.to_string_lossy().into_owned() },
+        block_ids.iter().map(|id| format!("block:{id}")).collect(),
+        0,
+    );
+}
+
 /// `fs:renamed`: a file or folder renamed through `fs.rename`, whoever asked (a document tab, the Editor's
 /// tree, the Files pane). Sent to every window, so each Editor moves its tabs on the old path to the new one.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
