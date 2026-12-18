@@ -13,7 +13,7 @@ use crate::wrap::Wrap;
 use agentmux_common::keysvc::policy::{decide, Rules};
 use agentmux_common::keysvc::protocol::{self, Request, Response, PIPE_NAME};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE};
 use windows_sys::Win32::Security::Authorization::{
@@ -71,7 +71,8 @@ where
     Ok(())
 }
 
-/// Makes the loop in [`serve`] come round once by connecting to the pipe.
+/// Makes the loop in [`serve`] come round once by connecting to the pipe. It fails when no instance is waiting at that
+/// moment, so the caller repeats it until `serve` has returned.
 pub fn wake() {
     let _ = std::fs::OpenOptions::new().read(true).write(true).open(PIPE_NAME);
 }
@@ -96,30 +97,32 @@ fn create(first: bool) -> Result<Owned, String> {
 }
 
 fn connection<W: Wrap, S: Store>(pipe: Owned, handler: &Handler<W, S>, rules: &Rules) {
-    let done = Arc::new(AtomicBool::new(false));
-    watchdog(pipe.0 as usize, done.clone());
-    let answer = answer(&pipe, handler, rules);
-    if let Some(response) = answer {
+    let (done, watch) = watchdog(pipe.0);
+    if let Some(response) = answer(&pipe, handler, rules) {
         if let Ok(frame) = protocol::encode(&response) {
             write_all(pipe.0, &frame);
             // SAFETY: the pipe is open; the flush waits until the client has read the answer.
             unsafe { FlushFileBuffers(pipe.0) };
         }
     }
-    done.store(true, Ordering::SeqCst);
+    drop(done);
+    let _ = watch.join();
     // SAFETY: the pipe is open and this thread is its only user.
     unsafe { DisconnectNamedPipe(pipe.0) };
 }
 
 /// Cancels a read or write that is still waiting after [`GIVE_UP_AFTER`], so a client that says nothing holds no thread.
-fn watchdog(pipe: usize, done: Arc<AtomicBool>) {
-    std::thread::spawn(move || {
-        std::thread::sleep(GIVE_UP_AFTER);
-        if !done.load(Ordering::SeqCst) {
-            // SAFETY: cancelling is harmless on a handle with nothing pending.
-            unsafe { CancelIoEx(pipe as HANDLE, std::ptr::null()) };
+/// The returned sender ends the watch the moment it is dropped; the handle is closed only after the watch has been joined.
+fn watchdog(pipe: HANDLE) -> (mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+    let (done, waiting) = mpsc::channel::<()>();
+    let raw = pipe as usize;
+    let thread = std::thread::spawn(move || {
+        if let Err(mpsc::RecvTimeoutError::Timeout) = waiting.recv_timeout(GIVE_UP_AFTER) {
+            // SAFETY: the connection joins this thread before it closes the handle, so the handle is still open.
+            unsafe { CancelIoEx(raw as HANDLE, std::ptr::null()) };
         }
     });
+    (done, thread)
 }
 
 /// The answer to the request on `pipe`, or `None` when there is nobody to answer.

@@ -49,14 +49,28 @@ fn status(state: ServiceState, exit: u32) -> ServiceStatus {
     }
 }
 
+/// Connects to the pipe until the loop that waits on it has seen the stop: one connection can miss it by arriving
+/// between the loop's check and its next instance.
+fn wake_until_exited(exited: &AtomicBool) {
+    for _ in 0..100 {
+        if exited.load(Ordering::SeqCst) {
+            return;
+        }
+        pipe::wake();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn run_service() -> Result<(), windows_service::Error> {
     let stop = Arc::new(AtomicBool::new(false));
+    let exited = Arc::new(AtomicBool::new(false));
     let on_control = {
-        let stop = stop.clone();
+        let (stop, exited) = (stop.clone(), exited.clone());
         move |control| match control {
             ServiceControl::Stop | ServiceControl::Shutdown => {
                 stop.store(true, Ordering::SeqCst);
-                pipe::wake();
+                let exited = exited.clone();
+                std::thread::spawn(move || wake_until_exited(&exited));
                 ServiceControlHandlerResult::NoError
             }
             ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
@@ -73,5 +87,6 @@ fn run_service() -> Result<(), windows_service::Error> {
     let handler = Arc::new(Handler::new(ServiceDpapi, FileStore::new(dir), version, Version([0, 0, 0, 0])));
     let rules = Arc::new(Rules { publisher: PUBLISHER.into(), product: PRODUCT.into(), floor: Version([0, 0, 0, 0]) });
     let served = pipe::serve(handler, rules, stop);
+    exited.store(true, Ordering::SeqCst);
     handle.set_service_status(status(ServiceState::Stopped, u32::from(served.is_err())))
 }
