@@ -605,12 +605,23 @@ impl Store {
             None => agents_json(&board.agents),
         };
         let (stages, stages_rev) = next_stages(&board, edit)?;
+        let renamed = slug != board.slug;
         conn.execute(
             "UPDATE db_boards SET name = ?2, slug = ?3, tier = ?4, readable = ?5, agents = ?6, aliases = ?7, updated_at = ?8,
                     stages = ?9, stages_rev = ?10
               WHERE id = ?1",
             params![board.id, name, slug, tier, readable, agents, serde_json::to_string(&aliases).unwrap_or_default(), now_ms, stages, stages_rev],
         )?;
+        if renamed {
+            // A card caches its board slug (`card.board`, `card.task_ref`), so a rename marks the board's tasks
+            // changed for the incremental Kanban delta.
+            conn.execute(
+                "UPDATE db_work_queue SET updated_at = MAX(updated_at, ?2)
+                  WHERE id IN (SELECT work_id FROM db_work_cards WHERE board_id = ?1)",
+                params![board.id, now_ms],
+            )?;
+            conn.execute("UPDATE db_work_cards SET updated_at = MAX(updated_at, ?2) WHERE board_id = ?1", params![board.id, now_ms])?;
+        }
         Ok(find(&conn, &board.id, now_ms)?.ok_or(StoreError::NotFound)?)
     }
 
