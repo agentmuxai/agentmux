@@ -67,11 +67,22 @@ export function mergeBoard(prev: KanbanBoard, delta: KanbanBoard): KanbanBoard {
     const withNames = (t: KanbanTask): KanbanTask => {
         if (!names) return t;
         let out = t;
+        let changed = false;
         const claimed = t.claimed_by_uid ? names[t.claimed_by_uid] : undefined;
-        if (claimed != null && claimed !== out.claimed_by_name) out = { ...out, claimed_by_name: claimed };
+        if (claimed != null && claimed !== out.claimed_by_name) {
+            out = { ...out, claimed_by_name: claimed };
+            changed = true;
+        }
         const target = t.target_agent_uid ? names[t.target_agent_uid] : undefined;
-        if (target != null && target !== out.target_agent_name) out = { ...out, target_agent_name: target };
-        return out;
+        if (target != null && target !== out.target_agent_name) {
+            out = { ...out, target_agent_name: target };
+            changed = true;
+        }
+        if (!changed) return t;
+        // The server version hashes the old names; drop it so KanbanModel.keepUnchanged does not swap the old
+        // task object (with the old names) back in.
+        const { v: _v, ...fresh } = out;
+        return fresh;
     };
     const byId = new Map(prev.tasks.map((t) => [t.id, t]));
     for (const t of delta.tasks ?? []) {
