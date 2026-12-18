@@ -39,7 +39,7 @@ vi.mock("./palette-groups", async (importOriginal) => {
 });
 vi.mock("./palette-destinations", () => ({ destinationEntries: () => [] }));
 vi.mock("./palette-tasks", () => ({ usePaletteTasks: () => () => [] }));
-vi.mock("./palette-files", () => ({ usePaletteFiles: () => () => [] }));
+vi.mock("./palette-files", () => ({ FILES_GROUP: "Files", usePaletteFiles: () => () => [] }));
 vi.mock("./palette-settings", () => ({ peekSettingsEntries: () => [], loadSettingsEntries: async () => {} }));
 vi.mock("@/app/store/keymodel", () => ({ disableGlobalKeybindings: () => {}, enableGlobalKeybindings: () => {} }));
 vi.mock("@/app/keybindings", () => ({ shortcutFor: () => "", isKeyFor: () => false }));

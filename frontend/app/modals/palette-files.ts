@@ -16,7 +16,7 @@
  * palette indexes only a tree the person is already looking at.
  */
 
-import { createSignal, onMount } from "solid-js";
+import { createEffect, createSignal, on, onMount } from "solid-js";
 import { META_PATH } from "@/app/view/files/files-path";
 import { crawlFolders, DEFAULT_CRAWL, whereOf } from "@/app/view/files/files-find";
 import type { CommandEntry } from "@/app/store/command-registry";
@@ -116,13 +116,16 @@ const [entries, setEntries] = createSignal<CommandEntry[]>([]);
 let watching = false;
 let runId = 0;
 let scheduled: ReturnType<typeof setTimeout> | undefined;
+/** The folder the current entries were crawled from (null: none, or none crawled yet). */
+let crawledRoot: string | null = null;
 
 /** Crawls the Files pane's folder (when there is one) and swaps the entries in whole when it ends. */
-async function refresh(): Promise<void> {
+async function refresh(knownRoot?: string): Promise<void> {
     const run = ++runId;
-    const root = await filesPaneRoot().catch(() => null);
+    const root = knownRoot ?? (await filesPaneRoot().catch(() => null));
     if (run !== runId) return;
     if (!root) {
+        crawledRoot = null;
         setEntries([]);
         return;
     }
@@ -134,7 +137,21 @@ async function refresh(): Promise<void> {
         false,
         PALETTE_CRAWL,
     );
-    if (run === runId) setEntries(fileEntries(root, collected));
+    if (run === runId) {
+        crawledRoot = root;
+        setEntries(fileEntries(root, collected));
+    }
+}
+
+/**
+ * Crawls again only when the folder the Files pane shows has changed since the last crawl: a Files
+ * pane opened (or navigated) while the palette was hidden is picked up at the next showing, while an
+ * unchanged folder relies on the change events that maintain it. The palette mounts at startup,
+ * usually before any Files pane exists, so the mount-time crawl alone would list nothing, forever.
+ */
+async function ensureFresh(): Promise<void> {
+    const root = await filesPaneRoot().catch(() => null);
+    if (root !== crawledRoot) void refresh(root ?? undefined);
 }
 
 /** Another crawl after a quiet moment: file changes arrive in bursts a folder at a time. */
@@ -146,13 +163,23 @@ function scheduleRefresh(): void {
     }, 1000);
 }
 
-/** The palette's file entries, following the Files pane's folder. Call inside a component. */
-export function usePaletteFiles(): () => CommandEntry[] {
+/** The palette's file entries, following the Files pane's folder. Call inside a component, with whether the palette is shown. */
+export function usePaletteFiles(live: () => boolean): () => CommandEntry[] {
     onMount(() => {
         if (watching) return;
         watching = true;
         void refresh();
         onMuxEvent(filesChanged, scheduleRefresh);
     });
+    // Shown again: the Files pane's folder may have appeared or moved while the palette was hidden.
+    createEffect(
+        on(
+            live,
+            (isLive) => {
+                if (isLive) void ensureFresh();
+            },
+            { defer: true },
+        ),
+    );
     return entries;
 }

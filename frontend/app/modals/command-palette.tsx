@@ -18,7 +18,7 @@ import { createCommandSearch } from "./command-palette-search";
 import { destinationEntries } from "./palette-destinations";
 import { usePaletteAgents } from "./palette-agents";
 import { usePaletteTasks } from "./palette-tasks";
-import { usePaletteFiles } from "./palette-files";
+import { FILES_GROUP, usePaletteFiles } from "./palette-files";
 import { peekSettingsEntries } from "./palette-settings";
 import { arrangeRecent, paletteRows, paletteSegments, sortCommands, type PaletteRowModel } from "./palette-groups";
 import { watchCutLabels } from "./palette-cut-labels";
@@ -125,7 +125,7 @@ function usePaletteResults(query: () => string, selectedIdx: () => number, live:
     const agents = usePaletteAgents();
     // The Kanban's tasks and the Files pane folder's files, on the same held-snapshot pattern as the agents.
     const tasks = usePaletteTasks();
-    const files = usePaletteFiles();
+    const files = usePaletteFiles(live);
     // What can run now, in browsing order. It does not read the query: a keystroke only searches this list and never
     // sorts it again. The settings entries join it as they load (palette-settings.ts starts that load at its own
     // import, so they are normally in place before the palette opens; peekSettingsEntries() is reactive, and its
@@ -155,7 +155,13 @@ function usePaletteResults(query: () => string, selectedIdx: () => number, live:
         // Browsing, unfiltered: category+label order. Ranked while actively searching: the exact command first, then
         // commands containing what was typed (category+label order among equals); fuzzy only for a typo. See
         // command-palette-search.ts. Either way the ones the person ran from here lead (R30).
-        const found = arrangeRecent(q ? search()(q) : available(), recentCommandIds(), q !== "");
+        // Files join only once a query is typed: the crawl's thousands of entries would otherwise be built as
+        // browsing rows (chunk by chunk, until every one is mounted) for a folder nobody asked about yet.
+        const found = arrangeRecent(
+            q ? search()(q) : available().filter((c) => c.category !== FILES_GROUP),
+            recentCommandIds(),
+            q !== "",
+        );
         paletteStats.items = available().length;
         paletteStats.matches = found.cmds.length;
         return found;

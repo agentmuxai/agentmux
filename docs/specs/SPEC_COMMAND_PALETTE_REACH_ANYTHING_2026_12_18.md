@@ -142,6 +142,9 @@ never a call, never a re-sort of the whole corpus. This spec keeps it:
   order — Commands, Views & sections, Settings, Agents, Tasks, Files, Vault —
   each in its own natural order (today's category order for commands; registry
   order for views; index order for settings). History has no browsing presence.
+  Files are the one exception (Phase 2): the crawl is bounded but still
+  thousands of entries, and browsing builds every listed row, so file results
+  join only once a query is typed — the budget §3 sets, kept.
 - **Typing:** one ranking across all sources, as the palette ranks commands
   today: `literalFirstSearch` over *[title, breadcrumb words, keywords]* — exact
   title, then prefix, then word-start, then contains, then a match only in the

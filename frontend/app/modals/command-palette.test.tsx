@@ -23,6 +23,7 @@ const h = vi.hoisted(() => {
         keys: {} as Record<string, string>,
         clipEls: [] as (() => HTMLElement | null | undefined)[],
         agents: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
+        files: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
         caps: { multiWindow: false } as Record<string, boolean>,
         commands: [
             cmd("tab:new", "New Tab", "Tab"),
@@ -44,7 +45,7 @@ vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-te
 vi.mock("./palette-agents", () => ({ usePaletteAgents: () => () => h.agents }));
 vi.mock("./palette-destinations", () => ({ destinationEntries: () => [] }));
 vi.mock("./palette-tasks", () => ({ usePaletteTasks: () => () => [] }));
-vi.mock("./palette-files", () => ({ usePaletteFiles: () => () => [] }));
+vi.mock("./palette-files", () => ({ FILES_GROUP: "Files", usePaletteFiles: () => () => h.files }));
 vi.mock("./palette-settings", () => ({ peekSettingsEntries: () => [], loadSettingsEntries: async () => {} }));
 vi.mock("@/app/store/keymodel", () => ({ disableGlobalKeybindings: () => {}, enableGlobalKeybindings: () => {} }));
 vi.mock("@/app/keybindings", () => ({
@@ -66,6 +67,7 @@ afterEach(() => {
     cleanup();
     clearRecentCommands();
     h.agents = [];
+    h.files = [];
     h.ran = [];
     h.keys = {};
     h.clipEls = [];
@@ -99,6 +101,18 @@ describe("CommandPaletteModal search", () => {
         } finally {
             h.caps.multiWindow = false;
         }
+    });
+});
+
+describe("CommandPaletteModal files", () => {
+    it("lists no files while browsing, and a typed query reaches them", () => {
+        h.files = [
+            { id: "file:src/main.ts", label: "main.ts", category: "Files", detail: "src", keywords: "src/main.ts", execute: () => {} },
+        ];
+        // Browsing builds every listed row: the crawl's thousands of files stay out until asked for.
+        expect(typeQuery("")).not.toContain("main.ts");
+        cleanup();
+        expect(typeQuery("main.ts")).toContain("main.ts");
     });
 });
 

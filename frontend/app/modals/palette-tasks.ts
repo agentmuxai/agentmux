@@ -36,9 +36,10 @@ function entryFor(board: KanbanBoard, task: KanbanTask): CommandEntry {
         slug !== undefined
             ? { view: "kanban", place: "board-task", values: { board: slug, task: num } }
             : { view: "kanban", place: "task", values: { task: num } };
+    const label = task.title || task.card.task_ref || `#${num}`;
     return {
         id: `task:${task.card.task_ref ?? num}`,
-        label: task.title || task.card.task_ref || `#${num}`,
+        label,
         category: TASKS_GROUP,
         icon: "table-columns",
         detail: boardNameOf(board, task) || undefined,
@@ -60,7 +61,7 @@ function entryFor(board: KanbanBoard, task: KanbanTask): CommandEntry {
                 import("@/app/deeplinks/refusal-notice"),
             ]);
             const out = await openDestination(dest, { source: { kind: "person", via: "palette" } });
-            showRefusal(out, task.title);
+            showRefusal(out, label);
         },
     };
 }
