@@ -77,6 +77,8 @@ windows-sys = { version = "0.59", features = [
     # process_hardening: the process's own access-control list.
     "Win32_Security",
     "Win32_Security_Authorization",
+    # process_restrictions: the test that executable memory is refused.
+    "Win32_System_Memory",
 ] }
 
 [dev-dependencies]
