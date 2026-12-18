@@ -24,11 +24,13 @@ export type DurableAction =
     /** Open the version panel, where the update is installed. */
     | { kind: "install-update" }
     /** Go to the agent, opening it in the active tab when it is parked. */
-    | { kind: "go-to-agent"; agentId: string; name?: string };
+    | { kind: "go-to-agent"; agentId: string; name?: string }
+    /** Open Connectors on a section (`accounts`, where the other agents' rows are), or as it is without one. */
+    | { kind: "open-connectors"; section?: string };
 
 export type DurableKind = DurableAction["kind"];
 
-const KINDS: readonly DurableKind[] = ["open-pane", "open-settings", "open-vault", "open-url", "install-update", "go-to-agent"];
+const KINDS: readonly DurableKind[] = ["open-pane", "open-settings", "open-vault", "open-url", "install-update", "go-to-agent", "open-connectors"];
 
 const MAX_FIELD = 300;
 
@@ -59,6 +61,8 @@ export function parseDurableAction(json: string | undefined | null): DurableActi
             return { kind: "install-update" };
         case "go-to-agent":
             return isText(o.agentId) ? { kind: "go-to-agent", agentId: o.agentId, name: isText(o.name) ? o.name : undefined } : null;
+        case "open-connectors":
+            return o.section === undefined ? { kind: "open-connectors" } : isText(o.section) ? { kind: "open-connectors", section: o.section } : null;
     }
 }
 
@@ -117,6 +121,11 @@ export async function runDurableAction(action: DurableAction): Promise<void> {
         case "go-to-agent": {
             const { openAgentInActiveTab } = await import("@/app/store/agent-runtime-live");
             await openAgentInActiveTab({ agent_id: action.agentId, name: action.name ?? action.agentId });
+            return;
+        }
+        case "open-connectors": {
+            const { openConnectors } = await import("@/app/store/section-panes");
+            await openConnectors((action.section ?? "accounts") as Parameters<typeof openConnectors>[0]);
             return;
         }
     }
