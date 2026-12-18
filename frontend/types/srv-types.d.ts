@@ -9,55 +9,6 @@
 
 declare global {
 
-    // wshrpc.AIAttachedFile
-    type AIAttachedFile = {
-        name: string;
-        type: string;
-        size: number;
-        data64: string;
-    };
-
-    // wshrpc.ActivityDisplayType
-    type ActivityDisplayType = {
-        width: number;
-        height: number;
-        dpr: number;
-        internal?: boolean;
-    };
-
-    // wshrpc.ActivityUpdate
-    type ActivityUpdate = {
-        fgminutes?: number;
-        activeminutes?: number;
-        openminutes?: number;
-        waveaifgminutes?: number;
-        waveaiactiveminutes?: number;
-        numtabs?: number;
-        newtab?: number;
-        numblocks?: number;
-        numwindows?: number;
-        numws?: number;
-        numwsnamed?: number;
-        numsshconn?: number;
-        numwslconn?: number;
-        nummagnify?: number;
-        numpanics?: number;
-        numaireqs?: number;
-        startup?: number;
-        shutdown?: number;
-        settabtheme?: number;
-        buildtime?: string;
-        displays?: ActivityDisplayType[];
-        renderers?: {[key: string]: number};
-        blocks?: {[key: string]: number};
-        conn?: {[key: string]: number};
-    };
-
-    // wshrpc.AiMessageData
-    type AiMessageData = {
-        message?: string;
-    };
-
     // waveobj.Block
     type Block = MuxObj & {
         parentoref?: string;
@@ -79,21 +30,6 @@ declare global {
         inputdata64: string;
     };
 
-    // wshrpc.BlocksListEntry
-    type BlocksListEntry = {
-        windowid: string;
-        workspaceid: string;
-        tabid: string;
-        blockid: string;
-        meta: MetaType;
-    };
-
-    // wshrpc.BlocksListRequest
-    type BlocksListRequest = {
-        windowid?: string;
-        workspaceid?: string;
-    };
-
     // waveobj.Client
     type Client = MuxObj & {
         windowids: string[];
@@ -106,13 +42,6 @@ declare global {
     type CloseTabRtnType = {
         closewindow?: boolean;
         newactivetabid?: string;
-    };
-
-    // wshrpc.CommandAppendIJsonData
-    type CommandAppendIJsonData = {
-        zoneid: string;
-        filename: string;
-        data: {[key: string]: any};
     };
 
     // wshrpc.CommandAuthenticateRtnData
@@ -184,16 +113,6 @@ declare global {
         error: string | null;
     };
 
-    type AgentInstanceStatus = "running" | "paused" | "stopped" | "crashed" | "detached";
-
-    type GitHubContext = {
-        repo: string; // "owner/repo"
-        pr_number?: number;
-        branch?: string;
-        issue_number?: number;
-        workflow_run_id?: number;
-    };
-
     // ────────────────────────────────────────────────────────────────
     // Unified agent types (Drone Phase 1.5). Shared between the agent
     // pane and the drone Agent block. Mirror of
@@ -230,19 +149,6 @@ declare global {
     };
 
 
-    // wshrpc.CommandDeleteFileData
-    type CommandDeleteFileData = {
-        path: string;
-        recursive: boolean;
-    };
-
-    // wshrpc.CommandFileCopyData
-    type CommandFileCopyData = {
-        srcuri: string;
-        desturi: string;
-        opts?: FileCopyOpts;
-    };
-
     // wshrpc.CommandGetMetaData
     type CommandGetMetaData = {
         oref: ORef;
@@ -252,29 +158,6 @@ declare global {
     type CommandMessageData = {
         oref: ORef;
         message: string;
-    };
-
-    // wshrpc.CommandRemoteListEntriesData
-    type CommandRemoteListEntriesData = {
-        path: string;
-        opts?: FileListOpts;
-    };
-
-    // wshrpc.CommandRemoteListEntriesRtnData
-    type CommandRemoteListEntriesRtnData = {
-        fileinfo?: FileInfo[];
-    };
-
-    // wshrpc.CommandRemoteStreamFileData
-    type CommandRemoteStreamFileData = {
-        path: string;
-        byterange?: string;
-    };
-
-    // wshrpc.CommandRemoteStreamTarData
-    type CommandRemoteStreamTarData = {
-        path: string;
-        opts?: FileCopyOpts;
     };
 
     // wshrpc.CommandSetMetaData
@@ -319,15 +202,6 @@ declare global {
         waitms: number;
     };
 
-    // wshrpc.CommandWebSelectorData
-    type CommandWebSelectorData = {
-        workspaceid: string;
-        blockid: string;
-        tabid: string;
-        selector: string;
-        opts?: WebSelectorOpts;
-    };
-
     // wconfig.UnrecognizedSetting
     type UnrecognizedSetting = {
         key: string;
@@ -341,12 +215,6 @@ declare global {
         err: string;
         line?: number;
         column?: number;
-    };
-
-    // wshrpc.ConnConfigRequest
-    type ConnConfigRequest = {
-        host: string;
-        metamaptype: MetaType;
     };
 
     // wshrpc.ConnExtData
@@ -404,45 +272,10 @@ declare global {
         logblockid?: string;
     };
 
-    // wshrpc.CpuDataRequest
-    type CpuDataRequest = {
-        id: string;
-        count: number;
-    };
-
-    // vdom.DomRect
-    type DomRect = {
-        top: number;
-        left: number;
-        right: number;
-        bottom: number;
-        width: number;
-        height: number;
-    };
-
-    // wshrpc.FetchSuggestionsData
-    type FetchSuggestionsData = {
-        suggestiontype: string;
-        query: string;
-        widgetid: string;
-        reqnum: number;
-        "file:cwd"?: string;
-        "file:dironly"?: boolean;
-        "file:connection"?: string;
-    };
-
     // wshrpc.FetchSuggestionsResponse
     type FetchSuggestionsResponse = {
         reqnum: number;
         suggestions: SuggestionType[];
-    };
-
-    // wshrpc.FileCopyOpts
-    type FileCopyOpts = {
-        overwrite?: boolean;
-        recursive?: boolean;
-        merge?: boolean;
-        timeout?: number;
     };
 
     // wshrpc.FileData
@@ -481,19 +314,6 @@ declare global {
         supportsmkdir?: boolean;
         mimetype?: string;
         readonly?: boolean;
-    };
-
-    // wshrpc.FileListData
-    type FileListData = {
-        path: string;
-        opts?: FileListOpts;
-    };
-
-    // wshrpc.FileListOpts
-    type FileListOpts = {
-        all?: boolean;
-        offset?: number;
-        limit?: number;
     };
 
     // wshrpc.FileOpts
@@ -1075,13 +895,6 @@ declare global {
         "workspace:restored_from"?: "previous" | "pre_upgrade" | null;
     };
 
-    // tsgenmeta.MethodMeta
-    type MethodMeta = {
-        Desc: string;
-        ArgNames: string[];
-        ReturnDesc: string;
-    };
-
     // wconfig.MimeTypeConfigType
     type MimeTypeConfigType = {
         icon: string;
@@ -1090,20 +903,6 @@ declare global {
 
     // waveobj.ORef
     type ORef = string;
-
-    // iochantypes.Packet
-    type Packet = {
-        Data: string;
-        Checksum: string;
-    };
-
-    // wshrpc.PathCommandData
-    type PathCommandData = {
-        pathtype: string;
-        open: boolean;
-        openexternal: boolean;
-        tabid: string;
-    };
 
     // waveobj.Point
     type Point = {
@@ -1474,105 +1273,6 @@ declare global {
         "url:url"?: string;
     };
 
-    // telemetrydata.TEvent
-    type TEvent = {
-        uuid?: string;
-        ts?: number;
-        tslocal?: string;
-        event: string;
-        props: TEventProps;
-    };
-
-    // telemetrydata.TEventProps
-    type TEventProps = {
-        "client:arch"?: string;
-        "client:version"?: string;
-        "client:initial_version"?: string;
-        "client:buildtime"?: string;
-        "client:osrelease"?: string;
-        "client:isdev"?: boolean;
-        "autoupdate:channel"?: string;
-        "autoupdate:enabled"?: boolean;
-        "localshell:type"?: string;
-        "localshell:version"?: string;
-        "loc:countrycode"?: string;
-        "loc:regioncode"?: string;
-        "settings:customwidgets"?: number;
-        "settings:customaipresets"?: number;
-        "settings:customsettings"?: number;
-        "activity:activeminutes"?: number;
-        "activity:fgminutes"?: number;
-        "activity:openminutes"?: number;
-        "activity:waveaiactiveminutes"?: number;
-        "activity:waveaifgminutes"?: number;
-        "app:firstday"?: boolean;
-        "app:firstlaunch"?: boolean;
-        "action:initiator"?: "keyboard" | "mouse";
-        "debug:panictype"?: string;
-        "block:view"?: string;
-        "ai:backendtype"?: string;
-        "ai:local"?: boolean;
-        "wsh:cmd"?: string;
-        "wsh:haderror"?: boolean;
-        "conn:conntype"?: string;
-        "onboarding:feature"?: "waveai" | "magnify" | "wsh";
-        "onboarding:version"?: string;
-        "onboarding:githubstar"?: "already" | "star" | "later";
-        "display:height"?: number;
-        "display:width"?: number;
-        "display:dpr"?: number;
-        "display:count"?: number;
-        "display:all"?: any;
-        "count:blocks"?: number;
-        "count:tabs"?: number;
-        "count:windows"?: number;
-        "count:workspaces"?: number;
-        "count:sshconn"?: number;
-        "count:wslconn"?: number;
-        "count:views"?: {[key: string]: number};
-        "waveai:apitype"?: string;
-        "waveai:model"?: string;
-        "waveai:inputtokens"?: number;
-        "waveai:outputtokens"?: number;
-        "waveai:nativewebsearchcount"?: number;
-        "waveai:requestcount"?: number;
-        "waveai:toolusecount"?: number;
-        "waveai:tooluseerrorcount"?: number;
-        "waveai:tooldetail"?: {[key: string]: number};
-        "waveai:premiumreq"?: number;
-        "waveai:proxyreq"?: number;
-        "waveai:haderror"?: boolean;
-        "waveai:imagecount"?: number;
-        "waveai:pdfcount"?: number;
-        "waveai:textdoccount"?: number;
-        "waveai:textlen"?: number;
-        "waveai:firstbytems"?: number;
-        "waveai:requestdurms"?: number;
-        "waveai:widgetaccess"?: boolean;
-        "waveai:feedback"?: "good" | "bad";
-        $set?: TEventUserProps;
-        $set_once?: TEventUserProps;
-    };
-
-    // telemetrydata.TEventUserProps
-    type TEventUserProps = {
-        "client:arch"?: string;
-        "client:version"?: string;
-        "client:initial_version"?: string;
-        "client:buildtime"?: string;
-        "client:osrelease"?: string;
-        "client:isdev"?: boolean;
-        "autoupdate:channel"?: string;
-        "autoupdate:enabled"?: boolean;
-        "localshell:type"?: string;
-        "localshell:version"?: string;
-        "loc:countrycode"?: string;
-        "loc:regioncode"?: string;
-        "settings:customwidgets"?: number;
-        "settings:customaipresets"?: number;
-        "settings:customsettings"?: number;
-    };
-
     // waveobj.Tab
     type Tab = MuxObj & {
         name: string;
@@ -1614,47 +1314,10 @@ declare global {
         cursor: string;
     };
 
-    // uctypes.UIChat
-    type UIChat = {
-        chatid: string;
-        apitype: string;
-        model: string;
-        apiversion: string;
-        messages: UIMessage[];
-    };
-
     // waveobj.UIContext
     type UIContext = {
         windowid: string;
         activetabid: string;
-    };
-
-    // uctypes.UIMessage
-    type UIMessage = {
-        id: string;
-        role: string;
-        metadata?: any;
-        parts?: UIMessagePart[];
-    };
-
-    // uctypes.UIMessagePart
-    type UIMessagePart = {
-        type: string;
-        text?: string;
-        state?: string;
-        toolCallId?: string;
-        input?: any;
-        output?: any;
-        errorText?: string;
-        providerExecuted?: boolean;
-        sourceId?: string;
-        url?: string;
-        title?: string;
-        filename?: string;
-        mediaType?: string;
-        id?: string;
-        data?: any;
-        providerMetadata?: {[key: string]: any};
     };
 
     type WSCommandType = {
@@ -1750,12 +1413,6 @@ declare global {
         updates?: import("@/types/rpc/MuxObjUpdate").MuxObjUpdate[];
     };
 
-    // wshrpc.WebSelectorOpts
-    type WebSelectorOpts = {
-        all?: boolean;
-        inner?: boolean;
-    };
-
     // wconfig.WidgetConfigType
     type WidgetConfigType = {
         "display:order"?: number;
@@ -1806,11 +1463,6 @@ declare global {
     type WorkspaceListEntry = {
         workspaceid: string;
         windowid: string;
-    };
-
-    // wshrpc.WshServerCommandMeta
-    type WshServerCommandMeta = {
-        commandtype: string;
     };
 
 
