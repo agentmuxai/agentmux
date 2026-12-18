@@ -26,6 +26,9 @@ pub enum Request {
     Status {},
     /// The user's key.
     Get { account: String },
+    /// From the launcher: this process, which it started suspended, is the server to give the key to. Only the launcher
+    /// the service has checked may ask, and only for its own child.
+    Register { pid: u32 },
     /// Keep a key for the user (wrapped by the service).
     Put { account: String, value: String },
     Delete { account: String },
@@ -37,6 +40,7 @@ impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Request::Status {} => write!(f, "Status"),
+            Request::Register { pid } => write!(f, "Register({pid})"),
             Request::Get { account } => write!(f, "Get({account})"),
             Request::Put { account, .. } => write!(f, "Put({account}, [secret])"),
             Request::Delete { account } => write!(f, "Delete({account})"),
@@ -131,7 +135,7 @@ mod tests {
 
     #[test]
     fn a_request_and_an_answer_read_back_as_written() {
-        for r in [Request::Status {}, Request::Get { account: ACCOUNT.into() }, Request::Put { account: ACCOUNT.into(), value: "k".into() }, Request::Delete { account: ACCOUNT.into() }, Request::Update { path: "C:/x.exe".into() }] {
+        for r in [Request::Status {}, Request::Register { pid: 4242 }, Request::Get { account: ACCOUNT.into() }, Request::Put { account: ACCOUNT.into(), value: "k".into() }, Request::Delete { account: ACCOUNT.into() }, Request::Update { path: "C:/x.exe".into() }] {
             let frame = encode(&r).unwrap();
             assert_eq!(decode::<Request>(&frame).unwrap(), (r, frame.len()));
         }
@@ -162,7 +166,7 @@ mod tests {
             v.extend_from_slice(json.as_bytes());
             v
         };
-        for bad in [r#"{"op":"nope"}"#, r#"{"op":"get"}"#, r#"{"op":"status","extra":1}"#, "not json", "[]"] {
+        for bad in [r#"{"op":"register"}"#, r#"{"op":"register","pid":-1}"#, r#"{"op":"register","pid":1,"extra":1}"#, r#"{"op":"nope"}"#, r#"{"op":"get"}"#, r#"{"op":"status","extra":1}"#, "not json", "[]"] {
             assert_eq!(decode::<Request>(&wrap(bad)), Err(FrameError::Malformed), "{bad}");
         }
     }

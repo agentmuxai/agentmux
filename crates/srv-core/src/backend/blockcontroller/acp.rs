@@ -361,7 +361,7 @@ pub struct AcpController {
     /// restart): their answer's `stopReason: "cancelled"` is srv's doing, not the harness aborting
     /// mid-task, so it is not recorded as a cancelled turn (and not resumed).
     srv_cancelled_prompts: Arc<Mutex<HashSet<u64>>>,
-    /// Serializes `ensure_started`, so two deliveries that find the agent
+    /// Serializes `start` (a resync's and a message delivery's alike), so two that find the agent
     /// stopped can't both start it.
     start_lock: Mutex<()>,
     /// srv's auth key, for the agent's `agentmux-mcp` (`with_auth_key`):
@@ -557,13 +557,8 @@ impl AcpController {
     }
 
     /// Start the agent again if its process has exited, from the pane's
-    /// meta; a no-op when it is running. One start at a time: a second
-    /// delivery waits here and then finds it running.
+    /// meta; a no-op when it is running (`Controller::start` takes the one-start-at-a-time lock and checks).
     pub fn ensure_started(&self, block_meta: super::super::obj::MetaMapType) -> Result<(), String> {
-        let _one_at_a_time = self.start_lock.lock().unwrap();
-        if self.is_running() {
-            return Ok(());
-        }
         Controller::start(self, block_meta, None, false)
     }
 
@@ -902,6 +897,12 @@ impl Controller for AcpController {
         _rt_opts: Option<serde_json::Value>,
         _force: bool,
     ) -> Result<(), String> {
+        // One start at a time, and none over a process that is running: the resync that follows a sign-in and a message that
+        // finds the agent not running each start it, and the second used to start a second process for the same pane.
+        let _one_at_a_time = self.start_lock.lock().unwrap();
+        if self.is_running() {
+            return Ok(());
+        }
         crate::backend::mcp_folder_rule::not_refused(&block_meta)?;
         // Extract spawn config from block metadata
         let cmd = super::super::obj::meta_get_string(&block_meta, super::META_KEY_CMD, "");
@@ -957,6 +958,8 @@ impl Controller for AcpController {
         }
         // An Antigravity CLI agent with a Vertex service account in the Vault is given tokens from it, not the key.
         let vertex = crate::backend::agy_vertex::at_launch(&provider, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
+        // An Antigravity CLI agent whose account folder holds a sign-in runs on it, whatever its own environment says.
+        crate::backend::agy_signin::claim_signed_in_account(&provider, &mut env_vars);
         // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
         crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);

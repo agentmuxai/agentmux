@@ -67,6 +67,63 @@ pub(crate) async fn dispatch_apply(state: &AppState, cmd: agentmux_common::ipc::
     events
 }
 
+/// Create a workspace through the reducer and return its id.
+pub(crate) async fn seed_workspace(state: &AppState, name: &str) -> String {
+    let events = dispatch_apply(state, agentmux_common::ipc::Command::CreateWorkspace { name: name.into() }).await;
+    events
+        .iter()
+        .find_map(|e| match e {
+            agentmux_common::ipc::Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// Create a tab in `workspace_id` through the reducer and return its id.
+pub(crate) async fn seed_tab(state: &AppState, workspace_id: &str, name: &str) -> String {
+    let events = dispatch_apply(
+        state,
+        agentmux_common::ipc::Command::CreateTab { workspace_id: workspace_id.into(), name: name.into() },
+    )
+    .await;
+    events
+        .iter()
+        .find_map(|e| match e {
+            agentmux_common::ipc::Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// Create a block in `tab_id` through the reducer and return its id.
+pub(crate) async fn seed_block(state: &AppState, tab_id: &str, meta: serde_json::Value) -> String {
+    let events = dispatch_apply(
+        state,
+        agentmux_common::ipc::Command::CreateBlock { tab_id: tab_id.into(), meta },
+    )
+    .await;
+    events
+        .iter()
+        .find_map(|e| match e {
+            agentmux_common::ipc::Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// Seed a workspace + tab + block and return their ids.
+pub(crate) async fn seed_workspace_tab_block(
+    state: &AppState,
+    workspace_name: &str,
+    tab_name: &str,
+    meta: serde_json::Value,
+) -> (String, String, String) {
+    let ws_id = seed_workspace(state, workspace_name).await;
+    let tab_id = seed_tab(state, &ws_id, tab_name).await;
+    let block_id = seed_block(state, &tab_id, meta).await;
+    (ws_id, tab_id, block_id)
+}
+
 pub(crate) fn test_state() -> AppState {
     // A test that saves to the Vault must never reach the machine's keychain: with no key read yet, the first save makes
     // the real Vault key there, trusted only by that test binary, and the person's own AgentMux cannot read it.

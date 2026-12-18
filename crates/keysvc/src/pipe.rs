@@ -6,6 +6,7 @@
 //! from the pipe's impersonation; the process comes from the pipe's client process id; the decision is [`decide`].
 
 use crate::caller;
+use crate::register::{self, Shared};
 use crate::handle::Owned;
 use crate::handler::Handler;
 use crate::store::Store;
@@ -51,6 +52,7 @@ where
     S: Store + Send + Sync + 'static,
 {
     let busy = Arc::new(AtomicUsize::new(0));
+    let shared = Arc::new(Shared::default());
     // The pipe's name must never be without an instance: the next one is made before a connected one is handed to its
     // thread, and one that did not connect is reused, never dropped. A gap would let another program make the name first.
     let mut next = create(true)?;
@@ -69,9 +71,9 @@ where
             continue;
         }
         next = create(false)?;
-        let (handler, rules, busy) = (handler.clone(), rules.clone(), busy.clone());
+        let (handler, rules, busy, shared) = (handler.clone(), rules.clone(), busy.clone(), shared.clone());
         std::thread::spawn(move || {
-            connection(pipe, &handler, &rules);
+            connection(pipe, &handler, &rules, &shared);
             busy.fetch_sub(1, Ordering::SeqCst);
         });
     }
@@ -112,9 +114,9 @@ fn create(first: bool) -> Result<Owned, String> {
     Owned::valid(pipe).ok_or_else(|| "could not make the pipe (is another program using its name?)".to_string())
 }
 
-fn connection<W: Wrap, S: Store>(pipe: Owned, handler: &Handler<W, S>, rules: &Rules) {
+fn connection<W: Wrap, S: Store>(pipe: Owned, handler: &Handler<W, S>, rules: &Rules, shared: &Arc<Shared>) {
     let (done, watch) = watchdog(pipe.0);
-    if let Some(response) = answer(&pipe, handler, rules) {
+    if let Some(response) = answer(&pipe, handler, rules, shared) {
         if let Ok(frame) = protocol::encode(&response) {
             write_all(pipe.0, &frame);
             // SAFETY: the pipe is open; the flush waits until the client has read the answer.
@@ -133,16 +135,19 @@ fn watchdog(pipe: HANDLE) -> (mpsc::Sender<()>, std::thread::JoinHandle<()>) {
     let (done, waiting) = mpsc::channel::<()>();
     let raw = pipe as usize;
     let thread = std::thread::spawn(move || {
-        if let Err(mpsc::RecvTimeoutError::Timeout) = waiting.recv_timeout(GIVE_UP_AFTER) {
+        // A cancel ends only what is waiting at that moment, so it is repeated until the connection is over.
+        let mut wait = GIVE_UP_AFTER;
+        while let Err(mpsc::RecvTimeoutError::Timeout) = waiting.recv_timeout(wait) {
             // SAFETY: the connection joins this thread before it closes the handle, so the handle is still open.
             unsafe { CancelIoEx(raw as HANDLE, std::ptr::null()) };
+            wait = Duration::from_millis(100);
         }
     });
     (done, thread)
 }
 
 /// The answer to the request on `pipe`, or `None` when there is nobody to answer.
-fn answer<W: Wrap, S: Store>(pipe: &Owned, handler: &Handler<W, S>, rules: &Rules) -> Option<Response> {
+fn answer<W: Wrap, S: Store>(pipe: &Owned, handler: &Handler<W, S>, rules: &Rules, shared: &Arc<Shared>) -> Option<Response> {
     let bytes = read_frame(pipe.0)?;
     let request = match protocol::decode::<Request>(&bytes) {
         Ok((request, _)) => request,
@@ -156,7 +161,13 @@ fn answer<W: Wrap, S: Store>(pipe: &Owned, handler: &Handler<W, S>, rules: &Rule
     let Some((user, session)) = identify(pipe.0) else {
         return Some(Response::Error { message: "could not tell who is asking".into() });
     };
-    let verdict = decide(rules, &caller::facts(pid, session));
+    let client = caller::inspect(pid, session);
+    if let Request::Register { pid: child } = request {
+        return Some(register::register(shared, rules, &client, session, child));
+    }
+    let mut facts = client.caller;
+    facts.started_by_service = client.identity.is_some_and(|who| shared.registry().is_registered(who));
+    let verdict = decide(rules, &facts);
     Some(handler.handle(&user, verdict, &request))
 }
 
