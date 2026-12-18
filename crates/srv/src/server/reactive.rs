@@ -263,7 +263,7 @@ pub(crate) mod lan_signer;
 mod registration_flags;
 pub(crate) mod former_slug;
 mod lan_v2;
-mod lan_v2_open; mod lan_v2_copy; pub(crate) mod lan_outbox;
+mod lan_v2_open; mod lan_v2_copy; mod lan_order; pub(crate) mod lan_outbox;
 use lan_v2_open::{open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
@@ -599,7 +599,7 @@ async fn admit(
         return Err(held);
     }
 
-    super::jekt_files::prepare(req).await;
+    Box::pin(lan_order::take_turn(req, &mut replay)).await; super::jekt_files::prepare(req).await;
     Ok(replay)
 }
 

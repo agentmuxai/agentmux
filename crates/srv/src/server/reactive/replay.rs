@@ -160,9 +160,14 @@ pub(crate) fn attach_store(store: Arc<Store>) {
 
 /// A claim in this process's memory, released on drop unless
 /// [`Reservation::delivered`] is called.
-pub(in crate::server) struct Reservation(Option<Claim>);
+pub(in crate::server) struct Reservation(Option<Claim>, Option<Box<dyn std::any::Any + Send>>);
 
 impl Reservation {
+    /// Keep `held` as long as the claim lives: the place a message has in its conversation, given up when it has been delivered.
+    pub(in crate::server) fn keep(&mut self, held: Box<dyn std::any::Any + Send>) {
+        self.1 = Some(held);
+    }
+
     /// The message reached a local agent, or is held here for one: keep it
     /// counted.
     pub(in crate::server) fn delivered(&mut self) {
@@ -194,7 +199,7 @@ pub(super) fn claimed(req: &InjectionRequest, now: i64) -> bool {
 
 /// [`Seen::reserve`] against this process's memory.
 pub(in crate::server) fn reserve(req: &mut InjectionRequest, now: i64) -> Reservation {
-    Reservation(seen().lock().ok().and_then(|mut seen| seen.reserve(req, now)))
+    Reservation(seen().lock().ok().and_then(|mut seen| seen.reserve(req, now)), None)
 }
 
 #[cfg(test)]

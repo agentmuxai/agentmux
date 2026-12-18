@@ -654,6 +654,12 @@ fn v2_marker_fields(v2: Option<&crate::backend::jekt_v2::Delivery>, reply_none: 
     }
 }
 
+/// The marker's `SEQ=` and `ORDER=` fields (Jekt 2.1, section 5.3): the message's number, and how it stood when it was delivered. Both are
+/// the receiver's own record. Nothing when the message did not take its turn.
+fn order_marker_field(order: &crate::backend::jekt_v2::Ordered) -> String {
+    order.shown.as_deref().map(|shown| format!(" SEQ={} ORDER={shown}", order.seq)).unwrap_or_default()
+}
+
 /// The marker's `QUOTE=` field for a quote the envelope carried (draft 8.5): its status, who typed it and the start of its hash; an
 /// invalid quote has only its status.
 fn quote_marker_field(quote: &crate::backend::jekt_v2::Quoted) -> String {
@@ -858,7 +864,7 @@ impl<'a> Marker<'a> {
     // only start a turn, and srv refuses one), `optional` when it stated nothing.
     let (version, kind_field, reply_field, expires_field) = v2_marker_fields(v2, reply_none);
     let quote = v2.and_then(|d| d.quote.as_deref());
-    let expires_field = format!("{expires_field}{}", quote.map(quote_marker_field).unwrap_or_default());
+    let expires_field = format!("{expires_field}{}{}", quote.map(quote_marker_field).unwrap_or_default(), v2.and_then(|d| d.order.as_deref()).map(order_marker_field).unwrap_or_default());
     // The quote the sending machine attached goes after the body, written here and never inside it (draft 8.5).
     let quoted_text = quote.map(quoted_block).unwrap_or_default();
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
