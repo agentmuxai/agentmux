@@ -1232,7 +1232,7 @@ mod tests {
         let signin = serde_json::json!({ "ok": true, "data": { "entry": "login-x", "site": "https://x.example", "username_filled": true, "approval": SAID } });
         let capture = serde_json::json!({ "id": "api-key-x", "label": "X", "captured_from": "https://x.example", "marked": true, "approval": SAID });
         for said in [vault_fill_text("e7", &fill), signin_text(&signin), capture_text(&capture)] {
-            assert!(said.ends_with(&format!("The person didn't answer: {SAID}.")), "{said}");
+            assert!(said.ends_with(&format!("The person didn't answer: {SAID}.")), "approval wording lost");
         }
         let answered = serde_json::json!({ "ok": true, "data": { "entry": "login-x", "site": "https://x.example", "username_filled": true } });
         assert!(!signin_text(&answered).contains("didn't answer"));
@@ -1246,11 +1246,11 @@ mod tests {
             signin_text(&serde_json::json!({ "ok": true, "data": d }))
         };
         let shown = base(serde_json::json!({ "page_accounts": ["a@example.com"] }));
-        assert!(shown.contains("The page shows the account a@example.com."), "{shown}");
+        assert!(shown.contains("The page shows the account a@example.com."), "the shown account is named");
         let warned = base(serde_json::json!({ "page_accounts": ["a@example.com"], "account_warning": "the page shows the account a@example.com, which is not the account of the Vault sign-in just typed" }));
-        assert!(warned.contains("Warning: the page shows the account a@example.com"), "{warned}");
+        assert!(warned.contains("Warning: the page shows the account a@example.com"), "a different account warns");
         let blind = base(serde_json::json!({}));
-        assert!(blind.contains("The page does not show which account this sign-in is for."), "{blind}");
+        assert!(blind.contains("The page does not show which account this sign-in is for."), "no account shown, said outright");
     }
 
     #[test]
