@@ -106,7 +106,7 @@ fn roots(ctx: &MigrationContext) -> (PathBuf, PathBuf) {
     (shared_dir.join("providers"), shared_dir.join("identities"))
 }
 
-fn usable(status: Option<OAuthProbeStatus>) -> Option<&'static str> {
+pub(crate) fn usable(status: Option<OAuthProbeStatus>) -> Option<&'static str> {
     match status? {
         OAuthProbeStatus::Valid => Some(oauth_status::VALID),
         OAuthProbeStatus::Expired => Some(oauth_status::EXPIRED),
@@ -149,7 +149,7 @@ fn seed_account(ctx: &MigrationContext, mstore: &Store, shared: &Store, identity
     Ok(Some(account_id))
 }
 
-fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;

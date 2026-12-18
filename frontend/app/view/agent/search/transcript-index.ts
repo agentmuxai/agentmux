@@ -21,6 +21,26 @@ export const SLICE_MS = 8;
 /** Rows between clock reads inside a slice. */
 const CLOCK_EVERY = 32;
 
+/** Tool names with a custom renderer that draws result strings as prose/JSON/markdown, not through the terminal preview. */
+const NON_TERMINAL_TOOL_NAMES = new Set(["WebSearch", "web_search", "WebFetch", "web_fetch", "ToolSearch"]);
+
+/** Whether the tool's panel draws its result strings as terminal text (so ANSI and controls must be decoded first). */
+function resultIsTerminal(node: Extract<DocumentNode, { type: "tool" }>): boolean {
+    const name = node.toolName ?? node.tool;
+    if (NON_TERMINAL_TOOL_NAMES.has(name)) return false;
+    const result = node.result;
+    if (result && typeof result === "object" && !Array.isArray(result)) {
+        const r = result as Record<string, unknown>;
+        if (typeof r.stdout === "string" || typeof r.stderr === "string" || typeof r.output === "string") return true;
+    }
+    if (node.tool === "Read" || node.tool === "Write" || node.tool === "Edit" || node.tool === "Agent") {
+        // Their structured results are drawn as code, diff or markdown; a bare string result falls back to the
+        // terminal preview (except an Agent report, which is markdown).
+        return typeof result === "string" && node.tool !== "Agent";
+    }
+    return true;
+}
+
 /** The text of a row the search reads: the one list that the index, the tests and the highlighter share. */
 export function searchableText(node: DocumentNode): string {
     switch (node.type) {
@@ -34,7 +54,7 @@ export function searchableText(node: DocumentNode): string {
             // A tool's output is searched too (bounded like the rest of the row): the words only its result has
             // would otherwise never match. Its room is what the row cap leaves after the name and parameters.
             const room = Math.max(0, FOLD_CAP - head.length - 1);
-            const result = toolResultText(node.result, room);
+            const result = toolResultText(node.result, room, resultIsTerminal(node));
             return result ? `${head}\n${result}` : head;
         }
         case "shell":
