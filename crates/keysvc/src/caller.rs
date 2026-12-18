@@ -13,7 +13,7 @@ use agentmux_common::keysvc::policy::{Caller, Protections};
 use agentmux_common::keysvc::version::Version;
 use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::Foundation::FALSE;
-use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, OPEN_EXISTING};
+use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, OPEN_EXISTING};
 use windows_sys::Win32::System::Diagnostics::Debug::CheckRemoteDebuggerPresent;
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
@@ -61,12 +61,13 @@ fn image_path(process: &Owned) -> Option<String> {
     ok.then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
 
-/// Opens the image so nobody can write to it while it is read, then takes the signature, the signer, the product name
+/// Opens the image so nobody can write to, rename or delete it while it is read (so the name keeps meaning this file
+/// for the version and product lookups, which go by name), then takes the signature, the signer, the product name
 /// and the file version from that file. A file that cannot be opened that way leaves the caller refused.
 fn read_image(path: &str, caller: &mut Caller) {
     let wide: Vec<u16> = std::ffi::OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect();
     // SAFETY: `wide` is NUL-terminated and lives through the call; the handle is closed by `Owned`.
-    let file = unsafe { CreateFileW(wide.as_ptr(), 0x8000_0000, FILE_SHARE_READ | FILE_SHARE_DELETE, std::ptr::null(), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut()) };
+    let file = unsafe { CreateFileW(wide.as_ptr(), 0x8000_0000, FILE_SHARE_READ, std::ptr::null(), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut()) };
     let Some(file) = Owned::valid(file) else { return };
     if let Some(signer) = authenticode::signer(path, file.0) {
         caller.signature_valid = true;
