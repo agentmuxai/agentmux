@@ -168,7 +168,11 @@ pub(crate) struct PopupWindow {
     /// The agent that owned the opener when it opened, if any. Driving it
     /// also needs that agent to still own the opener (`ui_handlers`).
     pub owner: Option<String>,
-    seq: u64,
+    /// An agent took this window over with `Browser take_control` while not
+    /// owning the opener: it may drive the window without owning the pane
+    /// that opened it.
+    pub transferred: bool,
+    pub(crate) seq: u64,
 }
 
 fn windows() -> &'static Mutex<(u64, HashMap<String, PopupWindow>)> {
@@ -184,7 +188,7 @@ pub(crate) fn window_opened(id: &str, opener: &str, url: &str, owner: Option<Str
     let seq = g.0;
     g.1.insert(
         id.to_string(),
-        PopupWindow { opener: opener.to_string(), url: url.to_string(), owner, seq },
+        PopupWindow { opener: opener.to_string(), url: url.to_string(), owner, transferred: false, seq },
     );
 }
 
@@ -229,6 +233,28 @@ pub(crate) fn windows_of(opener: &str) -> Vec<(String, PopupWindow)> {
     out
 }
 
+/// Hand a popup window to `owner` (`Browser take_control`): the taker may
+/// drive it without owning the opener. False when the window is gone.
+pub(crate) fn set_window_owner(id: &str, owner: &str) -> bool {
+    let mut g = windows().lock().unwrap_or_else(|p| p.into_inner());
+    match g.1.get_mut(id) {
+        Some(w) => {
+            w.owner = Some(owner.to_string());
+            w.transferred = true;
+            true
+        }
+        None => false,
+    }
+}
+
+/// Every popup window there is, oldest first (`Browser list`).
+pub(crate) fn all_windows() -> Vec<(String, PopupWindow)> {
+    let g = windows().lock().unwrap_or_else(|p| p.into_inner());
+    let mut out: Vec<_> = g.1.iter().map(|(id, w)| (id.clone(), w.clone())).collect();
+    out.sort_by_key(|(_, w)| w.1.seq);
+    out
+}
+
 /// The opener's popup-windows strip, as written to its meta.
 pub(crate) fn strip_value(opener: &str) -> serde_json::Value {
     serde_json::Value::Array(
@@ -242,6 +268,19 @@ pub(crate) fn strip_value(opener: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_taken_over_window_names_its_new_owner_and_stays_taken_over() {
+        window_opened("popup-take", "pane-1", "https://a.example/", Some("alice".to_string()));
+        assert!(!window("popup-take").unwrap().transferred, "as opened, its owner drives it only while owning the opener");
+        assert!(set_window_owner("popup-take", "bob"));
+        let w = window("popup-take").expect("still open");
+        assert_eq!(w.owner.as_deref(), Some("bob"));
+        assert!(w.transferred, "take_control's taker drives it without the opener");
+        assert!(!set_window_owner("popup-gone", "bob"), "a closed window can't be taken");
+        assert!(all_windows().iter().any(|(id, _)| id == "popup-take"), "Browser list sees it");
+        window_closed("popup-take");
+    }
 
     #[test]
     fn a_held_slot_counts_against_the_cap_until_it_opens_or_is_dropped() {

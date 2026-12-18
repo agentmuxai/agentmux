@@ -819,6 +819,7 @@ pub(crate) async fn proxy_value(
     // Noted again as the input goes out: a click that waited for the person's approval
     // opens its popup long after the call resolved its pane (browser_agent_calls.rs).
     let body_pane = crate::server::browser_hidden_pane::noted_pane(&body);
+    let retry_body = body.clone();
     let host_resp = proxy_to_host_timeout(state, &host, route, body, Some(timeout))
         .await
         .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
@@ -828,9 +829,79 @@ pub(crate) async fn proxy_value(
             .and_then(|v| v.as_str())
             .unwrap_or("unknown host error")
             .to_string();
+        // A tab of a pane an agent drives that simply isn't the selected one is not a refusal: bring
+        // that tab forward inside its own pane (LayoutStackActivate switches the stack, not the
+        // person's whole view) and send the call again. The host sent nothing for a page it could
+        // not show, so the retry can't deliver anything twice. Still not shown after that, the
+        // window itself is minimized or covered: the answer names the one call that fixes it.
+        if err.starts_with(agentmux_common::browser_control_types::PAGE_NOT_SHOWN) {
+            match show_tab_and_retry(state, &host, route, &err, body_pane.as_deref(), retry_body, timeout).await {
+                TabRetry::Shown(data) => return Ok(data),
+                TabRetry::StillHidden => {
+                    let err = format!("{err}. Bringing its tab forward inside its own pane did not show it either: run Pane focus_window if its window is minimized or covered");
+                    return Err((StatusCode::BAD_REQUEST, crate::server::browser_hidden_pane::with_tab(&state.mstore, body_pane.as_deref(), err)));
+                }
+                TabRetry::NotWarranted => {}
+            }
+        }
         return Err((StatusCode::BAD_REQUEST, crate::server::browser_hidden_pane::with_tab(&state.mstore, body_pane.as_deref(), err)));
     }
     Ok(host_resp.get("data").cloned().unwrap_or(serde_json::Value::Null))
+}
+
+/// Whether a host refusal earns the bring-the-tab-forward retry: it is the not-shown answer, the
+/// pane is known, and an agent drives it (a person's own pane is never switched for them here).
+fn tab_retry_warranted(refusal: &str, pane: Option<&str>, owner: Option<&str>) -> bool {
+    refusal.starts_with(agentmux_common::browser_control_types::PAGE_NOT_SHOWN) && pane.is_some() && owner.is_some()
+}
+
+/// How bringing a tab forward inside its own pane went.
+enum TabRetry {
+    /// The resent call landed; its data.
+    Shown(serde_json::Value),
+    /// Warranted and tried, but the page still isn't shown (its window is minimized or covered).
+    StillHidden,
+    /// Not an agent-driven pane (or no pane): the refusal goes back as it was.
+    NotWarranted,
+}
+
+/// Bring `pane`'s tab to the front inside its own pane and resend the host call that found its page
+/// not shown, a few times while the window catches up.
+async fn show_tab_and_retry(
+    state: &AppState,
+    host: &HostIpc,
+    route: &str,
+    refusal: &str,
+    pane: Option<&str>,
+    body: serde_json::Value,
+    timeout: std::time::Duration,
+) -> TabRetry {
+    let Some(pane) = pane else { return TabRetry::NotWarranted };
+    let block = banner_for(pane).0;
+    let owner = crate::server::browser_owner::owner_of(&block);
+    if !tab_retry_warranted(refusal, Some(pane), owner.as_deref()) {
+        return TabRetry::NotWarranted;
+    }
+    let cmd = crate::backend::rpc_types::CommandPaneTabData { block_id: block.clone(), action_id: None };
+    if crate::server::app_api::activate_tab(state, cmd).await.is_err() {
+        return TabRetry::StillHidden;
+    }
+    for attempt in 0..6 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        let Ok(resp) = proxy_to_host_timeout(state, host, route, body.clone(), Some(timeout)).await else {
+            return TabRetry::StillHidden;
+        };
+        if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+            return TabRetry::Shown(resp.get("data").cloned().unwrap_or(serde_json::Value::Null));
+        }
+        let err = resp.get("error").and_then(|v| v.as_str()).unwrap_or("");
+        if !err.starts_with(agentmux_common::browser_control_types::PAGE_NOT_SHOWN) {
+            return TabRetry::StillHidden;
+        }
+    }
+    TabRetry::StillHidden
 }
 
 pub(crate) async fn proxy_data(
@@ -1052,29 +1123,31 @@ pub(super) fn chain_root(state: &AppState, pane: &str) -> String {
 /// A popup window (a native window a pane's page opened, id `popup-…`) may be
 /// driven by the agent recorded when it opened, while that agent still owns
 /// the pane that opened it and that pane isn't waiting on the person
-/// (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §5).
+/// (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §5), or by the
+/// agent that took it over with `Browser take_control` (`PopupWindow::transferred`).
 fn popup_window_target(state: &AppState, id: &str, agent_id: &str) -> Result<String, (StatusCode, String)> {
     let Some(w) = crate::server::browser_popup::window(id) else {
-        return Err((StatusCode::NOT_FOUND, format!("no popup window {id:?} (it may have been closed)")));
+        return Err((StatusCode::NOT_FOUND, format!("no popup window {id:?} (it may have been closed): Browser list names every popup window there is")));
     };
     if !w.owner.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(agent_id)) {
         return Err((
             StatusCode::FORBIDDEN,
             format!(
                 "popup window {id:?} isn't yours: a popup window belongs to the agent that owned \
-                 the pane that opened it"
+                 the pane that opened it. Browser take_control (pane: {id:?}) takes it over"
             ),
         ));
     }
     let Ok(Some(opener)) = state.mstore.get::<crate::backend::obj::Block>(&w.opener) else {
         return Err((StatusCode::NOT_FOUND, format!("the pane that opened popup window {id:?} is gone")));
     };
-    if !owning_agent(&opener, &w.opener).is_some_and(|a| a.eq_ignore_ascii_case(agent_id)) {
+    if !w.transferred && !owning_agent(&opener, &w.opener).is_some_and(|a| a.eq_ignore_ascii_case(agent_id)) {
         return Err((
             StatusCode::FORBIDDEN,
             format!(
-                "the user took over pane {:?}, which opened popup window {id:?}; open a new pane \
-                 with Browser's open action if you still need a browser",
+                "the user took over pane {:?}, which opened popup window {id:?}; Browser take_control \
+                 (pane: {id:?}) takes the window over without the pane, or open a new pane with \
+                 Browser's open action if you still need a browser",
                 w.opener
             ),
         ));

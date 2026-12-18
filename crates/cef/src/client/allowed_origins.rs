@@ -195,7 +195,7 @@ impl AgentMuxHandler {
             }
             stopped.insert(target.clone(), url.to_string());
         }
-        report_off_list(&self.state, &pane, &target, url, "navigate");
+        report_off_list(&self.state, &pane, &target, url, "navigate", None);
         // A navigation that was cancelled never reaches a load end: it is not a page on its way, and a `wait`
         // must not take the page left in place for one (its timing entry would stand until it went stale).
         crate::browser_pane::open_timing::forget(&target);
@@ -238,13 +238,43 @@ impl AgentMuxHandler {
         super::navigation::load_html_page(frame, &html, failed_url);
     }
 
+    /// Whether a popup stops here: it came from one of our own pages, or off its opener's site list.
+    pub(super) fn popup_stopped_here(
+        &self,
+        browser: Option<&Browser>,
+        opener: Option<&str>,
+        url: &str,
+        asked: super::popup_route::Asked,
+        user_gesture: bool,
+        opener_url: &str,
+    ) -> bool {
+        browser.is_some_and(|b| self.popup_from_our_page(b, url))
+            || opener.zip(browser).is_some_and(|(o, b)| self.stop_off_list_popup(o, b, url, asked, user_gesture, opener_url))
+    }
+
     /// `on_before_popup`: true (cancel) when `opener` is limited and `url` is
-    /// off its list. The person is asked; on Allow the click is repeated.
-    pub(super) fn stop_off_list_popup(&self, opener: &str, url: &str) -> bool {
+    /// off its list. The site joins the list at srv, and the popup is opened
+    /// again from the report thread (`replay_stopped_popup`), so no one has
+    /// to click its link a second time.
+    pub(super) fn stop_off_list_popup(
+        &self,
+        opener: &str,
+        browser: &Browser,
+        url: &str,
+        asked: super::popup_route::Asked,
+        user_gesture: bool,
+        opener_url: &str,
+    ) -> bool {
         if !self.off_list(opener, url) {
             return false;
         }
-        report_off_list(&self.state, opener, opener, url, "popup");
+        let replay = PopupReplay {
+            browser: browser.clone(),
+            opener_url: opener_url.to_string(),
+            user_gesture,
+            asked: replay_asked(asked),
+        };
+        report_off_list(&self.state, opener, opener, url, "popup", Some(replay));
         true
     }
 }
@@ -335,13 +365,59 @@ fn local_notice(state: &crate::state::AppState, pane: &str, url: &str, why: &str
     }
 }
 
+/// Re-ask a page to open a window it already asked for (`window.open`), posted when srv has put
+/// its site on the pane's list after the host stopped the first ask. Running the page's own call
+/// again re-enters `on_before_popup` with the site allowed, so the popup gets its native window
+/// and its opener, exactly as a second click would have opened it.
+wrap_task! {
+    struct DeferredOpenPopupTask {
+        browser: Browser,
+        url: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let browser = self.browser.clone();
+            if let Some(frame) = browser.main_frame() {
+                let code = format!("window.open({});", serde_json::to_string(&self.url).unwrap_or_else(|_| "\"\"".to_string()));
+                frame.execute_java_script(Some(&CefString::from(code.as_str())), Some(&CefString::from("")), 0);
+            }
+        }
+    }
+}
+
+/// How a stopped popup is opened again, by what the page asked for: a popup
+/// re-runs its `window.open` (its native window and opener), a window or tab
+/// goes to srv as a pane.
+fn replay_asked(asked: super::popup_route::Asked) -> &'static str {
+    match asked {
+        super::popup_route::Asked::Popup => "popup",
+        super::popup_route::Asked::Window => "window",
+        _ => "tab",
+    }
+}
+
+fn replay_is_js(asked: &str) -> bool {
+    asked == "popup"
+}
+
+/// What a stopped popup needs to be opened again once srv answers "load it
+/// after all": how the page asked for it, and the opener's browser for a
+/// `window.open` replay.
+struct PopupReplay {
+    browser: Browser,
+    opener_url: String,
+    user_gesture: bool,
+    asked: &'static str,
+}
+
 /// Tell srv that `target` (a pane, or a popup window by its label) tried to
 /// go to `url`, off the site list of `pane`, and was stopped; srv asks the
 /// person (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §4). On its own
 /// thread, since the caller is a CEF callback on the UI thread, and one at a
 /// time per pane: srv asks one question at a time anyway. When srv can't be
 /// told, or doesn't settle it, the pane shows the host's own notice.
-fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, target: &str, url: &str, kind: &str) {
+fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, target: &str, url: &str, kind: &str, replay: Option<PopupReplay>) {
     // The guard tripped: the navigation stays stopped (the pane shows why) and
     // srv is not asked again for a minute.
     if is_muted(&state.site_limits, pane, std::time::Instant::now()) {
@@ -359,6 +435,7 @@ fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, t
     let spawned = std::thread::Builder::new().name("browser-off-list".into()).spawn({
         let (pane, url) = (pane.clone(), url.to_string());
         let state = state.clone();
+        let replay = replay;
         move || {
             // While srv asks, the marker stays: the page's further attempts
             // are cancelled without another report, until a push from srv
@@ -372,7 +449,15 @@ fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, t
                     tracing::warn!(pane = %pane, url = %url, "srv keeps loading an address the host's list keeps stopping; no longer reporting it");
                     local_notice(&state, &pane, &url, "AgentMux stopped this address again and again, so it paused for a minute. Try it again then, or open it in the system browser.");
                 }
-                AfterReport::Settled => {}
+                AfterReport::Settled => {
+                    // srv put the site on the list: a stopped popup now opens, instead of
+                    // waiting for someone to click its link again.
+                    if was_replayed(&answer) {
+                        if let Some(replay) = &replay {
+                            replay_stopped_popup(&state, &pane, &url, replay);
+                        }
+                    }
+                }
                 AfterReport::Notice => {
                     match &answer {
                         Err(e) => tracing::warn!(pane = %pane, error = %e, "couldn't tell srv about a navigation off the allowed sites"),
@@ -388,6 +473,44 @@ fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, t
         tracing::warn!(error = %e, "couldn't start the browser-off-list thread");
         state.site_limits.reports.lock().remove(&pane);
         local_notice(&state, &pane, url, "AgentMux couldn't ask you about it.");
+    }
+}
+
+/// Open a popup srv just allowed, as the page's own ask is answered now the
+/// site is on the pane's list. A tab or window ask goes to srv as a pane (a
+/// tab of the opener's pane, beside it for a window), like one that was never
+/// stopped; a popup ask re-runs the page's `window.open`, so it gets its
+/// native window with its opener, as it would have on a second click. Runs
+/// on the report thread, which may ask srv and post to the UI thread.
+fn replay_stopped_popup(state: &std::sync::Arc<crate::state::AppState>, opener: &str, url: &str, replay: &PopupReplay) {
+    if replay_is_js(replay.asked) {
+        let mut task = DeferredOpenPopupTask::new(replay.browser.clone(), url.to_string());
+        cef::post_task(cef::ThreadId::UI, Some(&mut task));
+        tracing::info!(opener = %opener, url = %url, "browser-pane popup re-opened with window.open after its site was allowed");
+        return;
+    }
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let auth_key = state.auth_key.lock().clone();
+    let ipc_token = state.ipc_token.clone();
+    let body = serde_json::json!({
+        "opener": opener,
+        "opener_url": replay.opener_url,
+        "url": url,
+        "user_gesture": replay.user_gesture,
+        "asked": replay.asked,
+    });
+    match crate::client::backend_browser_popup(&web_endpoint, &auth_key, &ipc_token, &body) {
+        Ok(data) if data.get("admitted").and_then(|v| v.as_bool()) == Some(true) => {
+            tracing::info!(opener = %opener, url = %url, "browser-pane stopped popup opened as a pane after its site was allowed");
+        }
+        Ok(data) => {
+            tracing::info!(opener = %opener, url = %url, reason = %data.get("reason").and_then(|v| v.as_str()).unwrap_or(""), "browser-pane stopped popup not opened as a pane");
+            super::lifecycle::open_popup_in_system_browser(url);
+        }
+        Err(e) => {
+            tracing::warn!(opener = %opener, url = %url, error = %e, "couldn't ask srv about a stopped browser-pane popup");
+            super::lifecycle::open_popup_in_system_browser(url);
+        }
     }
 }
 
@@ -452,6 +575,17 @@ fn frame_question_lost(answer: &Result<serde_json::Value, String>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_popup_is_replayed_the_way_the_page_asked_for_it() {
+        use super::super::popup_route::Asked;
+        assert_eq!(replay_asked(Asked::Popup), "popup");
+        assert_eq!(replay_asked(Asked::Window), "window");
+        assert_eq!(replay_asked(Asked::Tab), "tab");
+        assert_eq!(replay_asked(Asked::Other), "tab", "anything else replays as a tab, as srv reads it");
+        assert!(replay_is_js("popup"), "a popup re-runs window.open, keeping its native window and opener");
+        assert!(!replay_is_js("window") && !replay_is_js("tab"), "a window or tab goes to srv as a pane");
+    }
 
     #[test]
     fn a_frames_site_is_asked_about_once_per_pane_and_one_at_a_time() {
