@@ -13,7 +13,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
 import { viewOfBoard } from "./kanban-boards";
-import { followBoard, readBoardNow } from "./kanban-follow";
+import { followBoard, hasOlderFinished, loadOlderFinished, readBoardNow } from "./kanban-follow";
 import type { KanbanActRequest, KanbanActResult, KanbanBoard, KanbanTask, KanbanTaskDetail } from "./kanban-types";
 
 const POLL_MS = 15_000;
@@ -94,6 +94,14 @@ export class KanbanModel {
     /** Read the board now (a call while a read is running reads once more after it). */
     refresh(): Promise<void> {
         return readBoardNow();
+    }
+
+    /** Whether older finished tasks remain to page in. */
+    hasOlderFinished = hasOlderFinished;
+
+    /** Page in the next older finished tasks (done, cancelled, failed). */
+    loadOlderFinished(limit?: number): Promise<void> {
+        return loadOlderFinished(limit);
     }
 
     /** One of the operator's moves. Returns srv's answer, or null after showing why it failed. */

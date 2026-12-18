@@ -35,7 +35,7 @@ vi.mock("@/app/store/mps", () => ({
 }));
 vi.mock("./kanban-links", () => ({ publishBoardTasks: h.publish }));
 
-import { BURST_MS, MIN_GAP_MS, followBoard, readBoardNow, resetBoardFollowing } from "./kanban-follow";
+import { BURST_MS, MIN_GAP_MS, followBoard, hasOlderFinished, loadOlderFinished, mergeBoard, readBoardNow, resetBoardFollowing } from "./kanban-follow";
 import type { KanbanBoard } from "./kanban-types";
 
 const board = (n: number) => ({ tasks: [], agents: [], marker: n }) as unknown as KanbanBoard;
@@ -293,5 +293,177 @@ describe("the one follower of the board", () => {
         await settle();
         expect(h.list).toHaveBeenCalledTimes(1);
         stop();
+    });
+
+    it("asks only for changes since the stamp after the first full read, and merges them", async () => {
+        const first = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }, { id: "b", title: "B", state: "open", updated_at: 9, v: "1" }],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [{ id: "a", title: "A2", state: "open", updated_at: 20, v: "2" }],
+            agents: [], stamp: 20, now: 200, partial: true, finished_more: null, task_total: 2,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(first).mockResolvedValueOnce(delta);
+        const seen: KanbanBoard[] = [];
+        const stop = followBoard({ onBoard: (b) => seen.push(b) });
+        await settle();
+        expect(h.list).toHaveBeenNthCalledWith(1, {}, { board: "all" });
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + MIN_GAP_MS);
+        await settle();
+        expect(h.list).toHaveBeenNthCalledWith(2, {}, { board: "all", since: 10 });
+        const merged = seen[seen.length - 1];
+        expect(merged.stamp).toBe(20);
+        expect(merged.tasks.map((t) => [t.id, t.title])).toEqual([["a", "A2"], ["b", "B"]]);
+        expect(merged.partial).toBeUndefined();
+        stop();
+    });
+
+    it("pages older finished tasks in, keeping the revision and the older-page flag", async () => {
+        const full = {
+            tasks: [{ id: "new", title: "New", state: "done", updated_at: 100, v: "1" }, { id: "open", title: "Open", state: "open", updated_at: 90, v: "1" }],
+            agents: [], stamp: 100, now: 1000, finished_more: true,
+        } as unknown as KanbanBoard;
+        const page = {
+            tasks: [{ id: "old", title: "Old", state: "done", updated_at: 50, v: "1" }],
+            agents: [], stamp: 999, now: 1000, partial: true, page: "finished", finished_more: false,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(full).mockResolvedValueOnce(page);
+        const seen: KanbanBoard[] = [];
+        const stop = followBoard({ onBoard: (b) => seen.push(b) });
+        await settle();
+        expect(hasOlderFinished()).toBe(true);
+        await loadOlderFinished(25);
+        expect(h.list).toHaveBeenNthCalledWith(2, {}, {
+            board: "all",
+            finished_before: 100,
+            finished_before_id: "new",
+            finished_limit: 25,
+        });
+        const board = seen[seen.length - 1];
+        expect(board.stamp).toBe(100);
+        expect(board.tasks.map((t) => t.id).sort()).toEqual(["new", "old", "open"]);
+        expect(board.finished_more).toBe(false);
+        expect(hasOlderFinished()).toBe(false);
+        stop();
+    });
+
+    it("resyncs with a full read when a delta's task_total shows a task was deleted", async () => {
+        const first = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }, { id: "b", title: "B", state: "open", updated_at: 9, v: "1" }],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [], stamp: 20, now: 200, partial: true, finished_more: null, task_total: 1, task_limit: 2,
+        } as unknown as KanbanBoard;
+        const full = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }],
+            agents: [], stamp: 20, now: 200,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(first).mockResolvedValueOnce(delta).mockResolvedValueOnce(full);
+        const seen: KanbanBoard[] = [];
+        const stop = followBoard({ onBoard: (b) => seen.push(b) });
+        await settle();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + MIN_GAP_MS);
+        await settle();
+        expect(h.list).toHaveBeenNthCalledWith(2, {}, { board: "all", since: 10 });
+        expect(h.list).toHaveBeenNthCalledWith(3, {}, { board: "all" });
+        expect(seen[seen.length - 1].tasks.map((t) => t.id)).toEqual(["a"]);
+        stop();
+    });
+
+    it("does not treat paged-in older finished tasks as a deletion on the next delta", async () => {
+        const now = 1_000_000_000_000;
+        const full = {
+            tasks: [{ id: "open", title: "Open", state: "open", updated_at: now - 10, v: "1" }],
+            agents: [], stamp: 10, now, finished_more: true,
+        } as unknown as KanbanBoard;
+        const page = {
+            tasks: [{ id: "old", title: "Old", state: "done", updated_at: 50, v: "1" }],
+            agents: [], stamp: now, now, partial: true, page: "finished", finished_more: false,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [], stamp: 20, now, partial: true, finished_more: null, task_total: 1,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(full).mockResolvedValueOnce(page).mockResolvedValueOnce(delta);
+        const stop = followBoard({ onBoard: () => {} });
+        await settle();
+        await loadOlderFinished(25);
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + MIN_GAP_MS);
+        await settle();
+        expect(h.list).toHaveBeenCalledTimes(3);
+        expect(h.list).toHaveBeenNthCalledWith(3, {}, { board: "all", since: 10 });
+        stop();
+    });
+
+    it("caps the held live count at the server limit when checking for deletions", async () => {
+        const first = {
+            tasks: [
+                { id: "a", title: "A", state: "open", updated_at: 10, v: "1" },
+                { id: "b", title: "B", state: "open", updated_at: 9, v: "1" },
+                { id: "c", title: "C", state: "open", updated_at: 8, v: "1" },
+            ],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [], stamp: 20, now: 200, partial: true, finished_more: null, task_total: 2, task_limit: 2,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(first).mockResolvedValueOnce(delta);
+        const stop = followBoard({ onBoard: () => {} });
+        await settle();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + MIN_GAP_MS);
+        await settle();
+        expect(h.list).toHaveBeenCalledTimes(2);
+        stop();
+    });
+
+    it("keeps the held board's agent colours and adds the delta's", () => {
+        const prev = {
+            tasks: [], agents: [], stamp: 10, now: 100, agent_colors: { u1: "#111" },
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [], stamp: 11, now: 110, partial: true, agent_colors: { u2: "#222" },
+        } as unknown as KanbanBoard;
+        expect(mergeBoard(prev, delta).agent_colors).toEqual({ u1: "#111", u2: "#222" });
+    });
+
+    it("updates an unchanged task's agent names from a delta's names map", () => {
+        const prev = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1", target_agent_uid: "u1", target_agent_name: "Old" }],
+            agents: [], stamp: 10, now: 100, names: { u1: "Old" },
+        } as unknown as KanbanBoard;
+        const delta = { tasks: [], agents: [], stamp: 11, now: 110, partial: true, names: { u1: "New" } } as unknown as KanbanBoard;
+        const merged = mergeBoard(prev, delta);
+        expect(merged.tasks[0].target_agent_name).toBe("New");
+        expect(merged.tasks[0].v).toBe("1");
+    });
+
+    it("keeps an unchanged task object when merging a delta and replaces one with a new version", () => {
+        const prev = board(1);
+        prev.stamp = 5;
+        prev.tasks = [
+            { id: "a", title: "A", state: "open", updated_at: 5, v: "v1" },
+            { id: "b", title: "B", state: "open", updated_at: 4, v: "v1" },
+        ] as unknown as KanbanBoard["tasks"];
+        const delta = {
+            ...prev,
+            partial: true,
+            stamp: 6,
+            tasks: [
+                { id: "a", title: "A", state: "open", updated_at: 6, v: "v2" },
+                { id: "b", title: "B", state: "open", updated_at: 4, v: "v1" },
+            ],
+        } as unknown as KanbanBoard;
+        const merged = mergeBoard(prev, delta);
+        expect(merged.tasks.find((t) => t.id === "a")?.v).toBe("v2");
+        expect(merged.tasks.find((t) => t.id === "b")).toBe(prev.tasks[1]);
     });
 });

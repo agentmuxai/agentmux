@@ -326,6 +326,19 @@ export interface KanbanBoard {
     /** The newest change, to tell whether anything moved. */
     stamp: number;
     now: number;
+    /** True when `tasks` holds only the rows changed since a revision, or one older-finished page (absent on a full list). */
+    partial?: boolean;
+    /** Present on an older-finished page request. */
+    page?: "finished" | null;
+    /** Whether older finished tasks remain to page (full list: older than the live window; page: after this page). */
+    finished_more?: boolean | null;
+    /** Number of tasks the full list holds now (on a delta, capped by the server's list limit); a mismatch after
+     *  merging the in-window held tasks (capped the same way) means a task was deleted and the follower resyncs. */
+    task_total?: number | null;
+    /** The server's task cap for this delta's full list, so the held count is compared capped too. */
+    task_limit?: number | null;
+    /** Agent uid -> display name, so unchanged rows pick up a renamed agent on merge. */
+    names?: Record<string, string> | null;
 }
 
 export interface KanbanEvent {
