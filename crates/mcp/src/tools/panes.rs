@@ -48,12 +48,7 @@ async fn run_open_editor(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: file"))?;
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
     let split = arguments
         .get("split")
         .and_then(|v| v.as_str())
@@ -205,9 +200,7 @@ const OPEN_LINK_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 async fn run_open_link(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, client, .. } = *cx;
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!("AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. Is this agent pane opened via AgentMux?");
-    }
+    require_srv_env(local_url, auth_key)?;
     let link = link_of(arguments)?;
     // `open_in`, because Pane's `target` is rename's (what to rename).
     let target = arguments.get("open_in").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
@@ -272,12 +265,7 @@ async fn run_open_files(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         .map(|a| a.iter().filter_map(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string).collect())
         .unwrap_or_default();
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
 
     let split = arguments
         .get("split")
@@ -333,12 +321,7 @@ async fn run_open_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let tab_id = arguments.get("tab_id").and_then(|v| v.as_str()).map(str::to_string);
     let focus = arguments.get("focus").and_then(|v| v.as_bool());
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
 
     let body = json!({
         "agent_id": agent_id,
@@ -347,17 +330,12 @@ async fn run_open_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     });
     let result = cx.post_json("/api/v1/agent/open", &body, "agent open").await?;
 
-    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
+    Ok(pretty_json(&result))
 }
 
 async fn run_who_am_i(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
     if block_id.is_empty() {
         anyhow::bail!(
             "neither AGENTMUX_AGENT_BUS_ID nor AGENTMUX_BLOCKID is set \
@@ -367,7 +345,7 @@ async fn run_who_am_i(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 
     let result = cx.get_json("/api/v1/self", &[("block_id", block_id)], "self lookup").await?;
 
-    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
+    Ok(pretty_json(&result))
 }
 
 async fn run_set_name(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -390,12 +368,7 @@ async fn run_set_name(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
     if target == "file" {
         return run_rename_file(arguments, new_name, cx).await;
     }
@@ -505,12 +478,7 @@ async fn run_rename_file(arguments: &Value, name: &str, cx: &ToolCtx<'_>) -> Res
 
 async fn run_layout(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
     let query = arguments
         .get("query")
         .and_then(|v| v.as_str())
@@ -531,7 +499,7 @@ async fn run_layout(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let scope: &[(&str, &str)] = if query == "tabs" && !block_id.is_empty() { &own } else { &[] };
     let label = format!("Layout {query}");
     let result = cx.get_json(&format!("/api/v1/{path}"), scope, label.as_str()).await?;
-    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
+    Ok(pretty_json(&result))
 }
 
 async fn run_set_active_tab(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
