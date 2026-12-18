@@ -192,6 +192,9 @@ pub fn staged(req: &UpgradeRequest, own_dir: &Path, data_dir: &Path, channel_dir
             Ok(Staged::Launcher(launcher.clone()))
         }
         UpgradeTarget::Installer { installer, sha256 } => {
+            if !crate::updating_window::valid_version(&req.version) {
+                return Err(format!("{} isn't a valid release version", req.version));
+            }
             let name = format!("AgentMux-{}-x64-setup.exe", req.version);
             let named_right = installer.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name.as_str()));
             let in_updates = installer.parent() == Some(data_dir.join("updates").join(&req.version).as_path());
@@ -598,10 +601,11 @@ fn ps_quote(path: &Path) -> String {
     out
 }
 
-/// The hidden PowerShell that upgrades a `setup.exe` install: wait a few
-/// seconds for this launcher to be gone (its files are replaced), run the
-/// installer silently, then start AgentMux again whatever the installer did,
-/// so a failed or declined install leaves the old version running, not none.
+/// The hidden PowerShell that upgrades a `setup.exe` install: wait for this
+/// launcher (its pid) to exit so its files can be replaced, run the installer
+/// silently with `/LOG` under the updating folder, verify that the new
+/// `runtime/agentmux-<version>.exe` and `runtime/frontend/index.html` exist,
+/// then start AgentMux again.
 ///
 /// The installer sits in the user's own data folder, which any process of
 /// theirs can write, and on an all-users install Windows runs it elevated.
@@ -610,30 +614,69 @@ fn ps_quote(path: &Path) -> String {
 /// if it is `sha256`, holding the handle until the installer exits. The file
 /// that runs is the file that was checked.
 ///
-/// An install that did not succeed (the installer's exit code was not 0, or it
-/// was not the file that was checked) leaves `failed_marker` before AgentMux
-/// starts again, so the "Updating to <version>" window can say so
-/// ([`crate::updating_window`]). Writing it is best effort and changes nothing else.
-fn installer_script(installer: &Path, sha256: &str, own_dir: &Path, failed_marker: &Path) -> String {
+/// On a non-zero exit or a failed post-install check it writes `failed_marker`
+/// with the exit code and setup-log path for the "Updating to <version>"
+/// window ([`crate::updating_window`]), shows a visible error, and starts the
+/// old app only if its `runtime/frontend/index.html` is still in place; it
+/// never starts a known-broken install silently.
+fn installer_script(
+    installer: &Path,
+    sha256: &str,
+    own_dir: &Path,
+    version: &str,
+    handoff_dir: &Path,
+    launcher_pid: u32,
+) -> String {
     debug_assert!(is_sha256_hex(sha256));
-    let installer = ps_quote(installer);
-    format!(
-        "Start-Sleep -Seconds 3; \
-         $ok = $false; \
-         $f = $null; \
-         try {{ \
-         $f = [System.IO.File]::Open({installer}, 'Open', 'Read', 'Read'); \
-         $h = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($f)).Replace('-', ''); \
-         if ($h -eq '{sha256}') {{ \
-         $p = Start-Process -FilePath {installer} -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru; \
-         if ($p.ExitCode -eq 0) {{ $ok = $true }} \
-         }} \
-         }} catch {{ }} finally {{ if ($f) {{ $f.Dispose() }} }}; \
-         if (-not $ok) {{ try {{ New-Item -ItemType File -Force -Path {marker} | Out-Null }} catch {{ }} }}; \
-         Start-Process -FilePath {restart}",
-        marker = ps_quote(failed_marker),
-        restart = ps_quote(&own_dir.join("agentmux.exe")),
-    )
+    debug_assert!(crate::updating_window::valid_version(version));
+    let installer_arg = ps_quote(installer);
+    let restart = ps_quote(&own_dir.join("agentmux.exe"));
+    let new_host = ps_quote(&own_dir.join("runtime").join(format!("agentmux-{version}.exe")));
+    let frontend = ps_quote(&own_dir.join("runtime").join("frontend").join("index.html"));
+    let handoff = ps_quote(handoff_dir);
+    let marker = ps_quote(&crate::updating_window::failed_marker(handoff_dir));
+    let log_path = handoff_dir.join("setup.log");
+    let log_quote = ps_quote(&log_path);
+    let log_arg = ps_quote(Path::new(&format!("/LOG=\"{}\"", log_path.display())));
+    let version_quote = ps_quote(Path::new(version));
+    r#"try { Wait-Process -Id @PID@ -Timeout 120 -ErrorAction SilentlyContinue } catch { }
+try { New-Item -ItemType Directory -Force -Path @HANDOFF@ | Out-Null } catch { }
+$ok = $false; $hashOk = $false; $started = $false; $exitCode = -1; $f = $null;
+try {
+  $f = [System.IO.File]::Open(@INSTALLER@, 'Open', 'Read', 'Read');
+  $h = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($f)).Replace('-', '');
+  if ($h -eq '@SHA@') {
+    $hashOk = $true;
+    $p = Start-Process -FilePath @INSTALLER@ -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',@LOG_ARG@ -Wait -PassThru;
+    $started = $true;
+    $exitCode = $p.ExitCode;
+    if ($exitCode -eq 0 -and (Test-Path -LiteralPath @NEW_HOST@) -and (Test-Path -LiteralPath @FRONTEND@)) { $ok = $true }
+  }
+} catch { } finally { if ($f) { $f.Dispose() } }
+if (-not $ok) {
+  $oldOk = Test-Path -LiteralPath @FRONTEND@;
+  try { Set-Content -LiteralPath @MARKER@ -Value ("exit_code=$exitCode; log=" + @LOG_QUOTE@ + "; hash_ok=$hashOk; started=$started; new_host=" + (Test-Path -LiteralPath @NEW_HOST@) + "; frontend=" + $oldOk) -Force } catch { try { New-Item -ItemType File -Force -Path @MARKER@ | Out-Null } catch { } }
+  if ($env:AGENTMUX_UPGRADE_NO_DIALOG -ne '1') {
+    try {
+      Add-Type -AssemblyName System.Windows.Forms;
+      $body = "AgentMux update to " + @VERSION_QUOTE@ + " failed.`n`nExit code: $exitCode`nSetup log: " + @LOG_QUOTE@ + "`n`n" + $(if ($oldOk) { "Opening the version you had." } else { "The installed files are incomplete, so AgentMux was not started. Run the installer again." });
+      [System.Windows.Forms.MessageBox]::Show($body, 'AgentMux update failed', 'OK', 'Error') | Out-Null
+    } catch { }
+  }
+}
+if ($ok -or (Test-Path -LiteralPath @FRONTEND@)) { Start-Process -FilePath @RESTART@ }
+"#
+    .replace("@PID@", &launcher_pid.to_string())
+    .replace("@HANDOFF@", &handoff)
+    .replace("@INSTALLER@", &installer_arg)
+    .replace("@SHA@", sha256)
+    .replace("@LOG_ARG@", &log_arg)
+    .replace("@NEW_HOST@", &new_host)
+    .replace("@FRONTEND@", &frontend)
+    .replace("@MARKER@", &marker)
+    .replace("@LOG_QUOTE@", &log_quote)
+    .replace("@VERSION_QUOTE@", &version_quote)
+    .replace("@RESTART@", &restart)
 }
 
 /// `-EncodedCommand`'s form of `script` (base64 of UTF-16LE): the paths in
@@ -716,11 +759,11 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
         }
         // The swap runs after this launcher exits; it opens the new app itself.
         Staged::MacDmg(up) => crate::upgrade_macos::apply_command(up, std::process::id()),
-        Staged::Installer { installer, sha256, own_dir, .. } => {
-            let marker = crate::updating_window::failed_marker(&crate::updating_window::dir());
+        Staged::Installer { installer, sha256, own_dir, version } => {
+            let handoff_dir = crate::updating_window::dir();
             let mut c = std::process::Command::new(powershell_exe());
             c.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
-                .arg(encoded_command(&installer_script(installer, sha256, own_dir, &marker)));
+                .arg(encoded_command(&installer_script(installer, sha256, own_dir, version, &handoff_dir, std::process::id())));
             c
         }
         // Already running: the install helper's waiter, started when the user agreed, starts AgentMux.
@@ -938,6 +981,10 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let portable_dir = root.path().join("agentmux-0.59.26-x64-portable");
         portable(&portable_dir, "0.59.26");
         assert!(staged(&setup_req("0.59.27", &installer), &portable_dir, &data, &data, "0.59.26").is_err());
+        // Versions that reach the hand-off script must be plain release versions.
+        let bad = setup_req("0.59.28-$(calc)", &installer);
+        let err = staged(&bad, &own, &data, &data, "0.59.26").unwrap_err();
+        assert!(err.contains("valid release version"), "{err}");
     }
 
     #[cfg(target_os = "linux")]
@@ -957,34 +1004,88 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
     }
 
     #[test]
-    fn the_installer_script_runs_silently_then_always_starts_agentmux_again() {
+    fn the_installer_script_waits_for_the_launcher_verifies_the_install_and_reports_failure() {
         let path = "C:/Users/A %TEMP% $x/AgentMux-0.59.27-x64-setup.exe";
-        let marker = "C:/Users/A %TEMP%/agentmux-updating-1/failed";
-        let script = installer_script(Path::new(path), EMPTY_SHA256, Path::new("C:/Apps/O'Neil"), Path::new(marker));
-        assert!(script.starts_with("Start-Sleep -Seconds 3; "), "{script}");
-        // The updating window is told when the install did not succeed: only a zero exit code of the checked
-        // installer is a success, and the marker is written after the install and before AgentMux starts again.
-        let ok = script.find("if ($p.ExitCode -eq 0) { $ok = $true }").expect(&script);
-        let leave = script.find(&format!("if (-not $ok) {{ try {{ New-Item -ItemType File -Force -Path '{marker}'")).expect(&script);
-        assert!(script.find("$ok = $false").unwrap() < ok && ok < leave, "{script}");
+        let handoff = Path::new("C:/Users/A %TEMP%/agentmux-updating-1");
+        let own = Path::new("C:/Apps/O'Neil");
+        let script = installer_script(Path::new(path), EMPTY_SHA256, own, "0.59.27", handoff, 4242);
+        let marker_quote = ps_quote(&crate::updating_window::failed_marker(handoff));
+        let log_quote = ps_quote(&handoff.join("setup.log"));
+        let log_arg = ps_quote(Path::new(&format!("/LOG=\"{}\"", handoff.join("setup.log").display())));
+        let new_host = ps_quote(&own.join("runtime").join("agentmux-0.59.27.exe"));
+        let frontend = ps_quote(&own.join("runtime").join("frontend").join("index.html"));
+        let restart = ps_quote(&own.join("agentmux.exe"));
+        // Waits for the launcher PID, not a fixed sleep.
+        assert!(script.starts_with("try { Wait-Process -Id 4242 -Timeout 120"), "{script}");
+        assert!(!script.contains("Start-Sleep -Seconds 3"), "{script}");
         // Opened so nothing else can change it, hashed through that handle,
-        // and run only on a match, before the handle is let go.
+        // and run only on a match, with the setup log under the hand-off folder,
+        // verifying the new host and frontend before the handle is let go.
         let open = script.find(&format!("[System.IO.File]::Open('{path}', 'Open', 'Read', 'Read')")).expect(&script);
         let check = script.find(&format!("if ($h -eq '{EMPTY_SHA256}')")).expect(&script);
-        // Single-quoted: neither %TEMP% nor $x is expanded; a ' is doubled.
         let run = script
-            .find(&format!("Start-Process -FilePath '{path}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait"))
+            .find(&format!("Start-Process -FilePath '{path}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',{log_arg} -Wait"))
+            .expect(&script);
+        let verify = script
+            .find(&format!("if ($exitCode -eq 0 -and (Test-Path -LiteralPath {new_host}) -and (Test-Path -LiteralPath {frontend})) {{ $ok = $true }}"))
             .expect(&script);
         let release = script.find("$f.Dispose()").expect(&script);
-        assert!(open < check && check < run && run < release, "{script}");
-        // AgentMux starts again whatever happened, last.
-        let restart = script.rfind("Start-Process -FilePath 'C:/Apps/O''Neil").expect(&script);
-        assert!(restart > release && restart > leave, "{script}");
+        assert!(open < check && check < run && run < verify && verify < release, "{script}");
+        // A failed install writes the marker with the exit code and log path, shows a
+        // visible error, and never starts AgentMux unless its frontend is still there.
+        let leave = script
+            .find(&format!("Set-Content -LiteralPath {marker_quote} -Value (\"exit_code=$exitCode; log=\" + {log_quote}"))
+            .expect(&script);
+        assert!(leave > release && leave < script.find("Add-Type -AssemblyName System.Windows.Forms").unwrap(), "{script}");
+        assert!(script.contains("AGENTMUX_UPGRADE_NO_DIALOG"), "{script}");
+        assert!(script.contains("'AgentMux update failed'"), "{script}");
+        let final_start = script
+            .find(&format!("if ($ok -or (Test-Path -LiteralPath {frontend})) {{ Start-Process -FilePath {restart} }}"))
+            .expect(&script);
+        assert!(final_start > leave, "{script}");
         // Typographic quotes close a PowerShell string too: doubled as well.
         assert_eq!(ps_quote(Path::new("C:/Users/O\u{2019}Neil")), "'C:/Users/O\u{2019}\u{2019}Neil'");
         assert_eq!(ps_quote(Path::new("a\u{2018}b\u{201A}c\u{201B}")), "'a\u{2018}\u{2018}b\u{201A}\u{201A}c\u{201B}\u{201B}'");
         // The install keeps its own mode (UsePreviousPrivileges).
         assert!(!script.contains("ALLUSERS") && !script.contains("CURRENTUSER"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_install_handoff_writes_the_reason_and_does_not_start_a_broken_app() {
+        let root = tempfile::tempdir().unwrap();
+        let own = root.path().join("AgentMux");
+        let frontend = own.join("runtime").join("frontend").join("index.html");
+        std::fs::create_dir_all(frontend.parent().unwrap()).unwrap();
+        std::fs::write(&frontend, "<html>old</html>").unwrap();
+        let args_file = root.path().join("installer-args.txt");
+        let installer = root.path().join("fake-installer.cmd");
+        let body = format!(
+            "@echo off\r\necho %* > \"{}\"\r\ndel /q \"{}\"\r\nexit /b 7\r\n",
+            args_file.display(),
+            frontend.display()
+        );
+        std::fs::write(&installer, body).unwrap();
+        let sha = file_sha256(&installer).unwrap();
+        let handoff = root.path().join("agentmux-updating-test");
+        // A PID that cannot exist: Wait-Process returns at once.
+        let script = installer_script(&installer, &sha, &own, "0.60.85", &handoff, u32::MAX);
+        use agentmux_common::win32::NoWindow;
+        let mut cmd = std::process::Command::new(powershell_exe());
+        cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
+            .arg(encoded_command(&script))
+            .env("AGENTMUX_UPGRADE_NO_DIALOG", "1");
+        cmd.no_window();
+        let status = cmd.status().expect("powershell runs the hand-off");
+        assert!(status.success(), "hand-off exited {status}");
+        let marker = std::fs::read_to_string(crate::updating_window::failed_marker(&handoff)).expect("failed marker written");
+        assert!(marker.contains("exit_code=7"), "{marker}");
+        assert!(marker.contains("setup.log"), "{marker}");
+        assert!(marker.contains("frontend=False"), "{marker}");
+        assert!(!frontend.exists(), "the fake installer deleted the frontend");
+        let args = std::fs::read_to_string(&args_file).expect("fake installer ran");
+        assert!(args.contains("/LOG="), "{args}");
+        assert!(args.contains("setup.log"), "{args}");
     }
 
     #[test]

@@ -184,7 +184,7 @@ pub fn headline(p: Phase) -> &'static str {
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn footer(version: &str, p: Phase) -> Vec<String> {
     match p {
-        Phase::Failed => vec![format!("Could not update to v{version}"), "Opening the version you had".into()],
+        Phase::Failed => vec![format!("Could not update to v{version}"), "The update did not complete".into()],
         Phase::Slow => vec![format!("Updating to v{version}"), "Taking longer than usual".into()],
         _ => vec![format!("Updating to v{version}"), "AgentMux opens again by itself".into()],
     }
@@ -195,7 +195,7 @@ pub fn footer(version: &str, p: Phase) -> Vec<String> {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn footer_mac(version: &str, p: Phase) -> Vec<String> {
     match p {
-        Phase::Failed => vec![format!("Update to v{version} failed"), "Opening your old version".into()],
+        Phase::Failed => vec![format!("Update to v{version} failed"), "The update did not finish".into()],
         Phase::Slow => vec![format!("Updating to v{version}"), "Taking longer than usual".into()],
         _ => vec![format!("Updating to v{version}"), "Opens again by itself".into()],
     }
@@ -417,7 +417,8 @@ mod tests {
     fn the_footer_names_the_version_coming_and_never_the_one_leaving() {
         assert_eq!(footer("0.60.35", Phase::Updating), vec!["Updating to v0.60.35", "AgentMux opens again by itself"]);
         assert_eq!(footer("0.60.35", Phase::Slow)[0], "Updating to v0.60.35");
-        assert_eq!(footer("0.60.35", Phase::Failed), vec!["Could not update to v0.60.35", "Opening the version you had"]);
+        assert_eq!(footer("0.60.35", Phase::Failed), vec!["Could not update to v0.60.35", "The update did not complete"]);
+        assert!(!footer("0.60.35", Phase::Failed).join(" ").contains("Opening"), "the old version may not have started");
         for p in [Phase::Updating, Phase::Slow, Phase::Failed] {
             assert!(headline(p).is_ascii() && footer("0.60.35", p).iter().all(|l| l.is_ascii()), "{p:?}");
         }
