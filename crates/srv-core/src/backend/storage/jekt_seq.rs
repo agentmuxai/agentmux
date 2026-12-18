@@ -19,7 +19,16 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_seq (
         last_msg     TEXT NOT NULL,
         last_seq     INTEGER NOT NULL,
         updated_at   INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS db_jekt_seq_msg (
+        msg_id       TEXT NOT NULL PRIMARY KEY,
+        conversation TEXT NOT NULL,
+        seq          INTEGER NOT NULL,
+        given_at     INTEGER NOT NULL
     );";
+
+/// How long the number given to a message is remembered, for the message to be asked for again (a second candidate for the same agent).
+const REMEMBER_MSG_SECS: i64 = 24 * 60 * 60;
 
 /// A conversation nothing was sent in for this long is forgotten: a receiver forgets it after an hour, so its next number may start again.
 pub const FORGET_AFTER_SECS: i64 = 7 * 24 * 60 * 60;
@@ -28,8 +37,8 @@ pub const FORGET_AFTER_SECS: i64 = 7 * 24 * 60 * 60;
 const MAX_SEQ: u64 = (1 << 53) - 1;
 
 impl Store {
-    /// The number of message `msg` in `conversation` at `now`: the next one, or the one `msg` already has when it was the last given one.
-    /// `None` when the counter is spent.
+    /// The number of message `msg` in `conversation` at `now`: the next one, or the one `msg` already has (it is asked for again by each
+    /// candidate for the agent, and other messages may have been numbered in between). `None` when the counter is spent.
     pub fn jekt_seq_take(&self, conversation: &str, msg: &str, now: i64) -> Result<Option<u64>, StoreError> {
         let mut conn = self.conn.lock().unwrap();
         conn.execute_batch(SCHEMA)?;
@@ -43,10 +52,17 @@ impl Store {
             Err(rusqlite::Error::QueryReturnedNoRows) => None,
             Err(e) => return Err(e.into()),
         };
-        if let Some((_, last_msg, last_seq)) = &kept {
-            if last_msg == msg {
-                return Ok(u64::try_from(*last_seq).ok().filter(|n| *n >= 1));
-            }
+        let given: Option<i64> = match tx.query_row(
+            "SELECT seq FROM db_jekt_seq_msg WHERE msg_id = ?1 AND conversation = ?2",
+            params![msg, conversation],
+            |r| r.get(0),
+        ) {
+            Ok(seq) => Some(seq),
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(e) => return Err(e.into()),
+        };
+        if let Some(seq) = given {
+            return Ok(u64::try_from(seq).ok().filter(|n| *n >= 1));
         }
         let seq = kept.as_ref().map_or(1, |(next, ..)| u64::try_from(*next).unwrap_or(0));
         if seq == 0 || seq > MAX_SEQ {
@@ -57,6 +73,8 @@ impl Store {
             "INSERT OR REPLACE INTO db_jekt_seq (conversation, next, last_msg, last_seq, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![conversation, next, msg, seq as i64, now],
         )?;
+        tx.execute("INSERT OR REPLACE INTO db_jekt_seq_msg (msg_id, conversation, seq, given_at) VALUES (?1, ?2, ?3, ?4)", params![msg, conversation, seq as i64, now])?;
+        tx.execute("DELETE FROM db_jekt_seq_msg WHERE given_at < ?1", params![now - REMEMBER_MSG_SECS])?;
         tx.execute("DELETE FROM db_jekt_seq WHERE updated_at < ?1", params![now - FORGET_AFTER_SECS])?;
         tx.commit()?;
         Ok(Some(seq))
@@ -76,6 +94,8 @@ mod tests {
         assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 2).unwrap(), Some(2));
         assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 3).unwrap(), Some(3));
         assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 4).unwrap(), Some(3));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 4).unwrap(), Some(1), "a message keeps its number whatever was numbered after it");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 4).unwrap(), Some(2));
         assert_eq!(store.jekt_seq_take("a>c#", "msg-4", t + 5).unwrap(), Some(1), "another conversation counts by itself");
         assert_eq!(store.jekt_seq_take("a>b#t1", "msg-5", t + 6).unwrap(), Some(1), "so does another thread");
     }
