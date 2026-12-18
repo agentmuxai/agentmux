@@ -57,7 +57,7 @@ type PhaseListener = (phase: TabSwitchCoverPhase) => void;
 const phaseListeners = new Set<PhaseListener>();
 
 /** Watch phase changes without a component scope (schedulers holding work through the reveal, tests). */
-export function onTabSwitchCoverPhase(listener: PhaseListener): () => void {
+function onTabSwitchCoverPhase(listener: PhaseListener): () => void {
     phaseListeners.add(listener);
     return () => phaseListeners.delete(listener);
 }

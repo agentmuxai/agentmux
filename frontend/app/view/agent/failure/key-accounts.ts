@@ -19,12 +19,12 @@ export function isKeyAccount(a: { provider?: string; kind?: string } | null | un
 }
 
 /** The name the person gave the key: its display name, else its account name. */
-export function keyName(a: Pick<Account, "name" | "display_name">): string {
+function keyName(a: Pick<Account, "name" | "display_name">): string {
     return a.display_name?.trim() || a.name;
 }
 
 /** What the chip and its notices call a key: "Work key · API". */
-export function keyLabel(a: Pick<Account, "name" | "display_name">): string {
+function keyLabel(a: Pick<Account, "name" | "display_name">): string {
     return `${keyName(a)} · ${API_MARK}`;
 }
 
@@ -35,7 +35,7 @@ export function chipLabel(a: Account, all: readonly Account[]): string {
 
 /** Whether `a` can be offered in the chip menu of a `providerId` agent: its provider's signed-in plans, and, for Claude,
  *  the Anthropic keys that have not been found invalid. A key saved without a check (`unknown`) is offered. */
-export function offered(providerId: string, a: Account, sameProvider: (a: Account) => boolean): boolean {
+function offered(providerId: string, a: Account, sameProvider: (a: Account) => boolean): boolean {
     if (resolveProviderAlias(providerId) === "claude" && isKeyAccount(a)) return a.status === "valid" || a.status === "unknown";
     return sameProvider(a) && a.status === "valid";
 }

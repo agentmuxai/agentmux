@@ -58,7 +58,7 @@ export const HELD_INPUT_META_KEY = "agent:held_input";
 export const RETRY_MARK_META_KEY = "agent:retried_turn";
 /** Where srv says this pane's model API is, when it is not the provider's default address. */
 const API_ENDPOINT_META_KEY = "agent:api_endpoint";
-export const RETRY_ON_RECONNECT_SETTING = "agent:retryonreconnect";
+const RETRY_ON_RECONNECT_SETTING = "agent:retryonreconnect";
 
 /**
  * Each block's held messages, read from its meta once and then kept here:

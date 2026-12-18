@@ -44,8 +44,8 @@ export const LOCATE_READY_TIMEOUT_HIDDEN_MS = 3000;
 /** Frames the pane's box must be unchanged before it counts as settled. */
 export const LOCATE_STABLE_FRAMES = 2;
 /** Overlay fill, as a share of the pane colour. */
-export const LOCATE_WASH_DARK = "16%";
-export const LOCATE_WASH_LIGHT = "12%";
+const LOCATE_WASH_DARK = "16%";
+const LOCATE_WASH_LIGHT = "12%";
 
 /** The pane tab pill: one strike with a tail as long as the pane's fade. */
 export const LOCATE_PILL_FLASH: { pattern: FlashPattern; delayMs: number } = {

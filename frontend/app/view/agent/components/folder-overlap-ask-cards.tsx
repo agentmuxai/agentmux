@@ -33,7 +33,7 @@ export interface FolderOverlapAskCardProps extends PaneRequestProps {
 }
 
 /** The ask: who asks, which two agents share a folder, what that means, and the two answers. */
-export function FolderOverlapAskCard(props: FolderOverlapAskCardProps): JSX.Element {
+function FolderOverlapAskCard(props: FolderOverlapAskCardProps): JSX.Element {
     const { busy, error, answer } = createCardAnswer(() => props.close());
     const title = () =>
         props.ask.agent

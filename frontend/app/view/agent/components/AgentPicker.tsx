@@ -34,7 +34,7 @@ import { useAgentDefinitions, useOpenDefinitionMap } from "./agent-definition-ho
 import { EmptyPicker, PickerContent } from "./agent-picker-parts";
 import { createAgentPicker, type AgentPickerProps } from "./agent-picker-state";
 
-export { useAgentDefinitions, useOpenDefinitionMap };
+export { useAgentDefinitions };
 
 // ── AgentPicker component ───────────────────────────────────────────────────────
 

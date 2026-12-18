@@ -28,7 +28,7 @@ let fetchedAt = 0;
 let inFlight = false;
 
 /** Whether the mirror is turned on in the settings. */
-export const tmuxControlEnabled = (): boolean => settingsAtom()?.["tmux:control"] === true;
+const tmuxControlEnabled = (): boolean => settingsAtom()?.["tmux:control"] === true;
 
 /** Asks tmux for the sessions, unless that was done a moment ago. Never throws: no tmux is an empty list. */
 export async function refreshTmuxSessions(force = false): Promise<void> {
@@ -71,7 +71,7 @@ export async function attachTmuxSession(session: string): Promise<void> {
 }
 
 /** Stops mirroring `session`: its tabs go and tmux keeps it running. */
-export async function detachTmuxSession(session: string): Promise<void> {
+async function detachTmuxSession(session: string): Promise<void> {
     try {
         await RpcApi.TmuxDetachCommand(TabRpcClient, { connection: CONNECTION, session, workspaceId: "" });
     } catch (error) {

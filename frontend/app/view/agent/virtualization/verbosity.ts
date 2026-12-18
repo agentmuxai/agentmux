@@ -73,7 +73,7 @@ export function presetOf(view: AgentView): PresetName | "custom" {
     return "custom";
 }
 
-export function isFull(view: AgentView): boolean {
+function isFull(view: AgentView): boolean {
     return presetOf(view) === "full";
 }
 

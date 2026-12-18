@@ -22,7 +22,7 @@ export function applyThemeAttrs(el: Element, theme: string, light: boolean): voi
     }
 }
 
-export function clearThemeAttrs(el: Element): void {
+function clearThemeAttrs(el: Element): void {
     el.removeAttribute("data-theme");
     el.removeAttribute("data-theme-polarity");
 }

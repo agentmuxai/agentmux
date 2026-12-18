@@ -226,7 +226,7 @@ export function ActivityDockRow(part: Part): JSX.Element {
 }
 
 /** The working row, while it is visible. */
-export function WorkingRowAnchor(part: Part): JSX.Element {
+function WorkingRowAnchor(part: Part): JSX.Element {
     const { p, t } = part;
     // The agent's own status line stops counting after an hour (`readPaneSummary`), with no meta update to say so.
     const minute = useTick(60_000);

@@ -12,7 +12,7 @@
  */
 
 /** Block meta key srv writes the route and model under. */
-export const ROUTE_MODEL_META_KEY = "agent:route_model";
+const ROUTE_MODEL_META_KEY = "agent:route_model";
 
 export interface RouteModel {
     /** The route's id ("openrouter"). */

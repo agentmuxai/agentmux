@@ -19,7 +19,7 @@ export interface HistoryTarget {
 }
 
 /** The most archives one listing gives (newest first); an agent with more has older ones the listing leaves out. */
-export const ARCHIVE_LIST_CAP = 100;
+const ARCHIVE_LIST_CAP = 100;
 
 /** Whether the listing reaches back to `atMs`: a list cut at its cap may have left out the archive holding it. */
 export function archiveKnown(archives: { archived_at_ms: number }[], atMs: number): boolean {

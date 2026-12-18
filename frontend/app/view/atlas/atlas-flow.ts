@@ -22,7 +22,7 @@ export const TASK_SHOWN_MS = 5 * 60_000;
 export const LEAVING_MS = 1_000;
 /** The most lines on show: the oldest go first. */
 export const MAX_MESSAGES = 40;
-export const MAX_TASKS = 12;
+const MAX_TASKS = 12;
 
 /** How a line reads: a message that arrived, one kept or queued for later, one refused; or a task handed over. */
 export type FlowTone = "delivered" | "waiting" | "refused" | "task";

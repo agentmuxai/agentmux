@@ -15,7 +15,7 @@ import { agentUidOfBlockMeta } from "@/app/view/swarm/swarm-open-parked";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 
 /** The pane agent's live runtime row, or null when nothing (or no store) knows it. Read inside a reactive scope. */
-export function effectiveAgentRuntime(meta: Record<string, unknown> | null | undefined): AgentRuntime | null {
+function effectiveAgentRuntime(meta: Record<string, unknown> | null | undefined): AgentRuntime | null {
     const agentId = agentUidOfBlockMeta(meta ?? undefined);
     if (!agentId) return null;
     try {

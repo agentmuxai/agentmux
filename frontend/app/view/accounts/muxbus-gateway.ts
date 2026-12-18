@@ -19,7 +19,7 @@ export interface GatewayNotice {
 }
 
 /** The text of a gateway's source in a sentence: "set in Settings", "the environment variable", "the default". */
-export function gatewaySourceText(source: string): string {
+function gatewaySourceText(source: string): string {
     if (source === "setting") return t("muxbusGateway.sourceSetting");
     if (source === "environment variable") return t("muxbusGateway.sourceEnv");
     return t("muxbusGateway.sourceDefault");

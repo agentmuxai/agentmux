@@ -58,13 +58,13 @@ export function messageFromWire(wire: WireMessage, known: Map<string, ChatPrinci
  * so the pane titles either with the others in it: their names (else ids), in the order they joined, joined by commas. A
  * channel, and any conversation with a name, shows the name it was given.
  */
-export function titleOfWire(wire: WireConversation, me: ChatPrincipal | null): string {
+function titleOfWire(wire: WireConversation, me: ChatPrincipal | null): string {
     if (wire.name || (wire.kind !== "dm" && wire.kind !== "group")) return wire.name;
     const others = wire.members.map((m) => m.principal).filter((p) => !me || principalKey(p) !== principalKey(me));
     return others.length > 0 ? others.map((p) => p.name || p.id).join(", ") : wire.name;
 }
 
-export function conversationFromWire(wire: WireConversation, me: ChatPrincipal | null = null): ChatConversation {
+function conversationFromWire(wire: WireConversation, me: ChatPrincipal | null = null): ChatConversation {
     return {
         id: wire.id,
         kind: wire.kind,

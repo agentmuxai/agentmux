@@ -372,7 +372,7 @@ export function placementBySide(placement: Placement, anchor: DOMRect, container
  * always, so it never draws outside its pane; and horizontally on the axis the menu fits in, the window on one it
  * doesn't (too wide, it keeps its anchored edge and runs past the container on the far side).
  */
-export function containedBoundary(
+function containedBoundary(
     container: DOMRect,
     viewport: DOMRect,
     menu: { width: number },
@@ -388,7 +388,7 @@ export function containedBoundary(
 }
 
 /** Whether there is room below the anchor to open below it, in the room that is there (a menu shorter than the minimum needs only its own height). */
-export function fitsBelowAnchor(boundary: DOMRect, anchor: DOMRect, menu: { height: number }, gutter: number): boolean {
+function fitsBelowAnchor(boundary: DOMRect, anchor: DOMRect, menu: { height: number }, gutter: number): boolean {
     return boundary.bottom - (anchor.bottom + gutter) >= Math.min(CONTAIN_MIN_ROOM, menu.height);
 }
 
@@ -398,7 +398,7 @@ export function fitsBelowAnchor(boundary: DOMRect, anchor: DOMRect, menu: { heig
  * must; if the container is shorter than the menu it takes the container's whole height (and scrolls). Either way it
  * stays inside the container, and not in a sliver of the room that is left under the anchor.
  */
-export function slideUpInside(boundary: DOMRect, anchor: DOMRect, menu: { height: number }, gutter: number): { top: number; maxHeight: number } {
+function slideUpInside(boundary: DOMRect, anchor: DOMRect, menu: { height: number }, gutter: number): { top: number; maxHeight: number } {
     const height = Math.floor(Math.min(menu.height, boundary.height));
     const top = Math.max(boundary.top, Math.min(anchor.bottom + gutter, boundary.bottom - height));
     return { top, maxHeight: height };

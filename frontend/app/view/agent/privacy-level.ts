@@ -50,7 +50,7 @@ const lower = (a: PrivacyLevel, b: PrivacyLevel): PrivacyLevel => (PRIVACY_LEVEL
 export const routeLevel = (settings: Record<string, unknown>, route: string): PrivacyLevel =>
     privacyShown(settings[`model:privacy:${route}`], ROUTE_DEFAULTS[route] ?? "limited");
 
-export const providerLevel = (settings: Record<string, unknown>, provider: string): PrivacyLevel =>
+const providerLevel = (settings: Record<string, unknown>, provider: string): PrivacyLevel =>
     privacyShown(settings[`provider:privacy:${provider}`], PROVIDER_DEFAULTS[provider] ?? "limited");
 
 /** The level of an agent: its provider's and its route's, whichever is lower. `route` is empty off a model route. */

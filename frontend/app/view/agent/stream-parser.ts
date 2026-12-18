@@ -105,7 +105,7 @@ function parseBroadcastHeader(
  */
 const USER_MARK_RE = /^\[USER:FROM=user (?:VIA=chat )?TS=\d+\]\r?\n/;
 
-export function stripUserMark(message: string): string {
+function stripUserMark(message: string): string {
     return message.replace(USER_MARK_RE, "");
 }
 
@@ -128,7 +128,7 @@ const VALID_JEKT_TRUST: ReadonlySet<string> = new Set([
  * `crates/srv-core/src/backend/reactive/sanitize.rs`, tmux support spec §7.2). The `?` is what keeps it from
  * reading as an agent id; a pane shows it in words instead ([`jektSenderLabel`]).
  */
-export const UNPROVEN_SENDER = "?local-program";
+const UNPROVEN_SENDER = "?local-program";
 
 /** A jekt's sender as a person reads it: an unproven one says what sent it, not a name no agent carries. */
 export function jektSenderLabel(from: string): string {

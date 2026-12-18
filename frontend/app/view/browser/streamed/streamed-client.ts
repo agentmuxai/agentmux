@@ -8,7 +8,7 @@ import { newWebSocket } from "@/util/wsutil";
 import { ensureLease, releaseOnPageHide } from "./lease-step";
 import { frameBytes, parseServerMessage, type ServerMsg } from "./streamed-protocol";
 
-export const STREAMED_BROWSER_PATH = "/agentmux/streamed-browser";
+const STREAMED_BROWSER_PATH = "/agentmux/streamed-browser";
 
 export interface StreamedEvents {
     onFrame(jpeg: Uint8Array): void;

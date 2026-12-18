@@ -71,7 +71,7 @@ function scrollsVertically(el: HTMLElement): boolean {
  * clips it. A tool preview scrolls its output in its own box (`.agent-tool-overlay-log`, `overflow-y: auto`) inside
  * a height-capped panel; the transcript's outer aim cannot reach text clipped there.
  */
-export function clippedScroller(range: Range, row: HTMLElement): HTMLElement | null {
+function clippedScroller(range: Range, row: HTMLElement): HTMLElement | null {
     const start = range.startContainer;
     let el: Element | null = start.nodeType === Node.ELEMENT_NODE ? (start as Element) : start.parentElement;
     const rect = range.getBoundingClientRect();
@@ -92,7 +92,7 @@ export function clippedScroller(range: Range, row: HTMLElement): HTMLElement | n
  * one (detaching its follow first, so a still-streaming preview cannot pin back over the match); the transcript
  * scroll still goes through scrollTranscriptTo.
  */
-export function revealClippedRange(range: Range, row: HTMLElement, zoom: number): void {
+function revealClippedRange(range: Range, row: HTMLElement, zoom: number): void {
     for (let pass = 0; pass < 4; pass++) {
         const scroller = clippedScroller(range, row);
         if (!scroller) return;
