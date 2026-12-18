@@ -8859,6 +8859,7 @@
     "kanbanBoard.column.specs.other": "{{count}} specs",
     "kanbanBoard.column.over": "over {{n}}",
     "kanbanBoard.column.cancelled": "Cancelled · {{n}}",
+    "kanbanBoard.column.showOlder": "Show older finished tasks",
     "kanbanBoard.boards.allAgents": "All agents",
     "kanbanBoard.boards.nAgents": "{{n}} agents",
     "kanbanBoard.boards.nameOf": "Name of board {{slug}}",

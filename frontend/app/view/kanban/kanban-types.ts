@@ -326,6 +326,12 @@ export interface KanbanBoard {
     /** The newest change, to tell whether anything moved. */
     stamp: number;
     now: number;
+    /** True when `tasks` holds only the rows changed since a revision, or one older-finished page (absent on a full list). */
+    partial?: boolean;
+    /** Present on an older-finished page request. */
+    page?: "finished" | null;
+    /** Whether older finished tasks remain to page (full list: older than the live window; page: after this page). */
+    finished_more?: boolean | null;
 }
 
 export interface KanbanEvent {

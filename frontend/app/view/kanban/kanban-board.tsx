@@ -525,6 +525,17 @@ function ColumnList(listProps: {
                 </For>
             </Show>
             <WindowedList items={finished()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
+            <Show when={isFinishedStage(stage) && props.model.hasOlderFinished?.()}>
+                <Button
+                    density="compact"
+                    tone="quiet"
+                    icon="chevron-down"
+                    class="kanban-column__fold"
+                    onClick={() => props.model.loadOlderFinished?.()}
+                >
+                    {tr("kanbanBoard.column.showOlder")}
+                </Button>
+            </Show>
             <Show when={cancelled().length > 0}>
                 <Button
                     density="compact"

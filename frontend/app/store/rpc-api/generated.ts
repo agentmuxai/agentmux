@@ -2221,7 +2221,7 @@ export const GeneratedApi = {
   // command "kanban.list"
   KanbanListCommand(
     client: RpcClient,
-    data: { board?: string },
+    data: { board?: string; since?: number; finished_before?: number; finished_limit?: number },
     opts?: RpcOpts
   ): Promise<import("@/app/view/kanban/kanban-types").KanbanBoard> {
     return client.rpcCall("kanban.list", data, opts);

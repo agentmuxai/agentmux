@@ -16,9 +16,10 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { createSignal } from "solid-js";
 
 import { publishBoardTasks } from "./kanban-links";
-import type { KanbanBoard } from "./kanban-types";
+import type { KanbanBoard, KanbanTask } from "./kanban-types";
 
 /** Wait this long for the rest of a burst of changes before reading the board. */
 export const BURST_MS = 300;
@@ -51,6 +52,30 @@ let latest: KanbanBoard | null = null;
 let unwatch: (() => void) | null = null;
 /** A change or a poll came while nobody could see the board: it is read once when the window is seen again. */
 let stale = false;
+/** Whether older finished tasks remain to page in (from the full list or the last page). */
+const [finishedMore, setFinishedMore] = createSignal(false);
+let loadingOlder = false;
+
+const isFinishedState = (state: string): boolean => state === "done" || state === "cancelled" || state === "failed";
+
+/** Merge an incremental or older-finished-page answer into the board already held. `stamp` is kept on a page so a
+ *  concurrent change is not skipped. */
+export function mergeBoard(prev: KanbanBoard, delta: KanbanBoard): KanbanBoard {
+    if (!delta.partial) return delta;
+    const byId = new Map(prev.tasks.map((t) => [t.id, t]));
+    for (const t of delta.tasks ?? []) {
+        const old = byId.get(t.id);
+        if (!old || !t.v || !old.v || old.v !== t.v) byId.set(t.id, t);
+    }
+    const tasks: KanbanTask[] = [...byId.values()].sort((a, b) => b.updated_at - a.updated_at);
+    const { partial: _partial, page: _page, ...rest } = delta;
+    return {
+        ...rest,
+        tasks,
+        stamp: delta.page === "finished" ? prev.stamp : delta.stamp,
+        finished_more: delta.finished_more ?? prev.finished_more,
+    };
+}
 
 async function read(): Promise<void> {
     if (inflight) {
@@ -60,8 +85,11 @@ async function read(): Promise<void> {
     inflight = true;
     lastStart = Date.now();
     try {
-        const board = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all" });
+        const since = latest?.stamp ?? 0;
+        const answer = await RpcApi.KanbanListCommand(TabRpcClient, since > 0 ? { board: "all", since } : { board: "all" });
+        const board = latest && answer.partial ? mergeBoard(latest, answer) : answer;
         latest = board;
+        setFinishedMore(board.finished_more === true);
         publishBoardTasks(board);
         for (const f of [...followers]) f.onBoard(board);
     } catch (err) {
@@ -114,6 +142,36 @@ export function readBoardNow(): Promise<void> {
     if (timer) clearTimeout(timer);
     timer = null;
     return read();
+}
+
+/** Whether older finished tasks can be paged in (the full list excluded them, or a page has more). */
+export const hasOlderFinished = finishedMore;
+
+/** Ask for the next page of finished tasks older than the oldest one held. Keeps the revision so the next incremental
+ *  read still sees changes that happened while the page was on its way. */
+export async function loadOlderFinished(limit = 50): Promise<void> {
+    if (!latest || loadingOlder) return;
+    const finished = latest.tasks.filter((t) => isFinishedState(t.state));
+    const oldest = finished.reduce((min, t) => Math.min(min, t.updated_at), Number.POSITIVE_INFINITY);
+    const before = Number.isFinite(oldest) ? oldest : latest.now - 7 * 24 * 60 * 60 * 1000;
+    loadingOlder = true;
+    try {
+        const answer = await RpcApi.KanbanListCommand(TabRpcClient, {
+            board: "all",
+            finished_before: before,
+            finished_limit: limit,
+        });
+        if (!latest) return;
+        const board = answer.partial ? mergeBoard(latest, answer) : answer;
+        latest = board;
+        setFinishedMore(answer.finished_more === true);
+        publishBoardTasks(board);
+        for (const f of [...followers]) f.onBoard(board);
+    } catch (err) {
+        for (const f of [...followers]) f.onError?.(err);
+    } finally {
+        loadingOlder = false;
+    }
 }
 
 /** A poll's turn: skipped while the window is away, and while it is only watched unless that many times the period has passed. */
@@ -189,4 +247,6 @@ export function resetBoardFollowing(): void {
     inflight = again = stale = false;
     lastDone = lastStart = burstStart = 0;
     latest = null;
+    loadingOlder = false;
+    setFinishedMore(false);
 }

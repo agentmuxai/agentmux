@@ -425,6 +425,123 @@ impl Store {
         Ok(out)
     }
 
+    /// The rows changed at or since `since_ms` (by queue or card update), among the tasks the list shows, and the
+    /// newest update time read under the same connection lock so an incremental read cannot skip a concurrent write.
+    pub fn work_board_list_since_in(
+        &self,
+        board_id: Option<&str>,
+        finished_since_ms: i64,
+        since_ms: i64,
+        limit: usize,
+        now_ms: i64,
+    ) -> Result<(Vec<BoardTask>, i64), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        number_unboarded(&conn)?;
+        let mut stmt =
+            conn.prepare("SELECT id FROM db_work_queue WHERE id NOT IN (SELECT work_id FROM db_work_cards) ORDER BY created_at")?;
+        let missing = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        for id in &missing {
+            ensure_card(&conn, id, now_ms)?;
+        }
+        let sql = format!(
+            "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+              WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
+                AND (q.updated_at >= ?4 OR c.updated_at >= ?4)
+                AND (?3 = '' OR c.board_id = ?3)
+              ORDER BY q.updated_at DESC
+              LIMIT ?2",
+            q = q_cols(),
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![finished_since_ms, limit as i64, board_id.unwrap_or(""), since_ms], |r| {
+            Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        attach_boards(&conn, &mut out)?;
+        attach_after(&conn, &mut out)?;
+        super::work_prs::attach_prs(&conn, &mut out)?;
+        super::work_card_prs::attach_card_prs(&conn, &mut out)?;
+        super::work_media::attach_media(&conn, &mut out)?;
+        super::work_spend::attach_tokens(&conn, &mut out)?;
+        let q: i64 = conn.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_queue", [], |r| r.get(0))?;
+        let c: i64 = conn.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_cards", [], |r| r.get(0))?;
+        Ok((out, q.max(c)))
+    }
+
+    /// Finished tasks (done, cancelled, failed) last changed before `before_ms`, newest first, at most `limit`; the
+    /// bool says whether older finished tasks remain after this page.
+    pub fn work_board_finished_before(
+        &self,
+        board_id: Option<&str>,
+        before_ms: i64,
+        limit: usize,
+        now_ms: i64,
+    ) -> Result<(Vec<BoardTask>, bool), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        number_unboarded(&conn)?;
+        let mut stmt =
+            conn.prepare("SELECT id FROM db_work_queue WHERE id NOT IN (SELECT work_id FROM db_work_cards) ORDER BY created_at")?;
+        let missing = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        for id in &missing {
+            ensure_card(&conn, id, now_ms)?;
+        }
+        let sql = format!(
+            "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+              WHERE q.state IN ('{done}', '{cancelled}', '{failed}')
+                AND q.updated_at < ?1
+                AND (?3 = '' OR c.board_id = ?3)
+              ORDER BY q.updated_at DESC
+              LIMIT ?2",
+            q = q_cols(),
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![before_ms, (limit + 1) as i64, board_id.unwrap_or("")], |r| {
+            Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        let more = out.len() > limit;
+        out.truncate(limit);
+        attach_boards(&conn, &mut out)?;
+        attach_after(&conn, &mut out)?;
+        super::work_prs::attach_prs(&conn, &mut out)?;
+        super::work_card_prs::attach_card_prs(&conn, &mut out)?;
+        super::work_media::attach_media(&conn, &mut out)?;
+        super::work_spend::attach_tokens(&conn, &mut out)?;
+        Ok((out, more))
+    }
+
+    /// Whether any finished task last changed before `before_ms` (for the "show older" control).
+    pub fn work_board_has_finished_before(&self, board_id: Option<&str>, before_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = format!(
+            "SELECT EXISTS(
+                SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+                WHERE q.state IN ('{done}', '{cancelled}', '{failed}')
+                  AND q.updated_at < ?1
+                  AND (?2 = '' OR c.board_id = ?2)
+             )",
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let found: i64 = conn.query_row(&sql, params![before_ms, board_id.unwrap_or("")], |r| r.get(0))?;
+        Ok(found != 0)
+    }
+
     /// Every task held under a lease (state `claimed`), with its card, on every board and with no row limit: who holds
     /// what, for the quiet watch. Without the board's attachments (after, PR, media), which it does not read.
     pub fn work_claimed_list(&self, now_ms: i64) -> Result<Vec<BoardTask>, StoreError> {

@@ -318,10 +318,44 @@ fn versioned(mut v: Value) -> Value {
     v
 }
 
+/// The tasks one `kanban.list` answers with: a finished page, a delta since a stamp, or the initial board; with the
+/// stamp, whether the answer is partial/a page, and whether older finished tasks can be paged in.
+#[allow(clippy::too_many_arguments)]
+fn list_tasks(
+    work: &crate::backend::storage::store::Store,
+    scope_id: Option<&str>,
+    cutoff: i64,
+    limit: usize,
+    since: Option<i64>,
+    finished_before: Option<i64>,
+    finished_limit: usize,
+    now: i64,
+) -> Result<(Vec<BoardTask>, i64, bool, bool, Option<bool>), String> {
+    if let Some(before) = finished_before {
+        let (rows, more) = work.work_board_finished_before(scope_id, before, finished_limit, now).map_err(|e| e.to_string())?;
+        return Ok((rows, work.work_board_stamp().unwrap_or(0), true, true, Some(more)));
+    }
+    if let Some(since_ms) = since {
+        let (rows, stamp) = work
+            .work_board_list_since_in(scope_id, cutoff, since_ms, limit, now)
+            .map_err(|e| e.to_string())?;
+        return Ok((rows, stamp, true, false, None));
+    }
+    let stamp = work.work_board_stamp().unwrap_or(0);
+    let rows = work.work_board_list_in(scope_id, cutoff, limit, now).map_err(|e| e.to_string())?;
+    let more = work.work_board_has_finished_before(scope_id, cutoff).unwrap_or(false);
+    Ok((rows, stamp, false, false, Some(more)))
+}
+
 async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     let regs = state.reactive_handler.list_agents();
     // One board's tasks: the one named, else the default board's. `all` is every board.
     let board_key = data.get("board").and_then(Value::as_str).map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
+    // Incremental read: only rows changed at or since this stamp. A finished page: done/cancelled/failed tasks older
+    // than `finished_before`, newest first. Without either: the initial board (open tasks + the finished window).
+    let since = data.get("since").and_then(Value::as_i64).filter(|s| *s > 0);
+    let finished_before = data.get("finished_before").and_then(Value::as_i64);
+    let finished_limit = data.get("finished_limit").and_then(Value::as_u64).map(|n| n.clamp(1, 200) as usize).unwrap_or(50);
     // The board is in the work store; an agent's accounts (below) are in the identity store.
     let (work, identity) = (state.work_store.clone(), state.identity_store.clone());
     let (mstore, id_store) = (state.mstore.clone(), state.id_store.clone());
@@ -335,15 +369,15 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         // The limit is for one board; every board's answer is as long as the boards need, so a busy board
         // does not push another's open tasks out of the counts.
         let limit = if scope.is_some() { LIST_LIMIT } else { LIST_LIMIT * boards.len().clamp(1, 8) };
-        let mut tasks = work
-            .work_board_list_in(scope.as_ref().map(|b| b.id.as_str()), now - FINISHED_WINDOW_MS, limit, now)
-            .map_err(|e| e.to_string())?;
+        let cutoff = now - FINISHED_WINDOW_MS;
+        let scope_id = scope.as_ref().map(|b| b.id.as_str());
+        let (mut tasks, stamp, partial, page, finished_more) =
+            list_tasks(&work, scope_id, cutoff, limit, since, finished_before, finished_limit, now)?;
         for t in &mut tasks {
             fill_media_paths(t);
         }
         super::kanban_tokens::mark_not_measured(&work, &mstore, &id_store, &mut tasks);
         let accepts = work.work_delegate_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
-        let stamp = work.work_board_stamp().unwrap_or(0);
         let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::current_state(&mstore, &r.block_id)).collect();
         // Only a holder's matters, and only when it is limited or signed out.
         let unavailable: Vec<Option<Value>> = regs
@@ -391,6 +425,8 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
             "tasks": tasks_json, "agents": agents, "agent_colors": agent_colors, "stamp": stamp, "now": now,
             "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(&work, b)).collect::<Vec<_>>(), "board": scope.as_ref().map(|b| b.slug.clone()).unwrap_or_else(|| "all".into()),
             "default_board": default_board,
+            "partial": partial, "page": if page { Some("finished") } else { None },
+            "finished_more": finished_more,
         })))
     })
     .await
@@ -911,6 +947,65 @@ mod tests {
         assert_eq!(task_of(&state, &id).await["v"], v, "the same row, the same version");
         act(&state, json!({"action": "edit", "id": id, "title": "Second title"})).await.unwrap();
         assert_ne!(task_of(&state, &id).await["v"], v, "a changed row, a new version");
+    }
+
+    #[tokio::test]
+    async fn a_list_since_the_stamp_returns_only_rows_changed_since_then() {
+        let state = test_state();
+        let first = act(&state, json!({"action": "create", "title": "First", "payload": "do it"})).await.unwrap();
+        let second = act(&state, json!({"action": "create", "title": "Second", "payload": "do it"})).await.unwrap();
+        let (a, b) = (first["id"].as_str().unwrap().to_string(), second["id"].as_str().unwrap().to_string());
+        {
+            let conn = state.work_store.conn().lock().unwrap();
+            for (id, at) in [(&a, 1_000i64), (&b, 900i64)] {
+                conn.execute("UPDATE db_work_queue SET updated_at = ?2 WHERE id = ?1", rusqlite::params![id, at]).unwrap();
+                conn.execute("UPDATE db_work_cards SET updated_at = ?2 WHERE work_id = ?1", rusqlite::params![id, at]).unwrap();
+            }
+        }
+        let first_read = list(&state, &json!({})).await.unwrap();
+        assert_eq!(first_read["stamp"].as_i64(), Some(1_000));
+        assert_eq!(first_read["partial"].as_bool(), Some(false));
+        act(&state, json!({"action": "edit", "id": a, "title": "Changed"})).await.unwrap();
+        let delta = list(&state, &json!({"since": 1_000})).await.unwrap();
+        assert_eq!(delta["partial"].as_bool(), Some(true));
+        let ids: Vec<&str> = delta["tasks"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
+        assert!(ids.contains(&a.as_str()), "the changed task is in the delta: {ids:?}");
+        assert!(!ids.contains(&b.as_str()), "an unchanged task is not: {ids:?}");
+        assert!(delta["stamp"].as_i64().unwrap() > 1_000);
+    }
+
+    #[tokio::test]
+    async fn the_first_list_leaves_old_finished_tasks_out_and_a_finished_page_brings_them_back() {
+        let state = test_state();
+        let now = now_ms();
+        let cutoff = now - FINISHED_WINDOW_MS;
+        let one = act(&state, json!({"action": "create", "title": "Older done", "payload": "do it"})).await.unwrap();
+        let two = act(&state, json!({"action": "create", "title": "Oldest done", "payload": "do it"})).await.unwrap();
+        let (a, b) = (one["id"].as_str().unwrap().to_string(), two["id"].as_str().unwrap().to_string());
+        {
+            let conn = state.work_store.conn().lock().unwrap();
+            for (id, at) in [(&a, cutoff - 10_000), (&b, cutoff - 20_000)] {
+                conn.execute(
+                    "UPDATE db_work_queue SET state = 'done', updated_at = ?2 WHERE id = ?1",
+                    rusqlite::params![id, at],
+                )
+                .unwrap();
+                conn.execute("UPDATE db_work_cards SET updated_at = ?2 WHERE work_id = ?1", rusqlite::params![id, at]).unwrap();
+            }
+        }
+        let full = list(&state, &json!({})).await.unwrap();
+        assert_eq!(full["finished_more"].as_bool(), Some(true));
+        let full_ids: Vec<&str> = full["tasks"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
+        assert!(!full_ids.contains(&a.as_str()) && !full_ids.contains(&b.as_str()), "old finished tasks are left out: {full_ids:?}");
+
+        let page = list(&state, &json!({"finished_before": cutoff, "finished_limit": 1})).await.unwrap();
+        assert_eq!((page["partial"].as_bool(), page["page"].as_str(), page["finished_more"].as_bool()), (Some(true), Some("finished"), Some(true)));
+        let page_ids: Vec<&str> = page["tasks"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
+        assert_eq!(page_ids, vec![a.as_str()], "newest old finished first");
+        let next = list(&state, &json!({"finished_before": cutoff - 10_000, "finished_limit": 1})).await.unwrap();
+        let next_ids: Vec<&str> = next["tasks"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
+        assert_eq!(next_ids, vec![b.as_str()]);
+        assert_eq!(next["finished_more"].as_bool(), Some(false));
     }
 
     #[test]
