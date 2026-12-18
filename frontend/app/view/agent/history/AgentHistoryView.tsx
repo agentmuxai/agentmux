@@ -46,7 +46,7 @@ import { createHistoryReader, type AgentHistoryViewProps } from "./history-reade
 import { HistoryNavigator } from "./HistoryNavigator";
 import { t } from "@/app/i18n/i18n";
 
-export { HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS, type AgentHistoryViewProps } from "./history-reader-state";
+export { HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS } from "./history-reader-state";
 
 /**
  * The reader is a shared state object (history-reader-state.ts) and a run of hook groups that act on

@@ -105,7 +105,7 @@ export function windowLabel(w: Pick<WindowInfo, "url" | "title">): string {
     return title.length > LABEL_MAX ? `${title.slice(0, LABEL_MAX - 1)}…` : title;
 }
 
-export type Modifiers = { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
+type Modifiers = { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
 
 /** CDP's modifier bits: Alt 1, Ctrl 2, Meta 4, Shift 8. */
 export function modifiers(e: Modifiers): number {

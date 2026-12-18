@@ -54,7 +54,7 @@ export interface UseTurnLifecycleOptions {
     addNodeId: (id: string) => void;
 }
 
-export interface UseTurnLifecycleResult {
+interface UseTurnLifecycleResult {
     finalizeTurn: (stats: SessionStats | null) => void;
 }
 

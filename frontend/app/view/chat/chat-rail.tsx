@@ -27,7 +27,7 @@ function sectionConversations(all: readonly ChatConversation[], kinds: readonly 
         .sort((a, b) => b.last_message_at - a.last_message_at || a.name.localeCompare(b.name));
 }
 
-export interface ChatRailProps {
+interface ChatRailProps {
     conversations: readonly ChatConversation[];
     selected: string | null;
     onSelect: (id: string) => void;

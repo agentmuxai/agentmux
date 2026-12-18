@@ -31,7 +31,7 @@ import type { StreamFlushQueue } from "../stream-flush-queue";
 /** How long a delivered held message may wait for its acceptance event before the pane settles it itself. */
 export const SETTLE_WITHOUT_EVENT_MS = 15_000;
 
-export interface UsePendingMessageAcceptanceOptions {
+interface UsePendingMessageAcceptanceOptions {
     blockId: string;
     model: AgentPaneModel;
     pendingMessages?: Accessor<PendingMessage[]>;

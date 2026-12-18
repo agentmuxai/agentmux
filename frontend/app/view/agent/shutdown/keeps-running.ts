@@ -20,7 +20,6 @@ export function agentsKeepRunning(): boolean {
     return keepsRunningSetting((settingsAtom() as Record<string, unknown>)[SETTING_ALWAYS_AVAILABLE]);
 }
 
-export type { ParkedAgent } from "./keeps-running-toast";
 import type { ParkedAgent } from "./keeps-running-toast";
 
 /**

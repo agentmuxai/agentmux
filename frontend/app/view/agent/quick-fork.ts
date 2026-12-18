@@ -61,7 +61,7 @@ export const FORK_NO_HISTORY_FALLBACK_META_KEY = "quickfork:noHistoryFallback";
  * caller of this module, so importing its class type back here would be a
  * cycle — and it keeps this unit-testable against a plain mock object.
  */
-export interface QuickForkModel {
+interface QuickForkModel {
     blockId: string;
     launchAgentDefinition: (
         agent: AgentDefinition,

@@ -19,7 +19,7 @@ export interface PrereqProbe {
     version?: string | null;
 }
 
-export type PrereqShortfall = { kind: "missing" } | { kind: "too-old"; found: string; min: string };
+type PrereqShortfall = { kind: "missing" } | { kind: "too-old"; found: string; min: string };
 
 /** Whether `req` needs a (re)probe given what's cached for its tool. A cached
  *  path-only answer isn't enough once some provider needs the version. */

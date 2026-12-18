@@ -16,7 +16,7 @@
 const MAX_COLUMNS = 12;
 const MAX_ROWS = 200;
 
-export interface RecordTableData {
+interface RecordTableData {
     columns: string[];
     rows: ReadonlyArray<Record<string, unknown>>;
     /** Rows dropped beyond MAX_ROWS. */

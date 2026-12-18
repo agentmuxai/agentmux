@@ -21,7 +21,7 @@ import type { MuxEventPayloads } from "@/app/store/mps-events.generated";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 
 /** The RPC calls and draft plumbing one catalog needs from the shared model. */
-export interface CatalogAdapter<Item extends { id: string; bound_count: number }, Draft extends { name: string }, Row extends { id: string }> {
+interface CatalogAdapter<Item extends { id: string; bound_count: number }, Draft extends { name: string }, Row extends { id: string }> {
     /** The cross-window event that refreshes the catalog (`mcp:changed`, `skills:changed`). */
     changedEvent: keyof MuxEventPayloads;
     /** Prefix of the load-failure message (`Failed to load …`). */

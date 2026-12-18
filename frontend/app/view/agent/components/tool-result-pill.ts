@@ -13,7 +13,7 @@ import type { ToolNode } from "../../../agent-model/types";
 import { TOOL_STATUS } from "../../../agent-model/tool-status";
 import { toolPill } from "../../../agent-model/tool-descriptors";
 
-export interface ResultPill {
+interface ResultPill {
     label: string;
     variant: string;
 }

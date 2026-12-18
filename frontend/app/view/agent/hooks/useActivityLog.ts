@@ -32,7 +32,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import type { LogLine } from "../../../agent-model/types";
 
-export interface UseActivityLog {
+interface UseActivityLog {
     lines: Accessor<LogLine[]>;
     append: (tag: string, text: string, level?: "info" | "error" | "warn") => void;
     clear: () => void;

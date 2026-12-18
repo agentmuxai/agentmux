@@ -18,7 +18,7 @@ import { srvList } from "./atlas-srv";
 
 const TICK_MS = 500;
 
-export interface AtlasFlows {
+interface AtlasFlows {
     /** The lines to draw now. */
     flows: Accessor<readonly AtlasFlow[]>;
 }

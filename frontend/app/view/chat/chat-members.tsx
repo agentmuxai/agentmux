@@ -15,7 +15,7 @@ import { principalKeyOf, type ChatConversation, type ChatMember, type ChatPerson
 import { MemberPicker } from "./chat-picker";
 import { chatSelf } from "./chat-store";
 
-export interface ChatMembersProps {
+interface ChatMembersProps {
     conversation: ChatConversation;
     onClose: () => void;
 }

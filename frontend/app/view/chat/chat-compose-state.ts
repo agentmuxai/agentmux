@@ -12,7 +12,7 @@ export interface ComposeTarget {
     message: ChatMessage;
 }
 
-export type RowPanel = "delete" | "react";
+type RowPanel = "delete" | "react";
 
 const [targets, setTargets] = createSignal<Record<string, ComposeTarget>>({});
 const [panel, setPanel] = createSignal<{ id: string; what: RowPanel } | null>(null);
@@ -50,7 +50,7 @@ export function setActionError(id: string, reason: string | null): void {
     });
 }
 
-export interface MessageActions {
+interface MessageActions {
     reply: boolean;
     react: boolean;
     edit: boolean;

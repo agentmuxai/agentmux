@@ -23,7 +23,7 @@ import { onCleanup, onMount } from "solid-js";
 import { isModKey } from "@/util/platformutil";
 import { onPaneKeyDown } from "@/util/pane-keydown";
 
-export interface UseAgentKeyboardOptions {
+interface UseAgentKeyboardOptions {
     blockId: string;
     /** Called on Ctrl+F when this pane is focused. */
     onToggleSearch: () => void;

@@ -73,7 +73,7 @@ function cutLabel(label: string): string {
     return label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX - 1)}…` : label;
 }
 
-export interface UseAgentUnavailableOptions {
+interface UseAgentUnavailableOptions {
     blockId: string;
     /** The agent definition's id (`agent.start` takes it). */
     agentId: string;

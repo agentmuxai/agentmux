@@ -24,7 +24,7 @@ export const AGING_DAYS = 30;
 /** A claim this old turns the Free tag neutral: "Not re-checked since ...". */
 export const STALE_DAYS = 90;
 
-export type Freshness = "fresh" | "aging" | "stale";
+type Freshness = "fresh" | "aging" | "stale";
 
 export interface CheckedNote {
     /** The oldest `verifiedOn` among the claims the tag rests on. */

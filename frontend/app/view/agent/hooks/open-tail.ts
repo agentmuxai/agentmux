@@ -31,7 +31,7 @@ export const OPEN_TAIL_BYTES = 64 * 1024;
 /** A transcript this large (srv's `WHOLE_FILE_REFUSE_BYTES`) cannot be opened the usual way: its first screen is all there is. */
 export const HUGE_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 
-export interface OpenTailRequest {
+interface OpenTailRequest {
     block_id: string;
     filename: "output";
     /** With it, the agent's snapshot comes back in `snapshot`. */
@@ -69,7 +69,7 @@ export interface OpenTailResult {
 }
 
 /** An open tail with the line positions the pane needs, checked. */
-export interface OpenTail extends OpenTailResult {
+interface OpenTail extends OpenTailResult {
     stream: string;
     gen: string;
     start_line: number;

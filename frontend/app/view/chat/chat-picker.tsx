@@ -11,7 +11,7 @@ import { t } from "@/app/i18n/i18n";
 import type { Candidate } from "./chat-conversations";
 import { principalKeyOf } from "./chat-model";
 
-export interface MemberPickerProps {
+interface MemberPickerProps {
     candidates: readonly Candidate[];
     /** Keys (`kind:id`) of those picked. */
     picked: ReadonlySet<string>;

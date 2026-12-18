@@ -62,7 +62,7 @@ import { MOS } from "@/app/store/global";
 import type { TurnPhase } from "@/app/store/agent-pane-state/types";
 import { META_TITLE } from "@/app/store/meta-keys";
 
-export interface UseAgentActivitySummaryOptions {
+interface UseAgentActivitySummaryOptions {
     blockId: string;
     turnPhase: Accessor<TurnPhase>;
     getRootWidth: () => number | undefined;

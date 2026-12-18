@@ -324,7 +324,7 @@ export function buildMemoryReinjectionNodeFromReplay(
     };
 }
 
-export interface BuildMemoryReinjectionNodeOptions {
+interface BuildMemoryReinjectionNodeOptions {
     /** The triggering frame's own `timestamp` field: the node's time, and its id without a `boundaryUuid`. */
     frameTimestamp: string | null;
     /** The compaction boundary's `uuid` — the node id when present, see memoryReinjectionNodeId. */

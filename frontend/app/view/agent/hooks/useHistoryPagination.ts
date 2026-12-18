@@ -49,7 +49,7 @@ import { linesBytes, planFill, runHistoryFill } from "./history-fill";
 import { HUGE_TRANSCRIPT_BYTES, OPEN_TAIL_BYTES, readOpenTail, startsAtTurn, type OpenTailResult } from "./open-tail";
 import type { RemotePage, RemotePaneSource } from "../remote-pane-source";
 
-export interface UseHistoryPaginationOptions {
+interface UseHistoryPaginationOptions {
     blockId: string;
     /**
      * Per-pane model handle returned by `registerPane`. Threaded in so
@@ -138,7 +138,7 @@ export interface UseHistoryPaginationOptions {
     remote?: RemotePaneSource;
 }
 
-export interface UseHistoryPagination {
+interface UseHistoryPagination {
     historyOffset: Accessor<number>;
     historyTotal: Accessor<number>;
     loadingOlder: Accessor<boolean>;

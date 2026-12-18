@@ -13,7 +13,7 @@ import { CHAT_MAX_BODY, principalKeyOf, type ChatAttachmentRef, type ChatChanged
 /** How many messages one read returns, newest page first. */
 export const CHAT_PAGE = 50;
 
-export type ChatStatus = "unavailable" | "loading" | "ready" | "error";
+type ChatStatus = "unavailable" | "loading" | "ready" | "error";
 
 const [conversations, setConversations] = createSignal<ChatConversation[]>([]);
 const [status, setStatus] = createSignal<ChatStatus>("unavailable");
@@ -243,7 +243,7 @@ export async function searchConversation(conversation: string, query: string, be
 }
 
 /** The message a search just showed, for the timeline to scroll to and mark for a moment. */
-export interface ChatJump {
+interface ChatJump {
     conversation: string;
     id: string;
     /** Counts up, so asking for the same message again is a new jump. */

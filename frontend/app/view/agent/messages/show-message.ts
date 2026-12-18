@@ -28,7 +28,7 @@ export interface ShowMessageDeps {
 }
 
 /** Where the message was shown: in the panel, or as a row of the conversation. */
-export type ShownIn = "panel" | "row";
+type ShownIn = "panel" | "row";
 
 export function showMessage(nodeId: string, d: ShowMessageDeps): ShownIn {
     const node = d.nodes().find((n) => n.id === nodeId);

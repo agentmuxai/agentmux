@@ -11,7 +11,7 @@
 import freeRoutes from "./free-route-models.json";
 import type { AccessClaim } from "./provider-access";
 
-export interface FreeRouteAccess {
+interface FreeRouteAccess {
     lead: string;
     models: AccessClaim;
     how: string;

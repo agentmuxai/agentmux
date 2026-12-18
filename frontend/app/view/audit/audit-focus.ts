@@ -19,7 +19,7 @@ const FOCUS_MS = 4000;
 const AWAIT_MS = 5000;
 
 /** A row asked for: the sound the status bar played, or a message the Messages panel holds. */
-export interface RowAsk {
+interface RowAsk {
     /** When it was asked: the same row asked for again is a new ask. */
     asked: number;
     /** When the row was written, about: the list is paged back until it reaches past this. */

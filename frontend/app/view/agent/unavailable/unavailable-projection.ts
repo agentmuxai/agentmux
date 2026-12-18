@@ -18,7 +18,7 @@ import { type AgentUnavailable, formatResetTime } from "@/app/store/agent-unavai
 import { inLabel } from "../failure/failure-verdict";
 import { windowWords } from "./agent-unavailable";
 
-export interface UnavailableProjection {
+interface UnavailableProjection {
     /** The chip's short words, such as `Out of quota · until Sun 7 PM`. */
     chip: string;
     /** The row's one line, such as `Out of quota until Sun 7 PM`. */
