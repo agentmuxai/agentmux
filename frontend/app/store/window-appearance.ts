@@ -25,7 +25,6 @@ import { beginThemeClick, type ThemeTiming } from "@/perf/theme-timing";
 import { afterPaint } from "@/perf/instant-path";
 import { getObjectValue, makeORef } from "./mos";
 import { applyThemeAttrs } from "./theme-scope";
-import { applyThemeTokenScope } from "@/app/themes/theme-token-scope";
 import { ObjectService, WindowService } from "./services";
 import { activeTabId, muxWindow, windowId } from "./window-identity";
 
@@ -138,7 +137,6 @@ function writeDocumentTheme(theme: string): void {
     if (!root) return;
     if (root.getAttribute("data-skin") !== "omarchy") root.setAttribute("data-skin", "omarchy");
     applyThemeAttrs(root, theme, isLightTheme(theme));
-    applyThemeTokenScope(theme);
     appliedTheme = theme;
 }
 

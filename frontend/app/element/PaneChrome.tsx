@@ -20,7 +20,7 @@
 
 import { Show, createEffect, createMemo, type JSX } from "solid-js";
 import { resolveBackdrop, supportsBackdrop } from "@/app/backdrop/meta";
-import { getPaneScope, identityInPane, mirrorScopeVars } from "@/app/backdrop/scope";
+import { getPaneScope, identityInPane } from "@/app/backdrop/scope";
 import { useBackdropSuppressed } from "@/app/backdrop/usePaneBackdrop";
 import { UnseenTurnsDot } from "@/app/block/UnseenTurnsDot";
 import { computeFocusRingBorderColor } from "@/app/block/blockframe";
@@ -257,11 +257,7 @@ export function renderPaneChromeShell(nodeModel: NodeModel, content: JSX.Element
             }}
             // The pane's backdrop, when its tab in front has one: the header, the tab strip and the progress slot sit
             // outside the block's own frame, so they take its colours here (spec §6, the header and tab pills).
-            style={{
-                "--pane-ring-color": look.ringBorderColor(),
-                "--pane-remote-color": look.remoteColor(),
-                ...(scope() ? mirrorScopeVars(scope()!) : {}),
-            }}
+            style={{ "--pane-ring-color": look.ringBorderColor(), "--pane-remote-color": look.remoteColor(), ...scope() }}
             data-backdrop={scope() ? "" : undefined}
             data-blockid={s.activeBlockId()}
             data-file-drop={dropState()?.state}

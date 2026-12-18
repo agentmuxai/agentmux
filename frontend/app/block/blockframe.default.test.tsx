@@ -266,7 +266,6 @@ describe("the backdrop", () => {
         expect(style(t.view.container).getPropertyValue("--term-green")).toBe("");
         expect(style(t.view.container).getPropertyValue("--surface")).toBe("");
         expect(style(t.view.container).getPropertyValue("--main-text-color")).toBe("");
-        expect(style(t.view.container).getPropertyValue("--lx-main-text-color")).toBe("");
     });
 
     it("a built-in in the pane's meta puts its surface, ink and the re-pointed tokens on the frame, named by its id", () => {
@@ -275,9 +274,6 @@ describe("the backdrop", () => {
         expect(el.getAttribute("data-backdrop")).toBe("builtin:teal");
         expect(el.style.getPropertyValue("--surface")).toMatch(/^#[0-9a-f]{6}$/);
         expect(el.style.getPropertyValue("--main-text-color")).toBe("var(--ink-text)");
-        // The theme tokens are non-inherited: the shadow carries the pane's colours down its subtree.
-        expect(el.style.getPropertyValue("--lx-surface")).toBe(el.style.getPropertyValue("--surface"));
-        expect(el.style.getPropertyValue("--lx-main-text-color")).toBe("var(--ink-text)");
         expect(el.style.getPropertyValue("--block-agent-color")).not.toBe("");
         // The transcript's terminal palette is set again on the pane when the theme gives one.
         resetThemeAnsi();

@@ -142,31 +142,14 @@ trace) — runs at idle time (`frontend/perf/idle.ts`: `requestIdleCallback` wit
 a task), not inside `markWindowThemeSettled`. Other non-visible work in the settle callback (the persistence
 write, widget theme messages) was already after the frame or a task.
 
-What drove the remaining first-recalc cost: the theme variables were CSS custom properties declared on the root
-— 478 on `:root` (`theme.scss`), the palette tokens on `[data-theme="…"]` (`themes/omarchy/_generated.scss`)
-and the shape tokens on `:root[data-skin="omarchy"]` (`_skin.scss`). No universal selector was involved; the
-whole displayed subtree recalculated because custom properties inherit, so changing `data-theme` changed an
-inherited computed value on every descendant even where no rule used one of them.
-
-The theme-dependent tokens are now scoped to their consumers. At startup (before the first render, and before any
-startup card) `frontend/app/themes/theme-token-scope.ts` reads the document's own stylesheets, registers every
-theme-dependent token as non-inherited (`CSS.registerProperty({ syntax: "*", inherits: false })`) and builds one
-prepended stylesheet (`#am-theme-token-scope`) from the rules that read them: each consuming selector gets the
-tokens its declarations use, so a palette change only invalidates the elements whose own rules consume the
-tokens. The pure planning half (`theme-scope-model.ts`) resolves every token's value per theme while leaving
-runtime variables such as `--window-opacity` symbolic, and preserves local token scopes — a pane's backdrop
-scope, the inverse-toast surfaces and PDF.js's own `--highlight-bg-color` — by giving them inherited `--lx-*`
-shadows and reading `var(--lx-<token>, <theme value>)`. Inline `var()` styles and SVG `fill`/`stroke` attributes
-get a matching attribute rule; keyframes link their tokens to the selector that animates them; CodeMirror's
-runtime style module is picked up by a stylesheet observer when it is injected (its extension is cached per
-polarity). Backdrop scopes mirror their inline tokens as `--lx-*` (`mirrorScopeVars`), the app's `window:bgcolor`
-override mirrors `--main-bg-color` on the body, and `Web Animations` pulse keyframes read the accent from the
-theme table. The root declarations stay, so the JS token table, root computed-style reads and raw-SCSS layout
-tests keep their values. Phase A swaps the stylesheet text for the chosen theme in the same task as the
-attributes; the component SCSS is unchanged. `theme-scope.layout.test.ts` pins computed-style equality against
-the inherited baseline in a real browser across a dark, a light and a second dark theme, a backdrop pane with an
-inverse toast, an inline style, an SVG attribute, pseudo-elements, local tokens, keyframes, the opacity variable
-and the body override.
+What drives the remaining first-recalc cost: the theme variables are CSS custom properties declared on the root —
+478 on `:root` (`theme.scss`), 88 per palette on `[data-theme="…"]` (`themes/omarchy/_generated.scss`) and the
+shape tokens on `:root[data-skin="omarchy"]` (`_skin.scss`). No universal selector is involved; the whole
+displayed subtree recalculates because custom properties inherit, so changing `data-theme` changes an inherited
+computed value on every descendant even where a rule uses none of them. Scoping the tokens to only the elements
+that use them would mean replacing inherited custom properties with per-theme selector rules on each consuming
+property across component SCSS (or per-pane theme scopes, which still restyle every visible pane); that is not a
+local change and is left as its own follow-up.
 
 ### 4.9 Edge cases
 
@@ -287,3 +270,24 @@ Same testbed dev build, dev home and panes, agents idle (no streaming), CDP clic
 First themed frame is press to the frame two animation frames after the `data-theme` write; time to settle is press until `settledWindowTheme` equals the new theme and the JS surfaces are settled (0 clicks unsettled). One flip trace: pointerdown → write 6 ms; the click task is 66 ms with one `UpdateLayoutTree` of 59 ms (before: 136 ms then 145 ms across two tasks); first Paint at +71 ms; the after-paint callback is 5 ms; the uPlot `_commit` runs 4 ms in a `FireIdleCallback` (`frontend/perf/idle.ts`, `requestIdleCallback` timeout) at +213 ms; a tail of ~10 `UpdateLayoutTree` tasks (8–27 ms each, +81 to +239 ms) and a `transitionend` at +262 ms look like existing CSS colour transitions, and are after the first themed frame and after JS settle. Layouts per click rose 10 → 18 and recalcs fell 21 → 18.
 
 Caveats: this is the idle control, not the streaming case (streaming added ~25–30% in the previous control); one trace; dev unminified build; the first-frame time is two animation frames after the write, not a compositor timestamp (the trace's first Paint at +71 ms agrees); the widget pane was still an unapproved placeholder.
+
+### Scoped theme tokens (PR #10358, reverted)
+
+PR #10358 (`9f5cce4edd`) registered the changing theme tokens non-inherited and built a per-theme
+`#am-theme-token-scope` stylesheet of consumer rules. Measured on a Windows dev build served by `task dev`,
+same isolated dev home with one tab of six seeded agent panes, ten logo-menu theme clicks per arm (alternating
+light and dark), CDP `devtools.timeline` trace:
+
+| | Before (parent `002cd670e9`) | After #10358 (`9f5cce4edd`) |
+|---|---|---|
+| `UpdateLayoutTree` sum per click, median / p95 | 203 / 216 ms | 264–292 / 276–298 ms (two runs) |
+| Largest `UpdateLayoutTree` event, median | 94 ms | 134–150 ms |
+| Click → first themed frame, median / p95 | 189 / 224 ms | 254–286 / 284–302 ms |
+| Press → `data-theme` write, median | 13.6 ms | 14.1 ms |
+| Elements in the main recalc | 5,588 | 9,836–10,623 |
+
+The regression came from rebuilding and replacing the ~125 KB generated stylesheet text on every click:
+the stylesheet change invalidated and re-matched more elements than the inherited root token change had.
+PR #10358 was reverted (revert of `9f5cce4edd`), restoring the inherited token baseline above; the follow-up
+work for §4.8 is to prebuild each theme's sheet once and switch between them without rewriting stylesheet
+text or adding rules per click.

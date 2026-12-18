@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type JSX } from "solid-js";
-import { getPaneScope, mirrorScopeVars } from "./scope";
+import { getPaneScope } from "./scope";
 
 /**
  * The element a pane's backdrop properties sit on (spec §7.4): a div that carries the block's scope as inline custom
@@ -13,7 +13,7 @@ import { getPaneScope, mirrorScopeVars } from "./scope";
 export function PaneScope(props: { blockId: string; children?: JSX.Element }): JSX.Element {
     const vars = getPaneScope(props.blockId);
     return (
-        <div class="pane-scope" data-backdrop={vars() ? "" : undefined} style={vars() ? mirrorScopeVars(vars()!) : undefined}>
+        <div class="pane-scope" data-backdrop={vars() ? "" : undefined} style={vars() ?? {}}>
             {props.children}
         </div>
     );
