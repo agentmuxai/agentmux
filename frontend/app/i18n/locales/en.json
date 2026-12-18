@@ -8447,6 +8447,7 @@
     "palette.group.tab": "tab",
     "palette.group.pane": "pane",
     "palette.group.view": "view",
+    "palette.group.settings": "settings",
     "palette.group.app": "app",
     "palette.group.help": "help",
     "palette.group.agent": "agent",

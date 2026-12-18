@@ -15,7 +15,9 @@ import { t } from "@/app/i18n/i18n";
 import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { Modal } from "@/element/modal";
 import { createCommandSearch } from "./command-palette-search";
+import { destinationEntries } from "./palette-destinations";
 import { usePaletteAgents } from "./palette-agents";
+import { peekSettingsEntries } from "./palette-settings";
 import { arrangeRecent, paletteRows, paletteSegments, sortCommands, type PaletteRowModel } from "./palette-groups";
 import { watchCutLabels } from "./palette-cut-labels";
 import { PaletteRow } from "./palette-row";
@@ -120,12 +122,18 @@ function usePaletteResults(query: () => string, selectedIdx: () => number, live:
     // The agents AgentMux knows, listed after the commands and found by name, seat or state.
     const agents = usePaletteAgents();
     // What can run now, in browsing order. It does not read the query: a keystroke only searches this list and never
-    // sorts it again.
-    const available = createMemo<CommandEntry[]>((prev) =>
-        !live() && prev
+    // sorts it again. The settings entries join it as they load (palette-settings.ts starts that load at its own
+    // import, so they are normally in place before the palette opens; peekSettingsEntries() is reactive, and its
+    // landing rebuilds this list once, off any keystroke).
+    const available = createMemo<CommandEntry[]>((prev) => {
+        return !live() && prev
             ? prev
-            : sortCommands([...commandRegistry.all(), ...agents()].filter((c) => !c.hidden && isCommandAvailable(c)))
-    );
+            : sortCommands(
+                  [...commandRegistry.all(), ...agents(), ...destinationEntries(), ...peekSettingsEntries()].filter(
+                      (c) => !c.hidden && isCommandAvailable(c)
+                  )
+              );
+    });
     // The search of this list: its fuzzy index is built once, the first time a typo needs it, not on every keystroke.
     const search = createMemo(() => createCommandSearch(available()));
     const arranged = createMemo((prev?: ReturnType<typeof arrangeRecent>) => {

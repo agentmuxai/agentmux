@@ -21,7 +21,8 @@ describe("sortCommands", () => {
             cmd("4", "Z", "Open"),
             cmd("5", "A three", "Help"),
         ]);
-        expect(sorted.map((c) => c.label)).toEqual(["Z", "A one", "A three", "A two", "B one"]);
+        // Open and View are in the order (View second, after Open); Help is outside it, so its rows follow, by name.
+        expect(sorted.map((c) => c.label)).toEqual(["Z", "A two", "B one", "A one", "A three"]);
     });
 });
 

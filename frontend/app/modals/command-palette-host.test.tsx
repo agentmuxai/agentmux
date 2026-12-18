@@ -32,6 +32,8 @@ vi.mock("@/app/store/command-registry", () => ({
     isCommandAvailable: () => true,
 }));
 vi.mock("./palette-agents", () => ({ usePaletteAgents: () => () => [] }));
+vi.mock("./palette-destinations", () => ({ destinationEntries: () => [] }));
+vi.mock("./palette-settings", () => ({ peekSettingsEntries: () => [], loadSettingsEntries: async () => {} }));
 vi.mock("@/app/store/keymodel", () => ({
     disableGlobalKeybindings: () => void h.keys.off++,
     enableGlobalKeybindings: () => void h.keys.on++,

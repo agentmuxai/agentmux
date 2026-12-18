@@ -140,6 +140,18 @@ export const SETTINGS_SECTION_LABELS: Record<SettingsSection, string> = {
     },
 };
 
+/** Where a setting sits in the pane, outermost first, ending in its own name:
+ *  ["Sounds", "Tool-call tones", "Volume"]. Two settings with the same name are told apart by this.
+ *  Here (not only in settings-index) so the command palette can label its settings
+ *  entries without importing every section's component graph. */
+export function settingsPath(e: Pick<SettingsIndexEntry, "section" | "group" | "label">): string[] {
+    const section = SETTINGS_SECTION_LABELS[e.section];
+    const path = [section];
+    if (e.group && e.group !== section && e.group !== e.label) path.push(e.group);
+    path.push(e.label);
+    return path;
+}
+
 /** Settings' sections, in rail order, as its manifest declares them (pane-sections.ts). */
 export const SETTINGS_SECTIONS: PaneSections<SettingsSection> = {
     default: "appearance",
