@@ -64,18 +64,21 @@ pub async fn target_for(mstore: &Store, block: &Block) -> Option<JudgeTarget> {
     }
 }
 
-/// Claude's small model through the CLI: the pane's own when it is a Claude agent whose account can run, else a signed-in
-/// Claude agent's on this computer.
+/// Claude's small model through the CLI: the pane's own when it is a Claude agent on a Claude account that can run, else a
+/// signed-in Claude agent's on this computer.
 async fn claude_target(mstore: &Store, block: &Block) -> Option<JudgeTarget> {
     let own = obj::meta_get_string(&block.meta, "agentProvider", "") == "claude";
-    if own && !own_account_unavailable(mstore, block) {
+    // A pane pointed at a model server of its own is never judged on a Claude sign-in instead (its conversation was kept off
+    // Anthropic on purpose): its own target stands, and its call says why it cannot run.
+    if own && crate::ambient::cli::has_own_model_server(&block.meta) {
+        return Some(cli_target(CliTarget::from_meta(&block.meta)?, OWN_SIGN_IN.to_string()));
+    }
+    // A pane on a model route has no live Claude account of its own: what its config folder still holds is the sign-in it had
+    // before it moved, which is expired or another person's, and a call on it only fails. A donor's account judges it, else
+    // the route model the settings name.
+    if own && !crate::ambient::cli::on_model_route(&block.meta) && !own_account_unavailable(mstore, block) {
         let cli = CliTarget::from_meta(&block.meta)?;
         return Some(cli_target(cli, OWN_SIGN_IN.to_string()));
-    }
-    // A pane pointed at a model server or a model route of its own is never judged on a Claude sign-in instead (its
-    // conversation was kept off Anthropic on purpose): its own target stands, and its call says why it cannot run.
-    if own && crate::ambient::cli::recovery_skips(&block.meta) {
-        return Some(cli_target(CliTarget::from_meta(&block.meta)?, OWN_SIGN_IN.to_string()));
     }
     donor_target(mstore, Some(&block.oid)).await
 }
@@ -105,14 +108,27 @@ async fn donor_target(mstore: &Store, exclude: Option<&str>) -> Option<JudgeTarg
     Some(cli_target(target, if who.is_empty() { "a donor agent".to_string() } else { who }))
 }
 
-/// Where the second try of a judgement goes when the first, on the pane's own sign-in, failed: a donor's, since a failure
-/// on an account that looks fine (a stale saved environment, a refused token) will fail again. `None` when the first try was
-/// not on the pane's own sign-in, or there is no other.
+/// Where the second try of a judgement goes when the first, through the Claude CLI, failed (a sign-in that expired, a stale
+/// saved environment, a refused token: it would fail again): on the pane's own sign-in, a donor's; then, as `auto` orders them,
+/// the route model or a model server the settings name. `None` when the first try was not through the CLI, the pane is on a
+/// model server of its own, or there is no other runner.
 pub async fn retry_target(mstore: &Store, block: &Block, failed: &JudgeTarget) -> Option<JudgeTarget> {
-    if !matches!(failed.ask, Ask::Cli(_)) || failed.account != OWN_SIGN_IN || crate::ambient::cli::recovery_skips(&block.meta) {
+    if !matches!(failed.ask, Ask::Cli(_)) || crate::ambient::cli::has_own_model_server(&block.meta) {
         return None;
     }
-    donor_target(mstore, Some(&block.oid)).await
+    if failed.account == OWN_SIGN_IN && !crate::ambient::cli::on_model_route(&block.meta) {
+        if let Some(donor) = donor_target(mstore, Some(&block.oid)).await {
+            return Some(donor);
+        }
+    }
+    let chosen = JudgeSettings::current();
+    if chosen.choice != JudgeChoice::Auto {
+        return None;
+    }
+    match route_target(&chosen) {
+        Some(target) => Some(target),
+        None => local_target(&chosen, true).await,
+    }
 }
 
 /// The route model the settings name, when the route can be asked it now.
@@ -223,7 +239,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let own = pane(&store, "p-own", "loap", "claude-own");
         let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
-        // Already on a donor: the same one is asked again.
+        // Already on a donor, and no route or local model named: nothing else to ask.
         let on_donor = cli_target(CliTarget::from_meta(&own.meta).unwrap(), "loap-3".to_string());
         assert!(retry_target(&store, &own, &on_donor).await.is_none());
         // A route model or a local model is asked again as it was.
@@ -234,6 +250,31 @@ mod tests {
         let alone = pane(&alone_store, "p-alone", "loap", "claude-own");
         let failed = cli_target(CliTarget::from_meta(&alone.meta).unwrap(), OWN_SIGN_IN.to_string());
         assert!(retry_target(&alone_store, &alone, &failed).await.is_none(), "the pane's own account is never the second try");
+    }
+
+    /// A pane on a model route keeps the Claude sign-in it had before it moved, which is dead: it is judged on a donor's, and
+    /// is never a donor itself.
+    #[tokio::test]
+    async fn a_pane_on_a_model_route_is_judged_on_a_donor_and_not_on_its_stale_sign_in() {
+        let store = Store::open_in_memory().unwrap();
+        let mut routed = pane(&store, "p-routed", "deke", "claude-deke");
+        routed.meta.insert(crate::backend::model_gateway::launch::BLOCK_META_KEY.into(), json!({ "route": "openrouter" }));
+        let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
+        let target = claude_target(&store, &routed).await.expect("a donor can judge it");
+        assert_eq!(target.account, "loap-3", "never its own sign-in");
+        // With no other Claude agent there is no Claude judge for it: `auto` goes on to the route model.
+        let alone = Store::open_in_memory().unwrap();
+        assert!(claude_target(&alone, &routed).await.is_none());
+        // A pane on a Claude account of its own still is judged on it.
+        let plain = pane(&store, "p-plain", "kimo", "claude-kimo");
+        assert_eq!(claude_target(&store, &plain).await.unwrap().account, OWN_SIGN_IN);
+    }
+
+    #[test]
+    fn a_pane_on_a_model_route_is_no_donor() {
+        let mut routed = meta("claude", "claude-routed");
+        routed.insert(crate::backend::model_gateway::launch::BLOCK_META_KEY.into(), json!({ "route": "openrouter" }));
+        assert!(pick_donor([("p1", &routed)].into_iter(), |_| false).is_none());
     }
 
     fn settings(choice: JudgeChoice, route: &str, model: &str, local: &str) -> JudgeSettings {
