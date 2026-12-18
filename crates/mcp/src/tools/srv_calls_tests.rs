@@ -181,6 +181,24 @@ async fn no_srv_at_all_is_a_failed_request_in_plain_words_last_third() {
     no_srv_says_plain_words(2).await;
 }
 
+/// Presence and Identity answers carry the deferred shared-folder line when srv says it runs without the shared folder.
+#[tokio::test]
+async fn a_deferred_srv_appends_its_shared_folder_warning() {
+    let warning = "running without your accounts: AgentMux 0.60.20 (stable) (pid 42) holds the shared folder. Update it.";
+    {
+        let srv = stub_srv("200 OK", json!({ "channel": "stable", "agents": [], "shared_folder_warning": warning }));
+        let fx = Fixture::new(&srv);
+        let said = fx.cx().append_shared_folder_warning("{\"ok\":true}".to_string()).await;
+        assert_eq!(said, format!("{{\"ok\":true}}\n\nWarning: {warning}"));
+    }
+    {
+        let srv = stub_srv("200 OK", json!({ "channel": "stable", "agents": [] }));
+        let fx = Fixture::new(&srv);
+        let said = fx.cx().append_shared_folder_warning("{\"ok\":true}".to_string()).await;
+        assert_eq!(said, "{\"ok\":true}");
+    }
+}
+
 /// A JSON string as the refusal's body keeps its quotes, as the other tests of these tools pin.
 #[tokio::test]
 async fn a_refusal_whose_body_is_a_json_string_keeps_its_quotes() {

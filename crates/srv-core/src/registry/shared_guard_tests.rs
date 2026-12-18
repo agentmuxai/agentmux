@@ -254,6 +254,34 @@ fn headless_writer(pid: u32, version: &str) -> Writer {
 }
 
 #[test]
+fn a_sharing_srv_does_not_build_the_deferral_line() {
+    assert!(!deferred());
+    assert_eq!(deferred_line(), None);
+}
+
+#[test]
+fn deferred_facts_name_the_owner_with_its_advice_and_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = Writer { headless: true, channel: "headless".into(), ..writer(10, 100, "0.60.10") };
+    register_at(tmp.path(), 1, &owner);
+    let me = writer(20, 200, "0.60.12");
+    let facts = facts_in(tmp.path(), &me, false, &|_| true);
+    assert!(!facts.shared);
+    let d = facts.deferred.expect("a deferred owner");
+    assert_eq!(
+        (d.label.as_str(), d.pid, d.version.as_str(), d.channel.as_str(), d.headless),
+        ("AgentMux 0.60.10 (headless)", 10, "0.60.10", "headless", true)
+    );
+    assert!(d.advice.contains("agentmux update"), "{}", d.advice);
+    assert!(
+        d.line().starts_with("running without your accounts: AgentMux 0.60.10 (headless) (pid 10) holds the shared folder."),
+        "{}",
+        d.line()
+    );
+    assert!(facts_in(tmp.path(), &me, true, &|_| true).deferred.is_none(), "a sharing srv has no deferred owner");
+}
+
+#[test]
 fn facts_name_the_other_srvs_in_the_order_they_registered_and_say_when_a_desktop_and_a_headless_server_share() {
     let tmp = tempfile::tempdir().unwrap();
     register_at(tmp.path(), 2, &writer(30, 100, "0.60.12"));

@@ -65,17 +65,17 @@ describe("sharedFolderLine", () => {
     const server = { version: "0.60.56", channel: "stable", headless: true };
 
     it("names who shares the data folder, and says so when it is only this one", () => {
-        expect(sharedFolderLine({ own, shared: true, others: [], desktop_and_headless: false })).toBe("Only this one");
-        expect(sharedFolderLine({ own, shared: true, others: [server], desktop_and_headless: true })).toBe(
+        expect(sharedFolderLine({ own, shared: true, others: [], desktop_and_headless: false, deferred: null })).toBe("Only this one");
+        expect(sharedFolderLine({ own, shared: true, others: [server], desktop_and_headless: true, deferred: null })).toBe(
             "Desktop v0.60.57 (stable) (this one) + Headless server v0.60.56 (stable)"
         );
-        expect(sharedFolderLine({ own: server, shared: true, others: [{ ...own, channel: "" }], desktop_and_headless: true })).toBe(
+        expect(sharedFolderLine({ own: server, shared: true, others: [{ ...own, channel: "" }], desktop_and_headless: true, deferred: null })).toBe(
             "Headless server v0.60.56 (stable) (this one) + Desktop v0.60.57"
         );
     });
 
     it("says when this one does not use it, and nothing when there is none", () => {
-        expect(sharedFolderLine({ own, shared: false, others: [server], desktop_and_headless: false })).toBe("Not used by this one");
+        expect(sharedFolderLine({ own, shared: false, others: [server], desktop_and_headless: false, deferred: null })).toBe("Not used by this one");
         expect(sharedFolderLine(null)).toBeNull();
         expect(sharedFolderLine(undefined)).toBeNull();
     });
@@ -96,7 +96,7 @@ describe("detailRows", () => {
         const facts = {
             lan: { wanted: true, running: true, port: 7000, addresses: ["203.0.113.5"], health: "healthy", missing: [] },
             installed_ms: Date.UTC(2026, 11, 3, 6, 0),
-            shared_folder: { own: { version: "0.60.57", channel: "stable", headless: true }, shared: true, others: [], desktop_and_headless: false },
+            shared_folder: { own: { version: "0.60.57", channel: "stable", headless: true }, shared: true, others: [], desktop_and_headless: false, deferred: null },
         };
         const rows = Object.fromEntries(detailRows(input({ facts })));
         expect(rows["Installed on"]).toBe("Dec 3, 2026 06:00 UTC");

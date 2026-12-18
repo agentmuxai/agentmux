@@ -32,7 +32,8 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "IdentityAwsGrants" | "IdentityAwsGrant" => aws_grants::call(act.tool, &args, cx).await,
                 _ => accounts::call(act.tool, &args, cx).await,
             };
-            relabeled("Identity", ACTS, result)
+            let result = relabeled("Identity", ACTS, result)?;
+            Ok(cx.append_shared_folder_warning(result).await)
         }
         _ => Err(not_in_family()),
     }

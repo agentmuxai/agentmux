@@ -52,7 +52,8 @@ pub(super) async fn cross_channel_facts(state: &AppState) -> (Vec<WorkFacts>, Ve
 
 /// `GET /api/v1/work-facts`: this srv's own agents' work facts.
 pub async fn handle_work_facts(State(state): State<AppState>) -> impl IntoResponse {
-    Json(json!({ "channel": own_channel(), "agents": local_facts(&state).await }))
+    let warning = tokio::task::spawn_blocking(crate::registry::shared_guard::deferred_line).await.ok().flatten();
+    Json(json!({ "channel": own_channel(), "agents": local_facts(&state).await, "shared_folder_warning": warning }))
 }
 
 /// `WhoIsWorkingOn`'s arguments, plus who is asking (`agent`, `block`: the

@@ -25,6 +25,7 @@ const PANELS = [
     "LowDiskNotice",
     "NotificationsPanel",
     "RestartToUpdatePopover",
+    "SharedFolderStatus",
     "SummaryPopover",
     "TokenBreakdownPopover",
     "ViewingStatus",

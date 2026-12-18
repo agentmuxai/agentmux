@@ -574,6 +574,30 @@ pub struct SharedFolderUser {
     pub headless: bool,
 }
 
+/// The earlier srv that holds the shared folder while this one runs without it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SharedFolderDeferred {
+    /// What the holding srv calls itself: `AgentMux <version> (<channel>)`.
+    pub label: String,
+    /// The holding srv's process id.
+    pub pid: u32,
+    pub version: String,
+    /// The install channel (`stable`, a dev build's own); empty when the srv did not say.
+    pub channel: String,
+    /// A Headless server, as against the desktop's own srv.
+    pub headless: bool,
+    /// What the person can do about it.
+    pub advice: String,
+}
+
+impl SharedFolderDeferred {
+    /// The one line a status bar or tool answer shows.
+    pub fn line(&self) -> String {
+        format!("running without your accounts: {} (pid {}) holds the shared folder. {}", self.label, self.pid, self.advice)
+    }
+}
+
 /// Who uses the account-wide shared folder (agents, accounts, history) besides this srv.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -586,10 +610,31 @@ pub struct SharedFolderFacts {
     pub others: Vec<SharedFolderUser>,
     /// A desktop and a Headless server both use the folder (this srv and one other, or two others).
     pub desktop_and_headless: bool,
+    /// The earlier srv that holds the shared folder while this one runs without it; `null` when this srv uses it.
+    pub deferred: Option<SharedFolderDeferred>,
 }
 
 fn user_of(w: &Writer) -> SharedFolderUser {
     SharedFolderUser { version: w.version.clone(), channel: w.channel.clone(), headless: w.headless }
+}
+
+fn deferred_of(me: &Writer, owner: &Writer, asked: bool) -> SharedFolderDeferred {
+    SharedFolderDeferred {
+        label: owner.label(),
+        pid: owner.pid,
+        version: owner.version.clone(),
+        channel: owner.channel.clone(),
+        headless: owner.headless,
+        advice: deferred_advice(me, owner, asked),
+    }
+}
+
+/// The line a deferred srv shows on Presence/Identity answers, or `None` when this srv uses the shared folder.
+pub fn deferred_line() -> Option<String> {
+    if !deferred() {
+        return None;
+    }
+    facts()?.deferred.map(|d| d.line())
 }
 
 /// Who uses the shared folder now, for the version panel, whether or not this srv still uses it. `None` when there is no shared folder (a bare run).
@@ -613,7 +658,12 @@ fn facts_in(dir: &Path, me: &Writer, shared: bool, alive: &dyn Fn(&Writer) -> bo
     let own = user_of(me);
     let all = others.iter().chain(shared.then_some(&own));
     let desktop_and_headless = all.clone().any(|u| u.headless) && all.clone().any(|u| !u.headless);
-    SharedFolderFacts { own, shared, others, desktop_and_headless }
+    let deferred = if shared {
+        None
+    } else {
+        entries.first().map(|e| deferred_of(me, &e.writer, FOLLOW_ASKED.load(Ordering::Relaxed)))
+    };
+    SharedFolderFacts { own, shared, others, desktop_and_headless, deferred }
 }
 
 #[cfg(test)]

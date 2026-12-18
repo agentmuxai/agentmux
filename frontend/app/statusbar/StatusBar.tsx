@@ -38,6 +38,7 @@ import { HistoryUsageIndicator } from "./HistoryUsageIndicator";
 import { TokenUsageIndicator } from "./TokenUsageIndicator";
 import { UpdateStatus } from "./UpdateStatus";
 import { VersionSkewStatus } from "./VersionSkewStatus";
+import { SharedFolderStatus } from "./SharedFolderStatus";
 import { t } from "@/app/i18n/i18n";
 import "./StatusBar.scss";
 
@@ -162,6 +163,7 @@ function registerBuiltinStatusBarItems(): void {
         ["muxbus", "right", () => <MuxBusIndicator />],
         ["floaters", "right", () => <FloaterStatus />],
         ["version-skew", "right", () => <VersionSkewStatus />],
+        ["shared-folder", "right", () => <SharedFolderStatus />],
         ["update", "right", () => <UpdateStatus />],
         // Who is watching this computer's agents: no drop tier, so a narrow bar keeps it (it is the one place that says so).
         ["viewing", "right", () => <ViewingStatus />],
