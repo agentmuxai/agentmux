@@ -61,7 +61,7 @@ function CrossWindowDragMonitor(props: { platform: CrossWindowDragPlatform }): J
             // handler is the genuine cross-window tear-off/merge commit path
             // (reached when the drop lands outside this window's own tab
             // strip's pragmatic-dnd monitor entirely, e.g. onto another
-            // AgentMux window or the desktop) — reagent PR #2310 P1: without
+            // AgentMux window or the desktop) — a review finding: without
             // this check, an escaped drag could still spawn a tear-off window
             // or merge via this path even though tab-reorder.ts's onDrop
             // correctly no-ops for the plain in-window case.
