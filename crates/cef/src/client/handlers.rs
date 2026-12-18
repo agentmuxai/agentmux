@@ -164,11 +164,11 @@ wrap_client! {
         fn on_process_message_received(
             &self,
             browser: Option<&mut Browser>,
-            mut frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> ::std::os::raw::c_int {
-            let (mut browser, mut message) = (browser, message);
+            let (mut browser, mut frame, mut message) = (browser, frame, message);
             if crate::renderer_map::record(browser.as_deref_mut(), source_process, message.as_deref_mut()) {
                 return 1;
             }
