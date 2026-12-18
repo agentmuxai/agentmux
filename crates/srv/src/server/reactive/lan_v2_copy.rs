@@ -84,7 +84,7 @@ mod tests {
                 expires: None,
                 due: asked.then(|| Box::new(Due { msg: "msg-copy-0001".into(), env: "env-2".into(), digest: "digest".into() })),
                 quote: None,
-                service: None,
+                order: None, service: None,
             }),
             ..Default::default()
         }

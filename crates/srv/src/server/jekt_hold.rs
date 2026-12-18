@@ -713,7 +713,7 @@ mod tests {
             expires: None,
             due: asked.then(|| Box::new(Due { msg: "msg-held-owed-1".into(), env: "hash".into(), digest: "digest".into() })),
             quote: None,
-            service: None,
+            order: None, service: None,
         };
         let asked = InjectionRequest { target_agent: "lazo".into(), v2: Some(v2(true)), ..wan(WanInstanceStatus::Approved) };
         let row = held_row(&asked, "r-owed".into(), 1);
