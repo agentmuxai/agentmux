@@ -13,6 +13,10 @@
 //! controller holds a live process and carries that agent's own uid, so a stopped, parked or
 //! look-alike pane is never registered. An agent registered twice is the same registration.
 //!
+//! A session agent (Muse, ACP) is registered by nothing at its spawn, only by the first turn that runs through it, and its
+//! controller carries no uid: an agent that was started and has not had a turn (one moved in from another computer, one
+//! opened and left waiting for a task) was unreachable, for a message or a task. Its pane's own agent id says whose it is.
+//!
 //! The process's own exit removes only the entry it wrote (compare-and-remove on its spawn nonce), so
 //! each entry made here carries a nonce of its own, kept in [`Reconciled`], and the next look removes it
 //! once the process has ended. A respawn that registered meanwhile has another nonce and is left alone.
@@ -40,14 +44,24 @@ fn next_nonce() -> u64 {
 }
 
 /// Whether an agent that is missing from the registry should be put back: its controller holds a live
-/// process and was spawned as this uid, and its block is not parked (a parked block is on its way out).
-fn should_register(uid: &str, parked: bool, controller_uid: Option<&str>, process_status: &str) -> bool {
-    !parked && controller_uid == Some(uid) && process_status == STATUS_RUNNING
+/// process and was spawned as this uid (a session agent's controller carries none: `session`), and its block is not
+/// parked (a parked block is on its way out).
+fn should_register(uid: &str, parked: bool, controller_uid: Option<&str>, session: bool, process_status: &str) -> bool {
+    let its_own = controller_uid == Some(uid) || (session && controller_uid.is_none());
+    !parked && its_own && process_status == STATUS_RUNNING
+}
+
+/// Whether the controller holds a live process, and whether it is a session agent's.
+fn process_of(controller: &dyn blockcontroller::Controller) -> (bool, &'static str) {
+    match blockcontroller::session_agent::session_agent(controller) {
+        Some(session) => (true, if session.is_running() { STATUS_RUNNING } else { "" }),
+        None => (false, if controller.get_runtime_status().shellprocstatus == STATUS_RUNNING { STATUS_RUNNING } else { "" }),
+    }
 }
 
 /// Whether the block's controller holds a live process.
 fn process_running(block_id: &str) -> bool {
-    blockcontroller::get_controller(block_id).is_some_and(|c| c.get_runtime_status().shellprocstatus == STATUS_RUNNING)
+    blockcontroller::get_controller(block_id).is_some_and(|c| process_of(c.as_ref()).1 == STATUS_RUNNING)
 }
 
 /// Removes the entries made here whose process has ended. Returns the blocks it cleared.
@@ -79,8 +93,8 @@ fn reconcile(state: &AppState, made: &mut Reconciled) -> Vec<String> {
             .ok()
             .flatten()
             .is_some_and(|b| crate::backend::obj::meta_get_bool(&b.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false));
-        let status = controller.get_runtime_status().shellprocstatus;
-        if !should_register(&uid, parked, controller.stable_agent_uid().as_deref(), &status) {
+        let (session, status) = process_of(controller.as_ref());
+        if !should_register(&uid, parked, controller.stable_agent_uid().as_deref(), session, status) {
             continue;
         }
         let nonce = next_nonce();
@@ -122,16 +136,23 @@ mod tests {
 
     #[test]
     fn a_running_agent_whose_controller_carries_its_uid_is_put_back() {
-        assert!(should_register("u1", false, Some("u1"), STATUS_RUNNING));
+        assert!(should_register("u1", false, Some("u1"), false, STATUS_RUNNING));
+    }
+
+    #[test]
+    fn a_running_session_agent_with_no_uid_of_its_own_is_put_back_too() {
+        assert!(should_register("u1", false, None, true, STATUS_RUNNING), "Muse and ACP controllers carry no uid");
+        assert!(!should_register("u1", false, Some("u2"), true, STATUS_RUNNING), "another agent's controller still is not ours");
+        assert!(!should_register("u1", false, None, true, ""), "its process is not running");
     }
 
     #[test]
     fn a_parked_stopped_or_look_alike_pane_is_left_alone() {
-        assert!(!should_register("u1", true, Some("u1"), STATUS_RUNNING), "parked");
-        assert!(!should_register("u1", false, Some("u1"), "done"), "its process ended");
-        assert!(!should_register("u1", false, Some("u1"), ""), "no process yet");
-        assert!(!should_register("u1", false, Some("u2"), STATUS_RUNNING), "another agent's controller");
-        assert!(!should_register("u1", false, None, STATUS_RUNNING), "a controller with no agent uid");
+        assert!(!should_register("u1", true, Some("u1"), false, STATUS_RUNNING), "parked");
+        assert!(!should_register("u1", false, Some("u1"), false, "done"), "its process ended");
+        assert!(!should_register("u1", false, Some("u1"), false, ""), "no process yet");
+        assert!(!should_register("u1", false, Some("u2"), false, STATUS_RUNNING), "another agent's controller");
+        assert!(!should_register("u1", false, None, false, STATUS_RUNNING), "a controller with no agent uid");
     }
 
     #[tokio::test]
