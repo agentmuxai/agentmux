@@ -351,6 +351,20 @@ describe("person opens", () => {
         expect(w.calls.setMeta.some(([id]) => id === "drone-1")).toBe(false);
         expect(w.panes.get("drone-1")?.meta["drone:job"]).toBeUndefined();
     });
+
+    it("does not treat the same job clicked in two Drone panes as one in-flight open", async () => {
+        const w = fakeWindow({ "drone-1": { view: "drone" }, "drone-2": { view: "drone" } });
+        const ex = new Executor(w.deps);
+        const [a, b] = await Promise.all([
+            ex.open("agentmux://drone/job/j-9", { source: PERSON, target: { kind: "pane", blockId: "drone-1" } }),
+            ex.open("agentmux://drone/job/j-9", { source: PERSON, target: { kind: "pane", blockId: "drone-2" } }),
+        ]);
+        expect([a.blockId, b.blockId]).toEqual(["drone-1", "drone-2"]);
+        expect(a).not.toBe(b);
+        expect(w.calls.person).toBe(2);
+        expect(w.calls.setMeta).toContainEqual(["drone-1", expect.objectContaining({ "drone:job": "j-9" })]);
+        expect(w.calls.setMeta).toContainEqual(["drone-2", expect.objectContaining({ "drone:job": "j-9" })]);
+    });
 });
 
 describe("opens from another program (G4e)", () => {

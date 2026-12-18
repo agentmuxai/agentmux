@@ -189,7 +189,8 @@ export class Executor {
         const plan = planDestination(link, this.deps.now());
         if (isPlanProblem(plan)) return refused("not_yet", label);
         if (options.source.kind === "person") {
-            const key = link.canonical + (options.newPane ? "|new" : "") + (options.floating ? "|float" : "");
+            const targetPane = options.target?.kind === "pane" ? `|pane:${options.target.blockId}` : "";
+            const key = link.canonical + (options.newPane ? "|new" : "") + (options.floating ? "|float" : "") + targetPane;
             const running = this.inFlight.get(key);
             if (running) return running;
             if (!this.takePersonSlot()) return refused("rate_limited", label);
