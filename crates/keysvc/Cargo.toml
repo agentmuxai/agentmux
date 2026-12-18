@@ -1,0 +1,21 @@
+[package]
+name = "agentmux-keysvc"
+version.workspace = true
+license = "Apache-2.0"
+edition = "2021"
+description = "The Windows service that keeps the Vault key and gives it only to AgentMux's own signed server"
+authors = ["AgentMux Corp"]
+
+[dependencies]
+# The messages, the key file, the versions and the caller rules this service answers by.
+agentmux-common = { path = "../common" }
+
+[target.'cfg(windows)'.dependencies]
+# DPAPI at machine scope. 0.59 is the version the server and the launcher already put in the lockfile.
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+] }
+
+[dev-dependencies]
+tempfile = "3"

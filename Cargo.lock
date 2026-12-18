@@ -211,6 +211,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentmux-keysvc"
+version = "0.60.83"
+dependencies = [
+ "agentmux-common",
+ "tempfile",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "agentmux-lan-firewall"
 version = "0.60.84"
 dependencies = [
