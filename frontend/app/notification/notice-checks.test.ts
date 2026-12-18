@@ -6,7 +6,7 @@
 
 import type { NoticeStateRow } from "@/types/rpc/NoticeStateRow";
 import { describe, expect, it } from "vitest";
-import { reviewSubjects, runChecks, snoozeArgs, vaultReviewFinding, visibleNotices, type Finding, type VaultReview } from "./notice-checks";
+import { museSandboxFinding, reviewSubjects, runChecks, snoozeArgs, vaultReviewFinding, visibleNotices, type Finding, type VaultReview } from "./notice-checks";
 
 const NOW = 1_000_000_000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -145,5 +145,23 @@ describe("runChecks", () => {
             { id: "c", run: async () => null },
         ]);
         expect(out).toEqual([ok]);
+    });
+});
+
+describe("Muse Code's sandbox setup notice", () => {
+    it("is raised only when the check says the setup is still to do", () => {
+        const f = museSandboxFinding("setup_required");
+        expect(f?.key).toBe("muse-sandbox-setup");
+        expect(f?.action).toEqual({ kind: "open-connectors", section: "accounts" });
+        expect(museSandboxFinding("ready")).toBeNull();
+        expect(museSandboxFinding("unknown")).toBeNull();
+    });
+
+    it("comes back at the next check until the setup is done, and a snooze holds it back", () => {
+        const f = museSandboxFinding("setup_required") as Finding;
+        expect(visibleNotices([f], [], NOW, "1.0")).toHaveLength(1);
+        const snoozed = state({ key: "muse-sandbox-setup", snooze_until_ms: NOW + DAY });
+        expect(visibleNotices([f], [snoozed], NOW, "1.0")).toHaveLength(0);
+        expect(visibleNotices([], [], NOW, "1.0")).toHaveLength(0);
     });
 });

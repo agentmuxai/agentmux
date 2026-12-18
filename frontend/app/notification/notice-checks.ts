@@ -15,6 +15,8 @@
  */
 import { t } from "@/app/i18n/i18n";
 import type { NoticeStateRow } from "@/types/rpc/NoticeStateRow";
+import { isWindows } from "@/util/platformutil";
+import type { MuseSandboxState } from "@/app/view/agent/defaults/muse-sandbox-state";
 import type { DurableAction } from "./durable-action";
 
 export type SnoozeChoice = "1d" | "1w" | "version";
@@ -138,8 +140,38 @@ async function vaultReviewCheck(): Promise<Finding | null> {
     return vaultReviewFinding(await loadReview());
 }
 
+// ---- Muse Code's Windows sandbox setup -------------------------------------------------------------------------------
+
+/**
+ * The notice for a computer where Muse Code is installed and its sandbox setup was never done (a Muse agent made before the
+ * setup was required): its shell cannot run commands. Only the check's own "setup_required" raises it, so a computer whose
+ * answer cannot be read, or that is set up, has none; it clears by itself once the setup is done.
+ */
+export function museSandboxFinding(state: MuseSandboxState): Finding | null {
+    if (state !== "setup_required") return null;
+    return {
+        key: "muse-sandbox-setup",
+        subjects: ["muse-sandbox"],
+        severity: "warning",
+        titleKey: "notices.museSandbox.title",
+        messageKey: "notices.museSandbox.message",
+        params: {},
+        action: { kind: "open-connectors", section: "accounts" },
+        snooze: ["1d", "1w"],
+    };
+}
+
+async function museSandboxCheck(): Promise<Finding | null> {
+    if (!isWindows()) return null;
+    const { readMuseSandboxState } = await import("@/app/view/agent/defaults/muse-sandbox-state");
+    return museSandboxFinding(await readMuseSandboxState());
+}
+
 /** Every check, in the order the notices show. */
-export const CHECKS: readonly Check[] = [{ id: "vault-review", run: vaultReviewCheck }];
+export const CHECKS: readonly Check[] = [
+    { id: "vault-review", run: vaultReviewCheck },
+    { id: "muse-sandbox-setup", run: museSandboxCheck },
+];
 
 /** Run the checks. One that fails (the Vault is not there, srv is away) says nothing; the others still run. */
 export async function runChecks(checks: readonly Check[] = CHECKS): Promise<Finding[]> {
