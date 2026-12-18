@@ -12,13 +12,6 @@ import { cleanup, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const attn = vi.hoisted(() => ({ set: null as null | ((level: "active" | "watching" | "away") => void) }));
-vi.mock("@/app/attention/attention", async () => {
-    const { createSignal } = await import("solid-js");
-    const [level, setLevel] = createSignal<"active" | "watching" | "away">("active");
-    attn.set = setLevel;
-    return { useAttention: () => level };
-});
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: () => {} }));
@@ -27,6 +20,13 @@ vi.mock("@/app/store/pane-content-holds", () => ({
     holdPaneContent: () => () => {},
 }));
 
+const attn = vi.hoisted(() => ({ set: null as null | ((level: "active" | "watching" | "away") => void) }));
+vi.mock("@/app/attention/attention", async () => {
+    const { createSignal } = await import("solid-js");
+    const [level, setLevel] = createSignal<"active" | "watching" | "away">("active");
+    attn.set = setLevel;
+    return { useAttention: () => level, WATCHING_SLOWDOWN: 4 };
+});
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { SwarmViewModel } from "./swarm-model";
 import { SwarmView } from "./swarm-root";
@@ -114,16 +114,37 @@ describe("a Swarm pane's list while it can't be seen", () => {
 });
 
 describe("a Swarm pane's list while its window is only watched", () => {
-    it("does not rebuild on events while watched, and rebuilds once when the window is used again", () => {
-        const { built, setSource } = setup("active");
+    it("builds once on first mount even while watched, and builds again only after the slower watch interval", () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        try {
+            attn.set?.("watching");
+            const { built, setSource } = setup("active");
+            expect(built.mock.calls.length).toBe(1);
+            setSource(1);
+            frame();
+            expect(built.mock.calls.length).toBe(1);
+            vi.advanceTimersByTime(1000);
+            frame();
+            expect(built.mock.calls.length).toBe(2);
+            attn.set?.("active");
+            setSource(2);
+            frame();
+            expect(built.mock.calls.length).toBe(3);
+        } finally {
+            attn.set?.("active");
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps its last list while hidden and rebuilds once when shown again", () => {
+        const { built, setSource, setVisibility } = setup("active");
         frame();
         const before = built.mock.calls.length;
-        attn.set?.("watching");
-        frame();
+        setVisibility("dormant");
         setSource(1);
         frame();
         expect(built.mock.calls.length).toBe(before);
-        attn.set?.("active");
+        setVisibility("active");
         frame();
         expect(built.mock.calls.length).toBe(before + 1);
     });
