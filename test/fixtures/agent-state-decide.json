@@ -255,6 +255,34 @@
       "expected": "idle"
     },
     {
+      "name": "a provider that stayed busy is held until its reset",
+      "controller_type": "persistent",
+      "turn_active": false,
+      "process_status": "running",
+      "exit_code": 0,
+      "awaiting_user": false,
+      "failure": {
+        "code": "rate_limited",
+        "resets_at_ms": 1800000600000
+      },
+      "now_ms": 1800000000000,
+      "expected": "limited"
+    },
+    {
+      "name": "a busy provider whose hold is over is idle",
+      "controller_type": "persistent",
+      "turn_active": false,
+      "process_status": "running",
+      "exit_code": 0,
+      "awaiting_user": false,
+      "failure": {
+        "code": "rate_limited",
+        "resets_at_ms": 1800000000000
+      },
+      "now_ms": 1800000000000,
+      "expected": "idle"
+    },
+    {
       "name": "an overloaded failure changes nothing",
       "controller_type": "persistent",
       "turn_active": false,

@@ -174,14 +174,91 @@ impl Pane {
     /// The agent says `text` while its turn runs, then the turn is answered as ended.
     fn say_then_end(&mut self, text: &str) {
         self.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
-        let prompt: Value = serde_json::from_str(&self.sent.try_recv().expect("a session/prompt")).unwrap();
+        self.answer_sent(text);
+    }
+
+    /// The prompt srv sent last is answered with `text` and the turn ends. Returns what the prompt asked.
+    fn answer_sent(&mut self, text: &str) -> Value {
+        let line = self.sent.try_recv().expect("a session/prompt");
+        self.answer_line(&line, text)
+    }
+
+    /// The prompt `line` is answered with `text` and the turn ends.
+    fn answer_line(&mut self, line: &str, text: &str) -> Value {
+        let prompt: Value = serde_json::from_str(line).unwrap();
         let chunk = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "sess-1", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } } } });
         self.reader.handle_line(chunk.to_string());
         self.reader.handle_line(json!({ "jsonrpc": "2.0", "id": prompt["id"], "result": { "stopReason": "end_turn" } }).to_string());
+        prompt["params"].clone()
+    }
+
+    /// The clock runs past the longest wait, so a prompt srv held back for a busy provider goes out.
+    async fn past_the_wait(&self) {
+        tokio::time::advance(std::time::Duration::from_secs(900)).await;
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
     }
 }
 
-/// Hermes shows the gateway's 401 as its reply and ends the turn as answered: the pane must not read as idle and well.
+const VERTEX_BUSY: &str = "\u{26a0} Resource exhausted. Please try again later. Please refer to https://cloud.google.com/vertex-ai/generative-ai/docs/error-code-429 for more details.";
+
+/// A busy provider that answers on the third try: the same prompt goes out again after each wait, the turn ends well, and no
+/// failure is stored (the agent is never limited).
+#[tokio::test(start_paused = true)]
+async fn a_busy_provider_that_then_answers_gets_the_same_prompt_again() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let first = p.answer_sent(VERTEX_BUSY);
+    assert!(p.sent.try_recv().is_err(), "it waits before it sends again");
+    assert_eq!(p.failure(), None, "a busy answer is not a failure");
+
+    p.past_the_wait().await;
+    assert_eq!(p.answer_sent(VERTEX_BUSY), first, "the same prompt");
+    p.past_the_wait().await;
+    assert_eq!(p.answer_sent("done"), first, "the same prompt");
+    assert!(p.sent.try_recv().is_err(), "the turn that works is the last send");
+    assert_eq!(p.failure(), None);
+}
+
+/// A provider that is always busy: srv sends again once per wait, then stops, and stores the busy failure with a reset ahead, which
+/// is what holds messages to the agent (`agent_state::decide`).
+#[tokio::test(start_paused = true)]
+async fn a_provider_that_stays_busy_is_given_up_on_and_the_agent_is_held() {
+    use crate::backend::agent_state::{decide, AgentState, StateInputs};
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let mut sends = 0;
+    let mut next = p.sent.try_recv().ok();
+    while let Some(line) = next {
+        sends += 1;
+        assert!(sends <= 40, "it must stop sending");
+        p.answer_line(&line, VERTEX_BUSY);
+        p.past_the_wait().await;
+        next = p.sent.try_recv().ok();
+    }
+    assert_eq!(sends, 1 + busy::MAX_ATTEMPTS, "the turn and one send again per wait");
+
+    let failure = p.failure().expect("the busy failure");
+    assert_eq!((failure.code, failure.title.as_str()), (FailureClass::RateLimited, crate::agents::failure::PROVIDER_BUSY_TITLE));
+    let now = agentmux_common::time::now_ms_u64();
+    let resets = failure.resets_at_ms.expect("a reset ahead");
+    assert!(resets > now && resets <= now + crate::agents::failure::PROVIDER_BUSY_HOLD_MS, "held for ten minutes");
+    let inputs = StateInputs {
+        controller_type: crate::backend::blockcontroller::BLOCK_CONTROLLER_ACP,
+        process_status: crate::backend::blockcontroller::STATUS_RUNNING,
+        failure: Some((failure.code, failure.resets_at_ms)),
+        now_ms: now,
+        ..Default::default()
+    };
+    assert_eq!(decide(&inputs), Some(AgentState::Limited), "a message waits");
+    assert_eq!(decide(&StateInputs { now_ms: resets, ..inputs }), Some(AgentState::Idle), "and goes through once the hold is over");
+
+    // The next turn that works clears it.
+    p.say_then_end("done");
+    assert_eq!(p.failure(), None);
+}
+ as its reply and ends the turn as answered: the pane must not read as idle and well.
 #[tokio::test]
 async fn a_reply_that_is_the_gateways_refusal_of_the_token_is_a_failure_until_a_turn_works() {
     let mut p = pane("hermes");
