@@ -2424,6 +2424,8 @@
     "failureRow.logInTitle": "Sign in to this agent's provider",
     "failureRow.signInTerminal": "Sign in with terminal",
     "failureRow.signInTerminalTitle": "Open a Sign in pane where the browser login can complete",
+    "login.browserUnavailable": "Couldn't open a browser sign-in for this provider.",
+    "login.fallback": "Trying another sign-in method…",
     "failureRow.providerSetup": "Provider setup",
     "failureRow.providerSetupTitle": "Fix the provider install",
     "failureRow.newSession": "New session",

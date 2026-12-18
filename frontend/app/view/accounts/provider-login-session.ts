@@ -101,47 +101,47 @@ async function buildAuthEnv(s: LoginState): Promise<Record<string, string> | nul
     return authEnv;
 }
 
+function runLoginAttempt(
+    s: LoginState,
+    provider: ProviderDefinition,
+    cliPath: string,
+    authEnv: Record<string, string>,
+    skipTier1: boolean,
+): Promise<ProviderLoginOutcome> {
+    const props = s.props;
+    return runProviderLogin({
+        provider,
+        cliPath,
+        authEnv,
+        existingAccountId: s.registeredAccountId ?? props.existingAccountId,
+        addAccount: true,
+        linkTarget: props.linkTarget,
+        skipTier1,
+        allowTerminalFallback: skipTier1 || provider.headlessLoginUrlUnsupported === true,
+        awaitTier1Completion: true,
+        setAuthUrl: (url) => {
+            s.setAuthUrl(url ?? undefined);
+            if (url) s.setPhase("waiting-authorize");
+        },
+        log: (_cat, msg) => console.log(`[provider-login] ${msg}`),
+        isCancelled: () => s.cancelled || s.terminalRequested,
+        onAccountRegistered: (accountId) => {
+            s.registeredAccountId = accountId;
+        },
+        onTierChange: (event) => {
+            if (event.tier === "inapp-waiting") s.setPhase("waiting-authorize");
+            else if (event.tier === "fallback") s.setPhase("fallback");
+            else s.setPhase("terminal-polling");
+        },
+    });
+}
+
 export function createLoginSession(s: LoginState) {
     const props = s.props;
     const provider = loginProviderOf(props);
 
-    const runAttempt = async (cliPath: string, authEnv: Record<string, string>, skipTier1: boolean) =>
-        runProviderLogin({
-            provider,
-            cliPath,
-            authEnv,
-            // Prefer the account THIS panel already minted/persisted
-            // (registeredAccountId, set by onAccountRegistered below) over the
-            // original prop. Without this, clicking Retry after a link-
-            // verification failure (the account persisted fine, but confirming
-            // its link to this agent failed) re-ran with the stale
-            // props.existingAccountId — undefined for Connectors' bare Connect —
-            // minting a SECOND fresh account and orphaning the first one, which
-            // is already a real, credentialed Claude account. Falls back to
-            // props.existingAccountId when nothing has been registered yet
-            // (the ordinary first-attempt / non-persist-failure retries) (#2414).
-            existingAccountId: s.registeredAccountId ?? props.existingAccountId,
-            addAccount: true,
-            linkTarget: props.linkTarget,
-            // The in-app tier 1 runs first; "Use terminal instead" re-runs
-            // with it skipped.
-            skipTier1,
-            awaitTier1Completion: true,
-            setAuthUrl: (url) => {
-                s.setAuthUrl(url ?? undefined);
-                if (url) s.setPhase("waiting-authorize");
-            },
-            log: (_cat, msg) => console.log(`[provider-login] ${msg}`),
-            isCancelled: () => s.cancelled || s.terminalRequested,
-            onAccountRegistered: (accountId) => {
-                s.registeredAccountId = accountId;
-            },
-            onTierChange: (event) => {
-                if (event.tier === "inapp-waiting") s.setPhase("waiting-authorize");
-                else if (event.tier === "fallback") s.setPhase("fallback");
-                else s.setPhase("terminal-polling");
-            },
-        });
+    const runAttempt = (cliPath: string, authEnv: Record<string, string>, skipTier1: boolean) =>
+        runLoginAttempt(s, provider, cliPath, authEnv, skipTier1);
 
     const startFlow = async () => {
         if (s.inFlight()) return;
@@ -158,7 +158,11 @@ export function createLoginSession(s: LoginState) {
             if (s.cancelled) return;
 
             let outcome: ProviderLoginOutcome = await runAttempt(cliPath, authEnv, false);
-            if ((outcome === "inapp-timeout" || outcome === "inapp-ended") && s.terminalRequested && !s.cancelled) {
+            if (
+                (outcome === "inapp-timeout" || outcome === "inapp-ended" || outcome === "browser-unavailable") &&
+                s.terminalRequested &&
+                !s.cancelled
+            ) {
                 // "Use terminal instead" was asked for during the in-app tier:
                 // release the request and re-run with the terminal.
                 s.terminalRequested = false;

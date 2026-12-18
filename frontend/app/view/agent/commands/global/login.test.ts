@@ -157,6 +157,30 @@ describe("/login runs the in-app tier 1 for Claude (SPEC_INAPP_CLAUDE_OAUTH_LOGI
     });
 });
 
+describe("/login preserves terminal-only providers", () => {
+    it("allows terminal fallback when the provider cannot produce a browser URL", async () => {
+        vi.useFakeTimers();
+        hub.persistAndLinkAccount.mockResolvedValue(true);
+        const ctx = makeCtx();
+        ctx.provider = () => ({
+            ...claude,
+            id: "codex",
+            headlessLoginUrlUnsupported: true,
+        }) as any;
+
+        const promise = loginCommand.handler(ctx, "");
+        await vi.advanceTimersByTimeAsync(2_000);
+        await promise;
+
+        expect(hub.runProviderLogin).toHaveBeenCalledWith(
+            expect.objectContaining({
+                skipTier1: true,
+                allowTerminalFallback: true,
+            }),
+        );
+    });
+});
+
 describe("/login registers as an in-flight recovery (codex P1 on PR #2338, ninth re-review)", () => {
     // Without this, loginWaiting() reads false for the whole duration of a
     // /login attempt — a second message sent while it's still polling gets

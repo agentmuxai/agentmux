@@ -87,6 +87,14 @@ describe("logInAndConfirm — outcomes that settle inside runProviderLogin", () 
         ["terminal-timeout", undefined, { kind: "not-detected", stage: "terminal" }],
         ["terminal-closed", undefined, { kind: "not-detected", stage: "terminal-closed" }],
         ["terminal-unavailable", undefined, { kind: "unavailable" }],
+        [
+            "browser-unavailable",
+            undefined,
+            {
+                kind: "error",
+                message: "Couldn't open a browser sign-in for this provider.",
+            },
+        ],
     ] as const)("%s (account %j) → %j", async (outcome, account, expected) => {
         providerLogin(outcome, account as [string, string] | undefined);
         expect(await logInAndConfirm(params())).toEqual(expected);

@@ -72,7 +72,13 @@ vi.mock("@/app/store/mos", () => ({
 }));
 
 import { loginBackend } from "./login-backend";
-import { runProviderLogin } from "./run-provider-login";
+import { runProviderLogin as runProviderLoginImpl } from "./run-provider-login";
+
+// Existing tier-3 tests model the explicit terminal action. Keep that intent
+// explicit without rewriting every fixture; browser-only regressions opt out
+// below.
+const runProviderLogin = (params: Parameters<typeof runProviderLoginImpl>[0]) =>
+    runProviderLoginImpl({ allowTerminalFallback: true, ...params });
 
 const claude = {
     id: "claude",
@@ -414,6 +420,7 @@ describe("runProviderLogin", () => {
             setAuthUrl: vi.fn(),
             log: vi.fn(),
             skipTier1: true,
+            allowTerminalFallback: true,
         });
 
         expect(outcome).toBe("terminal-cli-signed-in");
@@ -481,6 +488,7 @@ describe("runProviderLogin", () => {
             setAuthUrl: vi.fn(),
             log: vi.fn(),
             skipTier1: true,
+            allowTerminalFallback: true,
         });
 
         expect(outcome).toBe("terminal-success");
@@ -494,7 +502,7 @@ describe("runProviderLogin", () => {
         hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
         const grok = { id: "grok", authType: "oauth", authLoginCommand: ["login"], authConfigDirEnvVar: "GROK_HOME", authCheckCommand: [], requiresLoginTty: true } as any;
 
-        const outcome = await runProviderLogin({ provider: grok, cliPath: "grok", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn(), skipTier1: true });
+        const outcome = await runProviderLogin({ provider: grok, cliPath: "grok", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn(), skipTier1: true, allowTerminalFallback: true });
 
         expect(outcome).toBe("terminal-closed");
         expect(hub.checkCliAuthCommand).toHaveBeenCalled();
@@ -514,7 +522,7 @@ describe("runProviderLogin", () => {
         } as any;
         vi.useFakeTimers();
 
-        const done = runProviderLogin({ provider: hermes, cliPath: "hermes", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn(), skipTier1: true });
+        const done = runProviderLogin({ provider: hermes, cliPath: "hermes", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn(), skipTier1: true, allowTerminalFallback: true });
         await vi.advanceTimersByTimeAsync(5_000);
 
         // Its terminal closing is all that is known: not a sign-in the CLI confirmed.
@@ -533,6 +541,7 @@ describe("runProviderLogin", () => {
             setAuthUrl: vi.fn(),
             log: vi.fn(),
             skipTier1: true,
+            allowTerminalFallback: true,
             addAccount: true,
         });
 
@@ -552,6 +561,7 @@ describe("runProviderLogin", () => {
             setAuthUrl: vi.fn(),
             log: vi.fn(),
             skipTier1: true,
+            allowTerminalFallback: true,
         });
 
         expect(hub.ensureAccountDir).not.toHaveBeenCalled();
@@ -570,6 +580,7 @@ describe("runProviderLogin", () => {
             setAuthUrl: vi.fn(),
             log: vi.fn(),
             onTierChange,
+            allowTerminalFallback: true,
         });
 
         expect(outcome).toBe("terminal-success");
@@ -578,6 +589,23 @@ describe("runProviderLogin", () => {
         // fallback one (tier 2, which used to resolve before any terminal
         // opened, no longer exists).
         expect(onTierChange).toHaveBeenCalledWith(expect.objectContaining({ tier: "polling" }));
+    });
+
+    it("does not open a terminal when normal browser login captures no URL", async () => {
+        hub.runCliLogin.mockResolvedValue(null);
+
+        const outcome = await runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            allowTerminalFallback: false,
+        });
+
+        expect(outcome).toBe("browser-unavailable");
+        expect(hub.cancelCliLogin).toHaveBeenCalledTimes(1);
+        expect(hub.openLoginTerminal).not.toHaveBeenCalled();
     });
 
     it("reagent P1: fires onTierChange({tier: 'polling', deadlineMs}) once the terminal actually opens, with a live ~5-minute deadline matching the real poll timeout", async () => {
@@ -593,6 +621,7 @@ describe("runProviderLogin", () => {
             setAuthUrl: vi.fn(),
             log: vi.fn(),
             onTierChange,
+            allowTerminalFallback: true,
         });
         await vi.advanceTimersByTimeAsync(5_000);
         await promise;

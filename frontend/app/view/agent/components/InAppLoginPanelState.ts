@@ -11,6 +11,7 @@ import { loginBackend } from "../flows/login-backend";
 import type { LoginSubject } from "../flows/login-subject";
 import type { LoginKeyEntryProps } from "./InAppLoginKeyEntry";
 import { readText as clipboardReadText } from "@/util/clipboard";
+import { t } from "@/app/i18n/i18n";
 
 /** Live phase of the in-app login session, surfaced as a status line. */
 export type InAppLoginPhase = "starting" | "waiting-authorize" | "fallback" | "terminal-polling";
@@ -47,7 +48,7 @@ export function phaseText(phase: InAppLoginPhase, providerLabel: string): string
         case "waiting-authorize":
             return "Waiting for you to authorize in the browser — we'll detect it automatically.";
         case "fallback":
-            return "No sign-in link appeared — trying your existing login, then a terminal…";
+            return t("login.fallback");
         case "terminal-polling":
             return "The Sign in pane opened — finish the login there.";
     }

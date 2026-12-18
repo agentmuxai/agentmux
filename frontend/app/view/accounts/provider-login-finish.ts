@@ -10,6 +10,7 @@ import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import type { ProviderLoginOutcome } from "@/app/view/agent/flows/run-provider-login";
 import { loginProviderOf } from "./provider-login-model";
 import type { LoginState } from "./provider-login-state";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * Whether the account is really linked to the agent. finalizeAccount (run-provider-login.ts) catches and logs
@@ -102,6 +103,9 @@ export function applyOutcome(s: LoginState, outcome: ProviderLoginOutcome, linkC
             break;
         case "inapp-ended":
             s.setError("The sign-in ended before it finished. Try again; if it asks for a code, paste the whole code.");
+            break;
+        case "browser-unavailable":
+            s.setError(t("login.browserUnavailable"));
             break;
         case "inapp-no-keychain":
         case "inapp-unfinished":

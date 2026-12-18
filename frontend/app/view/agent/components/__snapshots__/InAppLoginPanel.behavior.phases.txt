@@ -88,7 +88,7 @@
     <div class="in-app-login-waiting-title">
       "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
-      "No sign-in link appeared — trying your existing login, then a terminal…"
+      "Trying another sign-in method…"
     <div class="in-app-login-actions">
       <span data-stand="Button" data-disabled="false">
         "Cancel login"

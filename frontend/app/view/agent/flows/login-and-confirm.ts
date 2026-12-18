@@ -26,6 +26,7 @@ import { installPackageField } from "../providers/install-request";
 import type { NotStoredWhy } from "@/app/agent-model/login-store-notice";
 import { loginBackend } from "./login-backend";
 import { persistAndLinkAccount, runProviderLogin, type RunProviderLoginParams } from "./run-provider-login";
+import { t } from "@/app/i18n/i18n";
 
 /** How long a login page or terminal is given to finish: the same window
  *  run-provider-login.ts's own polls use. */
@@ -129,6 +130,8 @@ export type LoginConfirmation =
     | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" }
     /** The sign-in got as far as it could, but could not be kept (see login-store-notice.ts). Not "too slow". */
     | { kind: "not-stored"; why: NotStoredWhy }
+    /** Browser-only login could not produce a URL; no terminal was opened. */
+    | { kind: "error"; message: string }
     /** No login could even be started on this platform. */
     | { kind: "unavailable" };
 
@@ -203,6 +206,11 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
             return { kind: "not-stored", why: "no-keychain" };
         case "inapp-unfinished":
             return { kind: "not-stored", why: "unfinished" };
+        case "browser-unavailable":
+            return {
+                kind: "error",
+                message: t("login.browserUnavailable"),
+            };
         case "terminal-timeout":
             return { kind: "not-detected", stage: "terminal" };
         case "terminal-closed":
