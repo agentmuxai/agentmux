@@ -1,11 +1,12 @@
 # SPEC: Command palette reaches anything — every menu item, settings, and global search
 
 **Date:** 2026-12-18
-**Status:** implemented (Phase 1, PR #10489; Phase 2 in this change; Phase 3
-follows). Approved 2026-12-18, with the freeze exception granted for this
+**Status:** implemented (Phase 1, PR #10489; Phase 2, PR #10500; Vault labels
+in this change; Phase 3 follows). Approved 2026-12-18, with the freeze exception granted for this
 feature. Phase 1 (registry destinations with breadcrumbs, settings results, the
 coverage guard) shipped in PR #10489; Phase 2 (Kanban tasks and workspace
-files) is built alongside this spec; §4 records one deliberate change from the
+files) shipped in PR #10500; the Vault labels phase follows it as its own
+change; §4 records one deliberate change from the
 first draft, made in the Phase 1 build (unified ranking while typing).
 **Related:** [`docs/specs/command-palette.md`](command-palette.md) (the palette's original
 spec), [`docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md`](SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md)
@@ -168,7 +169,13 @@ never a call, never a re-sort of the whole corpus. This spec keeps it:
 - **Vault:** labels and section only, from the summaries the Vault pane itself
   lists. No value is requested, carried in a result, or rendered — selecting a
   result opens the pane; it does not unlock or fetch the entry. Archived (sealed)
-  entries are excluded in this feature.
+  entries are excluded in this feature. Only logins, API keys and notes are
+  listed: card, bank-account and ID kinds are skipped entirely, as is any entry
+  tagged `master` or `person-only`. While the Vault's list has not been loaded
+  (or could not be opened) there are no Vault rows: the palette never triggers
+  a read of the list, which is the store's alone to make while a Vault view is
+  on screen, so opening the palette cannot prompt for an unlock. A refusal
+  names no entry.
 - **Destinations:** indexing uses view/place **labels and keywords only**. A
   destination whose place names a filesystem path or an opaque id contributes its
   label, never the path/id text, to the index. Sensitivity classes from the

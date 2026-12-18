@@ -18,6 +18,7 @@ import { createCommandSearch } from "./command-palette-search";
 import { destinationEntries } from "./palette-destinations";
 import { usePaletteAgents } from "./palette-agents";
 import { usePaletteTasks } from "./palette-tasks";
+import { usePaletteVault } from "./palette-vault";
 import { FILES_GROUP, usePaletteFiles } from "./palette-files";
 import { peekSettingsEntries } from "./palette-settings";
 import { arrangeRecent, paletteRows, paletteSegments, sortCommands, type PaletteRowModel } from "./palette-groups";
@@ -126,6 +127,9 @@ function usePaletteResults(query: () => string, selectedIdx: () => number, live:
     // The Kanban's tasks and the Files pane folder's files, on the same held-snapshot pattern as the agents.
     const tasks = usePaletteTasks();
     const files = usePaletteFiles(live);
+    // The Vault's labels, from the list a Vault view already loaded: no rows until it has, and the
+    // palette never reads the list itself (reading it would open the Vault's key).
+    const vault = usePaletteVault();
     // What can run now, in browsing order. It does not read the query: a keystroke only searches this list and never
     // sorts it again. The settings entries join it as they load (palette-settings.ts starts that load at its own
     // import, so they are normally in place before the palette opens; peekSettingsEntries() is reactive, and its
@@ -141,6 +145,7 @@ function usePaletteResults(query: () => string, selectedIdx: () => number, live:
                       ...peekSettingsEntries(),
                       ...tasks(),
                       ...files(),
+                      ...vault(),
                   ].filter(
                       (c) => !c.hidden && isCommandAvailable(c)
                   )
