@@ -187,6 +187,7 @@ function installJobRequest(
     props: WardenJobsManagerProps,
     deps: {
         list: () => JobsListResult | null;
+        error: () => string | null;
         refresh: () => Promise<void>;
         rows: Map<string, HTMLTableRowElement>;
         select: (id: string) => void;
@@ -195,19 +196,31 @@ function installJobRequest(
     }
 ): void {
     let handled: string | null = null;
+    let failed: string | null = null;
     createEffect(() => {
         const id = props.jobRequest ?? null;
+        const loadError = deps.error();
         if (!id) {
             handled = null;
+            failed = null;
             return;
         }
         if (handled === id) return;
+        // A failed refresh keeps the one-shot request pending; its load error is shown, and the
+        // request waits for a later successful refresh (error clearing) before deciding the job is gone.
+        if (failed === id && loadError) return;
         handled = id;
+        failed = null;
         void (async () => {
             await deps.refresh();
             if (props.jobRequest !== id) return;
-            const current = deps.list();
             deps.note(null);
+            if (deps.error()) {
+                handled = null;
+                failed = id;
+                return;
+            }
+            const current = deps.list();
             if (current?.jobs.some((j) => j.id === id)) {
                 deps.select(id);
                 deps.mark(id);
@@ -259,7 +272,7 @@ export const WardenJobsManager = (props: WardenJobsManagerProps): JSX.Element =>
     };
     createEffect(() => props.onFailingCount?.(failingCount(jobs())));
 
-    installJobRequest(props, { list, refresh: () => model.refresh(), rows: rowEls, select: setSelected, mark: setMarked, note: setNote });
+    installJobRequest(props, { list, error: model.error, refresh: () => model.refresh(), rows: rowEls, select: setSelected, mark: setMarked, note: setNote });
 
     return (
         <div class="warden-manager-body warden-jobs">
