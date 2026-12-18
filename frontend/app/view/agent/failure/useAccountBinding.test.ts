@@ -162,22 +162,23 @@ describe("useAccountBinding", () => {
             ["a@x", true, undefined],
             ["b@x", false, "out of quota until Sun 7:00 PM"],
             [undefined, undefined, undefined],
+            ["Sign in again", undefined, undefined],
             ["Sign in with another account…", undefined, undefined],
         ]);
         expect(items[2].type).toBe("separator");
         m.dispose();
     });
 
-    it("a lone linked account has nothing to switch to, except signing in another (Claude only)", async () => {
+    it("a lone linked account has nothing to switch to, except signing in again or another (a provider with accounts only)", async () => {
         const claude = mount({ accounts: [oauth("acc-a", "a@x")], links: [{ provider: "claude", account_id: "acc-a" }] });
         await flush();
         expect(claude.canSwitchAccount()).toBe(true);
         claude.onSwitchAccount(new MouseEvent("click"));
         const items = claude.showPicker.mock.calls[0][0] as ContextMenuItem[];
-        expect(items.map((i) => i.label)).toEqual(["a@x", undefined, "Sign in with another account…"]);
+        expect(items.map((i) => i.label)).toEqual(["a@x", undefined, "Sign in again", "Sign in with another account…"]);
         claude.dispose();
 
-        const other = mount({ accounts: [], provider: "codex" });
+        const other = mount({ accounts: [], provider: "opencode" });
         await flush();
         expect(other.canSwitchAccount()).toBe(false);
         other.onSwitchAccount(new MouseEvent("click"));
@@ -214,6 +215,22 @@ describe("useAccountBinding", () => {
         items.find((i) => i.label === "Sign in with another account…")!.click!();
         expect(m.signInAnother).toHaveBeenCalledTimes(1);
         expect(m.signInAnother.mock.calls[0][2]).toBe("agy");
+        m.dispose();
+    });
+
+    it("a Copilot agent with one account has the menu: its account checked, Sign in again, and Sign in with another account…", async () => {
+        const gh = { ...oauth("acc-gh", "octo"), provider: "copilot" } as unknown as Account;
+        const m = mount({ accounts: [gh], provider: "copilot", links: [{ provider: "copilot", account_id: "acc-gh" }] });
+        await flush();
+        expect(m.canSwitchAccount()).toBe(true);
+        m.onSwitchAccount(new MouseEvent("click"));
+        const items = m.showPicker.mock.calls[0][0] as ContextMenuItem[];
+        expect(items.map((i) => i.label)).toEqual(["octo", undefined, "Sign in again", "Sign in with another account…"]);
+        expect(items[0].checked).toBe(true);
+        items.find((i) => i.label === "Sign in again")!.click!();
+        expect(m.onLogin).toHaveBeenCalledTimes(1);
+        items.find((i) => i.label === "Sign in with another account…")!.click!();
+        expect(m.signInAnother.mock.calls[0][2]).toBe("copilot");
         m.dispose();
     });
 
