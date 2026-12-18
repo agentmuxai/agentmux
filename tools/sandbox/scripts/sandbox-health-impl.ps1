@@ -5,9 +5,7 @@
 
 .DESCRIPTION
     Validates that the sandbox is properly configured:
-    - Parsec service and VDA status
     - Development tools installation
-    - WaveMux repository and build status
     - Instance isolation
 
 .PARAMETER OutputFormat
@@ -44,7 +42,6 @@ param(
 $ErrorActionPreference = "Stop"
 
 # Constants
-$WaveMuxDir = "D:\Code\sandbox\wavemux"
 $InstanceName = "dev"
 $InstanceDir = "$env:USERPROFILE\.wavemux-$InstanceName"
 
@@ -99,52 +96,6 @@ function Add-CheckResult {
     }
 }
 
-function Test-ParsecService {
-    $Service = Get-Service -Name "Parsec" -ErrorAction SilentlyContinue
-
-    if (-not $Service) {
-        Add-CheckResult -Name "Parsec Service" -Status "ERROR" -Message "Not installed" -Details "Parsec service not found"
-        return
-    }
-
-    if ($Service.Status -eq "Running") {
-        Add-CheckResult -Name "Parsec Service" -Status "OK" -Message "Running" -Details "Service status: $($Service.Status)"
-    }
-    else {
-        Add-CheckResult -Name "Parsec Service" -Status "WARN" -Message "Not running" -Details "Service status: $($Service.Status)"
-    }
-}
-
-function Test-ParsecVDA {
-    # Check for Parsec VDA in device manager
-    $VDA = Get-PnpDevice -FriendlyName "*Parsec*" -ErrorAction SilentlyContinue
-
-    if ($VDA) {
-        if ($VDA.Status -eq "OK") {
-            Add-CheckResult -Name "Parsec VDA" -Status "OK" -Message "Active" -Details "Virtual display adapter present"
-        }
-        else {
-            Add-CheckResult -Name "Parsec VDA" -Status "WARN" -Message "Present but status: $($VDA.Status)" -Details "May need driver reinstall"
-        }
-    }
-    else {
-        # Check Parsec config for virtual display fallback
-        $ConfigPath = "$env:APPDATA\Parsec\config.json"
-        if (Test-Path $ConfigPath) {
-            $Config = Get-Content $ConfigPath -Raw | ConvertFrom-Json
-            if ($Config.host_virtual_monitor_fallback -eq 1) {
-                Add-CheckResult -Name "Parsec VDA" -Status "OK" -Message "Fallback enabled" -Details "Using virtual display fallback"
-            }
-            else {
-                Add-CheckResult -Name "Parsec VDA" -Status "WARN" -Message "Not installed" -Details "Consider enabling 'Fallback To Virtual Display' in Parsec settings"
-            }
-        }
-        else {
-            Add-CheckResult -Name "Parsec VDA" -Status "WARN" -Message "Not configured" -Details "Parsec config not found"
-        }
-    }
-}
-
 function Test-DevTool {
     param(
         [string]$Name,
@@ -175,56 +126,6 @@ function Test-DevTool {
     }
 }
 
-function Test-WaveMuxRepo {
-    if (-not (Test-Path $WaveMuxDir)) {
-        Add-CheckResult -Name "WaveMux Repo" -Status "ERROR" -Message "Not cloned" -Details "Expected at $WaveMuxDir"
-        return
-    }
-
-    if (-not (Test-Path "$WaveMuxDir\.git")) {
-        Add-CheckResult -Name "WaveMux Repo" -Status "ERROR" -Message "Not a git repo" -Details "$WaveMuxDir exists but is not a git repository"
-        return
-    }
-
-    # Get current branch
-    Push-Location $WaveMuxDir
-    try {
-        $Branch = & git rev-parse --abbrev-ref HEAD 2>&1
-        $LastCommit = & git log -1 --format="%h %s" 2>&1
-
-        Add-CheckResult -Name "WaveMux Repo" -Status "OK" -Message "Branch: $Branch" -Details "Last commit: $LastCommit"
-    }
-    catch {
-        Add-CheckResult -Name "WaveMux Repo" -Status "WARN" -Message "Present but git status failed" -Details $_.Exception.Message
-    }
-    finally {
-        Pop-Location
-    }
-}
-
-function Test-WaveMuxBuild {
-    if (-not (Test-Path $WaveMuxDir)) {
-        Add-CheckResult -Name "WaveMux Build" -Status "ERROR" -Message "Repo not found" -Details "Cannot check build without repo"
-        return
-    }
-
-    # Check for built binaries
-    $BinDir = "$WaveMuxDir\dist\bin"
-    if (-not (Test-Path $BinDir)) {
-        Add-CheckResult -Name "WaveMux Build" -Status "WARN" -Message "Not built" -Details "Run 'task build:backend' to build"
-        return
-    }
-
-    $Binaries = Get-ChildItem -Path $BinDir -Filter "wsh-*" -ErrorAction SilentlyContinue
-
-    if ($Binaries.Count -eq 0) {
-        Add-CheckResult -Name "WaveMux Build" -Status "WARN" -Message "No binaries found" -Details "dist/bin exists but no wsh binaries"
-        return
-    }
-
-    Add-CheckResult -Name "WaveMux Build" -Status "OK" -Message "$($Binaries.Count) binaries" -Details "Found: $($Binaries.Name -join ', ')"
-}
-
 function Test-WaveMuxInstance {
     if (Test-Path $InstanceDir) {
         $Files = Get-ChildItem -Path $InstanceDir -ErrorAction SilentlyContinue
@@ -233,22 +134,6 @@ function Test-WaveMuxInstance {
     else {
         Add-CheckResult -Name "Dev Instance" -Status "WARN" -Message "Not initialized" -Details "Instance directory not found. Run WaveMux with --instance=$InstanceName to create."
     }
-}
-
-function Test-NodeModules {
-    if (-not (Test-Path $WaveMuxDir)) {
-        Add-CheckResult -Name "Dependencies" -Status "ERROR" -Message "Repo not found"
-        return
-    }
-
-    $NodeModules = "$WaveMuxDir\node_modules"
-    if (-not (Test-Path $NodeModules)) {
-        Add-CheckResult -Name "Dependencies" -Status "ERROR" -Message "Not installed" -Details "Run 'npm install' in $WaveMuxDir"
-        return
-    }
-
-    $PackageCount = (Get-ChildItem -Path $NodeModules -Directory).Count
-    Add-CheckResult -Name "Dependencies" -Status "OK" -Message "$PackageCount packages" -Details "node_modules present"
 }
 
 # Main execution
@@ -261,13 +146,7 @@ if ($OutputFormat -eq 'text') {
     Write-Host "  Time: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor Gray
     Write-Host "==========================================" -ForegroundColor Cyan
     Write-Host ""
-    Write-Host "Remote Access" -ForegroundColor Cyan
-    Write-Host "-------------" -ForegroundColor Cyan
 }
-
-# Parsec checks
-Test-ParsecService
-Test-ParsecVDA
 
 if ($OutputFormat -eq 'text') {
     Write-Host ""
@@ -286,14 +165,11 @@ Test-DevTool -Name "VS Code" -Command "code" -VersionArg "--version" -MinVersion
 
 if ($OutputFormat -eq 'text') {
     Write-Host ""
-    Write-Host "WaveMux" -ForegroundColor Cyan
-    Write-Host "-------" -ForegroundColor Cyan
+    Write-Host "Instance Isolation" -ForegroundColor Cyan
+    Write-Host "------------------" -ForegroundColor Cyan
 }
 
-# WaveMux checks
-Test-WaveMuxRepo
-Test-WaveMuxBuild
-Test-NodeModules
+# Instance check
 Test-WaveMuxInstance
 
 # Output results

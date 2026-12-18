@@ -7,18 +7,10 @@
     Orchestrates the complete setup of a Windows machine as a WaveMux
     development sandbox, including:
     - Development tools (Node.js, Go, Zig, Task, Git, VS Code)
-    - Parsec remote desktop with virtual display
-    - WaveMux repository clone and build
     - Instance isolation configuration
-
-.PARAMETER SkipParsec
-    Skip Parsec installation (use if already installed)
 
 .PARAMETER SkipDevTools
     Skip development tools installation (use if already installed)
-
-.PARAMETER SkipWaveMux
-    Skip WaveMux clone and build
 
 .PARAMETER Force
     Force reinstall of all components
@@ -26,20 +18,9 @@
 .PARAMETER Verbose
     Enable verbose output
 
-.PARAMETER WaveMuxBranch
-    WaveMux branch to clone (default: main)
-
 .EXAMPLE
     pwsh scripts/setup-sandbox-impl.ps1
     Full sandbox setup
-
-.EXAMPLE
-    pwsh scripts/setup-sandbox-impl.ps1 -SkipParsec -SkipDevTools
-    Only setup WaveMux (tools already installed)
-
-.EXAMPLE
-    pwsh scripts/setup-sandbox-impl.ps1 -WaveMuxBranch agentx/feature
-    Setup with specific WaveMux branch
 
 .NOTES
     Part of @agentmuxhq/sandbox package
@@ -54,12 +35,9 @@
 #>
 
 param(
-    [switch]$SkipParsec,
     [switch]$SkipDevTools,
-    [switch]$SkipWaveMux,
     [switch]$Force,
-    [switch]$Verbose,
-    [string]$WaveMuxBranch = "main"
+    [switch]$Verbose
 )
 
 $ErrorActionPreference = "Stop"
@@ -70,8 +48,6 @@ $ScriptDir = $PSScriptRoot
 # State tracking
 $script:StepResults = @{
     DevTools = @{ Status = "PENDING"; Message = "" }
-    Parsec = @{ Status = "PENDING"; Message = "" }
-    WaveMux = @{ Status = "PENDING"; Message = "" }
 }
 
 function Write-Banner {
@@ -165,111 +141,13 @@ function Install-DevTools {
     }
 }
 
-function Install-Parsec {
-    Write-Banner "Parsec Remote Desktop"
-
-    if ($SkipParsec) {
-        Write-Status "Skipping Parsec installation" "SKIP"
-        $script:StepResults.Parsec.Status = "SKIPPED"
-        return $true
-    }
-
-    $ParsecScript = Join-Path $ScriptDir "install-parsec.ps1"
-
-    if (-not (Test-Path $ParsecScript)) {
-        Write-Status "install-parsec.ps1 not found" "ERROR"
-        $script:StepResults.Parsec.Status = "FAILED"
-        $script:StepResults.Parsec.Message = "Script not found"
-        return $false
-    }
-
-    $Params = @{}
-    if ($Force) { $Params['Force'] = $true }
-    if ($Verbose) { $Params['Verbose'] = $true }
-
-    try {
-        & $ParsecScript @Params
-        $ExitCode = $LASTEXITCODE
-
-        if ($ExitCode -eq 0) {
-            $script:StepResults.Parsec.Status = "OK"
-            return $true
-        }
-        elseif ($ExitCode -eq 1) {
-            $script:StepResults.Parsec.Status = "WARN"
-            $script:StepResults.Parsec.Message = "Completed with warnings"
-            return $true
-        }
-        else {
-            $script:StepResults.Parsec.Status = "FAILED"
-            $script:StepResults.Parsec.Message = "Exit code: $ExitCode"
-            return $false
-        }
-    }
-    catch {
-        $script:StepResults.Parsec.Status = "FAILED"
-        $script:StepResults.Parsec.Message = $_.Exception.Message
-        return $false
-    }
-}
-
-function Setup-WaveMux {
-    Write-Banner "WaveMux Repository"
-
-    if ($SkipWaveMux) {
-        Write-Status "Skipping WaveMux setup" "SKIP"
-        $script:StepResults.WaveMux.Status = "SKIPPED"
-        return $true
-    }
-
-    $WaveMuxScript = Join-Path $ScriptDir "clone-wavemux.ps1"
-
-    if (-not (Test-Path $WaveMuxScript)) {
-        Write-Status "clone-wavemux.ps1 not found" "ERROR"
-        $script:StepResults.WaveMux.Status = "FAILED"
-        $script:StepResults.WaveMux.Message = "Script not found"
-        return $false
-    }
-
-    $Params = @{
-        Branch = $WaveMuxBranch
-    }
-    if ($Force) { $Params['Force'] = $true }
-    if ($Verbose) { $Params['Verbose'] = $true }
-
-    try {
-        & $WaveMuxScript @Params
-        $ExitCode = $LASTEXITCODE
-
-        if ($ExitCode -eq 0) {
-            $script:StepResults.WaveMux.Status = "OK"
-            return $true
-        }
-        elseif ($ExitCode -eq 1) {
-            $script:StepResults.WaveMux.Status = "WARN"
-            $script:StepResults.WaveMux.Message = "Completed with warnings"
-            return $true
-        }
-        else {
-            $script:StepResults.WaveMux.Status = "FAILED"
-            $script:StepResults.WaveMux.Message = "Exit code: $ExitCode"
-            return $false
-        }
-    }
-    catch {
-        $script:StepResults.WaveMux.Status = "FAILED"
-        $script:StepResults.WaveMux.Message = $_.Exception.Message
-        return $false
-    }
-}
-
 function Show-Summary {
     Write-Banner "Setup Summary"
 
     $AllOK = $true
     $HasWarnings = $false
 
-    foreach ($Step in @("DevTools", "Parsec", "WaveMux")) {
+    foreach ($Step in @("DevTools")) {
         $Result = $script:StepResults[$Step]
         $Status = $Result.Status
         $Message = $Result.Message
@@ -293,12 +171,6 @@ function Show-Summary {
 
     if ($AllOK -and -not $HasWarnings) {
         Write-Status "Sandbox setup complete!" "OK"
-        Write-Host ""
-        Write-Host "NEXT STEPS:" -ForegroundColor Yellow
-        Write-Host "1. Launch Parsec and sign in" -ForegroundColor White
-        Write-Host "2. From your main workstation, connect via Parsec" -ForegroundColor White
-        Write-Host "3. Open terminal and run: cd D:\Code\sandbox\wavemux && task dev" -ForegroundColor White
-        Write-Host "4. Test with: wavemux --instance=dev" -ForegroundColor White
         return 0
     }
     elseif ($AllOK) {
@@ -321,8 +193,6 @@ Write-Host "This script will configure this machine as a WaveMux development san
 Write-Host ""
 Write-Host "Components to install:" -ForegroundColor Cyan
 Write-Host "  - Development tools (Node.js, Go, Zig, Task, Git, VS Code)" -ForegroundColor White
-Write-Host "  - Parsec remote desktop (for low-latency access)" -ForegroundColor White
-Write-Host "  - WaveMux repository (branch: $WaveMuxBranch)" -ForegroundColor White
 Write-Host ""
 
 # Check admin for some operations
@@ -334,8 +204,6 @@ if (-not (Test-IsAdmin)) {
 
 # Run setup steps
 $DevToolsOK = Install-DevTools
-$ParsecOK = Install-Parsec
-$WaveMuxOK = Setup-WaveMux
 
 # Show summary and exit
 $ExitCode = Show-Summary

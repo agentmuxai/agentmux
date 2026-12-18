@@ -39,12 +39,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 
 async fn run_who_is_working_on(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
     let agent = std::env::var("AGENTMUX_AGENT_ID").unwrap_or_default();
     let (pr_repo, pr) = match arguments.get("pr").filter(|v| !v.is_null()) {
         Some(v) => {
@@ -61,7 +56,7 @@ async fn run_who_is_working_on(arguments: &Value, cx: &ToolCtx<'_>) -> Result<St
     }
     // A PR's URL names its repository: ask about that one.
     if let Some(url_repo) = pr_repo {
-        match arg(arguments, "repo") {
+        match arg_str(arguments, "repo") {
             Some(r) if normalize_repo(r) != normalize_repo(&url_repo) => {
                 anyhow::bail!("pr is a PR of {url_repo}, but repo is {r}: pass one or the other");
             }
@@ -83,17 +78,12 @@ async fn run_who_is_working_on(arguments: &Value, cx: &ToolCtx<'_>) -> Result<St
         async move { srv_get_json(client, &url, auth_key, &q, "Presence who").await.ok() }
     })
     .await;
-    Ok(serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string()))
+    Ok(pretty_json(&body))
 }
 
 async fn run_claim_work(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
     let agent = std::env::var("AGENTMUX_AGENT_ID").unwrap_or_default();
     let base = local_url.trim_end_matches('/');
     let (url, body) = if name == "ClaimWork" {
@@ -102,19 +92,14 @@ async fn run_claim_work(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resu
         (format!("{base}/api/v1/work-claims/release"), release_body(arguments, &agent, block_id))
     };
     let answer = srv_post_json(client, &url, auth_key, &body, name).await?;
-    Ok(serde_json::to_string_pretty(&answer).unwrap_or_else(|_| answer.to_string()))
+    Ok(pretty_json(&answer))
 }
 
 /// `Presence status`: the agent says what it is doing now. srv keeps the line (cleaned, with the
 /// time) in the agent's pane meta, where the Swarm row and `work.goal` read it.
 async fn run_set_status(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
     let line = arguments.get("line").and_then(|v| v.as_str()).unwrap_or("");
     if line.trim().is_empty() {
         anyhow::bail!("SetStatus: line is required: say what you are doing in 5 to 10 words, verb first");
@@ -131,17 +116,12 @@ async fn run_set_status(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     body.insert("block".into(), json!(block_id.trim()));
     let url = format!("{}/api/v1/agent/status", local_url.trim_end_matches('/'));
     let answer = srv_post_json(client, &url, auth_key, &Value::Object(body), "SetStatus").await?;
-    Ok(serde_json::to_string_pretty(&answer).unwrap_or_else(|_| answer.to_string()))
+    Ok(pretty_json(&answer))
 }
 
 async fn run_quota_mode(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
     let url = format!("{}/api/v1/quota-mode", local_url.trim_end_matches('/'));
     let given = |k: &str| arguments.get(k).is_some_and(|v| !v.is_null());
     if given("min_priority") && !given("mode") {
@@ -160,17 +140,12 @@ async fn run_quota_mode(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     } else {
         srv_get_json(client, &url, auth_key, &[], "QuotaMode").await?
     };
-    Ok(serde_json::to_string_pretty(&answer).unwrap_or_else(|_| answer.to_string()))
+    Ok(pretty_json(&answer))
 }
 
 async fn run_post_bulletin(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
     let agent = std::env::var("AGENTMUX_AGENT_ID").unwrap_or_default();
     let url = format!("{}/api/v1/bulletin", local_url.trim_end_matches('/'));
     let answer = if name == "PostBulletin" {
@@ -187,17 +162,12 @@ async fn run_post_bulletin(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> R
         let query = vec![("agent", agent.trim().to_string()), ("block", block_id.trim().to_string())];
         srv_get_json(client, &url, auth_key, &query, name).await?
     };
-    Ok(serde_json::to_string_pretty(&answer).unwrap_or_else(|_| answer.to_string()))
+    Ok(pretty_json(&answer))
 }
 
 async fn run_post_to_channel(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
     let agent = std::env::var("AGENTMUX_AGENT_ID").unwrap_or_default();
     let url = format!("{}/api/v1/coord/posts", local_url.trim_end_matches('/'));
     let answer = if name == "PostToChannel" {
@@ -207,7 +177,7 @@ async fn run_post_to_channel(name: &str, arguments: &Value, cx: &ToolCtx<'_>) ->
         let query = channel_read_query(arguments, &agent, block_id)?;
         srv_get_json(client, &url, auth_key, &query, name).await?
     };
-    Ok(serde_json::to_string_pretty(&answer).unwrap_or_else(|_| answer.to_string()))
+    Ok(pretty_json(&answer))
 }
 
 /// A coordination post's PR argument: its number, and the repository its URL
@@ -216,7 +186,7 @@ fn channel_pr(arguments: &Value) -> Result<(Option<String>, Option<u64>)> {
     let Some(v) = arguments.get("pr").filter(|v| !v.is_null()) else { return Ok((None, None)) };
     let (url_repo, n) =
         pr_ref(v).ok_or_else(|| anyhow::anyhow!("pr must be a PR number (12, \"#12\") or its GitHub URL"))?;
-    let repo = match (url_repo, arg(arguments, "repo")) {
+    let repo = match (url_repo, arg_str(arguments, "repo")) {
         (Some(u), Some(r)) if normalize_repo(r) != normalize_repo(&u) => {
             anyhow::bail!("pr is a PR of {u}, but repo is {r}: pass one or the other")
         }
@@ -230,7 +200,7 @@ fn channel_pr(arguments: &Value) -> Result<(Option<String>, Option<u64>)> {
 fn channel_post_body(arguments: &Value, agent: &str, block_id: &str) -> Result<Value> {
     let mut body = serde_json::Map::new();
     for key in ["message", "path", "repo", "branch", "topic"] {
-        if let Some(v) = arg(arguments, key) {
+        if let Some(v) = arg_str(arguments, key) {
             body.insert(key.into(), json!(v));
         }
     }
@@ -343,8 +313,8 @@ where
     let path = body.pointer("/asked/path").and_then(Value::as_str).map(str::to_string);
     let asked = open_prs::Asked {
         path: path.as_deref(),
-        branch: arg(arguments, "branch"),
-        query: arg(arguments, "query"),
+        branch: arg_str(arguments, "branch"),
+        query: arg_str(arguments, "query"),
         pr,
     };
     let matches = match open_prs::pr_matches(&prs, &asked, me, &host) {
@@ -388,12 +358,12 @@ const RECENT_POSTS_MAX: usize = 5;
 /// word of `query` in its topic, path or text, case-insensitively.
 fn post_matches(post: &Value, arguments: &Value) -> bool {
     let field = |k: &str| post.get(k).and_then(Value::as_str).unwrap_or("");
-    if let (Some(asked), Some(on)) = (arg(arguments, "branch"), post.get("branch").and_then(Value::as_str)) {
+    if let (Some(asked), Some(on)) = (arg_str(arguments, "branch"), post.get("branch").and_then(Value::as_str)) {
         if !asked.eq_ignore_ascii_case(on) {
             return false;
         }
     }
-    match arg(arguments, "query") {
+    match arg_str(arguments, "query") {
         Some(q) => {
             let hay = format!("{} {} {}", field("topic"), field("path"), field("text")).to_lowercase();
             q.to_lowercase().split_whitespace().all(|w| hay.contains(w))
@@ -432,17 +402,12 @@ fn merge_agents(into: &mut Vec<Value>, from: Vec<Value>) {
     }
 }
 
-/// The trimmed, non-empty string argument `key`.
-fn arg<'a>(arguments: &'a Value, key: &str) -> Option<&'a str> {
-    arguments.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty())
-}
-
 /// What srv's `/api/v1/work-claims` takes: the claimed target, note and
 /// lifetime, plus who is asking (srv prefers the request's agent token).
 fn claim_body(arguments: &Value, agent: &str, block_id: &str) -> Value {
     let mut body = serde_json::Map::new();
     for key in ["path", "repo", "branch", "topic", "note"] {
-        if let Some(v) = arg(arguments, key) {
+        if let Some(v) = arg_str(arguments, key) {
             body.insert(key.into(), json!(v));
         }
     }
@@ -456,7 +421,7 @@ fn claim_body(arguments: &Value, agent: &str, block_id: &str) -> Value {
 
 /// What srv's `/api/v1/work-claims/release` takes: a claim id, or none for all.
 fn release_body(arguments: &Value, agent: &str, block_id: &str) -> Value {
-    json!({ "id": arg(arguments, "id"), "agent": agent.trim(), "block": block_id.trim() })
+    json!({ "id": arg_str(arguments, "id"), "agent": agent.trim(), "block": block_id.trim() })
 }
 
 #[cfg(test)]
