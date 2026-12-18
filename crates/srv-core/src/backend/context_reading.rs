@@ -324,11 +324,6 @@ impl HintFor {
     /// A Claude or Codex agent: the settings' sizes, both actions.
     pub const NATIVE: Self = Self { fresh_allowed: true, window_scaled: false, compact_offered: true };
 
-    /// An agent that has no fresh session to start (a container's).
-    pub fn without_fresh() -> Self {
-        Self { fresh_allowed: false, ..Self::NATIVE }
-    }
-
     /// An ACP harness, which compacts only when it announced a compaction command.
     pub fn acp(compact_offered: bool) -> Self {
         Self { fresh_allowed: true, window_scaled: true, compact_offered }

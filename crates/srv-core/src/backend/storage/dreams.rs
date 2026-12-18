@@ -118,7 +118,6 @@ pub mod memory_kind {
 pub mod trigger {
     pub const COMPACTION: &str = "compaction";
     pub const IDLE: &str = "idle";
-    pub const BUILT_UP: &str = "built_up";
     pub const NIGHTLY: &str = "nightly";
     pub const PERSON: &str = "person";
     /// A pass that reads the messages the history layer's entries stand on and proposes lessons (v2 §5.6).

@@ -338,13 +338,6 @@ pub fn note_open_failure(e: &StoreError) {
     }
 }
 
-/// The live srvs using the shared folder, apart from this process, that run a version other than `version`, as the labels they
-/// are told by. A new srv of `version` would find one of them in an earlier place and have to give the folder up, and its data
-/// could not be prepared beside it: this is what an upgrade looks at before it stops anything.
-pub fn others_beside(version: &str) -> Vec<String> {
-    labels_of(&writers_beside(version))
-}
-
 /// The same srvs, as their records.
 fn writers_beside(version: &str) -> Vec<Writer> {
     let Some(root) = crate::registry::resolve_state_root() else { return Vec::new() };

@@ -4,30 +4,6 @@
 //! RPC command-name string constants (match Go's `wshrpc.Command_*` constants)
 //! plus assorted size/type/client constants.
 
-// ---- Size/type constants (match Go) ----
-
-pub const MAX_FILE_SIZE: usize = 50 * 1024 * 1024; // 50M
-pub const MAX_DIR_SIZE: usize = 1024;
-pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
-pub const DIR_CHUNK_SIZE: usize = 128;
-
-pub const LOCAL_CONN_NAME: &str = "local";
-
-// ---- RPC type constants ----
-
-pub const RPC_TYPE_CALL: &str = "call";
-pub const RPC_TYPE_RESPONSE_STREAM: &str = "responsestream";
-pub const RPC_TYPE_STREAMING_REQUEST: &str = "streamingrequest";
-pub const RPC_TYPE_COMPLEX: &str = "complex";
-
-// ---- CreateBlock action constants ----
-
-pub const CREATE_BLOCK_ACTION_REPLACE: &str = "replace";
-pub const CREATE_BLOCK_ACTION_SPLIT_UP: &str = "splitup";
-pub const CREATE_BLOCK_ACTION_SPLIT_DOWN: &str = "splitdown";
-pub const CREATE_BLOCK_ACTION_SPLIT_LEFT: &str = "splitleft";
-pub const CREATE_BLOCK_ACTION_SPLIT_RIGHT: &str = "splitright";
-
 // ---- Command constants (match Go's wshrpc.Command_* constants) ----
 
 // Special commands
@@ -1085,11 +1061,6 @@ pub const COMMAND_NOTIFICATIONS_REMOVE: &str = "notifications.remove";
 pub const COMMAND_NOTIFICATIONS_CLEAR: &str = "notifications.clear";
 pub const COMMAND_NOTIFICATIONS_NOTICES: &str = "notifications.notices";
 pub const COMMAND_NOTIFICATIONS_NOTICE_SET: &str = "notifications.notice_set";
-
-// ---- Client type constants ----
-
-pub const CLIENT_TYPE_CONN_SERVER: &str = "connserver";
-pub const CLIENT_TYPE_BLOCK_CONTROLLER: &str = "blockcontroller";
 
 // ---- Connected assistants (Connectors, Assistants) ----
 

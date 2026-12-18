@@ -499,27 +499,6 @@ pub mod test_support {
         );
     }
 
-    /// [`register_stub`] on a running persistent agent whose turn in flight
-    /// has `provenance`.
-    pub fn register_turn(block_id: &str, provenance: crate::backend::blockcontroller::health::TurnProvenance) {
-        use crate::backend::blockcontroller::{BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING};
-        crate::backend::blockcontroller::register_controller(
-            block_id,
-            Arc::new(StubController {
-                block_id: block_id.to_string(),
-                controller_type: BLOCK_CONTROLLER_PERSISTENT.to_string(),
-                status: BlockControllerRuntimeStatus {
-                    blockid: block_id.to_string(),
-                    shellprocstatus: STATUS_RUNNING.to_string(),
-                    turn_active: true,
-                    ..Default::default()
-                },
-                provenance: Some(provenance),
-                tracker: None,
-                awaiting_reply: false,
-            }),
-        );
-    }
 }
 
 #[cfg(test)]
