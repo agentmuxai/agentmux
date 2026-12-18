@@ -11,8 +11,7 @@ label: string,
 /**
  * The holding srv's process id.
  */
-pid: number, 
-version: string, 
+pid: number, version: string, 
 /**
  * The install channel (`stable`, a dev build's own); empty when the srv did not say.
  */
