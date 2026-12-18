@@ -560,7 +560,7 @@ pub(crate) async fn ask_scopes(state: &AppState, who: &Who, id: &str, asked: &[S
 pub(super) fn give_back_tasks(state: &AppState, entry: &Entry, who: &Who) {
     let holder = entry.holder();
     let now = agentmux_common::time::now_ms();
-    let reason = format!("{}: the connection {} was ended", who.label(), entry.name.trim());
+    let reason = format!("{}: the connection {} was ended", who.label(), entry.label());
     let mut any = false;
     for s in [work_state::CLAIMED, work_state::BLOCKED] {
         let items = crate::server::work_queue::list_items(state, s, Some(500), Some(&entry.board_slug()), None).unwrap_or_default();

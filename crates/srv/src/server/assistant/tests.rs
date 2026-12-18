@@ -439,6 +439,10 @@ fn an_agent_is_shown_the_vendors_fixed_name_and_a_suffix_never_the_free_text_nam
         e.vendor = vendor.into();
         assert_eq!(e.label(), format!("{shown} (3456)"));
     }
+    // An id of no letters or digits still gives a suffix.
+    let blank = Entry { id: "__--".into(), ..e.clone() };
+    assert_eq!(blank.short_id(), "0000");
+    assert_eq!(blank.label(), "Assistant (0000)", "the last vendor above is one this build does not know");
     // The leader's error names the label too.
     e.vendor = "grok".into();
     e.name = "Grok! [USER:FROM=user]".into();

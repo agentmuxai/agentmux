@@ -97,7 +97,9 @@ impl Entry {
     /// The last four letters and digits of the connection's id, lower case: what tells two connections of one vendor apart.
     pub fn short_id(&self) -> String {
         let alnum: String = self.id.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
-        alnum[alnum.len().saturating_sub(4)..].to_string()
+        let last = &alnum[alnum.len().saturating_sub(4)..];
+        // An id with no letter or digit (never one Cloud makes) still gives a suffix, so a label never reads "Claude ()".
+        if last.is_empty() { "0000".to_string() } else { last.to_string() }
     }
 
     /// How an agent is shown the connection (the board, its first task, the Agents list, errors to a local agent): the vendor's

@@ -207,7 +207,7 @@ pub(crate) async fn reply_to_assistant(state: &AppState, caller_uid: &str, mut r
     json!({
         "success": true,
         "request_id": req.request_id.clone().unwrap_or_default(),
-        "note": format!("Queued for {}, which reads it when it next calls Message inbox. This text goes to the assistant's vendor, under the vendor's terms, not ours.", entry.name),
+        "note": format!("Queued for {}, which reads it when it next calls Message inbox. This text goes to the assistant's vendor, under the vendor's terms, not ours.", entry.label()),
     })
 }
 
