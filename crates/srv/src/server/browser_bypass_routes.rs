@@ -100,6 +100,10 @@ pub(crate) async fn bypassed_click(
     // A test-mode payment in Stripe's own page or frame, right after the person approved the click that leads to it: the one
     // approval covers both (`browser_payment_pass`).
     if crate::server::browser_payment_pass::take(block_id, ask) {
+        // The person may have paused the pane after this act passed its first check, as on the grant path below.
+        if let Err((code, e)) = crate::server::browser_actions::not_paused(block_id) {
+            return Some(log.asked(ask).fail(state, code, e));
+        }
         let what = ask.get("what").and_then(|v| v.as_str()).unwrap_or("");
         tracing::info!(agent_id = %agent, block_id = %block_id, what = %what, "[browser-bypass] a test payment made on the approval just given");
         crate::server::browser_dialog::note_click(block_id, what, crate::server::browser_dialog::How::Auto);
