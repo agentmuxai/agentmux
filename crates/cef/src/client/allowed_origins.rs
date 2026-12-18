@@ -613,7 +613,7 @@ mod tests {
         // The crux srv decides on: the replay carries the gesture the popup first had, and an
         // agent-owned opener's cross-site popup is then admitted. Without the gesture it would
         // be refused everywhere, which is why no gesture-less replay is attempted.
-        let url = "https://launch-workflow.trulioo.com/check";
+        let url = "https://verify.example.net/check";
         let opener_url = "https://support.example.com/case";
         assert!(agentmux_common::popup_rules::decide(url, opener_url, true, true, 0).is_ok(), "with its gesture, srv admits it as a pane");
         assert!(agentmux_common::popup_rules::decide(url, opener_url, false, true, 0).is_err(), "gesture-less, every route refuses it");

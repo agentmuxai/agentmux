@@ -34,8 +34,16 @@ fn row(block_id: &str, block: &Block, floating: bool, background: bool, agent: &
         json!({ "sites": g.origins, "minutes_left": g.minutes_left(), "always": g.standing.is_some() })
     });
     let driver = driver_label(block_id, &block.meta);
+    // The full address only for a pane the caller drives: another pane's address can carry a
+    // sign-in callback or a magic-link token in its query, so everybody else's is host-only.
+    let url = text("url");
+    let url = if crate::server::browser_owner::owner_of(block_id).is_some_and(|o| o.eq_ignore_ascii_case(agent)) {
+        url
+    } else {
+        shown_site(&url)
+    };
     let mut out = json!({
-        "pane": block_id, "kind": "pane", "url": text("url"), "title": text("frame:title"), "floating": floating, "background": background,
+        "pane": block_id, "kind": "pane", "url": url, "title": text("frame:title"), "floating": floating, "background": background,
         "driver": driver, "auto_approve": auto_approve,
     });
     // A popup pane names the pane that opened it.
@@ -54,9 +62,15 @@ fn driver_label(block_id: &str, meta: &crate::backend::obj::MetaMapType) -> Stri
 
 /// One popup window of `list`: a native window a pane's page opened, driven by its recorded
 /// owner (or the person, when none is recorded).
-fn window_row(id: &str, w: &crate::server::browser_popup::PopupWindow) -> Value {
+fn window_row(id: &str, w: &crate::server::browser_popup::PopupWindow, agent: &str) -> Value {
+    // As `row`: the full address only for a window the caller drives, else its host alone.
+    let url = if w.owner.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(agent)) {
+        w.url.clone()
+    } else {
+        shown_site(&w.url)
+    };
     json!({
-        "pane": id, "kind": "window", "opener": w.opener, "url": w.url,
+        "pane": id, "kind": "window", "opener": w.opener, "url": url,
         "driver": w.owner.clone().unwrap_or_else(|| "person".to_string()),
     })
 }
@@ -97,7 +111,7 @@ pub(crate) async fn handle_ui_browser_list(
         panes.push(row(&block.oid, &block, floating, background, &agent));
     }
     for (id, w) in crate::server::browser_popup::all_windows() {
-        panes.push(window_row(&id, &w));
+        panes.push(window_row(&id, &w, &agent));
     }
     let data = json!({ "panes": panes, "background": background, "background_limit": floater_place::MAX_BACKGROUND_PER_AGENT });
     (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
@@ -497,10 +511,13 @@ mod tests {
             transferred: false,
             seq: 0,
         };
-        let row = window_row("popup-1", &w);
+        let row = window_row("popup-1", &w, "korp");
         assert_eq!(row["kind"], json!("window"));
         assert_eq!(row["opener"], json!("pane-1"));
         assert_eq!(row["driver"], json!("person"), "an unowned popup window is the person's to take");
+        assert_eq!(row["url"], json!("a.example"), "another driver's window shows its host only, never a full address");
+        let mine = crate::server::browser_popup::PopupWindow { owner: Some("korp".to_string()), ..w.clone() };
+        assert_eq!(window_row("popup-2", &mine, "korp")["url"], json!("https://a.example/"), "a window the caller drives shows its full address");
     }
 
     #[test]

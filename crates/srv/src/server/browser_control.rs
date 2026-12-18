@@ -165,8 +165,11 @@ async fn take_popup_window(
     note(&w.opener, agent, Kind::TookControl).detail(&format!("popup window {window_id}: {why}")).how(how).record(state);
     tracing::info!(agent_id = %agent, window = %window_id, opener = %w.opener, "[browser-owner] agent took control of a popup window");
     let mut data = json!({ "pane": window_id, "already": false, "browsing_as": browsing_as, "url": w.url, "opener": w.opener });
-    if let Some(limit) = limit {
-        data["limited_to"] = json!(limit);
+    match limit {
+        Some(limit) => data["limited_to"] = json!(limit),
+        // Said out loud, not left silent: a window under an unlimited opener has no site limit
+        // (it keeps its opener pane's sites, all of them), unlike a taken pane.
+        None => data["unlimited"] = json!(true),
     }
     (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
 }
