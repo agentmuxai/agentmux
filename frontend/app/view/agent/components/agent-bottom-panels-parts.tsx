@@ -306,7 +306,7 @@ export function SessionBanners(part: Part): JSX.Element {
     return (
         <>
             {/* Muse Code's Windows sandbox setup, when an existing agent's shell can't run commands until it is done. */}
-            <MuseSandboxBanner providerId={p.providerId} />
+            <MuseSandboxBanner providerId={p.providerId} meta={p.block()?.meta} />
             {/* Session banners (interrupted / resume-failed / large /
                 archived). Above the strip, NOT inside the Shell drawer where
                 they used to live: a conversation-level disclosure can't be
