@@ -19,6 +19,7 @@ import { notifyLinksChanged } from "@/app/view/identity/account-agents";
 import { openPaneModal } from "@/app/store/pane-requests";
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { resolveProviderAlias } from "../providers";
+import { accountsCanAddAnother, providerHasAccounts } from "../providers/add-another-account";
 import { lastLinkedAccountId } from "../providers/provider-id-aliases";
 import { accountPickerItems, planBind, type BindMode } from "./account-picker";
 import { AnotherAccountLogin } from "./AnotherAccountLogin";
@@ -180,6 +181,17 @@ function accountSwitching(args: {
     return { switchTo, switchToNewAccount, signInAnother };
 }
 
+/** A provider with accounts always has the menu (even with one account, it is the way to sign in again or add another).
+ *  The sign-in rows at the foot of the chip menu: Log in (signed out) or Sign in again (signed in), then another account. */
+function menuActions(have: { logIn?: () => void; signInAgain?: () => void; signInAnother?: () => void }): ContextMenuItem[] {
+    const out: ContextMenuItem[] = [];
+    if (have.logIn) out.push({ label: t("failureRow.logIn"), click: () => have.logIn?.() });
+    // Signed in: a way back in when the sign-in was refused or has run out before the agent noticed.
+    if (have.signInAgain) out.push({ label: t("accountBinding.signInAgain"), click: () => have.signInAgain?.() });
+    if (have.signInAnother) out.push({ label: t("accountBinding.signInAnother"), click: () => have.signInAnother?.() });
+    return out;
+}
+
 export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
     const deps = { ...defaultDeps, ...opts.deps };
     // Quota notes come from srv's account episodes, the same source as the Swarm strip.
@@ -278,11 +290,12 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         const providerId = opts.providerId();
         return providerId ? menuChoices(accountCache(), providerId) : [];
     });
-    // Signing in a new account is the in-app Claude login, or Antigravity CLI's own Google sign-in; other providers have no such panel yet.
-    const canSignInAnother = createMemo(() => ["claude", "agy"].includes(resolveProviderAlias(opts.providerId() ?? "")));
+    // Signing in a new account is the in-app login panel of the providers that have one (providers/add-another-account.ts).
+    const canSignInAnother = createMemo(() => accountsCanAddAnother(opts.providerId()));
     const canLogIn = () => !!opts.signedOut?.() && !!opts.onLogin;
+    const canSignInAgain = () => !canLogIn() && !!opts.onLogin && providerHasAccounts(opts.providerId());
     const canSwitchAccount = createMemo(
-        () => switchChoices().some((a) => a.id !== linkedAccountId()) || canSignInAnother() || canLogIn(),
+        () => switchChoices().some((a) => a.id !== linkedAccountId()) || canSignInAnother() || canLogIn() || canSignInAgain(),
     );
     const pendingAccountLabel = createMemo(() => {
         const id = opts.pendingAccountId?.();
@@ -301,11 +314,8 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
     const onSwitchAccount = (e: MouseEvent) => {
         const current = linkedAccountId();
         const items: ContextMenuItem[] = switchChoices().map((a) => menuRow(a, accountCache(), current, quotaNote(a.id), () => void switchTo(a)));
-        const actions: ContextMenuItem[] = [];
-        if (canLogIn()) actions.push({ label: t("failureRow.logIn"), click: () => opts.onLogin?.() });
-        if (canSignInAnother()) {
-            actions.push({ label: t("accountBinding.signInAnother"), click: () => signInAnother() });
-        }
+        const [logIn, signInAgain] = [canLogIn(), canSignInAgain()].map((on) => (on ? opts.onLogin : undefined));
+        const actions = menuActions({ logIn, signInAgain, signInAnother: canSignInAnother() ? signInAnother : undefined });
         if (items.length > 0 && actions.length > 0) items.push({ type: "separator" });
         items.push(...actions);
         if (items.length === 0) return;
