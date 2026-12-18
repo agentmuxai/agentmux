@@ -1,19 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `/agentmux/browser/snapshot` and `/agentmux/browser/act`: read a browser
-//! pane as an accessibility snapshot with element references, and click,
-//! fill, select or check by reference
+//! `/agentmux/browser/snapshot`, `/act` and `/find`: read a browser pane as an accessibility
+//! snapshot with element references, and click, fill, select or check by reference
 //! (docs/specs/SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §4).
-//! `/agentmux/browser/find` hands out references for the elements with a
-//! given role and name only, without the rest of the page.
 //!
-//! Elements are acted on in an **isolated JavaScript world**
-//! (`Page.createIsolatedWorld`): it shares the page's DOM but not its
-//! JavaScript, so page scripts can't replace the helper functions below or
-//! the DOM prototypes they use. Clicks are real mouse events at the element's
-//! centre and typing is `Input.insertText`, both trusted input the page
-//! can't tell from a person's.
+//! Elements are acted on in an **isolated JavaScript world**: the page's DOM, not its JavaScript.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -606,10 +598,7 @@ pub(super) async fn check_click(
     Ok(ClickCheck::Click)
 }
 
-/// Click an element. `cdp` reaches the element's own frame; `root` is the
-/// page's own session, which the mouse events go through: the browser routes
-/// them to whichever frame is under the point. A point measured inside a frame
-/// is moved to where that frame is on the page first.
+/// Click an element. `cdp` reaches its frame; `root` is the page's session, which the mouse events go through.
 pub(super) async fn click_element(
     cdp: &mut CdpSession,
     root: &mut CdpSession,
@@ -621,24 +610,41 @@ pub(super) async fn click_element(
         Ok(p) => p,
         Err(e) => return Err(explain_unclickable(cdp, object_id, e).await),
     };
-    let mut x = p.get("x").and_then(|v| v.as_f64()).ok_or("no click point")?;
-    let mut y = p.get("y").and_then(|v| v.as_f64()).ok_or("no click point")?;
+    let x = p.get("x").and_then(|v| v.as_f64()).ok_or("no click point")?;
+    let y = p.get("y").and_then(|v| v.as_f64()).ok_or("no click point")?;
+    let (mut px, mut py) = (x, y);
     if let Some(f) = frame {
-        // Scrolling the element into view moves the frames around it too, and
-        // for a frame in another process it finishes a moment later.
+        // Scrolling the element into view moves the frames around it too (a beat later for another process's frame).
         tokio::time::sleep(std::time::Duration::from_millis(60)).await;
         let (ox, oy) = frames::frame_offset(root, f).await?;
-        x += ox;
-        y += oy;
+        px += ox;
+        py += oy;
     }
-    click_at(root, x, y).await?;
-    click_delivery::check(cdp, object_id, watching).await
+    click_at(root, px, py).await?;
+    if click_delivery::delivered(cdp, object_id, watching).await {
+        return Ok(());
+    }
+    // Not received: in a frame of its own process, send once more through that frame's own session
+    // (the watch proved nothing arrived, so this cannot double-click), re-measuring and re-hit-testing
+    // the point first: the wait gave the page time to move or cover the element.
+    if let Some(f) = frame.filter(|f| f.session.is_some()) {
+        let retry = match call_on(cdp, object_id, CLICK_POINT, vec![]).await {
+            Ok(p) => p.get("x").and_then(Value::as_f64).zip(p.get("y").and_then(Value::as_f64)),
+            Err(_) => None,
+        };
+        if let Some((rx, ry)) = retry {
+            let watching = click_delivery::begin(cdp, object_id).await?;
+            click_at(cdp, rx, ry).await?;
+            if click_delivery::delivered(cdp, object_id, watching).await {
+                return Ok(());
+            }
+        }
+        return Err(click_delivery::frame_not_delivered(&f.origin));
+    }
+    Err(click_delivery::NOT_DELIVERED.to_string())
 }
 
-/// An element that can't be clicked, as the agent should read it: "not
-/// visible" reads like a layout problem, but an element the page removed since
-/// the snapshot (a popup that closed itself) is the likelier cause
-/// (docs/specs/PLAN_BROWSER_PANE_FORM_FILLING_FIXES_2026_10_17.md §3.4).
+/// An element that can't be clicked, as the agent should read it (§3.4 of the form-filling plan).
 async fn explain_unclickable(cdp: &mut CdpSession, object_id: &str, error: String) -> String {
     let attached = call_on(cdp, object_id, "function () { return { v: this.isConnected }; }", vec![])
         .await
