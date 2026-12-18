@@ -287,6 +287,11 @@ async fn wrap_for_peer_inner(
     if keep {
         terms.expires_in = terms.expires_in.or(Some(crate::backend::jekt_outbox::LIFETIME_SECS));
     }
+    // A peer that orders gets each message numbered in its conversation (Jekt 2.1, section 5.1); one that does not is sent no number.
+    if peer.as_ref().is_some_and(|p| p.features.iter().any(|f| f == jekt_v2::SEQ_FEATURE)) {
+        let conversation = format!("{signer}\n{}\n{}\n{}", instance.instance_id, req.target_agent, terms.thread.unwrap_or(""));
+        terms.seq = state.mstore.jekt_seq_take(&conversation, &msgid, ts).ok().flatten();
+    }
     let quote = crate::backend::jekt_quotes::for_send(&signer, terms.quote_of, &msgid, &req.target_agent, ts, Some(&instance.private_key));
     let outgoing = jekt_v2::Outgoing {
         msgid: &msgid,
