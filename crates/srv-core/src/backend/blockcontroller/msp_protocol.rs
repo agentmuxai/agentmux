@@ -99,10 +99,10 @@ pub(super) fn listed_models(result: &Value) -> Vec<ListedModel> {
         .collect()
 }
 
-/// An error line for the pane when the host refused the session because of the model AgentMux asked for: the session is
-/// asked for again on the host's own default.
+/// An error line for the pane when the host did not open the session on the model AgentMux asked for: the session is asked for
+/// again on the host's own default.
 pub(super) fn model_refused_notice(model: &str) -> String {
-    let message = format!("Muse Code did not accept the model {model} for this session, so it runs the model Muse chooses. Pick one Muse lists for your plan.");
+    let message = format!("Muse Code did not open the session on the model {model}, so it runs the model Muse chooses. If that model is not on your plan, choose one Muse lists for it.");
     json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32603, "message": message } }).to_string()
 }
 

@@ -101,16 +101,12 @@ fn chosen_model(block_meta: &super::super::obj::MetaMapType) -> Option<String> {
         .map(str::to_string)
 }
 
-/// What the signed-in plan offers, as Muse itself lists it (`model/list`): logged, and kept as the models a Muse agent can be given.
+/// What the signed-in plan offers, as Muse itself lists it (`model/list`), in the log. It is not kept as a list for the computer:
+/// each agent may be signed in to another plan.
 fn note_plan_models(block_id: &str, models: &[super::msp_protocol::ListedModel]) {
     let tag = |m: &super::msp_protocol::ListedModel| if m.active { " (running)" } else if m.default { " (default)" } else { "" };
     let listed = models.iter().map(|m| format!("{} [{}]{}", m.id, m.label, tag(m))).collect::<Vec<_>>().join(", ");
     tracing::info!(block_id = %block_id, models = %listed, "[msp] the models the plan offers");
-    let catalog = models
-        .iter()
-        .map(|m| crate::backend::model_catalog::CatalogModel { id: m.id.clone(), display_name: m.label.clone(), ..Default::default() })
-        .collect();
-    crate::backend::harness_options::record("muse", catalog);
 }
 
 /// Whether the `agentmux` server in the workspace's own `.mcp.json` (which `muse serve` loads in a trusted workspace) is the one

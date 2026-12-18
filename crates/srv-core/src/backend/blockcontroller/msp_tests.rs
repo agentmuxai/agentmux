@@ -745,11 +745,32 @@ fn a_resumed_session_is_moved_to_the_model_once_it_is_open() {
 }
 
 #[test]
+fn a_waiting_message_on_a_resumed_session_starts_after_the_model_is_set() {
+    let mut s = MspSession::new();
+    let init = s.begin("C:/a".into(), Map::new(), Some("old".into()));
+    s.chosen_model = Some("muse-spark-1.3".to_string());
+    s.prompt("hi").unwrap();
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    let resume = parse(&fx.send[1]);
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": resume["id"], "result": {"session": {"sessionId": "old"}}}));
+    assert_eq!(methods(&fx), ["session/setModel", "turn/start", "model/list"], "the turn runs on the chosen model");
+}
+
+#[test]
+fn a_refused_sign_in_is_not_retried_as_a_model_refusal() {
+    let (mut s, start) = given_model("muse-spark-1.3", None);
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "error": {"code": -32010, "message": "log in", "data": {"kind": "authRequired"}}}));
+    assert!(!fx.hide, "shown as the refusal it is");
+    assert!(fx.send.is_empty());
+    assert!(!fx.append.iter().any(|l| l.contains("did not open the session on the model")), "{:?}", fx.append);
+}
+
+#[test]
 fn a_model_the_host_refuses_is_dropped_and_the_session_opens_on_its_default() {
     let (mut s, start) = given_model("muse-nope-9", None);
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "error": {"code": -32030, "message": "unknown model", "data": {"kind": "commandRejected"}}}));
     assert!(fx.hide, "recovered: not shown");
-    assert!(fx.append.iter().any(|l| l.contains("did not accept the model muse-nope-9")), "{:?}", fx.append);
+    assert!(fx.append.iter().any(|l| l.contains("did not open the session on the model muse-nope-9")), "{:?}", fx.append);
     assert_eq!(methods(&fx), ["session/start"]);
     assert!(parse(&fx.send[0])["params"].get("modelId").is_none());
 }

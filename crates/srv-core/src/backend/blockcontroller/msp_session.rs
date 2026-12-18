@@ -342,13 +342,14 @@ impl MspSession {
                     self.session_id = Some(sid.to_string());
                     self.resume = None;
                     fx.session = Some(sid.to_string());
+                    self.move_to_chosen_model(sid, was_resume, fx); // before a waiting message's turn
                     if let Some(text) = self.pending.take() {
                         let sid = sid.to_string();
                         let (_, line) = self.turn_start(&sid, &text);
                         fx.send.push(line);
                         fx.turn_active = Some(true);
                     }
-                    self.after_open(sid, was_resume, fx);
+                    self.ask_for_models(sid, fx);
                 }
                 (None, Some(e)) if name_conflict(e) && !self.mcp_servers.is_empty() && self.host_has_ours => {
                     // The host loads the workspace's own `.mcp.json` as well, and its `agentmux` server is the one AgentMux
@@ -366,8 +367,9 @@ impl MspSession {
                     fx.append.push(proto::mcp_name_clash_error());
                     self.fail(fx);
                 }
-                (None, Some(_)) if !was_resume && self.chosen_model.is_some() => {
-                    // The host would not open a session on the model asked for: its own default instead, and the pane says so.
+                (None, Some(e)) if !was_resume && self.chosen_model.is_some() && e.pointer("/data/kind").and_then(Value::as_str) != Some("authRequired") => {
+                    // Not opened on the model asked for (it may be the one refused): the host's default instead, and the pane
+                    // says so. A refused sign-in is not retried: the model is not the cause.
                     let model = self.chosen_model.take().unwrap_or_default();
                     tracing::warn!(error = %msg, model = %model, "[msp] session/start refused with the chosen model; asking again without it");
                     fx.hide = true;
@@ -424,14 +426,17 @@ impl MspSession {
         }
     }
 
-    /// The session just opened: a resumed one is moved to the chosen model (a start was asked for it), and the plan's models are
-    /// asked for.
-    fn after_open(&mut self, sid: &str, was_resume: bool, fx: &mut Effects) {
-        if let Some(model) = self.chosen_model.clone().filter(|_| was_resume) {
-            let id = self.id();
-            self.quiet.insert(id);
-            fx.send.push(proto::request(id, "session/setModel", proto::set_model_params(sid, &model)));
-        }
+    /// A resumed session is moved to the chosen model (a start was asked for it, and a resume takes none). Sent before a waiting
+    /// message's turn, so that turn runs on the model.
+    fn move_to_chosen_model(&mut self, sid: &str, was_resume: bool, fx: &mut Effects) {
+        let Some(model) = self.chosen_model.clone().filter(|_| was_resume) else { return };
+        let id = self.id();
+        self.quiet.insert(id);
+        fx.send.push(proto::request(id, "session/setModel", proto::set_model_params(sid, &model)));
+    }
+
+    /// The plan's models are asked for each time a session opens.
+    fn ask_for_models(&mut self, sid: &str, fx: &mut Effects) {
         let id = self.id();
         self.model_list_req = Some(id);
         fx.send.push(proto::request(id, "model/list", proto::model_list_params(sid)));
