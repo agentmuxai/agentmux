@@ -123,12 +123,18 @@ async fn take_popup_window(
     }
     let person_took = browser_owner::driver_of(&block.meta).as_deref() == Some("person");
     let since_input = crate::server::browser_retake::since_person_input(state, &w.opener).await;
+    // A window the person just took back (or its driver just let go) is recent use of the
+    // window itself, even when the opener pane has been idle: re-taking it asks again.
+    let since_takeover = [browser_owner::taken_over_ago(&w.opener), crate::server::browser_popup::taken_back_ago(window_id)]
+        .into_iter()
+        .flatten()
+        .min();
     let facts = Facts {
         personal: crate::server::browser_identity::browsing_as(&block.meta) == "personal",
         in_container: crate::server::browser_identity::in_container(state, own),
         // The caller themselves is not another driver to ask about.
         driven_by: w.owner.as_deref().filter(|o| !o.eq_ignore_ascii_case(agent)),
-        since_input: quiet_for(since_input, browser_owner::taken_over_ago(&w.opener), person_took),
+        since_input: quiet_for(since_input, since_takeover, person_took),
     };
     let need = match what_it_takes(&facts) {
         Ok(n) => n,

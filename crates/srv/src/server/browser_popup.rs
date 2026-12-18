@@ -172,6 +172,10 @@ pub(crate) struct PopupWindow {
     /// owning the opener: it may drive the window without owning the pane
     /// that opened it.
     pub transferred: bool,
+    /// When the window was last let go (the driver's release, or the
+    /// person's take-back): a takeover right after asks the person again,
+    /// like a pane they just used, instead of seeing an idle opener.
+    pub(crate) taken_back_at: Option<std::time::Instant>,
     pub(crate) seq: u64,
 }
 
@@ -188,7 +192,7 @@ pub(crate) fn window_opened(id: &str, opener: &str, url: &str, owner: Option<Str
     let seq = g.0;
     g.1.insert(
         id.to_string(),
-        PopupWindow { opener: opener.to_string(), url: url.to_string(), owner, transferred: false, seq },
+        PopupWindow { opener: opener.to_string(), url: url.to_string(), owner, transferred: false, taken_back_at: None, seq },
     );
 }
 
@@ -241,6 +245,7 @@ pub(crate) fn set_window_owner(id: &str, owner: &str) -> bool {
         Some(w) => {
             w.owner = Some(owner.to_string());
             w.transferred = true;
+            w.taken_back_at = None;
             true
         }
         None => false,
@@ -256,10 +261,22 @@ pub(crate) fn release_window(id: &str) -> bool {
         Some(w) => {
             w.owner = None;
             w.transferred = false;
+            w.taken_back_at = Some(std::time::Instant::now());
             true
         }
         None => false,
     }
+}
+
+/// How long ago `id` was let go, when it still is.
+pub(crate) fn taken_back_ago(id: &str) -> Option<std::time::Duration> {
+    windows()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .1
+        .get(id)
+        .and_then(|w| w.taken_back_at)
+        .map(|t| t.elapsed())
 }
 
 /// Every popup window there is, oldest first (`Browser list`).
@@ -309,11 +326,15 @@ mod tests {
         let strip = strip_value("pane-1");
         let row = strip.as_array().unwrap().iter().find(|r| r["id"] == "popup-take").expect("on the strip");
         assert_eq!(row["owner"], "bob");
-        // Released (by its driver, or taken back by the person): nobody owns it.
+        // Released (by its driver, or taken back by the person): nobody owns it, and the
+        // moment counts as the person's recent use, so an immediate re-takeover asks again.
         assert!(release_window("popup-take"));
         let w = window("popup-take").expect("still open");
         assert_eq!(w.owner, None);
         assert!(!w.transferred);
+        assert!(taken_back_ago("popup-take").is_some_and(|d| d < std::time::Duration::from_secs(60)));
+        assert!(set_window_owner("popup-take", "bob"));
+        assert_eq!(taken_back_ago("popup-take"), None, "driving it again clears the take-back moment");
         assert!(!release_window("popup-gone"));
         window_closed("popup-take");
     }

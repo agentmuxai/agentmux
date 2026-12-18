@@ -509,6 +509,7 @@ mod tests {
             url: "https://a.example/".to_string(),
             owner: None,
             transferred: false,
+            taken_back_at: None,
             seq: 0,
         };
         let row = window_row("popup-1", &w, "korp");
