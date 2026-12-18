@@ -23,6 +23,23 @@ impl Protections {
     fn complete(self) -> bool {
         self == Protections::ALL
     }
+
+    /// What the process's mitigation policies, as Windows reports their flag words, add up to. `native_64` is true for a
+    /// 64-bit process on 64-bit Windows, where data execution prevention is always on and has no policy to read.
+    /// Anything not asked for, or not readable (pass 0), counts as absent.
+    ///   dep: bit 0 is enabled. aslr: bit 0 bottom-up and bit 2 high-entropy randomization. dynamic: bit 0 prohibits
+    ///   dynamic code and bits 1 and 2 (a thread may opt out, another process may relax it) are clear. extension: bit 0
+    ///   disables extension points. image: bit 0 no remote images and bit 1 no images from low-integrity locations (the
+    ///   system-folder preference, bit 2, only orders the search and is not counted).
+    pub fn from_policy_flags(native_64: bool, dep: u32, aslr: u32, dynamic: u32, extension: u32, image: u32) -> Protections {
+        Protections {
+            data_execution_prevention: native_64 || dep & 1 != 0,
+            address_randomization: aslr & 0b101 == 0b101,
+            no_dynamic_code: dynamic & 0b111 == 0b001,
+            extension_points_off: extension & 1 != 0,
+            safe_image_loading: image & 0b011 == 0b011,
+        }
+    }
 }
 
 /// The facts about the process that connected.
@@ -93,6 +110,10 @@ impl Rule {
             "debugger" => "a debugger is attached to the server",
             "protections" => "the server is not running with the protections it asks for",
             "version-floor" => "this AgentMux is older than the key service allows: update it",
+            "not-launcher-child" => "the server was not started by AgentMux's own launcher",
+            "not-suspended" => "the server had already started running when it was registered",
+            "outside-install" => "the server is not in the folder AgentMux is installed in",
+            "already-registered" => "this launcher has already registered a server that is still running",
             _ => "the key service refused this program",
         }
     }
@@ -110,9 +131,29 @@ fn is_server_image(name: &str) -> bool {
     lower.starts_with("agentmux-srv-") && lower.ends_with(".exe") && !name.contains(['\\', '/', ':'])
 }
 
+/// Whether an image's file name is the launcher that starts the server.
+fn is_launcher_image(name: &str) -> bool {
+    matches!(name.to_ascii_lowercase().as_str(), "agentmux.exe" | "agentmux-launcher.exe")
+}
+
+/// Who is being judged. The server is judged on every rule when it asks for the key. The launcher is judged on who it is
+/// and where it runs when it registers a server, and the child it registers on who it is before it has run anything:
+/// neither has been started by the service or set its protections yet, so those two rules are not asked of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Server,
+    Launcher,
+    Child,
+}
+
 pub fn decide(rules: &Rules, caller: &Caller) -> Verdict {
+    decide_as(Role::Server, rules, caller)
+}
+
+pub fn decide_as(role: Role, rules: &Rules, caller: &Caller) -> Verdict {
     let refuse = |r: Rule| Verdict::Refuse(r);
-    if !is_server_image(&caller.image_name) {
+    let image_ok = if role == Role::Launcher { is_launcher_image(&caller.image_name) } else { is_server_image(&caller.image_name) };
+    if !image_ok {
         return refuse(Rule::Image);
     }
     if !caller.signature_valid {
@@ -124,7 +165,7 @@ pub fn decide(rules: &Rules, caller: &Caller) -> Verdict {
     if !caller.product.eq_ignore_ascii_case(&rules.product) || rules.product.is_empty() {
         return refuse(Rule::Product);
     }
-    if !caller.started_by_service {
+    if role == Role::Server && !caller.started_by_service {
         return refuse(Rule::StartedByService);
     }
     if !caller.same_session {
@@ -133,7 +174,7 @@ pub fn decide(rules: &Rules, caller: &Caller) -> Verdict {
     if caller.debugger_attached {
         return refuse(Rule::Debugger);
     }
-    if !caller.protections.complete() {
+    if role == Role::Server && !caller.protections.complete() {
         return refuse(Rule::Protections);
     }
     if caller.version < rules.floor {
@@ -186,6 +227,65 @@ mod tests {
             let mut c = caller();
             change(&mut c);
             assert_eq!(decide(&rules(), &c), Verdict::Refuse(rule), "{}", rule.name());
+        }
+    }
+
+    #[test]
+    fn the_launcher_is_judged_without_the_service_and_protection_rules() {
+        let mut c = caller();
+        c.image_name = "agentmux.exe".into();
+        c.started_by_service = false;
+        c.protections.no_dynamic_code = false;
+        assert_eq!(decide_as(Role::Launcher, &rules(), &c), Verdict::Allow);
+        assert_eq!(decide(&rules(), &c), Verdict::Refuse(Rule::Image));
+        c.signature_valid = false;
+        assert_eq!(decide_as(Role::Launcher, &rules(), &c), Verdict::Refuse(Rule::Signature));
+    }
+
+    #[test]
+    fn a_server_image_is_not_a_launcher_and_a_launcher_is_not_a_server() {
+        let server = caller();
+        assert_eq!(decide_as(Role::Launcher, &rules(), &server), Verdict::Refuse(Rule::Image));
+        let mut other = caller();
+        other.image_name = "agentmux-mcp.exe".into();
+        assert_eq!(decide_as(Role::Launcher, &rules(), &other), Verdict::Refuse(Rule::Image));
+    }
+
+    #[test]
+    fn a_child_is_judged_as_a_server_before_it_has_started_or_set_anything() {
+        let mut c = caller();
+        c.started_by_service = false;
+        c.protections.address_randomization = false;
+        assert_eq!(decide_as(Role::Child, &rules(), &c), Verdict::Allow);
+        c.version = Version([0, 60, 1, 0]);
+        assert_eq!(decide_as(Role::Child, &rules(), &c), Verdict::Refuse(Rule::VersionFloor));
+        c.image_name = "agentmux.exe".into();
+        assert_eq!(decide_as(Role::Child, &rules(), &c), Verdict::Refuse(Rule::Image));
+    }
+
+    #[test]
+    fn the_policy_flag_words_add_up_to_the_protections() {
+        assert_eq!(Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b011), Protections::ALL);
+        assert_eq!(Protections::from_policy_flags(false, 1, 0b101, 1, 1, 0b011), Protections::ALL);
+        let none = Protections::from_policy_flags(false, 0, 0, 0, 0, 0);
+        assert!(!none.data_execution_prevention && !none.address_randomization && !none.no_dynamic_code);
+        assert!(!none.extension_points_off && !none.safe_image_loading);
+    }
+
+    #[test]
+    fn a_policy_with_only_part_of_what_is_asked_is_not_enough() {
+        assert!(!Protections::from_policy_flags(true, 0, 0b001, 1, 1, 0b101).address_randomization);
+        assert!(!Protections::from_policy_flags(true, 0, 0b100, 1, 1, 0b101).address_randomization);
+        assert!(!Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b001).safe_image_loading);
+        assert!(!Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b100).safe_image_loading);
+        assert!(!Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b101).safe_image_loading, "the search-order bit is not the second bit");
+        assert!(Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b111).safe_image_loading);
+    }
+
+    #[test]
+    fn dynamic_code_is_prohibited_only_when_nothing_can_opt_out_or_relax_it() {
+        for (flags, prohibited) in [(0b001, true), (0b011, false), (0b101, false), (0b111, false), (0b000, false), (0b010, false)] {
+            assert_eq!(Protections::from_policy_flags(true, 0, 0b101, flags, 1, 0b011).no_dynamic_code, prohibited, "{flags:03b}");
         }
     }
 

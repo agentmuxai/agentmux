@@ -167,7 +167,7 @@ pub(super) fn leader_request(entry: &Entry, leader: &str, text: &str, delivery: 
 }
 
 /// One `Message` call of an assistant.
-pub(super) fn run(state: &AppState, entry: &Entry, args: &Value) -> Answer {
+pub(super) async fn run(state: &AppState, entry: &Entry, args: &Value) -> Answer {
     if !entry.holds("message:leader") {
         return Answer::refused("messaging your leader needs the scope message:leader, which this connection was not given");
     }
@@ -181,12 +181,12 @@ pub(super) fn run(state: &AppState, entry: &Entry, args: &Value) -> Answer {
             let messages = take_inbox(&entry.id, now);
             Answer::ok(json!({ "count": messages.len(), "messages": messages }).to_string())
         }
-        Some("send") => send(state, entry, args, now),
+        Some("send") => send(state, entry, args, now).await,
         _ => Answer::refused("the actions are send (to your leader) and inbox"),
     }
 }
 
-fn send(state: &AppState, entry: &Entry, args: &serde_json::Map<String, Value>, now: i64) -> Answer {
+async fn send(state: &AppState, entry: &Entry, args: &serde_json::Map<String, Value>, now: i64) -> Answer {
     if args.get("to").and_then(Value::as_str).is_some_and(|to| !to.trim().eq_ignore_ascii_case("leader")) {
         return Answer::refused("you can message your leader only: leave `to` out, or say leader");
     }
@@ -212,12 +212,22 @@ fn send(state: &AppState, entry: &Entry, args: &serde_json::Map<String, Value>, 
         None => {}
     }
     let req = leader_request(entry, &leader, text, delivery);
+    // Only a question wakes a leader whose session has gone cold: an info, status or result waits until it is next active, as a
+    // routine message from an agent does.
+    if crate::server::jekt_cold::hold_assistant_message(state, &req).await.is_some() {
+        return Answer::ok(held_text(&leader));
+    }
     let resp = state.reactive_handler.inject_message(req);
     if resp.success {
         Answer::ok(sent_text(&leader, kind, wants_answer))
     } else {
         Answer::refused(format!("your leader, {leader}, could not be reached now ({}): try again later, or put it on a task", resp.error.as_deref().unwrap_or("not delivered").chars().take(80).collect::<String>()))
     }
+}
+
+/// What the assistant is told when its message is kept for a leader whose session is idle.
+fn held_text(leader: &str) -> String {
+    format!("Kept for your leader, {leader}: its session is idle, so it reads this when it is next active (within a day). Only a question wakes an idle leader; to ask something, send it again with kind question.")
 }
 
 /// What the assistant is told when its message was delivered. Only a question is answered: asking for a reply to anything else
@@ -375,6 +385,12 @@ mod tests {
         assert!(put_in_inbox_at(&path, "conn_FileA1", "again", t0 + 3), "and is written over by the next answer");
         assert_eq!(take_inbox_at(&path, "conn_FileA1", t0 + 4).len(), 1);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_message_kept_for_an_idle_leader_says_so_and_how_to_wake_it() {
+        let text = held_text("agenty");
+        assert!(text.contains("Kept for your leader, agenty") && text.contains("next active") && text.contains("kind question"), "{text}");
     }
 
     #[test]

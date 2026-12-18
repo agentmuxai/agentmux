@@ -3,6 +3,7 @@
 
 //! Reading a tool's arguments, the one way every tool reads a piece of text.
 
+use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 
 /// The text of the argument `key`, trimmed. `None` when it is missing, is not a string (a number
@@ -14,6 +15,42 @@ pub(super) fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 /// [`arg_str`], owned.
 pub(super) fn str_arg(args: &Value, key: &str) -> Option<String> {
     arg_str(args, key).map(str::to_string)
+}
+
+/// The string argument `key`; an error naming it when missing or not a string.
+pub(super) fn required_str<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("missing required parameter: {key}"))
+}
+
+/// The sidecar URL and auth key a tool needs to reach srv.
+pub(super) fn require_srv_env(local_url: &str, auth_key: &str) -> Result<()> {
+    if local_url.is_empty() || auth_key.is_empty() {
+        bail!(
+            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
+             Is this agent pane opened via AgentMux?"
+        );
+    }
+    Ok(())
+}
+
+/// Shell tools also need the caller's block id to scope the shell to its pane.
+pub(super) fn require_shell_env(local_url: &str, auth_key: &str, block_id: &str) -> Result<()> {
+    require_srv_env(local_url, auth_key)?;
+    if block_id.is_empty() {
+        bail!(
+            "neither AGENTMUX_AGENT_BUS_ID nor AGENTMUX_BLOCKID is set \
+             — cannot associate the shell with a conversation pane. \
+             Is this agent pane opened via AgentMux?"
+        );
+    }
+    Ok(())
+}
+
+/// A JSON answer as indented text, or compact text when it can't be indented.
+pub(super) fn pretty_json(v: &Value) -> String {
+    serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string())
 }
 
 #[cfg(test)]

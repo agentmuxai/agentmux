@@ -312,48 +312,8 @@ mod tests {
         String, // block_id
     ) {
         let state = test_state();
-        let ws_evs = dispatch_apply(
-            &state,
-            agentmux_common::ipc::Command::CreateWorkspace { name: "w".into() },
-        )
-        .await;
-        let ws_id = ws_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let tab_evs = dispatch_apply(
-            &state,
-            agentmux_common::ipc::Command::CreateTab {
-                workspace_id: ws_id.clone(),
-                name: "t".into(),
-            },
-        )
-        .await;
-        let tab_id = tab_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let blk_evs = dispatch_apply(
-            &state,
-            agentmux_common::ipc::Command::CreateBlock {
-                tab_id: tab_id.clone(),
-                meta: serde_json::Value::Null,
-            },
-        )
-        .await;
-        let block_id = blk_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-                _ => None,
-            })
-            .unwrap();
+        let (ws_id, tab_id, block_id) =
+            crate::server::tests::seed_workspace_tab_block(&state, "w", "t", serde_json::Value::Null).await;
         (state, ws_id, tab_id, block_id)
     }
 

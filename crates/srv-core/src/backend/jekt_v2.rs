@@ -110,6 +110,9 @@ pub struct Quoted {
     pub status: &'static str,
     /// The person's words and who they were typed to; `None` for an invalid quote, which is not shown.
     pub typed: Option<Typed>,
+    /// The quote as the envelope carried it, when it is not invalid: a message acted on carries it on as the root of a chain
+    /// (`backend::jekt_delivered`).
+    pub raw: Option<serde_json::Value>,
 }
 
 /// A quote's contents, as the receiver shows them.
@@ -357,7 +360,7 @@ pub enum Inbound {
 /// tying that instance to the person, and the instance must be the one the envelope says it came from.
 fn check_quote_of(quote: &serde_json::Value, env: &Envelope, expect: &Expect<'_>) -> Quoted {
     use jekt_core::quote::{check_quote, hash8, Quote, QuoteContext, QuoteStatus};
-    let invalid = || Quoted { status: QuoteStatus::Invalid.as_str(), typed: None };
+    let invalid = || Quoted { status: QuoteStatus::Invalid.as_str(), typed: None, raw: None };
     let Ok(parsed) = serde_json::from_value::<Quote>(quote.clone()) else { return invalid() };
     let key = expect
         .quote_tie
@@ -369,7 +372,7 @@ fn check_quote_of(quote: &serde_json::Value, env: &Envelope, expect: &Expect<'_>
         return invalid();
     }
     let typed = Typed { hash8: hash8(&parsed).to_string(), person: parsed.person, agent: parsed.agent, at: parsed.at, text: parsed.text };
-    Quoted { status: status.as_str(), typed: Some(typed) }
+    Quoted { status: status.as_str(), typed: Some(typed), raw: Some(quote.clone()) }
 }
 
 /// Look at `message` as the draft's section 1.2 says, with this install's own service registry.

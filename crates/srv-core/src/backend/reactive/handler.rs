@@ -920,6 +920,7 @@ impl Handler {
         }
         if response.success {
             sender.delivered(&req, &delivery.block_id, &delivery.request_id, now);
+            crate::backend::jekt_delivered::note_delivery(&req, &delivery.block_id, &delivery.request_id, Marker::from_request(&req, &body, effective_tier, requires_stop, &delivery.request_id).trust().label(), agentmux_common::time::now_secs());
         }
         if response.success && !super::cross_tier_dup::carries_files(&req) {
             super::cross_tier_dup::note_delivered(&delivery.block_id, req.source_agent.as_deref().unwrap_or(""), delivery_tier, &sanitized, now);
