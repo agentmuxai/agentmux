@@ -111,7 +111,6 @@ const CONTROLS: Record<string, string> = {
     "app/statusbar/dreams-pulse.ts": READ,
     "app/store/account-availability.ts": OWN_VIEW,
     "app/store/account-usage.ts": READ,
-    "app/view/agent/agent-model.ts": "writes the agent's own config on launch",
     "app/view/agent/commands/dispatch.ts": SEND,
     "app/view/agent/commands/types.ts": SEND,
     "app/view/agent/defaults/instance-slug.ts": "writes the agent's own config on launch",
