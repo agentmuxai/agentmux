@@ -243,6 +243,64 @@ describe("useInSessionSearch: the pass", () => {
         dispose();
     });
 
+    it("counts occurrences and steps through each one, even two in the same row", async () => {
+        const { search, jumpTo, dispose } = open([md("a", "hit hit"), md("b", "hit")]);
+        search.performSearch("hit");
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+        expect(search.matches()).toEqual(["a", "b"]);
+        expect(search.matchCount()).toBe(3);
+        expect(search.currentIndex()).toBe(0);
+        expect(search.highlightId()).toBe("a");
+        search.next();
+        expect(search.currentIndex()).toBe(1);
+        expect(search.highlightId()).toBe("a");
+        search.next();
+        expect(search.currentIndex()).toBe(2);
+        expect(search.highlightId()).toBe("b");
+        search.next();
+        expect(search.currentIndex()).toBe(0);
+        expect(search.highlightId()).toBe("a");
+        search.prev();
+        expect(search.currentIndex()).toBe(2);
+        expect(search.highlightId()).toBe("b");
+        expect(jumpTo.mock.calls.map((c) => c[0])).toEqual(["a", "a", "b", "a", "b"]);
+        dispose();
+    });
+
+    it("keeps the current row and its occurrence when the query grows, clamping past the row's count", async () => {
+        const { search, dispose } = open([md("a", "foo")]);
+        search.performSearch("o");
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+        expect(search.matchCount()).toBe(2);
+        search.next();
+        expect(search.currentIndex()).toBe(1);
+        search.performSearch("oo");
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+        expect(search.matchCount()).toBe(1);
+        expect(search.currentIndex()).toBe(0);
+        expect(search.highlightId()).toBe("a");
+        dispose();
+    });
+
+    it("finds a word only a tool's output has, through the hook", async () => {
+        const tool = {
+            type: "tool",
+            id: "t1",
+            tool: "Bash",
+            params: { command: "ls" },
+            status: "success",
+            result: { stdout: "the hidden word needle", stderr: "", exitCode: 0 },
+        } as DocumentNode;
+        const { search, jumpTo, dispose } = open([md("a", "nothing"), tool]);
+        search.performSearch("needle");
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+        expect(search.matches()).toEqual(["t1"]);
+        expect(search.matchCount()).toBe(1);
+        expect(search.highlightId()).toBe("t1");
+        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("t1");
+        dispose();
+    });
+
     it("says Searching only when a pass takes longer than the slow limit, and drops a pass the bar outlived", async () => {
         let release: () => void = () => {};
         let t = 0;
