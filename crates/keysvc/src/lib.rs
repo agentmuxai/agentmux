@@ -19,6 +19,11 @@ pub mod handler;
 pub mod machine;
 #[cfg(windows)]
 mod pipe;
+pub mod paths;
+#[cfg(windows)]
+mod process;
+#[cfg(windows)]
+mod register;
 #[cfg(windows)]
 pub mod service;
 pub mod store;
