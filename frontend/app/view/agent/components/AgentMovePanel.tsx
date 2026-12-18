@@ -148,7 +148,7 @@ function BringBack(props: { m: Move; agentName: string; handover: HandoverSummar
     );
 }
 
-export interface AgentMovePanelProps {
+interface AgentMovePanelProps {
     agentId: string;
     agentName: string;
     /** The agent's hand-over mark, when it has one: the panel then brings it back instead of moving it. */

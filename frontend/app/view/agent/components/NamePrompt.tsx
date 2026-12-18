@@ -5,7 +5,7 @@ import { Button, CloseButton, TextInput } from "@/app/element/ui";
 import { createEffect, Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 
-export interface NamePromptProps {
+interface NamePromptProps {
     /** Prompt above the input, e.g. "Rename to:". */
     label: string;
     placeholder: string;

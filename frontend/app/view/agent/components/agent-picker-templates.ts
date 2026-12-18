@@ -25,7 +25,7 @@ function isOfferedTemplate(a: AgentDefinition): boolean {
 }
 
 /** Where a card's panel opens: under the New Agent cards, or under the Omarchy group's. One template shows in both. */
-export type TemplateGroup = "omarchy";
+type TemplateGroup = "omarchy";
 
 /** Which card's panel is open, and under which list; closing clears both. */
 function createOpenPanel() {
@@ -186,4 +186,4 @@ export function createTemplates(d: {
     };
 }
 
-export type Templates = ReturnType<typeof createTemplates>;
+type Templates = ReturnType<typeof createTemplates>;

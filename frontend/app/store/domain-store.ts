@@ -29,11 +29,11 @@ import type { MuxEventPayloads } from "@/app/store/mps-events.generated";
 import { addWSReconnectHandler } from "@/app/store/ws";
 
 /** A `WpsEvent` name whose event srv types: the key (`"AgentsChanged"`), not the wire name. */
-export type DomainEventKey = {
+type DomainEventKey = {
     [K in keyof typeof WpsEvent]: (typeof WpsEvent)[K] extends keyof MuxEventPayloads ? K : never;
 }[keyof typeof WpsEvent];
 
-export type DomainStoreOptions<T> = {
+type DomainStoreOptions<T> = {
     /** What the store holds before the first load. */
     initial: T;
     /** Reads the whole domain from srv. */
@@ -48,7 +48,7 @@ export type DomainStoreOptions<T> = {
     merge?: (previous: T, next: T) => T;
 };
 
-export type DomainStore<T> = {
+type DomainStore<T> = {
     data: Accessor<T>;
     /** False until a load has succeeded. */
     loaded: Accessor<boolean>;

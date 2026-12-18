@@ -16,7 +16,7 @@ import { FILL_SCREENS, type ScrollGeometry } from "./follow-controller";
  */
 export const FILL_MAX_PAGES = 8;
 
-export interface FillPassHost {
+interface FillPassHost {
     /** Page in older history because the content is too short to scroll into. */
     fillOlder?(geo: ScrollGeometry): void;
     /** A pass ended short (`true`: it hit FILL_MAX_PAGES with the content still short) or started again (`false`). */

@@ -11,7 +11,7 @@ import type { GithubInstallation } from "@/types/rpc/GithubInstallation";
 import type { GithubInstallations } from "@/types/rpc/GithubInstallations";
 import type { GithubInstallationsAction } from "@/types/rpc/GithubInstallationsAction";
 
-export type { GithubInstallation, GithubInstallations };
+export type { GithubInstallations };
 
 /** How often the section asks GitHub for a new installation while the person is on its install page. */
 export const SYNC_EVERY_MS = 4000;

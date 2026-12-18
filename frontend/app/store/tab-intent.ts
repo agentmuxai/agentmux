@@ -19,7 +19,7 @@ const [intentTab, setIntentTab] = createSignal<string | null>(null);
 export const tabIntentId = intentTab;
 
 /** What the intent was when the switch happened, for the `[tab-intent]` line. */
-export interface IntentLead {
+interface IntentLead {
     /** From the pointer's arrival on the pill to the switch (ms), or null when it did not come by that pill. */
     hoverMs: number | null;
     /** From the press to the switch (ms), or null with no press seen. */

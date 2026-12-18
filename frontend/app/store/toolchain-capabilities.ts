@@ -32,7 +32,7 @@ import { CORE_TOOLS, cliCommandForPlatform, currentPlatform } from "@/app/store/
 
 type CapabilityStatus = "unknown" | "checking" | "available" | "unavailable";
 
-export interface CapabilityState {
+interface CapabilityState {
     status: CapabilityStatus;
     version?: string;
     path?: string;

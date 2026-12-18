@@ -57,7 +57,7 @@ function editorPaneOnScreen(): string | null {
     return firstAny;
 }
 
-export interface EditorOpenOpts {
+interface EditorOpenOpts {
     /** The tab follows newer files in the file's folder (an image or video
      *  from an agent's render folder). */
     followFolder?: boolean;

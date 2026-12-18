@@ -39,7 +39,7 @@ export type MessageImageLightboxProps = {
 const isVideo = (item: MediaGalleryItem | undefined): boolean => item?.kind === "video";
 
 /** One file's load: a blob URL and what is known of it, or why there is none. */
-export type ImageEntry =
+type ImageEntry =
     | { kind: "loading"; /** A video's poster frame, from the inline player, to show while the file loads. */ poster?: string; release?: () => void }
     | {
           kind: "ready";

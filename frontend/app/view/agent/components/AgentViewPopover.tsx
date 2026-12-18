@@ -24,7 +24,7 @@ import {
 } from "../virtualization/view-options";
 import "./AgentViewPopover.scss";
 
-export interface AgentViewPopoverProps {
+interface AgentViewPopoverProps {
     controls: AgentViewControls;
     /** The element the panel hangs from: the eye in the composer's control row, or the strip itself when the eye is not drawn. */
     anchor: Element | undefined;

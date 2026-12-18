@@ -16,12 +16,12 @@
 import type { MuxBusCloudConfigResp } from "@/types/rpc/MuxBusCloudConfigResp";
 import { createSignal, type Accessor } from "solid-js";
 
-export interface MuxBusSignInSettings {
+interface MuxBusSignInSettings {
     cognitoDomain: string;
     clientId: string;
 }
 
-export interface MuxBusCloudConfig {
+interface MuxBusCloudConfig {
     /** The pair to sign in with, or null while neither the build nor srv has one. */
     signIn: Accessor<MuxBusSignInSettings | null>;
     /** The social sign-ins the cloud publishes (`Google`, `SignInWithApple`); empty until srv has a document. */

@@ -32,7 +32,7 @@ export type LanIndicatorState =
     | "managed"
     | "off";
 
-export interface LanIndicatorInput {
+interface LanIndicatorInput {
     /** The `network:lan_discovery` setting. */
     enabled: boolean;
     /** `lanDiscoverabilityAtom().state` — whether OTHER machines can find this
@@ -63,7 +63,7 @@ export interface LanIndicatorInput {
 }
 
 /** The firewall verdicts that are problems (everything but ok/unknown/off/none). */
-export type FirewallProblem = "blocked" | "needs-setup" | "public-network" | "managed";
+type FirewallProblem = "blocked" | "needs-setup" | "public-network" | "managed";
 
 /** Where a firewall sentence is read. The popover has the Set up button as a row
  *  of its own menu, so its words may say "Open this menu"; Settings > Paired

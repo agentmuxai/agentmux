@@ -12,7 +12,7 @@ import { tip } from "../../../element/tip";
 import { t } from "@/app/i18n/i18n";
 import { modelUndoneText, type ModelUndone } from "../model-undone";
 
-export interface AgentModelUndoneCardProps {
+interface AgentModelUndoneCardProps {
     card: Accessor<ModelUndone | null>;
     /** Compacts the conversation, then moves the agent to the model it tried. Rejects with the reason it could not. */
     onCompactThenSwitch: (card: ModelUndone) => Promise<void>;

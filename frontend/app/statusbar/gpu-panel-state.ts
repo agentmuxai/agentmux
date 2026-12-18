@@ -40,7 +40,7 @@ export function pollDelay(last: GpuSampleResult | null): number {
     return Math.max(MIN_POLL_MS, last.interval_ms);
 }
 
-export type GpuSampleState = {
+type GpuSampleState = {
     sample: Accessor<GpuSampleResult | null>;
     /** The last call failed (srv is restarting, or gone). */
     failed: Accessor<boolean>;

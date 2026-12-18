@@ -12,11 +12,11 @@ import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { followSrvList } from "@/app/store/srv-list-feed";
 
 /** What `show` returns: the card on screen, which the feed closes when its ask is gone. */
-export interface ShownAsk {
+interface ShownAsk {
     close: () => void;
 }
 
-export interface AskFeedOptions<T, A> {
+interface AskFeedOptions<T, A> {
     /** The feed's name in the log line of a failed first fetch. */
     name: string;
     /** Subscribes to srv's event for the list. */

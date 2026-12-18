@@ -29,7 +29,7 @@ export function pressOnControl(target: EventTarget | null, within?: Element): bo
 }
 
 /** What {@link guardControlPress} keeps for one drag source. */
-export interface ControlPressGuard {
+interface ControlPressGuard {
     /** The last press on the element began on a control. */
     pressedOnControl: () => boolean;
     /** Stops listening. */

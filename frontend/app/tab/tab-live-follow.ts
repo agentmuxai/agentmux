@@ -18,7 +18,7 @@ import { TEAR_PAST_PX } from "./tabbar-dnd";
 /** How long the drag waits for the window's picture; without one the tab tears off as before. */
 const PICTURE_WAIT_MS = 1500;
 
-export interface WindowTabDrag {
+interface WindowTabDrag {
     tabId: string;
     workspaceId: string;
     windowLabel: string;

@@ -94,7 +94,7 @@ export async function ensureConfigFile(file: ConfigFile, knownSettingsPath?: str
     return path;
 }
 
-export interface OpenConfigFileOptions {
+interface OpenConfigFileOptions {
     /** The pane the person acted in, to find the tab's Editor and to place a new one beside. Default: the focused pane. */
     fromBlockId?: string;
     /** A 1-based line to put the cursor on once the file is open (a problem srv found in it). Ignored when the file opens in the system editor. */

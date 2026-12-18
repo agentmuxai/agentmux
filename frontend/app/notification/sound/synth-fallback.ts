@@ -16,7 +16,7 @@
 
 import type { SoundCategory } from "./sounds";
 
-export interface SynthParams {
+interface SynthParams {
     wave: OscillatorType;
     freq: number;
     /** Peak envelope gain, 0–1. Multiplied with the caller's `gain`. */

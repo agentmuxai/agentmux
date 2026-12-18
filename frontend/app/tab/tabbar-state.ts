@@ -28,7 +28,7 @@ interface WorkspaceProps {
     workspace: Workspace;
 }
 
-export interface TabLists {
+interface TabLists {
     /** The workspace's tabs, the raw list: what the backend indices are computed against. */
     allTabIds: () => string[];
     pendingHiddenTabIds: Accessor<ReadonlySet<string>>;
@@ -83,7 +83,7 @@ export function useTabLists(props: WorkspaceProps): TabLists {
     return { allTabIds, pendingHiddenTabIds, hideTab, unhideTab, tabIds };
 }
 
-export interface TabSelection {
+interface TabSelection {
     /** What the strip highlights. */
     displayActiveTabId: () => string;
     handleSelect: (tabId: string) => void;
@@ -231,7 +231,7 @@ function createHandleClose(props: WorkspaceProps, lists: TabLists, selection: Ta
     };
 }
 
-export interface TabClose {
+interface TabClose {
     requestClose: (tabId: string) => void;
     /** The mirrored tmux tab the Hide / Kill panel is asking about, if it is open. */
     pendingTmuxCloseTabId: Accessor<string | null>;

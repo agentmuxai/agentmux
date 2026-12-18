@@ -16,14 +16,14 @@ export const ENV_CONTENT_TYPE = "env";
 const ENV_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const RESERVED_PREFIX = "AGENTMUX_";
 
-export interface IgnoredEnvLine {
+interface IgnoredEnvLine {
     /** 1-based, as the editor counts them. */
     number: number;
     text: string;
     reason: string;
 }
 
-export interface ParsedEnv {
+interface ParsedEnv {
     /** What the launch gets; a name given twice has its last value. */
     vars: Record<string, string>;
     /** Lines the launch skips. */

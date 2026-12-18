@@ -56,7 +56,7 @@ function pillMove(data: Record<string | symbol, unknown>) {
     return { sourceTabId, blockIds, activeBlockId: blockIds.includes(blockId) ? blockId : blockIds[0] };
 }
 
-export interface DroppableTabProps {
+interface DroppableTabProps {
     tabId: string;
     workspaceId: string;
     activeTabId: string;

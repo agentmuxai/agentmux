@@ -121,10 +121,10 @@ function made(agent: string, changes: ZoomChange[]): Record<string, unknown> {
     return { ok: true, changes: real, undo_token: ledger.add(agent, real), shown: true };
 }
 
-export type GetReq = { blocks: string[] };
-export type SetReq = { agent: string; target: ZoomTarget; block?: string; value: unknown };
-export type ResetReq = { agent: string; target: ZoomTarget | "all"; block?: string; blocks?: string[]; chrome?: boolean };
-export type UndoReq = { agent: string; token: unknown; panes?: string[] };
+type GetReq = { blocks: string[] };
+type SetReq = { agent: string; target: ZoomTarget; block?: string; value: unknown };
+type ResetReq = { agent: string; target: ZoomTarget | "all"; block?: string; blocks?: string[]; chrome?: boolean };
+type UndoReq = { agent: string; token: unknown; panes?: string[] };
 
 /** `get`: the chrome's zoom and each named pane's, with their ranges. */
 function zoomGet(req: GetReq): Record<string, unknown> {
@@ -191,8 +191,8 @@ function zoomUndo(req: UndoReq): Record<string, unknown> {
 }
 
 /** `all`: the panes are the whole tab (none was named), so a pane with no pane zoom is listed apart, not counted against `ok`. */
-export type CheckReq = { blocks: string[]; axis?: "x" | "y" | "both"; minTextPx?: number; all?: boolean };
-export type FitReq = { agent: string; blocks: string[]; max?: number; minTextPx?: number; axis?: "x" | "y" | "both"; apply?: boolean; all?: boolean };
+type CheckReq = { blocks: string[]; axis?: "x" | "y" | "both"; minTextPx?: number; all?: boolean };
+type FitReq = { agent: string; blocks: string[]; max?: number; minTextPx?: number; axis?: "x" | "y" | "both"; apply?: boolean; all?: boolean };
 
 /** The panes a whole-tab call looks at, and the ones with no pane zoom (a browser, a widget) that it leaves out. A named pane is never left out. */
 function zoomablePanes(req: { blocks: string[]; all?: boolean }): { blocks: string[]; not_zoomable: { block: string; view?: string }[] } {
