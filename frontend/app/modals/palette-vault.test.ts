@@ -58,6 +58,7 @@ describe("vault label entries", () => {
         const entries = vaultLabelEntries(
             sectionKinds.map(([section, kind], i) => entry({ id: `e${i}`, kind, section, label: `Example ${i}` })),
             null,
+            true,
         );
         expect(entries.map((e) => e.label)).toEqual(["Example 0", "Example 1", "Example 2"]);
         expect(entries.every((e) => e.category === "Vault" && e.detail)).toBe(true);
@@ -68,7 +69,7 @@ describe("vault label entries", () => {
         const skipped = ["card", "bank-account", "ssn", "passport", "drivers-licence", "passkey", "mystery"].map((kind, i) =>
             entry({ id: `s${i}`, kind, section: "cards", label: `Skipped ${i}` }),
         );
-        expect(vaultLabelEntries(skipped, null)).toEqual([]);
+        expect(vaultLabelEntries(skipped, null, true)).toEqual([]);
     });
 
     it("skips an entry tagged master or person-only, however the tag is written", () => {
@@ -80,6 +81,7 @@ describe("vault label entries", () => {
                 entry({ id: "d", kind: "api-key", section: "api-keys", label: "Held key", tags: ["work", "MASTER"] }),
             ],
             null,
+            true,
         );
         expect(entries.map((e) => e.label)).toEqual(["Kept login"]);
     });
@@ -96,6 +98,7 @@ describe("vault label entries", () => {
                 }),
             ],
             null,
+            true,
         );
         const carried = `${listed.label} ${listed.detail} ${listed.keywords} ${listed.id}`;
         expect(carried).not.toContain("someone-else-entirely");
@@ -105,7 +108,7 @@ describe("vault label entries", () => {
     });
 
     it("choosing an entry opens the Vault at it, by its opaque link id", async () => {
-        const [listed] = vaultLabelEntries([entry({ link_id: "opaque-1" })], null);
+        const [listed] = vaultLabelEntries([entry({ link_id: "opaque-1" })], null, true);
         await listed.execute({ forceNew: false });
         expect(h.openDestination).toHaveBeenCalledWith(
             { view: "vault", place: "entry", values: { entry: "opaque-1" } },
@@ -114,27 +117,30 @@ describe("vault label entries", () => {
     });
 
     it("an entry with no link id gives no row: its own id is a slug of its label, and palette recents keep command ids in settings", () => {
-        expect(vaultLabelEntries([entry({ link_id: undefined })], null)).toEqual([]);
-        expect(vaultLabelEntries([entry({ link_id: "" })], null)).toEqual([]);
-        expect(vaultLabelEntries([entry({ link_id: undefined, label: "Example login" })], null)[0]).toBeUndefined();
+        expect(vaultLabelEntries([entry({ link_id: undefined })], null, true)).toEqual([]);
+        expect(vaultLabelEntries([entry({ link_id: "" })], null, true)).toEqual([]);
+        expect(vaultLabelEntries([entry({ link_id: undefined, label: "Example login" })], null, true)[0]).toBeUndefined();
     });
 
     it("a refused open names no entry: the label never reaches the refusal", async () => {
         const refused = { outcome: "refused", label: "", reason: { code: "not_allowed", text: "No." } };
         h.openDestination.mockResolvedValueOnce(refused);
-        await vaultLabelEntries([entry({ label: "Example login" })], null)[0].execute({ forceNew: false });
+        await vaultLabelEntries([entry({ label: "Example login" })], null, true)[0].execute({ forceNew: false });
         expect(h.showRefusal).toHaveBeenCalledTimes(1);
         expect(h.showRefusal.mock.calls[0][0]).toBe(refused);
         expect(h.showRefusal.mock.calls[0][1]).not.toContain("Example login");
     });
 
     it("a Vault that has not loaded, or could not be opened, shows no rows", () => {
-        expect(vaultLabelEntries(null, null)).toEqual([]);
-        expect(vaultLabelEntries([entry()], "the values could not be opened")).toEqual([]);
-        expect(vaultLabelEntries([], null)).toEqual([]);
+        expect(vaultLabelEntries(null, null, true)).toEqual([]);
+        expect(vaultLabelEntries([entry()], "the values could not be opened", true)).toEqual([]);
+        // A list read before the Vault last changed is stale (an entry may since have been
+        // deleted, archived or tagged held-back): no rows until a Vault view reads it again.
+        expect(vaultLabelEntries([entry()], null, false)).toEqual([]);
+        expect(vaultLabelEntries([], null, true)).toEqual([]);
     });
 
     it("an entry with no label is not listed", () => {
-        expect(vaultLabelEntries([entry({ label: "" }), entry({ id: "e2", label: "  " })], null)).toEqual([]);
+        expect(vaultLabelEntries([entry({ label: "" }), entry({ id: "e2", label: "  " })], null, true)).toEqual([]);
     });
 });

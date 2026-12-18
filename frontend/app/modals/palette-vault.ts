@@ -14,7 +14,8 @@
  * The palette reads the store's list; it never loads it. The store reads the list only while a
  * Vault view is on screen (reading it opens the Vault key), so the palette must not call its
  * refresh or hold it shown — opening the palette can never prompt for an unlock. While the list
- * has not been loaded, or could not be opened, there are no Vault rows.
+ * has not been loaded, has gone stale (the Vault changed since it was read), or could not be
+ * opened, there are no Vault rows.
  */
 
 import { createMemo, createSignal, onMount } from "solid-js";
@@ -83,10 +84,17 @@ function entryFor(entry: VaultEntryInfo & { link_id: string }): CommandEntry {
 /**
  * One entry per listed Vault entry on the loaded list. `unavailable` is why the values couldn't
  * be opened right now (the store's problem, or its error): while the Vault is locked or its list
- * never loaded (`entries` null) there are no rows at all.
+ * never loaded (`entries` null) there are no rows at all. `current` is the store's own freshness
+ * judgement (`currentVaults()`): the loaded list is never cleared, so once the Vault has changed
+ * since it was read — an entry deleted, archived or tagged `master`/`person-only` since the last
+ * Vault view closed — it is stale and there are no rows until a Vault view reads it again.
  */
-export function vaultLabelEntries(entries: readonly VaultEntryInfo[] | null, unavailable: string | null): CommandEntry[] {
-    if (entries === null || unavailable !== null) return [];
+export function vaultLabelEntries(
+    entries: readonly VaultEntryInfo[] | null,
+    unavailable: string | null,
+    current: boolean,
+): CommandEntry[] {
+    if (entries === null || unavailable !== null || !current) return [];
     return entries.filter(listable).map(entryFor);
 }
 
@@ -108,6 +116,10 @@ export function usePaletteVault(): () => CommandEntry[] {
     });
     return createMemo(() => {
         const loaded = store();
-        return loaded ? vaultLabelEntries(loaded.vaultEntries(), loaded.vaultProblem() ?? loaded.vaultError()) : [];
+        // `currentVaults()` is non-null only when the loaded list was read at or after the Vault's
+        // last change; reading it triggers no read of its own.
+        return loaded
+            ? vaultLabelEntries(loaded.vaultEntries(), loaded.vaultProblem() ?? loaded.vaultError(), loaded.currentVaults() !== null)
+            : [];
     });
 }

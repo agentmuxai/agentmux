@@ -173,8 +173,9 @@ never a call, never a re-sort of the whole corpus. This spec keeps it:
   listed: card, bank-account and ID kinds are skipped entirely, as is any entry
   tagged `master` or `person-only`. An entry with no opaque link id is not
   listed either: its own id is a slug of its label, and the palette saves the
-  ids of what was picked in its recents setting. While the Vault's list has not been loaded
-  (or could not be opened) there are no Vault rows: the palette never triggers
+  ids of what was picked in its recents setting. While the Vault's list has not been loaded,
+  has gone stale (the Vault changed since it was read), or could not be opened, there are no
+  Vault rows: the palette never triggers
   a read of the list, which is the store's alone to make while a Vault view is
   on screen, so opening the palette cannot prompt for an unlock. A refusal
   names no entry.
