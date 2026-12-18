@@ -218,7 +218,9 @@ async function refresh(knownRoot?: string): Promise<void> {
  */
 async function ensureFresh(): Promise<void> {
     const root = await filesPaneRoot().catch(() => null);
-    if (root === crawlingRoot) return;
+    // No root crawled and none crawling is not "in flight": the last Files pane may have closed,
+    // and only a refresh (which finds no root and clears) ends the stale snapshot.
+    if (crawlingRoot !== null && root === crawlingRoot) return;
     if (root === crawledRoot && Date.now() - crawledAt < FRESH_MS) return;
     void refresh(root ?? undefined);
 }
