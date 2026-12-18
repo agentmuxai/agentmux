@@ -1281,13 +1281,11 @@ declare global {
         "window:magnifiedblocksize"?: number;
         "window:magnifiedblockblurprimarypx"?: number;
         "window:magnifiedblockblursecondarypx"?: number;
-        "window:confirmclose"?: boolean;
         "window:confirmcloseworking"?: boolean;
         "window:keepinactivetabslaidout"?: boolean;
         "window:prewarmagenttabs"?: boolean;
         "window:lighttabshow"?: boolean;
         "window:drawtabonhover"?: boolean;
-        "window:dimensions"?: string;
         "window:zoom"?: number;
         "window:theme"?: string;
         /** Per widget type (`meta.view`): a palette slot id overriding its built-in color, or `null` for none (a number is an older HSL hue, read as its slot). */

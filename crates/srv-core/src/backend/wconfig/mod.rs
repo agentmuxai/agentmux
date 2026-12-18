@@ -76,14 +76,12 @@ mod tests {
             window_transparent: true,
             window_opacity: Some(0.9),
             window_zoom: Some(1.5),
-            window_dimensions: "1920x1080".to_string(),
             ..Default::default()
         };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"window:transparent\":true"));
         assert!(json.contains("\"window:opacity\":0.9"));
         assert!(json.contains("\"window:zoom\":1.5"));
-        assert!(json.contains("\"window:dimensions\":\"1920x1080\""));
     }
 
     #[test]

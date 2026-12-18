@@ -340,9 +340,6 @@ pub struct SettingsType {
     #[serde(rename = "window:magnifiedblockblursecondarypx", default, skip_serializing_if = "Option::is_none")]
     pub window_magnified_block_blur_secondary_px: Option<i64>,
 
-    #[serde(rename = "window:confirmclose", default, skip_serializing_if = "is_false")]
-    pub window_confirm_close: bool,
-
     /// Keep inactive window tabs laid out (`visibility: hidden`) instead of
     /// skipping their layout (`content-visibility: hidden`), so switching
     /// back has nothing to catch up on. On unless `false` (the frontend
@@ -369,9 +366,6 @@ pub struct SettingsType {
     /// docs/specs/SPEC_WINDOW_TAB_SWITCH_DRAW_ON_INTENT_2026_11_12.md.
     #[serde(rename = "window:drawtabonhover", default, skip_serializing_if = "Option::is_none")]
     pub window_draw_tab_on_hover: Option<bool>,
-
-    #[serde(rename = "window:dimensions", default, skip_serializing_if = "String::is_empty")]
-    pub window_dimensions: String,
 
     #[serde(rename = "window:zoom", default, skip_serializing_if = "Option::is_none")]
     pub window_zoom: Option<f64>,

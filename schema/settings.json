@@ -565,11 +565,6 @@
           "x-section": "Window",
           "x-nodefault": "unset applies no blur"
         },
-        "window:confirmclose": {
-          "type": "boolean",
-          "x-section": "Window",
-          "default": false
-        },
         "window:confirmcloseworking": {
           "type": "boolean",
           "default": true,
@@ -599,11 +594,6 @@
           "default": true,
           "description": "While the pointer rests on a window tab, draw the agent transcripts in it that changed since you last saw it, one pane at a time, so the tab shows every pane at once when you click it. Pauses while you type and under memory pressure.",
           "x-section": "Window"
-        },
-        "window:dimensions": {
-          "type": "string",
-          "x-section": "Window",
-          "default": ""
         },
         "window:zoom": {
           "type": "number",
