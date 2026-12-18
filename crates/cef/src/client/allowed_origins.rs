@@ -426,17 +426,18 @@ fn replay_asked(asked: super::popup_route::Asked) -> &'static str {
 }
 
 /// Whether a stopped popup replays with the page's own `window.open` instead of as a pane at
-/// srv: a sign-in provider's popup, or a tab it asked for on a provider's host. Both are the asks
+/// srv: a sign-in provider's popup, or a click's tab ask on a provider's host. Both are the asks
 /// a gesture-less replay still routes to a native window (with the popup features above they
 /// arrive as `Asked::Popup`, and `route` sends a sign-in popup there whatever the gesture, or a
 /// marked replay on a provider host), which keeps the opener a sign-in step reports back to: a
-/// pane has no opener, and the step never finishes. The replay is marked when it runs
-/// (`note_pending_replay`), so the router's provider-host arm sees only the host's own replay,
-/// never a page's gesture-less call. Every other ask replayed as JavaScript would arrive
-/// gesture-less and land in the system browser or the opener's own frame, so it goes to srv with
-/// its first gesture.
-pub(super) fn popup_replay_native(asked: super::popup_route::Asked, sign_in: bool, idp_host: bool) -> bool {
-    (asked == super::popup_route::Asked::Popup && sign_in) || (asked == super::popup_route::Asked::Tab && idp_host)
+/// pane has no opener, and the step never finishes. The tab arm keeps the router's click-only
+/// rule (`user_gesture`): a page's own gesture-less call to a provider host stops here too, and
+/// must not gain its native window through the replay. The replay is marked when it runs
+/// (`note_pending_replay`), so the router's provider-host arm sees only the host's own replay.
+/// Every other ask replayed as JavaScript would arrive gesture-less and land in the system
+/// browser or the opener's own frame, so it goes to srv with its first gesture.
+pub(super) fn popup_replay_native(asked: super::popup_route::Asked, sign_in: bool, idp_host: bool, user_gesture: bool) -> bool {
+    (asked == super::popup_route::Asked::Popup && sign_in) || (asked == super::popup_route::Asked::Tab && idp_host && user_gesture)
 }
 
 /// The `asked` srv's popup admission reads for a replayed popup: a window ask opens beside the
@@ -651,11 +652,12 @@ mod tests {
         // Only a sign-in provider's popup, or a tab on a provider's host, replays as JavaScript,
         // where the router sends it to a native window with no gesture at all (the replay's own
         // mark is what lets a tab keep its opener); a window ask is a pane beside the opener either way.
-        assert!(popup_replay_native(Asked::Popup, true, true), "a sign-in popup keeps its native window and opener");
-        assert!(!popup_replay_native(Asked::Popup, false, true), "an ordinary popup goes to srv as a pane, provider host or not");
-        assert!(popup_replay_native(Asked::Tab, false, true), "a stopped tab on a provider's host replays to its native window");
-        assert!(!popup_replay_native(Asked::Tab, true, false), "a tab off a provider's host is a pane, sign-in shape or not");
-        assert!(!popup_replay_native(Asked::Window, true, true), "a sign-in window is a pane beside the opener");
+        assert!(popup_replay_native(Asked::Popup, true, true, false), "a sign-in popup keeps its native window and opener");
+        assert!(!popup_replay_native(Asked::Popup, false, true, true), "an ordinary popup goes to srv as a pane, provider host or not");
+        assert!(popup_replay_native(Asked::Tab, false, true, true), "a stopped click-tab on a provider's host replays to its native window");
+        assert!(!popup_replay_native(Asked::Tab, false, true, false), "a script's gesture-less tab on a provider's host gains no window through the replay");
+        assert!(!popup_replay_native(Asked::Tab, true, false, true), "a tab off a provider's host is a pane, sign-in shape or not");
+        assert!(!popup_replay_native(Asked::Window, true, true, true), "a sign-in window is a pane beside the opener");
     }
     #[test]
     fn a_replay_mark_is_taken_once_by_the_browser_and_address_it_was_noted_for() {

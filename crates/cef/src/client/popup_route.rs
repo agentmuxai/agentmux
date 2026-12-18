@@ -81,9 +81,12 @@ pub(crate) fn route(r: &Request) -> Route {
         Asked::Popup if r.sign_in => return Route::NativeWindow,
         // The host's replay of a stopped sign-in-provider tab ask, re-asked with popup features
         // and no gesture: it keeps the native window with its opener the click would have got,
-        // instead of landing as a pane with none. Marked only for the host's own replay, so a
-        // page's gesture-less call to a provider host still never reaches here.
-        Asked::Popup if r.replayed && r.idp_host => return Route::NativeWindow,
+        // instead of landing as a pane with none. Marked only for the host's own replay of a
+        // click's ask (`popup_replay_native` checked the gesture when it stopped the ask), and
+        // held to the same known pane and popup cap as the click itself.
+        Asked::Popup if r.replayed && r.idp_host && r.opener.is_some() && r.windows_open < popup_rules::MAX_POPUPS_PER_PANE => {
+            return Route::NativeWindow
+        }
         // A sign-in provider's page a click opened as a tab (`window.open(url)` with no features, a `_blank`
         // link) is as often a sign-in step that talks to its opener (`window.opener`, `postMessage`) as a plain
         // link: a separate pane has no opener and the step never finishes. It gets the child window too, and
@@ -221,6 +224,13 @@ mod tests {
         r.replayed = true;
         r.idp_host = false;
         assert_ne!(route(&r), Route::NativeWindow, "a replayed ask off a provider host follows the ordinary rules");
+        // The replay is held to the click's own terms: a known pane, under the popup cap.
+        r.idp_host = true;
+        r.opener = None;
+        assert_ne!(route(&r), Route::NativeWindow, "a replay with no known opener gets no window");
+        r.opener = Some("pane-1");
+        r.windows_open = popup_rules::MAX_POPUPS_PER_PANE;
+        assert_ne!(route(&r), Route::NativeWindow, "a replay past the popup cap gets no window");
     }
 
     #[test]

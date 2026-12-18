@@ -842,7 +842,7 @@ impl AgentMuxHandler {
                     .map(crate::browser_pane::callbacks::main_frame_url)
                     .unwrap_or_default();
                 // Our stopped page's link: system browser; off its site list: stopped, reopened when srv allows it.
-                if self.popup_stopped_here(browser.as_deref(), opener.as_deref(), &url, asked, user_gesture, &opener_url, super::allowed_origins::popup_replay_native(asked, sign_in, idp_host)) {
+                if self.popup_stopped_here(browser.as_deref(), opener.as_deref(), &url, asked, user_gesture, &opener_url, super::allowed_origins::popup_replay_native(asked, sign_in, idp_host, user_gesture)) {
                     return true;
                 }
                 let own_origins = self.own_origins();
