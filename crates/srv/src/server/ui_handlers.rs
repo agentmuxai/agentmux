@@ -841,6 +841,11 @@ pub(crate) async fn proxy_value(
                     let err = format!("{err}. Bringing its tab forward inside its own pane did not show it either: run Pane focus_window if its window is minimized or covered");
                     return Err((StatusCode::BAD_REQUEST, crate::server::browser_hidden_pane::with_tab(&state.mstore, body_pane.as_deref(), err)));
                 }
+                TabRetry::Failed(resent) => {
+                    // The tab is showing now and the resent call itself failed (a stale ref, an
+                    // undelivered click): its own error is the diagnosis, not the not-shown refusal.
+                    return Err((StatusCode::BAD_REQUEST, crate::server::browser_hidden_pane::with_tab(&state.mstore, body_pane.as_deref(), resent)));
+                }
                 TabRetry::NotWarranted => {}
             }
         }
@@ -861,6 +866,8 @@ enum TabRetry {
     Shown(serde_json::Value),
     /// Warranted and tried, but the page still isn't shown (its window is minimized or covered).
     StillHidden,
+    /// The tab is showing and the resent call failed for its own reason; its error goes back as-is.
+    Failed(String),
     /// Not an agent-driven pane (or no pane): the refusal goes back as it was.
     NotWarranted,
 }
@@ -890,15 +897,16 @@ async fn show_tab_and_retry(
         if attempt > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
-        let Ok(resp) = proxy_to_host_timeout(state, host, route, body.clone(), Some(timeout)).await else {
-            return TabRetry::StillHidden;
+        let resp = match proxy_to_host_timeout(state, host, route, body.clone(), Some(timeout)).await {
+            Ok(resp) => resp,
+            Err(e) => return TabRetry::Failed(e),
         };
         if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
             return TabRetry::Shown(resp.get("data").cloned().unwrap_or(serde_json::Value::Null));
         }
-        let err = resp.get("error").and_then(|v| v.as_str()).unwrap_or("");
+        let err = resp.get("error").and_then(|v| v.as_str()).unwrap_or("unknown host error");
         if !err.starts_with(agentmux_common::browser_control_types::PAGE_NOT_SHOWN) {
-            return TabRetry::StillHidden;
+            return TabRetry::Failed(err.to_string());
         }
     }
     TabRetry::StillHidden
@@ -1088,6 +1096,21 @@ pub(super) fn opener_allows(
     Err((StatusCode::FORBIDDEN, format!("popup {pane:?} is too many popups deep to drive")))
 }
 
+/// Whether no pane above `block` up its popup chain is waiting on the person: the waiting half
+/// of `opener_allows`, for a transferred window whose taker need not own the chain above it.
+fn chain_not_waiting(state: &AppState, block: &crate::backend::obj::Block) -> Result<(), (StatusCode, String)> {
+    let mut next = popup_of(block);
+    for _ in 0..POPUP_CHAIN_LIMIT {
+        let Some(opener) = next else { return Ok(()) };
+        let Ok(Some(opener_block)) = state.mstore.get::<crate::backend::obj::Block>(&opener) else {
+            return Ok(());
+        };
+        not_waiting_on_user(&opener)?;
+        next = popup_of(&opener_block);
+    }
+    Ok(())
+}
+
 /// How many openers up a popup's chain the checks follow. A chain this deep
 /// is a page opening popups from popups on purpose; driving stops there.
 const POPUP_CHAIN_LIMIT: usize = 8;
@@ -1153,8 +1176,14 @@ fn popup_window_target(state: &AppState, id: &str, agent_id: &str) -> Result<Str
         ));
     }
     not_waiting_on_user(&w.opener)?;
-    // The opener may itself be a popup pane: the whole chain above it counts.
-    opener_allows(state, Some(&opener), agent_id, id)?;
+    if w.transferred {
+        // The taker took this window, not the chain above its opener: ancestors' ownership does
+        // not gate it, but a hand-off or approval waiting above still pauses it.
+        chain_not_waiting(state, &opener)?;
+    } else {
+        // The opener may itself be a popup pane: the whole chain above it counts.
+        opener_allows(state, Some(&opener), agent_id, id)?;
+    }
     Ok(id.to_string())
 }
 
