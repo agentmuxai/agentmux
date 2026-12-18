@@ -4,9 +4,9 @@
 //! One approval for one test payment. A checkout is two clicks: the site's own "Pay" button, then Pay in Stripe's card
 //! frame (or on Stripe's page). Both ask, because a payment always asks, and the person answered the same question twice.
 //!
-//! When the person approves a click that pays, the pane keeps that for a few minutes. The next click that pays *inside
+//! When the person approves a click that pays, the pane keeps that, bound to that page, for a few minutes. The next click that pays *inside
 //! Stripe's own page or frame in test mode* (the host judged it from the address the browser reports, `common::stripe_test_mode`)
-//! goes through on that approval, once: no real money moves there, and the person has just said yes to this payment. A click
+//! on that page goes through on that approval, once: no real money moves there, and the person has just said yes to this payment. A click
 //! that pays anywhere else, on a live Stripe page, or with no approval before it, asks as ever; one in test mode with no approval
 //! before it asks once and its card says "Test payment, no real money" (the banner reads `test_payment`).
 
@@ -19,8 +19,8 @@ use serde_json::Value;
 /// How long an approved payment click covers the test-mode click it leads to.
 const WINDOW: Duration = Duration::from_secs(5 * 60);
 
-fn approved() -> std::sync::MutexGuard<'static, HashMap<String, Instant>> {
-    static AT: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+fn approved() -> std::sync::MutexGuard<'static, HashMap<String, (Instant, String)>> {
+    static AT: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
     AT.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -29,10 +29,16 @@ pub(crate) fn is_test_payment(ask: &Value) -> bool {
     ask.get("test_payment").and_then(|v| v.as_str()) == Some("stripe")
 }
 
-/// The person approved the click `ask` describes in the pane `block_id`: if it pays, the next test-mode payment click is covered.
+/// The person approved the click `ask` describes in the pane `block_id`: if it pays, the next test-mode payment click
+/// on the same page is covered. Approving the test-mode Pay itself mints nothing: it was the click the pass existed
+/// for, and a fresh pass would silently cover the next test checkout opened in this pane.
 pub(crate) fn note_approved(block_id: &str, ask: &Value) {
-    if super::browser_bypass_routes::ask_is_payment(ask) {
-        approved().insert(block_id.to_string(), Instant::now());
+    if is_test_payment(ask) || !super::browser_bypass_routes::ask_is_payment(ask) {
+        return;
+    }
+    let page = ask.get("page").and_then(|v| v.as_str()).unwrap_or("");
+    if !page.is_empty() {
+        approved().insert(block_id.to_string(), (Instant::now(), page.to_string()));
     }
 }
 
@@ -41,9 +47,10 @@ pub(crate) fn take(block_id: &str, ask: &Value) -> bool {
     if !is_test_payment(ask) || !super::browser_bypass_routes::ask_is_payment(ask) {
         return false;
     }
+    let page = ask.get("page").and_then(|v| v.as_str()).unwrap_or("");
     let mut at = approved();
     match at.remove(block_id) {
-        Some(when) => when.elapsed() < WINDOW,
+        Some((when, approved_page)) => when.elapsed() < WINDOW && !page.is_empty() && approved_page == page,
         None => false,
     }
 }
@@ -91,7 +98,26 @@ mod tests {
     #[test]
     fn an_old_approval_has_run_out() {
         let pane = "pass-old";
-        approved().insert(pane.to_string(), Instant::now() - WINDOW - Duration::from_secs(1));
+        approved().insert(pane.to_string(), (Instant::now() - WINDOW - Duration::from_secs(1), "https://c.example/billing".to_string()));
         assert!(!take(pane, &pay(true)));
+    }
+
+    #[test]
+    fn approving_the_final_test_pay_mints_no_pass_for_the_next_checkout() {
+        let pane = "pass-final";
+        // The person was asked on the Stripe test Pay itself (no pass covered it) and approved: that approval
+        // must not store a fresh pass covering a second test checkout in this pane.
+        note_approved(pane, &pay(true));
+        assert!(!take(pane, &pay(true)), "the final Pay's own approval covers nothing further");
+    }
+
+    #[test]
+    fn a_pass_covers_only_the_page_it_was_approved_on() {
+        let pane = "pass-page";
+        note_approved(pane, &pay(false));
+        let mut other_page = pay(true);
+        other_page["page"] = json!("https://c.example/other-checkout");
+        assert!(!take(pane, &other_page), "a test checkout on another page asks");
+        assert!(!take(pane, &pay(true)), "the mismatched attempt used the pass up");
     }
 }
