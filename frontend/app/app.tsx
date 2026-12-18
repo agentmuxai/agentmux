@@ -126,10 +126,8 @@ function AppSettingsUpdater() {
         }
         if (baseBgColor != null) {
             document.body.style.setProperty("--main-bg-color", baseBgColor);
-            document.body.style.setProperty("--lx-main-bg-color", baseBgColor);
         } else {
             document.body.style.removeProperty("--main-bg-color");
-            document.body.style.removeProperty("--lx-main-bg-color");
         }
         // Apply color theme: this window's own, else the channel default
         // (SPEC_PER_WINDOW_THEME_AND_OPACITY_2026_10_12 §5.1). A theme the logo menu

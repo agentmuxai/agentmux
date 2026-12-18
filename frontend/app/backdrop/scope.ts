@@ -142,20 +142,6 @@ export function overlayScopeVars(vars: ScopeVars): ScopeVars {
     return out;
 }
 
-/**
- * The same scope values plus inherited `--lx-*` shadows (scoped theme tokens, SPEC_INSTANT_THEME_SWITCH_2026_12_10
- * §4.8): the theme tokens are registered non-inherited, so each element's own token declaration reads the shadow a
- * backdrop scope carries down its subtree (`var(--lx-<token>, <theme value>)`).
- */
-export function mirrorScopeVars(vars: ScopeVars): ScopeVars {
-    const out: ScopeVars = {};
-    for (const [name, value] of Object.entries(vars)) {
-        out[name] = value;
-        if (name.startsWith("--") && !name.startsWith("--lx-")) out[`--lx-${name.slice(2)}`] = value;
-    }
-    return out;
-}
-
 // ── The registry: one signal per block ──────────────────────────────────────
 
 const scopes = new Map<string, ReturnType<typeof createSignal<ScopeVars | undefined>>>();

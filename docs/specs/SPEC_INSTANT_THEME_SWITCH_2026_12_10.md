@@ -142,31 +142,14 @@ trace) — runs at idle time (`frontend/perf/idle.ts`: `requestIdleCallback` wit
 a task), not inside `markWindowThemeSettled`. Other non-visible work in the settle callback (the persistence
 write, widget theme messages) was already after the frame or a task.
 
-What drove the remaining first-recalc cost: the theme variables were CSS custom properties declared on the root
-— 478 on `:root` (`theme.scss`), the palette tokens on `[data-theme="…"]` (`themes/omarchy/_generated.scss`)
-and the shape tokens on `:root[data-skin="omarchy"]` (`_skin.scss`). No universal selector was involved; the
-whole displayed subtree recalculated because custom properties inherit, so changing `data-theme` changed an
-inherited computed value on every descendant even where no rule used one of them.
-
-The theme-dependent tokens are now scoped to their consumers. At startup (before the first render, and before any
-startup card) `frontend/app/themes/theme-token-scope.ts` reads the document's own stylesheets, registers every
-theme-dependent token as non-inherited (`CSS.registerProperty({ syntax: "*", inherits: false })`) and builds one
-prepended stylesheet (`#am-theme-token-scope`) from the rules that read them: each consuming selector gets the
-tokens its declarations use, so a palette change only invalidates the elements whose own rules consume the
-tokens. The pure planning half (`theme-scope-model.ts`) resolves every token's value per theme while leaving
-runtime variables such as `--window-opacity` symbolic, and preserves local token scopes — a pane's backdrop
-scope, the inverse-toast surfaces and PDF.js's own `--highlight-bg-color` — by giving them inherited `--lx-*`
-shadows and reading `var(--lx-<token>, <theme value>)`. Inline `var()` styles and SVG `fill`/`stroke` attributes
-get a matching attribute rule; keyframes link their tokens to the selector that animates them; CodeMirror's
-runtime style module is picked up by a stylesheet observer when it is injected (its extension is cached per
-polarity). Backdrop scopes mirror their inline tokens as `--lx-*` (`mirrorScopeVars`), the app's `window:bgcolor`
-override mirrors `--main-bg-color` on the body, and `Web Animations` pulse keyframes read the accent from the
-theme table. The root declarations stay, so the JS token table, root computed-style reads and raw-SCSS layout
-tests keep their values. Phase A swaps the stylesheet text for the chosen theme in the same task as the
-attributes; the component SCSS is unchanged. `theme-scope.layout.test.ts` pins computed-style equality against
-the inherited baseline in a real browser across a dark, a light and a second dark theme, a backdrop pane with an
-inverse toast, an inline style, an SVG attribute, pseudo-elements, local tokens, keyframes, the opacity variable
-and the body override.
+What drives the remaining first-recalc cost: the theme variables are CSS custom properties declared on the root —
+478 on `:root` (`theme.scss`), 88 per palette on `[data-theme="…"]` (`themes/omarchy/_generated.scss`) and the
+shape tokens on `:root[data-skin="omarchy"]` (`_skin.scss`). No universal selector is involved; the whole
+displayed subtree recalculates because custom properties inherit, so changing `data-theme` changes an inherited
+computed value on every descendant even where a rule uses none of them. Scoping the tokens to only the elements
+that use them would mean replacing inherited custom properties with per-theme selector rules on each consuming
+property across component SCSS (or per-pane theme scopes, which still restyle every visible pane); that is not a
+local change and is left as its own follow-up.
 
 ### 4.9 Edge cases
 
