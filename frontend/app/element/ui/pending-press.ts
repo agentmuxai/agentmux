@@ -28,8 +28,8 @@ const WORKING_ANNOUNCE_MS = TRACE_LOG_MS;
  */
 export type PendingMode = false | "lock";
 
-export type ClickHandler = JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>;
-export type ClickEvent = MouseEvent & { currentTarget: HTMLButtonElement; target: Element };
+type ClickHandler = JSX.EventHandlerUnion<HTMLButtonElement, MouseEvent>;
+type ClickEvent = MouseEvent & { currentTarget: HTMLButtonElement; target: Element };
 
 /** Run Solid's two handler forms: `fn`, and `[fn, data]`. */
 function runHandler(handler: ClickHandler | undefined, e: ClickEvent): unknown {
@@ -41,7 +41,7 @@ function runHandler(handler: ClickHandler | undefined, e: ClickEvent): unknown {
 
 const isPromise = (r: unknown): r is PromiseLike<unknown> => typeof (r as { then?: unknown } | null | undefined)?.then === "function";
 
-export interface PendingPress {
+interface PendingPress {
     /** The click handler to put on the button. */
     click: (e: ClickEvent) => void;
     /** An action is running: the button is locked. */

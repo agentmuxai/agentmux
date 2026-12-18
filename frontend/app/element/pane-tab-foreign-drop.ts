@@ -29,7 +29,7 @@ export interface PaneTabBodyDrop {
 }
 
 /** What the drop zone reads of a strip's props. */
-export interface ForeignTabDropProps<T> {
+interface ForeignTabDropProps<T> {
     tabs: T[];
     getId: (tab: T) => string;
     paneKey?: string;

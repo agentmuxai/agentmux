@@ -10,13 +10,11 @@ import { TAG_GROUPS, type TagGroup, type TagHue, type TagTone } from "./tag-toke
 
 import "./tag.scss";
 
-export type { TagGroup, TagHue, TagTone } from "./tag-tokens";
-
 /** `chip`: a property, inline. `ribbon`: what a click on the card will do, on its corner. `count`: a number on a corner. */
-export type TagKind = "chip" | "ribbon" | "count";
-export type TagCorner = "top-right" | "bottom-right" | "top-left" | "bottom-left";
+type TagKind = "chip" | "ribbon" | "count";
+type TagCorner = "top-right" | "bottom-right" | "top-left" | "bottom-left";
 
-export interface TagProps {
+interface TagProps {
     /** Default `chip`. */
     kind?: TagKind;
     /** Default `neutral`. */
@@ -178,7 +176,7 @@ export interface TagSpec {
     title?: string;
 }
 
-export interface TagListProps {
+interface TagListProps {
     tags: readonly TagSpec[];
     /** Most chips shown before the rest fold into "+N". The ribbon is not counted. Default 3. */
     max?: number;
@@ -256,7 +254,7 @@ interface FilterChipsContextValue {
 
 const FilterChipsContext = createContext<FilterChipsContextValue>();
 
-export interface FilterChipsProps {
+interface FilterChipsProps {
     /** The ids of the chips that are on. */
     value: readonly string[];
     onChange: (next: string[]) => void;
@@ -285,7 +283,7 @@ export function FilterChips(props: FilterChipsProps): JSX.Element {
     );
 }
 
-export interface FilterChipProps {
+interface FilterChipProps {
     /** The id `FilterChips` keeps in its `value` while this chip is on. */
     id: string;
     /** How many items this chip would leave ("Free 7"); live, as the other filters change. */

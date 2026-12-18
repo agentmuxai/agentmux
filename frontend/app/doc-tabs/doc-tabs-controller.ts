@@ -62,7 +62,7 @@ export interface DocTabsSpec<P> {
 }
 
 /** Where a controller keeps its state between runs: the block's meta. */
-export interface DocTabsHost {
+interface DocTabsHost {
     meta(): Record<string, unknown> | undefined;
     setMeta(patch: Record<string, unknown>): Promise<void> | void;
 }
@@ -317,7 +317,7 @@ export class DocTabsController<P> implements DocTabsModel<P> {
 }
 
 /** The document-tab keys (§4.3), as an action, or null for any other key. */
-export type DocTabKeyAction =
+type DocTabKeyAction =
     | { kind: "new" }
     | { kind: "close" }
     | { kind: "cycle"; delta: 1 | -1 }

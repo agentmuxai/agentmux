@@ -34,7 +34,6 @@ import { READ_LINE_NUMBER_RE } from "./read-line-number";
 import type { ToolNode } from "./types";
 import { toolNameOf } from "./tool-descriptors";
 
-export type { FileRange, PatchSpan } from "./tool-types";
 import type { FileRange, PatchSpan } from "./tool-types";
 
 const READ_NAMES = new Set(["Read", "read", "read_file"]);

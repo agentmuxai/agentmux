@@ -184,7 +184,7 @@ export interface MediaOwner {
     confined?: boolean;
 }
 
-export interface FetchMediaOpts {
+interface FetchMediaOpts {
     /** Refuse, before downloading the body, anything larger. */
     maxBytes?: number;
     /** Force the blob's MIME type (SVG must be image/svg+xml to render). */
@@ -201,7 +201,7 @@ export interface FetchMediaOpts {
 }
 
 /** A local file's bytes, or srv's word that a cached copy is still current. */
-export interface MediaBlobResult {
+interface MediaBlobResult {
     /** `null` when srv answered `304` (only for a request with `ifNoneMatch`). */
     blob: Blob | null;
     /** srv's validator for these bytes, for a later conditional read; `null` when it sent none. */
@@ -253,7 +253,7 @@ export async function fetchMediaBlob(path: string, opts: FetchMediaOpts = {}): P
     return bytesOf(resp, opts);
 }
 
-export interface MediaRange {
+interface MediaRange {
     /** The requested bytes, or `null` if srv ignored the Range (then nothing was read). */
     blob: Blob | null;
     /** The whole file's size. */

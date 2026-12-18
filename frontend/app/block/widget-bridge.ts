@@ -96,7 +96,7 @@ export function bridgeErrorOf(e: unknown): BridgeError {
     return new BridgeError(ERR.INTERNAL, message);
 }
 
-export type BridgeReply = { result: unknown } | { error: { code: number; message: string; data?: unknown } };
+type BridgeReply = { result: unknown } | { error: { code: number; message: string; data?: unknown } };
 
 const ok = (result: unknown = {}): BridgeReply => ({ result });
 const fail = (code: number, message: string, data?: unknown): BridgeReply => ({ error: { code, message, ...(data ? { data } : {}) } });

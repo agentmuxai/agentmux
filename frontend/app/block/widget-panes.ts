@@ -15,7 +15,7 @@ import { createSignal } from "solid-js";
 
 export type CommandSource = "palette" | "status";
 
-export interface WidgetPane {
+interface WidgetPane {
     pkgId: string;
     view: string;
     /** Delivers a command (the `command` event); a pane not yet connected

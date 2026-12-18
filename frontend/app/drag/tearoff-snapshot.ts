@@ -68,7 +68,7 @@ let held: {
     tab?: boolean;
 } | null = null;
 
-export interface CssRect {
+interface CssRect {
     left: number;
     top: number;
     width: number;
@@ -83,7 +83,7 @@ let lastPress: { x: number; y: number } | undefined;
  * part of the header the tabs are drawn in, the pictured tab's pill (what is drawn of it), and the header's
  * colour.
  */
-export interface TabStripInPane {
+interface TabStripInPane {
     strip: CssRect;
     own: CssRect;
     background: string;
@@ -428,7 +428,7 @@ export async function peekWindowTabSnapshot(tabId: string, waitMs: number): Prom
 }
 
 /** A pane's picture for the live follow, with the pointer's place in the pane and the pane's size. */
-export interface PaneFollowPicture {
+interface PaneFollowPicture {
     picture: string;
     grab: { x: number; y: number };
     size: { width: number; height: number };

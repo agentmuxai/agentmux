@@ -14,7 +14,7 @@ import { parseLink, SCHEME, type ParsedDeepLink } from "./parse";
 import { destinationLabel } from "./registry";
 
 /** One run of a string: text, or a place link with its own words (absent: the registry's label). */
-export type PlacePart = { kind: "text"; text: string } | { kind: "place"; link: ParsedDeepLink; words?: string };
+type PlacePart = { kind: "text"; text: string } | { kind: "place"; link: ParsedDeepLink; words?: string };
 
 const PLACE = /<place\s+to="([^"<>{}\u0001]*)"\s*(?:\/>|>([^<]*)<\/place>)/g;
 

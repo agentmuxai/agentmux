@@ -90,7 +90,7 @@ export interface OpenOutcome {
 export type CanOpen = { ok: true; label: string } | { ok: false; code: OpenReasonCode; text: string };
 
 /** The executor (R11a). Implemented in PR 1b by `open.ts`. */
-export type OpenDestination = (dest: DestinationRequest | ParsedDeepLink | string, options: OpenOptions) => Promise<OpenOutcome>;
+type OpenDestination = (dest: DestinationRequest | ParsedDeepLink | string, options: OpenOptions) => Promise<OpenOutcome>;
 
 /** The typed wrappers for what people name most (R11a), each one `openDestination` call. */
 export interface OpenWrappers {

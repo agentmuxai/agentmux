@@ -30,7 +30,7 @@ export function tabPanelId(idPrefix: string): string {
     return `${idPrefix}-panel`;
 }
 
-export interface TabsProps<T extends string> {
+interface TabsProps<T extends string> {
     items: TabItem<T>[];
     value: T;
     onChange: (id: T) => void;
@@ -122,7 +122,7 @@ export function Tabs<T extends string>(props: TabsProps<T>): JSX.Element {
     );
 }
 
-export type TabbedPaneLayout = "top" | "top-icons";
+type TabbedPaneLayout = "top" | "top-icons";
 
 /** The width each tab needs before a TabbedPane shows the labels. */
 const TAB_LABEL_MIN_WIDTH = 112;
@@ -137,7 +137,7 @@ export function labelsWidthOf(items: readonly { label: string }[]): number {
     return items.reduce((total, item) => total + Math.max(TAB_LABEL_MIN_WIDTH, item.label.length * 8 + 56), 0);
 }
 
-export interface TabbedPaneProps<T extends string> {
+interface TabbedPaneProps<T extends string> {
     items: TabItem<T>[];
     value: T;
     onChange: (id: T) => void;

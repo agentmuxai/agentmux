@@ -8,7 +8,7 @@
 
 import { redactSecrets } from "./redact";
 
-export interface ErrorReportFields {
+interface ErrorReportFields {
     /** The surface's own short title, e.g. "Agent failure", "Can't reconnect". */
     title: string;
     /** The human-readable error message, if distinct from the title. */
@@ -57,7 +57,7 @@ export function formatErrorReport(fields: ErrorReportFields): string {
     return redactSecrets(lines.join("\n"));
 }
 
-export interface DescribedError {
+interface DescribedError {
     name: string;
     message: string;
     stack?: string;

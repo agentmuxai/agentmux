@@ -89,7 +89,7 @@ const SMALL_MONO: Record<string, string> = { qwen: qwenSvg, zhipu: zhipuSvg };
 /** The mark for `p`, mono at badge size where the colour one would not read. */
 const markFor = (p: string, small: boolean): string | undefined => (small ? SMALL_MONO[p] : undefined) ?? MAKER_MARKS.get(p);
 
-export interface ProviderLogoProps {
+interface ProviderLogoProps {
     provider: string;
     size?: number;
     class?: string;

@@ -26,7 +26,7 @@ import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "s
 import { MIN_MOVES, PERF_LOG_PREFIX, summarizeLags } from "@/app/element/ui/drag-lag";
 
 /** The size, in CSS px, of the box a pane's view is laid out in: its content box. */
-export interface BodyHold {
+interface BodyHold {
     width: number;
     height: number;
 }

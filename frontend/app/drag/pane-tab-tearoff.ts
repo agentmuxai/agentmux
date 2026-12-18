@@ -62,7 +62,7 @@ export function isInsideWindow(
 }
 
 /** What `tearOffPaneTab` did. */
-export type PaneTabTearOffResult = "torn-off" | "rolled-back" | "failed" | "skipped";
+type PaneTabTearOffResult = "torn-off" | "rolled-back" | "failed" | "skipped";
 
 /**
  * The monitors' entry point for a `"pane-tab"` payload that ended its drag.

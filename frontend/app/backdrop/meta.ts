@@ -28,7 +28,7 @@ export const supportsBackdrop = (view: unknown): boolean => typeof view === "str
  * What a pane's tab pill and header need to know about its backdrop: which side its surface is on and the ink its
  * labels are drawn in. The pill's fill is fitted to these (`tabPaint`), so its label reads on it.
  */
-export interface PaneChromeInk {
+interface PaneChromeInk {
     light: boolean;
     ink: { selected: string; unselected: string };
     surface: string;

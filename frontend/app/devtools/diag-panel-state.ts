@@ -8,7 +8,7 @@ import { keyCommands } from "@/app/store/keymodel-dispatch";
 
 const DEFAULT_DISPLAY_LIMIT = 80;
 
-export interface DisplayRow {
+interface DisplayRow {
     /** Index into the live records array — used for stable keys. */
     idx: number;
     /** Original record's wall-clock timestamp. The `age` string is

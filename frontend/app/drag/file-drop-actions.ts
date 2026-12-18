@@ -89,7 +89,7 @@ export async function settleWithLimit<T, R>(
     return results;
 }
 
-export interface CopyOptions {
+interface CopyOptions {
     /**
      * Agent panes: insert `@name` for each copied file into this composer
      * root (null when the setting is off or the composer isn't mounted).

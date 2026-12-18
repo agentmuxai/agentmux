@@ -14,7 +14,7 @@ export const TRACE_MIN_MS = 300;
 /** A press still pending after this logs one console line. */
 export const TRACE_LOG_MS = 1000;
 
-export interface ButtonPress {
+interface ButtonPress {
     /** The button's accessible name: its `aria-label`, else its text. */
     label: string;
     testId?: string;

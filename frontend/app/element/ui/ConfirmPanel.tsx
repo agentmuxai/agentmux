@@ -10,7 +10,7 @@ import { type PromptClass, promptTone } from "./prompt-class";
 import { PromptHeader } from "./PromptFrame";
 import "./confirm-panel.scss";
 
-export interface ConfirmPanelProps {
+interface ConfirmPanelProps {
     /** The question ("Delete me@example.com?"); it also names the panel for assistive technology. */
     title: string;
     /** What the confirming button says ("Delete account"). */

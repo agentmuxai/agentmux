@@ -15,7 +15,7 @@
  * `client == null` alone cannot tell "never loaded" from "already unloaded";
  * the latch can. See SPEC_SHUTDOWN_INVALID_CONFIGURATION_FLASH_2026_09_22 §9.
  */
-export type AppShellState = "app" | "unloading" | "invalid";
+type AppShellState = "app" | "unloading" | "invalid";
 
 export function appShellState(clientPresent: boolean, windowPresent: boolean, loadedOnce: boolean): AppShellState {
     if (clientPresent && windowPresent) {

@@ -11,7 +11,7 @@
 import { isReachable, type StackEntry } from "./modal-stack";
 import { firstFocusable } from "./modal-focus-trap";
 
-export interface CaretGuardTargets {
+interface CaretGuardTargets {
     root: () => HTMLElement | undefined;
     panel: () => HTMLElement | undefined;
     entry: () => StackEntry | null;

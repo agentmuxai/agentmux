@@ -23,7 +23,7 @@ import { takeDrawnAhead } from "@/app/store/agent-prewarm";
 import { isParkedMeta } from "@/app/store/agent-parked";
 import type { PaneReadiness, PaneReadinessPhase } from "@/app/store/pane-readiness";
 
-export type CoverSource = "controller" | "re-cover";
+type CoverSource = "controller" | "re-cover";
 
 /** A cover up this long gets a `settled` line when it lifts. */
 export const SLOW_COVER_MS = 3000;
@@ -33,7 +33,7 @@ export const SETTLED_AFTER_MS = 2000;
 const STILL_COVERED_MAX = 60;
 
 /** What the log reads from the block, each when the line is written (the agent's name arrives with the block's meta). */
-export interface CoverLogContext {
+interface CoverLogContext {
     agent?: () => string | undefined;
     /** The gates the readiness controller is still waiting on. */
     pending?: () => string[];

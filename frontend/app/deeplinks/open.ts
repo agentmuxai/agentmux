@@ -444,7 +444,7 @@ export async function openDestination(dest: DestinationRequest | ParsedDeepLink 
 }
 
 /** srv's request for an agent's open, after its guard (1c): the link, where, and who. */
-export interface AgentOpenRequest {
+interface AgentOpenRequest {
     link: string;
     target?: OpenTarget;
     source: Extract<OpenSource, { kind: "agent" }>;

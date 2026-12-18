@@ -20,7 +20,7 @@ const PILL_EXPAND_BUTTON = 0;
 /** A click this soon after a pill drag ended belongs to the drag, not to a new gesture. */
 export const POST_DRAG_CLICK_GUARD_MS = 300;
 
-export type PillClickIntent =
+type PillClickIntent =
     /** Plain click: expand a collapsed pane, focus it, activate the tab. */
     | "expand"
     /** Shift or Alt held: activate the tab, but expand nothing. */

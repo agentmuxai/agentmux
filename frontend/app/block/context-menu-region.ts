@@ -21,7 +21,7 @@
 
 import type { PaneMenuSection } from "./pane-actions";
 
-export interface ContextMenuRegion {
+interface ContextMenuRegion {
     /**
      * Sections to drop from the pane menu for a right-click inside this region. A function is
      * called at right-click time (like `items`), for a region that drops them only on part of itself.

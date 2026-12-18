@@ -33,7 +33,7 @@ export interface DraftFile {
 }
 
 /** What the composer takes when the person sends. */
-export interface TakenAttachments {
+interface TakenAttachments {
     refs: ChatAttachmentRef[];
     /** A file is still uploading: nothing was taken, and the send waits. */
     uploading: boolean;
@@ -54,7 +54,7 @@ export function refusalOf(file: File, have: DraftFile[]): "count" | "size" | "to
     return null;
 }
 
-export type UploadFn = (file: File, name: string) => Promise<{ id: string }>;
+type UploadFn = (file: File, name: string) => Promise<{ id: string }>;
 
 export class ChatAttachmentDrafts {
     private readonly drafts = createSignal<Record<string, DraftFile[]>>({});

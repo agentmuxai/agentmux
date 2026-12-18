@@ -26,7 +26,7 @@ export interface LogLine {
 /**
  * Initialization question asked by the CLI during startup
  */
-export interface InitQuestion {
+interface InitQuestion {
     type: "theme" | "login" | "generic" | "other";
     text?: string;
     prompt?: string;
@@ -37,7 +37,7 @@ export interface InitQuestion {
 /**
  * State of the CLI initialization process
  */
-export type InitState = {
+type InitState = {
     phase: "spawning" | "awaiting_response" | "processing" | "ready" | "error";
     message?: string;
     question?: InitQuestion;

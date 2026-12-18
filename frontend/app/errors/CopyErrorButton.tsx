@@ -10,10 +10,10 @@ import "./CopyErrorButton.scss";
 import { keyLabel } from "@/app/keybindings";
 import { t } from "@/app/i18n/i18n";
 
-export type CopyErrorButtonVariant = "action" | "icon";
-export type CopyErrorButtonTransport = "auto" | "dom";
+type CopyErrorButtonVariant = "action" | "icon";
+type CopyErrorButtonTransport = "auto" | "dom";
 
-export interface CopyErrorButtonProps {
+interface CopyErrorButtonProps {
     /** Lazy — a big stack is only formatted on click (§4.2). */
     report: () => string;
     /** `"action"`: a text button, for surfaces with an action row (Retry,

@@ -27,7 +27,7 @@ import type { PaneReadinessPhase } from "@/app/store/pane-readiness";
 import { Show, type JSX } from "solid-js";
 import "./PaneLoadingCover.scss";
 
-export interface PaneLoadingCoverProps {
+interface PaneLoadingCoverProps {
     /** Current readiness phase for the pane being covered. */
     phase: () => PaneReadinessPhase;
     /**

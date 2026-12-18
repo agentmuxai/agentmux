@@ -90,7 +90,7 @@ interface PillDrag {
 }
 
 /** What a pill's drag reads of the strip's props. */
-export interface PillDragProps<T> {
+interface PillDragProps<T> {
     tab: T;
     getLabel: (tab: T) => string;
     onReorder?: (blockId: string, targetId: string, position: "before" | "after") => boolean | void;
@@ -374,7 +374,7 @@ export function usePillGestures<T>(props: PillGestureProps<T>, id: () => string)
 }
 
 /** What the pill's gestures read of the strip's props. */
-export interface PillGestureProps<T> {
+interface PillGestureProps<T> {
     tab: T;
     active: boolean;
     selection?: PaneTabSelectionApi;

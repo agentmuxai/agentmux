@@ -82,7 +82,7 @@ export const TAB_FAVICON_META = "pane:favicon";
  *  non-terminal tabs are unmounted), so each pane keeps the last value seen
  *  per tab — otherwise a tab would change identity the moment another tab is
  *  added. Owned by one pane's chrome and pruned to its current tabs. */
-export interface PaneTabMemory {
+interface PaneTabMemory {
     names: Map<string, string>;
     favicons: Map<string, string>;
     /** Tabs whose remembered name is a real one (seen live, or read from the meta), not a stand-in. */

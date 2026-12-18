@@ -71,7 +71,7 @@ const HEADER_OWN_PROPS = [
  * A strip's props, less the ones a Pane's header decides itself (`flashOnActivity`, `paneKey`, `sourceTabId`) and the two
  * that are for strips inside a pane's content (`zoomFactor`, `docDrag`), plus the header row's own.
  */
-export type PaneHeaderTabStripProps<T> = PaneHeaderOwnProps &
+type PaneHeaderTabStripProps<T> = PaneHeaderOwnProps &
     Omit<PaneTabStripProps<T>, "flashOnActivity" | "paneKey" | "sourceTabId" | "zoomFactor" | "docDrag">;
 
 export function PaneHeaderTabStrip<T>(props: PaneHeaderTabStripProps<T>): JSX.Element {

@@ -38,7 +38,7 @@ function logStructured(entry: { level: string; module: string; message: string; 
     getApi().sendLogStructured(entry.level, entry.module, entry.message, entry.data);
 }
 
-export interface BlockErrorBoundaryProps {
+interface BlockErrorBoundaryProps {
     /** The block this boundary protects. Logged in the host trace. */
     blockId: string;
     /** Optional view type ("agent", "term", "browser", ...) for the host trace. */

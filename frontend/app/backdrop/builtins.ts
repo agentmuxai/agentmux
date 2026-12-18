@@ -24,7 +24,7 @@ const BUILTIN_TONES: Record<AppScheme, { l: number; c: number }> = {
 /** A hand override: the surface a backdrop uses instead of the derived tone, and why. */
 const BUILTIN_OVERRIDES: Partial<Record<`${string}:${AppScheme}`, { surface: string; reason: string }>> = {};
 
-export interface Builtin {
+interface Builtin {
     /** `rose`, `teal`, `black`, ...: the palette slot's id, which is also what the backdrop stores. */
     id: string;
     name: string;

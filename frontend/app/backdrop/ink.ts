@@ -240,7 +240,7 @@ function readableOnFill(fill: string): string {
 }
 
 /** What `toneMove` did to a colour. */
-export interface ToneMoved {
+interface ToneMoved {
     /** The colour to use: `hex` itself when it already reads, else the same hue and chroma moved in lightness. */
     hex: string;
     /** The WCAG ratio of `hex` on the surface. */

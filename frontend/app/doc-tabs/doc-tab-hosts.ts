@@ -104,7 +104,7 @@ export function whenDocTabHost(blockId: string, timeoutMs = 5000): Promise<DocTa
     });
 }
 
-export type MoveResult = { moved: true } | { moved: false; reason?: string };
+type MoveResult = { moved: true } | { moved: false; reason?: string };
 
 /** Why a tab can't move to a pane that has its document open already. Moved
  *  in anyway, it would merge into that tab and vanish from where it was. */
@@ -143,7 +143,7 @@ export function dropDocTab(sourceBlockId: string, tabId: string, targetBlockId: 
 }
 
 /** What a pane type adds to `docTabsHost`. */
-export interface DocTabsHostHooks<P> {
+interface DocTabsHostHooks<P> {
     /** See `DocTabHost.scope`. */
     scope?(): string;
     /** Why `tab` can't leave this pane now, or null. */

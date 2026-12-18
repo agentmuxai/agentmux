@@ -23,7 +23,7 @@
 /** Width of the `scroll-edge-fade` a pane tab strip draws over each scrollable edge (PaneTabStrip.scss). */
 export const STRIP_EDGE_FADE_PX = 28;
 
-export interface StripRevealOptions {
+interface StripRevealOptions {
     /** The item is the strip's first: reveal by scrolling back to the start. */
     isFirst?: boolean;
     /** Pixels, in the strip's own units, to keep clear of each edge that has more content beyond it. */

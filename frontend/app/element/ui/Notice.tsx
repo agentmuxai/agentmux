@@ -11,7 +11,7 @@ import { PromptHeader } from "./PromptFrame";
 import "./pane-parts.scss";
 
 /** What a notice says: `accent` (information), `warning`, `danger` (an error) or `success`. */
-export type NoticeTone = "accent" | "warning" | "danger" | "success";
+type NoticeTone = "accent" | "warning" | "danger" | "success";
 
 /**
  * The class a tone is shown as (SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §6): something stopped or failed is
@@ -25,7 +25,7 @@ const NOTICE_TONE_CLASS: Record<NoticeTone, PromptClass> = {
     danger: "blocked",
 };
 
-export interface NoticeProps {
+interface NoticeProps {
     /** Default `accent`. */
     tone?: NoticeTone;
     /** A bold first line above the text. */

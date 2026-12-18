@@ -113,7 +113,7 @@ export type ModalScope = "window" | "tab" | "pane";
  * Value is an accessor so the mount node can resolve lazily — the
  * provider may not have a ref on first render.
  */
-export type ModalScopeMount = Accessor<HTMLElement | null | undefined>;
+type ModalScopeMount = Accessor<HTMLElement | null | undefined>;
 
 export const TabModalScope = createContext<ModalScopeMount | undefined>(undefined);
 

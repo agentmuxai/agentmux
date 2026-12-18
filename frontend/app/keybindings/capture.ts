@@ -13,7 +13,7 @@ export interface CaptureEvent extends KeyEventLike {
 }
 
 /** The key as a setting string, or why the press is not a shortcut. */
-export type Captured = { key: string } | { ignored: "modifier" | "composing" | "repeat" | "altgr" | "unknown" };
+type Captured = { key: string } | { ignored: "modifier" | "composing" | "repeat" | "altgr" | "unknown" };
 
 const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "OS", "Hyper", "Super", "CapsLock", "NumLock", "ScrollLock", "Fn", "FnLock"]);
 /** Keys whose `key` says nothing about which key it was: the physical key is used instead. */
