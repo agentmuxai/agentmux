@@ -71,7 +71,7 @@ export function resolveLiveFeedTurns(setting: unknown): number {
 }
 
 /** A turn: nodes `[start, end)`. */
-export interface Turn {
+interface Turn {
     start: number;
     end: number;
 }
@@ -145,7 +145,7 @@ export function feedOverLimits(nodes: readonly DocumentNode[], keepTurns: number
 }
 
 /** What the limits are measured in: rows, turns (user messages) and bytes. */
-export interface FeedSize {
+interface FeedSize {
     rows: number;
     turns: number;
     bytes: number;
@@ -191,7 +191,7 @@ export function sizeAtBudget(size: FeedSize, keepTurns: number): boolean {
     return size.rows >= LIVE_FEED_MAX_ROWS || size.turns > keepTurns || size.bytes >= LIVE_FEED_MAX_FINISHED_BYTES;
 }
 
-export interface RollOffInput {
+interface RollOffInput {
     /** Finished turns to keep (≥ 1; `Infinity` for no turn limit). */
     keepTurns: number;
     maxFinishedBytes?: number;
@@ -204,7 +204,7 @@ export interface RollOffInput {
     pinned: boolean;
 }
 
-export interface RollOffPlan {
+interface RollOffPlan {
     /** Node index ranges `[start, end)` to remove (ascending, non-adjacent) and the whole turns in each. */
     ranges: Array<{ start: number; end: number; turns: number }>;
     /** Whole turns removed. */

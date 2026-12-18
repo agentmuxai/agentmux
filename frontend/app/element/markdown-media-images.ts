@@ -170,7 +170,7 @@ function revalidate(key: string, path: string, opts: ImageBytesOpts, hit: Entry)
     });
 }
 
-export interface ImageBytesOpts {
+interface ImageBytesOpts {
     maxBytes?: number;
     /** Force the blob's MIME type (an SVG must be `image/svg+xml` to render). */
     type?: string;

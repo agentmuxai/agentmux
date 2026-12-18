@@ -108,7 +108,7 @@ export type PaneMenuSection =
     | "close" // Close Pane
     | "inspect"; // Inspect Element
 
-export interface PaneContextMenuOpts {
+interface PaneContextMenuOpts {
     /** "Minimize to Header": today's header chip, kept in place, where a plain minimize puts the
      *  pane's tabs into a neighbouring pane. Omit where the pane cannot minimize. */
     onMinimizeToHeader?: () => void;

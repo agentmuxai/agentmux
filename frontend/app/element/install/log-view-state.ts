@@ -36,7 +36,7 @@ export interface LogViewProps {
     apiRef?: (api: LogViewApi) => void;
 }
 
-export interface Row {
+interface Row {
     text: string;
     tone: LogLine["tone"] | "marker";
 }

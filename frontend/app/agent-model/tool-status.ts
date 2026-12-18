@@ -12,7 +12,7 @@ import type { ActivityStatus } from "./activity-types";
 import type { ToolNode } from "./types";
 import { t } from "@/app/i18n/i18n";
 
-export interface ToolStatusInfo {
+interface ToolStatusInfo {
     /** The row's status glyph. */
     icon: string;
     /** The overlay header's word for it. */

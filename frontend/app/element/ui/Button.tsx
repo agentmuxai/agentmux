@@ -120,7 +120,7 @@ export function Button(props: ButtonProps): JSX.Element {
     );
 }
 
-export interface IconButtonProps extends Omit<ButtonProps, "children" | "icon"> {
+interface IconButtonProps extends Omit<ButtonProps, "children" | "icon"> {
     icon: string;
     /** Required: becomes the accessible name and the tooltip. */
     label: string;

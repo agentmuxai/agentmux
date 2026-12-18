@@ -10,7 +10,7 @@
 import { Menu, type MenuEntry, type MenuProps } from "@/app/element/ui/Menu";
 import { createEffect, createSignal, Show, type JSX } from "solid-js";
 
-export interface MenuTriggerProps extends Pick<MenuProps, "placement" | "alignIcons" | "containWithin" | "alignToAnchorSide" | "aria-label" | "class" | "testId"> {
+interface MenuTriggerProps extends Pick<MenuProps, "placement" | "alignIcons" | "containWithin" | "alignToAnchorSide" | "aria-label" | "class" | "testId"> {
     items: MenuEntry[];
     /** Called with true as the menu opens and false as it closes (load what the rows show). */
     onOpenChange?: (open: boolean) => void;

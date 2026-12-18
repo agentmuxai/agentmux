@@ -6,56 +6,41 @@
 // (docs/specs/SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md).
 // scripts/check-ui-primitives.mjs counts what still doesn't.
 
-export { Button, IconButton, type ButtonProps, type ButtonVariant, type IconButtonProps } from "./Button";
-export { CloseButton, type CloseButtonProps, type CloseButtonSize } from "./CloseButton";
+export { Button, IconButton, type ButtonProps } from "./Button";
+export { CloseButton } from "./CloseButton";
 export { type PendingMode } from "./pending-press";
-export { Card, type CardProps } from "./Card";
-export { CardGrid, type CardGridProps } from "./CardGrid";
-export { ConfirmPanel, type ConfirmPanelProps } from "./ConfirmPanel";
-export { Field, useField, type FieldProps } from "./Field";
-export { EmptyState, type EmptyStateProps } from "./EmptyState";
-export { FilterInput, SearchIcon, type FilterInputProps } from "./FilterInput";
-export { Kbd, type KbdProps } from "./Kbd";
+export { Card } from "./Card";
+export { CardGrid } from "./CardGrid";
+export { ConfirmPanel } from "./ConfirmPanel";
+export { Field, useField } from "./Field";
+export { EmptyState } from "./EmptyState";
+export { FilterInput, SearchIcon } from "./FilterInput";
+export { Kbd } from "./Kbd";
 export {
     NumberInput,
     Select,
     Switch,
     TextArea,
     TextInput,
-    type NumberInputProps,
     type SelectOption,
-    type SelectProps,
-    type SwitchProps,
-    type TextAreaProps,
-    type TextInputProps,
 } from "./inputs";
-export { Menu, type MenuAnchor, type MenuEntry, type MenuProps } from "./Menu";
-export { MenuTrigger, type MenuTriggerProps } from "./MenuTrigger";
+export { Menu, type MenuEntry } from "./Menu";
+export { MenuTrigger } from "./MenuTrigger";
 export { openMenuAt } from "./open-menu-at";
-export { Notice, type NoticeProps, type NoticeTone } from "./Notice";
-export { PaneBody, PaneScroll, type PaneBodyProps, type PaneScrollProps } from "./PaneBody";
-export { Pill, type PillProps, type PillTone } from "./Pill";
-export { type TreeListProps, type TreeListRow, type TreePlace } from "./TreeList";
-export { SectionHeader, type SectionHeaderProps } from "./SectionHeader";
-export { type SwatchGridProps, type SwatchOption, type SwatchProps } from "./Swatch";
-export { SidePanel, type SidePanelProps } from "./SidePanel";
-export { SegmentedControl, type SegmentedControlProps, type SegmentedOption } from "./SegmentedControl";
-export { type UiDensity, type UiTone } from "./shared";
-export { StatusDot, type StatusDotProps, type StatusTone } from "./StatusDot";
+export { Notice } from "./Notice";
+export { PaneBody, PaneScroll } from "./PaneBody";
+export { Pill, type PillTone } from "./Pill";
+export { SectionHeader } from "./SectionHeader";
+export { SidePanel } from "./SidePanel";
+export { SegmentedControl, type SegmentedOption } from "./SegmentedControl";
+export { type UiTone } from "./shared";
+export { StatusDot, type StatusTone } from "./StatusDot";
 export {
     FilterChip,
     FilterChips,
     Tag,
     TagList,
-    type FilterChipProps,
-    type FilterChipsProps,
-    type TagCorner,
-    type TagGroup,
-    type TagKind,
-    type TagListProps,
-    type TagProps,
     type TagSpec,
-    type TagTone,
 } from "./Tag";
 export {
     TabbedPane,
@@ -63,8 +48,5 @@ export {
     tabId,
     tabPanelId,
     Tabs,
-    type TabbedPaneLayout,
-    type TabbedPaneProps,
     type TabItem,
-    type TabsProps,
 } from "./Tabs";

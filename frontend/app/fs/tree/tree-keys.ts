@@ -18,7 +18,7 @@ export interface KeyRow {
 }
 
 /** What a navigation key does: select a row, open or close a folder, or nothing. */
-export type TreeMove = { kind: "select"; id: string } | { kind: "expand"; id: string } | { kind: "collapse"; id: string } | { kind: "none" };
+type TreeMove = { kind: "select"; id: string } | { kind: "expand"; id: string } | { kind: "collapse"; id: string } | { kind: "none" };
 
 const NAV_KEYS: ReadonlySet<string> = new Set(["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End", "PageDown", "PageUp"]);
 

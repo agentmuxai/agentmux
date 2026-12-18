@@ -21,7 +21,7 @@
 import { t } from "@/app/i18n/i18n";
 import { createSignal, onMount, type JSX } from "solid-js";
 
-export interface PaneTabRenameInputProps {
+interface PaneTabRenameInputProps {
     initialValue: string;
     /** Called on Enter or blur, only when the trimmed value is non-empty and differs from initialValue. */
     onConfirm: (value: string) => void;

@@ -7,7 +7,7 @@ import { densityClass, type UiDensity } from "./shared";
 
 import "./pane-parts.scss";
 
-export interface PaneBodyProps {
+interface PaneBodyProps {
     /** Space around the content. */
     padded?: boolean;
     /** The whole body scrolls. Leave it off for a pane with a fixed header and a `PaneScroll` below it. */
@@ -40,7 +40,7 @@ export function PaneBody(props: PaneBodyProps): JSX.Element {
     );
 }
 
-export interface PaneScrollProps {
+interface PaneScrollProps {
     class?: string;
     children?: JSX.Element;
 }

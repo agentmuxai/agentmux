@@ -31,7 +31,7 @@ function ghostText(explicit: () => string | undefined, detached: () => boolean |
 
 // ── TextInput ─────────────────────────────────────────────────────────────────
 
-export interface TextInputProps extends Omit<JSX.InputHTMLAttributes<HTMLInputElement>, "class" | "classList"> {
+interface TextInputProps extends Omit<JSX.InputHTMLAttributes<HTMLInputElement>, "class" | "classList"> {
     density?: UiDensity;
     /**
      * `plain` drops the kit's look (`ui-input`: border, radius, padding, font) and keeps the rest: the
@@ -74,7 +74,7 @@ export function TextInput(props: TextInputProps): JSX.Element {
 
 // ── TextArea ──────────────────────────────────────────────────────────────────
 
-export interface TextAreaProps extends Omit<JSX.TextareaHTMLAttributes<HTMLTextAreaElement>, "class" | "classList"> {
+interface TextAreaProps extends Omit<JSX.TextareaHTMLAttributes<HTMLTextAreaElement>, "class" | "classList"> {
     density?: UiDensity;
     /** `plain`: no kit look, only the Field wiring (see TextInput). */
     variant?: "plain";
@@ -106,7 +106,7 @@ export function TextArea(props: TextAreaProps): JSX.Element {
 
 // ── NumberInput ───────────────────────────────────────────────────────────────
 
-export interface NumberInputProps {
+interface NumberInputProps {
     value: number;
     onChange: (value: number) => void;
     min: number;
@@ -204,7 +204,7 @@ export interface SelectOption {
     disabled?: boolean;
 }
 
-export interface SelectProps
+interface SelectProps
     extends Omit<JSX.SelectHTMLAttributes<HTMLSelectElement>, "class" | "classList" | "onChange" | "value" | "children"> {
     /** The choices. Or pass `<option>` elements as children instead. */
     options?: SelectOption[];
@@ -271,7 +271,7 @@ export function Select(props: SelectProps): JSX.Element {
 
 // ── Switch ────────────────────────────────────────────────────────────────────
 
-export interface SwitchProps {
+interface SwitchProps {
     checked: boolean;
     onChange: (checked: boolean) => void;
     density?: UiDensity;

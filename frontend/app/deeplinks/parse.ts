@@ -17,7 +17,7 @@
 import { DEEPLINK_REGISTRY } from "./registry.generated";
 import type { DeepLinkParam, DeepLinkPlace, DeepLinkRegistry, DeepLinkView } from "./registry-types";
 
-export type DeepLinkErrorCode =
+type DeepLinkErrorCode =
     | "too_long"
     | "not_agentmux"
     | "bad_syntax"
@@ -54,7 +54,7 @@ export interface ParsedDeepLink {
     canonical: string;
 }
 
-export type DeepLinkParse = { ok: true; link: ParsedDeepLink } | { ok: false; code: DeepLinkErrorCode; reason: string };
+type DeepLinkParse = { ok: true; link: ParsedDeepLink } | { ok: false; code: DeepLinkErrorCode; reason: string };
 
 export const SCHEME = "agentmux://";
 

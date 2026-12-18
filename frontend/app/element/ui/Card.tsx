@@ -8,7 +8,7 @@ import { StatusDot, type StatusTone } from "./StatusDot";
 
 import "./card.scss";
 
-export interface CardProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, "title" | "class" | "onSelect"> {
+interface CardProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, "title" | "class" | "onSelect"> {
     /** A logo or icon, about 20px. */
     icon?: JSX.Element;
     title: JSX.Element;

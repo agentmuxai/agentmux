@@ -11,7 +11,7 @@
 
 export type StripRevealReason = "selected" | "visible" | "layout" | "focus" | "interaction";
 
-export interface PaneStripHandle {
+interface PaneStripHandle {
     /** Asks the strip to bring its selected tab into view; coalesced and cheap when there is nothing to do. */
     revealSelected(reason: StripRevealReason): void;
     /** Whether `node` is inside the strip: its own events never reveal it. */

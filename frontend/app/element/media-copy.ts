@@ -45,7 +45,7 @@ export interface MediaSource {
     element?: () => HTMLImageElement | HTMLVideoElement | null | undefined;
 }
 
-export type CopyResult =
+type CopyResult =
     | { ok: true; what: "image" | "first frame" | "frame" }
     | { ok: false; reason: string };
 

@@ -20,7 +20,7 @@ const EMPTY_SNAPSHOT: AgentPerfSnapshot = {
     transcriptCursors: [],
 };
 
-export type PerfSnapshotState = {
+type PerfSnapshotState = {
     snapshot: Accessor<AgentPerfSnapshot>;
     hasData: () => boolean;
 };

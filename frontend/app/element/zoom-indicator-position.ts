@@ -8,19 +8,19 @@
 
 import { MAIN_PART, splitSubject, zoomPartElement } from "@/app/store/zoom-parts";
 
-export interface Box {
+interface Box {
     x: number;
     y: number;
     width: number;
     height: number;
 }
 
-export interface Size {
+interface Size {
     width: number;
     height: number;
 }
 
-export interface Point {
+interface Point {
     x: number;
     y: number;
 }

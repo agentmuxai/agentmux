@@ -30,7 +30,7 @@ interface Counted {
     mentions: number;
 }
 
-export interface ChatTotals {
+interface ChatTotals {
     /** Unread messages in every conversation that is not muted. */
     unread: number;
     /** Mentions among them. */
@@ -47,7 +47,7 @@ export interface ChatToast {
     mention: boolean;
 }
 
-export interface ChatNotifierDeps {
+interface ChatNotifierDeps {
     toast: (t: ChatToast) => void;
     /** Whether this conversation is the one the person is looking at with the window in front. */
     inViewAndFocused: (conversation: string) => boolean;

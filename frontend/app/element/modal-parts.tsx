@@ -16,7 +16,7 @@ export const ModalTitleIdContext = createContext<string | undefined>(undefined);
 
 // ── Subcomponents ────────────────────────────────────────────────────────────
 
-export interface ModalHeaderProps {
+interface ModalHeaderProps {
     title: string;
     description?: string;
     /** Override id (rarely needed — Modal auto-wires `aria-labelledby`). */

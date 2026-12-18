@@ -33,7 +33,7 @@ export const MAX_SEGMENT_MS = 12_000;
 const MIN_SEGMENT_MS = 350;
 
 /** What the cut decision keeps between frames. */
-export interface VadState {
+interface VadState {
     /** The voice gate has passed: this chunk holds speech. */
     sawSpeech: boolean;
     /** Loud frames in a row so far. */

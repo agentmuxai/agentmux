@@ -7,7 +7,7 @@ import { Dynamic } from "solid-js/web";
 
 import "./card.scss";
 
-export interface SectionHeaderProps {
+interface SectionHeaderProps {
     /** `title`: a pane's or section's name, with a count and its controls after it. `group`: a small-caps label over a group of cards. */
     variant?: "title" | "group";
     /** The heading's level; default 2 for `title`, 3 for `group`. */

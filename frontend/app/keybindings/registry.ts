@@ -46,7 +46,7 @@ export interface ResolvedBinding {
     chordStart: boolean;
 }
 
-export interface CompiledRow {
+interface CompiledRow {
     row: KeyBindingRow;
     steps: KeySpec[];
     source: string;

@@ -55,7 +55,7 @@ export function useField(): FieldContextValue | undefined {
     return useContext(FieldContext);
 }
 
-export interface FieldProps {
+interface FieldProps {
     label: JSX.Element;
     /** Shown on the label's line, after it, outside the `<label>` (a status such as "Saved": the control's name stays the label). */
     adornment?: JSX.Element;

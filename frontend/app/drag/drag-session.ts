@@ -31,7 +31,7 @@ export const ELEMENT_DRAG_KINDS: readonly DragKind[] = ["tile", "window-tab", "p
 /** "unobserved": the safety net saw a pointerdown with the drag still open. */
 export type DragEndReason = "drop" | "cancel" | "dragend" | "button-up" | "files-idle" | "unobserved";
 
-export interface DragSource {
+interface DragSource {
     nodeId?: string;
     tabId?: string;
     blockId?: string;
@@ -43,7 +43,7 @@ export interface DragSource {
 }
 
 /** Kind-specific data captured at drag start that can't be re-derived later. */
-export interface DragPayload {
+interface DragPayload {
     /** pane-tab: the visible pane's size at start; a background pill has no element to measure at tear-off. */
     paneSize?: { width: number; height: number };
     /** window-tab: false for a lone-tab drag, which only the native strip merge may handle. */
@@ -52,7 +52,7 @@ export interface DragPayload {
     droneKind?: string;
 }
 
-export interface DragSession {
+interface DragSession {
     kind: DragKind;
     /** Minted at start, so host events for one drag can be de-duplicated. */
     dragId: string;
@@ -63,7 +63,7 @@ export interface DragSession {
     startedAt: number;
 }
 
-export interface SessionEnd {
+interface SessionEnd {
     session: DragSession;
     reason: DragEndReason;
 }
