@@ -369,6 +369,17 @@ impl MspController {
         Ok(old)
     }
 
+    /// The agent was given `model` (`Agents update model`): an open session moves to it without a restart, even mid-turn, and a
+    /// process not yet started asks for it when its session opens. Ok when it applies later.
+    pub fn switch_model(&self, model: &str) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        let line = inner.session.switch_model(model);
+        match (line, inner.stdin_tx.clone()) {
+            (Some(line), Some(tx)) => tx.try_send(line).map_err(|e| format!("Muse Code stdin send failed: {e}")),
+            _ => Ok(()),
+        }
+    }
+
     /// `/compact`: the host's own `session/compact`, sent between turns (a focus is not part of it). Refused while a turn
     /// runs or before the session is open, so the caller waits for the turn's end and tries again.
     fn send_compact(&self) -> Result<(), String> {

@@ -819,3 +819,19 @@ fn the_model_comes_from_the_pane_pick_then_the_runtime_and_skips_a_claude_alias(
     assert_eq!(chosen_model(&alias_over).as_deref(), Some("muse-spark-1.3"));
     assert_eq!(chosen_model(&meta(json!({}))), None);
 }
+
+#[test]
+fn a_model_given_while_the_agent_runs_moves_the_open_session_and_the_next_start() {
+    let mut s = opened(None);
+    let line = s.switch_model("muse-spark-1.3").expect("a session is open");
+    let set = parse(&line);
+    assert_eq!(set["method"], "session/setModel");
+    assert_eq!(set["params"]["sessionId"], "s1");
+    assert_eq!(set["params"]["model"]["modelId"], "muse-spark-1.3");
+    assert_eq!(s.chosen_model.as_deref(), Some("muse-spark-1.3"));
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": set["id"], "error": {"code": -32020, "message": "no such model"}}));
+    assert!(fx.hide, "a refused switch is logged, not shown");
+    let mut idle = MspSession::new();
+    assert_eq!(idle.switch_model("muse-spark-1.3"), None, "no session yet: the next start asks for it");
+    assert_eq!(idle.chosen_model.as_deref(), Some("muse-spark-1.3"));
+}

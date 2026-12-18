@@ -4,8 +4,8 @@
 //! `model` of `Agents update` for a Muse Code agent: the model its `session/start` asks Muse for (`modelId`).
 //!
 //! It writes the model where the launch reads it: `agent:runtime` on each of the agent's panes, and the agent's remembered
-//! runtime, so a pane opened later starts on it. Then its panes restart at the end of their turn, with their session, which is
-//! moved to the model when it is resumed. A model is accepted when it is a Muse catalog id; which models the plan offers is Muse's
+//! runtime, so a pane opened later starts on it (`seed_harness_choice`). An open session is moved to the model in place, with no
+//! restart, so a running turn is not cut off: Muse takes it at its next model call. A model is accepted when it is a Muse catalog id; which models the plan offers is Muse's
 //! to say (each agent may be signed in to another plan), and a session that cannot open on the model opens on Muse's default,
 //! with a note in the pane. Effort is not set here: Muse takes it per model, in its own pane.
 
@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 
 use super::agent_lifecycle::{refuse, Refusal};
 use super::agent_runtime_pick::Picked;
+use crate::backend::blockcontroller::msp::MspController;
 use crate::backend::blockcontroller::msp_protocol::is_muse_model_id;
 use crate::backend::storage::AgentDefinition;
 use crate::server::state::AppState;
@@ -54,11 +55,21 @@ pub(super) fn pick(state: &AppState, agent: &AgentDefinition, model: Option<&str
         .mstore
         .agent_last_runtime_set(&agent.id, &remembered)
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents update: {e}")))?;
-    let (restarted, next_turn, failed) = crate::server::account_episodes::restart_panes_of(state, &agent.id);
-    for why in &failed {
-        tracing::warn!(agent = %agent.slug, why, "Agents update: a Muse pane was not restarted on the new model");
+    // The open session is moved in place (a restart would cut a running turn off): Muse takes the model at its next model call.
+    let mut moved = 0;
+    let mut failed = Vec::new();
+    for pane in &panes {
+        let Some(controller) = crate::backend::blockcontroller::get_controller(&pane.oid) else { continue };
+        let Some(muse) = controller.as_any().downcast_ref::<MspController>() else { continue };
+        match muse.switch_model(model) {
+            Ok(()) => moved += 1,
+            Err(why) => failed.push(why),
+        }
     }
-    Ok(Picked { model: Some(model.to_string()), effort: None, panes: panes.len(), restarted, next_turn, failed })
+    for why in &failed {
+        tracing::warn!(agent = %agent.slug, why, "Agents update: a Muse pane was not moved to the new model");
+    }
+    Ok(Picked { model: Some(model.to_string()), effort: None, panes: panes.len(), restarted: 0, next_turn: moved, failed })
 }
 
 #[cfg(test)]

@@ -435,6 +435,16 @@ impl MspSession {
         fx.send.push(proto::request(id, "session/setModel", proto::set_model_params(sid, &model)));
     }
 
+    /// The agent was given `model` while it runs: the next session start asks for it, and the open session, if any, is moved to
+    /// it (admitted now, applied at the next model call, even in a turn). The line to send, when a session is open.
+    pub(super) fn switch_model(&mut self, model: &str) -> Option<String> {
+        self.chosen_model = Some(model.to_string());
+        let sid = self.session_id.clone()?;
+        let id = self.id();
+        self.quiet.insert(id);
+        Some(proto::request(id, "session/setModel", proto::set_model_params(&sid, model)))
+    }
+
     /// The plan's models are asked for each time a session opens.
     fn ask_for_models(&mut self, sid: &str, fx: &mut Effects) {
         let id = self.id();
