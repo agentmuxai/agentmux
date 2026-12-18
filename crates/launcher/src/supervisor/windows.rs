@@ -955,7 +955,7 @@ pub(crate) async fn run_windows(
                         break 1;
                     }
                 };
-                if clean_exit_ends_windows_run(code, relaunch.is_some(), &state).await {
+                if clean_exit_ends_windows_run(code, relaunch.as_ref().is_some_and(|(_, at)| crate::upgrade_restart::still_confirmed(*at)), &state).await {
                     log("CEF host exited cleanly (code 0) — shutting down");
                     break 0;
                 }

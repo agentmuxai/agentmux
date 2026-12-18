@@ -649,7 +649,7 @@ pub(crate) async fn run_unix(
                     log(&format!("CEF host killed by signal {} (crash) — entering crash-budget relaunch", sig));
                 }
                 let code = status.code().unwrap_or(1);
-                if super::clean_exit_ends_launcher(code, relaunch.is_some(), || crate::host_quit::finished(&state), || true).await || super::is_sandbox_unavailable_exit(code) {
+                if super::clean_exit_ends_launcher(code, relaunch.as_ref().is_some_and(|(_, at)| crate::upgrade_restart::still_confirmed(*at)), || crate::host_quit::finished(&state), || true).await || super::is_sandbox_unavailable_exit(code) {
                     log(&super::final_host_exit_line(code));
                     break code;
                 }
