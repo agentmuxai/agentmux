@@ -442,6 +442,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
             "default_board": default_board,
             "partial": partial, "page": if page { Some("finished") } else { None },
             "finished_more": finished_more, "task_total": task_total,
+            "task_limit": if task_total.is_some() { Some(limit) } else { None },
         })))
     })
     .await

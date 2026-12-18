@@ -94,7 +94,8 @@ async function read(): Promise<void> {
         if (latest && answer.partial && answer.page == null && answer.task_total != null) {
             const cutoff = answer.now - FINISHED_WINDOW_MS;
             const heldInWindow = board.tasks.filter((t) => !isFinishedState(t.state) || t.updated_at >= cutoff).length;
-            if (heldInWindow !== answer.task_total) {
+            const heldCount = answer.task_limit != null ? Math.min(heldInWindow, answer.task_limit) : heldInWindow;
+            if (heldCount !== answer.task_total) {
                 answer = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all" });
                 board = answer;
             }

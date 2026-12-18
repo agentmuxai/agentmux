@@ -356,7 +356,7 @@ describe("the one follower of the board", () => {
             agents: [], stamp: 10, now: 100,
         } as unknown as KanbanBoard;
         const delta = {
-            tasks: [], agents: [], stamp: 20, now: 200, partial: true, finished_more: null, task_total: 1,
+            tasks: [], agents: [], stamp: 20, now: 200, partial: true, finished_more: null, task_total: 1, task_limit: 2,
         } as unknown as KanbanBoard;
         const full = {
             tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }],
@@ -399,6 +399,29 @@ describe("the one follower of the board", () => {
         await settle();
         expect(h.list).toHaveBeenCalledTimes(3);
         expect(h.list).toHaveBeenNthCalledWith(3, {}, { board: "all", since: 10 });
+        stop();
+    });
+
+    it("caps the held live count at the server limit when checking for deletions", async () => {
+        const first = {
+            tasks: [
+                { id: "a", title: "A", state: "open", updated_at: 10, v: "1" },
+                { id: "b", title: "B", state: "open", updated_at: 9, v: "1" },
+                { id: "c", title: "C", state: "open", updated_at: 8, v: "1" },
+            ],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [], stamp: 20, now: 200, partial: true, finished_more: null, task_total: 2, task_limit: 2,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(first).mockResolvedValueOnce(delta);
+        const stop = followBoard({ onBoard: () => {} });
+        await settle();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + MIN_GAP_MS);
+        await settle();
+        expect(h.list).toHaveBeenCalledTimes(2);
         stop();
     });
 

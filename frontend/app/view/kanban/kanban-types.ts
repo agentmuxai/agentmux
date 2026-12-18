@@ -332,9 +332,11 @@ export interface KanbanBoard {
     page?: "finished" | null;
     /** Whether older finished tasks remain to page (full list: older than the live window; page: after this page). */
     finished_more?: boolean | null;
-    /** Number of tasks the full list holds now (on a delta); a mismatch after merging means a task was deleted and
-     *  the follower must do a full read to drop it. */
+    /** Number of tasks the full list holds now (on a delta, capped by the server's list limit); a mismatch after
+     *  merging the in-window held tasks (capped the same way) means a task was deleted and the follower resyncs. */
     task_total?: number | null;
+    /** The server's task cap for this delta's full list, so the held count is compared capped too. */
+    task_limit?: number | null;
 }
 
 export interface KanbanEvent {
