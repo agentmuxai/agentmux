@@ -51,19 +51,24 @@ where
     S: Store + Send + Sync + 'static,
 {
     let busy = Arc::new(AtomicUsize::new(0));
-    let mut first = true;
+    // The pipe's name must never be without an instance: the next one is made before a connected one is handed to its
+    // thread, and one that did not connect is reused, never dropped. A gap would let another program make the name first.
+    let mut next = create(true)?;
     while !stop.load(Ordering::SeqCst) {
-        let pipe = create(first)?;
-        first = false;
+        let pipe = next;
         // SAFETY: `pipe` is a pipe instance this program made; no overlapped structure, so the call waits for a client.
         let connected = unsafe { ConnectNamedPipe(pipe.0, std::ptr::null_mut()) } != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
-        if !connected || stop.load(Ordering::SeqCst) {
+        let admitted = connected && !stop.load(Ordering::SeqCst) && admit(&busy);
+        if !admitted {
+            if !connected {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            // SAFETY: the instance is open; this drops any client on it and makes it listen again.
+            unsafe { DisconnectNamedPipe(pipe.0) };
+            next = pipe;
             continue;
         }
-        if busy.fetch_add(1, Ordering::SeqCst) >= MOST_AT_ONCE {
-            busy.fetch_sub(1, Ordering::SeqCst);
-            continue;
-        }
+        next = create(false)?;
         let (handler, rules, busy) = (handler.clone(), rules.clone(), busy.clone());
         std::thread::spawn(move || {
             connection(pipe, &handler, &rules);
@@ -71,6 +76,15 @@ where
         });
     }
     Ok(())
+}
+
+/// Takes one of the places for connections at once; false when they are all taken.
+fn admit(busy: &AtomicUsize) -> bool {
+    if busy.fetch_add(1, Ordering::SeqCst) >= MOST_AT_ONCE {
+        busy.fetch_sub(1, Ordering::SeqCst);
+        return false;
+    }
+    true
 }
 
 /// Makes the loop in [`serve`] come round once by connecting to the pipe. It fails when no instance is waiting at that
