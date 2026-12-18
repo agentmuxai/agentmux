@@ -28,9 +28,33 @@ pub(crate) fn missing_frontend(real_exe: &Path, is_dev: bool) -> Option<PathBuf>
 /// The newest staged update installer left under `<data_dir>/updates/` (`AgentMux-<version>-x64-setup.exe`), so a
 /// repair message can name the file the person can run again instead of pointing at nothing.
 pub(crate) fn repair_installer(data_dir: &Path) -> Option<PathBuf> {
-    let updates = data_dir.join("updates");
-    let entries = std::fs::read_dir(&updates).ok()?;
     let mut candidates: Vec<(crate::old_versions::Version, PathBuf)> = Vec::new();
+    collect_staged_installers(&data_dir.join("updates"), &mut candidates);
+    // An upgrade stages the installer in the data folder of the version performing the upgrade, so when the new
+    // launcher starts with no frontend the installer is still under the previous version's data folder. Search the
+    // same channel's versions the way old_versions::prune_installers locates them.
+    if data_dir.file_name().and_then(|n| n.to_str()) == Some("data") {
+        if let Some(versions_root) = data_dir.parent().and_then(|v| v.parent()) {
+            if versions_root.file_name().and_then(|n| n.to_str()) == Some("versions") {
+                if let Ok(entries) = std::fs::read_dir(versions_root) {
+                    for entry in entries.filter_map(|e| e.ok()) {
+                        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                            collect_staged_installers(&entry.path().join("data").join("updates"), &mut candidates);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+        .map(|(_, path)| path)
+}
+
+/// Add every staged `AgentMux-<version>-x64-setup.exe` under `updates/<version>/` to `candidates`.
+fn collect_staged_installers(updates: &Path, candidates: &mut Vec<(crate::old_versions::Version, PathBuf)>) {
+    let Ok(entries) = std::fs::read_dir(updates) else { return };
     for entry in entries.filter_map(|e| e.ok()) {
         if !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
@@ -51,10 +75,6 @@ pub(crate) fn repair_installer(data_dir: &Path) -> Option<PathBuf> {
             candidates.push((version, file.path()));
         }
     }
-    candidates
-        .into_iter()
-        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
-        .map(|(_, path)| path)
 }
 
 /// The repair message shown when the bundled frontend is missing. Names the missing file and, when a staged installer
@@ -200,6 +220,22 @@ mod tests {
         let found = repair_installer(&data).expect("staged installer");
         assert_eq!(found, data.join("updates").join("0.60.10").join("AgentMux-0.60.10-x64-setup.exe"));
         assert_eq!(repair_installer(&dir.path().join("empty")), None);
+    }
+
+    #[test]
+    fn the_repair_installer_is_found_in_a_previous_versions_data_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let channel = root.path().join("channels").join("stable");
+        let old_data = channel.join("versions").join("0.60.84").join("data");
+        let installer = old_data
+            .join("updates")
+            .join("0.60.85")
+            .join("AgentMux-0.60.85-x64-setup.exe");
+        std::fs::create_dir_all(installer.parent().unwrap()).unwrap();
+        std::fs::write(&installer, b"stub").unwrap();
+        let new_data = channel.join("versions").join("0.60.85").join("data");
+        std::fs::create_dir_all(&new_data).unwrap();
+        assert_eq!(repair_installer(&new_data), Some(installer));
     }
 
     #[test]
