@@ -29,6 +29,7 @@ beforeEach(() => {
 function entry(over: Partial<VaultEntryInfo> = {}): VaultEntryInfo {
     const base: VaultEntryInfo = {
         id: "entry-1",
+        link_id: "opaque-1",
         kind: "login",
         section: "logins",
         label: "Example login",
@@ -112,13 +113,10 @@ describe("vault label entries", () => {
         );
     });
 
-    it("falls back to the entry's own id when it has no link id", async () => {
-        const [listed] = vaultLabelEntries([entry()], null);
-        await listed.execute({ forceNew: false });
-        expect(h.openDestination).toHaveBeenCalledWith(
-            { view: "vault", place: "entry", values: { entry: "entry-1" } },
-            { source: { kind: "person", via: "palette" } },
-        );
+    it("an entry with no link id gives no row: its own id is a slug of its label, and palette recents keep command ids in settings", () => {
+        expect(vaultLabelEntries([entry({ link_id: undefined })], null)).toEqual([]);
+        expect(vaultLabelEntries([entry({ link_id: "" })], null)).toEqual([]);
+        expect(vaultLabelEntries([entry({ link_id: undefined, label: "Example login" })], null)[0]).toBeUndefined();
     });
 
     it("a refused open names no entry: the label never reaches the refusal", async () => {

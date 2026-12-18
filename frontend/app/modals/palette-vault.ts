@@ -37,15 +37,26 @@ function heldBack(tags: readonly string[]): boolean {
     });
 }
 
-/** Whether the palette may list `entry` by its label. */
-function listable(entry: VaultEntryInfo): boolean {
-    return LISTED_KINDS.has(entry.kind) && entry.label.trim() !== "" && !heldBack(entry.tags);
+/**
+ * Whether the palette may list `entry` by its label. Only an entry with an opaque link id is
+ * listed: the command's id — built from that link id — is saved in the palette's recents, kept
+ * across restarts and shared across windows, and an entry's own id is a slug of its label, which
+ * would carry the label into settings outside the Vault.
+ */
+function listable(entry: VaultEntryInfo): entry is VaultEntryInfo & { link_id: string } {
+    return (
+        LISTED_KINDS.has(entry.kind) &&
+        entry.label.trim() !== "" &&
+        !heldBack(entry.tags) &&
+        typeof entry.link_id === "string" &&
+        entry.link_id.trim() !== ""
+    );
 }
 
-function entryFor(entry: VaultEntryInfo): CommandEntry {
-    // The opaque link id the executor marks the entry by; absent, the entry's own id. Neither is
-    // indexed: the search reads the label, its section and its kind only.
-    const link = entry.link_id ?? entry.id;
+function entryFor(entry: VaultEntryInfo & { link_id: string }): CommandEntry {
+    // The opaque id for links (`agentmux://vault/entry/<link_id>`): says nothing about the entry.
+    // It is not indexed either: the search reads the label, its section and its kind only.
+    const link = entry.link_id;
     return {
         id: `vault:${link}`,
         label: entry.label,
