@@ -1,5 +1,75 @@
 # AgentMux Version History
 
+## 0.60.86 — 2026-12-18
+
+- Delete retired sandbox tool installer and host setup launcher
+- Delete retired setup-sandbox-impl PowerShell script
+- Delete retired sandbox-health-impl PowerShell script
+- Delete dead fork-set derivation and useForkSet hook
+- Delete dead landingSite, newly-shown guard and link helper modules
+- fix(agent-pane): searching a streaming tool preview detaches its follow, so the next chunk no longer pins back over the match
+- Jekt 2.2: a message can be sent on the strength of another (act_on) and can declare a sensitive action; AgentMux makes the signed link and refuses an action without the person's words behind it
+- Jekt 2.2: AgentMux checks the provenance chain a message carries, shows CHAIN= and the person's words in the marker, and refuses a sensitive action without a verified chain
+- Windows Vault key service: the launcher tells the service which server it started, before the server runs
+- A model change with a fresh session now waits for the restart it triggers to finish, so the new session starts instead of resuming the old one
+- Account menu on the chip: Codex shows its ChatGPT address and can sign in another account, Grok can sign in another account, and an Antigravity agent on a Google Cloud or API-key route says so in the menu
+- Browser payments: a Stripe test-mode payment says "Test payment, no real money" on its card, and approving the site's Pay click covers the test-mode Pay inside Stripe's own frame, so one payment asks once
+- Windows Vault key service: the server limits its own process (no run-time executable memory, no extension points, safe image loading) at start
+- The status bar's Cloud pill is bright yellow with dark words while the Cloud gateway is not production, so a staging instance is always plain
+- Command palette now reaches every destination in the deep-link registry and every settings row
+- Drone pane: Open job stays in the Drone pane it was clicked in
+- Drone Jobs: keep a one-shot job request when the list refresh fails
+- fix(browser): agents can take over any browser pane or tab: stopped popups open at once, background tabs switch themselves forward, Browser list shows every pane with its driver, and take_control covers popup windows
+- Drone jobs: record ok or failed outcome on the job run ledger
+- Jekt 2.2: a chain that comes back to the machine that signed its root now verifies
+- Remove unread window:confirmclose and window:dimensions settings
+- Share IfDropped and the Windows app manifest between crates
+- fix(new-agent): explain harness and model as a factory, not the CLI; say plainly what AgentMux keeps in its own folders and what an agent can do
+- Share watcher publish/test helpers and CLI/test fixtures in srv-core
+- Remove dead allow-hidden assign_inherent and wconfig file constants
+- Drop unused frontend value export keywords (part 1)
+- Deep links: opening the same job in two Drone panes no longer deduplicates
+- Drop unused frontend value export keywords (part 3)
+- Drone jobs: keep transient failed runs retryable while recording outcome failed
+- Command palette now reaches Kanban tasks and the Files pane's folder
+- Drop unused frontend type export keywords (part 1)
+- Refuse Move in actions when the person's approval cannot be recorded
+- Remove unreferenced srv-types declarations
+- Remove unused frontend type exports
+- cleanup(frontend): drop unused value export keywords (part 2)
+- Kanban: fetch the board once, then only changes; page older finished tasks on demand
+- Swarm and Kanban: pause the 10s board clock while watched, skip Swarm list rebuilds while watched, update only changed card text
+- Share Rust server test scaffolding helpers
+- Share launcher IPC handshake and reader loop
+- Share launcher supervisor start-sequence helpers
+- Shift+right-click in a browser pane always opens AgentMux's pane menu, even on sites with their own menu
+- cleanup(frontend): drop unused type export keywords (part 3)
+- cleanup(frontend): drop unused type export keywords (part 4)
+- an approved click re-finds its element after a same-page re-render; a Browser sign-in answer names the account the page shows and warns when it is not the Vault entry's; browser cookies are flushed at every load end and close so a profile keeps its sign-ins
+- a click inside a cross-origin frame that the page never received is sent once more through the frame's own session, and the failure answer names the frame and a covering challenge as its likely cause
+- a stopped sign-in tab on a provider's host replays to its native window, keeping its opener
+- cleanup(srv-core): remove dead public items with only their declaration
+- Remove dead public items in common, tmux-testkit and srv-core
+- Launcher: a confirmed upgrade quit never relaunches the old host
+- Windows installer: swap the frontend reversibly so an aborted install keeps the old UI
+- Startup gate: refuse an incomplete install instead of starting a host with no frontend
+- Palette file snapshot now stays within its entry cap when a folder lists thousands of files
+- Command palette reaches Vault entry labels: logins, API keys and notes only, from the list a Vault view already loaded, never values, and no rows while the Vault is locked or unloaded
+- Shift+right-click menu lands at the pointer inside nested same-origin iframes
+- Verify and log the Windows upgrade handoff before restarting AgentMux
+- approving a final Stripe test Pay no longer mints a pass for the next checkout
+- Kanban deltas keep renamed-agent labels on unchanged cards
+- Launcher startup gate: look for the repair installer in previous versions' data folders
+- Windows Vault key service: the server's rules for moving the Vault key to the service and reading it back, failing closed
+- Kanban deltas include dependents when a predecessor changes
+- Kanban deltas refresh cards after a board slug rename
+- Windows installer: a failed frontend swap exits setup non-zero
+- drop unused frontend class members and duplicate exports found by knip
+- Command palette reaches input history: debounced results below the local ones, tagged by query so a late answer never shows under newer words
+- Ctrl+V now pastes in a terminal pane, and menu Paste says so when the clipboard can't be read
+- Keep normal provider login in the browser and require an explicit terminal action for CLI sign-in
+- Jekt 2.1: the sent-message ledger never evicts a pending outbox entry to make room (section 4.8)
+
 ## 0.60.85 — 2026-12-18
 
 - fix(move-in): advance the dream session scope so follow-up passes read the omitted older history
