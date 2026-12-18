@@ -44,13 +44,17 @@ pub const VERSIONS: [u64; 2] = [1, 2];
 /// The `jekt_features` this build advertises: the file transfer of v1 and `resend` (Jekt 2.1: it takes copies of a message and answers
 /// each from its record of the message, `backend::jekt_dedup`).
 pub fn features() -> Vec<&'static str> {
-    vec![agentmux_common::jekt_files::FEATURE, RESEND_FEATURE, SEQ_FEATURE]
+    vec![agentmux_common::jekt_files::FEATURE, RESEND_FEATURE, SEQ_FEATURE, CHAIN_FEATURE]
 }
 
 pub use jekt_core::order::{Conversation, Delivery as Placed, Order, Tracker, DEFAULT_WAIT_SECS, MAX_WAIT_SECS};
 
 /// The `jekt_features` entry of a peer that delivers a conversation's messages in order (Jekt 2.1, section 5.3).
 pub const SEQ_FEATURE: &str = "seq";
+
+/// The `jekt_features` entry of a peer that checks the provenance chain an envelope carries and refuses a sensitive action without a
+/// verified one (Jekt 2.2, section 7).
+pub const CHAIN_FEATURE: &str = "chain";
 
 /// The `jekt_features` entry of a peer that answers copies of a message (Jekt 2.1, section 3).
 pub const RESEND_FEATURE: &str = "resend";
@@ -91,6 +95,31 @@ pub struct Delivery {
     pub service: Option<Box<jekt_core::service::Admitted>>,
     /// The place the message has in its conversation, when the envelope numbered it (Jekt 2.1, section 5). Boxed for the same reason.
     pub order: Option<Box<Ordered>>,
+    /// What this machine made of the provenance chain the envelope carried (Jekt 2.2, section 5). Boxed for the same reason.
+    pub chain: Option<Box<Chained>>,
+}
+
+/// A provenance chain as this machine checked it: its status, the path the marker shows, the chain as carried (what a message sent on
+/// the strength of this one carries on), and the person's words at its root, when it has them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chained {
+    /// `verified`, `stale`, `partial`, `unattested`, `rootless`, `unrooted` or `broken`.
+    pub status: &'static str,
+    pub path: String,
+    pub raw: serde_json::Value,
+    /// Not for a broken chain, a withheld root or none.
+    pub root: Option<ChainRoot>,
+}
+
+/// The person's words at the root of a chain, and what this machine made of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainRoot {
+    pub person: String,
+    pub agent: String,
+    pub at: i64,
+    pub text: String,
+    /// `person-attested`, `person-attested-stale` or `unattested`.
+    pub status: &'static str,
 }
 
 /// A message's number in its conversation, and how it stood when it was delivered.
@@ -437,8 +466,13 @@ pub fn open_with(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_
     };
     let due = (env.receipt == Some(true)).then(|| due_of(&env.id, &wire["envelope"])).flatten();
     let quote = env.quote.as_ref().map(|q| Box::new(check_quote_of(q, &env, expect)));
+    // A message that asks for a sensitive action without a verified chain is refused here (Jekt 2.2, section 6.3).
+    let chain = match super::jekt_chain_open::check(&env, quote.as_deref(), expect) {
+        Ok(chain) => chain,
+        Err(refusal) => return Inbound::Refused(refusal),
+    };
     let order = env.seq.map(|seq| Box::new(Ordered { conversation: jekt_core::order::Conversation::of(&env), seq, shown: None }));
-    let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires, due, quote, order, service: None };
+    let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires, due, quote, order, chain, service: None };
     Inbound::V2 { text, delivery }
 }
 
@@ -471,7 +505,11 @@ fn open_service(wire: &serde_json::Value, name: &str, expect: &Expect<'_>, regis
     if env.body.sealed.is_some() {
         return Inbound::Refused(Refusal::UnsupportedBody);
     }
-    let delivery = Delivery { kind: env.kind.as_str(), reply: "none", priority: env.priority.as_str(), expires: env.expires, due: None, quote: None, order: None, service: Some(Box::new(admitted)) };
+    // A service has no person's words to put behind a sensitive action.
+    if env.action.is_some() {
+        return Inbound::Refused(Refusal::ChainRequired);
+    }
+    let delivery = Delivery { kind: env.kind.as_str(), reply: "none", priority: env.priority.as_str(), expires: env.expires, due: None, quote: None, order: None, chain: None, service: Some(Box::new(admitted)) };
     Inbound::V2 { text: env.body.text, delivery }
 }
 
@@ -571,7 +609,7 @@ mod tests {
             Inbound::V2 { text, delivery } => {
                 assert_eq!(text, "the words,\nas written");
                 assert!(delivery.due.is_some(), "the envelope asks for a receipt");
-                assert_eq!(delivery, Delivery { kind: "info", reply: "none", priority: "urgent", expires: None, due: delivery.due.clone(), quote: None, order: None, service: None });
+                assert_eq!(delivery, Delivery { chain: None, kind: "info", reply: "none", priority: "urgent", expires: None, due: delivery.due.clone(), quote: None, order: None, service: None });
             }
             other => panic!("{other:?}"),
         }
@@ -694,7 +732,7 @@ mod tests {
         match open(&wire, &expect(Some(&pk))) {
             Inbound::V2 { delivery, .. } => {
                 assert!(delivery.due.is_some(), "the envelope asks for a receipt");
-                assert_eq!(delivery, Delivery { kind: "question", reply: "required", priority: "normal", expires: Some(NOW + 3600), due: delivery.due.clone(), quote: None, order: None, service: None });
+                assert_eq!(delivery, Delivery { chain: None, kind: "question", reply: "required", priority: "normal", expires: Some(NOW + 3600), due: delivery.due.clone(), quote: None, order: None, service: None });
             }
             other => panic!("{other:?}"),
         }
@@ -758,7 +796,7 @@ pub fn outside_assistant_delivery(service: &str, kind: &str, wants_answer: bool)
     };
     let reply = if kind == "question" && wants_answer { "optional" } else { "none" };
     let admitted = jekt_core::service::Admitted { name: service.to_string(), tier: jekt_core::envelope::Tier::Info };
-    Some(Delivery { kind, reply, priority: "normal", expires: None, due: None, quote: None, order: None, service: Some(Box::new(admitted)) })
+    Some(Delivery { chain: None, kind, reply, priority: "normal", expires: None, due: None, quote: None, order: None, service: Some(Box::new(admitted)) })
 }
 
 #[cfg(test)]

@@ -335,6 +335,7 @@ pub mod exchange_limit;
 pub mod jekt_seal;
 pub mod jekt_card;
 pub mod jekt_chain;
+pub mod jekt_chain_open;
 pub mod jekt_dedup;
 pub mod jekt_delivered;
 pub mod jekt_outbox;

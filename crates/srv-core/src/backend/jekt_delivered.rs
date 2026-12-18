@@ -38,6 +38,10 @@ pub struct Delivered {
     pub quote: Option<Value>,
     /// What this machine made of that quote (`person-attested`, `person-attested-stale` or `unattested`).
     pub quote_status: Option<String>,
+    /// The chain it carried and its status, when it carried one this machine did not find broken (Jekt 2.2): a message sent on the
+    /// strength of this one carries the chain on.
+    pub chain: Option<Value>,
+    pub chain_status: Option<String>,
     /// Another message was delivered to the same agent under the same id: the id no longer names one message, so it is not acted on.
     pub conflict: bool,
     /// When it was delivered (Unix seconds).
@@ -85,7 +89,9 @@ pub fn note_delivery(req: &InjectionRequest, block_id: &str, msgid: &str, trust:
     let Some(from) = req.source_agent.as_deref().filter(|s| !s.is_empty()) else { return };
     let carried = req.v2.as_ref().and_then(|d| d.quote.as_deref()).filter(|q| q.raw.is_some());
     let (quote, quote_status) = (carried.and_then(|q| q.raw.clone()), carried.map(|q| q.status.to_string()));
-    let delivered = Delivered { msg: msgid.to_string(), from: from.to_string(), digest: jekt_core::chain::text_digest(&req.message), trust: trust.to_string(), quote, quote_status, conflict: false, at: now };
+    let chained = req.v2.as_ref().and_then(|d| d.chain.as_deref()).filter(|c| c.status != "broken");
+    let (chain, chain_status) = (chained.map(|c| c.raw.clone()), chained.map(|c| c.status.to_string()));
+    let delivered = Delivered { msg: msgid.to_string(), from: from.to_string(), digest: jekt_core::chain::text_digest(&req.message), trust: trust.to_string(), quote, quote_status, chain, chain_status, conflict: false, at: now };
     let ctrl = crate::backend::blockcontroller::get_controller(block_id);
     let (live, stable) = ctrl.map(|c| (c.agent_id(), c.stable_agent_id())).unwrap_or_default();
     note(&[req.target_agent.as_str(), live.as_deref().unwrap_or_default(), stable.as_deref().unwrap_or_default()], delivered);

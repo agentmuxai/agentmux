@@ -23,7 +23,7 @@ fn person_quote(typed_at: i64) -> Value {
 }
 
 fn delivered(msg: &str, quote: Option<Value>, status: Option<&str>) -> Delivered {
-    Delivered { msg: msg.to_string(), from: "agent-a".to_string(), digest: jekt_core::chain::text_digest("release 4.2 is ready"), trust: "lan-verified".to_string(), quote, quote_status: status.map(str::to_string), conflict: false, at: NOW - 60 }
+    Delivered { msg: msg.to_string(), from: "agent-a".to_string(), digest: jekt_core::chain::text_digest("release 4.2 is ready"), trust: "lan-verified".to_string(), quote, quote_status: status.map(str::to_string), chain: None, chain_status: None, conflict: false, at: NOW - 60 }
 }
 
 #[test]
