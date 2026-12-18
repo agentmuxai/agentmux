@@ -47,14 +47,19 @@ pub(crate) struct Outgoing<'r> {
 pub(crate) type EnvelopeSend<'a> = (&'a EnvelopeSigner, i64, &'a str);
 
 /// The message as a signed Jekt v2 envelope, when it can be one: it has an id, no files, and its words and id fit the envelope.
-fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>, seal_to: Option<&jekt_v2::SealTo>) -> Option<String> {
+/// `Err` is the sentence to tell the sender when the chain it asked for cannot be made: nothing is sent then.
+fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>, seal_to: Option<&jekt_v2::SealTo>) -> Result<Option<String>, String> {
     if req.cloud_files.is_some() || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) || req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
-        return None;
+        return Ok(None);
     }
-    let msgid = Some(msgid).filter(|m| !m.is_empty())?;
-    let source = req.source_agent.as_deref()?;
+    let Some(msgid) = Some(msgid).filter(|m| !m.is_empty()) else { return Ok(None) };
+    let Some(source) = req.source_agent.as_deref() else { return Ok(None) };
     let terms = jekt_v2::Terms::of(req);
     let quote = crate::backend::jekt_quotes::for_send(source, terms.quote_of, msgid, &req.target_agent, now, Some(&signer.instance_seed));
+    // The chain a message that acts on another carries (Jekt 2.2). One that cannot be made is not sent as words in its place: the
+    // sender is told why.
+    let chain = crate::backend::jekt_chain::for_send(source, &terms, msgid, &req.target_agent, now, Some(&signer.instance_seed))
+        .map_err(|why| format!("Not sent: {why}"))?;
     let out = jekt_v2::Outgoing {
         msgid,
         source,
@@ -63,10 +68,10 @@ fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>,
         created: now,
         text: &req.message,
         priority: req.priority.as_deref(),
-        terms: jekt_v2::Terms { quote: quote.as_ref(), ..terms },
+        terms: jekt_v2::Terms { quote: quote.as_ref(), chain: chain.as_ref(), ..terms },
         in_reply_to: req.in_reply_to.as_deref(),
     };
-    jekt_v2::wrap_sealed(&out, &signer.seed, seal_to)
+    Ok(jekt_v2::wrap_sealed(&out, &signer.seed, seal_to))
 }
 
 /// How `req` goes to the relay, from its target's lease. `Err` is the sentence to tell the sender, when it can't be sent
@@ -110,14 +115,21 @@ where
     F: FnOnce(HeldBy, SealOffer) -> Fut,
     Fut: Future<Output = Result<Recipient, String>>,
 {
-    let plain = |priority_signed| Ok(Outgoing { message: Cow::Borrowed(&req.message), priority_signed, signed_text: None });
+    let local = |priority_signed| Ok(Outgoing { message: Cow::Borrowed(&req.message), priority_signed, signed_text: None });
+    // A message that asks for a sensitive action goes to another machine only as a signed envelope (Jekt 2.2, section 7): never as words.
+    let asks_action = jekt_v2::Terms::of(req).action.is_some();
+    let not_an_envelope = || format!("{} cannot be sent a signed Jekt v2 envelope now, and a message that asks for a `sensitive_action` goes only as one, never as plain words; nothing was sent", req.target_agent);
+    let plain = |priority_signed| if asks_action { Err(not_an_envelope()) } else { local(priority_signed) };
     let Holder::Other(held) = holder else { return plain(false) };
     let has = |feature: &str| held.features.iter().any(|f| f == feature);
     let priority_signed = has(WAN_V2_FEATURE);
     // An envelope for a receiver that opens one, signed here; whatever it would not fit through goes as written.
-    let envelope = |seal_to: Option<&jekt_v2::SealTo>| v2.filter(|_| has(jekt_v2::FEATURE)).and_then(|v2| envelope_text(req, v2, seal_to));
+    let envelope = |seal_to: Option<&jekt_v2::SealTo>| match v2.filter(|_| has(jekt_v2::FEATURE)) {
+        Some(v2) => envelope_text(req, v2, seal_to),
+        None => Ok(None),
+    };
     let Some(offer) = held.seal.as_ref().filter(|_| has(body_seal::FEATURE)) else {
-        return match envelope(None).filter(|text| text.len() <= crate::muxbus::relay::MAX_RELAY_MESSAGE_BYTES) {
+        return match envelope(None)?.filter(|text| text.len() <= crate::muxbus::relay::MAX_RELAY_MESSAGE_BYTES) {
             Some(_) if require_sealed => Err(format!(
                 "{} has no key to seal a message to, so a signed Jekt v2 message would cross the relay unsealed; nothing was sent (jekt:require_sealed is on)",
                 req.target_agent
@@ -132,11 +144,14 @@ where
     // message: the relay and a hold see the routing fields and ciphertext either way. An envelope that would not fit that way goes as
     // written, sealed as a whole as before; it is never sent with its words in the clear.
     let seal_to = to.install.as_ref().filter(|_| has(jekt_v2::FEATURE_SEALED)).map(|i| jekt_v2::SealTo { instance: i.id.clone(), public: i.public });
-    let made = envelope(seal_to.as_ref());
+    let made = envelope(seal_to.as_ref())?;
     if let Some(text) = made {
         if let Ok(sealed) = body_seal::seal(&text, &to, target) {
             return Ok(Outgoing { message: Cow::Owned(sealed), priority_signed, signed_text: Some(text) });
         }
+    }
+    if asks_action {
+        return Err(not_an_envelope());
     }
     let message = body_seal::seal(&req.message, &to, target).map(Cow::Owned).map_err(|e| format!("{e}; nothing was sent to {target}"))?;
     Ok(Outgoing { message, priority_signed, signed_text: None })
@@ -424,5 +439,28 @@ mod tests {
         let wire = sent(&req(&fits), &held(Some(offer)), &to).await.unwrap();
         assert!(wire.len() <= crate::muxbus::relay::MAX_RELAY_MESSAGE_BYTES);
         assert_eq!(body_seal::open(&wire, &keys.0, &keys.1, "lazo").as_deref(), Ok(fits.as_str()));
+    }
+
+    fn asking(terms: agentmux_common::message_terms::MessageTerms) -> InjectionRequest {
+        InjectionRequest { terms: Some(Box::new(terms)), ..envelope_request("go") }
+    }
+
+    #[tokio::test]
+    async fn a_message_that_asks_for_a_sensitive_action_never_goes_as_words_whatever_the_lease_says() {
+        let (_, offer, to) = receiver();
+        let request = asking(agentmux_common::message_terms::MessageTerms { action: Some("release".into()), ..Default::default() });
+        // No lease answer to go by (some of these still go to the relay), and a lease that does not open envelopes.
+        for other in [Holder::Free, Holder::Yours, Holder::Unknown, Holder::Unsupported, Holder::Unreachable, held(Some(offer))] {
+            let said = sent(&request, &other, &to).await.unwrap_err();
+            assert!(said.ends_with("nothing was sent"), "{other:?}: {said}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chain_that_cannot_be_made_is_told_to_the_sender_and_the_message_is_not_sent_without_it() {
+        let (_, offer, to) = receiver();
+        let (s, request) = (signer(), asking(agentmux_common::message_terms::MessageTerms { act_on: Some("never-delivered-here".into()), ..Default::default() }));
+        let said = wire_message(&request, &with_v2(Some(offer)), Some((&s, 1_792_000_100, "msg-0001-abcd")), false, |_, _| std::future::ready(Ok(to))).await.unwrap_err();
+        assert!(said.starts_with("Not sent: "), "{said}");
     }
 }

@@ -6,7 +6,7 @@ use super::*;
 const NOW: i64 = 1_796_000_000;
 
 fn delivered(msg: &str, at: i64) -> Delivered {
-    Delivered { msg: msg.to_string(), from: "alice".to_string(), digest: jekt_core::chain::text_digest("please look"), trust: "lan-verified".to_string(), quote: None, at }
+    Delivered { msg: msg.to_string(), from: "alice".to_string(), digest: jekt_core::chain::text_digest("please look"), trust: "lan-verified".to_string(), quote: None, quote_status: None, conflict: false, at }
 }
 
 #[test]
@@ -51,6 +51,18 @@ fn a_message_delivered_twice_is_one_message() {
     let all = record_lock();
     assert_eq!(all.get("delivered-a4").unwrap().len(), 1);
     assert_eq!(all.get("delivered-a4").unwrap()[0].at, NOW - 10);
+}
+
+#[test]
+fn a_different_message_under_the_same_id_makes_the_id_name_neither() {
+    note(&["delivered-a7"], delivered("msg-00000008", NOW - 100));
+    let mut other = delivered("msg-00000008", NOW - 50);
+    other.from = "mallory".to_string();
+    note(&["delivered-a7"], other);
+    assert!(find("delivered-a7", "msg-00000008", NOW).unwrap_err().contains("more than one"));
+    // The same message again does not clear it.
+    note(&["delivered-a7"], delivered("msg-00000008", NOW));
+    assert!(find("delivered-a7", "msg-00000008", NOW).is_err());
 }
 
 #[test]

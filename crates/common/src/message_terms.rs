@@ -27,4 +27,13 @@ pub struct MessageTerms {
     /// turns it into a signed quote of the person's exact words. The agent names the message, never the words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote_of: Option<String>,
+    /// The `MSGID` of a message that was delivered to the sending agent and that this one is sent on the strength of (Jekt 2.2,
+    /// section 4.1): the sender's machine makes a signed link from its own record of that delivery. The agent names the message,
+    /// never the link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act_on: Option<String>,
+    /// A sensitive action this message asks for (the `sensitive_action` argument of the `Message` tool; `action` there is the tool's own): `release`, `deploy`, `spend` or `delete_secret` (Jekt 2.2, section 6). Such a
+    /// message goes only with the person's own words behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
