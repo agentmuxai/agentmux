@@ -23,7 +23,7 @@ import {
     splitGutter,
 } from "./docs";
 import { CODE_TAB_WIDTH, expandTabs, OUTPUT_TAB_WIDTH } from "./tabs";
-import { decodeTerminal } from "./terminal";
+import { decodeTerminal, MAX_TERMINAL_COLUMNS } from "./terminal";
 
 const texts = (lines: { text: string }[]) => lines.map((l) => l.text);
 const ESC = "\x1b";
@@ -84,6 +84,16 @@ describe("decodeTerminal", () => {
     it("expands tabs against the terminal column", () => {
         expect(texts(decodeTerminal("a\tb\nab\tc", OUTPUT_TAB_WIDTH))).toEqual(["a       b", "ab      c"]);
         expect(texts(decodeTerminal(`${ESC}[1mab${ESC}[0m\tc`, OUTPUT_TAB_WIDTH))).toEqual(["ab      c"]);
+    });
+
+    it("clamps an absolute-column escape to the column cap and the cell budget", () => {
+        const [defaultLine] = decodeTerminal(`${ESC}[1000000Gx`, OUTPUT_TAB_WIDTH);
+        expect(defaultLine.text.length).toBe(MAX_TERMINAL_COLUMNS);
+        expect(defaultLine.text.endsWith("x")).toBe(true);
+        const [budgeted] = decodeTerminal(`${ESC}[1000000Gx`, OUTPUT_TAB_WIDTH, 50);
+        expect(budgeted.text).toBe(`${" ".repeat(49)}x`);
+        // Across lines, the budget is shared: four cells on the first line leaves one on the second.
+        expect(texts(decodeTerminal(`${ESC}[31mabcd\n${ESC}[32mefgh`, OUTPUT_TAB_WIDTH, 5))).toEqual(["abcd", "e"]);
     });
 });
 

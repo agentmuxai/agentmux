@@ -72,4 +72,10 @@ describe("toolResultText", () => {
             `hello ${red}world${reset}`
         );
     });
+
+    it("bounds an absolute-column escape to the remaining budget before it expands", () => {
+        const text = toolResultText({ stdout: `x\x1b[1000000Gy`, stderr: "" }, 100);
+        expect(text).toBe(`x${" ".repeat(98)}y`);
+        expect(text.length).toBeLessThanOrEqual(100);
+    });
 });
