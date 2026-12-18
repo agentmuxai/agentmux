@@ -8,8 +8,9 @@
 //! started it) leave their refusing values: until they are, no caller passes.
 
 use crate::handle::Owned;
-use crate::{authenticode, fileinfo};
+use crate::{authenticode, fileinfo, process};
 use agentmux_common::keysvc::policy::{Caller, Protections};
+use agentmux_common::keysvc::registry::Identity;
 use agentmux_common::keysvc::version::Version;
 use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::Foundation::FALSE;
@@ -20,8 +21,24 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+/// The right to wait for a process to exit.
+const SYNCHRONIZE: u32 = 0x0010_0000;
+
+/// What was learned about a process: the facts the rules judge, which process it is, where its image is, and the open
+/// handle that keeps it that process (an id can be given to another process once the first has gone; a handle cannot).
+pub struct Inspected {
+    pub caller: Caller,
+    pub identity: Option<Identity>,
+    pub image_path: Option<String>,
+    pub process: Option<Owned>,
+}
+
 /// The facts about process `pid`, which asked on behalf of a user whose interactive session is `user_session`.
 pub fn facts(pid: u32, user_session: u32) -> Caller {
+    inspect(pid, user_session).caller
+}
+
+pub fn inspect(pid: u32, user_session: u32) -> Inspected {
     let mut caller = Caller {
         image_name: String::new(),
         signature_valid: false,
@@ -33,12 +50,14 @@ pub fn facts(pid: u32, user_session: u32) -> Caller {
         protections: Protections { data_execution_prevention: false, address_randomization: false, no_dynamic_code: false, extension_points_off: false, safe_image_loading: false },
         version: Version([0, 0, 0, 0]),
     };
-    // SAFETY: plain query access to a process by id; the handle is closed by `Owned`.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
-    let Some(process) = Owned::valid(process) else { return caller };
-    if let Some(path) = image_path(&process) {
+    // SAFETY: query and wait access to a process by id; the handle is closed by `Owned`.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid) };
+    let Some(process) = Owned::valid(process) else { return Inspected { caller, identity: None, image_path: None, process: None } };
+    let identity = process::identity(pid, &process);
+    let path = image_path(&process);
+    if let Some(path) = &path {
         caller.image_name = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
-        read_image(&path, &mut caller);
+        read_image(path, &mut caller);
     }
     let mut session = 0u32;
     // SAFETY: `session` is a live u32 for the call.
@@ -49,7 +68,7 @@ pub fn facts(pid: u32, user_session: u32) -> Caller {
     if unsafe { CheckRemoteDebuggerPresent(process.0, &mut debugged) } != 0 {
         caller.debugger_attached = debugged != 0;
     }
-    caller
+    Inspected { caller, identity, image_path: path, process: Some(process) }
 }
 
 /// The full path of the process's image, from the kernel.
