@@ -56,10 +56,12 @@ async fn settle(state: &AppState, row: &Row, now: i64) {
 /// so it is not sent again. A peer that kept the message (`held`) has not refused it: it sends the receipt itself.
 fn end_if_refused(sent: &InjectionRequest, outcome: &ForwardOutcome) {
     if let (ForwardOutcome::Refused(body), Some(msg)) = (outcome, sent.request_id.as_deref()) {
-        if body.get("held").and_then(|h| h.as_bool()) == Some(true) {
+        let reason = body.get("refused_reason").and_then(|r| r.as_str());
+        // A full receiver (`busy`) has said nothing about the message: it stays on its schedule, as a `busy` receipt leaves it.
+        if body.get("held").and_then(|h| h.as_bool()) == Some(true) || matches!(reason, Some("busy" | "jekt_v2_busy")) {
             return;
         }
-        jekt_outbox::refused(msg, body.get("refused_reason").and_then(|r| r.as_str()), now_unix_secs());
+        jekt_outbox::refused(msg, reason, now_unix_secs());
     }
 }
 
@@ -77,31 +79,51 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
         jekt_outbox::ended(msg, now);
         return;
     };
-    let Some((url, auth_key)) = state.lan_discovery.find_agent_all(&req.target_agent, &state.http_client).await.into_iter().next() else {
+    let candidates = state.lan_discovery.find_agent_all(&req.target_agent, &state.http_client).await;
+    if candidates.is_empty() {
         jekt_outbox::postpone(msg, now + PEER_ABSENT_RETRY_SECS, now);
         return;
-    };
-    let Some(again) = lan_v2::wrap_again(state, row, req.clone()) else {
-        tracing::warn!(msg, "a message in the outbox can no longer be put in an envelope; it is ended");
-        jekt_outbox::ended(msg, now);
-        return;
-    };
-    let signed = lan_v2::sign_and_log(&state.mstore, &row.caller_uid, again, &url);
+    }
+    // As the first attempt does: an AgentMux this one is not paired with is passed over for another that has the agent.
+    let mut unpaired = None;
+    for (url, auth_key) in candidates {
+        let Some((signed, outcome)) = try_candidate(state, row, &req, &url, &auth_key).await else {
+            tracing::warn!(msg, "a message in the outbox can no longer be put in an envelope; it is ended");
+            jekt_outbox::ended(msg, now);
+            return;
+        };
+        if matches!(&outcome, ForwardOutcome::Refused(b) if b.get("refused_reason").and_then(|r| r.as_str()) == Some("not_paired")) {
+            unpaired = Some((signed, outcome));
+            continue;
+        }
+        match &outcome {
+            ForwardOutcome::Stale | ForwardOutcome::NoAnswer => state.lan_discovery.evict_agent(&req.target_agent),
+            ForwardOutcome::Refused(_) => end_if_refused(&signed, &outcome),
+            _ => {}
+        }
+        unpaired = None;
+        tracing::info!(msg, attempt = row.state.attempts + 1, answered = matches!(outcome, ForwardOutcome::Delivered(_)), "a message in the outbox was sent again");
+        break;
+    }
+    if let Some((signed, outcome)) = unpaired {
+        end_if_refused(&signed, &outcome);
+    }
+    jekt_outbox::changed(msg, now_unix_secs());
+}
+
+/// One attempt of `row` to the peer at `url`: the envelope as sent, and what came of it. `None` when it can no longer be made.
+async fn try_candidate(state: &AppState, row: &Row, req: &InjectionRequest, url: &str, auth_key: &str) -> Option<(InjectionRequest, ForwardOutcome)> {
+    let again = lan_v2::wrap_again(state, row, req.clone())?;
+    let signed = lan_v2::sign_and_log(&state.mstore, &row.caller_uid, again, url);
     let peer = ForwardPeer {
-        url: &url,
-        auth_key: &auth_key,
+        url,
+        auth_key,
         kind: "lan-peer",
         channel: None,
         trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified },
     };
-    let outcome = forward_inject_to_peer(state, &req, &signed, peer).await;
-    match &outcome {
-        ForwardOutcome::Stale | ForwardOutcome::NoAnswer => state.lan_discovery.evict_agent(&req.target_agent),
-        ForwardOutcome::Refused(_) => end_if_refused(&signed, &outcome),
-        _ => {}
-    }
-    tracing::info!(msg, attempt = row.state.attempts + 1, answered = matches!(outcome, ForwardOutcome::Delivered(_)), "a message in the outbox was sent again");
-    jekt_outbox::changed(msg, now_unix_secs());
+    let outcome = forward_inject_to_peer(state, req, &signed, peer).await;
+    Some((signed, outcome))
 }
 
 #[cfg(test)]
@@ -124,6 +146,9 @@ mod tests {
         end_if_refused(&refused, &ForwardOutcome::Refused(serde_json::json!({ "refused_reason": "jekt_v2_not_permitted" })));
         let kept = jekt_receipts::state_of("outbox-refused-1").unwrap();
         assert_eq!((kept.state, kept.reason.as_deref()), (jekt_receipts::State::Refused, Some("not_permitted")));
+        let full = sent("outbox-busy-1");
+        end_if_refused(&full, &ForwardOutcome::Refused(serde_json::json!({ "refused_reason": "jekt_v2_busy" })));
+        assert!(jekt_receipts::state_of("outbox-busy-1").is_none(), "a full receiver leaves the message on its schedule");
         let files = sent("outbox-files-1");
         end_if_refused(&files, &ForwardOutcome::Refused(serde_json::json!({ "files_refused": true })));
         assert_eq!(jekt_receipts::state_of("outbox-files-1").unwrap().reason, None, "no reason is made up");
