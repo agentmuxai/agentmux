@@ -20,6 +20,7 @@ vi.mock("@/app/store/global", () => ({
     getApi: () => ({ inspectElementAt: vi.fn() }),
 }));
 vi.mock("@/util/clipboard", () => ({ readText: vi.fn(), writeText: vi.fn() }));
+vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: vi.fn() }));
 const devMode = vi.hoisted(() => ({ on: true }));
 vi.mock("@/app/store/dev-mode", () => ({ devModeOn: () => devMode.on }));
 
@@ -233,6 +234,32 @@ describe("buildPaneContextMenu — Paste", () => {
         await new Promise((r) => setTimeout(r, 0));
         expect(viewModel.paste).toHaveBeenCalledWith("echo hi");
         expect(calls).toEqual(["paste", "focus"]);
+    });
+
+    it("says so when the clipboard has no readable text, instead of pasting nothing silently", async () => {
+        const { readText } = await import("@/util/clipboard");
+        const { pushNotification } = await import("@/app/store/flash-notifications");
+        vi.mocked(pushNotification).mockClear();
+        vi.mocked(readText).mockResolvedValue("");
+        const viewModel = { paste: vi.fn(), giveFocus: vi.fn(() => true) } as unknown as ViewModel;
+        const paste = buildPaneContextMenu(termBlock, opts(), viewModel).find((i) => i.label === "Paste")!;
+        paste.click!();
+        await new Promise((r) => setTimeout(r, 0));
+        expect(viewModel.paste).not.toHaveBeenCalled();
+        expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "error", message: expect.stringContaining("no readable text") }));
+    });
+
+    it("says so when reading the clipboard fails", async () => {
+        const { readText } = await import("@/util/clipboard");
+        const { pushNotification } = await import("@/app/store/flash-notifications");
+        vi.mocked(pushNotification).mockClear();
+        vi.mocked(readText).mockRejectedValue(new Error("Failed to open clipboard"));
+        const viewModel = { paste: vi.fn(), giveFocus: vi.fn(() => true) } as unknown as ViewModel;
+        const paste = buildPaneContextMenu(termBlock, opts(), viewModel).find((i) => i.label === "Paste")!;
+        paste.click!();
+        await new Promise((r) => setTimeout(r, 0));
+        expect(viewModel.paste).not.toHaveBeenCalled();
+        expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
     });
 });
 

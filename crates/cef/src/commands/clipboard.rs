@@ -22,19 +22,52 @@ pub fn write_clipboard(args: &serde_json::Value) -> Result<serde_json::Value, St
 }
 
 #[cfg(target_os = "windows")]
+fn open_clipboard_retry() -> bool {
+    use windows_sys::Win32::System::DataExchange::*;
+    // Another app briefly holding the clipboard open is routine (clipboard
+    // managers, screenshot tools); one failed open must not fail the read.
+    for _ in 0..20 {
+        if OpenClipboard(std::ptr::null_mut()) != 0 {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+#[cfg(target_os = "windows")]
 fn read_clipboard_text() -> Result<String, String> {
     use windows_sys::Win32::System::DataExchange::*;
     use windows_sys::Win32::System::Memory::*;
-    use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+    use windows_sys::Win32::System::Ole::{CF_TEXT, CF_UNICODETEXT};
 
     unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        if !open_clipboard_retry() {
             return Err("Failed to open clipboard".into());
         }
         let handle = GetClipboardData(CF_UNICODETEXT as u32);
         if handle.is_null() {
+            // Some sources offer only legacy CF_TEXT; the system usually
+            // synthesises the unicode form, but not when the owner set
+            // neither or conversion is unavailable.
+            let ansi = GetClipboardData(CF_TEXT as u32);
+            if ansi.is_null() {
+                CloseClipboard();
+                return Ok(String::new());
+            }
+            let ptr = GlobalLock(ansi) as *const u8;
+            if ptr.is_null() {
+                CloseClipboard();
+                return Err("Failed to lock clipboard data".into());
+            }
+            let mut len = 0;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let text = String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned();
+            GlobalUnlock(ansi);
             CloseClipboard();
-            return Ok(String::new());
+            return Ok(text);
         }
         let ptr = GlobalLock(handle) as *const u16;
         if ptr.is_null() {
@@ -76,7 +109,7 @@ fn write_clipboard_text(text: &str) -> Result<(), String> {
         std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
         GlobalUnlock(hmem);
 
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        if !open_clipboard_retry() {
             GlobalFree(hmem);
             return Err("Failed to open clipboard".into());
         }

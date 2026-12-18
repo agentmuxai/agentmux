@@ -200,7 +200,7 @@ export const DEFAULT_KEYBINDINGS: KeyBindingRow[] = [
     // ── Terminal (run by the terminal itself) ──
     // macOS: ⌘C / ⌘V already copy and paste natively in the terminal.
     { command: "term:copy", labelKey: "blockFrame.copy", category: "Terminal", other: ["ctrl+shift+c"], when: "terminalFocus && viewType == term", skipShell: true },
-    { command: "term:paste", labelKey: "keys.edit.paste", category: "Terminal", other: ["ctrl+shift+v"], when: "terminalFocus && viewType == term", skipShell: true },
+    { command: "term:paste", labelKey: "keys.edit.paste", category: "Terminal", other: ["ctrl+v", "ctrl+shift+v"], when: "terminalFocus && viewType == term", skipShell: true },
     { command: "term:clear", labelKey: "keys.term.clear", category: "Terminal", mac: ["meta+k"], other: ["ctrl+shift+l"], when: "terminalFocus && viewType == term", skipShell: true },
 ];
 

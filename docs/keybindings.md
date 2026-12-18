@@ -86,7 +86,7 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | Type into all terminals | ⇧⌘M | Ctrl+Alt+Shift+M |
 | Clear | ⌘K | Ctrl+Shift+L |
 | Copy | — | Ctrl+Shift+C |
-| Paste | — | Ctrl+Shift+V |
+| Paste | — | Ctrl+V, Ctrl+Shift+V |
 
 ## Documents
 
