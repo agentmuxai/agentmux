@@ -613,13 +613,9 @@ impl Store {
             params![board.id, name, slug, tier, readable, agents, serde_json::to_string(&aliases).unwrap_or_default(), now_ms, stages, stages_rev],
         )?;
         if renamed {
-            // A card caches its board slug (`card.board`, `card.task_ref`), so a rename marks the board's tasks
-            // changed for the incremental Kanban delta.
-            conn.execute(
-                "UPDATE db_work_queue SET updated_at = MAX(updated_at, ?2)
-                  WHERE id IN (SELECT work_id FROM db_work_cards WHERE board_id = ?1)",
-                params![board.id, now_ms],
-            )?;
+            // A card caches its board slug (`card.board`, `card.task_ref`), so a rename marks the board's cards
+            // changed for the incremental Kanban delta. Leave the queue timestamp alone: it decides whether a
+            // finished task is still in the 7-day list, and an old finished task must not come back on a rename.
             conn.execute("UPDATE db_work_cards SET updated_at = MAX(updated_at, ?2) WHERE board_id = ?1", params![board.id, now_ms])?;
         }
         Ok(find(&conn, &board.id, now_ms)?.ok_or(StoreError::NotFound)?)
