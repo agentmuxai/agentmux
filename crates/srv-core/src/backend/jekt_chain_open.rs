@@ -30,7 +30,7 @@ struct Ties(Vec<Known>);
 
 impl Ties {
     fn load(sender: Option<QuoteTie<'_>>) -> Ties {
-        let mut all: Vec<Known> = sender.into_iter().map(|t| Known { key: t.key, person: t.person.map(str::to_string) }).collect();
+        let mut known = Vec::new();
         let pairings = crate::backend::storage::wan_identity::global().and_then(|w| w.lan_pairings_list().ok()).unwrap_or_default();
         for p in pairings {
             let Some(key) = agentmux_common::jekt_sign::decode_public_key_b64(&p.public_key) else { continue };
@@ -38,8 +38,20 @@ impl Ties {
                 Relation::Own => None,
                 Relation::Other => Some(p.person_id),
             };
-            all.push(Known { key, person });
+            known.push(Known { key, person });
         }
+        let own = crate::backend::storage::wan_identity::global()
+            .and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok())
+            .map(|me| ed25519_dalek::SigningKey::from_bytes(&me.private_key).verifying_key().to_bytes());
+        Ties::with(sender, known, own)
+    }
+
+    /// The sender of the envelope, the installs paired with this one, and this install itself: a chain that went out and came back
+    /// has its own words at the root and its own links in it.
+    fn with(sender: Option<QuoteTie<'_>>, paired: Vec<Known>, own: Option<[u8; 32]>) -> Ties {
+        let mut all: Vec<Known> = sender.into_iter().map(|t| Known { key: t.key, person: t.person.map(str::to_string) }).collect();
+        all.extend(paired);
+        all.extend(own.map(|key| Known { key, person: None }));
         Ties(all)
     }
 

@@ -111,3 +111,16 @@ fn a_chain_that_was_altered_in_flight_is_broken_and_shows_no_words() {
     // The envelope's own signature no longer holds either: the chain is inside it.
     assert!(matches!(open(&format!("{}{value}", jekt_v2::PREFIX)), Inbound::Refused(_)));
 }
+
+#[test]
+fn this_installs_own_key_attests_a_root_it_signed_and_knows_the_links_it_made() {
+    let own = instance_key().verifying_key().to_bytes();
+    let quote = person_quote(NOW - 600);
+    // A chain that went out to another machine and came back: nothing but the sender and this install is known.
+    let other = [77u8; 32];
+    let without = Ties::with(Some(QuoteTie { key: other, person: None }), Vec::new(), None);
+    assert!(without.root_key(&quote).is_none() && !without.knows(&instance_id()));
+    let with = Ties::with(Some(QuoteTie { key: other, person: None }), Vec::new(), Some(own));
+    assert_eq!(with.root_key(&quote).map(|k| k.to_bytes()), Some(own));
+    assert!(with.knows(&instance_id()));
+}
