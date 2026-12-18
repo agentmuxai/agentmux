@@ -15,7 +15,7 @@ import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } fr
 
 import { settingsAtom } from "@/app/store/global";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
-import { gatewayNotice, OTHER_GATEWAY_STATE } from "@/app/view/accounts/muxbus-gateway";
+import { gatewayNotice, isOffProduction, OTHER_GATEWAY_STATE } from "@/app/view/accounts/muxbus-gateway";
 import { connectivity, connectivityCoversMuxbus } from "@/store/connectivity";
 import { muxbusDelivery, muxbusIndicator } from "@/store/muxbus-delivery";
 import { t } from "@/app/i18n/i18n";
@@ -64,6 +64,7 @@ export function MuxBusIndicator(): JSX.Element {
             tip: [ind?.tip, gateway?.tip].filter(Boolean).join(" "),
             tone: ind?.tone ?? (gateway?.warn ? "warn" : undefined),
             signIn: ind?.signIn ?? false,
+            staging: isOffProduction(status?.gateway),
         };
     };
     const signIn = () => {
@@ -80,6 +81,7 @@ export function MuxBusIndicator(): JSX.Element {
                         clickable: ind().signIn,
                         "status-muxbus--warn": ind().tone === "warn",
                         "status-muxbus--error": ind().tone === "error",
+                        "status-muxbus--staging": ind().staging,
                     }}
                     role={ind().signIn ? "button" : "status"}
                     tabIndex={ind().signIn ? 0 : undefined}

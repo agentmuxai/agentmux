@@ -44,8 +44,11 @@ describe("MuxBusIndicator", () => {
         const item = screen.getByRole("status");
         expect(item.textContent).toContain("Cloud: staging");
         expect(item.getAttribute("data-tip")).toContain("https://muxbus.staging.agentmux.ai");
+        expect(item.classList.contains("status-muxbus--staging"), "a gateway that is not production is the yellow pill").toBe(true);
         fireEvent.click(item);
         expect(connect).not.toHaveBeenCalled();
+        setGatewayStatus({ label: "production", base: "https://muxbus.agentmux.ai", source: "default", pendingRestart: true });
+        expect(screen.getByRole("status").classList.contains("status-muxbus--staging"), "production's pill stays as it is").toBe(false);
     });
 
     it("asks srv for the gateway on mount whatever the delivery state is, and again when the setting changes", async () => {
