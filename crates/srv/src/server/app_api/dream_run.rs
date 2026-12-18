@@ -427,7 +427,10 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
     if !trusted.problems.is_empty() {
         tracing::warn!(dream = %dream.id, problems = ?trusted.problems, "move-in dream: some sessions could not be read");
     }
-    ScopedSessions::Sessions(trusted.sources)
+    // A follow-up pass for the same job carries a cursor: it reads the older sources the previous pass
+    // omitted, not the newest text again (§10.3).
+    let sources = move_in_dream::before_window(trusted.sources, scope.before_source.as_deref());
+    ScopedSessions::Sessions(sources)
 }
 
 /// One pass over `files` and `sessions`: resolves the agent's account, builds the pass and the second check, runs it

@@ -60,6 +60,12 @@ pub struct Scope {
     pub agent_id: String,
     pub private: bool,
     pub sessions: Vec<StoredSession>,
+    /// Cursor into the scope's trusted sources (oldest first): when set, a pass reads only the sources older
+    /// than this one (named `session:line`). The last applied pass read this source and everything newer, so
+    /// the next pass works off what was omitted instead of reading the newest text again (§10.3). Absent
+    /// (a scope written before the cursor existed, or none applied yet) reads the whole scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_source: Option<String>,
 }
 
 /// A route's price, in dollars per million tokens.
@@ -188,6 +194,7 @@ pub fn scope_of(plan_id: &str, job: &Job) -> Scope {
         agent_id: job.agent_id.clone(),
         private: job.private,
         sessions: job.sessions.clone(),
+        before_source: None,
     }
 }
 
@@ -318,6 +325,33 @@ pub fn read_trusted(fs: &FileStore, scope: &Scope) -> TrustedText {
     out
 }
 
+/// The cursor an applied pass leaves for the next one, from its recorded read set and caps lines: the oldest
+/// session source it read (read-set rows are the memory files first, then the sessions kept, oldest first),
+/// and whether it read its whole window — no `session omitted` line — so nothing older remains unread. A
+/// source the prompt cut counts as read: its newest end was read, and including it whole again would cut it
+/// the same way instead of advancing (§10.3). Derived at queue time from the job's latest *applied* pass, so
+/// a rejected or failed pass's text is dreamed from again.
+pub fn cursor_after_pass(read_rows: &[Value], caps_hit: &[String]) -> (Option<String>, bool) {
+    let cursor = read_rows
+        .iter()
+        .find(|row| matches!(row.get("kind").and_then(Value::as_str), Some(label::PERSON | label::AGENT)))
+        .and_then(|row| row.get("name").and_then(Value::as_str))
+        .map(str::to_string);
+    let omitted = caps_hit.iter().any(|hit| hit.starts_with("session omitted:"));
+    let exhausted = cursor.is_some() && !omitted;
+    (cursor, exhausted)
+}
+
+/// The window a pass with cursor `before` reads: the sources older than `before`, oldest first. Without a
+/// cursor — or when the cursor source is no longer in the list — the whole scope is read, as before.
+pub fn before_window(sources: Vec<Source>, before: Option<&str>) -> Vec<Source> {
+    let Some(before) = before else { return sources };
+    match sources.iter().position(|s| s.name == before) {
+        Some(index) => sources.into_iter().take(index).collect(),
+        None => sources,
+    }
+}
+
 /// Tokens at a rate in tenths of a byte.
 fn tokens_at(bytes: u64, rate_tenths: u64) -> u64 {
     (bytes * 10).div_ceil(rate_tenths.max(1))
@@ -403,6 +437,7 @@ fn job_for(
         agent_id: agent.definition_id.clone(),
         private,
         sessions: sessions.clone(),
+        before_source: None,
     };
     let trusted = read_trusted(fs, &scope);
     let estimate = estimate(&trusted, agent.sessions.len(), price, max_input_tokens);
@@ -491,6 +526,7 @@ mod tests {
             agent_id: "def-1".into(),
             private: false,
             sessions: vec![StoredSession { tool: "claude_code".into(), session_id: "s1".into(), zone: zone.into(), name: name.into() }],
+            before_source: None,
         };
         let trusted = read_trusted(&fs, &scope);
         assert_eq!(trusted.sessions_found, 1);
@@ -515,6 +551,7 @@ mod tests {
             agent_id: "def-1".into(),
             private: false,
             sessions: stored,
+            before_source: None,
         };
         let trusted = read_trusted(&fs, &scope);
         assert_eq!((trusted.messages, trusted.sessions_found), (0, 0));
@@ -659,5 +696,77 @@ mod tests {
         assert!(state.jobs[0].private);
         assert_eq!(state.jobs[0].estimate.sessions_found, 1);
         assert_eq!((state.jobs[0].estimate.cost_low_usd, state.jobs[0].estimate.cost_high_usd), (None, None));
+    }
+
+    fn source(name: &str, text: &str) -> Source {
+        Source { label: label::PERSON, name: name.into(), text: text.into() }
+    }
+
+    fn read_row(kind: &str, name: &str) -> Value {
+        serde_json::json!({ "kind": kind, "name": name, "bytes": 1 })
+    }
+
+    #[test]
+    fn the_cursor_is_the_oldest_session_source_the_last_pass_read() {
+        // Read-set rows: the memory files first, then the sessions the pass kept, oldest first.
+        let rows = vec![
+            read_row("memory", "notes.md"),
+            read_row("person", "s:4"),
+            read_row("agent", "s:5"),
+            read_row("person", "s:6"),
+        ];
+        let (cursor, exhausted) = cursor_after_pass(&rows, &["session omitted: s:3".to_string()]);
+        assert_eq!(cursor.as_deref(), Some("s:4"));
+        assert!(!exhausted, "an omitted source is still unread");
+        // No omission: the pass read its whole window (a cut source counts as read, its newest end was read).
+        let (cursor, exhausted) = cursor_after_pass(&rows, &["session cut: s:4 (oldest part left out)".to_string()]);
+        assert_eq!(cursor.as_deref(), Some("s:4"));
+        assert!(exhausted, "nothing older remains unread");
+        // A pass that read no session text leaves no cursor.
+        let (cursor, exhausted) = cursor_after_pass(&[read_row("memory", "notes.md")], &[]);
+        assert_eq!(cursor, None);
+        assert!(!exhausted);
+        // The window a cursor leaves: the sources older than it, oldest first; none or a gone cursor reads all.
+        let sources: Vec<Source> = (1..=6).map(|n| source(&format!("s:{n}"), "text")).collect();
+        let window = before_window(sources.clone(), Some("s:4"));
+        assert_eq!(window.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["s:1", "s:2", "s:3"]);
+        assert!(before_window(sources.clone(), Some("s:1")).is_empty(), "a cursor at the oldest source leaves an empty window");
+        assert_eq!(before_window(sources.clone(), None).len(), 6);
+        assert_eq!(before_window(sources, Some("gone:1")).len(), 6);
+    }
+
+    #[test]
+    fn a_second_pass_reads_the_older_text_the_first_pass_omitted() {
+        use crate::backend::memory::dream_prompt::{build, Caps, Input};
+        // More trusted text than one pass's session share can carry: eight long messages, oldest first.
+        let long = "x".repeat(4_000);
+        let sources: Vec<Source> = (1..=8).map(|n| source(&format!("s:{n}"), &long)).collect();
+        let caps = Caps { max_input_tokens: 6_000, session_share_pct: 100, ..Caps::default() };
+
+        let first_input = Input { dream_id: "d-test", memory_kind: "personal", files: &[], sessions: &sources, protected: &[] };
+        let first = build(&first_input, &caps).expect("the first pass builds");
+        let first_names: Vec<&str> = first.sources.iter().map(|s| s.name.as_str()).collect();
+        assert!(!first_names.is_empty() && first_names.len() < sources.len(), "the first pass omits some sources: {first_names:?}");
+        assert!(first.caps_hit.iter().any(|hit| hit.starts_with("session omitted")), "{:?}", first.caps_hit);
+
+        // The cursor is the oldest source the first pass read; the second pass reads only what is older.
+        let rows: Vec<Value> = first.sources.iter().map(|s| serde_json::json!({ "kind": s.label, "name": s.name })).collect();
+        let (cursor, exhausted) = cursor_after_pass(&rows, &first.caps_hit);
+        let cursor = cursor.expect("the first pass read a source");
+        assert!(!exhausted, "the first pass omitted older sources, so the history is not exhausted");
+        let window = before_window(sources.clone(), Some(&cursor));
+        assert!(!window.is_empty(), "older sources remain for the second pass");
+        let second_input = Input { dream_id: "d-test", memory_kind: "personal", files: &[], sessions: &window, protected: &[] };
+        let second = build(&second_input, &caps).expect("the second pass builds");
+        let second_names: Vec<&str> = second.sources.iter().map(|s| s.name.as_str()).collect();
+        assert!(!second_names.is_empty(), "the second pass reads the older text");
+        assert!(
+            second_names.iter().all(|name| !first_names.contains(name)),
+            "the second pass must not re-read the newest text: first {first_names:?}, second {second_names:?}"
+        );
+        assert!(
+            second_names.iter().all(|name| window.iter().any(|s| s.name == *name)),
+            "the second pass reads only the omitted window"
+        );
     }
 }
