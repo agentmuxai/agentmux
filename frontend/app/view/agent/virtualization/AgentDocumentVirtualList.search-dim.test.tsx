@@ -44,7 +44,7 @@ function setup() {
     const [matches, setMatches] = createSignal<ReadonlySet<string>>(new Set());
     const [dim, setDim] = createSignal(false);
     const [searched, setSearched] = createSignal("");
-    const paint: SearchPaint = { matches, searched, dim, currentId: () => null, reportUnseen: () => {} };
+    const paint: SearchPaint = { matches, searched, dim, currentId: () => null, currentOffset: () => -1, reportUnseen: () => {} };
     const viewState = createAgentViewState(nodes);
     const [docState] = createSignal(documentState());
     const utils = render(() => (

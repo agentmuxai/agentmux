@@ -15,6 +15,7 @@
 import { createEffect, onCleanup, untrack } from "solid-js";
 import { afterTwoFrames } from "../../../util/after-two-frames";
 import type { SearchPaint } from "./search-paint";
+import { countOccurrences } from "./transcript-index";
 
 export const HIGHLIGHT_ALL = "agent-search";
 export const HIGHLIGHT_CURRENT = "agent-search-current";
@@ -55,6 +56,28 @@ export function findRanges(root: HTMLElement, needle: string, limit: number = MA
     return ranges;
 }
 
+/** The range of the `occurrence`-th (0-based) match of `needle` under `root`, in the same text-node scan as `findRanges`. */
+export function findRangeAt(root: HTMLElement, needle: string, occurrence: number): Range | null {
+    if (!needle || occurrence < 0) return null;
+    let seen = 0;
+    const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = (node as Text).data;
+        const folded = text.toLowerCase();
+        if (folded.length !== text.length) continue;
+        for (let at = folded.indexOf(needle); at >= 0; at = folded.indexOf(needle, at + needle.length)) {
+            if (seen === occurrence) {
+                const range = root.ownerDocument.createRange();
+                range.setStart(node, at);
+                range.setEnd(node, at + needle.length);
+                return range;
+            }
+            seen++;
+        }
+    }
+    return null;
+}
+
 /** Paint `ranges` as the all-words or the current-row highlight; the returned function takes them back. */
 export function paintRanges(ranges: Range[], current: boolean): () => void {
     const reg = registry();
@@ -82,22 +105,40 @@ export interface RowDisclosureControls {
 }
 
 /**
- * Bring the current match in sight (the query found it in the row's text, which a shut tool or section does not
- * draw). When the row is the one the search is on and does not show the query, open it as the person would; the
- * row folds back when the search moves on. A match that is still not shown (a row that cannot be opened to it) is
- * said to the bar, which says so beside the count rather than leave the jump on nothing.
+ * Bring the current occurrence in sight (the query found it in the row's text, which a shut tool or section does not
+ * draw). When the row is the one the search is on and its visible text holds at most `currentOffset` occurrences of
+ * the query, open it as the person would; the row folds back when the search moves on. A match that is still not
+ * shown (a row that cannot be opened to it) is said to the bar, which says so beside the count rather than leave the
+ * jump on nothing.
  */
 export function createCurrentMatchReveal(root: () => HTMLElement | undefined, paint: SearchPaint, nodeId: () => string, row: RowDisclosureControls): void {
+    let opened = false;
+    /** Close the row the search opened, when it is no longer the row/query the search is on. */
+    const closeOpened = (): void => {
+        if (!opened) return;
+        opened = false;
+        if (untrack(row.isOpen)) untrack(row.toggle);
+    };
     createEffect(() => {
         const el = root();
         const needle = paint.searched();
         const id = nodeId();
+        const current = paint.currentId();
+        if (!opened) return;
+        if (el && needle && current === id) return;
+        closeOpened();
+    });
+    onCleanup(closeOpened);
+    createEffect(() => {
+        const el = root();
+        const needle = paint.searched();
+        const id = nodeId();
+        const offset = paint.currentOffset();
         if (!el || !needle || paint.currentId() !== id) return;
         let stale = false;
-        let opened = false;
         const check = (mayOpen: boolean): void => {
             if (stale) return;
-            if (shownText(el).includes(needle)) return paint.reportUnseen(id, false);
+            if (countOccurrences(shownText(el), needle) > offset) return paint.reportUnseen(id, false);
             // Read without tracking: opening the row changes the state this effect would otherwise be rerun by.
             if (mayOpen && untrack(row.canOpen) && !untrack(row.isOpen)) {
                 opened = true;
@@ -110,7 +151,6 @@ export function createCurrentMatchReveal(root: () => HTMLElement | undefined, pa
         onCleanup(() => {
             stale = true;
             paint.reportUnseen(id, false);
-            if (opened && untrack(row.isOpen)) untrack(row.toggle);
         });
     });
 }
