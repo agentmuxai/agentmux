@@ -319,7 +319,8 @@ fn versioned(mut v: Value) -> Value {
 }
 
 /// The tasks one `kanban.list` answers with: a finished page, a delta since a stamp, or the initial board; with the
-/// stamp, whether the answer is partial/a page, and whether older finished tasks can be paged in.
+/// stamp, whether the answer is partial/a page, whether older finished tasks can be paged in, and (for a delta) the
+/// current full-list task count so the client detects a deleted/purged row and resyncs.
 #[allow(clippy::too_many_arguments)]
 fn list_tasks(
     work: &crate::backend::storage::store::Store,
@@ -328,23 +329,27 @@ fn list_tasks(
     limit: usize,
     since: Option<i64>,
     finished_before: Option<i64>,
+    finished_before_id: Option<&str>,
     finished_limit: usize,
     now: i64,
-) -> Result<(Vec<BoardTask>, i64, bool, bool, Option<bool>), String> {
+) -> Result<(Vec<BoardTask>, i64, bool, bool, Option<bool>, Option<i64>), String> {
     if let Some(before) = finished_before {
-        let (rows, more) = work.work_board_finished_before(scope_id, before, finished_limit, now).map_err(|e| e.to_string())?;
-        return Ok((rows, work.work_board_stamp().unwrap_or(0), true, true, Some(more)));
+        let (rows, more) = work
+            .work_board_finished_before(scope_id, before, finished_before_id, finished_limit, now)
+            .map_err(|e| e.to_string())?;
+        return Ok((rows, work.work_board_stamp().unwrap_or(0), true, true, Some(more), None));
     }
     if let Some(since_ms) = since {
         let (rows, stamp) = work
             .work_board_list_since_in(scope_id, cutoff, since_ms, limit, now)
             .map_err(|e| e.to_string())?;
-        return Ok((rows, stamp, true, false, None));
+        let total = work.work_board_count_in(scope_id, cutoff, limit).ok();
+        return Ok((rows, stamp, true, false, None, total));
     }
     let stamp = work.work_board_stamp().unwrap_or(0);
     let rows = work.work_board_list_in(scope_id, cutoff, limit, now).map_err(|e| e.to_string())?;
     let more = work.work_board_has_finished_before(scope_id, cutoff).unwrap_or(false);
-    Ok((rows, stamp, false, false, Some(more)))
+    Ok((rows, stamp, false, false, Some(more), None))
 }
 
 async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
@@ -355,6 +360,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     // than `finished_before`, newest first. Without either: the initial board (open tasks + the finished window).
     let since = data.get("since").and_then(Value::as_i64).filter(|s| *s > 0);
     let finished_before = data.get("finished_before").and_then(Value::as_i64);
+    let finished_before_id = data.get("finished_before_id").and_then(Value::as_str).map(str::to_string);
     let finished_limit = data.get("finished_limit").and_then(Value::as_u64).map(|n| n.clamp(1, 200) as usize).unwrap_or(50);
     // The board is in the work store; an agent's accounts (below) are in the identity store.
     let (work, identity) = (state.work_store.clone(), state.identity_store.clone());
@@ -371,8 +377,17 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         let limit = if scope.is_some() { LIST_LIMIT } else { LIST_LIMIT * boards.len().clamp(1, 8) };
         let cutoff = now - FINISHED_WINDOW_MS;
         let scope_id = scope.as_ref().map(|b| b.id.as_str());
-        let (mut tasks, stamp, partial, page, finished_more) =
-            list_tasks(&work, scope_id, cutoff, limit, since, finished_before, finished_limit, now)?;
+        let (mut tasks, stamp, partial, page, finished_more, task_total) = list_tasks(
+            &work,
+            scope_id,
+            cutoff,
+            limit,
+            since,
+            finished_before,
+            finished_before_id.as_deref(),
+            finished_limit,
+            now,
+        )?;
         for t in &mut tasks {
             fill_media_paths(t);
         }
@@ -426,7 +441,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
             "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(&work, b)).collect::<Vec<_>>(), "board": scope.as_ref().map(|b| b.slug.clone()).unwrap_or_else(|| "all".into()),
             "default_board": default_board,
             "partial": partial, "page": if page { Some("finished") } else { None },
-            "finished_more": finished_more,
+            "finished_more": finished_more, "task_total": task_total,
         })))
     })
     .await
@@ -971,6 +986,7 @@ mod tests {
         let ids: Vec<&str> = delta["tasks"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
         assert!(ids.contains(&a.as_str()), "the changed task is in the delta: {ids:?}");
         assert!(!ids.contains(&b.as_str()), "an unchanged task is not: {ids:?}");
+        assert_eq!(delta["task_total"].as_i64(), Some(2));
         assert!(delta["stamp"].as_i64().unwrap() > 1_000);
     }
 

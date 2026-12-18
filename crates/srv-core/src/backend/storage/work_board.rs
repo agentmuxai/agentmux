@@ -475,12 +475,15 @@ impl Store {
         Ok((out, q.max(c)))
     }
 
-    /// Finished tasks (done, cancelled, failed) last changed before `before_ms`, newest first, at most `limit`; the
-    /// bool says whether older finished tasks remain after this page.
+    /// Finished tasks (done, cancelled, failed) last changed before the `(before_ms, before_id)` cursor (or before
+    /// `before_ms` when no id is given), newest first, at most `limit`; the bool says whether older finished tasks
+    /// remain after this page. The tie-breaker on `id` means rows sharing one millisecond are paged, never skipped.
+    #[allow(clippy::too_many_arguments)]
     pub fn work_board_finished_before(
         &self,
         board_id: Option<&str>,
         before_ms: i64,
+        before_id: Option<&str>,
         limit: usize,
         now_ms: i64,
     ) -> Result<(Vec<BoardTask>, bool), StoreError> {
@@ -493,25 +496,39 @@ impl Store {
         for id in &missing {
             ensure_card(&conn, id, now_ms)?;
         }
+        let cursor = match before_id {
+            Some(_) => "q.updated_at < ?1 OR (q.updated_at = ?1 AND q.id < ?4)",
+            None => "q.updated_at < ?1",
+        };
         let sql = format!(
             "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
               WHERE q.state IN ('{done}', '{cancelled}', '{failed}')
-                AND q.updated_at < ?1
+                AND ({cursor})
                 AND (?3 = '' OR c.board_id = ?3)
-              ORDER BY q.updated_at DESC
+              ORDER BY q.updated_at DESC, q.id DESC
               LIMIT ?2",
             q = q_cols(),
+            cursor = cursor,
             done = work_state::DONE,
             cancelled = work_state::CANCELLED,
             failed = work_state::FAILED,
         );
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params![before_ms, (limit + 1) as i64, board_id.unwrap_or("")], |r| {
-            Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
-        })?;
         let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
+        if let Some(before_id) = before_id {
+            let rows = stmt.query_map(params![before_ms, (limit + 1) as i64, board_id.unwrap_or(""), before_id], |r| {
+                Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
+            })?;
+            for r in rows {
+                out.push(r?);
+            }
+        } else {
+            let rows = stmt.query_map(params![before_ms, (limit + 1) as i64, board_id.unwrap_or("")], |r| {
+                Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
+            })?;
+            for r in rows {
+                out.push(r?);
+            }
         }
         let more = out.len() > limit;
         out.truncate(limit);
@@ -522,6 +539,25 @@ impl Store {
         super::work_media::attach_media(&conn, &mut out)?;
         super::work_spend::attach_tokens(&conn, &mut out)?;
         Ok((out, more))
+    }
+
+    /// How many tasks the full list shows (the same rows and limit as `work_board_list_in`), for a delta's client to
+    /// notice a purged/deleted task and resync the board.
+    pub fn work_board_count_in(&self, board_id: Option<&str>, finished_since_ms: i64, limit: usize) -> Result<i64, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = format!(
+            "SELECT COUNT(*) FROM (
+                SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+                 WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
+                   AND (?3 = '' OR c.board_id = ?3)
+                 LIMIT ?2
+             )",
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let n: i64 = conn.query_row(&sql, params![finished_since_ms, limit as i64, board_id.unwrap_or("")], |r| r.get(0))?;
+        Ok(n)
     }
 
     /// Whether any finished task last changed before `before_ms` (for the "show older" control).

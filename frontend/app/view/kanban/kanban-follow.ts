@@ -86,8 +86,19 @@ async function read(): Promise<void> {
     lastStart = Date.now();
     try {
         const since = latest?.stamp ?? 0;
-        const answer = await RpcApi.KanbanListCommand(TabRpcClient, since > 0 ? { board: "all", since } : { board: "all" });
-        const board = latest && answer.partial ? mergeBoard(latest, answer) : answer;
+        let answer = await RpcApi.KanbanListCommand(TabRpcClient, since > 0 ? { board: "all", since } : { board: "all" });
+        let board = latest && answer.partial ? mergeBoard(latest, answer) : answer;
+        // A delta cannot name a purged task: when the merged count differs from srv's full count, resync once.
+        if (
+            latest &&
+            answer.partial &&
+            answer.page == null &&
+            answer.task_total != null &&
+            board.tasks.length !== answer.task_total
+        ) {
+            answer = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all" });
+            board = answer;
+        }
         latest = board;
         setFinishedMore(board.finished_more === true);
         publishBoardTasks(board);
@@ -152,14 +163,21 @@ export const hasOlderFinished = finishedMore;
 export async function loadOlderFinished(limit = 50): Promise<void> {
     if (!latest || loadingOlder) return;
     const finished = latest.tasks.filter((t) => isFinishedState(t.state));
-    const oldest = finished.reduce((min, t) => Math.min(min, t.updated_at), Number.POSITIVE_INFINITY);
-    const before = Number.isFinite(oldest) ? oldest : latest.now - 7 * 24 * 60 * 60 * 1000;
+    // Page order is (updated_at DESC, id DESC): the cursor is the lowest such pair held, so tasks sharing a
+    // millisecond are still paged exactly once.
+    const oldest = finished.reduce<KanbanTask | null>((min, t) => {
+        if (!min) return t;
+        if (t.updated_at !== min.updated_at) return t.updated_at < min.updated_at ? t : min;
+        return t.id < min.id ? t : min;
+    }, null);
+    const before = oldest ? oldest.updated_at : latest.now - 7 * 24 * 60 * 60 * 1000;
     loadingOlder = true;
     try {
         const answer = await RpcApi.KanbanListCommand(TabRpcClient, {
             board: "all",
             finished_before: before,
             finished_limit: limit,
+            ...(oldest ? { finished_before_id: oldest.id } : {}),
         });
         if (!latest) return;
         const board = answer.partial ? mergeBoard(latest, answer) : answer;

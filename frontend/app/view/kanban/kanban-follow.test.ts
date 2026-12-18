@@ -302,7 +302,7 @@ describe("the one follower of the board", () => {
         } as unknown as KanbanBoard;
         const delta = {
             tasks: [{ id: "a", title: "A2", state: "open", updated_at: 20, v: "2" }],
-            agents: [], stamp: 20, now: 200, partial: true, finished_more: null,
+            agents: [], stamp: 20, now: 200, partial: true, finished_more: null, task_total: 2,
         } as unknown as KanbanBoard;
         h.list.mockResolvedValueOnce(first).mockResolvedValueOnce(delta);
         const seen: KanbanBoard[] = [];
@@ -336,12 +336,43 @@ describe("the one follower of the board", () => {
         await settle();
         expect(hasOlderFinished()).toBe(true);
         await loadOlderFinished(25);
-        expect(h.list).toHaveBeenNthCalledWith(2, {}, { board: "all", finished_before: 100, finished_limit: 25 });
+        expect(h.list).toHaveBeenNthCalledWith(2, {}, {
+            board: "all",
+            finished_before: 100,
+            finished_before_id: "new",
+            finished_limit: 25,
+        });
         const board = seen[seen.length - 1];
         expect(board.stamp).toBe(100);
         expect(board.tasks.map((t) => t.id).sort()).toEqual(["new", "old", "open"]);
         expect(board.finished_more).toBe(false);
         expect(hasOlderFinished()).toBe(false);
+        stop();
+    });
+
+    it("resyncs with a full read when a delta's task_total shows a task was deleted", async () => {
+        const first = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }, { id: "b", title: "B", state: "open", updated_at: 9, v: "1" }],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [], stamp: 20, now: 200, partial: true, finished_more: null, task_total: 1,
+        } as unknown as KanbanBoard;
+        const full = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }],
+            agents: [], stamp: 20, now: 200,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(first).mockResolvedValueOnce(delta).mockResolvedValueOnce(full);
+        const seen: KanbanBoard[] = [];
+        const stop = followBoard({ onBoard: (b) => seen.push(b) });
+        await settle();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + MIN_GAP_MS);
+        await settle();
+        expect(h.list).toHaveBeenNthCalledWith(2, {}, { board: "all", since: 10 });
+        expect(h.list).toHaveBeenNthCalledWith(3, {}, { board: "all" });
+        expect(seen[seen.length - 1].tasks.map((t) => t.id)).toEqual(["a"]);
         stop();
     });
 

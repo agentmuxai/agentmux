@@ -332,6 +332,9 @@ export interface KanbanBoard {
     page?: "finished" | null;
     /** Whether older finished tasks remain to page (full list: older than the live window; page: after this page). */
     finished_more?: boolean | null;
+    /** Number of tasks the full list holds now (on a delta); a mismatch after merging means a task was deleted and
+     *  the follower must do a full read to drop it. */
+    task_total?: number | null;
 }
 
 export interface KanbanEvent {
