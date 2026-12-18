@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
-use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION};
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
@@ -90,7 +90,7 @@ fn dacl_text(path: &Path) -> Option<String> {
         GetNamedSecurityInfoW(
             wide.as_ptr(),
             SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -107,7 +107,7 @@ fn dacl_text(path: &Path) -> Option<String> {
         let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
             descriptor,
             SDDL_REVISION_1,
-            DACL_SECURITY_INFORMATION,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
             &mut text,
             std::ptr::null_mut(),
         );
@@ -123,9 +123,9 @@ fn dacl_text(path: &Path) -> Option<String> {
     }
 }
 
-/// Whether `dir` can be trusted with key files: its access list is the system's and the administrators' alone.
+/// Whether `dir` can be trusted with key files: the system or the administrators own it and its access list is theirs alone.
 pub fn folder_is_locked_down(dir: &Path) -> bool {
-    dacl_text(dir).is_some_and(|sddl| crate::acl::dacl_is_locked_down(&sddl))
+    dacl_text(dir).is_some_and(|sddl| crate::acl::is_locked_down(&sddl))
 }
 
 #[cfg(test)]

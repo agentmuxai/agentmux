@@ -12,11 +12,19 @@ agentmux-common = { path = "../common" }
 
 [target.'cfg(windows)'.dependencies]
 # DPAPI and the key folder's access list. 0.59 is the version the server and the launcher already put in the lockfile.
+# The service control code the server already uses.
+windows-service = "0.8"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
 ] }
 
 [dev-dependencies]
