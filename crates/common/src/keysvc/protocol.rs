@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 /// The pipe the service listens on.
 pub const PIPE_NAME: &str = r"\\.\pipe\agentmux-vault-key";
+/// The rights a program opens the pipe with: the ones the service's access list gives every signed-in user. Generic write
+/// is not among them, because it includes the right to make another instance of the pipe, which the list withholds.
+pub const CLIENT_ACCESS: u32 = 0x0012_019b;
 /// The one account the service keeps in version 1: every other secret is sealed with the Vault key.
 pub const ACCOUNT: &str = "vault-key";
 /// The most a frame's payload can be.
