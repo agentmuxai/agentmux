@@ -251,7 +251,7 @@ pub(crate) fn set_window_owner(id: &str, owner: &str) -> bool {
 pub(crate) fn all_windows() -> Vec<(String, PopupWindow)> {
     let g = windows().lock().unwrap_or_else(|p| p.into_inner());
     let mut out: Vec<_> = g.1.iter().map(|(id, w)| (id.clone(), w.clone())).collect();
-    out.sort_by_key(|(_, w)| w.1.seq);
+    out.sort_by_key(|(_, w)| w.seq);
     out
 }
 
