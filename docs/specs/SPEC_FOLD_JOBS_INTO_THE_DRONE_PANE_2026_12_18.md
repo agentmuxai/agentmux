@@ -4,7 +4,7 @@
 **Date:** 2026-12-18
 **Author:** Sevi
 **Written against:** `origin/main` 9218778b199e63cdd0f8120acc45e8d93672477a, by reading the code and the docs; nothing was run.
-**Changes:** `SPEC_JOBS_AND_TEMPLATES_2026_10_24.md` (section 3.3, the Jobs tab: the pane becomes the Drone pane's Jobs section; its status line is updated in the build PR). The operator's wording, 2026-12-18 ~00:43Z: "merge jobs and drones, so there would just be a drone pane". This is their freeze exception.
+**Changes:** `SPEC_JOBS_AND_TEMPLATES_2026_10_24.md` (section 3.3, the Jobs tab: the pane becomes the Drone pane's Jobs section; its status line is updated in the build PR). This is the operator's freeze exception: jobs and drones become one pane.
 **Neighbours:** `SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md` (places, sections, aliases, the registry), `SPEC_FOLD_REVIEWS_INTO_THE_KANBAN_2026_11_22.md` (the same kind of fold, done before), `SPEC_DRONE_AGENT_FIRST_2026_12_05.md` (the Drone pane's cards and builder), `SPEC_PANE_MODALS_NOT_WINDOW_MODALS_2026_11_02.md`, `docs/reports/REPORT_PANE_ZOOM_COVERAGE_2026_10_22.md`.
 
 ## 1. Requirement

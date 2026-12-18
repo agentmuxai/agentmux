@@ -313,6 +313,18 @@ describe("WardenJobsManager", () => {
         await waitFor(() => expect(screen.getByText("No reporter is pinned.")).toBeInTheDocument());
     });
 
+    it("refreshes the list before deciding a one-shot job request, so a job made while hidden is found", async () => {
+        rpc.list
+            .mockResolvedValueOnce(listOf([mkJob()]))
+            .mockResolvedValueOnce(listOf([mkJob(), mkJob({ id: "j-new", name: "New job", action: { kind: "message", name: "Builder" } })]));
+        rpc.runs.mockResolvedValue({ runs: [] });
+        const shown = vi.fn();
+        render(() => <WardenJobsManager visible jobRequest="j-new" onJobRequestShown={shown} />);
+        await waitFor(() => expect(rpc.runs).toHaveBeenCalledWith({ job_id: "j-new", limit: 50 }));
+        expect(screen.queryByText(/not on this computer any more/)).toBeNull();
+        await waitFor(() => expect(shown).toHaveBeenCalled());
+    });
+
     it("shows a refused pin with its reason", async () => {
         rpc.list.mockResolvedValue(listOf([mkJob()]));
         rpc.reporters.mockResolvedValue({ reporters: [] });

@@ -180,12 +180,14 @@ interface WardenJobsManagerProps {
     onJobRequestShown?: () => void;
 }
 
-/** Follows a pane's one-shot job request (`drone:job`): once the list is there, selects, scrolls to and marks that job,
- *  or says it is gone and leaves the list as it is; then the pane's meta is cleared. */
+/** Follows a pane's one-shot job request (`drone:job`): refreshes the list first (the view may have sat hidden on
+ *  Drones with an old one), then selects, scrolls to and marks that job, or says it is gone and leaves the list as
+ *  it is; then the pane's meta is cleared. */
 function installJobRequest(
     props: WardenJobsManagerProps,
     deps: {
         list: () => JobsListResult | null;
+        refresh: () => Promise<void>;
         rows: Map<string, HTMLTableRowElement>;
         select: (id: string) => void;
         mark: (id: string) => void;
@@ -195,24 +197,28 @@ function installJobRequest(
     let handled: string | null = null;
     createEffect(() => {
         const id = props.jobRequest ?? null;
-        const current = deps.list();
         if (!id) {
             handled = null;
             return;
         }
-        if (!current || handled === id) return;
+        if (handled === id) return;
         handled = id;
-        deps.note(null);
-        if (current.jobs.some((j) => j.id === id)) {
-            deps.select(id);
-            deps.mark(id);
-            const scroll = () => deps.rows.get(id)?.scrollIntoView?.({ block: "nearest" });
-            if (typeof requestAnimationFrame === "function") requestAnimationFrame(scroll);
-            else setTimeout(scroll, 0);
-        } else {
-            deps.note(t("jobs.manager.jobGone"));
-        }
-        props.onJobRequestShown?.();
+        void (async () => {
+            await deps.refresh();
+            if (props.jobRequest !== id) return;
+            const current = deps.list();
+            deps.note(null);
+            if (current?.jobs.some((j) => j.id === id)) {
+                deps.select(id);
+                deps.mark(id);
+                const scroll = () => deps.rows.get(id)?.scrollIntoView?.({ block: "nearest" });
+                if (typeof requestAnimationFrame === "function") requestAnimationFrame(scroll);
+                else setTimeout(scroll, 0);
+            } else {
+                deps.note(t("jobs.manager.jobGone"));
+            }
+            props.onJobRequestShown?.();
+        })();
     });
 }
 
@@ -253,7 +259,7 @@ export const WardenJobsManager = (props: WardenJobsManagerProps): JSX.Element =>
     };
     createEffect(() => props.onFailingCount?.(failingCount(jobs())));
 
-    installJobRequest(props, { list, rows: rowEls, select: setSelected, mark: setMarked, note: setNote });
+    installJobRequest(props, { list, refresh: () => model.refresh(), rows: rowEls, select: setSelected, mark: setMarked, note: setNote });
 
     return (
         <div class="warden-manager-body warden-jobs">
