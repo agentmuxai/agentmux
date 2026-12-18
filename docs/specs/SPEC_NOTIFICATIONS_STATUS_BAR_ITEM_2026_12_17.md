@@ -33,7 +33,7 @@ The operator asked for one more item in the status bar for notifications. It kee
 - `action` is a **durable action** or nothing (below). The toast's `debug` details are not kept.
 - `state` is `unread` or `read`.
 
-**Durable actions.** A toast's button today is a closure key and dies with the toast. A row keeps an action only if it can be described as data: `{ kind: "open-pane", blockId }`, `{ kind: "open-settings", page }`, `{ kind: "open-vault", filter }`, `{ kind: "open-url", url }` (a link the person can already click), `{ kind: "install-update" }`, `{ kind: "go-to-agent", agentId }`. The sender writes it next to the closure (`durableAction`), and the toast still uses the closure. A row's button is shown only while its target exists (the pane is open, the agent is registered); otherwise the row shows the words with no button. A toast whose button only makes sense at the moment (an Undo) keeps its words and no button. Appendix A marks which toasts can carry a durable action.
+**Durable actions.** A toast's button today is a closure key and dies with the toast. A row keeps an action only if it can be described as data: `{ kind: "open-pane", blockId }`, `{ kind: "open-settings", page }`, `{ kind: "open-vault", section }`, `{ kind: "open-url", url }` (a link the person can already click), `{ kind: "install-update" }`, `{ kind: "go-to-agent", agentId }`. The sender writes it next to the closure (`durableAction`), and the toast still uses the closure. A row's button is shown only while its target exists (the pane is open, the agent is registered); otherwise the row shows the words with no button. A toast whose button only makes sense at the moment (an Undo) keeps its words and no button. Appendix A marks which toasts can carry a durable action.
 
 **Where it is kept.** In srv, for the whole app, not in each window and not in memory: a row survives a restart and is the same in every window. A table of its own in the app's main store, no key and no sealing (a toast is plain words by rule, and a sender must never put a secret in one). **It stays on this computer:** it is not synced to another machine, not sent to a phone, a relay or an agent, and not part of a diagnostic copy unless the person copies a row's text. The cap is **200 rows and 30 days**, oldest first; trimming runs when a row is added. **Clear** deletes every row. A setting `notify:history` (default on) turns recording off; turning it off does not delete what is there.
 
@@ -119,7 +119,7 @@ Slices, each a PR with its tests, the first two with look checks on macOS and Li
 2. **The bell and the panel.** Item, badge, tiers, panel, filters, clear with its inline question, read rules, keyboard. Tests: the badge counts and caps, the read rules (X and action read, expiry unread), clear removes everything and nothing else, a narrow bar drops the bell last of the readouts, Esc and focus return.
 3. **Durable actions.** The type, the registry, the conversion of the toasts that can have one; a row's button hides when its target is gone.
 4. **The notice checks and the Vault review**, with the Vault's helpers and its "To review" section (the Vault's owner builds those; this slice waits for them).
-5. **The settings and the docs page.**
+5. **The Settings page and the docs page.** (The three settings, `notify:history`, `notify:notices` and `notify:notices:toast`, land with slice 4, which reads them; slice 5 gives them their controls in Settings and writes the page.)
 
 ## 10. Decisions for the operator (recommendation first)
 

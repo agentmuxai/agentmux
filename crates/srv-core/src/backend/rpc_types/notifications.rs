@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::backend::storage::notice_state::NoticeState;
 use crate::backend::storage::notification_history::Row;
 
 /// One kept toast. `message_params` and `action` are JSON text (`""` for none), written and read by the window.
@@ -104,4 +105,59 @@ pub struct NotificationsUnread {
     #[ts(type = "number")]
     pub unread: u32,
     pub worst: String,
+}
+
+/// What is kept for one kind of notice (§6): the subjects the person was told about, the subjects dismissed for good, and a snooze.
+/// Subjects are ids, never values.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct NoticeStateRow {
+    pub key: String,
+    pub told: Vec<String>,
+    pub dismissed: Vec<String>,
+    /// Hidden until this time, in milliseconds (0: none).
+    #[ts(type = "number")]
+    pub snooze_until_ms: i64,
+    /// Hidden while the app is still this version (empty: none).
+    pub snooze_version: String,
+}
+
+impl From<NoticeState> for NoticeStateRow {
+    fn from(s: NoticeState) -> Self {
+        NoticeStateRow { key: s.key, told: s.told, dismissed: s.dismissed, snooze_until_ms: s.snooze_until_ms, snooze_version: s.snooze_version }
+    }
+}
+
+/// The answer of `notifications.notices`: what is kept for every kind of notice.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct NoticesResult {
+    pub rows: Vec<NoticeStateRow>,
+}
+
+/// `notifications.notice_set`: `op` is `told` (the person was told about `subjects`), `snooze` (until `until_ms`, or while the app is
+/// `version`) or `dismiss` (never raise `subjects` again).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandNoticeSetData {
+    pub key: String,
+    pub op: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub subjects: Option<Vec<String>>,
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub until_ms: Option<i64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub version: Option<String>,
+}
+
+/// The answer of `notifications.notice_set`: what is kept now, and for `told`, how many subjects were not told before.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct NoticeSetResult {
+    pub rows: Vec<NoticeStateRow>,
+    #[ts(type = "number")]
+    pub fresh: u32,
 }

@@ -211,8 +211,21 @@ const syntaxStyle = HighlightStyle.define([
     { tag: tags.invalid, color: v("invalid") },
 ]);
 
-/** The editor's theme for a light or a dark app theme. */
-export const editorTheme = (light: boolean): Extension => [editorChromeTheme(!light), syntaxHighlighting(syntaxStyle)];
+const themeCache = new Map<boolean, Extension>();
+
+/**
+ * The editor's theme for a light or a dark app theme. Cached per polarity: CodeMirror injects a style module per
+ * `EditorView.theme` call, and the scoped theme token sheet follows the document's stylesheets, so one module per
+ * polarity is all the page needs.
+ */
+export const editorTheme = (light: boolean): Extension => {
+    let theme = themeCache.get(light);
+    if (!theme) {
+        theme = [editorChromeTheme(!light), syntaxHighlighting(syntaxStyle)];
+        themeCache.set(light, theme);
+    }
+    return theme;
+};
 
 /** Whether the app's theme is a light one (the marker app.tsx keeps on <html>). */
 export const isLightPolarity = (): boolean => document.documentElement.getAttribute("data-theme-polarity") === "light";

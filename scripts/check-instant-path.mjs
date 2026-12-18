@@ -29,6 +29,7 @@ export const FILES = [
     // The theme click (docs/specs/SPEC_INSTANT_THEME_SWITCH_2026_12_10.md §7): phase A writes the attributes and queues phase B; nothing reads, awaits or calls the host before the paint.
     "frontend/app/store/window-appearance.ts",
     "frontend/app/window/logo-menu-state.ts",
+    "frontend/app/themes/theme-token-scope.ts",
 ];
 
 /** What must not run before the paint, with how it reads in the report. */

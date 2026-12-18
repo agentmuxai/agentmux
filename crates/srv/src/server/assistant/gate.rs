@@ -59,7 +59,7 @@ pub(crate) fn ensure_board(state: &AppState, entry: &Entry) -> Result<bool, Stri
 /// The first task of a new board: it says what the board is, so the person who opens it and the assistant that lists it both
 /// learn how it works from the board itself.
 pub(crate) fn first_task(entry: &Entry) -> (String, String) {
-    let name = entry.name.trim();
+    let name = entry.label();
     (
         "Start here: how this board works".to_string(),
         format!(
@@ -86,7 +86,7 @@ pub(crate) async fn run(state: &AppState, entry: &Entry, tool: &str, args: &Valu
         // the person has said the board holds public work only.
         return Answer::refused(format!(
             "{} may work on public work only, and its board has not been marked as holding that. Nothing was shown. The person marks it in Connectors, Assistants, once every task on the board is fine to be public.",
-            entry.name.trim()
+            entry.label()
         ));
     }
     match tool {
