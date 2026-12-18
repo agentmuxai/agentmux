@@ -373,6 +373,8 @@ fn local_notice(state: &crate::state::AppState, pane: &str, url: &str, why: &str
 /// replay arrive as a popup again (`Asked::Popup`): a sign-in provider's popup then routes to its
 /// native window with its opener even without a gesture, exactly as a script's own OAuth popup
 /// does today. Only used for those asks (`popup_replay_native`); every other ask replays at srv.
+/// The task notes its own `(browser, url)` just before the `window.open` runs
+/// (`note_pending_replay`), so the router can tell this replay from a page's own call.
 wrap_task! {
     struct DeferredOpenPopupTask {
         browser: Browser,
@@ -383,11 +385,35 @@ wrap_task! {
         fn execute(&self) {
             let browser = self.browser.clone();
             if let Some(frame) = browser.main_frame() {
+                note_pending_replay(browser.identifier(), &self.url);
                 let code = format!("window.open({}, \"_blank\", \"popup\");", serde_json::to_string(&self.url).unwrap_or_else(|_| "\"\"".to_string()));
                 frame.execute_java_script(Some(&CefString::from(code.as_str())), Some(&CefString::from("")), 0);
             }
         }
     }
+}
+
+/// The host's replays in flight, by the opener browser that runs them and what they open: the
+/// mark that a `window.open` arriving right now is ours, not the page's. Noted just before the
+/// replay's JavaScript runs, taken once by the `on_before_popup` it causes, and forgotten after
+/// `REPLAY_MARKS_FOR` (a replay whose `window.open` never arrives leaves nothing behind).
+static PENDING_REPLAYS: Mutex<std::collections::HashMap<(i32, String), std::time::Instant>> = Mutex::new(std::collections::HashMap::new());
+const REPLAY_MARKS_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn note_pending_replay(browser_id: i32, url: &str) {
+    let now = std::time::Instant::now();
+    let mut marks = PENDING_REPLAYS.lock();
+    marks.retain(|_, noted| now.saturating_duration_since(*noted) < REPLAY_MARKS_FOR);
+    marks.insert((browser_id, url.to_string()), now);
+}
+
+/// Whether the popup `browser_id` is opening right now is a replay of ours, consuming the mark:
+/// a second `on_before_popup` for the same address is the page's own call and is unmarked.
+pub(super) fn take_pending_replay(browser_id: i32, url: &str) -> bool {
+    let now = std::time::Instant::now();
+    let mut marks = PENDING_REPLAYS.lock();
+    marks.retain(|_, noted| now.saturating_duration_since(*noted) < REPLAY_MARKS_FOR);
+    marks.remove(&(browser_id, url.to_string())).is_some()
 }
 
 /// How the page asked for a stopped popup, carried to its replay at srv.
@@ -400,13 +426,17 @@ fn replay_asked(asked: super::popup_route::Asked) -> &'static str {
 }
 
 /// Whether a stopped popup replays with the page's own `window.open` instead of as a pane at
-/// srv: only a sign-in provider's popup. It is the one ask a gesture-less replay still routes to
-/// a native window (with the popup features above it arrives as `Asked::Popup`, and `route`
-/// sends a sign-in popup there whatever the gesture), which keeps the opener a sign-in step
-/// reports back to. Every other ask replayed as JavaScript would arrive gesture-less and land
-/// in the system browser or the opener's own frame, so it goes to srv with its first gesture.
-pub(super) fn popup_replay_native(asked: super::popup_route::Asked, sign_in: bool) -> bool {
-    asked == super::popup_route::Asked::Popup && sign_in
+/// srv: a sign-in provider's popup, or a tab it asked for on a provider's host. Both are the asks
+/// a gesture-less replay still routes to a native window (with the popup features above they
+/// arrive as `Asked::Popup`, and `route` sends a sign-in popup there whatever the gesture, or a
+/// marked replay on a provider host), which keeps the opener a sign-in step reports back to: a
+/// pane has no opener, and the step never finishes. The replay is marked when it runs
+/// (`note_pending_replay`), so the router's provider-host arm sees only the host's own replay,
+/// never a page's gesture-less call. Every other ask replayed as JavaScript would arrive
+/// gesture-less and land in the system browser or the opener's own frame, so it goes to srv with
+/// its first gesture.
+pub(super) fn popup_replay_native(asked: super::popup_route::Asked, sign_in: bool, idp_host: bool) -> bool {
+    (asked == super::popup_route::Asked::Popup && sign_in) || (asked == super::popup_route::Asked::Tab && idp_host)
 }
 
 /// The `asked` srv's popup admission reads for a replayed popup: a window ask opens beside the
@@ -497,9 +527,10 @@ fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, t
 }
 
 /// Open a popup srv just allowed, as the page's own ask is answered now the
-/// site is on the pane's list. A sign-in provider's popup re-runs the page's
-/// `window.open` (with popup features, so it arrives as a popup again and
-/// keeps its native window and opener); every other ask goes through srv's
+/// site is on the pane's list. A sign-in provider's popup (or its tab on a
+/// provider's host) re-runs the page's `window.open`, marked as ours (with
+/// popup features, so it arrives as a popup again and keeps its native window
+/// and opener); every other ask goes through srv's
 /// popup admission with the gesture it first had, so it opens as a pane (a
 /// tab of the opener's pane, beside it for a window ask) owned by the
 /// opener's agent, like one that was never stopped. Runs on the report
@@ -617,13 +648,24 @@ mod tests {
         let opener_url = "https://support.example.com/case";
         assert!(agentmux_common::popup_rules::decide(url, opener_url, true, true, 0).is_ok(), "with its gesture, srv admits it as a pane");
         assert!(agentmux_common::popup_rules::decide(url, opener_url, false, true, 0).is_err(), "gesture-less, every route refuses it");
-        // Only a sign-in provider's popup replays as JavaScript, where the router sends it to a
-        // native window with no gesture at all; a sign-in tab or window ask is a pane either way.
-        assert!(popup_replay_native(Asked::Popup, true), "a sign-in popup keeps its native window and opener");
-        assert!(!popup_replay_native(Asked::Popup, false), "an ordinary popup goes to srv as a pane");
-        assert!(!popup_replay_native(Asked::Tab, true), "a sign-in tab is a pane, as it was before");
-        assert!(!popup_replay_native(Asked::Window, true), "a sign-in window is a pane beside the opener");
+        // Only a sign-in provider's popup, or a tab on a provider's host, replays as JavaScript,
+        // where the router sends it to a native window with no gesture at all (the replay's own
+        // mark is what lets a tab keep its opener); a window ask is a pane beside the opener either way.
+        assert!(popup_replay_native(Asked::Popup, true, true), "a sign-in popup keeps its native window and opener");
+        assert!(!popup_replay_native(Asked::Popup, false, true), "an ordinary popup goes to srv as a pane, provider host or not");
+        assert!(popup_replay_native(Asked::Tab, false, true), "a stopped tab on a provider's host replays to its native window");
+        assert!(!popup_replay_native(Asked::Tab, true, false), "a tab off a provider's host is a pane, sign-in shape or not");
+        assert!(!popup_replay_native(Asked::Window, true, true), "a sign-in window is a pane beside the opener");
     }
+    #[test]
+    fn a_replay_mark_is_taken_once_by_the_browser_and_address_it_was_noted_for() {
+        note_pending_replay(4242, "https://accounts.google.com/ServiceLogin?service=youtube");
+        assert!(!take_pending_replay(4242, "https://accounts.google.com/other"), "another address is not the replay");
+        assert!(!take_pending_replay(9999, "https://accounts.google.com/ServiceLogin?service=youtube"), "another browser is not the replay");
+        assert!(take_pending_replay(4242, "https://accounts.google.com/ServiceLogin?service=youtube"), "the replay's own ask takes the mark");
+        assert!(!take_pending_replay(4242, "https://accounts.google.com/ServiceLogin?service=youtube"), "a second ask for the same address is the page's own");
+    }
+
     #[test]
     fn a_frames_site_is_asked_about_once_per_pane_and_one_at_a_time() {
         let limits = SiteLimits::default();
