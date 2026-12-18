@@ -11,7 +11,7 @@
 
 use rusqlite::{params, OptionalExtension};
 
-use super::job_runs::{reason, row_to_run, state, JobRun, COLS};
+use super::job_runs::{insert_run_row, reason, row_to_run, state, JobRun, COLS};
 use super::store::Store;
 use super::StoreError;
 
@@ -173,7 +173,7 @@ impl Store {
         if slot_covered(&tx, &missed.job_id, slot, from_ms, until_ms)? {
             return Ok(false);
         }
-        insert(&tx, missed)?;
+        insert_run_row(&tx, missed)?;
         tx.commit()?;
         Ok(true)
     }
@@ -232,7 +232,7 @@ impl Store {
             withdraw_failure(&tx, &given_up.id)?;
             CloudStart::TookOverMissed
         } else {
-            insert(&tx, run)?;
+            insert_run_row(&tx, run)?;
             CloudStart::Opened
         };
         tx.commit()?;
@@ -270,7 +270,7 @@ impl Store {
         };
         let result = match existing {
             None => {
-                insert(&tx, run)?;
+                insert_run_row(&tx, run)?;
                 CloudFinish::Created
             }
             Some(row) if row.state == state::FINISHED => {
@@ -329,48 +329,4 @@ impl Store {
         tx.commit()?;
         Ok(Some(result))
     }
-}
-
-fn insert(conn: &rusqlite::Connection, run: &JobRun) -> Result<(), StoreError> {
-    conn.execute(
-        &format!(
-            "INSERT OR IGNORE INTO db_job_runs ({COLS}) VALUES \
-             (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32)"
-        ),
-        params![
-            run.id,
-            run.job_id,
-            run.job_source,
-            run.job_name,
-            run.template_id,
-            run.template_version,
-            run.trigger,
-            run.scheduled_for_ms,
-            run.triggered_by,
-            run.attempt,
-            run.state,
-            run.reason,
-            run.infra,
-            run.outcome,
-            run.summary,
-            run.target_agent_uid,
-            run.block_id,
-            run.turn_id,
-            run.account_id,
-            run.provider,
-            run.started_at_ms,
-            run.ended_at_ms,
-            run.cost_usd,
-            run.cost_known as i64,
-            run.cost_partial as i64,
-            run.output_tokens,
-            run.steps,
-            run.links.to_string(),
-            run.skip_count,
-            run.last_skip_at_ms,
-            run.reporter,
-            run.recorded_by,
-        ],
-    )?;
-    Ok(())
 }
