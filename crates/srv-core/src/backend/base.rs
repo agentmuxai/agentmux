@@ -18,7 +18,6 @@ pub const MUX_CONFIG_HOME_ENV: &str = "AGENTMUX_CONFIG_HOME";
 pub const MUX_DATA_HOME_ENV: &str = "AGENTMUX_DATA_HOME";
 pub const MUX_APP_PATH_ENV: &str = "AGENTMUX_APP_PATH";
 pub const MUX_DEV_ENV: &str = "AGENTMUX_DEV";
-pub const MUX_DEV_VITE_ENV: &str = "AGENTMUX_DEV_VITE";
 pub const MUX_JWT_TOKEN_ENV: &str = "AGENTMUX_JWT";
 pub const MUX_SWAP_TOKEN_ENV: &str = "AGENTMUX_SWAPTOKEN";
 
@@ -26,11 +25,8 @@ pub const MUX_SWAP_TOKEN_ENV: &str = "AGENTMUX_SWAPTOKEN";
 
 pub const MUX_LOCK_FILE: &str = "wave.lock";
 pub const DOMAIN_SOCKET_BASE_NAME: &str = "wave.sock";
-pub const REMOTE_DOMAIN_SOCKET_BASE_NAME: &str = "wave-remote.sock";
 pub const MUX_DB_DIR: &str = "db";
 pub const CONFIG_DIR: &str = "config";
-pub const REMOTE_MUX_HOME_DIR_NAME: &str = ".agentmux";
-pub const REMOTE_FULL_DOMAIN_SOCKET_PATH: &str = "~/.agentmux/wave-remote.sock";
 
 // ---- Version info (set at startup) ----
 

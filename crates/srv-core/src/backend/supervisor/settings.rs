@@ -326,12 +326,6 @@ thread_local! {
     static JUDGE_IN_TEST: std::cell::RefCell<Option<JudgeSettings>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Make [`JudgeSettings::current`] return `settings` for the calling test thread only.
-#[cfg(test)]
-pub fn set_judge_for_test(settings: JudgeSettings) {
-    JUDGE_IN_TEST.with(|c| *c.borrow_mut() = Some(settings));
-}
-
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static ENABLED_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };

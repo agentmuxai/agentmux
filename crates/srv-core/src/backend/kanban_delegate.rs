@@ -28,10 +28,6 @@ pub fn sensitive_quote() -> Refusal {
     refuse("sensitive_text", "The text looks like it holds a credential; it isn't stored.")
 }
 
-/// What the Kanban's Start message says when the task's text is another
-/// agent's, quoted (`app_api/kanban.rs` `start_text`).
-pub const RELAYED_START_MARK: &str = "wrote it down; here it is as they wrote it:";
-
 /// What a send-back message says when the reason is an agent's, quoted
 /// (`app_api/kanban.rs` `send_back_task`).
 pub const RELAYED_REASON_MARK: &str = "here is their reason as they wrote it:";

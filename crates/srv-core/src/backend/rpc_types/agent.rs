@@ -98,13 +98,6 @@ pub struct CommandAgentOutputData {
     pub max_lines: Option<usize>,
 }
 
-/// Request for agent.stream — subscribe to live output from an agent pane.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub struct CommandAgentStreamData {
-    pub block_id: String,
-}
-
 /// Response from agent.open.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]

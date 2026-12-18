@@ -19,8 +19,6 @@ use crate::backend::agent_runtime_state::AgentRuntimeState;
 
 /// A window that has not said anything for this long is gone: its person reads offline.
 pub const PERSON_TTL_MS: i64 = 3 * 60_000;
-/// A person with no input for this long is away (the window decides, and says so with `chat.setpresence`).
-pub const AWAY_AFTER_MS: i64 = 10 * 60_000;
 /// A typing hint from the same person in the same conversation closer than this to the last one is dropped.
 pub const TYPING_MIN_GAP_MS: i64 = 1_000;
 /// A typing hint counts for this long after it was sent.

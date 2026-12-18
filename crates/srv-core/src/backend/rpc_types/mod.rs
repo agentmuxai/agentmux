@@ -145,9 +145,6 @@ pub struct RpcMessage {
 }
 
 impl RpcMessage {
-    pub fn is_rpc_request(&self) -> bool {
-        !self.command.is_empty() || !self.reqid.is_empty()
-    }
 
     /// Validates the packet structure. Matches Go's `RpcMessage.Validate()`.
     pub fn validate(&self) -> Result<(), String> {
