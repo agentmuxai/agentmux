@@ -276,6 +276,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "test: unit-test or fixture code, never on a user machine"),
     ("crates/common/src/process_hardening.rs", "std::env::current_exe(", 2,
      "test: unit-test or fixture code, never on a user machine"),
+    ("crates/common/src/process_restrictions.rs", "exe", 1,
+     "test: unit-test or fixture code, never on a user machine"),
     ("crates/launcher/src/host_hang_dump.rs", "std::env::current_exe(", 1,
      "test: unit-test or fixture code, never on a user machine"),
     ("crates/launcher/src/old_versions.rs", "&running_copy", 1,
