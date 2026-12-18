@@ -744,7 +744,7 @@ pub fn run_updating_window(version: &str, script_pid: u32, dir: &std::path::Path
 
         // The new launcher's splash sets this when it is on screen; this window makes it before the script even
         // sleeps its three seconds, so it exists long before the new launcher could look for it.
-        let ev_name: Vec<u16> = format!("{}\0", uw::event_name()).encode_utf16().collect();
+        let ev_name: Vec<u16> = format!("{}\0", uw::event_name(version)).encode_utf16().collect();
         let new_splash_ev = CreateEventW(std::ptr::null(), 1, 0, ev_name.as_ptr());
         // A script already gone (or a process this can't open) counts as ended: the window then leaves on its own.
         let script = OpenProcess(PROCESS_SYNCHRONIZE, 0, script_pid);
