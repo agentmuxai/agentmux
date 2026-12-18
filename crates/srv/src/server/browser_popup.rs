@@ -247,6 +247,21 @@ pub(crate) fn set_window_owner(id: &str, owner: &str) -> bool {
     }
 }
 
+/// Let go of a popup window: nobody drives it by ownership (neither the
+/// agent that took it over nor the opener's owner), until it is taken over
+/// again. False when the window is gone.
+pub(crate) fn release_window(id: &str) -> bool {
+    let mut g = windows().lock().unwrap_or_else(|p| p.into_inner());
+    match g.1.get_mut(id) {
+        Some(w) => {
+            w.owner = None;
+            w.transferred = false;
+            true
+        }
+        None => false,
+    }
+}
+
 /// Every popup window there is, oldest first (`Browser list`).
 pub(crate) fn all_windows() -> Vec<(String, PopupWindow)> {
     let g = windows().lock().unwrap_or_else(|p| p.into_inner());
@@ -255,12 +270,23 @@ pub(crate) fn all_windows() -> Vec<(String, PopupWindow)> {
     out
 }
 
-/// The opener's popup-windows strip, as written to its meta.
+/// The opener's popup-windows strip, as written to its meta. A taken-over
+/// window also names its driver, so the person can take the window back
+/// from the strip: an ordinarily owned window follows its opener's driver,
+/// a transferred one does not.
 pub(crate) fn strip_value(opener: &str) -> serde_json::Value {
     serde_json::Value::Array(
         windows_of(opener)
             .into_iter()
-            .map(|(id, w)| serde_json::json!({ "id": id, "url": w.url }))
+            .map(|(id, w)| {
+                let mut v = serde_json::json!({ "id": id, "url": w.url });
+                if w.transferred {
+                    if let Some(owner) = &w.owner {
+                        v["owner"] = serde_json::json!(owner);
+                    }
+                }
+                v
+            })
             .collect(),
     )
 }
@@ -279,6 +305,16 @@ mod tests {
         assert!(w.transferred, "take_control's taker drives it without the opener");
         assert!(!set_window_owner("popup-gone", "bob"), "a closed window can't be taken");
         assert!(all_windows().iter().any(|(id, _)| id == "popup-take"), "Browser list sees it");
+        // The strip names the taker, so the person can take the window back from it.
+        let strip = strip_value("pane-1");
+        let row = strip.as_array().unwrap().iter().find(|r| r["id"] == "popup-take").expect("on the strip");
+        assert_eq!(row["owner"], "bob");
+        // Released (by its driver, or taken back by the person): nobody owns it.
+        assert!(release_window("popup-take"));
+        let w = window("popup-take").expect("still open");
+        assert_eq!(w.owner, None);
+        assert!(!w.transferred);
+        assert!(!release_window("popup-gone"));
         window_closed("popup-take");
     }
 

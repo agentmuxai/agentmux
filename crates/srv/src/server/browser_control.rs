@@ -161,6 +161,8 @@ async fn take_popup_window(
     if !crate::server::browser_popup::set_window_owner(window_id, agent) {
         return err_response(StatusCode::NOT_FOUND, format!("popup window {window_id:?} closed while it was being taken over"));
     }
+    // The opener's strip names the new driver at once, with the person's take-back.
+    crate::server::ui_handlers::update_popup_windows_strip(state, &w.opener);
     let browsing_as = crate::server::browser_identity::browsing_as(&block.meta);
     note(&w.opener, agent, Kind::TookControl).detail(&format!("popup window {window_id}: {why}")).how(how).record(state);
     tracing::info!(agent_id = %agent, window = %window_id, opener = %w.opener, "[browser-owner] agent took control of a popup window");
@@ -293,6 +295,25 @@ async fn ask_the_person(state: &AppState, pane: &str, agent: &str, why: &str) ->
     }
 }
 
+/// `Browser release` on a popup window: only the agent recorded as driving
+/// it may let go, and letting go ends the take-over with it (the opener's
+/// owner does not quietly regain it).
+fn release_popup_window(state: &AppState, agent: &str, window_id: &str) -> axum::response::Response {
+    let Some(w) = crate::server::browser_popup::window(window_id) else {
+        return err_response(StatusCode::NOT_FOUND, format!("no popup window {window_id:?} (it may have been closed): Browser list names every popup window there is"));
+    };
+    if !w.owner.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(agent)) {
+        return err_response(StatusCode::FORBIDDEN, format!("you don't drive popup window {window_id:?}, so there is nothing to release"));
+    }
+    if !crate::server::browser_popup::release_window(window_id) {
+        return err_response(StatusCode::NOT_FOUND, format!("popup window {window_id:?} closed while it was being released"));
+    }
+    crate::server::ui_handlers::update_popup_windows_strip(state, &w.opener);
+    note(&w.opener, agent, Kind::Released).detail(&format!("popup window {window_id}")).how(How::Allowed).record(state);
+    tracing::info!(agent_id = %agent, window = %window_id, "[browser-owner] agent released a popup window");
+    (StatusCode::OK, Json(json!({ "ok": true, "data": { "pane": window_id } }))).into_response()
+}
+
 pub(crate) async fn handle_ui_browser_release(
     State(state): State<AppState>,
     caller: Option<axum::Extension<crate::server::caller::Caller>>,
@@ -305,6 +326,9 @@ pub(crate) async fn handle_ui_browser_release(
     let Some(pane) = trimmed(&req.pane) else {
         return err_response(StatusCode::BAD_REQUEST, "Browser release needs pane: the id of a pane you drive".to_string());
     };
+    if crate::server::browser_popup::is_window_id(pane) {
+        return release_popup_window(&state, agent, pane);
+    }
     if let Err(r) = browser_block(&state, pane) {
         return r;
     }

@@ -1345,11 +1345,12 @@ pub(crate) fn owning_agent(block: &crate::backend::obj::Block, block_id: &str) -
 }
 
 /// `POST /api/v1/host/browser_popup_window` — the host created, navigated
-/// or closed a popup window (a native window a browser pane's page opened;
+/// or closed a popup window, or the person took a taken-over window back
+/// from its opener's strip (a native window a browser pane's page opened;
 /// SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §4). Body
-/// `{event: "opened"|"navigated"|"closed", popup, opener, url}`. Only the
-/// host can call it. The window's owner is the opener's, from srv's own
-/// record; the opener's popup-windows strip is kept current.
+/// `{event: "opened"|"navigated"|"closed"|"take_back", popup, opener, url}`.
+/// Only the host can call it. The window's owner is the opener's, from srv's
+/// own record; the opener's popup-windows strip is kept current.
 pub(crate) async fn handle_host_browser_popup_window(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
@@ -1381,6 +1382,12 @@ pub(crate) async fn handle_host_browser_popup_window(
         "closed" => {
             tracing::info!(popup = %id, "[browser-popup] popup window closed");
             popup::window_closed(&id)
+        }
+        // The person's strip Take back, relayed by the host: the revocation
+        // path for a transferred window, which no pane take-over reaches.
+        "take_back" => {
+            tracing::info!(popup = %id, "[browser-popup] popup window taken back by the user");
+            if popup::release_window(&id) { popup::window(&id).map(|w| w.opener) } else { None }
         }
         other => return err_response(StatusCode::BAD_REQUEST, format!("unknown event {other:?}")),
     };
@@ -1417,7 +1424,7 @@ pub(crate) fn reset_popup_windows(state: &AppState) {
 
 /// Rewrite `opener`'s popup-windows strip (`browser:popup_windows`). The
 /// opener may be closing; then there's nothing to update.
-fn update_popup_windows_strip(state: &AppState, opener: &str) {
+pub(crate) fn update_popup_windows_strip(state: &AppState, opener: &str) {
     use crate::server::browser_popup as popup;
     let value = popup::strip_value(opener);
     let value = if value.as_array().is_some_and(|a| a.is_empty()) { serde_json::Value::Null } else { value };
