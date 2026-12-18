@@ -216,6 +216,7 @@ version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "tempfile",
+ "windows-service",
  "windows-sys 0.59.0",
 ]
 
