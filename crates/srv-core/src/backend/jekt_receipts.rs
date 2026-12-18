@@ -101,10 +101,10 @@ pub fn record(msg: &str, hash: &str, from: &str, agent: &str, install: Option<&s
             sent.hashes.push(hash.to_string());
             sent.attempts += 1;
             sent.last_at = now;
-            // A refusal of an earlier attempt (this machine's own, as of another candidate) does not settle a message that goes on.
-            if l.kept.get(msg).is_some_and(|k| k.state == State::Refused) {
-                l.kept.remove(msg);
-            }
+        }
+        // A refusal made here for an earlier try (as of another candidate for the same message) does not settle a message that goes on.
+        if l.kept.get(msg).is_some_and(|k| k.state == State::Refused) {
+            l.kept.remove(msg);
         }
         return;
     }
@@ -236,9 +236,11 @@ pub fn resend_landed(request_id: Option<&str>) {
 /// `msg` was refused without a receipt (this machine's own refusal to send it, or the answer of the peer's AgentMux to the forward): it is
 /// `refused` as far as this machine knows, with `reason`, unless a receipt already settled it. A later attempt takes this back.
 pub fn refused_here(msg: &str, reason: Option<&str>, now: i64) {
+    // The reason is kept only when it is one of the protocol's codes (a peer's own answer says it as `jekt_v2_<code>`).
+    let code = reason.map(|r| r.strip_prefix("jekt_v2_").unwrap_or(r)).filter(|c| jekt_core::Refusal::from_code(c).is_some());
     let mut l = ledger();
     if l.sent.contains_key(msg) && !l.kept.get(msg).is_some_and(|k| k.state.is_terminal()) {
-        l.kept.insert(msg.to_string(), Kept { state: State::Refused, reason: reason.map(str::to_string), at: now, probably: false });
+        l.kept.insert(msg.to_string(), Kept { state: State::Refused, reason: code.map(str::to_string), at: now, probably: false });
     }
 }
 
@@ -318,11 +320,17 @@ impl Sent {
 /// `resend` says (24 for a peer that advertises `resend`, once for any other), keeping it `hop_life_secs` apart. Nothing for a message
 /// this machine did not send.
 pub fn put_in_outbox(msg: &str, expires: i64, resend: bool, hop_life_secs: i64) {
-    if let Some(sent) = ledger().sent.get_mut(msg) {
+    let mut guard = ledger();
+    let l = &mut *guard;
+    if let Some(sent) = l.sent.get_mut(msg) {
         sent.expires = Some(expires);
         sent.resend = resend;
         sent.max_attempts = if resend { reliable::MAX_ATTEMPTS } else { 1 };
         sent.hop_life_secs = hop_life_secs;
+        // A refusal made here for an earlier try of the message (another candidate) is not the answer to this one.
+        if l.kept.get(msg).is_some_and(|k| k.state == State::Refused) {
+            l.kept.remove(msg);
+        }
     }
 }
 
@@ -692,19 +700,24 @@ mod tests {
 
     #[test]
     fn a_message_refused_without_a_receipt_says_refused_until_another_attempt_is_made() {
-        let (first, second) = (keys::sha256_b64url(b"attempt 1"), keys::sha256_b64url(b"attempt 2"));
+        let first = keys::sha256_b64url(b"attempt 1");
         record("ledger-local-1", &first, "beeb", "parlo", None, NOW);
         put_in_outbox("ledger-local-1", NOW + 86_400, true, 0);
-        refused_here("ledger-local-1", Some("not_paired"), NOW + 1);
+        refused_here("ledger-local-1", Some("jekt_v2_not_permitted"), NOW + 1);
         let s = status_at("beeb", "ledger-local-1", NOW + 2).unwrap();
-        assert_eq!((s.state, s.reason.as_deref(), s.next_at), ("refused", Some("not_paired"), None));
+        assert_eq!((s.state, s.reason.as_deref(), s.next_at), ("refused", Some("not_permitted"), None), "a peer's own wording is a protocol code again");
         assert!(schedule_of("ledger-local-1").unwrap().terminal, "it is not sent again");
-        // Another candidate for the same message is a new attempt, and the earlier refusal is not the answer.
-        record("ledger-local-1", &second, "beeb", "parlo", None, NOW + 2);
-        assert_eq!(status_at("beeb", "ledger-local-1", NOW + 3).unwrap().state, "resending");
+        // Another candidate for the same message, whose envelope is the same, is not answered by the earlier refusal.
+        record("ledger-local-1", &first, "beeb", "parlo", None, NOW + 2);
+        assert_eq!(status_at("beeb", "ledger-local-1", NOW + 3).unwrap().state, "sent");
+        refused_here("ledger-local-1", Some("not_paired"), NOW + 3);
+        let s = status_at("beeb", "ledger-local-1", NOW + 4).unwrap();
+        assert_eq!((s.state, s.reason), ("refused", None), "a reason that is no protocol code is not kept");
+        put_in_outbox("ledger-local-1", NOW + 86_400, true, 0);
+        assert_eq!(status_at("beeb", "ledger-local-1", NOW + 5).unwrap().state, "sent", "the row of the next candidate starts again");
         // A receipt that settled it stays.
         let p = proof("parlo", &instance());
-        take(&line_for("ledger-local-1", &second, State::Delivered, None), &p);
+        take(&line_for("ledger-local-1", &first, State::Delivered, None), &p);
         refused_here("ledger-local-1", Some("not_paired"), NOW + 4);
         assert_eq!(status_at("beeb", "ledger-local-1", NOW + 5).unwrap().state, "delivered");
         refused_here("ledger-never-1", Some("not_paired"), NOW);

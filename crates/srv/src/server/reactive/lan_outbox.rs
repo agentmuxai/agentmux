@@ -121,9 +121,9 @@ mod tests {
         end_if_refused(&held, &ForwardOutcome::Refused(serde_json::json!({ "held": true, "refused_reason": "agent_stopped" })));
         assert!(jekt_receipts::state_of("outbox-held-1").is_none(), "the peer's own receipt says what became of it");
         let refused = sent("outbox-refused-1");
-        end_if_refused(&refused, &ForwardOutcome::Refused(serde_json::json!({ "refused_reason": "not_paired" })));
+        end_if_refused(&refused, &ForwardOutcome::Refused(serde_json::json!({ "refused_reason": "jekt_v2_not_permitted" })));
         let kept = jekt_receipts::state_of("outbox-refused-1").unwrap();
-        assert_eq!((kept.state, kept.reason.as_deref()), (jekt_receipts::State::Refused, Some("not_paired")));
+        assert_eq!((kept.state, kept.reason.as_deref()), (jekt_receipts::State::Refused, Some("not_permitted")));
         let files = sent("outbox-files-1");
         end_if_refused(&files, &ForwardOutcome::Refused(serde_json::json!({ "files_refused": true })));
         assert_eq!(jekt_receipts::state_of("outbox-files-1").unwrap().reason, None, "no reason is made up");
