@@ -104,11 +104,11 @@ function JobRow(props: {
                     <Show when={props.job.cloud}>{(c) => ` · ${t("jobs.manager.reportsAs", { reporter: c().reporter })}`}</Show>
                 </div>
             </td>
-            <td {...tip(props.job.expression || undefined)}>
+            <td data-label={t("jobs.manager.colTrigger")} {...tip(props.job.expression || undefined)}>
                 <div>{trigger()}</div>
                 <Show when={props.job.next_run_ms}>{(next) => <div class="warden-manager-dim">{inWords(next(), props.now)}</div>}</Show>
             </td>
-            <td>
+            <td data-label={t("jobs.manager.colLastRun")}>
                 <Show when={last()} fallback={<span class="warden-manager-dim">{t("jobs.manager.neverRun")}</span>}>
                     {(run) => {
                         const b = () => runBadge(run());
@@ -123,14 +123,14 @@ function JobRow(props: {
                     }}
                 </Show>
             </td>
-            <td>
+            <td data-label={t("jobs.manager.colRecent")}>
                 <Strip job={props.job} />
             </td>
-            <td class="warden-jobs-num" {...tip("Today, and the last 7 days")}>
+            <td class="warden-jobs-num" data-label={t("jobs.manager.colCost")} {...tip("Today, and the last 7 days")}>
                 {costText(props.job.cost_today_usd, props.job.cost_known)}
                 <span class="warden-manager-dim"> / {costText(props.job.cost_week_usd, props.job.cost_known)}</span>
             </td>
-            <td>
+            <td data-label={t("jobs.manager.colState")}>
                 <Pill tone={state().tone}>{state().label}</Pill>
             </td>
         </tr>

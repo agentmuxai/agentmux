@@ -120,6 +120,8 @@ function droneMeta(link: ParsedDeepLink, paneView: string, focus: Record<string,
         focus[DEST_META.droneJob] = str(v.job);
         Object.assign(focus, sectionMetaOf(paneView, "jobs"));
     }
+    // A bare agentmux://drone opens the pane's default Jobs section, including on a pane left on Drones.
+    if (!link.place) Object.assign(focus, sectionMetaOf(paneView, "jobs"));
 }
 
 /** The Editor's file (and the Media view, the Editor following its folder) and the Files view's folder, into `focus`. */

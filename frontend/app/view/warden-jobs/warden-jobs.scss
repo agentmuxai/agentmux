@@ -159,3 +159,78 @@
     align-items: flex-end;
     gap: var(--space-2);
 }
+
+// Thin panes: the job list becomes cards (the same pattern as the History tables), so the table
+// never scrolls sideways and the Recent, Cost, State cells and the kind pills stay in view.
+@container warden (max-width: 599px) {
+    .warden-jobs-table {
+        display: block;
+
+        thead {
+            display: none;
+        }
+
+        tbody {
+            display: block;
+        }
+
+        .warden-jobs-row {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            column-gap: var(--space-3);
+            padding: var(--space-2) 0;
+            border-bottom: 1px solid var(--border-color);
+
+            > td {
+                display: block;
+                min-width: 0;
+                padding: 1px 0;
+                border-bottom: 0;
+                overflow-wrap: anywhere;
+                text-align: left;
+                white-space: normal;
+
+                &[data-label]::before {
+                    content: attr(data-label);
+                    display: block;
+                    font-size: 0.85em;
+                    opacity: 0.6;
+                }
+            }
+
+            > td:first-child {
+                grid-column: 1 / -1;
+            }
+
+            &:hover td {
+                background: transparent;
+            }
+
+            &[data-selected="true"] {
+                background: var(--accent-bg);
+            }
+
+            &[data-selected="true"] td {
+                background: transparent;
+            }
+
+            &[data-marked="true"] {
+                box-shadow: inset 0 0 0 1px var(--accent-color);
+            }
+
+            &[data-marked="true"] td {
+                box-shadow: none;
+            }
+        }
+
+        .warden-jobs-name {
+            flex-wrap: wrap;
+        }
+    }
+}
+
+@container warden (max-width: 259px) {
+    .warden-jobs-table .warden-jobs-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
