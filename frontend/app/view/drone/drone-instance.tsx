@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // A Drone pane's instance, loaded with the first one (drone.tsx). Its pane meta `drone:open` (a drone id) is a
-// request from elsewhere, the Jobs tab's Open graph: the pane puts that drone's graph on the canvas, then clears it.
+// request from elsewhere, the Jobs view's Open graph: the pane switches to Drones, puts that drone's graph on the
+// canvas, then clears it.
 
 import { createEffect } from "solid-js";
 
@@ -20,6 +21,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                 if (!id) return;
                 // Cleared first, so a second click on the same drone asks again.
                 void ctx.setMeta({ [DRONE_OPEN_META_KEY]: null });
+                model.selectSection("drones");
                 void model.openDrone(id);
             });
             return <DroneView model={model} />;

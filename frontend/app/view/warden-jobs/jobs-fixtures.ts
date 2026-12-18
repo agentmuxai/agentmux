@@ -59,6 +59,7 @@ export function mkJob(over: Partial<JobView> = {}): JobView {
         id: "j1",
         source: "cron",
         name: "Nightly build",
+        action: { kind: "message", name: "Builder" },
         owner: "Builder",
         owner_uid: "uid-b",
         owner_block_id: null,

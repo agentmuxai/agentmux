@@ -67,6 +67,17 @@ impl From<JobRun> for JobRunRow {
     }
 }
 
+/// What a job does in words (§3.2): its stored action kind, and the one name that goes with it.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct JobActionView {
+    /// `message`, `task`, `spawn`, `drone` or `cloud` (an approved cloud template that runs elsewhere).
+    #[ts(type = r#""message" | "task" | "spawn" | "drone" | "cloud""#)]
+    pub kind: String,
+    /// The agent it messages or starts a worker for, or the drone it runs; `""` when it names none.
+    pub name: String,
+}
+
 /// One job in the tab's list (§3.3).
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -76,6 +87,8 @@ pub struct JobView {
     #[ts(type = r#""cron" | "drone" | "cloud""#)]
     pub source: String,
     pub name: String,
+    /// What it does: the stored action kind and its one name (§3.2).
+    pub action: JobActionView,
     /// The agent that created it, by name; `""` for a Drone graph (the operator's).
     pub owner: String,
     pub owner_uid: String,
@@ -301,12 +314,48 @@ fn ledgered(ledger: &RunLedger, job_id: &str, midnight: i64, week: i64) -> Ledge
     }
 }
 
-fn cron_view(job: &CronJob, l: Ledgered, paused_all: bool, owner_block_id: Option<String>, now: i64) -> JobView {
+/// The display name of an agent an action names: the registered agent's id, or the stored name or uid.
+fn agent_label(regs: &[crate::backend::reactive::types::AgentRegistration], who: &str, uid: &str) -> String {
+    let found = regs.iter().find(|r| {
+        (!uid.is_empty() && r.uid.as_deref() == Some(uid)) || (!who.is_empty() && r.agent_id.eq_ignore_ascii_case(who))
+    });
+    match found {
+        Some(r) => r.agent_id.clone(),
+        None if !who.is_empty() => who.to_string(),
+        None => uid.to_string(),
+    }
+}
+
+/// What a stored cron job's action does (§3.2): its kind and its one name.
+fn cron_action(
+    job: &CronJob,
+    regs: &[crate::backend::reactive::types::AgentRegistration],
+    drone_names: &std::collections::HashMap<String, String>,
+) -> JobActionView {
+    let kind = if job.action_kind.is_empty() { "message" } else { job.action_kind.as_str() };
+    let text = |key: &str| job.action.get(key).and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "task" => JobActionView { kind: "task".to_string(), name: String::new() },
+        "spawn" => {
+            let leader = text("leader");
+            JobActionView { kind: "spawn".to_string(), name: agent_label(regs, leader, leader) }
+        }
+        "drone" => {
+            let id = text("drone_id");
+            let name = drone_names.get(id).cloned().unwrap_or_else(|| id.to_string());
+            JobActionView { kind: "drone".to_string(), name }
+        }
+        _ => JobActionView { kind: "message".to_string(), name: agent_label(regs, &job.target, &job.target_uid) },
+    }
+}
+
+fn cron_view(job: &CronJob, l: Ledgered, paused_all: bool, owner_block_id: Option<String>, now: i64, action: JobActionView) -> JobView {
     let next_run_ms = if job.enabled { jobs::next_slot_after(job, now) } else { None };
     JobView {
         id: job.id.clone(),
         source: jobs::SOURCE_CRON.to_string(),
         name: job.name.clone(),
+        action,
         owner: job.created_by.clone(),
         owner_uid: job.owner_uid().to_string(),
         owner_block_id,
@@ -343,6 +392,7 @@ fn drone_view(id: &str, name: &str, l: Ledgered) -> JobView {
         id: id.to_string(),
         source: jobs::SOURCE_DRONE.to_string(),
         name: name.to_string(),
+        action: JobActionView { kind: "drone".to_string(), name: name.to_string() },
         owner: String::new(),
         owner_uid: String::new(),
         owner_block_id: None,
@@ -394,6 +444,7 @@ fn cloud_view(t: &ApprovedTemplate, l: Ledgered, regs: &[crate::backend::reactiv
         id: t.id.clone(),
         source: jobs::SOURCE_CLOUD.to_string(),
         name: m.name.clone(),
+        action: JobActionView { kind: "cloud".to_string(), name: String::new() },
         owner,
         owner_block_id: reg.map(|r| r.block_id.clone()),
         owner_uid,
@@ -454,12 +505,16 @@ pub(super) async fn list(state: &AppState) -> Result<JobsListResult, String> {
             Some(s) => s.cron_list().map_err(|e| e.to_string())?,
             None => Vec::new(),
         };
+        // The Drone pane's definitions (the shared store), for each drone job's name. The other jobs read the channel's own store.
+        let drones = crate::server::drone_handlers::list_drones(&st).unwrap_or_default();
+        let drone_names: std::collections::HashMap<String, String> = drones.iter().map(|d| (d.id.clone(), d.name.clone())).collect();
         let mut templates = from_template::Latest::new();
         let mut views: Vec<JobView> = cron_jobs
             .iter()
             .map(|job| {
                 let owner_block = block_of(&regs, job.owner_uid(), &job.created_by);
-                let mut view = cron_view(job, ledgered(&ledger, &job.id, midnight, week), paused_all.is_some(), owner_block, now);
+                let action = cron_action(job, &regs, &drone_names);
+                let mut view = cron_view(job, ledgered(&ledger, &job.id, midnight, week), paused_all.is_some(), owner_block, now, action);
                 let eff = caps::effective(job.policy.caps.as_ref(), &ledger.limits());
                 view.over_cap = ledger.over_cap_today(job).map(str::to_string);
                 (view.run_cap_usd, view.day_cap_usd) = (Some(eff.run_usd), Some(eff.day_usd));
@@ -470,7 +525,7 @@ pub(super) async fn list(state: &AppState) -> Result<JobsListResult, String> {
             .collect();
         // Drone graphs are run by hand; list the ones the ledger has runs of. The definitions are the ones the
         // Drone pane lists (the shared store), not this channel's own store, where none are kept.
-        for drone in crate::server::drone_handlers::list_drones(&st).unwrap_or_default() {
+        for drone in drones {
             let l = ledgered(&ledger, &drone.id, midnight, week);
             if !l.recent.is_empty() {
                 views.push(drone_view(&drone.id, &drone.name, l));

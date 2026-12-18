@@ -48,6 +48,8 @@ export const DEST_META = {
     editorFollowFolder: "editor:follow_folder",
     /** A saved drone whose graph the Drone pane shows (view/drone/open-drone.ts). Cleared once shown. */
     droneOpen: "drone:open",
+    /** One job the Drone pane's Jobs view opens and marks (`drone:job`). Cleared once selected. */
+    droneJob: "drone:job",
     filesPath: "files:path",
     filesSelect: "files:select",
 } as const;
@@ -105,6 +107,19 @@ function auditRowMeta(link: ParsedDeepLink): Record<string, string> {
     const asked = Date.now();
     if (link.place === "sound") return { [DEST_META.auditSound]: [str(v.sound), p.event === undefined ? "" : str(p.event), timeOf(p.at), asked].join("|") };
     return { [DEST_META.auditMessage]: [timeOf(p.at), asked, str(v.message)].join("|") };
+}
+
+/** The Drone pane's places: a graph on its Drones section, or one job on its Jobs section. */
+function droneMeta(link: ParsedDeepLink, paneView: string, focus: Record<string, unknown>): void {
+    const v = link.values;
+    if (link.place === "graph") {
+        focus[DEST_META.droneOpen] = str(v.drone);
+        Object.assign(focus, sectionMetaOf(paneView, "drones"));
+    }
+    if (link.place === "job") {
+        focus[DEST_META.droneJob] = str(v.job);
+        Object.assign(focus, sectionMetaOf(paneView, "jobs"));
+    }
 }
 
 /** The Editor's file (and the Media view, the Editor following its folder) and the Files view's folder, into `focus`. */
@@ -209,7 +224,7 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             if (link.place === "agent" || link.place === "sound" || link.place === "message") Object.assign(focus, sectionMetaOf(paneView, "events"));
             break;
         case "drone":
-            if (link.place === "graph") focus[DEST_META.droneOpen] = str(v.drone);
+            droneMeta(link, paneView, focus);
             break;
         case "editor":
         case "media":

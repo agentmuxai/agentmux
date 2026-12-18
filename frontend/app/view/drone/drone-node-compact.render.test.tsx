@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 function mountSelected(kind: Parameters<DroneViewModel["addNode"]>[0]) {
-    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({ "drone:section": "drones" }) } as any);
     model.showCanvas();
     const node = model.addNode(kind, { x: 0, y: 0 });
     model.setSelected(node.id);
