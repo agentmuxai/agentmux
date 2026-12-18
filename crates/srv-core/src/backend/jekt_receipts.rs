@@ -116,12 +116,19 @@ pub fn request(from: &str, to: &str, line: String) -> crate::backend::reactive::
 /// A receipt owed for a message that reached an agent here: its id and the hash of its signed bytes, and the two agents (the one
 /// it was for, the one that sent it). Only for an envelope that asked for one (`receipt: true`). A message held for later keeps
 /// it with the held row, so the receipt for how it ends is still made.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Owed {
     pub msg: String,
     pub env: String,
     pub from: String,
     pub to: String,
+    /// What was said, as [`jekt_core::reliable::message_digest`] makes it: a copy of the message has the same one. Empty for a row
+    /// kept before this was recorded.
+    #[serde(default)]
+    pub digest: String,
+    /// The message's `expires`, when the envelope had one.
+    #[serde(default)]
+    pub expires: Option<i64>,
 }
 
 impl Owed {
@@ -132,7 +139,7 @@ impl Owed {
         }
         let due = req.v2.as_ref()?.due.as_deref()?;
         let to = req.source_agent.clone().filter(|s| !s.is_empty())?;
-        Some(Owed { msg: due.msg.clone(), env: due.env.clone(), from: req.target_agent.clone(), to })
+        Some(Owed { msg: due.msg.clone(), env: due.env.clone(), from: req.target_agent.clone(), to, digest: due.digest.clone(), expires: req.v2.as_ref()?.expires })
     }
 
     /// The receipt for `state`, signed with this install's key (`seed`) and carried as text (`make`).
@@ -143,9 +150,16 @@ impl Owed {
     /// Send the sender the receipt for `state`, signed with this install's key (the one the sender's machine checks it against).
     /// Quiet when it can't be made: a receipt never fails a delivery.
     pub fn send(&self, state: State) {
+        self.transmit(state, None);
+        crate::backend::jekt_dedup::note(self, state, None, agentmux_common::time::now_secs());
+    }
+
+    /// Send the receipt for `state` (with `refusal`, for `refused`) and keep nothing: the answer to a copy of a message that is
+    /// already recorded, which the record counts itself.
+    pub fn transmit(&self, state: State, refusal: Option<jekt_core::Refusal>) {
         let Some(wan) = crate::backend::storage::wan_identity::global() else { return };
         let Ok(me) = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()) else { return };
-        let Some(line) = self.line(&me.private_key, state, agentmux_common::time::now_secs()) else { return };
+        let Some(line) = make(&me.private_key, &self.msg, &self.env, state, refusal, agentmux_common::time::now_secs()) else { return };
         crate::muxbus::server_hooks::hooks().send_receipt(request(&self.from, &self.to, line));
     }
 }
@@ -332,7 +346,7 @@ pub fn tell_sender(handler: &crate::backend::reactive::ReactiveHandler, msg: &st
 mod tests {
     #[test]
     fn what_a_resend_replaced_is_owed_once_its_resend_has_landed_and_the_oldest_waiting_is_let_go_first() {
-        let owed = |msg: &str| Owed { msg: msg.into(), env: "hash".into(), from: "beeb".into(), to: "lazo".into() };
+        let owed = |msg: &str| Owed { msg: msg.into(), env: "hash".into(), from: "beeb".into(), to: "lazo".into(), ..Default::default() };
         tell_when_resent("resend-a", vec![owed("m-a")]);
         tell_when_resent("resend-none", vec![]);
         assert_eq!(take_waiting("resend-none"), vec![], "nothing owed, nothing kept");
@@ -397,7 +411,7 @@ mod tests {
     #[test]
     fn what_a_held_message_owes_makes_accepted_then_a_final_receipt_the_sender_keeps() {
         record("ledger-msg-owed", &hash(), "beeb", "Parlo", None, NOW);
-        let owed = Owed { msg: "ledger-msg-owed".into(), env: hash(), from: "parlo".into(), to: "beeb".into() };
+        let owed = Owed { msg: "ledger-msg-owed".into(), env: hash(), from: "parlo".into(), to: "beeb".into(), ..Default::default() };
         let back: Owed = serde_json::from_str(&serde_json::to_string(&owed).unwrap()).unwrap();
         assert_eq!(back, owed, "it is kept with a held row as JSON");
         let p = proof("parlo", &instance());

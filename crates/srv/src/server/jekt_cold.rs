@@ -396,7 +396,7 @@ mod tests {
     fn an_urgent_resend_tells_the_replaced_copies_senders_only_when_it_has_landed() {
         use crate::backend::jekt_receipts::{take_waiting, Owed};
         let (m, i, _d) = stores();
-        let owed = Owed { msg: "m-first".into(), env: "hash".into(), from: "loap".into(), to: "agentx".into() };
+        let owed = Owed { msg: "m-first".into(), env: "hash".into(), from: "loap".into(), to: "agentx".into(), ..Default::default() };
         let mut row = super::super::jekt_hold::held_row(&req("deploy is done"), "r1".into(), NOW - 1000);
         row.target_uid = "uid-l".into();
         row.source_agent = "agentx".into();

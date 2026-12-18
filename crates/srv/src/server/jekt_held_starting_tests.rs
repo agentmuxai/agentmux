@@ -136,12 +136,12 @@ async fn a_held_urgent_resend_that_is_replayed_tells_the_senders_of_the_copies_i
     let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-resend"), "req-resend".to_string(), agentmux_common::time::now_ms());
     row.target_uid = t.uid.clone();
     t.state.mstore.jekt_held_insert(&row).unwrap();
-    tell_when_resent("req-resend", vec![Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into() }]);
+    tell_when_resent("req-resend", vec![Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into(), ..Default::default() }]);
 
     let outcomes = replay_pass(&t.state).await;
     assert!(outcomes.iter().all(|(id, _)| id != "req-resend"), "not tried without a controller: {outcomes:?}");
     assert_eq!(take_waiting("req-resend").len(), 1, "still owed while the resend has not landed");
-    tell_when_resent("req-resend", vec![Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into() }]);
+    tell_when_resent("req-resend", vec![Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into(), ..Default::default() }]);
 
     testing::controller_arrived(&t.block_id);
     t.controller.store(true, Ordering::SeqCst);

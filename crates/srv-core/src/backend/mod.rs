@@ -334,6 +334,7 @@ pub mod ack_policy;
 pub mod exchange_limit;
 pub mod jekt_seal;
 pub mod jekt_card;
+pub mod jekt_dedup;
 pub mod jekt_receipts;
 pub mod jekt_quotes;
 pub mod jekt_service_send;

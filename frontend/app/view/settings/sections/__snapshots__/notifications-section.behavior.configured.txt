@@ -319,6 +319,59 @@ getAutostartStatus
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Check that notifications reach your desktop (Windows Focus / Do Not Disturb may hold it in the notification center)."
     <div class="settings-subheader">
+      "Notification history and review"
+    <div class="setting-row" id="setting-notifications.history">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Keep a history of"
+                <span class="ui-field-label-tail">
+                  "notifications"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div data-stand="ToggleControl" data-checked="true">
+                <span data-cb="onChange">
+                  "toggle"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "Keep each toast in the bell in the status bar, on this computer, for 30 days, so one that went by while you were busy can be found again. Turning it off keeps what is already there."
+    <div class="setting-row" id="setting-notifications.notices">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Notices to"
+                <span class="ui-field-label-tail">
+                  "review"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div data-stand="ToggleControl" data-checked="true">
+                <span data-cb="onChange">
+                  "toggle"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "Look for things worth reviewing, such as Vault entries past their date, and list them under To review in the bell."
+    <div class="setting-row setting-row--indent" id="setting-notifications.notices_toast">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Say so once at"
+                <span class="ui-field-label-tail">
+                  "start"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div data-stand="ToggleControl" data-checked="true">
+                <span data-cb="onChange">
+                  "toggle"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "Show one toast when AgentMux starts that says how many things there are to look at, with a button that opens the list."
+    <div class="settings-subheader">
       "System tray"
     <div class="setting-row" id="setting-notifications.show_tray">
       <div class="ui-field ui-field--compact">
