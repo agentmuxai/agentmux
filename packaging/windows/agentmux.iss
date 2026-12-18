@@ -112,6 +112,9 @@ Filename: "{app}\{#AppExe}"; Parameters: "--remove-autostart-for-this-install"; 
 Filename: "{app}\{#AppExe}"; Parameters: "--remove-lan-firewall"; Flags: runhidden skipifdoesntexist; RunOnceId: "RemoveLanFirewall"
 
 [Code]
+var
+  InstallStarted: Boolean;
+
 #include "prune-old-versions.iss"
 
 // True when setup was started with /NOICONS (winget or a script may pass it).
@@ -125,12 +128,46 @@ begin
       Result := True;
 end;
 
-// Every earlier version's agentmux-<v>.exe, agentmux-<v>.dll and agentmux-srv-<v>-windows.<arch>.exe stays in runtime\
-// after an upgrade (a running old version's files are never overwritten), about 95 MB a version. The launcher prunes
-// them too, but only ten minutes into a run and only when it can delete (an all-users install under Program Files runs it
-// unelevated and every removal is refused), so setup does it once its own files are in place, for a per-user and an
-// all-users install alike. It keeps this version and the newest older one (the way back); a file in use is skipped and
-// setup never fails on it.
+// Copy FromDir's files and subdirectories into ToDir. With SkipTopIndex, index.html at FromDir's root is left for
+// last, so a copy that fails leaves the old index.html pointing at its own assets.
+function CopyTree(const FromDir, ToDir: String; SkipTopIndex: Boolean): Boolean;
+var
+  Find: TFindRec;
+  Src, Dst: String;
+begin
+  Result := ForceDirectories(ToDir);
+  if Result then
+  begin
+    if FindFirst(FromDir + '\*', Find) then
+    begin
+      try
+        repeat
+          if (Find.Name <> '.') and (Find.Name <> '..') then
+          begin
+            Src := FromDir + '\' + Find.Name;
+            Dst := ToDir + '\' + Find.Name;
+            if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+            begin
+              if not CopyTree(Src, Dst, False) then
+                Result := False;
+            end
+            else if (not SkipTopIndex) or (CompareText(Find.Name, 'index.html') <> 0) then
+            begin
+              if not FileCopy(Src, Dst, False) then
+              begin
+                Log('frontend: could not copy ' + Src + ' to ' + Dst);
+                Result := False;
+              end;
+            end;
+          end;
+        until not FindNext(Find);
+      finally
+        FindClose(Find);
+      end;
+    end;
+  end;
+end;
+
 // If an earlier setup stopped between moving the old frontend aside and moving the new one into place, put the old
 // frontend back before this setup touches anything.
 procedure RestoreFrontendIfMissing;
@@ -151,11 +188,13 @@ begin
 end;
 
 // Replace the old frontend with the complete new one that setup copied to frontend.next. The old folder stays untouched
-// until frontend.next has index.html, and is put back if moving the new one into place fails. Setup fails (non-zero)
-// rather than leaving an incomplete frontend in place.
+// until frontend.next has index.html, and is put back if moving the new one into place fails. If the old folder cannot be
+// moved aside (a process has it open or as its working directory), copy the new files over it instead, index.html last.
+// Setup fails (non-zero) rather than leaving an incomplete frontend in place.
 procedure SwapFrontend(const RuntimeDir: String);
 var
   Frontend, Next, Old: String;
+  Fallback: Boolean;
 begin
   Frontend := RuntimeDir + '\frontend';
   Next := RuntimeDir + '\frontend.next';
@@ -166,34 +205,56 @@ begin
     RaiseException('The new frontend was not installed completely (' + Next + '\index.html is missing). Setup did not replace the existing frontend.');
   end;
   if DirExists(Old) then
-    DelTree(Old, True, True, True);
+    if not DelTree(Old, True, True, True) then
+      Log('frontend: could not remove the old swap folder at ' + Old);
+  Fallback := False;
   if DirExists(Frontend) then
   begin
     if not RenameFile(Frontend, Old) then
     begin
-      Log('frontend: could not move the existing frontend aside (' + Frontend + ' -> ' + Old + ')');
-      RaiseException('Could not move the existing frontend aside (' + Frontend + ' -> ' + Old + '). Setup did not replace it.');
+      Log('frontend: could not move the existing frontend aside (' + Frontend + ' -> ' + Old + '); copying the new frontend over it');
+      Fallback := True;
     end;
   end;
-  if not RenameFile(Next, Frontend) then
+  if Fallback then
   begin
-    if DirExists(Old) and not DirExists(Frontend) then
-      if not RenameFile(Old, Frontend) then
-        Log('frontend: could not restore the previous frontend (' + Old + ' -> ' + Frontend + ')');
-    Log('frontend: could not move the new frontend into place (' + Next + ' -> ' + Frontend + ')');
-    RaiseException('Could not move the new frontend into place (' + Next + ' -> ' + Frontend + ').');
+    if (not CopyTree(Next, Frontend, True)) or (not FileCopy(Next + '\index.html', Frontend + '\index.html', False)) then
+    begin
+      Log('frontend: could not copy the new frontend over ' + Frontend);
+      RaiseException('Could not replace the frontend (' + Frontend + ').');
+    end;
+    DelTree(Next, True, True, True);
+    Log('frontend: copied the new frontend over ' + Frontend);
+  end
+  else
+  begin
+    if not RenameFile(Next, Frontend) then
+    begin
+      if DirExists(Old) and not DirExists(Frontend) then
+        if not RenameFile(Old, Frontend) then
+          Log('frontend: could not restore the previous frontend (' + Old + ' -> ' + Frontend + ')');
+      Log('frontend: could not move the new frontend into place (' + Next + ' -> ' + Frontend + ')');
+      RaiseException('Could not move the new frontend into place (' + Next + ' -> ' + Frontend + ').');
+    end;
+    if DirExists(Old) then
+      if not DelTree(Old, True, True, True) then
+        Log('frontend: could not remove the previous frontend at ' + Old);
+    Log('frontend: installed the new frontend at ' + Frontend);
   end;
-  if DirExists(Old) then
-    if not DelTree(Old, True, True, True) then
-      Log('frontend: could not remove the previous frontend at ' + Old);
-  Log('frontend: installed the new frontend at ' + Frontend);
 end;
 
 procedure DeinitializeSetup;
 begin
-  RestoreFrontendIfMissing;
+  if InstallStarted then
+    RestoreFrontendIfMissing;
 end;
 
+// Every earlier version's agentmux-<v>.exe, agentmux-<v>.dll and agentmux-srv-<v>-windows.<arch>.exe stays in runtime\
+// after an upgrade (a running old version's files are never overwritten), about 95 MB a version. The launcher prunes
+// them too, but only ten minutes into a run and only when it can delete (an all-users install under Program Files runs it
+// unelevated and every removal is refused), so setup does it once its own files are in place, for a per-user and an
+// all-users install alike. It keeps this version and the newest older one (the way back); a file in use is skipped and
+// setup never fails on it.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   RuntimeDir, Next: String;
@@ -201,6 +262,7 @@ begin
   RuntimeDir := ExpandConstant('{app}\runtime');
   if CurStep = ssInstall then
   begin
+    InstallStarted := True;
     // A previous attempt that stopped while copying its frontend leaves frontend.next behind; start this copy clean.
     Next := RuntimeDir + '\frontend.next';
     if DirExists(Next) then

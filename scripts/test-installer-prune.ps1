@@ -11,7 +11,8 @@
        version installed, a newer one and every other file stay; a file that is in use is skipped without failing setup;
     2. nothing outside runtime\ is touched (data, channels\...\versions\<v>), and the frontend of an earlier version goes;
     3. a setup that aborts while installing the frontend leaves the old frontend in place;
-    4. a second setup, with nothing held open, removes the file that was skipped the first time.
+    4. a setup whose old frontend cannot be moved aside copies the new files over it;
+    5. a second setup, with nothing held open, removes the file that was skipped the first time.
   It touches nothing but its own temp folder and one HKCU uninstall key it removes again.
 
   Needs Inno Setup 6 (ISCC.exe). Run: pwsh scripts/test-installer-prune.ps1
@@ -160,8 +161,19 @@ try {
   Set-Content -Path (Join-Path $abortDir 'runtime\frontend.next') -Value 'blocks the new frontend folder'
   Run-SetupExpectFailure $setup $abortDir 'abort'
   Check (Test-Path (Join-Path $abortDir 'runtime\frontend\index.html')) 'abort: the old frontend index.html is still there'
-  Check ((Get-Content -Raw (Join-Path $abortDir 'runtime\frontend\index.html')).Trim() -eq 'old') 'abort: index.html is still the old version\'s'
+  Check ((Get-Content -Raw (Join-Path $abortDir 'runtime\frontend\index.html')).Trim() -eq 'old') "abort: index.html is still the old version's"
   Check (Test-Path (Join-Path $abortDir 'runtime\frontend\assets\index-OLDHASH.js')) 'abort: the old frontend bundle is still there'
+
+  Write-Host "`n4. setup copies over the old frontend when it cannot be moved aside"
+  $fallbackDir = Seed-Install 'fallback' $false
+  New-Item -ItemType Directory -Force -Path (Join-Path $fallbackDir 'runtime\frontend.old') | Out-Null
+  $blockFile = Join-Path $fallbackDir 'runtime\frontend.old\locked.txt'
+  Set-Content -Path $blockFile -Value 'locked'
+  $hold = [IO.File]::Open($blockFile, 'Open', 'Read', 'None')
+  try { Run-Setup $setup $fallbackDir 'fallback' $false } finally { $hold.Dispose() }
+  Check ((Get-Content -Raw (Join-Path $fallbackDir 'runtime\frontend\index.html')).Trim() -eq 'new') "fallback: index.html is the new version's"
+  Check (Test-Path (Join-Path $fallbackDir 'runtime\frontend\assets\index-NEWHASH.js')) 'fallback: the new frontend bundle is installed'
+  Check (-not (Test-Path (Join-Path $fallbackDir 'runtime\frontend.next'))) 'fallback: frontend.next is removed after copying'
 }
 finally {
   foreach ($label in 'prune') {
