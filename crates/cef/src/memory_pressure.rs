@@ -145,15 +145,6 @@ impl PressureTracker {
         Self::default()
     }
 
-    /// Construct with non-default thresholds. Not used yet — every tracker
-    /// today starts on `PressureThresholds::default()` (§3's "start with the
-    /// same ratios" call) — but kept available for the RAM tracker to diverge
-    /// from the commit tracker once there's real data to tune against.
-    #[allow(dead_code)]
-    pub fn with_thresholds(thresholds: PressureThresholds) -> Self {
-        Self { level: PressureLevel::Normal, thresholds }
-    }
-
     #[allow(dead_code)] // read by tests + future shedding responses
     pub fn level(&self) -> PressureLevel {
         self.level

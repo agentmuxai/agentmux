@@ -59,7 +59,6 @@ pub use agentmux_common::ipc::HostFrame;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::Mutex;
 
-mod connection;
 #[cfg(test)]
 mod tests;
 

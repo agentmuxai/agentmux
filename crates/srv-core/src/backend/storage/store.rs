@@ -617,19 +617,6 @@ impl Store {
         }
     }
 
-    /// Check if an object exists (by otype and OID).
-    #[allow(dead_code)]
-    pub fn exists_raw(&self, otype: &str, oid: &str) -> Result<bool, StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let table = format!("db_{}", otype);
-        let count: i64 = conn.query_row(
-            &format!("SELECT COUNT(*) FROM {table} WHERE oid = ?1"),
-            params![oid],
-            |row| row.get(0),
-        )?;
-        Ok(count > 0)
-    }
-
     /// Insert a new object. Sets version to 1.
     pub fn insert<T: StoreObj>(&self, obj: &mut T) -> Result<(), StoreError> {
         let _writing = (T::get_otype() == crate::backend::obj::OTYPE_BLOCK).then(crate::backend::vault::write_lock);
@@ -726,23 +713,6 @@ impl Store {
             params![oid],
         )?;
         self.layout_writes.wrote(T::get_otype());
-        Ok(())
-    }
-
-    /// Delete by otype string and OID (for dynamic dispatch).
-    /// Validates `otype` against `VALID_OTYPES` to prevent SQL injection.
-    #[allow(dead_code)]
-    pub fn delete_by_otype(&self, otype: &str, oid: &str) -> Result<(), StoreError> {
-        if !crate::backend::obj::VALID_OTYPES.contains(&otype) {
-            return Err(StoreError::Other(format!("unknown otype: {otype:?}")));
-        }
-        let conn = self.conn.lock().unwrap();
-        let table = format!("db_{otype}");
-        conn.execute(
-            &format!("DELETE FROM {table} WHERE oid = ?1"),
-            params![oid],
-        )?;
-        self.layout_writes.wrote(otype);
         Ok(())
     }
 
