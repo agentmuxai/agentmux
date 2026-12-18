@@ -631,6 +631,9 @@ fn deferred_of(me: &Writer, owner: &Writer, asked: bool) -> SharedFolderDeferred
 
 /// The line a deferred srv shows on Presence/Identity answers, or `None` when this srv uses the shared folder.
 pub fn deferred_line() -> Option<String> {
+    if !deferred() {
+        return None;
+    }
     facts()?.deferred.map(|d| d.line())
 }
 

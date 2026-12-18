@@ -254,6 +254,12 @@ fn headless_writer(pid: u32, version: &str) -> Writer {
 }
 
 #[test]
+fn a_sharing_srv_does_not_build_the_deferral_line() {
+    assert!(!deferred());
+    assert_eq!(deferred_line(), None);
+}
+
+#[test]
 fn deferred_facts_name_the_owner_with_its_advice_and_line() {
     let tmp = tempfile::tempdir().unwrap();
     let owner = Writer { headless: true, channel: "headless".into(), ..writer(10, 100, "0.60.10") };
