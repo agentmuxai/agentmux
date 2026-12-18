@@ -68,16 +68,23 @@ export function decodeTerminal(text: string, tabWidth: number, maxCells: number 
     let totalCells = 0;
 
     const put = (ch: string): void => {
-        if (col >= budget) return;
         if (cells.length < col) {
             while (cells.length < col && totalCells < budget) {
                 cells.push({ ch: " ", classes: "" });
                 totalCells++;
             }
-            if (cells.length < col) return;
+            if (cells.length < col) {
+                // Dropped over the budget: the logical cursor still advances, so a later backspace or
+                // erase acts at the column the full decode would be at, not inside the retained cells.
+                col++;
+                return;
+            }
         }
         if (cells.length === col) {
-            if (totalCells >= budget) return;
+            if (totalCells >= budget) {
+                col++;
+                return;
+            }
             cells.push({ ch, classes });
             totalCells++;
         } else {

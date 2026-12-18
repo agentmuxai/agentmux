@@ -102,6 +102,18 @@ describe("decodeTerminal", () => {
         const cleared = "\r\x1b[2Kabc".repeat(20) + "end";
         expect(texts(decodeTerminal(cleared, OUTPUT_TAB_WIDTH, 10))).toEqual(["abcend"]);
     });
+
+    it("advances the logical cursor for characters dropped over the cell budget", () => {
+        // Decoding in full and retaining the first five cells: "abcdef\bX" is "abcdeX", retained "abcde" —
+        // the dropped "f" still counts, so the backspace lands after the retained prefix, not inside it.
+        expect(texts(decodeTerminal("abcdef\bX", 8, 5))).toEqual(["abcde"]);
+        expect(texts(decodeTerminal("abcdef\b\x1b[K", 8, 5))).toEqual(["abcde"]);
+        // Several dropped characters, then enough backspaces to overwrite inside the retained prefix.
+        expect(texts(decodeTerminal("abcdefg\b\b\b\bX", 8, 5))).toEqual(["abcXe"]);
+        // Erasing the line refunds the budget, but the cursor stays where the full decode left it: the
+        // write is past the retained cells, which are the padding the retained prefix is made of.
+        expect(texts(decodeTerminal("abcdef\x1b[2KZ", 8, 5))).toEqual(["     "]);
+    });
 });
 
 describe("Read gutter", () => {
