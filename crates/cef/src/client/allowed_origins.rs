@@ -397,7 +397,7 @@ wrap_task! {
 /// mark that a `window.open` arriving right now is ours, not the page's. Noted just before the
 /// replay's JavaScript runs, taken once by the `on_before_popup` it causes, and forgotten after
 /// `REPLAY_MARKS_FOR` (a replay whose `window.open` never arrives leaves nothing behind).
-static PENDING_REPLAYS: Mutex<std::collections::HashMap<(i32, String), std::time::Instant>> = Mutex::new(std::collections::HashMap::new());
+static PENDING_REPLAYS: std::sync::LazyLock<Mutex<std::collections::HashMap<(i32, String), std::time::Instant>>> = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 const REPLAY_MARKS_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn note_pending_replay(browser_id: i32, url: &str) {
