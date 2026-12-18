@@ -328,6 +328,22 @@ describe("WardenJobsManager", () => {
         await waitFor(() => expect(shown).toHaveBeenCalled());
     });
 
+    it("keeps a one-shot job request when the refresh fails, and opens it after a later good refresh", async () => {
+        rpc.list.mockRejectedValueOnce(new Error("jobs.list failed")).mockResolvedValueOnce(listOf([mkJob({ id: "j-new", name: "New job" })]));
+        rpc.runs.mockResolvedValue({ runs: [] });
+        const shown = vi.fn();
+        render(() => <WardenJobsManager visible jobRequest="j-new" onJobRequestShown={shown} />);
+        await waitFor(() => expect(screen.getByText(/jobs\.list failed/)).toBeInTheDocument());
+        expect(screen.queryByText(/not on this computer any more/)).toBeNull();
+        expect(shown).not.toHaveBeenCalled();
+        // A later good refresh clears the error and lets the kept request open the job.
+        rpc.list.mockResolvedValue(listOf([mkJob({ id: "j-new", name: "New job" })]));
+        jobsChanged("j-new");
+        await waitFor(() => expect(rpc.runs).toHaveBeenCalledWith({ job_id: "j-new", limit: 50 }));
+        expect(screen.queryByText(/not on this computer any more/)).toBeNull();
+        expect(shown).toHaveBeenCalled();
+    });
+
     it("shows a refused pin with its reason", async () => {
         rpc.list.mockResolvedValue(listOf([mkJob()]));
         rpc.reporters.mockResolvedValue({ reporters: [] });
