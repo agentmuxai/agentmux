@@ -11,9 +11,11 @@ authors = ["AgentMux Corp"]
 agentmux-common = { path = "../common" }
 
 [target.'cfg(windows)'.dependencies]
-# DPAPI at machine scope. 0.59 is the version the server and the launcher already put in the lockfile.
+# DPAPI and the key folder's access list. 0.59 is the version the server and the launcher already put in the lockfile.
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
 ] }
 

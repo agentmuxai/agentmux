@@ -2,16 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Where the service keeps each user's key file: one file per account in one folder. A write goes to a temporary file
-//! and is renamed over the old one, so a power cut leaves the old key or the new one, never half of either.
+//! and is renamed over the old one, so a power cut leaves the old key or the new one, never half of either. The folder is
+//! made, and locked to the system and administrators, by the install; the store never makes it, so a missing folder is an
+//! error and not one with the default access list of its parent.
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// A user's key file, by the text of the account's SID.
 pub trait Store {
     fn read(&self, user: &str) -> Result<Option<Vec<u8>>, String>;
     fn write(&self, user: &str, bytes: &[u8]) -> Result<(), String>;
-    /// Whether a file was there to remove.
     fn delete(&self, user: &str) -> Result<bool, String>;
 }
 
@@ -52,13 +56,19 @@ impl Store for FileStore {
 
     fn write(&self, user: &str, bytes: &[u8]) -> Result<(), String> {
         let path = self.path(user)?;
-        let tmp = self.dir.join(format!("{user}.tmp"));
+        let n = WRITES.fetch_add(1, Ordering::Relaxed);
+        let tmp = self.dir.join(format!("{user}.{}.{n}.tmp", std::process::id()));
         let fail = |what: &str, e: std::io::Error| format!("could not {what} the key file: {}", e.kind());
-        std::fs::create_dir_all(&self.dir).map_err(|e| fail("make the folder of", e))?;
-        let mut file = std::fs::File::create(&tmp).map_err(|e| fail("start", e))?;
-        file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|e| fail("write", e))?;
-        drop(file);
-        std::fs::rename(&tmp, &path).map_err(|e| fail("replace", e))
+        let written = (|| {
+            let mut file = std::fs::File::create_new(&tmp).map_err(|e| fail("start", e))?;
+            file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|e| fail("write", e))?;
+            drop(file);
+            std::fs::rename(&tmp, &path).map_err(|e| fail("replace", e))
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        written
     }
 
     fn delete(&self, user: &str) -> Result<bool, String> {
@@ -87,7 +97,7 @@ mod tests {
     #[test]
     fn a_key_file_is_written_read_replaced_and_removed() {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileStore::new(dir.path().join("keys"));
+        let store = FileStore::new(dir.path().to_path_buf());
         assert_eq!(store.read(USER).unwrap(), None);
         store.write(USER, b"one").unwrap();
         store.write(USER, b"two").unwrap();
@@ -95,6 +105,24 @@ mod tests {
         assert!(store.delete(USER).unwrap());
         assert!(!store.delete(USER).unwrap());
         assert_eq!(store.read(USER).unwrap(), None);
+    }
+
+    #[test]
+    fn a_missing_folder_is_an_error_and_is_not_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileStore::new(dir.path().join("keys"));
+        assert!(store.write(USER, b"x").is_err());
+        assert!(!dir.path().join("keys").exists());
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_temporary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileStore::new(dir.path().to_path_buf());
+        std::fs::create_dir(dir.path().join(format!("{USER}.key"))).unwrap();
+        assert!(store.write(USER, b"x").is_err());
+        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, vec![std::ffi::OsString::from(format!("{USER}.key"))]);
     }
 
     #[test]
