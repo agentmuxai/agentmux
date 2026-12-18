@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
+import { agyRoute, isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
 
 describe("isCloudProjectId", () => {
     it("takes Google's project IDs", () => {
@@ -27,6 +27,21 @@ describe("routeChosenByHand", () => {
     it("is false for nothing, an empty value, a location alone, or what is not an environment", () => {
         for (const env of [undefined, null, {}, { GEMINI_API_KEY: " " }, { GOOGLE_CLOUD_LOCATION: "global" }, "not json", "[]", 7]) {
             expect(routeChosenByHand(env), JSON.stringify(env)).toBe(false);
+        }
+    });
+});
+
+describe("agyRoute", () => {
+    it("names Google Cloud for ADC or a saved credential, a key for a Gemini key, as an object or a JSON string", () => {
+        expect(agyRoute({ AGY_ADC_AUTH: "true", GOOGLE_CLOUD_PROJECT: "proj-12345" })).toBe("vertex");
+        expect(agyRoute(JSON.stringify({ AGY_VERTEX_CREDENTIALS_ENTRY: "some-entry" }))).toBe("vertex");
+        expect(agyRoute({ GEMINI_API_KEY: "x" })).toBe("key");
+        expect(agyRoute({ GEMINI_API_KEY: "x", AGY_ADC_AUTH: "1" }), "ADC wins, as srv's sign_in_of").toBe("vertex");
+    });
+
+    it("is undefined for the account's own sign-in: nothing, a project alone, ADC off, or not an environment", () => {
+        for (const env of [undefined, {}, { GOOGLE_CLOUD_PROJECT: "proj-12345" }, { AGY_ADC_AUTH: "false" }, { GEMINI_API_KEY: " " }, "not json", 7]) {
+            expect(agyRoute(env), JSON.stringify(env)).toBeUndefined();
         }
     });
 });

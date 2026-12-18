@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Who a Muse, Copilot or Grok sign-in is, read from the files the harness itself keeps in the account's folder.
+//! Who a Muse, Copilot, Grok or Codex sign-in is, read from the files the harness itself keeps in the account's folder.
 //!
 //! Claude records its login in `.claude.json` (`account_email.rs`); these three keep it elsewhere, and AgentMux
 //! never read it, so their accounts stayed named `<provider>-oauth` and the composer had nothing to show. Each
@@ -22,6 +22,7 @@ pub fn identity_from_dir(provider: &str, dir: &str) -> Option<String> {
         "muse" => muse_identity(&std::fs::read_to_string(dir.join("muse").join("auth.json")).ok()?),
         "grok" => grok_identity(&std::fs::read_to_string(dir.join("auth.json")).ok()?),
         "copilot" => copilot_identity(&std::fs::read_to_string(dir.join("config.json")).ok()?),
+        "codex" => codex_identity(&std::fs::read_to_string(dir.join("auth.json")).ok()?),
         _ => None,
     }
 }
@@ -49,6 +50,17 @@ fn grok_identity(raw: &str) -> Option<String> {
     text(newest, "email").or_else(|| text(newest, "first_name")).map(str::to_string)
 }
 
+/// Codex's `auth.json` keeps the ChatGPT sign-in's `id_token`, a JWT whose payload carries the account's `email`.
+/// Only that one claim is read, from the payload alone: the token itself is neither verified, copied nor logged.
+fn codex_identity(raw: &str) -> Option<String> {
+    use base64::Engine;
+    let json: Value = serde_json::from_str(raw).ok()?;
+    let token = text(json.get("tokens")?, "id_token")?;
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    text(&serde_json::from_slice::<Value>(&bytes).ok()?, "email").map(str::to_string)
+}
+
 /// Copilot has no address: its `config.json` (JSON under `//` comment lines) names the GitHub user, the last one
 /// signed in first.
 fn copilot_identity(raw: &str) -> Option<String> {
@@ -63,6 +75,24 @@ fn copilot_identity(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn jwt(payload: &str) -> String {
+        use base64::Engine;
+        let enc = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
+        format!("{}.{}.sig", enc(r#"{"alg":"none"}"#), enc(payload))
+    }
+
+    #[test]
+    fn codex_gives_the_address_in_the_id_token() {
+        let auth = |t: &str| format!(r#"{{"tokens":{{"id_token":"{t}","access_token":"SECRET"}}}}"#);
+        let ok = auth(&jwt(r#"{"email":" me@example.com ","sub":"x"}"#));
+        assert_eq!(codex_identity(&ok).as_deref(), Some("me@example.com"));
+        assert_eq!(codex_identity(&auth(&jwt(r#"{"sub":"x"}"#))), None, "no email claim");
+        assert_eq!(codex_identity(&auth("not-a-jwt")), None);
+        assert_eq!(codex_identity(&auth("a.%%%.c")), None, "payload that is not base64");
+        assert_eq!(codex_identity(r#"{"OPENAI_API_KEY":"sk-x"}"#), None, "an API-key login has no tokens");
+        assert_eq!(codex_identity("not json"), None);
+    }
 
     #[test]
     fn muse_gives_the_address_else_the_full_name() {

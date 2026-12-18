@@ -33,6 +33,25 @@ export function routeChosenByHand(cmdEnv: unknown): boolean {
     return ROUTE_NAMES.some((name) => typeof vars[name] === "string" && (vars[name] as string).trim() !== "");
 }
 
+/** What the agent's hand-chosen route is, for the chip menu's one line: Google Cloud ("vertex", from `AGY_ADC_AUTH` or a saved
+ *  credential) or a Gemini API key ("key"); undefined for the Google account's own sign-in. Names only: no value is read out. */
+export function agyRoute(cmdEnv: unknown): "vertex" | "key" | undefined {
+    let env: unknown = cmdEnv;
+    if (typeof env === "string") {
+        try {
+            env = JSON.parse(env);
+        } catch {
+            return undefined;
+        }
+    }
+    if (typeof env !== "object" || env === null) return undefined;
+    const vars = env as Record<string, unknown>;
+    const set = (name: string) => typeof vars[name] === "string" && (vars[name] as string).trim() !== "";
+    const adc = typeof vars.AGY_ADC_AUTH === "string" && ["1", "true", "yes", "on"].includes(vars.AGY_ADC_AUTH.trim().toLowerCase());
+    if (adc || set("AGY_VERTEX_CREDENTIALS_ENTRY")) return "vertex";
+    return set("GEMINI_API_KEY") ? "key" : undefined;
+}
+
 /** Where the usage runs; agy's `agent-platform` method is given this location. */
 const LOCATION = "global";
 
