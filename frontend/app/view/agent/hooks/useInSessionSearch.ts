@@ -133,6 +133,19 @@ function occurrenceStart(rows: readonly SearchMatch[], row: number): number {
     return start;
 }
 
+/** The derived match state: row ids once per row, total occurrences, the current row, and the row set. */
+function createSearchMatchState(hits: Accessor<SearchMatch[]>, currentIndex: Accessor<number>) {
+    const matches = createMemo<string[]>(() => hits().map((m) => m.id));
+    const matchCount = createMemo(() => hits().reduce((total, m) => total + m.count, 0));
+    const highlightId = createMemo<string | null>(() => {
+        const rows = hits();
+        const at = locateOccurrence(rows, currentIndex());
+        return at ? rows[at.row].id : null;
+    });
+    const matchSet = createMemo<ReadonlySet<string>>(() => new Set(matches()));
+    return { matches, matchCount, highlightId, matchSet };
+}
+
 /** Take a pass's matches in: keep the current row while it still matches, else pick a start; move the view only for a typed query. */
 function applyFound(
     opts: UseInSessionSearchOptions,
@@ -334,17 +347,7 @@ export function useInSessionSearch(opts: UseInSessionSearchOptions): UseInSessio
     const [text, setText] = createSignal<string | undefined>(restored?.text);
     const [dim, setDim] = createSignal(restored?.dim ?? true);
 
-    // Row ids once per row (the match set, the dim treatment), and the index of each row's first occurrence.
-    const matches = createMemo<string[]>(() => hits().map((m) => m.id));
-    const matchCount = createMemo(() => hits().reduce((total, m) => total + m.count, 0));
-
-    const highlightId = createMemo<string | null>(() => {
-        const rows = hits();
-        const at = locateOccurrence(rows, currentIndex());
-        return at ? rows[at.row].id : null;
-    });
-
-    const matchSet = createMemo<ReadonlySet<string>>(() => new Set(matches()));
+    const { matches, matchCount, highlightId, matchSet } = createSearchMatchState(hits, currentIndex);
 
     // Whether the current row's match is out of sight; a new current row starts clear, and its row says if it is not.
     const [unseen, setUnseen] = createSignal(false);
