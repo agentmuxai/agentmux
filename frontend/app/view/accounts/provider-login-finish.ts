@@ -103,6 +103,9 @@ export function applyOutcome(s: LoginState, outcome: ProviderLoginOutcome, linkC
         case "inapp-ended":
             s.setError("The sign-in ended before it finished. Try again; if it asks for a code, paste the whole code.");
             break;
+        case "browser-unavailable":
+            s.setError("Couldn't open a browser login for this provider. Use “Login via terminal” to sign in with its CLI.");
+            break;
         case "inapp-no-keychain":
         case "inapp-unfinished":
             s.setError(notStoredNotice(outcome === "inapp-no-keychain" ? "no-keychain" : "unfinished"));

@@ -47,7 +47,7 @@ export function phaseText(phase: InAppLoginPhase, providerLabel: string): string
         case "waiting-authorize":
             return "Waiting for you to authorize in the browser — we'll detect it automatically.";
         case "fallback":
-            return "No sign-in link appeared — trying your existing login, then a terminal…";
+            return "No sign-in link appeared. Try Login Again or use terminal instead.";
         case "terminal-polling":
             return "The Sign in pane opened — finish the login there.";
     }

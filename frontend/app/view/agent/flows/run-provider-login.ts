@@ -146,6 +146,10 @@ export interface RunProviderLoginParams extends ForceLoginParams {
      *  point trying headless first). Default false — existing callers are
      *  unaffected. */
     skipTier1?: boolean;
+    /** Permit the browser-login attempt to fall back to an interactive terminal.
+     *  This is false for the normal Login action; only an explicit terminal
+     *  action should open a terminal. */
+    allowTerminalFallback?: boolean;
     /** When set and tier 1 captures a URL, do NOT return "opened" — stay in
      *  the call as the in-app login session
      *  (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1): keep the login
@@ -180,6 +184,7 @@ export type ProviderLoginOutcome =
     | "inapp-ended" // tier 1 + awaitTier1Completion: the login child exited without a credential (a code it did not accept, or it was closed), well before the window ran out
     | "inapp-no-keychain" // tier 1 + awaitTier1Completion: macOS has no login keychain to keep the sign-in in; found before the person did the flow
     | "inapp-unfinished" // tier 1 + awaitTier1Completion: the code was sent to the login and it still did not finish (stuck after the code, not slow to authorize)
+    | "browser-unavailable" // normal browser login could not capture a URL; no terminal was opened
     | "terminal-success" // tier 3: terminal login completed and was detected
     | "terminal-cli-signed-in" // tier 3, cli-managed provider: the CLI's own check passed; there is no account to save
     | "terminal-wizard-ended" // tier 3, cli-managed provider with no status command (Hermes' wizard): its terminal closed; nothing says it took
@@ -566,7 +571,10 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         // Another surface's login holds the slot now: leave it alone (no
         // cancel, no fallback), as the awaited path does when superseded.
         if (tier1 === "superseded") return "inapp-timeout";
-        if (tier1 !== "opened" && p.containerBlockId) return endContainerSignIn();
+        if (tier1 !== "opened") {
+            if (!p.allowTerminalFallback) return "browser-unavailable";
+            if (p.containerBlockId) return endContainerSignIn();
+        }
         if (tier1 === "opened") {
             if (!(p.awaitTier1Completion && minted)) {
                 // Default contract: return immediately; the caller shows the
@@ -634,6 +642,8 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
             return "inapp-success";
         }
     }
+
+    if (!p.allowTerminalFallback) return "browser-unavailable";
 
     // Tier 1's login CLI child (piped/PTY, spawned by forceProviderLogin's
     // getApi().runCliLogin) is left running/abandoned when it doesn't

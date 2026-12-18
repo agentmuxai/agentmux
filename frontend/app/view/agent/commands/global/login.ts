@@ -204,6 +204,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
             // SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.2 dropped it for
             // Claude, so /login runs the in-app tier 1 for Claude too.
             skipTier1: prov.headlessLoginUrlUnsupported === true,
+            allowTerminalFallback: false,
         });
         switch (result.kind) {
             case "signed-in":
@@ -218,6 +219,8 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
                     kind: "error",
                     message: t("slashCmd.login.saveFailed"),
                 };
+            case "error":
+                return { kind: "error", message: result.message };
             case "not-detected":
                 // The user left the flow (Cancel, "Use terminal instead", or
                 // closing the pane): nothing wrong to report.
