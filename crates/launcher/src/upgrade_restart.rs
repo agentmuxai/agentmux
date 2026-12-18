@@ -1070,10 +1070,12 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let handoff = root.path().join("agentmux-updating-test");
         // A PID that cannot exist: Wait-Process returns at once.
         let script = installer_script(&installer, &sha, &own, "0.60.85", &handoff, u32::MAX);
+        use agentmux_common::win32::NoWindow;
         let mut cmd = std::process::Command::new(powershell_exe());
         cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
             .arg(encoded_command(&script))
             .env("AGENTMUX_UPGRADE_NO_DIALOG", "1");
+        cmd.no_window();
         let status = cmd.status().expect("powershell runs the hand-off");
         assert!(status.success(), "hand-off exited {status}");
         let marker = std::fs::read_to_string(crate::updating_window::failed_marker(&handoff)).expect("failed marker written");
