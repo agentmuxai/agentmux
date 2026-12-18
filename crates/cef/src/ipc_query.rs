@@ -270,14 +270,6 @@ pub mod renderer {
         }
     }
 
-    /// Whether this browser is one of the app's own windows (not a pane).
-    pub fn is_app_browser(browser: Option<&Browser>) -> bool {
-        match browser {
-            Some(b) => APP_BROWSERS.lock().contains(&b.identifier()),
-            None => false,
-        }
-    }
-
     pub fn on_browser_destroyed(browser: Option<&Browser>) {
         if let Some(b) = browser {
             APP_BROWSERS.lock().remove(&b.identifier());

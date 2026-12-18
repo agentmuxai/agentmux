@@ -20,18 +20,68 @@
 //! path: the message carries only where the click was.
 
 use cef::*;
-use std::sync::Arc;
+use parking_lot::Mutex;
+use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
 
 use crate::state::AppState;
+
+/// The `extra_info` key a browser pane's browser is created with. Only
+/// those browsers get the listener: a popup window, DevTools or any other
+/// non-pane browser keeps its page's own menu untouched (its Shift+click
+/// must never be swallowed for a menu nobody opens).
+const PANE_KEY: &str = "agentmux_pane";
+
+/// The `extra_info` a pane's browser is created with, read by the renderer
+/// in `on_browser_created` (the app-window lane's pattern, `ipc_query.rs`).
+pub(crate) fn pane_extra_info() -> Option<DictionaryValue> {
+    let info = dictionary_value_create()?;
+    info.set_bool(Some(&CefString::from(PANE_KEY)), 1);
+    Some(info)
+}
+
+fn pane_browsers() -> &'static Mutex<HashSet<i32>> {
+    static BROWSERS: OnceLock<Mutex<HashSet<i32>>> = OnceLock::new();
+    BROWSERS.get_or_init(Default::default)
+}
+
+/// Renderer side: remember whether this browser is a pane's.
+pub(crate) fn renderer_on_browser_created(browser: Option<&Browser>, extra_info: Option<&DictionaryValue>) {
+    let is_pane = extra_info.map(|d| d.bool(Some(&CefString::from(PANE_KEY))) != 0).unwrap_or(false);
+    if let (Some(b), true) = (browser, is_pane) {
+        pane_browsers().lock().insert(b.identifier());
+    }
+}
+
+/// Renderer side: forget a destroyed browser.
+pub(crate) fn renderer_on_browser_destroyed(browser: Option<&Browser>) {
+    if let Some(b) = browser {
+        pane_browsers().lock().remove(&b.identifier());
+    }
+}
+
+/// Renderer side: whether `install` should run in this browser's frames.
+pub(crate) fn is_pane_browser(browser: Option<&Browser>) -> bool {
+    match browser {
+        Some(b) => pane_browsers().lock().contains(&b.identifier()),
+        None => false,
+    }
+}
 
 /// The renderer→browser process message the Shift+right-click listener sends.
 pub(crate) const MESSAGE_NAME: &str = "agentmux.shift_context_menu";
 /// The capture-phase listener installed in every pane frame. Shift only:
 /// a plain right-click returns untouched, so the page keeps its own menu.
+/// Coordinates are CSS pixels in this frame plus this frame's offset in
+/// the top frame when same-origin allows reading it (a cross-origin
+/// iframe's offset stays 0: the menu still opens, at the click within
+/// its frame). The browser process scales by the page zoom.
 const LISTENER_JS: &str = "addEventListener('contextmenu', function (e) {\
  if (!e.shiftKey) return;\
  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();\
- if (typeof __agentmuxShiftMenu === 'function') __agentmuxShiftMenu(Math.round(e.clientX), Math.round(e.clientY));\
+ var ox = 0, oy = 0;\
+ try { if (window.top !== window && window.frameElement) { var r = window.frameElement.getBoundingClientRect(); ox = r.left; oy = r.top; } } catch (err) {}\
+ if (typeof __agentmuxShiftMenu === 'function') __agentmuxShiftMenu(Math.round(e.clientX), Math.round(e.clientY), Math.round(ox), Math.round(oy));\
  }, true);";
 
 /// The global the listener calls, bound by the renderer before page scripts.
@@ -85,8 +135,7 @@ wrap_v8_handler! {
             _exception: Option<&mut Option<CefString>>,
         ) -> ::std::os::raw::c_int {
             let args = arguments.unwrap_or(&[]);
-            let (x, y) = (int_arg(args, 0), int_arg(args, 1));
-            report(x, y);
+            report(int_arg(args, 0), int_arg(args, 1), int_arg(args, 2), int_arg(args, 3));
             1
         }
     }
@@ -96,15 +145,37 @@ fn int_arg(args: &[Option<V8Value>], idx: usize) -> i32 {
     args.get(idx).and_then(|v| v.as_ref()).map(|v| v.int_value()).unwrap_or(0)
 }
 
-/// Renderer side: tell the browser process where the Shift+right-click was.
-fn report(x: i32, y: i32) {
+/// Renderer side: tell the browser process where the Shift+right-click was
+/// — CSS pixels in the click's frame, plus that frame's offset in the top
+/// frame.
+fn report(x: i32, y: i32, offset_x: i32, offset_y: i32) {
     let Some(context) = v8_context_get_current_context() else { return };
     let Some(mut frame) = context.frame() else { return };
     let Some(mut message) = process_message_create(Some(&CefString::from(MESSAGE_NAME))) else { return };
     let Some(args) = message.argument_list() else { return };
     args.set_int(0, x);
     args.set_int(1, y);
+    args.set_int(2, offset_x);
+    args.set_int(3, offset_y);
     frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
+}
+
+/// CSS pixels (the click's frame, offset in the top frame) → view
+/// coordinates at the page's zoom, the space `run_context_menu`'s
+/// xcoord/ycoord and the frontend's placeholder rect use. The zoom factor
+/// is the host's own (`browser_panes::zoom`): level `n` scales by `1.2^n`
+/// from the default level.
+fn view_point(x: i32, y: i32, offset_x: i32, offset_y: i32, zoom_factor: f64) -> (i32, i32) {
+    let scaled = |css: i32, off: i32| ((css + off) as f64 * zoom_factor).round() as i32;
+    (scaled(x, offset_x), scaled(y, offset_y))
+}
+
+/// The page zoom factor for `b` (1.0 when it has no host to ask).
+fn zoom_factor(b: &Browser) -> f64 {
+    match b.host() {
+        Some(host) => 1.2f64.powf(host.zoom_level() - host.default_zoom_level()),
+        None => 1.0,
+    }
 }
 
 /// The unified-menu event for a Shift+right-click at (`x`, `y`), in the same
@@ -149,7 +220,8 @@ pub(crate) fn record(
     }
     let page_url = frame.as_deref().and_then(|f| f.url()).map(|u| CefString::from(&u).to_string()).unwrap_or_default();
     let (can_go_back, can_go_forward) = (b.can_go_back() != 0, b.can_go_forward() != 0);
-    let payload = menu_payload(&block_id, args.int(0), args.int(1), &page_url, can_go_back, can_go_forward);
+    let (x, y) = view_point(args.int(0), args.int(1), args.int(2), args.int(3), zoom_factor(b));
+    let payload = menu_payload(&block_id, x, y, &page_url, can_go_back, can_go_forward);
     crate::events::emit_event_to_window(state, &window_label, "browser-pane-context-menu", &payload);
     true
 }
@@ -168,6 +240,13 @@ mod tests {
         assert_eq!(v["can_go_forward"], false);
         assert_eq!(v["link_url"], "", "no page-derived fields on the Shift path");
         assert_eq!(v["is_editable"], false);
+    }
+
+    #[test]
+    fn css_pixels_become_view_coordinates_at_the_page_zoom() {
+        assert_eq!(view_point(100, 50, 0, 0, 1.0), (100, 50), "unzoomed, the main frame's own pixels");
+        assert_eq!(view_point(100, 50, 0, 0, 1.5), (150, 75), "150% zoom scales CSS pixels up");
+        assert_eq!(view_point(10, 20, 300, 40, 1.0), (310, 60), "a same-origin iframe's offset counts");
     }
 
     #[test]
