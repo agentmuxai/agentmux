@@ -12,15 +12,19 @@ import { settingsPath, type SettingsIndexEntry } from "@/app/view/settings/setti
 
 const h = vi.hoisted(() => ({
     devMode: false,
-    openDestination: vi.fn(async (..._args: unknown[]) => {}),
+    openDestination: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ outcome: "opened", label: "", blockId: "b1" })),
+    showRefusal: vi.fn(),
 }));
 
 vi.mock("@/app/store/dev-mode", () => ({ devModeOn: () => h.devMode }));
 vi.mock("@/app/deeplinks/open", () => ({ openDestination: h.openDestination }));
+vi.mock("@/app/deeplinks/refusal-notice", () => ({ showRefusal: h.showRefusal }));
 
 beforeEach(() => {
     h.devMode = false;
     h.openDestination.mockClear();
+    h.openDestination.mockResolvedValue({ outcome: "opened", label: "", blockId: "b1" });
+    h.showRefusal.mockClear();
 });
 
 const volume: SettingsIndexEntry = {
@@ -50,6 +54,23 @@ describe("settings entries", () => {
             { view: "settings", place: "section", values: { section: "sounds" }, anchor: "sounds.volume" },
             { source: { kind: "person", via: "palette" } },
         );
+    });
+
+    it("Shift+Enter (forceNew) opens the setting in a new pane", async () => {
+        const [entry] = settingsEntriesFrom([volume]);
+        await entry.execute({ forceNew: true });
+        expect(h.openDestination).toHaveBeenCalledWith(
+            { view: "settings", place: "section", values: { section: "sounds" }, anchor: "sounds.volume" },
+            { source: { kind: "person", via: "palette" }, target: { kind: "new" } },
+        );
+    });
+
+    it("a refused open is shown with the setting's label, not dropped", async () => {
+        const refused = { outcome: "refused", label: "", reason: { code: "not_allowed", text: "No." } };
+        h.openDestination.mockResolvedValueOnce(refused);
+        const [entry] = settingsEntriesFrom([volume]);
+        await entry.execute({ forceNew: false });
+        expect(h.showRefusal).toHaveBeenCalledWith(refused, "Volume");
     });
 
     it("a devOnly entry is available only while dev mode is on", () => {

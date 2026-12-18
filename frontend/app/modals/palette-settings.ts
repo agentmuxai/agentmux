@@ -58,13 +58,17 @@ export function settingsEntriesFrom(index: readonly SettingsIndexEntry[]): Comma
             return settingsPath(entry).slice(0, -1).join(" › ");
         },
         when: () => !entry.devOnly || devModeOn(),
-        execute: async () => {
+        execute: async (opts) => {
             if (entry.opens) return entry.opens();
-            const { openDestination } = await import("@/app/deeplinks/open");
-            return openDestination(
+            const [{ openDestination }, { showRefusal }] = await Promise.all([
+                import("@/app/deeplinks/open"),
+                import("@/app/deeplinks/refusal-notice"),
+            ]);
+            const out = await openDestination(
                 { view: "settings", place: "section", values: { section: entry.section }, anchor: entry.id },
-                { source: { kind: "person", via: "palette" } },
+                { source: { kind: "person", via: "palette" }, ...(opts?.forceNew ? { target: { kind: "new" as const } } : {}) },
             );
+            showRefusal(out, entry.label);
         },
     }));
 }

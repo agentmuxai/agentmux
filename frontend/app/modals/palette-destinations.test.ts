@@ -14,17 +14,21 @@ import { destinationEntries } from "./palette-destinations";
 
 const h = vi.hoisted(() => ({
     commands: [] as { id: string; hidden?: boolean }[],
-    openDestination: vi.fn(async (..._args: unknown[]) => {}),
+    openDestination: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ outcome: "opened", label: "", blockId: "b1" })),
+    showRefusal: vi.fn(),
 }));
 
 vi.mock("@/app/store/command-registry", () => ({
     commandRegistry: { all: () => h.commands },
 }));
 vi.mock("@/app/deeplinks/open", () => ({ openDestination: h.openDestination }));
+vi.mock("@/app/deeplinks/refusal-notice", () => ({ showRefusal: h.showRefusal }));
 
 beforeEach(() => {
     h.commands = [];
     h.openDestination.mockClear();
+    h.openDestination.mockResolvedValue({ outcome: "opened", label: "", blockId: "b1" });
+    h.showRefusal.mockClear();
 });
 
 /** How many entries an all-enum (or literal) place expands to, or null when it needs a value only a list can give. */
@@ -118,6 +122,17 @@ describe("destination entries", () => {
         expect(h.openDestination).toHaveBeenCalledWith(
             { view: "connectors", place: "section", values: { section: "assistants" } },
             { source: { kind: "person", via: "palette" } },
+        );
+    });
+
+    it("a refused open is shown with the destination's breadcrumb, not dropped", async () => {
+        const refused = { outcome: "refused", label: "", reason: { code: "not_allowed", text: "No." } };
+        h.openDestination.mockResolvedValueOnce(refused);
+        const entry = destinationEntries().find((e) => e.id === "dest:connectors:section:section=assistants")!;
+        await entry.execute({ forceNew: false });
+        expect(h.showRefusal).toHaveBeenCalledWith(
+            refused,
+            destinationLabel({ view: "connectors", place: "section", values: { section: "assistants" } }, t),
         );
     });
 

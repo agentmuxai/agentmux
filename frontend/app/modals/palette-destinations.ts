@@ -61,13 +61,19 @@ function entryFor(view: DeepLinkView, place: string | null, values: Record<strin
         category: DESTINATION_PLACES_GROUP,
         icon: view.icon,
         keywords: [...(view.keywords ?? []), view.id, place ?? "", ...Object.values(values)].filter(Boolean).join(" "),
-        // The executor loads on first use: the palette's own graph stays the registry data only.
+        // The executor and its refusal notice load on first use: the palette's own graph stays the registry data
+        // only. A refused open is shown (as PlaceLink shows it), never silently dropped.
         execute: async (opts) => {
-            const { openDestination } = await import("@/app/deeplinks/open");
-            return openDestination(
-                { view: view.id, place, values },
-                { source: { kind: "person", via: "palette" }, ...(opts?.forceNew ? { target: { kind: "new" as const } } : {}) },
-            );
+            const [{ openDestination }, { showRefusal }] = await Promise.all([
+                import("@/app/deeplinks/open"),
+                import("@/app/deeplinks/refusal-notice"),
+            ]);
+            const dest = { view: view.id, place, values };
+            const out = await openDestination(dest, {
+                source: { kind: "person", via: "palette" },
+                ...(opts?.forceNew ? { target: { kind: "new" as const } } : {}),
+            });
+            showRefusal(out, destinationLabel(dest, t));
         },
     };
 }
