@@ -28,6 +28,9 @@ const MAX_TEXT: usize = 4000;
 const MAX_INBOX: usize = 50;
 const INBOX_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 const SENDS_PER_HOUR: usize = 30;
+/// All of the person's assistants together: each message starts a turn for a leader, so several connections of 30 an hour
+/// each must not be hundreds of turns.
+const ALL_SENDS_PER_HOUR: usize = 60;
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
 /// What the leader reads above an outside assistant's text.
@@ -42,15 +45,30 @@ struct Mail {
 static INBOX: Mutex<Vec<Mail>> = Mutex::new(Vec::new());
 static SENT: Mutex<Vec<(String, i64)>> = Mutex::new(Vec::new());
 
-/// Whether the connection may send now (30 an hour); counts the send when it may.
-fn allow_send(connection: &str, now: i64) -> bool {
-    let Ok(mut sent) = SENT.lock() else { return false };
+/// Why a connection may not send now, or `None`: 30 an hour for one connection and 60 an hour for all of them together. A send
+/// is counted only when it is allowed.
+#[derive(Debug, PartialEq, Eq)]
+enum SendLimit {
+    Connection,
+    All,
+}
+
+fn check_send(connection: &str, now: i64) -> Option<SendLimit> {
+    // A lock that cannot be taken refuses: nothing is sent that cannot be counted.
+    let Ok(mut sent) = SENT.lock() else { return Some(SendLimit::All) };
+    check_in(&mut sent, connection, now)
+}
+
+fn check_in(sent: &mut Vec<(String, i64)>, connection: &str, now: i64) -> Option<SendLimit> {
     sent.retain(|(_, at)| now - at < HOUR_MS);
     if sent.iter().filter(|(c, _)| c == connection).count() >= SENDS_PER_HOUR {
-        return false;
+        return Some(SendLimit::Connection);
+    }
+    if sent.len() >= ALL_SENDS_PER_HOUR {
+        return Some(SendLimit::All);
     }
     sent.push((connection.to_string(), now));
-    true
+    None
 }
 
 /// Puts the leader's answer in the connection's inbox, dropping what is older than a day and the oldest past 50.
@@ -140,8 +158,14 @@ fn send(state: &AppState, entry: &Entry, args: &serde_json::Map<String, Value>, 
     let Some(leader) = super::leader::leader_of(state, &entry.id) else {
         return Answer::refused("no leader is set up on this person's computer yet, so there is nobody to message: ask the person, or put the question on a task");
     };
-    if !allow_send(&entry.id, now) {
-        return Answer::refused(format!("you have sent {SENDS_PER_HOUR} messages in the last hour, which is the most: wait, or put it on a task"));
+    match check_send(&entry.id, now) {
+        Some(SendLimit::Connection) => {
+            return Answer::refused(format!("you have sent {SENDS_PER_HOUR} messages in the last hour, which is the most: wait, or put it on a task"));
+        }
+        Some(SendLimit::All) => {
+            return Answer::refused(format!("the person's assistants together have sent {ALL_SENDS_PER_HOUR} messages in the last hour, which is the most: wait, or put it on a task"));
+        }
+        None => {}
     }
     let req = leader_request(entry, &leader, text, delivery);
     let resp = state.reactive_handler.inject_message(req);
@@ -217,13 +241,37 @@ mod tests {
 
     #[test]
     fn at_most_thirty_sends_an_hour_for_one_connection_and_each_has_its_own() {
+        let mut sent = Vec::new();
         let t0 = 1_000_000;
         for i in 0..SENDS_PER_HOUR {
-            assert!(allow_send("conn_RateA1", t0 + i as i64), "{i}");
+            assert_eq!(check_in(&mut sent, "conn_RateA1", t0 + i as i64), None, "{i}");
         }
-        assert!(!allow_send("conn_RateA1", t0 + 100), "the thirty-first is refused");
-        assert!(allow_send("conn_RateB2", t0 + 100), "another connection has its own count");
-        assert!(allow_send("conn_RateA1", t0 + HOUR_MS + 1_000), "an hour later it may again");
+        assert_eq!(check_in(&mut sent, "conn_RateA1", t0 + 100), Some(SendLimit::Connection), "the thirty-first is refused");
+        assert_eq!(check_in(&mut sent, "conn_RateB2", t0 + 100), None, "another connection has its own count");
+        assert_eq!(check_in(&mut sent, "conn_RateA1", t0 + HOUR_MS + 1_000), None, "an hour later it may again");
+    }
+
+    #[test]
+    fn all_the_connections_together_may_send_sixty_an_hour_and_a_refused_send_is_not_counted() {
+        let mut sent = Vec::new();
+        let t0 = 9_000_000_000_000;
+        // Three connections of twenty each fill the hour.
+        for c in ["conn_AllA1", "conn_AllB2", "conn_AllC3"] {
+            for i in 0..20 {
+                assert_eq!(check_in(&mut sent, c, t0 + i), None, "{c} {i}");
+            }
+        }
+        // A fourth connection, with nothing sent, meets the account's limit, and so does a busy one under its own.
+        assert_eq!(check_in(&mut sent, "conn_AllD4", t0 + 100), Some(SendLimit::All));
+        assert_eq!(check_in(&mut sent, "conn_AllA1", t0 + 100), Some(SendLimit::All));
+        // Refused sends are not counted: an hour after the first twenty, the oldest sends are gone and room is made.
+        assert_eq!(check_in(&mut sent, "conn_AllD4", t0 + HOUR_MS + 1_000), None, "an hour later it may again");
+        // The connection's own limit is reported as its own when it is the one that is full.
+        let (mut alone, t1) = (Vec::new(), 8_000_000_000_000);
+        for i in 0..SENDS_PER_HOUR {
+            assert_eq!(check_in(&mut alone, "conn_AllE5", t1 + i as i64), None);
+        }
+        assert_eq!(check_in(&mut alone, "conn_AllE5", t1 + 100), Some(SendLimit::Connection));
     }
 
     #[test]
