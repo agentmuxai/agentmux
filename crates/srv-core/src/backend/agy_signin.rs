@@ -32,6 +32,26 @@ pub fn has_own_account(env: &HashMap<String, String>) -> bool {
     env.get(ACCOUNT_DIR_VAR).is_some_and(|v| !v.trim().is_empty()) && env.get(FILE_STORAGE_VAR).is_some_and(|v| v.trim() == "1")
 }
 
+/// The file agy keeps an account's sign-in in, inside the account's folder (with [`FILE_STORAGE_VAR`] set).
+const TOKEN_FILE: [&str; 2] = ["antigravity-cli", "antigravity-oauth-token"];
+
+/// An agy agent whose account folder (`AGENTMUX_AGY_HOME`) holds a sign-in runs on it: the launch sets [`FILE_STORAGE_VAR`] (the
+/// sign-in wrote its token to a file because it was made with the switch, and agy reads that file only with it) so
+/// [`has_own_account`] holds and `agy_home` names the folder as agy's home. Without this a launch on an agent whose own
+/// environment lacked the switch started agy on the machine's `~/.gemini`, which has no token: "You are not logged into
+/// Antigravity", though the person had just signed in. An agent with a Gemini API key keeps its own folder (`agy_home`), and an
+/// account folder with no sign-in in it changes nothing: the agent runs on the machine's own sign-in as before.
+pub fn claim_signed_in_account(provider: &str, env: &mut HashMap<String, String>) {
+    let named = |env: &HashMap<String, String>, key: &str| env.get(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    if provider != "agy" || has_own_account(env) || named(env, "GEMINI_API_KEY").is_some() {
+        return;
+    }
+    let Some(folder) = named(env, ACCOUNT_DIR_VAR) else { return };
+    if TOKEN_FILE.iter().fold(PathBuf::from(folder), |p, part| p.join(part)).is_file() {
+        env.insert(FILE_STORAGE_VAR.to_string(), "1".to_string());
+    }
+}
+
 /// The Google email an agy account signed in with: agy's own login log in the account's folder says it
 /// (`applyAuthResult: email=<address>, ...`). The newest log that names one wins; `None` when no log does.
 pub fn account_email(dir: &Path) -> Option<String> {
@@ -262,6 +282,35 @@ mod tests {
         let mut vars: HashMap<String, String> = extra.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
         vars.insert("CLOUDSDK_CONFIG".to_string(), dir.to_string_lossy().into_owned());
         move |name: &str| vars.get(name).cloned()
+    }
+
+    #[test]
+    fn an_account_folder_with_a_sign_in_is_the_agents_own_account_at_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().to_string_lossy().into_owned();
+        let only_folder = env(&[(ACCOUNT_DIR_VAR, &folder)]);
+
+        let mut empty = only_folder.clone();
+        claim_signed_in_account("agy", &mut empty);
+        assert_eq!(empty, only_folder, "no sign-in in the folder: the machine's own sign-in, as before");
+
+        std::fs::create_dir_all(dir.path().join("antigravity-cli")).unwrap();
+        std::fs::write(dir.path().join("antigravity-cli").join("antigravity-oauth-token"), "{}").unwrap();
+        let mut signed_in = only_folder.clone();
+        claim_signed_in_account("agy", &mut signed_in);
+        assert!(has_own_account(&signed_in), "the sign-in's folder is agy's home");
+
+        let mut keyed = env(&[(ACCOUNT_DIR_VAR, &folder), ("GEMINI_API_KEY", "k")]);
+        claim_signed_in_account("agy", &mut keyed);
+        assert!(!has_own_account(&keyed), "a Gemini API key keeps its own folder");
+
+        let mut other = only_folder.clone();
+        claim_signed_in_account("claude", &mut other);
+        assert_eq!(other, only_folder, "another harness is left as it is");
+
+        let mut none = env(&[]);
+        claim_signed_in_account("agy", &mut none);
+        assert!(none.is_empty(), "no account folder named");
     }
 
     #[test]

@@ -21,19 +21,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 
 async fn run_pty_shell(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
-    if block_id.is_empty() {
-        anyhow::bail!(
-            "neither AGENTMUX_AGENT_BUS_ID nor AGENTMUX_BLOCKID is set \
-             — cannot associate the shell with a conversation pane. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_shell_env(local_url, auth_key, block_id)?;
 
     let cwd = arguments.get("cwd").and_then(|v| v.as_str()).map(str::to_string);
     let rows = arguments.get("rows").and_then(|v| v.as_u64()).map(|n| n as u16);
@@ -55,21 +43,10 @@ async fn run_pty_shell(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 
 async fn run_pty_shell_input(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
-    let shell_id = arguments
-        .get("shell_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: shell_id"))?;
-    let text = arguments
-        .get("text")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: text"))?;
+    let shell_id = required_str(arguments, "shell_id")?;
+    let text = required_str(arguments, "text")?;
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
 
     let body = PtyShellInputRequest {
         shell_id: shell_id.to_string(),
@@ -89,10 +66,7 @@ async fn run_pty_shell_input(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
 
 async fn run_pty_shell_resize(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
-    let shell_id = arguments
-        .get("shell_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: shell_id"))?;
+    let shell_id = required_str(arguments, "shell_id")?;
     let rows = arguments
         .get("rows")
         .and_then(|v| v.as_u64())
@@ -102,12 +76,7 @@ async fn run_pty_shell_resize(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Str
         .and_then(|v| v.as_u64())
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: cols"))? as u16;
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
 
     let body = PtyShellResizeRequest {
         shell_id: shell_id.to_string(),
@@ -128,18 +97,10 @@ async fn run_pty_shell_resize(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Str
 
 async fn run_pty_shell_read(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
-    let shell_id = arguments
-        .get("shell_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: shell_id"))?;
+    let shell_id = required_str(arguments, "shell_id")?;
     let tail_lines = arguments.get("tail_lines").and_then(|v| v.as_u64()).map(|n| n as u32);
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
 
     let body = PtyShellReadRequest {
         shell_id: shell_id.to_string(),
@@ -154,17 +115,9 @@ async fn run_pty_shell_read(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Strin
 
 async fn run_pty_shell_status(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
-    let shell_id = arguments
-        .get("shell_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: shell_id"))?;
+    let shell_id = required_str(arguments, "shell_id")?;
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
 
     let body = PtyShellStatusRequest {
         shell_id: shell_id.to_string(),
@@ -181,17 +134,9 @@ async fn run_pty_shell_status(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Str
 
 async fn run_pty_shell_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
-    let shell_id = arguments
-        .get("shell_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: shell_id"))?;
+    let shell_id = required_str(arguments, "shell_id")?;
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
 
     let body = PtyShellStopRequest {
         shell_id: shell_id.to_string(),

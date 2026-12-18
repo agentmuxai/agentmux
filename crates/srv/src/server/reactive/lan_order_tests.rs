@@ -60,6 +60,28 @@ fn a_message_dropped_while_it_waits_leaves_its_place_and_blocks_nobody() {
 }
 
 #[test]
+fn a_full_book_takes_no_new_conversation_and_drops_one_only_when_it_has_been_idle() {
+    let mut book = Book::with_limit(2);
+    let (a, b, c) = (conversation(Some("one")), conversation(Some("two")), conversation(Some("three")));
+    assert!(book.arrive(&a, 1, T0, 10));
+    assert!(book.arrive(&b, 1, T0, 10));
+    assert!(!book.arrive(&c, 1, T0 + 10, 10), "both are recent: a third has no room");
+    assert!(book.arrive(&a, 2, T0 + 10, 10), "one it has is still taken");
+    book.finish(&a, 1);
+    book.finish(&a, 2);
+    book.finish(&b, 1);
+    assert!(book.arrive(&c, 1, T0 + IDLE_DROP_SECS + 11, 10), "an idle one makes room");
+}
+
+#[test]
+fn a_message_is_past_its_signed_expiry_from_the_second_it_names() {
+    assert!(!expired(None, T0));
+    assert!(!expired(Some(T0 + 1), T0));
+    assert!(expired(Some(T0), T0));
+    assert!(expired(Some(T0 - 5), T0));
+}
+
+#[test]
 fn conversations_do_not_wait_for_each_other_and_a_full_one_takes_no_more() {
     let mut book = Book::default();
     let (a, b) = (conversation(Some("one")), conversation(Some("two")));

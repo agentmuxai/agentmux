@@ -133,9 +133,12 @@ fn watchdog(pipe: HANDLE) -> (mpsc::Sender<()>, std::thread::JoinHandle<()>) {
     let (done, waiting) = mpsc::channel::<()>();
     let raw = pipe as usize;
     let thread = std::thread::spawn(move || {
-        if let Err(mpsc::RecvTimeoutError::Timeout) = waiting.recv_timeout(GIVE_UP_AFTER) {
+        // A cancel ends only what is waiting at that moment, so it is repeated until the connection is over.
+        let mut wait = GIVE_UP_AFTER;
+        while let Err(mpsc::RecvTimeoutError::Timeout) = waiting.recv_timeout(wait) {
             // SAFETY: the connection joins this thread before it closes the handle, so the handle is still open.
             unsafe { CancelIoEx(raw as HANDLE, std::ptr::null()) };
+            wait = Duration::from_millis(100);
         }
     });
     (done, thread)
