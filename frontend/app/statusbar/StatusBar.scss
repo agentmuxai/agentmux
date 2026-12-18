@@ -930,11 +930,11 @@
     }
 
     // The gateway is not production (staging): bright yellow, so it is always clear. A red error still shows as red.
+    // Square corners like the rest of the status bar (SPEC_HARD_CORNERS): no radius of its own.
     &--staging:not(.status-muxbus--error) {
         background: var(--staging-pill-bg);
         color: var(--staging-pill-text);
         font-weight: 600;
-        border-radius: 4px;
     }
 }
 
