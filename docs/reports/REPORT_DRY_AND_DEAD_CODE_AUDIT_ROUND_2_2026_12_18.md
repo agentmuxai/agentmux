@@ -4,7 +4,7 @@
 **Date:** 2026-12-18
 **Author:** Deephar
 **Baseline:** `main` @ `66aac9d2c84bb94f1ccdbe09b1e110061b2f484d` (v0.60.84, 2026-12-18).
-**Compared with:** [the 2026-09-06 DRY and modularity audit](REPORT_DRY_AND_MODULARITY_AUDIT_2026_09_06.md) (main `734214c7f`, v0.55.37), [the 2026-10-20 dead-code analysis](../analysis/ANALYSIS_DEAD_CODE_AND_TREE_SHAKING_2026_10_20.md) (v0.59.35), and a 2026-11-01 architecture/modularity/DRY audit (not present in this tree; measured at main `c8d1721eb`). Static analysis only: no code, tests or docs were changed; no builds, labs, benchmarks or `cargo check` were run.
+**Compared with:** [the 2026-09-06 DRY and modularity audit](REPORT_DRY_AND_MODULARITY_AUDIT_2026_09_06.md) (main `734214c7f`, v0.55.37) and [the 2026-10-20 dead-code analysis](../analysis/ANALYSIS_DEAD_CODE_AND_TREE_SHAKING_2026_10_20.md) (v0.59.35). Static analysis only: no code, tests or docs were changed; no builds, labs, benchmarks or `cargo check` were run.
 
 ## 0. The short version
 
