@@ -15,7 +15,7 @@ import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
 import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
 
-export { nodeLabel, nodeSummary };
+export { nodeSummary };
 import type { DroneViewModel } from "./drone-model";
 import { DroneChangedNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";

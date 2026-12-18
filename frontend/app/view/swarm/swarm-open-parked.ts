@@ -6,7 +6,7 @@
 
 import { isParkedMeta, PARKED_META } from "@/app/store/agent-parked";
 
-export { isParkedMeta, PARKED_META };
+export { isParkedMeta };
 
 /** What a parked row says on hover. */
 export const PARKED_ROW_TITLE = "click to open its pane";

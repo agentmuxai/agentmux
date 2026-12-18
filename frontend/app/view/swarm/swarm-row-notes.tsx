@@ -49,12 +49,12 @@ export function UnavailableChip(props: { unavailable: AgentUnavailable; now?: Ac
 const MAX_COMMAND_CHARS = 28;
 
 /** Whole minutes a call has run, or 0 under a minute. */
-export function minutesRunning(startedAt: number, now: number): number {
+function minutesRunning(startedAt: number, now: number): number {
     return Math.max(0, Math.floor((now - startedAt) / 60_000));
 }
 
 /** `Running <command> · 12 min` for the longest-running call, or null when none has run a minute. */
-export function longToolText(rows: readonly LongRunningToolRow[], now: number): string | null {
+function longToolText(rows: readonly LongRunningToolRow[], now: number): string | null {
     let oldest: LongRunningToolRow | undefined;
     for (const row of rows) if (!oldest || row.startedAt < oldest.startedAt) oldest = row;
     if (!oldest) return null;
@@ -115,7 +115,7 @@ export function heldCount(meta: Record<string, any> | undefined): number {
 }
 
 /** The block meta key srv stores the state of the agent's AgentMux tools under (`mcp_health_meta`). */
-export const MCP_HEALTH_META_KEY = "agent:mcp_health";
+const MCP_HEALTH_META_KEY = "agent:mcp_health";
 
 /** The state of the agent's AgentMux tools while they are down or being repaired, else `null`. */
 export function mcpHealthState(meta: Record<string, any> | undefined): "repairing" | "down" | null {

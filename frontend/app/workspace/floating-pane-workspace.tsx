@@ -1251,7 +1251,7 @@ function useCloseWhenTabEmpties(tabId: typeof atoms.activeTabId, windowLabel: ()
 
 const EMPTY_FLOATER_CHECK_MS = 1000;
 /** Ticks in a row a floater's tab must be empty before the backstop closes it (the saga's own close has had its turn). */
-export const EMPTY_FLOATER_TICKS = 2;
+const EMPTY_FLOATER_TICKS = 2;
 
 /**
  * The watcher above is a reactive effect. When the floater's own teardown throws inside Solid (the pane's views
@@ -1259,7 +1259,7 @@ export const EMPTY_FLOATER_TICKS = 2;
  * left an empty window behind, black, still showing the pane's name. This timer reads the tab's current value
  * outside the reactive graph and closes the window itself, saying why.
  */
-export function useCloseEmptyFloaterBackstop(tabId: typeof atoms.activeTabId, windowLabel: () => string): void {
+function useCloseEmptyFloaterBackstop(tabId: typeof atoms.activeTabId, windowLabel: () => string): void {
     let hadBlocks = false;
     let emptyTicks = 0;
     const timer = setInterval(() => {

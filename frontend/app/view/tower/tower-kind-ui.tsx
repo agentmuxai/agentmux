@@ -51,7 +51,7 @@ export function KindIcon(props: { kind?: TowerProcessKind; provider?: string }):
  *  of the machine, drawn in the row's kind colour (`--tower-kind-fill`, from
  *  a `tower-kind--*` class on the row) or `fill`. A heavy figure takes its
  *  level's colour. */
-export function LoadCell(props: {
+function LoadCell(props: {
     text: string;
     share?: number;
     level?: LoadLevel;

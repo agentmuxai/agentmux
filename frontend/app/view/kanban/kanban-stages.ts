@@ -59,9 +59,9 @@ export interface KanbanStageSet {
     stages: KanbanStage[];
 }
 
-export const MIN_STAGES = 2;
+const MIN_STAGES = 2;
 export const MAX_STAGES = 8;
-export const MAX_STAGE_NAME = 24;
+const MAX_STAGE_NAME = 24;
 /** The source that asks the operator for something: its stage stays whole. */
 export const NEEDS_SOURCE: ColumnId = "needs";
 

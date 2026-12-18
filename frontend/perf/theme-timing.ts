@@ -20,11 +20,11 @@
 
 import { subscribeLongFrames, type LongFrame } from "./long-frames";
 
-export const THEME_TRACE_MAX = 50;
+const THEME_TRACE_MAX = 50;
 /** Press to the frame that shows the new colours, in ms: over it the line is a warning. */
-export const THEME_FIRST_PAINT_MS = 100;
+const THEME_FIRST_PAINT_MS = 100;
 /** A click whose frames did not come within this long (a hidden or frozen window) is not recorded. */
-export const THEME_GIVE_UP_MS = 5000;
+const THEME_GIVE_UP_MS = 5000;
 
 /** One completed theme click, as its line says it. */
 export interface ThemeLine {

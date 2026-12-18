@@ -58,7 +58,7 @@ export interface HistoryAnswer {
 }
 
 /** The kinds of entry, in the order the view lists them, with the words that name them. */
-export const KINDS: { id: string; labelKey: string }[] = [
+const KINDS: { id: string; labelKey: string }[] = [
     { id: "decision", labelKey: "memory.history.kind.decision" },
     { id: "outcome", labelKey: "memory.history.kind.outcome" },
     { id: "open_question", labelKey: "memory.history.kind.openQuestion" },

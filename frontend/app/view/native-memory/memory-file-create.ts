@@ -14,7 +14,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
  *  feedback before the RPC round-trips. Mirrors validate_filename() in
  *  native_memory_handlers.rs: alphanumeric + `-_`, ends in `.md`, no path
  *  separators, stem ≤ 200 chars. */
-export function validateMemoryFilename(filename: string): string | null {
+function validateMemoryFilename(filename: string): string | null {
     if (!filename) return "Filename must not be empty.";
     if (!filename.endsWith(".md")) return "Filename must end with .md.";
     if (filename.includes("/") || filename.includes("\\") || filename.includes("..")) {
@@ -31,7 +31,7 @@ export function validateMemoryFilename(filename: string): string | null {
 
 /** Normalize raw user input into a valid `.md` filename: trim, drop a
  *  leading path if pasted, append `.md` if omitted. */
-export function normalizeMemoryFilename(raw: string): string {
+function normalizeMemoryFilename(raw: string): string {
     let name = raw.trim();
     if (!name) return name;
     // Strip any pasted directory portion.

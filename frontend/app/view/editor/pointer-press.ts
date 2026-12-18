@@ -11,7 +11,7 @@ let presses = 0;
 let installed = false;
 
 /** Starts listening (once). Called on load, so a press that opens something is already known when it opens. */
-export function trackPointerPress(): void {
+function trackPointerPress(): void {
     if (installed || typeof window === "undefined") return;
     installed = true;
     window.addEventListener(

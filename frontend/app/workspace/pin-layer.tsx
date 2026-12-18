@@ -15,7 +15,7 @@ import type { JSX } from "solid-js";
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 
 /** The slot's own attribute: a press or the caret inside it is in the pinned pane, not in the tab that shows. */
-export const PIN_SLOT_ATTR = "data-pin-slot";
+const PIN_SLOT_ATTR = "data-pin-slot";
 
 /** Whether the pinned pane (node `nodeId` of its own tab) is drawn in the pin layer: its own tab is not on screen
  *  (`ownTabShown`: another tab shows, or its own is still hidden while it settles), or another pane of its own tab is

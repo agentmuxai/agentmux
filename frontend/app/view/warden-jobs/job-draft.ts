@@ -83,7 +83,7 @@ export const OVERLAPS = ["skip", "buffer_one", "cancel_other"];
 export const CATCH_UPS = ["skip", "latest"];
 
 /** The viewer's own time zone, the default for a new cron trigger. */
-export function localZone(): string {
+function localZone(): string {
     try {
         return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     } catch {

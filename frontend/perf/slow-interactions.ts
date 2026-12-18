@@ -20,7 +20,7 @@
 
 const PERF_LOG_PREFIX = "[perf]";
 /** An interaction at or over this (Event Timing rounds to 8 ms) is logged. */
-export const SLOW_INTERACTION_MS = 48;
+const SLOW_INTERACTION_MS = 48;
 /** At most this many interactions are described in each `WINDOW_MS`. */
 const MAX_LINES = 20;
 const WINDOW_MS = 60_000;

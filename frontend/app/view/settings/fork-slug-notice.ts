@@ -33,7 +33,7 @@ function dismiss(): void {
 }
 
 /** Settings, at its Agents section. */
-export function openAgentsSettings(): void {
+function openAgentsSettings(): void {
     void openSettingsAt("agents");
 }
 

@@ -86,7 +86,7 @@ export interface Candidate {
 }
 
 /** The agents of this machine: the others in a conversation are named by the agent's route name, lower case. */
-export function agentCandidates(): Candidate[] {
+function agentCandidates(): Candidate[] {
     return agentRoster()
         .map((a) => {
             const id = (a.slug || a.id || "").trim().toLowerCase();

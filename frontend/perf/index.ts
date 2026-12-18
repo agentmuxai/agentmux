@@ -18,8 +18,7 @@ import { startAllObservers } from "./observers";
 import { flightRecorder, type IpcSplit } from "./flight-recorder";
 import { perfStore } from "./store";
 
-export { markStart, markEnd, timeBlock, timeAsync } from "./marks";
-export { perfStore } from "./store";
+export { markStart, markEnd } from "./marks";
 export type { QuantileSnapshot } from "./aggregates";
 
 let initialized = false;

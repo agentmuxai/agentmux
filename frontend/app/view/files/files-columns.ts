@@ -16,7 +16,7 @@ import type { SortKey } from "./files-sort";
 export const META_COLWIDTHS = "files:colwidths";
 
 /** Narrowest and widest a column can be dragged to, in px. */
-export const COLUMN_LIMITS: Record<SortKey, { min: number; max: number }> = {
+const COLUMN_LIMITS: Record<SortKey, { min: number; max: number }> = {
     name: { min: 120, max: 900 },
     modified: { min: 60, max: 400 },
     size: { min: 48, max: 300 },
@@ -25,13 +25,13 @@ export const COLUMN_LIMITS: Record<SortKey, { min: number; max: number }> = {
 
 export type ColumnWidths = Partial<Record<SortKey, number>>;
 
-export function clampColumnWidth(key: SortKey, px: number): number {
+function clampColumnWidth(key: SortKey, px: number): number {
     const { min, max } = COLUMN_LIMITS[key];
     return Math.round(Math.min(max, Math.max(min, px)));
 }
 
 /** The stored widths, with anything that is not a number for a known column dropped (meta is free-form). */
-export function readColumnWidths(raw: unknown): ColumnWidths {
+function readColumnWidths(raw: unknown): ColumnWidths {
     const out: ColumnWidths = {};
     if (!raw || typeof raw !== "object") return out;
     for (const key of Object.keys(COLUMN_LIMITS) as SortKey[]) {
@@ -42,7 +42,7 @@ export function readColumnWidths(raw: unknown): ColumnWidths {
 }
 
 /** The custom properties the list sets for its header and rows (files.scss reads them with the old widths as fallbacks). */
-export function columnVars(widths: ColumnWidths): Record<string, string> {
+function columnVars(widths: ColumnWidths): Record<string, string> {
     const vars: Record<string, string> = {};
     for (const [key, px] of Object.entries(widths)) {
         // Name takes what the others leave until it is given a width of its own, which it keeps while

@@ -17,7 +17,7 @@ import { stageWords } from "@/app/view/kanban/kanban-tokens";
 import "./tower-token-rollup.scss";
 
 export type RollupRange = KanbanTokensRollup["range"];
-export const ROLLUP_RANGES: RollupRange[] = ["7d", "30d", "all"];
+const ROLLUP_RANGES: RollupRange[] = ["7d", "30d", "all"];
 
 /** What srv answers to `kanban.tokens` for a board and a range (the generated type). */
 export type TokenRollup = KanbanTokensRollup;

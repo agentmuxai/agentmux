@@ -7,7 +7,7 @@
 
 import { principalKeyOf, type ChatConversation, type ChatPrincipal } from "./chat-model";
 
-export const CHANNEL_HANDLE = "channel";
+const CHANNEL_HANDLE = "channel";
 const MAX_CANDIDATES = 8;
 
 /** The characters that end a handle: space and punctuation. A name that has some is written without them. */
@@ -32,7 +32,7 @@ const trimmed = (handle: string): string => handle.replace(/[.*_~-]+$/, "");
  * How a principal is written after `@`: the name without spaces and punctuation ("O'Brien" is `@OBrien`), else the id.
  * What this answers is always read back whole by `mentionsIn`.
  */
-export function handleOf(p: ChatPrincipal): string {
+function handleOf(p: ChatPrincipal): string {
     return trimmed(p.name.replace(NOT_IN_A_HANDLE, "")) || p.id;
 }
 

@@ -62,10 +62,10 @@ export interface FindOptions {
     regex: boolean;
 }
 
-export const EXACT: FindOptions = { matchCase: true, regex: false };
+const EXACT: FindOptions = { matchCase: true, regex: false };
 
 /** The longest text srv takes for a text or regex search, in characters. */
-export const MAX_QUERY_CHARS = 1000;
+const MAX_QUERY_CHARS = 1000;
 
 /** What to ask srv for: the bytes of an exact text (`filesearchbytes`), or the text itself (`filesearchtext`, UTF-8 files). */
 export type LargeSearch =

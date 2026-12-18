@@ -27,8 +27,8 @@ import { classifyFrame, subscribeLongFrames, type FrameCause, type LongFrame } f
 const PERF_LOG_PREFIX = "[perf]";
 export const WINDOW_MS = 60_000;
 /** A key to paint at or over this is a stall; at or over the hard one it is a freeze. */
-export const STALL_MS = 100;
-export const FREEZE_MS = 250;
+const STALL_MS = 100;
+const FREEZE_MS = 250;
 /** The 99th percentile a surface should stay under (the front door's budget); a window over it is marked. */
 export const BUDGET_P99_MS = 32;
 /** Bounds, so a long burst of keys or a very janky minute does not grow what the probe holds. */

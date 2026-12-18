@@ -31,7 +31,7 @@ export interface ChatComposerProps {
 }
 
 /** What to tell a person about a refusal: the store's own words, except the codes the pane itself knows. */
-export function refusalText(reason: string): string {
+function refusalText(reason: string): string {
     if (reason === "too-long") return t("chat.composer.tooLong", { max: CHAT_MAX_BODY });
     if (reason === "unavailable") return t("chat.composer.unavailable");
     return t("chat.composer.refused", { reason });

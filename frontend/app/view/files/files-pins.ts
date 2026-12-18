@@ -28,7 +28,7 @@ const LEGACY_RECENT_KEY = "files:places:recent";
 export const MAX_RECENTS = 8;
 export const SHOWN_RECENTS = 5;
 
-export function samePlace(a: PlaceRef, b: PlaceRef): boolean {
+function samePlace(a: PlaceRef, b: PlaceRef): boolean {
     return (a.connection ?? "") === (b.connection ?? "") && samePath(a.path, b.path);
 }
 

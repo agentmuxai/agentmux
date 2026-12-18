@@ -64,7 +64,7 @@ const tracker = new PerSourceTracker<SrvEvent>({ source: "srv" }, {});
  * Use this for atom routers — every event matters for correct atom
  * state.
  */
-export function subscribeSrvEvent(cb: EventCallback<SrvEvent>): () => void {
+function subscribeSrvEvent(cb: EventCallback<SrvEvent>): () => void {
     return tracker.subscribe(cb);
 }
 

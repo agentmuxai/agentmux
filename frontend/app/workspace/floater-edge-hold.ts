@@ -90,7 +90,7 @@ export interface FloaterResizeMeter {
 }
 
 /** The numbers of one floater edge resize: frame lags, host calls and the gaps between them, long page tasks. */
-export function createFloaterResizeMeter(): FloaterResizeMeter {
+function createFloaterResizeMeter(): FloaterResizeMeter {
     const lag = createDragLag("floater-border-drag");
     let on = false;
     let held = false;

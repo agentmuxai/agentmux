@@ -190,7 +190,7 @@ function desktopOnlyApi() {
  * the session cookie with the request, and the browser itself adds the word that it is this page asking. srv answers
  * `{ ok, data }` or `{ ok: false, error }`; the data is returned and an error thrown with srv's own words.
  */
-export async function personRequest(path: string, body: unknown): Promise<unknown> {
+async function personRequest(path: string, body: unknown): Promise<unknown> {
     let token = "";
     try {
         token = window.sessionStorage.getItem("amx-session") ?? "";

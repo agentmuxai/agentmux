@@ -32,7 +32,7 @@ function blockMeta(blockId: string | undefined): Record<string, any> | undefined
 
 /** An agent that has a process (or a limit or sign-in problem that stops its turns, not its life): it runs, with no
  *  pane the Swarm lists it by. The same states the status bar counts as running (store/agent-runtime.ts). */
-export function runsWithoutPane(agent: Pick<AgentRuntime, "state">): boolean {
+function runsWithoutPane(agent: Pick<AgentRuntime, "state">): boolean {
     return hasProcess(agent.state);
 }
 

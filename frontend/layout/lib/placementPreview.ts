@@ -40,7 +40,7 @@ import {
 import { GUIDE_GRACE_MS, activeFor, guideSpotsFor, hideAllGuides, hideGuide, markGuideActive, onGuidesShown, showGuide, spotAt, wideSpotsFor, wideZoneAt, withWideSpots } from "./dropGuides";
 import { computeFor, dropOptionsOf, dropsBySplit, layoutShape, resetDropOptions, splitFor, tallOptionsOf, wideOptionsOf, type DropSubject } from "./dropOptions";
 
-export { layoutShape, sideOfDirection, type PlacementSide } from "./dropOptions";
+export { sideOfDirection, type PlacementSide } from "./dropOptions";
 
 export interface PlacementInput extends DropSubject {
     /** The hovered pane's rectangle in the layout container's coordinates. */
