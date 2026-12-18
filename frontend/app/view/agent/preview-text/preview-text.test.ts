@@ -95,6 +95,13 @@ describe("decodeTerminal", () => {
         // Across lines, the budget is shared: four cells on the first line leaves one on the second.
         expect(texts(decodeTerminal(`${ESC}[31mabcd\n${ESC}[32mefgh`, OUTPUT_TAB_WIDTH, 5))).toEqual(["abcd", "e"]);
     });
+
+    it("returns erased cells to the budget, so spinner redraws do not exhaust it", () => {
+        const spinner = "\r\x1b[Kabc".repeat(20) + "end";
+        expect(texts(decodeTerminal(spinner, OUTPUT_TAB_WIDTH, 10))).toEqual(["abcend"]);
+        const cleared = "\r\x1b[2Kabc".repeat(20) + "end";
+        expect(texts(decodeTerminal(cleared, OUTPUT_TAB_WIDTH, 10))).toEqual(["abcend"]);
+    });
 });
 
 describe("Read gutter", () => {

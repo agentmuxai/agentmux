@@ -113,8 +113,14 @@ export function decodeTerminal(text: string, tabWidth: number, maxCells: number 
                     classes = stateToClasses(state);
                 } else if (final === "K") {
                     const mode = params === "" ? 0 : Number(params);
-                    if (mode === 0) cells.length = Math.min(cells.length, col);
-                    else if (mode === 2) cells = [];
+                    if (mode === 0) {
+                        const keep = Math.min(cells.length, col);
+                        totalCells -= cells.length - keep;
+                        cells.length = keep;
+                    } else if (mode === 2) {
+                        totalCells -= cells.length;
+                        cells = [];
+                    }
                 } else if (final === "G") {
                     const n = params === "" ? 1 : Number(params);
                     const target = Number.isFinite(n) ? n : MAX_TERMINAL_COLUMNS;
