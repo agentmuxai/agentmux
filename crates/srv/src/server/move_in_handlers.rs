@@ -619,12 +619,15 @@ fn route_json(settings: &dream_run::Settings, priced: bool) -> Value {
 }
 
 /// Why a job may not start a pass now, as the panel shows it.
-fn job_block_reason(state: &AppState, job: &dream::Job) -> Option<String> {
+fn job_block_reason(state: &AppState, plan_id: &str, job: &dream::Job) -> Option<String> {
     if job.private {
         return Some("this domain is private: its memory runs only on a local model, and this build has none".to_string());
     }
     if job.sessions.is_empty() {
         return Some("none of this agent's sessions are in the import yet".to_string());
+    }
+    if matches!(next_cursor(state, plan_id, job), NextCursor::Exhausted) {
+        return Some("the applied passes have read this history to its oldest session; there is nothing new to dream until new sessions arrive".to_string());
     }
     let id = job.latest_dream_id()?;
     let dream = state.id_store.dream_get(&id).ok().flatten()?;
@@ -655,12 +658,12 @@ fn dream_detail(state: &AppState, dream: &Dream) -> (Vec<Value>, Value) {
 }
 
 /// One job with its latest pass, as the panel reads it.
-fn job_json(state: &AppState, job: &dream::Job, consent_model: bool) -> Value {
+fn job_json(state: &AppState, plan_id: &str, job: &dream::Job, consent_model: bool) -> Value {
     // The panel decides about the latest pass; earlier passes stay recorded on the job for undo (#50157).
     let latest = job.latest_dream_id();
     let dream = latest.as_ref().and_then(|id| state.id_store.dream_get(id).ok().flatten());
     let status = dream.as_ref().map(|d| d.state.as_str()).unwrap_or("idle");
-    let block = job_block_reason(state, job);
+    let block = job_block_reason(state, plan_id, job);
     let no_consent = !consent_model && !job.private && !job.sessions.is_empty();
     let reason = if no_consent {
         Some("model use was not turned on for this dry run; run the dry run again with it on".to_string())
@@ -697,7 +700,7 @@ fn job_json(state: &AppState, job: &dream::Job, consent_model: bool) -> Value {
 }
 
 fn live_dreaming_json(state: &AppState, data: &dream::State, consent_model: bool, settings: &dream_run::Settings, priced: bool) -> Value {
-    let jobs: Vec<Value> = data.jobs.iter().map(|job| job_json(state, job, consent_model)).collect();
+    let jobs: Vec<Value> = data.jobs.iter().map(|job| job_json(state, &data.plan_id, job, consent_model)).collect();
     json!({
         "version": data.version,
         "planId": data.plan_id,
@@ -773,14 +776,19 @@ pub(crate) async fn handle_dream(state: State<AppState>, Json(body): Json<DreamB
         if !wanted.is_empty() && job.proposed_id != wanted {
             continue;
         }
-        if let Some(reason) = job_block_reason(&state, job) {
+        if let Some(reason) = job_block_reason(&state, &plan_id, job) {
             if wanted.is_empty() {
                 skipped.push(json!({ "proposedId": job.proposed_id, "name": job.agent_name, "reason": reason }));
                 continue;
             }
             return fail(StatusCode::BAD_REQUEST, &reason);
         }
-        let scope = dream::scope_of(&plan_id, job);
+        let mut scope = dream::scope_of(&plan_id, job);
+        scope.before_source = match next_cursor(&state, &plan_id, job) {
+            NextCursor::Before(name) => Some(name),
+            // Fresh starts at the newest text; Exhausted never queues (job_block_reason held it above).
+            NextCursor::Fresh | NextCursor::Exhausted => None,
+        };
         let scope_json = match serde_json::to_string(&scope) {
             Ok(text) => text,
             Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, &format!("the pass scope could not be written: {e}")),
@@ -838,6 +846,71 @@ fn stale_answer(files: &[String]) -> Value {
         "error": format!("files changed since the pass read them: {}", files.join(", ")),
         "stale": files,
     })
+}
+
+/// Where a job's next pass starts in its history: fresh over the whole scope, before the oldest source the
+/// last applied pass read (what that pass omitted, §10.3), or nowhere — the applied passes already read to
+/// the oldest source and the scope gained no sessions since, so there is nothing new to dream. Derived at
+/// queue time from the latest applied pass for this job, however it was applied (this panel, the Memory
+/// pane, or the runner itself in autonomous mode): a pass that was rejected, failed or reverted is not
+/// applied, so its text is dreamed from again.
+#[derive(Debug, PartialEq, Eq)]
+enum NextCursor {
+    Fresh,
+    Before(String),
+    Exhausted,
+}
+
+fn next_cursor(state: &AppState, plan_id: &str, job: &dream::Job) -> NextCursor {
+    let Some(pass) = latest_applied_pass(state, plan_id, job) else { return NextCursor::Fresh };
+    let Ok(scope) = serde_json::from_str::<dream::Scope>(&pass.scope) else { return NextCursor::Fresh };
+    // New sessions since that pass are the newest text, which a cursor would skip: start fresh and read them first.
+    if scope.sessions != job.sessions {
+        return NextCursor::Fresh;
+    }
+    let rows: Vec<Value> = serde_json::from_str(&pass.read_set).unwrap_or_default();
+    let caps: Vec<String> = serde_json::from_str(&pass.caps_hit).unwrap_or_default();
+    let (cursor, exhausted) = dream::cursor_after_pass(&rows, &caps);
+    resolve_cursor(cursor, exhausted)
+}
+
+fn resolve_cursor(cursor: Option<String>, exhausted: bool) -> NextCursor {
+    if exhausted {
+        NextCursor::Exhausted
+    } else {
+        match cursor {
+            Some(name) => NextCursor::Before(name),
+            None => NextCursor::Fresh,
+        }
+    }
+}
+
+/// The newest applied pass scoped to this job (plan and proposed agent), if any. The agent's passes are
+/// walked newest first until one matches, at most five pages: a job's own passes are few (one per Dream
+/// press) and recent, and a job with none applied must not page through the agent's whole dream history on
+/// every panel load — missing the cursor only means the next pass starts fresh, as before.
+fn latest_applied_pass(state: &AppState, plan_id: &str, job: &dream::Job) -> Option<Dream> {
+    let mut before: Option<(i64, String)> = None;
+    for _ in 0..5 {
+        let page = state
+            .id_store
+            .dream_list(None, Some(&job.agent_id), before.as_ref().map(|(ms, id)| (*ms, id.as_str())), 100)
+            .ok()?;
+        if page.is_empty() {
+            return None;
+        }
+        for pass in &page {
+            if dstate::is_applied(&pass.state) && dream_belongs(pass, plan_id, &job.proposed_id) {
+                return Some(pass.clone());
+            }
+        }
+        let last = page.last()?;
+        before = Some((last.created_at_ms, last.id.clone()));
+        if page.len() < 100 {
+            return None;
+        }
+    }
+    None
 }
 
 fn dream_belongs(dream: &Dream, plan_id: &str, proposed_id: &str) -> bool {
@@ -1244,5 +1317,17 @@ mod tests {
         let job = &after["dreaming"]["jobs"][0];
         assert_eq!(job["estimate"]["sessionsFound"], json!(1));
         assert_eq!(job["canRun"], json!(true));
+    }
+
+    #[test]
+    fn the_next_cursor_comes_from_the_latest_applied_pass() {
+        // Derived at queue time from the latest applied pass (see next_cursor), however that pass was
+        // applied; a rejected, failed or reverted pass is not applied, so the cursor stays with the pass
+        // before it and that pass's text is dreamed from again.
+        assert_eq!(resolve_cursor(Some("s:4".to_string()), false), NextCursor::Before("s:4".to_string()));
+        // The applied passes read the scope to its oldest source: nothing new to dream.
+        assert_eq!(resolve_cursor(Some("s:1".to_string()), true), NextCursor::Exhausted);
+        // No applied pass read any session text: a fresh pass over the whole scope.
+        assert_eq!(resolve_cursor(None, false), NextCursor::Fresh);
     }
 }

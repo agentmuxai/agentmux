@@ -474,6 +474,7 @@ fn scoped_scope(private: bool) -> crate::backend::move_in::dream::Scope {
             zone: "move-in:claude_code".into(),
             name: "import/s1/abcd1234/transcript.jsonl".into(),
         }],
+        before_source: None,
     }
 }
 
