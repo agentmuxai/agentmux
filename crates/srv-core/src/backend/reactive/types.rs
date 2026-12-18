@@ -197,6 +197,9 @@ pub struct InjectionRequest {
     /// any request that predates this field) default to 0, unaffected.
     #[serde(default)]
     pub forward_hops: u8,
+    /// A message sent again by the outbox (Jekt 2.1): the sender's pane has its echo already.
+    #[serde(skip)]
+    pub resent: bool,
     /// Unix seconds this jekt was signed at (part of the signed material,
     /// not just a display timestamp) — see `agentmux_common::jekt_sign` and
     /// `jekt_sig` below. `None` for unsigned/legacy requests.

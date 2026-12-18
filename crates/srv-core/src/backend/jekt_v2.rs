@@ -212,6 +212,34 @@ pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
 /// [`wrap`], with the body sealed to `seal_to` when one is given (part 5): the wire then holds the routing fields and a ciphertext.
 /// `None` also when the body can't be sealed to it, so a message that was to be sealed is never made plain here.
 pub fn wrap_sealed(out: &Outgoing<'_>, seed: &[u8], seal_to: Option<&SealTo>) -> Option<String> {
+    build(out, seed, seal_to, None)
+}
+
+/// What a message sent again keeps from the attempt before it (Jekt 2.1, section 3): the times it asked for as the first
+/// envelope fixed them, and the quote it carried, as a copy has to say the same thing. Only `created` and `attempt` change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Again {
+    /// This attempt's number, 2 or more.
+    pub attempt: u64,
+    pub expires: Option<i64>,
+    pub reply_by: Option<i64>,
+    pub quote: Option<serde_json::Value>,
+}
+
+/// What the first attempt's envelope said that a later one must say again: read from the wire text [`wrap`] made.
+pub fn pinned_by(wire_text: &str) -> Option<Again> {
+    let wire: serde_json::Value = serde_json::from_str(wire_text.strip_prefix(PREFIX)?).ok()?;
+    let env = wire.get("envelope")?;
+    Some(Again { attempt: 2, expires: env.get("expires").and_then(|v| v.as_i64()), reply_by: env.get("reply_by").and_then(|v| v.as_i64()), quote: env.get("quote").cloned() })
+}
+
+/// [`wrap`] for a message sent again: the same envelope with a new `created`, `attempt` set and a new signature (Jekt 2.1, section 3).
+/// `None` as [`wrap`] is.
+pub fn wrap_again(out: &Outgoing<'_>, seed: &[u8], again: &Again) -> Option<String> {
+    build(out, seed, None, Some(again))
+}
+
+fn build(out: &Outgoing<'_>, seed: &[u8], seal_to: Option<&SealTo>, again: Option<&Again>) -> Option<String> {
     let seed: [u8; 32] = seed.try_into().ok()?;
     let key = SigningKey::from_bytes(&seed);
     let from = Sender { agent: out.source.to_string(), key: keys::key_id(&key.verifying_key().to_bytes()), instance: out.instance_id.to_string() };
@@ -227,6 +255,9 @@ pub fn wrap_sealed(out: &Outgoing<'_>, seed: &[u8], seal_to: Option<&SealTo>) ->
     env.priority = Priority::normalise(out.priority.unwrap_or("normal"));
     env.in_reply_to = out.in_reply_to.map(str::to_string);
     env.quote = out.terms.quote.cloned();
+    if let Some(again) = again {
+        (env.attempt, env.expires, env.reply_by, env.quote) = (Some(again.attempt), again.expires, again.reply_by, again.quote.clone());
+    }
     // This machine takes receipts (`backend::jekt_receipts`), so the envelope says so.
     env.receipt = Some(true);
     if let Some(to) = seal_to {
@@ -437,6 +468,32 @@ mod tests {
         assert!(matches!(open(&wire, &expect(Some(&pk))), Inbound::V2 { .. }), "an envelope with a cert opens as before");
         assert_eq!(with_cert(&plain, &[1; 5], &[9; 32], "beeb", NOW), plain, "a key of the wrong size leaves the text alone");
         assert_eq!(with_cert("not an envelope", &seed(), &[9; 32], "beeb", NOW), "not an envelope");
+    }
+
+    #[test]
+    fn a_message_wrapped_again_says_the_same_thing_and_is_a_copy_of_the_first() {
+        let terms = Terms { expires_in: Some(3_600), reply_within: Some(600), reply: Some("required"), ..Terms::default() };
+        let first_out = Outgoing { terms, ..out("do the thing") };
+        let first = wrap(&first_out, &seed()).unwrap();
+        let again = Again { attempt: 3, ..pinned_by(&first).unwrap() };
+        assert_eq!((again.expires, again.reply_by), (Some(NOW + 3_600), Some(NOW + 600)), "what the first envelope fixed");
+        // A later attempt is made later, from the same words and terms, and says the times of the first.
+        let later = Outgoing { created: NOW + 40, ..first_out };
+        let second = wrap_again(&later, &seed(), &again).unwrap();
+        let pk = public();
+        let open_at = |text: &str, now: i64| open(text, &Expect { now, ..expect(Some(&pk)) });
+        let (Inbound::V2 { delivery: a, .. }, Inbound::V2 { delivery: b, .. }) = (open_at(&first, NOW + 5), open_at(&second, NOW + 45)) else { panic!("both open") };
+        let (a, b) = (a.due.unwrap(), b.due.unwrap());
+        assert_eq!(a.digest, b.digest, "a copy has the same digest");
+        assert_ne!(a.env, b.env, "and its own hash, which a receipt names");
+        let wire: serde_json::Value = serde_json::from_str(second.strip_prefix(PREFIX).unwrap()).unwrap();
+        assert_eq!((wire["envelope"]["attempt"].as_u64(), wire["envelope"]["created"].as_i64()), (Some(3), Some(NOW + 40)));
+        assert_eq!(wire["envelope"]["expires"].as_i64(), Some(NOW + 3_600), "not made again from the new `created`");
+        // A different body under the same id is not a copy.
+        let other = wrap_again(&Outgoing { text: "do another thing", ..later }, &seed(), &again).unwrap();
+        let Inbound::V2 { delivery: c, .. } = open_at(&other, NOW + 45) else { panic!("opens") };
+        assert_ne!(c.due.unwrap().digest, b.digest);
+        assert!(pinned_by("not an envelope").is_none());
     }
 
     #[test]

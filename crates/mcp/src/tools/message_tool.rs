@@ -42,8 +42,8 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     }
 }
 
-/// `receipt`: where a Jekt v2 message this agent sent stands (`/api/v1/agent/message-receipt`): `sent`, `accepted`, `delivered`,
-/// `refused` with its reason, `expired`, or `unknown` when this machine did not send that id from this agent as a v2 message.
+/// `receipt`: where a Jekt v2 message this agent sent stands (`/api/v1/agent/message-receipt`): `sent`, `resending`, `accepted`, `delivered`,
+/// `delivered (probably)`, `refused` with its reason, `expired`, `gave up`, or `unknown` when this machine did not send that id from this agent as a v2 message.
 async fn receipt(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     let Some(msgid) = args.get("msgid").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) else {
         anyhow::bail!("Message receipt needs msgid: the id Message send answered with");

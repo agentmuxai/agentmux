@@ -192,13 +192,19 @@ pub(super) fn sign_at_origin_why(
     (req, "signed by srv at the origin")
 }
 
-/// The Jekt versions the LAN peer at `url` says it speaks for `target` (its agent answer's `jekt_versions`), kept for a minute:
-/// `None` when it says none or the question went unanswered, which is a version 1 peer to this sender.
-async fn peer_jekt_versions(state: &AppState, url: &str, auth_key: &str, target: &str) -> Option<Vec<u64>> {
+/// What a LAN peer says it speaks for an agent: its `jekt_versions` and `jekt_features`.
+pub(super) struct PeerJekt {
+    pub versions: Vec<u64>,
+    pub features: Vec<String>,
+}
+
+/// What the LAN peer at `url` says it speaks for `target` (its agent answer's `jekt_versions` and `jekt_features`), kept for a minute:
+/// `None` when it says no version or the question went unanswered, which is a version 1 peer to this sender.
+async fn peer_jekt(state: &AppState, url: &str, auth_key: &str, target: &str) -> Option<std::sync::Arc<PeerJekt>> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
-    type Seen = Mutex<HashMap<(String, String), (Instant, Option<Vec<u64>>)>>;
+    type Seen = Mutex<HashMap<(String, String), (Instant, Option<std::sync::Arc<PeerJekt>>)>>;
     static SEEN: OnceLock<Seen> = OnceLock::new();
     let seen = SEEN.get_or_init(Default::default);
     let key = (url.to_string(), target.to_lowercase());
@@ -215,13 +221,15 @@ async fn peer_jekt_versions(state: &AppState, url: &str, auth_key: &str, target:
     let resp = crate::backend::lan::envelope_send::attach(get, url).send().await.ok().filter(|r| r.status().is_success())?;
     let body = resp.json::<serde_json::Value>().await.ok()?;
     let versions = body.get("jekt_versions").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|n| n.as_u64()).collect::<Vec<_>>());
+    let features = body.get("jekt_features").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|n| n.as_str().map(str::to_string)).collect::<Vec<_>>());
+    let peer = versions.map(|versions| std::sync::Arc::new(PeerJekt { versions, features: features.unwrap_or_default() }));
     if let Ok(mut seen) = seen.lock() {
         if seen.len() > 512 {
             seen.clear();
         }
-        seen.insert(key, (Instant::now(), versions.clone()));
+        seen.insert(key, (Instant::now(), peer.clone()));
     }
-    versions
+    peer
 }
 
 /// A message from an agent here, for the LAN peer at `peer_url`: when the peer says it speaks Jekt v2 and nothing in the request
@@ -259,10 +267,12 @@ async fn wrap_for_peer_inner(
     let Some(signer) = crate::server::actor::wan_signer(&state.mstore, caller_uid, &req).map(str::to_string) else {
         return req;
     };
-    let versions = peer_jekt_versions(state, peer_url, peer_auth_key, &req.target_agent).await;
-    if !jekt_v2::peer_speaks_v2(versions.as_deref()) {
+    let request = serde_json::to_string(&req).ok();
+    let peer = peer_jekt(state, peer_url, peer_auth_key, &req.target_agent).await;
+    if !jekt_v2::peer_speaks_v2(peer.as_ref().map(|p| p.versions.as_slice())) {
         return req;
     }
+    let resend = peer.as_ref().is_some_and(|p| p.features.iter().any(|f| f == jekt_v2::RESEND_FEATURE));
     let Some(seed) = state.mstore.agent_lan_key_ensure(&signer).ok().and_then(|k| agentmux_common::jekt_sign::decode_key(&k.private_key)) else {
         return req;
     };
@@ -271,7 +281,12 @@ async fn wrap_for_peer_inner(
     };
     let instance_id = instance.instance_id.clone();
     let (msgid, ts) = msgid_and_ts(&req);
-    let terms = crate::backend::jekt_v2::Terms::of(&req);
+    let mut terms = crate::backend::jekt_v2::Terms::of(&req);
+    // Kept in the outbox, a message lives as long as its sender said, or a day (Jekt 2.1, section 4.1).
+    let keep = crate::backend::jekt_outbox::has_room();
+    if keep {
+        terms.expires_in = terms.expires_in.or(Some(crate::backend::jekt_outbox::LIFETIME_SECS));
+    }
     let quote = crate::backend::jekt_quotes::for_send(&signer, terms.quote_of, &msgid, &req.target_agent, ts, Some(&instance.private_key));
     let outgoing = jekt_v2::Outgoing {
         msgid: &msgid,
@@ -288,11 +303,44 @@ async fn wrap_for_peer_inner(
         return req;
     };
     let wire = jekt_v2::with_cert(&wire, &seed, &instance.private_key, &signer, ts);
+    if let Some(request) = request.filter(|_| keep) {
+        crate::backend::jekt_outbox::register(&request, caller_uid, &msgid, &wire, resend, ts);
+    }
     req.request_id = Some(msgid);
     req.ts_secs = Some(ts);
     req.message = wire;
     (req.lan_sig, req.lan_sig_v2, req.source_uid) = (None, None, None);
     req
+}
+
+/// The message of an outbox row, as an envelope for its next attempt (Jekt 2.1, section 3): the same id and words, a new `created` and
+/// `attempt`, what the first envelope fixed said again, and a new signature. `None` when it can no longer be made (its agent is
+/// gone, or has no key).
+pub(super) fn wrap_again(state: &AppState, row: &crate::backend::jekt_outbox::Row, mut req: InjectionRequest) -> Option<InjectionRequest> {
+    use crate::backend::jekt_v2;
+    let signer = crate::server::actor::wan_signer(&state.mstore, &row.caller_uid, &req).map(str::to_string)?;
+    let seed = state.mstore.agent_lan_key_ensure(&signer).ok().and_then(|k| agentmux_common::jekt_sign::decode_key(&k.private_key))?;
+    let instance = crate::backend::storage::wan_identity::global().and_then(|w| w.instance_get().ok().flatten())?;
+    let (msgid, ts) = (row.state.msg.clone(), agentmux_common::time::now_secs());
+    let outgoing = jekt_v2::Outgoing {
+        msgid: &msgid,
+        source: &signer,
+        target: &req.target_agent,
+        instance_id: &instance.instance_id,
+        created: ts,
+        text: &req.message,
+        priority: req.priority.as_deref(),
+        terms: jekt_v2::Terms { quote: None, ..jekt_v2::Terms::of(&req) },
+        in_reply_to: req.in_reply_to.as_deref(),
+    };
+    let wire = jekt_v2::wrap_again(&outgoing, &seed, &row.again())?;
+    let wire = jekt_v2::with_cert(&wire, &seed, &instance.private_key, &signer, ts);
+    req.request_id = Some(msgid);
+    req.ts_secs = Some(ts);
+    req.message = wire;
+    req.resent = true;
+    (req.lan_sig, req.lan_sig_v2, req.source_uid) = (None, None, None);
+    Some(req)
 }
 
 /// The message id and time a signature covers. The MCP sets both; a sender that did not (a shell's

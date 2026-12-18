@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `Message` with action `receipt` (`GET /api/v1/agent/message-receipt?msgid=`): where a Jekt v2 message the calling agent sent
-//! stands, from the receipts that checked (`backend::jekt_receipts`): `sent` (none has come), `accepted`, `delivered`,
-//! `refused` with its reason, or `expired`. Only the agent that sent a message is told its state.
+//! stands, from the receipts that checked (`backend::jekt_receipts`): `sent` (none has come), `resending` (with the attempts made and
+//! the time of the next), `accepted`, `delivered`, `delivered (probably)`, `refused` with its reason, `expired` or `gave up`. Only the agent that sent a message is told its state.
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -28,7 +28,7 @@ pub(crate) fn answer(sender: &str, msgid: &str) -> Result<Value, Refusal> {
         return Err(refuse(StatusCode::BAD_REQUEST, "Message receipt needs msgid: the id Message send answered with"));
     }
     match crate::backend::jekt_receipts::status(sender, msgid) {
-        Some(s) => Ok(json!({ "msgid": msgid, "to": s.to, "state": s.state, "reason": s.reason, "at": s.at })),
+        Some(s) => Ok(json!({ "msgid": msgid, "to": s.to, "state": s.state, "reason": s.reason, "at": s.at, "attempts": s.attempts, "next_attempt_at": s.next_at })),
         None => Ok(json!({
             "msgid": msgid,
             "state": "unknown",
