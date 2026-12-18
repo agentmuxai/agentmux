@@ -36,6 +36,10 @@ pub struct Delivered {
     pub trust: String,
     /// The plain quote it carried, when it carried one and this machine did not find it invalid (the root of a chain made from it).
     pub quote: Option<Value>,
+    /// What this machine made of that quote (`person-attested`, `person-attested-stale` or `unattested`).
+    pub quote_status: Option<String>,
+    /// Another message was delivered to the same agent under the same id: the id no longer names one message, so it is not acted on.
+    pub conflict: bool,
     /// When it was delivered (Unix seconds).
     pub at: i64,
 }
@@ -61,9 +65,14 @@ pub fn note(agents: &[&str], delivered: Delivered) {
     let mut all = record_lock();
     for agent in agents.iter().filter(|a| !a.trim().is_empty()) {
         let kept = all.entry(key_of(agent)).or_default();
-        // A message delivered twice (a held one that comes back) is one message.
+        // A message delivered twice (a held one that comes back) is one message. A different message under the same id (the id was
+        // chosen by its sender) makes the id name neither: it is kept as a conflict, never resolved to the later one.
+        let mut entry = delivered.clone();
+        if let Some(earlier) = kept.iter().find(|d| d.msg == delivered.msg) {
+            entry.conflict = earlier.conflict || earlier.from != delivered.from || earlier.digest != delivered.digest;
+        }
         kept.retain(|d| d.msg != delivered.msg);
-        kept.push_back(delivered.clone());
+        kept.push_back(entry);
         while kept.len() > PER_AGENT {
             kept.pop_front();
         }
@@ -74,8 +83,9 @@ pub fn note(agents: &[&str], delivered: Delivered) {
 /// `TRUST` label and `now` the clock. Called once the message was handed to the agent.
 pub fn note_delivery(req: &InjectionRequest, block_id: &str, msgid: &str, trust: &str, now: i64) {
     let Some(from) = req.source_agent.as_deref().filter(|s| !s.is_empty()) else { return };
-    let quote = req.v2.as_ref().and_then(|d| d.quote.as_deref()).and_then(|q| q.raw.clone());
-    let delivered = Delivered { msg: msgid.to_string(), from: from.to_string(), digest: jekt_core::chain::text_digest(&req.message), trust: trust.to_string(), quote, at: now };
+    let carried = req.v2.as_ref().and_then(|d| d.quote.as_deref()).filter(|q| q.raw.is_some());
+    let (quote, quote_status) = (carried.and_then(|q| q.raw.clone()), carried.map(|q| q.status.to_string()));
+    let delivered = Delivered { msg: msgid.to_string(), from: from.to_string(), digest: jekt_core::chain::text_digest(&req.message), trust: trust.to_string(), quote, quote_status, conflict: false, at: now };
     let ctrl = crate::backend::blockcontroller::get_controller(block_id);
     let (live, stable) = ctrl.map(|c| (c.agent_id(), c.stable_agent_id())).unwrap_or_default();
     note(&[req.target_agent.as_str(), live.as_deref().unwrap_or_default(), stable.as_deref().unwrap_or_default()], delivered);
@@ -88,6 +98,7 @@ pub fn find(agent: &str, act_on: &str, now: i64) -> Result<Delivered, String> {
     let found = all.get(&key_of(agent)).and_then(|kept| kept.iter().rev().find(|d| d.msg == act_on));
     match found {
         None => Err("this machine did not deliver a message with that id to you (`act_on` is the MSGID of a message you were shown; after a restart older ones are no longer known)".to_string()),
+        Some(d) if d.conflict => Err("more than one message was delivered to you with that id, so it does not name one of them".to_string()),
         Some(d) if now - d.at > MAX_AGE_SECS => Err("that message is older than seven days and can no longer be acted on".to_string()),
         Some(d) => Ok(d.clone()),
     }

@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn a_message_a_full_outbox_will_not_take_is_refused_to_its_sender_and_the_search_ends() {
         let req = InjectionRequest { request_id: Some("outbox-full-1".to_string()), ..Default::default() };
-        let body = lan_v2::refusal(&req, "full");
+        let body = lan_v2::refusal(&req, &("outbox_full", "full".to_string()));
         assert!(crate::server::jekt_hold::peer_refused(&body), "no other candidate would change it");
         assert_eq!((body["refused_reason"].as_str(), body["request_id"].as_str(), body["success"].as_bool()), (Some("outbox_full"), Some("outbox-full-1"), Some(false)));
         end_if_refused(&req, &ForwardOutcome::Refused(body)); // no row and no ledger entry: nothing to settle

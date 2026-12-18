@@ -317,6 +317,9 @@ impl<'a> Tiers<'a> {
             }
             let enveloped = Box::pin(lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key)).await;
             let quote_left_off = crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX);
+            if crate::backend::jekt_v2::Terms::of(req).action.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX) {
+                return Some(refused_answer(req, "that machine takes messages only as version 1 words, and a message that asks for a `sensitive_action` goes only as a signed Jekt v2 envelope; nothing was sent".to_string()));
+            }
             let lan_forwarded = lan_v2::sign_and_log(&state.mstore, caller_uid, enveloped, &peer_url);
             let outcome = forward_inject_to_peer(
                 state,

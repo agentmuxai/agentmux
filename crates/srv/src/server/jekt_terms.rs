@@ -20,6 +20,10 @@ fn apply(req: &mut InjectionRequest) -> Result<(), String> {
     if let (Some(source), Some(quote_of)) = (req.source_agent.as_deref(), terms.quote_of) {
         crate::backend::jekt_quotes::find(source, quote_of, agentmux_common::time::now_secs())?;
     }
+    // A message sent on the strength of another, or asking for a sensitive action, is refused here unless its chain can be made (Jekt 2.2).
+    if let Some(source) = req.source_agent.as_deref() {
+        crate::backend::jekt_chain::check_terms(source, &terms, agentmux_common::time::now_secs())?;
+    }
     // `optional` is what a v1 message means by saying nothing: it stays unsaid.
     if reply.as_str() != "optional" || req.reply.is_some() {
         req.reply = Some(reply.as_str().to_string());

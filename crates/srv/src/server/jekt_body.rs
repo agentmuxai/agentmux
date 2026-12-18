@@ -55,6 +55,11 @@ fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>,
     let source = req.source_agent.as_deref()?;
     let terms = jekt_v2::Terms::of(req);
     let quote = crate::backend::jekt_quotes::for_send(source, terms.quote_of, msgid, &req.target_agent, now, Some(&signer.instance_seed));
+    // The chain a message that acts on another carries (Jekt 2.2). One that cannot be made is no envelope: a message that asks for a
+    // sensitive action is then refused by `wire_message`.
+    let chain = crate::backend::jekt_chain::for_send(source, &terms, msgid, &req.target_agent, now, Some(&signer.instance_seed))
+        .map_err(|why| tracing::warn!(target = %req.target_agent, "a chain was asked for and the envelope is not made: {why}"))
+        .ok()?;
     let out = jekt_v2::Outgoing {
         msgid,
         source,
@@ -63,7 +68,7 @@ fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>,
         created: now,
         text: &req.message,
         priority: req.priority.as_deref(),
-        terms: jekt_v2::Terms { quote: quote.as_ref(), ..terms },
+        terms: jekt_v2::Terms { quote: quote.as_ref(), chain: chain.as_ref(), ..terms },
         in_reply_to: req.in_reply_to.as_deref(),
     };
     jekt_v2::wrap_sealed(&out, &signer.seed, seal_to)
@@ -110,8 +115,12 @@ where
     F: FnOnce(HeldBy, SealOffer) -> Fut,
     Fut: Future<Output = Result<Recipient, String>>,
 {
-    let plain = |priority_signed| Ok(Outgoing { message: Cow::Borrowed(&req.message), priority_signed, signed_text: None });
-    let Holder::Other(held) = holder else { return plain(false) };
+    let local = |priority_signed| Ok(Outgoing { message: Cow::Borrowed(&req.message), priority_signed, signed_text: None });
+    // A message that asks for a sensitive action goes to another machine only as a signed envelope (Jekt 2.2, section 7): never as words.
+    let asks_action = jekt_v2::Terms::of(req).action.is_some();
+    let not_an_envelope = || format!("{} would take this only as plain words, and a message that asks for a `sensitive_action` goes only as a signed Jekt v2 envelope; nothing was sent", req.target_agent);
+    let plain = |priority_signed| if asks_action { Err(not_an_envelope()) } else { local(priority_signed) };
+    let Holder::Other(held) = holder else { return local(false) };
     let has = |feature: &str| held.features.iter().any(|f| f == feature);
     let priority_signed = has(WAN_V2_FEATURE);
     // An envelope for a receiver that opens one, signed here; whatever it would not fit through goes as written.
@@ -137,6 +146,9 @@ where
         if let Ok(sealed) = body_seal::seal(&text, &to, target) {
             return Ok(Outgoing { message: Cow::Owned(sealed), priority_signed, signed_text: Some(text) });
         }
+    }
+    if asks_action {
+        return Err(not_an_envelope());
     }
     let message = body_seal::seal(&req.message, &to, target).map(Cow::Owned).map_err(|e| format!("{e}; nothing was sent to {target}"))?;
     Ok(Outgoing { message, priority_signed, signed_text: None })
