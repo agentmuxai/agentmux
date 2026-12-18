@@ -24,6 +24,7 @@ const h = vi.hoisted(() => {
         clipEls: [] as (() => HTMLElement | null | undefined)[],
         agents: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
         files: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
+        history: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
         caps: { multiWindow: false } as Record<string, boolean>,
         commands: [
             cmd("tab:new", "New Tab", "Tab"),
@@ -47,6 +48,7 @@ vi.mock("./palette-destinations", () => ({ destinationEntries: () => [] }));
 vi.mock("./palette-tasks", () => ({ usePaletteTasks: () => () => [] }));
 vi.mock("./palette-files", () => ({ FILES_GROUP: "WorkspaceFiles", usePaletteFiles: () => () => h.files }));
 vi.mock("./palette-vault", () => ({ usePaletteVault: () => () => [] }));
+vi.mock("./palette-history", () => ({ usePaletteHistory: () => () => h.history }));
 vi.mock("./palette-settings", () => ({ peekSettingsEntries: () => [], loadSettingsEntries: async () => {} }));
 vi.mock("@/app/store/keymodel", () => ({ disableGlobalKeybindings: () => {}, enableGlobalKeybindings: () => {} }));
 vi.mock("@/app/keybindings", () => ({
@@ -114,6 +116,20 @@ describe("CommandPaletteModal files", () => {
         expect(typeQuery("")).not.toContain("main.ts");
         cleanup();
         expect(typeQuery("main.ts")).toContain("main.ts");
+    });
+});
+
+describe("CommandPaletteModal history", () => {
+    const past = (label: string) => ({ id: `history:a1:${label}`, label, category: "History", detail: "Korp", keywords: "Korp", execute: () => {} });
+
+    it("lists no history while browsing, and a typed query puts it below the local results", () => {
+        h.history = [past("typed earlier words")];
+        expect(typeQuery("")).not.toContain("typed earlier words");
+        cleanup();
+        expect(typeQuery("new")).toEqual(["New Tab", "typed earlier words"]);
+        // The selection stays on the first local row: history landing below it moved nothing.
+        expect(document.querySelector(".command-palette-item.selected")?.textContent).toContain("New Tab");
+        h.history = [];
     });
 });
 

@@ -19,6 +19,7 @@ import { destinationEntries } from "./palette-destinations";
 import { usePaletteAgents } from "./palette-agents";
 import { usePaletteTasks } from "./palette-tasks";
 import { usePaletteVault } from "./palette-vault";
+import { usePaletteHistory } from "./palette-history";
 import { FILES_GROUP, usePaletteFiles } from "./palette-files";
 import { peekSettingsEntries } from "./palette-settings";
 import { arrangeRecent, paletteRows, paletteSegments, sortCommands, type PaletteRowModel } from "./palette-groups";
@@ -130,6 +131,9 @@ function usePaletteResults(query: () => string, selectedIdx: () => number, live:
     // The Vault's labels, from the list a Vault view already loaded: no rows until it has, and the
     // palette never reads the list itself (reading it would open the Vault's key).
     const vault = usePaletteVault();
+    // History, the one remote source: debounced, tagged by query, and appended below whatever the
+    // local lists found, so its landing never moves the selection or delays a keystroke's rows.
+    const historyRows = usePaletteHistory(query, live);
     // What can run now, in browsing order. It does not read the query: a keystroke only searches this list and never
     // sorts it again. The settings entries join it as they load (palette-settings.ts starts that load at its own
     // import, so they are normally in place before the palette opens; peekSettingsEntries() is reactive, and its
@@ -162,14 +166,18 @@ function usePaletteResults(query: () => string, selectedIdx: () => number, live:
         // command-palette-search.ts. Either way the ones the person ran from here lead (R30).
         // Files join only once a query is typed: the crawl's thousands of entries would otherwise be built as
         // browsing rows (chunk by chunk, until every one is mounted) for a folder nobody asked about yet.
-        const found = arrangeRecent(
+        const local = arrangeRecent(
             q ? search()(q) : available().filter((c) => c.category !== FILES_GROUP),
             recentCommandIds(),
             q !== "",
         );
+        // History joins only under a typed query (it has no browsing presence), below the local
+        // results: the rows above it keep their places, so the selection never jumps when it lands.
+        const extra = q ? historyRows() : [];
+        const cmds = extra.length > 0 ? [...local.cmds, ...extra] : local.cmds;
         paletteStats.items = available().length;
-        paletteStats.matches = found.cmds.length;
-        return found;
+        paletteStats.matches = cmds.length;
+        return { cmds, recent: local.recent };
     });
     const filtered = () => arranged().cmds;
     const clampedIdx = createMemo(() => Math.min(selectedIdx(), Math.max(filtered().length - 1, 0)));

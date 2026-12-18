@@ -100,6 +100,7 @@ const GROUP_NAMES: Record<string, () => string> = {
     Files: () => t("palette.group.files"),
     WorkspaceFiles: () => t("palette.group.files"),
     Vault: () => t("palette.group.vault"),
+    History: () => t("palette.group.history"),
     Terminal: () => t("palette.group.terminal"),
 };
 
