@@ -22,7 +22,7 @@ import { isSingletonView } from "@/app/store/widget-singleton";
 import { getPaneTab } from "@/app/store/pane-tab-registry";
 import { fireAndForget } from "@/util/util";
 import { isLightThemeCurrent, widgetRoleColor } from "@/app/block/pane-identity";
-import { movedMeta, sectionKeysIn } from "@/app/store/pane-sections";
+import { movedMeta, sectionKeyOf, sectionKeysIn, sectionMetaOf } from "@/app/store/pane-sections";
 import { paneRoleColor, type PaneColorRole } from "@/app/block/pane-color-scheme";
 import type { JSX } from "solid-js";
 
@@ -416,8 +416,8 @@ export async function openWidget(widget: WidgetConfigType, opts: { forceNew?: bo
         let focus = focusKeysIn(meta);
         // The Drone pane opens on its default Jobs section: a widget entry that names no section
         // brings an open Drone pane left on Drones back to Jobs.
-        if (view === "drone" && focus?.["drone:section"] === undefined) {
-            focus = { ...(focus ?? {}), "drone:section": "jobs" } as MetaType;
+        if (view === "drone" && focus?.[sectionKeyOf("drone")] === undefined) {
+            focus = { ...(focus ?? {}), ...sectionMetaOf("drone", "jobs") } as MetaType;
         }
         await openOrFocusPaneByView(view, blockdef, focus);
         return;
