@@ -899,10 +899,6 @@ export class LayoutModel {
         focusFirstNodeImpl(this);
     }
 
-    getFirstBlockId(): string | undefined {
-        return getFirstBlockIdImpl(this);
-    }
-
     magnifyNodeToggle(nodeId: string, setState = true, focused = true) {
         magnifyNodeToggleImpl(this, nodeId, setState, focused);
     }
@@ -917,10 +913,6 @@ export class LayoutModel {
 
     minimizeNodeToggle(nodeId: string, opts?: { chip?: boolean }) {
         minimizeNodeToggleImpl(this, nodeId, opts);
-    }
-
-    rebuildMinimizedSet() {
-        rebuildMinimizedSetImpl(this);
     }
 
     async closeNode(nodeId: string, opts?: { paintFirst?: boolean }) {
@@ -1002,27 +994,11 @@ export class LayoutModel {
         return getNodeByBlockIdImpl(this, blockId);
     }
 
-    getNodeAdditionalPropertiesById(nodeId: string): LayoutNodeAdditionalProps {
-        return getNodeAdditionalPropertiesByIdImpl(this, nodeId);
-    }
-
     getNodeAdditionalProperties(node: LayoutNode): LayoutNodeAdditionalProps {
         return getNodeAdditionalPropertiesByIdImpl(this, node.id);
     }
 
-    getNodeTransformById(nodeId: string): CSSProperties {
-        return getNodeTransformByIdImpl(this, nodeId);
-    }
-
-    getNodeTransform(node: LayoutNode): CSSProperties {
-        return getNodeTransformByIdImpl(this, node.id);
-    }
-
     getNodeRectById(nodeId: string): Dimensions {
         return getNodeRectByIdImpl(this, nodeId);
-    }
-
-    getNodeRect(node: LayoutNode): Dimensions {
-        return getNodeRectByIdImpl(this, node.id);
     }
 }

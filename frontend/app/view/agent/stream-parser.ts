@@ -368,53 +368,12 @@ export class ClaudeCodeStreamParser {
     }
 
     /**
-     * Parse NDJSON stream line by line
-     */
-    async *parse(stream: ReadableStream<Uint8Array>): AsyncGenerator<DocumentNode> {
-        const reader = stream.getReader();
-        const decoder = new TextDecoder();
-
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) {
-                    // End of stream: a jekt still held for an unfinished block
-                    // must not be lost.
-                    this.releaseHeldJekts();
-                    yield* this.drainReleased();
-                    break;
-                }
-
-                this.buffer += decoder.decode(value, { stream: true });
-                const lines = this.buffer.split("\n");
-                this.buffer = lines.pop() || ""; // Keep incomplete line
-
-                for (const line of lines) {
-                    if (!line.trim()) continue;
-
-                    try {
-                        const event = JSON.parse(line) as StreamEvent;
-                        const node = this.markedNode(event);
-                        // Released jekts first: they arrived before this event.
-                        yield* this.drainReleased();
-                        if (node) yield node;
-                    } catch (err) {
-                        console.error("Failed to parse NDJSON line:", line, err);
-                    }
-                }
-            }
-        } finally {
-            reader.releaseLock();
-        }
-    }
-
-    /**
      * Parse a single line of NDJSON.
      *
      * A jekt arriving while a text/thinking block is open returns `null` and is
      * held; callers must take released jekts with `drainReleased()` after every
      * call (and `releaseHeld()` at the end of a turn or input) and place them
-     * before the returned node. `parse()` and `parseEvent()` do this themselves.
+     * before the returned node. `parseEvent()` does this itself.
      */
     parseLine(line: string): DocumentNode | null {
         if (!line.trim()) return null;

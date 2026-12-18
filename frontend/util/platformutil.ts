@@ -2,7 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-export const PlatformMacOS = "darwin";
+const PlatformMacOS = "darwin";
 const PlatformLinux = "linux";
 export const PlatformWindows = "win32";
 /** @deprecated Use getPlatform(), isMacOS(), isLinux(), isWindows() instead. Direct reads at module scope capture the default "darwin" before setPlatform() runs. */

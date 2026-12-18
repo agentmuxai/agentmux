@@ -47,10 +47,8 @@ interface NodeData {
 
 export class FileTreeModel {
     private _expanded = createSignal<Set<string>>(new Set());
-    expandedAtom: Accessor<Set<string>> = this._expanded[0];
 
     private _data = createSignal<Map<string, NodeData>>(new Map());
-    dataAtom: Accessor<Map<string, NodeData>> = this._data[0];
 
     private _roots = createSignal<Root[]>([]);
     rootsAtom: Accessor<Root[]> = this._roots[0];
@@ -186,11 +184,6 @@ export class FileTreeModel {
         const inFlight = this._loading.get(path);
         if (inFlight) return inFlight;
         if (this._data[0]().get(path)?.phase === "loaded") return;
-        await this.load(path);
-    }
-
-    /** Re-fetch a single path (e.g. after a file-system mutation in that dir). */
-    async refreshPath(path: string): Promise<void> {
         await this.load(path);
     }
 

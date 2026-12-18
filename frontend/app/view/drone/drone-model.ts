@@ -209,9 +209,6 @@ export class DroneViewModel {
     private _activeRunId = createSignal<string | null>(null);
     activeRunIdAtom: Accessor<string | null> = this._activeRunId[0];
 
-    private _status = createSignal<DroneRunStatus>("idle");
-    statusAtom: Accessor<DroneRunStatus> = this._status[0];
-
     private _blockResults = createSignal<Record<string, AgentBlockResult>>({});
     blockResultsAtom: Accessor<Record<string, AgentBlockResult>> = this._blockResults[0];
 
@@ -293,7 +290,11 @@ export class DroneViewModel {
                 // droneId. Keeping the projection a no-op so the slot
                 // surface stays uniform with slice #9.
             },
-            status: (next) => this._status[1](next),
+            status: () => {
+                // Not mirrored — nothing reads a drone-level status signal
+                // today (the runs-list row carries it). Keeping the
+                // projection a no-op so the slot surface stays uniform.
+            },
             blockResults: (next) => this._blockResults[1](next),
             output: () => {
                 // The terminal `output` projection is unused today — the
