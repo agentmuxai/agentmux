@@ -9,6 +9,7 @@ import { Button } from "@/app/element/ui";
 import { AgentCreateForm } from "./AgentCreateForm";
 import { FreeStartGuide } from "./FreeStartGuide";
 import { MuseSandboxNotice } from "./MuseSandboxNotice";
+import { museSandboxBlocksCreate } from "../defaults/muse-sandbox-store";
 import type { InstallStep } from "./create-panel-install";
 import type { FreeGuide } from "./create-panel-guide";
 import { keepInView, NpmInstall, VendorInstall } from "./create-panel-install-view";
@@ -62,6 +63,7 @@ function CreateStep(props: { p: PanelParts }): JSX.Element {
             onCreated={panelProps.onCreated}
             onCancel={() => panelProps.onClose()}
             onBusyChange={panelProps.onBusyChange}
+            blocked={() => (s.providerId() ?? panelProps.template.provider) === "muse" && museSandboxBlocksCreate()}
             footer={() => (
                 // A provider with a free sign-in route, for someone with no
                 // account for it yet: the link to sign up, then the steps. It

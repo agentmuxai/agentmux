@@ -16,7 +16,7 @@
  */
 
 import { createEffect, createRoot } from "solid-js";
-import { getPaneScope, overlayScopeVars } from "./scope";
+import { getPaneScope, mirrorScopeVars, overlayScopeVars } from "./scope";
 
 /** On a scoped panel: the block whose scope it carries. */
 export const OVERLAY_BLOCK_ATTR = "data-backdrop-block";
@@ -59,7 +59,7 @@ export function carryPaneScope(el: HTMLElement, source: ScopeSource): (() => voi
             const vars = scope();
             clear();
             if (!vars) return;
-            const overlay = overlayScopeVars(vars);
+            const overlay = mirrorScopeVars(overlayScopeVars(vars));
             for (const [name, value] of Object.entries(overlay)) el.style.setProperty(name, value);
             set = Object.keys(overlay);
             el.setAttribute("data-backdrop", "");
