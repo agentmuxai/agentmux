@@ -74,7 +74,8 @@ fn assistant_delivery_of(row: &HeldJekt) -> Option<crate::backend::jekt_v2::Deli
     let kept: serde_json::Value = serde_json::from_str(&row.wan_json).ok()?;
     let assistant = kept.get("assistant")?;
     let (service, kind) = (assistant.get("service")?.as_str()?, assistant.get("kind")?.as_str()?);
-    if !matches!(kind, "info" | "status" | "result") || service.is_empty() {
+    // Only ever an `assistant-...` service name, so a row can never replay under a registry service's name.
+    if !matches!(kind, "info" | "status" | "result") || !service.starts_with("assistant-") {
         return None;
     }
     crate::backend::jekt_v2::outside_assistant_delivery(service, kind, false)
@@ -193,7 +194,7 @@ mod tests {
         let mut from_agent = row("", Some(true), "hello");
         from_agent.wan_json = kept("info", "assistant-claude-ab12");
         assert!(request_from_held(&from_agent).v2.is_none(), "a sender that is not an assistant address");
-        for (kind, service) in [("question", "assistant-claude-ab12"), ("work", "assistant-claude-ab12"), ("info", "")] {
+        for (kind, service) in [("question", "assistant-claude-ab12"), ("work", "assistant-claude-ab12"), ("info", ""), ("info", "github-reviews")] {
             let mut r = row("", None, "hello");
             r.source_agent = "assistant:conn_Ab12".into();
             r.wan_json = kept(kind, service);

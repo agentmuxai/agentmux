@@ -225,6 +225,9 @@ fn waits_as_assistant_message(req: &InjectionRequest) -> Result<(), String> {
     let Some(delivery) = req.v2.as_ref().filter(|d| from_assistant && d.service.is_some()) else {
         return Err("it is not a message of an outside assistant".to_string());
     };
+    if !delivery.service.as_deref().is_some_and(|s| s.name.starts_with("assistant-")) {
+        return Err("its service is not an outside assistant's".to_string());
+    }
     match delivery.kind {
         "info" | "status" | "result" => Ok(()),
         _ => Err("a question from an outside assistant wakes its leader".to_string()),
@@ -463,6 +466,9 @@ mod tests {
         let mut no_service = assistant_req("info", "x");
         no_service.v2 = None;
         assert!(waits_as_assistant_message(&no_service).is_err());
+        let mut registry = assistant_req("info", "x");
+        registry.v2 = crate::backend::jekt_v2::outside_assistant_delivery("github-reviews", "info", false);
+        assert!(waits_as_assistant_message(&registry).is_err(), "a service name that is not an assistant's");
         let mut no_id = assistant_req("info", "x");
         no_id.request_id = None;
         assert!(waits_as_assistant_message(&no_id).is_err());
