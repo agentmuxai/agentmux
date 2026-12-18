@@ -6,7 +6,8 @@
 //!
 //! A receipt is carried as `amx-jekt-v2-receipt:` and the signed receipt on one line. It is never delivered to an agent:
 //! whatever its result, [`take`] says it was taken. What is kept is in memory and bounded (seven days, and a fixed number of
-//! messages); a restart forgets it, and a receipt that arrives after is dropped without effect.
+//! messages, save that a pending outbox entry is never dropped to make room); a restart forgets it, and a receipt that arrives
+//! after is dropped without effect.
 //!
 //! The sending agent hears of a message only when it ends badly: a receipt that says `refused` or `expired` gives it one
 //! [`sender_note`], held for its next turn and never a turn of its own. `accepted` and `delivered` say nothing; the agent asks
@@ -109,16 +110,27 @@ pub fn record(msg: &str, hash: &str, from: &str, agent: &str, install: Option<&s
         return;
     }
     if l.sent.len() >= MAX_SENT {
-        let cutoff = now - KEEP_SECS;
-        l.sent.retain(|_, s| s.at > cutoff);
-        if l.sent.len() >= MAX_SENT {
-            if let Some(oldest) = l.sent.iter().min_by_key(|(_, s)| s.at).map(|(k, _)| k.clone()) {
-                l.sent.remove(&oldest);
-                l.kept.remove(&oldest);
-            }
-        }
+        make_room(&mut l.sent, &mut l.kept, now);
     }
     l.sent.insert(msg.to_string(), Sent { attempts: 1, max_attempts: 1, last_at: now, hop_life_secs: 0, expires: None, resend: false, hashes: vec![hash.to_string()], from: from.to_lowercase(), agent: agent.to_lowercase(), install: install.map(str::to_string), at: now });
+}
+
+/// Whether a sent message is still pending in the outbox: kept there (`expires` set) and not settled by a final receipt.
+fn pending(sent: &Sent, kept: Option<&Kept>) -> bool {
+    sent.expires.is_some() && !kept.is_some_and(|k| k.state.is_terminal())
+}
+
+/// Room for one more sent message when the ledger is at its bound: what has aged out goes first, then the oldest entry that is not pending in the outbox. A pending entry is never dropped to make room (Jekt 2.1, section 4.8): dropping its ledger entry would end it (the outbox's `with_ledger` finds nothing for its row). When every entry is pending, nothing goes and the ledger grows past its bound until one of them ends; new sends are refused before they are wrapped while the outbox is full, which is what bounds the pending count.
+fn make_room(sent: &mut HashMap<String, Sent>, kept: &mut HashMap<String, Kept>, now: i64) {
+    let cutoff = now - KEEP_SECS;
+    let pending_ids: std::collections::HashSet<&String> = sent.iter().filter(|(id, s)| pending(s, kept.get(*id))).map(|(id, _)| id).collect();
+    sent.retain(|id, s| s.at > cutoff || pending_ids.contains(id));
+    if sent.len() >= MAX_SENT {
+        if let Some(oldest) = sent.iter().filter(|(id, _)| !pending_ids.contains(*id)).min_by_key(|(_, s)| s.at).map(|(k, _)| k.clone()) {
+            sent.remove(&oldest);
+            kept.remove(&oldest);
+        }
+    }
 }
 
 /// A receipt for a message that arrived here, signed with this install's key (`seed`), as the text that carries it
@@ -727,6 +739,50 @@ mod tests {
     #[test]
     fn a_text_without_the_prefix_is_not_a_receipt() {
         assert_eq!(take("hello", &proof("a", &instance())), Taken::NotAReceipt);
+    }
+
+    fn sent_at(at: i64, expires: Option<i64>) -> Sent {
+        Sent { hashes: vec!["h".into()], from: "beeb".into(), agent: "parlo".into(), install: None, at, attempts: 1, max_attempts: 1, last_at: at, hop_life_secs: 0, expires, resend: false }
+    }
+
+    #[test]
+    fn a_full_ledger_of_pending_entries_drops_none_of_them_to_make_room() {
+        let mut sent: HashMap<String, Sent> = (0..MAX_SENT).map(|i| (format!("cap-pending-{i}"), sent_at(NOW + i as i64, Some(NOW + 86_400)))).collect();
+        let mut kept: HashMap<String, Kept> = HashMap::new();
+        make_room(&mut sent, &mut kept, NOW + MAX_SENT as i64);
+        assert_eq!(sent.len(), MAX_SENT, "every entry is pending, so none gives way");
+        assert!(sent.contains_key("cap-pending-0") && sent.contains_key(&format!("cap-pending-{}", MAX_SENT - 1)));
+    }
+
+    #[test]
+    fn the_oldest_entry_that_is_not_pending_gives_way_before_a_pending_one() {
+        let mut sent: HashMap<String, Sent> = HashMap::new();
+        sent.insert("cap-oldest-pending".into(), sent_at(NOW, Some(NOW + 86_400)));
+        sent.insert("cap-ended".into(), sent_at(NOW + 1, Some(NOW + 86_400)));
+        for i in 0..MAX_SENT - 2 {
+            sent.insert(format!("cap-rest-{i}"), sent_at(NOW + 2 + i as i64, None));
+        }
+        let mut kept: HashMap<String, Kept> = HashMap::from([("cap-ended".to_string(), Kept { state: State::Delivered, reason: None, at: NOW + 5, probably: false })]);
+        make_room(&mut sent, &mut kept, NOW + 100);
+        assert!(sent.contains_key("cap-oldest-pending"), "a pending entry is never evicted to make room");
+        assert!(!sent.contains_key("cap-ended") && !kept.contains_key("cap-ended"), "the oldest ended entry gives way, with its kept state");
+        assert_eq!(sent.len(), MAX_SENT - 1);
+    }
+
+    #[test]
+    fn an_aged_pending_entry_survives_the_age_sweep_that_drops_an_aged_ended_one() {
+        let aged = NOW - KEEP_SECS - 10;
+        let mut sent: HashMap<String, Sent> = HashMap::new();
+        sent.insert("cap-aged-pending".into(), sent_at(aged, Some(NOW + 86_400)));
+        sent.insert("cap-aged-ended".into(), sent_at(aged, None));
+        for i in 0..MAX_SENT - 2 {
+            sent.insert(format!("cap-fresh-{i}"), sent_at(NOW + i as i64, None));
+        }
+        let mut kept: HashMap<String, Kept> = HashMap::new();
+        make_room(&mut sent, &mut kept, NOW);
+        assert!(sent.contains_key("cap-aged-pending"), "pending in the outbox, however old");
+        assert!(!sent.contains_key("cap-aged-ended"), "aged out and not pending");
+        assert_eq!(sent.len(), MAX_SENT - 1);
     }
 
     #[test]
