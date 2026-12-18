@@ -129,10 +129,19 @@ async fn take_popup_window(
         Ok(n) => n,
         Err(e) => return err_response(StatusCode::FORBIDDEN, e),
     };
-    let limit = match site_limit(allowed_origins, &Ok(w.url.clone())) {
-        Ok(list) => list,
-        Err(e) => return err_response(StatusCode::BAD_REQUEST, e),
-    };
+    // A window has no list of its own: it stays on its opener pane's sites, and a list the caller
+    // asked for can't be applied to it without splitting the opener's chain, so refuse it by name
+    // instead of reporting a limit nobody enforces.
+    if allowed_origins.is_some() {
+        return err_response(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "allowed_origins applies to a pane, not to popup window {window_id:?}: Browser take_control (pane: {:?}) takes its opener pane with that list, or leave allowed_origins out and the window keeps its opener pane's sites",
+                w.opener
+            ),
+        );
+    }
+    let limit = crate::server::browser_allowlist::list_for(&w.opener);
     let (why, how) = match need {
         Need::Nothing => ("it was idle".to_string(), How::Allowed),
         Need::Ask(why) => match ask_the_person(state, &w.opener, agent, &why).await {
@@ -150,7 +159,10 @@ async fn take_popup_window(
     let browsing_as = crate::server::browser_identity::browsing_as(&block.meta);
     note(&w.opener, agent, Kind::TookControl).detail(&format!("popup window {window_id}: {why}")).how(how).record(state);
     tracing::info!(agent_id = %agent, window = %window_id, opener = %w.opener, "[browser-owner] agent took control of a popup window");
-    let data = json!({ "pane": window_id, "already": false, "browsing_as": browsing_as, "limited_to": limit, "url": w.url, "opener": w.opener });
+    let mut data = json!({ "pane": window_id, "already": false, "browsing_as": browsing_as, "url": w.url, "opener": w.opener });
+    if let Some(limit) = limit {
+        data["limited_to"] = json!(limit);
+    }
     (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
 }
 

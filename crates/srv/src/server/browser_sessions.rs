@@ -84,6 +84,8 @@ pub(crate) async fn handle_ui_browser_list(
             panes.push(row(&block_id, &block, floating, background, &agent));
         }
     }
+    // The caller's own background count, beside their own cap: the rest of the list is everybody's.
+    let background = panes.iter().filter(|p| p["background"] == json!(true)).count();
     // Every other browser pane there is — a popup tab srv opened (never in `opened_by_agent`),
     // the person's own, another agent's — with who drives it.
     for block in state.mstore.get_all::<Block>().unwrap_or_default() {
@@ -97,7 +99,6 @@ pub(crate) async fn handle_ui_browser_list(
     for (id, w) in crate::server::browser_popup::all_windows() {
         panes.push(window_row(&id, &w));
     }
-    let background = panes.iter().filter(|p| p["background"] == json!(true)).count();
     let data = json!({ "panes": panes, "background": background, "background_limit": floater_place::MAX_BACKGROUND_PER_AGENT });
     (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
 }
