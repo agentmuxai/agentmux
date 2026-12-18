@@ -692,6 +692,7 @@ if ($ok -or $frontendOk) { Start-Process -FilePath @RESTART@ }
     .replace("@MARKER@", &marker)
     .replace("@RESULT@", &result)
     .replace("@LOG_QUOTE@", &log_quote)
+    .replace("@VERSION@", version)
     .replace("@VERSION_QUOTE@", &version_quote)
     .replace("@RESTART@", &restart)
 }
@@ -1113,6 +1114,49 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
             .env("AGENTMUX_UPGRADE_NO_DIALOG", "1");
         cmd.no_window();
         cmd.status().expect("powershell runs the hand-off")
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_successful_install_handoff_verifies_the_root_launcher_and_starts_the_new_app() {
+        let root = tempfile::tempdir().unwrap();
+        let own = root.path().join("AgentMux");
+        let frontend = own.join("runtime").join("frontend").join("index.html");
+        std::fs::create_dir_all(frontend.parent().unwrap()).unwrap();
+        std::fs::write(&frontend, "<html>old</html>").unwrap();
+        // A stub root launcher that answers `--version` like the real launcher.
+        let compile = format!(
+            "Add-Type -TypeDefinition 'using System; public class Stub {{ public static int Main(string[] args) {{ System.Console.WriteLine(\"AgentMux 0.60.85\"); return 0; }} }}' -OutputAssembly {} -OutputType ConsoleApplication",
+            ps_quote(&own.join("agentmux.exe"))
+        );
+        let compiled = run_handoff_script(&compile);
+        assert!(compiled.success(), "stub root launcher compile failed: {compiled}");
+        let args_file = root.path().join("installer-args.txt");
+        let installer = root.path().join("fake-ok-installer.cmd");
+        let body = format!(
+            "@echo off\r\necho %* > \"{}\"\r\necho new> \"{}\"\r\necho host> \"{}\"\r\nexit /b 0\r\n",
+            args_file.display(),
+            frontend.display(),
+            own.join("runtime").join("agentmux-0.60.85.exe").display()
+        );
+        std::fs::write(&installer, body).unwrap();
+        let sha = file_sha256(&installer).unwrap();
+        let handoff = root.path().join("agentmux-updating-ok");
+        let script = installer_script(&installer, &sha, &own, "0.60.85", &handoff, u32::MAX);
+        let status = run_handoff_script(&script);
+        assert!(status.success(), "hand-off exited {status}");
+        let result = std::fs::read_to_string(handoff_result_path(&handoff)).expect("result written");
+        assert!(result.contains("hash_ok=True"), "{result}");
+        assert!(result.contains("started=True"), "{result}");
+        assert!(result.contains("exit_code=0"), "{result}");
+        assert!(result.contains("new_host=True"), "{result}");
+        assert!(result.contains("frontend=True"), "{result}");
+        assert!(result.contains("root_launcher=True"), "{result}");
+        assert!(result.contains("root_launcher_version=AgentMux 0.60.85"), "{result}");
+        assert!(result.contains("starting=new"), "{result}");
+        assert!(!crate::updating_window::failed_marker(&handoff).exists(), "no marker on success");
+        let args = std::fs::read_to_string(&args_file).expect("fake installer ran");
+        assert!(args.contains("/LOG="), "{args}");
     }
 
     #[cfg(windows)]
