@@ -5,6 +5,7 @@
 // selection's row. It is rendered once: nothing above it ever replaces the rows' elements, so a press
 // is never lost because the pressed element was replaced before release (#5208).
 
+import { attentionLevel, onAttention, WATCHING_SLOWDOWN } from "@/app/attention/attention";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { MOS, atoms } from "@/app/store/global";
 import { awaitsBrowserAnswer, isAwaitingUser } from "@/app/store/swarm-line";
@@ -13,7 +14,7 @@ import { selectTrace } from "@/app/util/select-trace";
 import { createFrameMemo } from "@/util/frame-memo";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
-import { For, Show, createEffect, createMemo, type Accessor, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX } from "solid-js";
 import { phaseToDisplayStatus } from "./swarm-display-status";
 import { closedSecondPanes, paneIdentity } from "./swarm-duplicate-panes";
 import { remoteAgentKey } from "./swarm-fleet-targets";
@@ -86,12 +87,37 @@ export function useSwarmAgents(model: SwarmViewModel, ctx: PaneTabHostContext): 
     // rebuilds at most once a frame: a burst of agent events (a broadcast starting a turn on
     // many agents) used to rebuild once per event, 161 times in one measured minute.
     let last: Listing = NOTHING_LISTED;
+    let builtOnce = false;
+    let lastBuildAt = 0;
+    let watchedTimer: ReturnType<typeof setTimeout> | null = null;
+    const [wake, setWake] = createSignal(0);
+    onCleanup(() => {
+        if (watchedTimer) clearTimeout(watchedTimer);
+    });
+    // A watched window (visible but not in use) still follows the list, at a slower rebuild rate instead of
+    // freezing; `away` and a pane nobody can see keep the last list and refresh once when visible again.
+    const WATCHING_REBUILD_MS = 250 * WATCHING_SLOWDOWN;
+    const [attention, setAttention] = createSignal(attentionLevel());
+    onCleanup(onAttention((next) => setAttention(next)));
     const listing = createFrameMemo<Listing>(() => {
-        if (ctx.visibility() !== "active") return last;
+        wake();
+        if (ctx.visibility() !== "active" || attention() === "away") return last;
+        const now = Date.now();
+        if (builtOnce && attention() === "watching" && now - lastBuildAt < WATCHING_REBUILD_MS) {
+            if (!watchedTimer) {
+                watchedTimer = setTimeout(() => {
+                    watchedTimer = null;
+                    setWake((n) => n + 1);
+                }, WATCHING_REBUILD_MS - (now - lastBuildAt));
+            }
+            return last;
+        }
         const built = oneRowPerAgent(model.buildTree());
         // A rebuild for one agent's event leaves every other row's node object alone, so those rows
         // do not re-run their memos and effects on each frame while panes stream (swarm-node-identity.ts, #49720).
         last = { rows: stableAgentTree(last.rows, built.rows), hidden: built.hidden };
+        builtOnce = true;
+        lastBuildAt = now;
         selectTrace.rebuilt();
         return last;
     });

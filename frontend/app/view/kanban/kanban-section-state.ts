@@ -165,6 +165,8 @@ export function createKanbanSection(props: SectionProps) {
         undefined,
         { equals: sameStages }
     );
+    // The shared 10 s tick stops while the window is hidden and keeps running while watched (attention's
+    // contract); the cards memoize their age text/tooltip so an unchanged card does no DOM work on a tick.
     const tick = useTick(10_000);
     const { bindContainer, narrow } = useNarrow();
     const now = () => (tick(), Date.now());
