@@ -567,7 +567,7 @@ pub const MAX_FIND_MATCHES: usize = 20;
 
 /// Elements by role (the role a snapshot line shows, any case) and accessible name
 /// (part of it, any case, or with `exact` the whole name). Empty name matches all.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct ElementQuery {
     #[serde(default)]
     pub role: Option<String>,
