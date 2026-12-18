@@ -40,7 +40,7 @@ export function coversGap(prev: DataItem, cur: DataItem): boolean {
 }
 
 /** `blank(ts)` makes a gap marker; `thresholdMs` is the gap past which the chart needs to join or break. */
-export type GapMarker = (ts: number) => DataItem;
+type GapMarker = (ts: number) => DataItem;
 
 /**
  * What goes between `prev` and `cur`, which are more than the threshold apart:

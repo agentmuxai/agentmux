@@ -23,7 +23,7 @@ import { longRunningToolRows, type LongRunningToolRow } from "./swarm-longrunnin
  * what the chip shows collapses.
  * docs/specs/SPEC_SWARM_QUESTION_STATE_AND_QUESTION_TIMEOUT_ACTIVITY_2026_10_02.md §3.
  */
-export type ChipStatus = "working" | "question" | "idle";
+type ChipStatus = "working" | "question" | "idle";
 
 /** `awaitingUser` is `isAwaitingUser(meta, agentStatus)` from swarm-line.ts,
  *  the same check as the row's "Waiting for you" line. `browserRequest` is

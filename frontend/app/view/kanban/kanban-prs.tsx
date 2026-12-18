@@ -16,7 +16,7 @@ import { formatAge } from "@/app/view/warden-shared/warden-shared";
 import type { KanbanActRequest, KanbanActResult, KanbanCardFields, KanbanCardPr, KanbanWaitsOn } from "./kanban-types";
 
 /** The drawer's move on its task: srv is asked with the task's id filled in; null when the call failed (the board shows why). */
-export type PrAct = (req: KanbanActRequest) => Promise<KanbanActResult | null>;
+type PrAct = (req: KanbanActRequest) => Promise<KanbanActResult | null>;
 
 /** The pull requests a card lists, newest first as srv sends them; none for an older srv. */
 export function prsOf(card: KanbanCardFields): KanbanCardPr[] {
@@ -38,7 +38,7 @@ export function prStateWords(p: KanbanCardPr): string {
 /** A pull request's name: "owner/name#12". */
 const prName = (p: KanbanCardPr): string => `${p.repo}#${p.number}`;
 
-export interface PrChipView {
+interface PrChipView {
     label: string;
     tone: PillTone;
     title: string;
@@ -69,7 +69,7 @@ export function PrChip(props: { card: KanbanCardFields }): JSX.Element {
 }
 
 /** A chip of the card's pull request line: its words (the tooltip when the card is narrow), an icon and a tone. */
-export interface FlowChip {
+interface FlowChip {
     word: string;
     icon: string;
     tone: PillTone;
@@ -77,7 +77,7 @@ export interface FlowChip {
 
 /** What the pull request line of a card shows: the badge for who it waits on (none when srv cannot place it), the
  *  verdict and checks chips of the pull request that blocks it, and how many other open ones the card has. */
-export interface PrFlowView {
+interface PrFlowView {
     badge: { word: string; tone: PillTone; title: string } | null;
     chips: FlowChip[];
     more: number;

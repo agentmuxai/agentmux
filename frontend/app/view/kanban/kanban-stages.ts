@@ -79,7 +79,7 @@ export function defaultStages(): KanbanStage[] {
 }
 
 /** A problem with one stage (`stage` is its id) or with the set (`stage` absent), in words for the person. */
-export interface StageProblem {
+interface StageProblem {
     stage?: string;
     message: string;
 }

@@ -33,7 +33,7 @@ export function isOpenable(row: RemoteRow): boolean {
     return row.section.tier === "lan" && !row.section.stale;
 }
 
-export type RemoteOpenOutcome = { kind: "opened" } | { kind: "unpaired" };
+type RemoteOpenOutcome = { kind: "opened" } | { kind: "unpaired" };
 
 /** Opens the pane for the row's agent on the paired computer `computer`. */
 export function openRemoteComputer(row: RemoteRow, computer: string, deps: RemoteOpenDeps = realOpenDeps): Promise<unknown> {

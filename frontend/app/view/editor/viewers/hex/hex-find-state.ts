@@ -12,7 +12,7 @@ import { findMatch, patternFor, type FindMode, type SearchCall } from "./hex-fin
 import { offsetText } from "./hex-layout";
 import { createFindStrip, searchBytesOnSrv, whenFileChanges } from "../find-state";
 
-export interface HexFindParts {
+interface HexFindParts {
     /** The file on disk; "" for dropped bytes, which srv cannot search. */
     path: Accessor<string>;
     size: Accessor<number>;

@@ -12,7 +12,7 @@ import { createSignal } from "solid-js";
  * without going through the host's view model, which for a native pane tab
  * is an adapter, not the module's own class (Pane Tab contract Phase 2c).
  */
-export interface KeyedRegistry<T> {
+interface KeyedRegistry<T> {
     /** Registers `value` under `key`; returns the matching unregister, which
      *  leaves a later registration under the same key alone. */
     register(key: string, value: T): () => void;

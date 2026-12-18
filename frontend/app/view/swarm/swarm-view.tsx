@@ -1240,4 +1240,4 @@ function SubagentRow({
     );
 }
 
-export { AgentStatusChip, chipStatus, type ChipStatus } from "./swarm-status-chip";
+export { AgentStatusChip, chipStatus } from "./swarm-status-chip";

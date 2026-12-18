@@ -19,7 +19,7 @@ import * as MOS from "@/app/store/mos";
 /** One pane of a floater. `blockId` is its first tab (the one that lands as
  *  the pane when docked), `members` its tabs in order, `activeBlockId` the
  *  visible one. */
-export interface FloaterPane {
+interface FloaterPane {
     blockId: string;
     members: string[];
     activeBlockId: string;

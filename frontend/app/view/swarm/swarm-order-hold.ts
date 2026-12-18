@@ -13,7 +13,7 @@ import type { Snapshot } from "@/app/motion/primitives";
 import { SwarmOrderController, type SwarmOrderItem } from "./swarm-order";
 import { captureRows, playRowMoves } from "./swarm-order-motion";
 
-export interface SwarmOrder {
+interface SwarmOrder {
     /** The keys of the rows, in the order to show them. */
     order: Accessor<string[]>;
     /**

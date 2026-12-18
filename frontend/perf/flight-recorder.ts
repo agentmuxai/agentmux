@@ -48,7 +48,7 @@ export interface IpcSplit {
 }
 
 /** One reading of the host machine's load (the status bar's system telemetry), at `t`. */
-export interface HostSample {
+interface HostSample {
     t: number;
     cpu: number;
     /** This server's and the desktop host's own CPU (percent of the machine), when the host reports them. */
@@ -60,7 +60,7 @@ export interface HostSample {
 const HOST_BUSY_CPU = 90;
 const IPC_WAIT_MS = 100;
 
-export interface FlightRecorder {
+interface FlightRecorder {
     /** A long animation frame was seen. */
     frame(frame: LongFrame): void;
     /** A long task (50 ms or more) ended; `startTime` is when it began. `who` is the browser's word for whose task it
@@ -84,7 +84,7 @@ export interface FlightRecorder {
     held(): { entries: number; seconds: number };
 }
 
-export interface FlightRecorderOptions {
+interface FlightRecorderOptions {
     log: (line: string) => void;
     now?: () => number;
     /** For tests: how a delayed call is made; defaults to setTimeout. */

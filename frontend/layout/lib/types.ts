@@ -167,7 +167,7 @@ export interface LayoutTreeCommitPendingAction extends LayoutTreeAction {
     type: LayoutTreeActionType.CommitPendingAction;
 }
 
-export interface LayoutTreeClearPendingAction extends LayoutTreeAction {
+interface LayoutTreeClearPendingAction extends LayoutTreeAction {
     type: LayoutTreeActionType.ClearPendingAction;
 }
 
@@ -307,7 +307,7 @@ export interface LayoutNode {
     _slipAnchor?: true;
 }
 
-export type LayoutTreeStateSetter = (value: LayoutState) => void;
+type LayoutTreeStateSetter = (value: LayoutState) => void;
 
 export type LayoutTreeState = {
     rootNode: LayoutNode;

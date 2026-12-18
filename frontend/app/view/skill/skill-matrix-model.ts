@@ -15,9 +15,9 @@ import type { AgentDefinition } from "@/app/store/rpc-api";
 import type { SkillCatalogItem } from "@/types/rpc/SkillCatalogItem";
 
 /** How one agent stands with one skill. */
-export type CellState = "bound" | "bundle" | "reach-all" | "reach-new" | "opted-out" | "none";
+type CellState = "bound" | "bundle" | "reach-all" | "reach-new" | "opted-out" | "none";
 
-export interface CellFacts {
+interface CellFacts {
     bound: boolean;
     viaBundle: boolean;
     reached: boolean;

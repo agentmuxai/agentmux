@@ -20,7 +20,6 @@ import { splitHits } from "./large-find";
 import { createLargeText, type LargeTextProps, type LargeTextState } from "./large-text-state";
 import "./large-text-viewer.scss";
 
-export type { LargeTextProps } from "./large-text-state";
 
 export function LargeTextViewer(props: LargeTextProps): JSX.Element {
     const t = createLargeText(props);

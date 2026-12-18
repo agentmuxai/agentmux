@@ -68,7 +68,7 @@ function restoreThenChange(model: LayoutModel, nodeid: string): void {
     });
 }
 
-export interface PaneControlHandlers {
+interface PaneControlHandlers {
     onClose: () => void;
     toggleMagnify: () => void;
     toggleMinimize: (opts?: { chip?: boolean }) => void;

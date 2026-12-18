@@ -8,7 +8,7 @@
  * make them huge: a tile never passes `MAX_TILE`.
  */
 
-export interface GridFit {
+interface GridFit {
     /** Tiles in a row. */
     cols: number;
     /** A tile's side, px. */

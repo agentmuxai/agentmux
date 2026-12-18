@@ -39,7 +39,7 @@ export const EXPAND_MAX = 2_000_000;
 const EXPANDED_KEPT = 16;
 
 /** Which lines hold which bytes: `fileindexlines`. */
-export type IndexLines = (from: number, count: number) => Promise<FileIndexLinesResult>;
+type IndexLines = (from: number, count: number) => Promise<FileIndexLinesResult>;
 
 /** A line as shown. */
 export interface LineText {

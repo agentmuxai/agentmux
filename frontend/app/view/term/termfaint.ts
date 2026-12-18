@@ -9,7 +9,7 @@
 
 import type { Terminal } from "@xterm/xterm";
 
-export type Rgb = [number, number, number];
+type Rgb = [number, number, number];
 
 // xterm's attribute layout: colour mode and 24-bit value in `fg` and `bg`, flags above them.
 const CM_MASK = 0x3000000;

@@ -27,7 +27,7 @@ export type MemoryAgentSortOption = "tokens" | "name" | "count" | "provider";
 // (SPEC_MEMORY_PANE_TOKENS_2026_10_15.md §9).
 export const DEFAULT_MEMORY_SORT: MemoryAgentSortOption = "tokens";
 
-export interface MemoryAgentFilterBarProps {
+interface MemoryAgentFilterBarProps {
     value: Accessor<string>;
     onInput: (query: string) => void;
     onClear: () => void;

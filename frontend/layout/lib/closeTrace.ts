@@ -24,7 +24,7 @@ export interface CloseTrace {
     end(phase: "kept" | "failed"): void;
 }
 
-export interface CloseTraceRing {
+interface CloseTraceRing {
     start(label: string): CloseTrace;
     lines(): string[];
 }

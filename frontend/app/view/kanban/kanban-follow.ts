@@ -27,7 +27,7 @@ export const MIN_GAP_MS = 1_000;
 /** A burst of changes that never pauses is read after this long. */
 const MAX_BURST_MS = 2_000;
 
-export interface BoardFollower {
+interface BoardFollower {
     /** The board, every board's tasks, as srv answered. */
     onBoard: (board: KanbanBoard) => void;
     /** A read failed. The next change, poll or `readBoardNow` tries again. */

@@ -15,7 +15,7 @@ import { createColumnWidths } from "./files-columns";
 import type { FilesModel } from "./files-model";
 import { TypeAhead } from "./typeahead";
 
-export type Confirm = { title: string; message: string; confirmLabel: string; onConfirm: () => void };
+type Confirm = { title: string; message: string; confirmLabel: string; onConfirm: () => void };
 export type FilesLocal = ReturnType<typeof useFilesLocal>;
 
 /** The elements the pane focuses, scrolls and measures; filled in as they are drawn. */

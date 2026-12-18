@@ -17,9 +17,9 @@ import type { WidgetSignatureInfo } from "@/types/rpc/WidgetSignatureInfo";
 import { getPlatform } from "@/util/platformutil";
 
 export type AppFilter = "all" | "app";
-export type AppTone = "ok" | "warn" | "idle" | "error";
+type AppTone = "ok" | "warn" | "idle" | "error";
 
-export interface AppStatus {
+interface AppStatus {
     tone: AppTone;
     /** The short line a card shows: "verified 16.0", "not tested here". */
     label: string;

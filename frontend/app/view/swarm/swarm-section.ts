@@ -8,7 +8,7 @@
 
 import type { PaneSections } from "@/app/store/pane-sections";
 
-export type SwarmSection = "supervisor" | "broadcast";
+type SwarmSection = "supervisor" | "broadcast";
 
 // Label text only, so the title can read it without importing the view. The id stays `supervisor`:
 // saved panes, links and the settings page name it.

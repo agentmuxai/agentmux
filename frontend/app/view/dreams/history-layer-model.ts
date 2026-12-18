@@ -123,7 +123,7 @@ export function parseLayer(raw: Record<string, unknown>): HistoryAnswer {
 }
 
 /** What stops history dreaming from running, in the order the person can fix it: Dreams off, then no private cloud route. */
-export type Blocker = "dreams" | "route";
+type Blocker = "dreams" | "route";
 
 export function blockerOf(a: HistoryAnswer): Blocker | null {
     if (!a.dreams_on) return "dreams";

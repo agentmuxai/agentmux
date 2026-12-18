@@ -20,7 +20,7 @@ export interface ToolFacts {
     kind: "core" | "local" | "provider";
 }
 
-export interface ToolStatus {
+interface ToolStatus {
     tone: StatusTone;
     /** The dot's tooltip and spoken name. */
     label: string;
@@ -48,7 +48,7 @@ export function toolStatus(row: ToolFacts, drift: DriftResult): ToolStatus {
 }
 
 /** A footer note and, where it needs one, the longer explanation for its tooltip. */
-export interface ToolNote {
+interface ToolNote {
     text: string;
     title?: string;
 }
@@ -95,7 +95,7 @@ export function toolNotes(row: ToolFacts, drift: DriftResult): ToolNote[] {
     return notes;
 }
 
-export interface WidgetFacts {
+interface WidgetFacts {
     cliLoading: boolean;
     cliFound: boolean;
     healthLoading: boolean;

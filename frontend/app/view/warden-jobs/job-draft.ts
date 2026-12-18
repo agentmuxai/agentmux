@@ -12,11 +12,11 @@ import type { JobTemplateParam } from "@/types/rpc/JobTemplateParam";
 
 export type TriggerKind = "cron" | "every" | "once" | "manual";
 export type ActionKind = "message" | "task" | "spawn" | "drone";
-export type Json = Record<string, unknown>;
+type Json = Record<string, unknown>;
 
 /** A parameter's form value: text for most kinds, on or off for a boolean. */
 export type ParamValue = string | boolean;
-export type ParamKind = "string" | "number" | "boolean" | "enum" | "list" | "credential";
+type ParamKind = "string" | "number" | "boolean" | "enum" | "list" | "credential";
 
 /** The template a job is made from. `version` and `hash` are empty for "the installed one". */
 export interface TemplatePin {
@@ -312,7 +312,7 @@ export function toLocalInput(ms: number): string {
 
 // ── The definition ──────────────────────────────────────────────────────────
 
-export interface BuiltDefinition {
+interface BuiltDefinition {
     definition: Json;
     /** What stops it being saved, in words; empty when it can be sent. */
     errors: string[];

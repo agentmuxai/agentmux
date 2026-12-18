@@ -9,7 +9,7 @@
  * SPEC_MARKDOWN_CODE_ON_SHIKI_AND_REDUNDANT_LIBRARIES_2026_10_21.md §6.2.
  */
 
-export interface Subscription {
+interface Subscription {
     unsubscribe(): void;
 }
 

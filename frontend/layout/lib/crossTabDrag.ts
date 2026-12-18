@@ -34,7 +34,7 @@ import { DropDirection } from "./types";
  */
 export const clampCrossTabDirection = sentDirection;
 
-export type CrossTabDropRecord = {
+type CrossTabDropRecord = {
     /** The tabs of the dragged pane, in order (one for a lone pane or a single pill), the first landing as the pane. */
     blockIds: string[];
     /** The visible one of `blockIds`. */

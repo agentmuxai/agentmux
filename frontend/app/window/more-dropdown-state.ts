@@ -65,7 +65,7 @@ function createDropdownRegion(publish: ((el: Region | null) => void) | undefined
     };
 }
 
-export type DropdownRegion = ReturnType<typeof createDropdownRegion>;
+type DropdownRegion = ReturnType<typeof createDropdownRegion>;
 
 /**
  * What a row's flyout tells the row and the dropdown around it. The flyout is part of the dropdown for the More

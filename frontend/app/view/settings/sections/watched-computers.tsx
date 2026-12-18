@@ -75,7 +75,7 @@ function createWatchedComputers(api: WatchedComputersApi = srvApi) {
     };
 }
 
-export type WatchedComputers = ReturnType<typeof createWatchedComputers>;
+type WatchedComputers = ReturnType<typeof createWatchedComputers>;
 
 function WatchedRow(props: { s: WatchedComputers; computer: RemoteComputerInfo }): JSX.Element {
     const { s, computer } = props;

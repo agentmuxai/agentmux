@@ -246,14 +246,14 @@ function OngoingSection(props: { ongoing: SummaryOngoing | null; stores: Summary
     );
 }
 
-export type SummarySourceAgent = {
+type SummarySourceAgent = {
     proposedId: string;
     definitionId: string;
     name: string;
     domainName: string;
     sessions: unknown[];
 };
-export type SummarySourceProps = {
+type SummarySourceProps = {
     domains: { id: string; name: string; sessions: unknown[]; private: boolean }[] | null;
     agents: SummarySourceAgent[];
     environment: { tabs: { proposedId: string; tabId: string }[]; board: { slug: string; name: string; tasks: unknown[] } | null } | null;

@@ -16,7 +16,7 @@ export interface ConfirmRequest {
 }
 
 /** What a tree menu entry asks the editor view to show; the model does the rest. */
-export interface TreeMenuActions {
+interface TreeMenuActions {
     startNewEntry(parentPath: string, kind: "file" | "dir"): void;
     startRename(path: string): void;
     confirm(request: ConfirmRequest): void;

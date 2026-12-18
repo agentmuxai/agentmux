@@ -14,7 +14,7 @@ import { t } from "@/app/i18n/i18n";
 const MAX_BYTES_FOR_NUL_SNIFF = 4096;
 const MAX_SINGLE_LINE_CHARS = 100_000;
 
-export type SniffRefusal = { kind: "binary" | "wide"; message: string };
+type SniffRefusal = { kind: "binary" | "wide"; message: string };
 
 /** Why `content` is unsafe to hand to CodeMirror, and which kind of unsafe: a "wide" first line is text that the Large
  *  text viewer shows, where binary is not. */

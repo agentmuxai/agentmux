@@ -45,7 +45,7 @@ const pressedOnControl = (e: { target: EventTarget | null; currentTarget: EventT
     return !!control && control !== card && !!card?.contains(control);
 };
 
-export type AgentRowActivation = {
+type AgentRowActivation = {
     isParked: () => boolean;
     /** Why srv refused to open a parked agent's pane, or "". */
     openRefused: Accessor<string>;

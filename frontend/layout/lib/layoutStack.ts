@@ -112,7 +112,7 @@ export async function addWidgetAsPaneTab(
 
 /** The pane `openBlockInStack` adds a tab to: the leaf with this layout node
  *  id, or the leaf holding this block as any member of its stack. */
-export type PaneTabTarget = { nodeId: string } | { blockId: string };
+type PaneTabTarget = { nodeId: string } | { blockId: string };
 
 /**
  * Create a block (`view`, `meta`) as a new tab of `target`'s pane and make it
@@ -305,7 +305,7 @@ async function closeTabOfStack(
 export { setDocPaneMerger } from "./docPaneMerger";
 
 /** What a person's move takes besides where it goes. */
-export interface PersonMoveOpts {
+interface PersonMoveOpts {
     /** Keep two document panes as two pane tabs (Alt held on the drop). */
     keepSeparate?: boolean;
 }

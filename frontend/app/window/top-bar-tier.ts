@@ -37,7 +37,7 @@ export interface TopBarMeasure {
     moreButtonPx: number;
 }
 
-export interface TopBarTier {
+interface TopBarTier {
     tier: 1 | 2 | 3 | 4;
     /** Labels hidden (tiers 2 to 4). */
     tooNarrow: boolean;

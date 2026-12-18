@@ -42,7 +42,7 @@ import {
 } from "./types";
 
 /** Dragged-edge identifier, verbatim from the host's WMSZ_* mapping. */
-export type WindowResizeEdge =
+type WindowResizeEdge =
     | "left"
     | "right"
     | "top"

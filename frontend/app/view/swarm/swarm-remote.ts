@@ -156,7 +156,7 @@ export function remoteSections(data: SwarmOtherInstances | null | undefined): Re
 }
 
 /** A computer whose record this build cannot read because a newer AgentMux wrote it: a note in the list, never agent rows. */
-export interface NewerHostNote {
+interface NewerHostNote {
     key: string;
     /** The computer's own name, as its record gives it (srv bounds it; the view shows it as text only). */
     host: string;
@@ -208,7 +208,7 @@ export function remoteRows(sections: RemoteSection[]): RemoteRow[] {
 }
 
 /** What a remote agent's status chip shows, in the chip's own terms. */
-export interface RemoteChip {
+interface RemoteChip {
     status: AgentDisplayStatus;
     awaitingUser: boolean;
     /** The exact state, for the tooltip: the chip folds stopped and error into idle. */

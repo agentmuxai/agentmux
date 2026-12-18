@@ -38,7 +38,7 @@ const pinItem = (model: FilesModel, path: string): ContextMenuItem => {
 };
 
 /** What a row menu calls back into the view for. */
-export type RowMenuActions = {
+type RowMenuActions = {
     openEntry: (entry: FsEntry) => void;
     openWithDefaultApp: (entry: FsEntry) => void;
     openInNewTab: (dir: string) => void;
@@ -124,7 +124,7 @@ export const buildFolderMenu = (model: FilesModel, actions: Pick<RowMenuActions,
 export const TOOLBAR_TIERS = ["less", "least", "bare"] as const;
 
 /** What the More menu needs of the view: how the list is drawn, and the toggle for it. */
-export type ToolbarMenuView = { grid: boolean; toggleViewMode: () => void };
+type ToolbarMenuView = { grid: boolean; toggleViewMode: () => void };
 
 /** The toolbar's More menu: the buttons its width tier has hidden, a group to each tier. */
 export const buildToolbarMenu = (model: FilesModel, tier: string | undefined, view: ToolbarMenuView): ContextMenuItem[] => {

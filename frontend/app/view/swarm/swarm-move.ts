@@ -15,7 +15,7 @@ export interface MoveTarget {
 }
 
 /** A selected agent that is left out, and why, in words. */
-export interface MoveSkip {
+interface MoveSkip {
     name: string;
     why: string;
 }

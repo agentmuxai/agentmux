@@ -21,7 +21,7 @@ const textSearchOnSrv =
     (req) =>
         RpcApi.FileSearchTextCommand(TabRpcClient, { path: req.path, query: req.pattern, regex, ignore_case: ignoreCase, from: req.from, backward: req.backward });
 
-export interface LargeFindParts {
+interface LargeFindParts {
     path: Accessor<string>;
     size: Accessor<number>;
     /** The file's text encoding, as srv or the probe names it. */

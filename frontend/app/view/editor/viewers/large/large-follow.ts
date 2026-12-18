@@ -48,4 +48,4 @@ export function createFollow(lines: Accessor<number>, scroll: LineScroll) {
     };
 }
 
-export type Follow = ReturnType<typeof createFollow>;
+type Follow = ReturnType<typeof createFollow>;

@@ -15,7 +15,7 @@ interface BlockHandleSpec {
     type: "any" | "string" | "number" | "boolean" | "object";
 }
 
-export interface BlockKindMeta {
+interface BlockKindMeta {
     kind: BlockKind;
     /** Unicode emoji shown on the top-bar chip + the node header. */
     emoji: string;

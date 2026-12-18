@@ -27,7 +27,7 @@ const THEME_FIRST_PAINT_MS = 100;
 const THEME_GIVE_UP_MS = 5000;
 
 /** One completed theme click, as its line says it. */
-export interface ThemeLine {
+interface ThemeLine {
     theme: string;
     /** The press to the start of the frame after the one that drew the new colours. */
     ms: number;

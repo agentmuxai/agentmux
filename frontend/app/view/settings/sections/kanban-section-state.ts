@@ -34,7 +34,7 @@ import type { ColumnId } from "@/app/view/kanban/kanban-columns";
 import type { KanbanBoardInfo } from "@/app/view/kanban/kanban-types";
 
 /** What "Use for all my boards" did: the boards it copied to, and those it could not. */
-export interface CopyResult {
+interface CopyResult {
     copied: number;
     skipped: string[];
 }

@@ -71,7 +71,7 @@ export function rankMatches(index: readonly FsEntry[], query: string, limit: num
 /** Folders never searched: a version control folder and a dependency folder hold what nobody looks for by name. */
 const SKIPPED_FOLDERS = new Set([".git", "node_modules"]);
 
-export interface CrawlLimits {
+interface CrawlLimits {
     /** The most folders listed. */
     maxFolders: number;
     /** The most entries kept. */
@@ -84,7 +84,7 @@ export interface CrawlLimits {
 
 export const DEFAULT_CRAWL: CrawlLimits = { maxFolders: 1500, maxEntries: 60_000, maxMs: 6000, parallel: 4 };
 
-export type CrawlEnd = "done" | "limit" | "aborted";
+type CrawlEnd = "done" | "limit" | "aborted";
 
 /**
  * Walks the folders under the shown one, breadth first, `parallel` listings at a time, and hands each folder's

@@ -22,7 +22,7 @@
 export const DEFAULT_TERM_FONT_FAMILY = "Hack";
 
 /** A bag of `term:*` settings, as returned by `getSettingsPrefixAtom("term")`. */
-export type TermSettingsLike = Record<string, unknown> | null | undefined;
+type TermSettingsLike = Record<string, unknown> | null | undefined;
 
 export function resolveTermFontFamily(termSettings: TermSettingsLike, connFontFamily?: string | null): string {
     const fromSettings = termSettings?.["term:fontfamily"];

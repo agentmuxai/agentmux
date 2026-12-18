@@ -25,7 +25,7 @@ import {
     type ZoomState,
 } from "./image-zoom";
 
-export type ImageBackground = "dark" | "light" | "checker";
+type ImageBackground = "dark" | "light" | "checker";
 
 const BACKGROUNDS: ImageBackground[] = ["checker", "dark", "light"];
 

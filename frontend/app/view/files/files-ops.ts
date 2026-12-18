@@ -19,7 +19,7 @@ import { baseName, crumbsOf } from "./files-path";
 
 // ── Clipboard ───────────────────────────────────────────────────────────
 
-export interface FilesClipboard {
+interface FilesClipboard {
     kind: "copy" | "cut";
     paths: string[];
     /** The SSH connection the paths are on; absent for this computer. */

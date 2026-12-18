@@ -123,7 +123,7 @@ export function restartsIn(lines: readonly RollupLine[]): number {
     return inside + between;
 }
 
-export interface StallCount {
+interface StallCount {
     count: number;
     longestMs: number;
 }

@@ -30,7 +30,7 @@ interface EditorAnchor {
     viewportY: number;
 }
 
-export interface EditorZoomAnchorDeps {
+interface EditorZoomAnchorDeps {
     view: () => ZoomEditorView | null | undefined;
     /** The pane's zoom now: after the change when restoring. */
     zoom: () => number;

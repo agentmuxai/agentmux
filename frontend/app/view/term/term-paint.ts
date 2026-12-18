@@ -17,7 +17,7 @@
  */
 
 /** The parts of an xterm `Terminal` (and its internals) this uses. */
-export interface PaintableTerminal {
+interface PaintableTerminal {
     readonly rows: number;
     readonly cols: number;
     resize(cols: number, rows: number): void;

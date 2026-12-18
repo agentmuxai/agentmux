@@ -148,7 +148,7 @@ export function columnOf(t: KanbanTask): ColumnId {
 }
 
 /** An account episode as far as the count is concerned: the agents it covers, by definition id and by pane. */
-export type CoveringEpisode = Pick<AccountAvailability, "agent_ids" | "block_ids">;
+type CoveringEpisode = Pick<AccountAvailability, "agent_ids" | "block_ids">;
 
 /** Whether a task is in Needs you only because its holder is out of quota or signed out. */
 function isUnavailableHolder(t: KanbanTask): boolean {
@@ -277,7 +277,7 @@ export function checklistProgress(t: KanbanTask): string | null {
     return `${list.filter((i) => i.status === "completed").length}/${list.length}`;
 }
 
-export interface RepoLane {
+interface RepoLane {
     /** The repository, `""` for tasks with none. */
     repo: string;
     label: string;

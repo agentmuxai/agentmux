@@ -37,7 +37,7 @@ export interface Write {
     n: number;
 }
 
-export interface TaskSeen {
+interface TaskSeen {
     start: number;
     ms: number;
 }
@@ -107,13 +107,13 @@ export function writesOf(records: readonly MutationRecord[], t: number): Write[]
     return [...by.values()];
 }
 
-export interface StallWrites {
+interface StallWrites {
     /** A long task ended; `start` is when it began (the page's clock). */
     task(start: number, ms: number): void;
     stop(): void;
 }
 
-export interface StallWritesOptions {
+interface StallWritesOptions {
     log: (line: string) => void;
     now?: () => number;
     later?: (fn: () => void, ms: number) => unknown;

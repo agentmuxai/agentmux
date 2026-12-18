@@ -53,7 +53,7 @@ export function currentSection(tops: readonly number[], scrollTop: number, barHe
     return current;
 }
 
-export interface SectionBarProps {
+interface SectionBarProps {
     entries: readonly SectionBarEntry[];
     /** Every section is folded: the button then opens them all. */
     allFolded: boolean;

@@ -19,7 +19,7 @@ import { ConfirmModal } from "@/app/element/confirm-modal";
 import { t } from "@/app/i18n/i18n";
 import { openPaneModal, type PaneRequestProps } from "@/app/store/pane-requests";
 
-export type AdoptionFolder = { account: string; files: string[] };
+type AdoptionFolder = { account: string; files: string[] };
 
 /** `act` does the thing and never rejects; `cancel` says the person chose not to. */
 type Answer = { act: () => Promise<void>; cancel: () => void } & PaneRequestProps;

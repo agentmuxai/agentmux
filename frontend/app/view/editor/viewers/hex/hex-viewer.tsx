@@ -21,7 +21,6 @@ import { contentHeight, hexOf, offsetText, ROW_H, ROW_WIDTHS, type RowWidth } fr
 import { createHexViewer, type HexViewerProps, type HexViewerState } from "./hex-viewer-state";
 import "./hex-viewer.scss";
 
-export type { HexViewerProps } from "./hex-viewer-state";
 
 export function HexViewer(props: HexViewerProps): JSX.Element {
     const hv = createHexViewer(props);

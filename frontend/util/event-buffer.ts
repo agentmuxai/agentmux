@@ -81,13 +81,13 @@ export type EventCallback<E extends VersionedEvent> = (evt: E) => void;
  * writes nobody reads. Kept as plain functions (not a Solid primitive)
  * so the tracker is unit-testable without a Solid runtime.
  */
-export interface SignalSetters<E extends VersionedEvent> {
+interface SignalSetters<E extends VersionedEvent> {
     setLatest?: (evt: E) => void;
     setVersion?: (v: number) => void;
     setSawAny?: (b: boolean) => void;
 }
 
-export interface PerSourceTrackerOptions {
+interface PerSourceTrackerOptions {
     /** Source name for log prefixes — e.g. "srv", "launcher", "host". */
     source: string;
     /**
@@ -109,7 +109,7 @@ export interface PerSourceTrackerOptions {
     onSagaTerminal?: (sagaId: number, outcome: "completed" | "failed") => void;
 }
 
-export interface PerSourceStats {
+interface PerSourceStats {
     lastVersion: number;
     droppedCount: number;
     sawAnyEvent: boolean;

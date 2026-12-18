@@ -12,7 +12,7 @@ import { canonicalizePath } from "@/app/store/editor-pane-state-store";
 import { createSignal } from "solid-js";
 import { META_OPEN_AT_LINE } from "./open-at-line";
 
-export interface OpenPosition {
+interface OpenPosition {
     /** The byte the hex viewer puts its cursor on. */
     offset?: number;
     /** The 1-based page the PDF viewer shows. */

@@ -18,7 +18,7 @@ import { duplicateBlockIds } from "./layoutDuplicates";
 import type { LayoutNode } from "./types";
 import { FlexDirection } from "./types";
 
-export interface LayoutViolation {
+interface LayoutViolation {
     code: string;
     nodeId: string;
     detail: string;

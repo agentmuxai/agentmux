@@ -261,7 +261,7 @@ export const MagnifiedPaneOverlay = (props: { layoutModel: LayoutModel }) => {
     );
 };
 
-export interface DisplayNodesWrapperProps {
+interface DisplayNodesWrapperProps {
     layoutModel: LayoutModel;
     /**
      * The `DisplayNode` built by `createTileLayout()` for the current
@@ -359,7 +359,7 @@ function dropOnContainer(model: LayoutModel, nodeId: unknown, innermost: boolean
     commitPlacement(model);
 }
 
-export interface OverlayNodeWrapperProps {
+interface OverlayNodeWrapperProps {
     layoutModel: LayoutModel;
 }
 
@@ -472,7 +472,7 @@ export const OverlayNodeWrapper = (props: OverlayNodeWrapperProps) => {
     );
 };
 
-export interface OverlayNodeProps {
+interface OverlayNodeProps {
     layoutModel: LayoutModel;
     node: LayoutNode;
 }
@@ -536,7 +536,7 @@ const OverlayNode = (props: OverlayNodeProps) => {
     );
 };
 
-export interface PlaceholderProps {
+interface PlaceholderProps {
     layoutModel: LayoutModel;
     style: JSX.CSSProperties;
 }

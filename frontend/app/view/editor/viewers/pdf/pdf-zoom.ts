@@ -45,7 +45,7 @@ interface PdfAnchor {
     viewportY: number;
 }
 
-export interface PdfZoomAnchorDeps {
+interface PdfZoomAnchorDeps {
     container: () => HTMLElement | undefined;
     /** The zoom the Editor's chrome is drawn at, which the pages are inside. */
     chromeZoom: () => number;

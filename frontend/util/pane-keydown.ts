@@ -29,7 +29,7 @@
 import { findBlockId } from "./focusutil";
 
 /** What the one lookup found for an event. */
-export interface KeyContext {
+interface KeyContext {
     /** The event's target, when it is an element. */
     target: HTMLElement | null;
     /** The pane the target is in, or null when it is in no pane. */

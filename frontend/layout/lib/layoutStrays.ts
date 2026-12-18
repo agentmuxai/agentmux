@@ -22,7 +22,7 @@ const STRAY_GRACE_MS = 2500;
 const BUSY_RETRIES = 4;
 
 /** What the heal reads of a block: its meta, and whether it is a pane of the tab (not a sub-block of another block). */
-export interface StrayCandidate {
+interface StrayCandidate {
     blockId: string;
     meta?: Record<string, unknown>;
     parentOref?: string;
