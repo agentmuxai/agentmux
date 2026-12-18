@@ -68,7 +68,11 @@
 - Command palette reaches input history: debounced results below the local ones, tagged by query so a late answer never shows under newer words
 - Ctrl+V now pastes in a terminal pane, and menu Paste says so when the clipboard can't be read
 - Keep normal provider login in the browser and require an explicit terminal action for CLI sign-in
+- Muse Code on Windows shows Setup needed in its harness entries and gives an existing agent a one-line setup block with a button until its sandbox setup is done
 - Jekt 2.1: the sent-message ledger never evicts a pending outbox entry to make room (section 4.8)
+- Jekt 2.1: a message that already has its outbox entry is not refused outbox-full when tried on another candidate
+- Write a Windows upgrade handoff result and verify the root launcher version
+- The Toolchain pane's Refresh now rechecks Muse Code's Windows sandbox setup, clearing a stale Setup needed status
 
 ## 0.60.85 — 2026-12-18
 
