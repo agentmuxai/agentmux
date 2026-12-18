@@ -225,20 +225,9 @@ impl TmuxServer {
         self.send_bytes(target, text.as_bytes());
     }
 
-    /// Press one tmux key name (`Enter`, `Escape`, `Tab`, `BSpace`, `C-c`, `Up`), not text.
-    #[track_caller]
-    pub fn send_key(&self, target: &str, key: &str) {
-        self.run_ok(&["send-keys", "-t", target, key]);
-    }
-
     /// The visible screen of a pane, as `capture-pane -p` prints it.
     pub fn capture(&self, target: &str) -> String {
         self.run_ok(&["capture-pane", "-p", "-t", target])
-    }
-
-    /// The screen and history from `start` (`-` is the start of the history), `capture-pane -p -S`.
-    pub fn capture_from(&self, target: &str, start: &str) -> String {
-        self.run_ok(&["capture-pane", "-p", "-S", start, "-t", target])
     }
 
     /// Wait until a pane's screen contains `needle`, returning the screen.
