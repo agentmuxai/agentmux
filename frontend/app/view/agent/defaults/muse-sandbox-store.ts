@@ -61,6 +61,11 @@ export function museSandboxBlocksCreate(): boolean {
     return isWindows() && (state() === "setup_required" || state() === "checking");
 }
 
+/** Whether the Muse Code entry should say "Setup needed": Windows, and the check says the setup is still to be done. */
+export function museSandboxSetupNeeded(): boolean {
+    return isWindows() && state() === "setup_required";
+}
+
 /** Test seam: put the state back where a fresh app starts. */
 export function resetMuseSandboxForTest(next: MuseSandboxKnown = "unknown"): void {
     latest++;
