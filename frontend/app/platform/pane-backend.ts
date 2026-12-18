@@ -57,7 +57,7 @@ export function hidesPaneUnderOverlay(): boolean {
  *  - `in-page`: the page draws its own copy (a Views pane on Windows, until `hole` is proven there);
  *  - `strip`: the page stops short of the pane's bottom, and the panel sits in the band left free.
  *  The one place that decides it (docs/specs/SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md, section 6.1). */
-export type PanePanelMode = "hole" | "in-page" | "strip";
+type PanePanelMode = "hole" | "in-page" | "strip";
 
 /** Whether the host cuts an attached panel out of a pane's page, so the page keeps the pane's full height. Windows
  *  child windows only for now: a probe on Windows showed the hole clean at 100% and 150%

@@ -85,7 +85,7 @@ export function captureZoomAnchor(blockId: string, point: ZoomPoint | null, now:
     entry.armed = token != null;
 }
 
-export interface UseZoomAnchor {
+interface UseZoomAnchor {
     blockId: string;
     /** The pane's zoom. A change of it, after a capture, is restored. */
     zoom: Accessor<number>;

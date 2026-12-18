@@ -103,4 +103,4 @@ export function createOmarchy(offered: Accessor<AgentDefinition[]>) {
     return { entries, providers, defaultEntry, defaultNote, version };
 }
 
-export type OmarchyState = ReturnType<typeof createOmarchy>;
+type OmarchyState = ReturnType<typeof createOmarchy>;

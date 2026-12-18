@@ -46,7 +46,7 @@ export const effectivePx = (cssPx: number, laidOutWidth: number, offsetWidth: nu
     return Math.round(cssPx * scale * 100) / 100;
 };
 
-export type FitSearch = {
+type FitSearch = {
     /** The most the pane may be zoomed to: its zoom now, unless the call asked for more. */
     ceiling: number;
     /** The least: the target's own minimum. */

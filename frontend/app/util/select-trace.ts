@@ -26,12 +26,12 @@ const SUMMARY_MS = 60_000;
 /** A click follows its release at once; this long after, it is not coming. */
 export const CLICK_GRACE_MS = 400;
 
-export interface TraceEntry {
+interface TraceEntry {
     at: number;
     line: string;
 }
 
-export interface TraceCounters {
+interface TraceCounters {
     rebuilds: number;
     rebuildsByCause: Record<string, number>;
     presses: number;
@@ -41,7 +41,7 @@ export interface TraceCounters {
     overlappingReveals: number;
 }
 
-export interface SelectTraceOptions {
+interface SelectTraceOptions {
     now?: () => number;
     log?: (line: string) => void;
     setTimer?: (fn: () => void, ms: number) => unknown;

@@ -74,7 +74,7 @@ export interface DetailsInput {
     isDev: boolean;
 }
 
-export type DetailRow = [label: string, value: string];
+type DetailRow = [label: string, value: string];
 
 /** Every row the panel's extra block and the copied text show, in order; a row with nothing to say is left out. */
 export function detailRows(input: DetailsInput): DetailRow[] {

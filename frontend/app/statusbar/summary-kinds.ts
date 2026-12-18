@@ -14,7 +14,7 @@ export type PartId = "agents" | "asks" | "browser" | "vault" | "signedout" | "qu
 /** Where a request with no pane of its own is answered. */
 export type AnswerPlace = "pane" | "connections" | "widgets" | "vault" | "upgrade" | "desktop";
 
-export interface KindPlace {
+interface KindPlace {
     /** The part its rows are in. `vault` rows come from the Vault's own lists, so a pane's announcement of one is not counted twice. */
     part: "asks" | "browser" | "vault";
     /** Where to answer it when it has no pane. */

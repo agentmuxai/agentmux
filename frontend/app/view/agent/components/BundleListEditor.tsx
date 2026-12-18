@@ -17,7 +17,7 @@ import { CloseButton, IconButton, Select } from "@/app/element/ui";
 import type { Bundle } from "@/app/store/rpc-api";
 import "./BundleListEditor.scss";
 
-export interface BundleListEditorProps {
+interface BundleListEditorProps {
     /** The bundles that can be picked (callers leave out blank and system ones). */
     bundles: Bundle[];
     value: string[];

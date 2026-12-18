@@ -56,7 +56,7 @@ export const LOCATE_PILL_FLASH: { pattern: FlashPattern; delayMs: number } = {
 // ── Bus ──────────────────────────────────────────────────────────────────
 
 /** What a request says about how its pane was surfaced. */
-export interface LocateOptions {
+interface LocateOptions {
     /** The reveal moved focus to the pane (default): the flash waits for it and ends when focus leaves.
      *  False for a pane shown without taking focus: it flashes where it is, focused or not. */
     focus?: boolean;
@@ -135,7 +135,7 @@ export interface PaneSample {
     box: string;
 }
 
-export interface ReadyOptions {
+interface ReadyOptions {
     timeoutMs: number;
     requestFrame?: (cb: () => void) => number;
     cancelFrame?: (handle: number) => void;
@@ -212,7 +212,7 @@ export function samplePane(el: HTMLElement | undefined, holds: boolean): PaneSam
 
 // ── Overlay ──────────────────────────────────────────────────────────────
 
-export interface LocateFlashOptions {
+interface LocateFlashOptions {
     /** Light themes get a lighter wash. */
     light: boolean;
     /** The motion policy asks for less: wash only, no ring. */

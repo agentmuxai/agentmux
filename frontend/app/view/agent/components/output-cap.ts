@@ -21,7 +21,7 @@ export const MAX_TOOL_OUTPUT_LINES = 1000;
  *  below the multi-MB blobs that bloat the conversation DOM. */
 export const MAX_TOOL_OUTPUT_CHARS = 1_000_000;
 
-export interface CappedText {
+interface CappedText {
     text: string;
     /** Lines dropped (0 when under budget). */
     hiddenLines: number;
@@ -137,7 +137,7 @@ const SPINNER_CHARS = new Set([
     '◐','◓','◑','◒','◴','◷','◶','◵',
 ]);
 
-export interface SpinnerCollapseResult<T> {
+interface SpinnerCollapseResult<T> {
     display: T[];
     spinnerSlot: { content: string; kind: string } | null;
 }

@@ -97,7 +97,7 @@ export interface SkidInput {
 
 /** `absorbed` on a forward: this event also used up part of the skid, so the
  *  edge still flashes. */
-export type SkidAction = { kind: "native" } | { kind: "absorb" } | { kind: "forward"; deltaY: number; absorbed?: true };
+type SkidAction = { kind: "native" } | { kind: "absorb" } | { kind: "forward"; deltaY: number; absorbed?: true };
 
 /** One wheel event over a box: what happens to it, and the next state. Pure. */
 export function nextSkid(prev: WheelSkid, input: SkidInput): { state: WheelSkid; action: SkidAction } {
@@ -190,7 +190,7 @@ function watchPane(pane: HTMLElement): void {
     );
 }
 
-export interface ScrollHandoffOptions {
+interface ScrollHandoffOptions {
     /** The transcript the box hands scroll to, for a box that is not inside it: the hover panel is rendered at the
      *  document body, so its wheel never chains to the pane it sits over. Absent: the box's own `.agent-document`. */
     pane?: () => HTMLElement | null | undefined;

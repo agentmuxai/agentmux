@@ -81,7 +81,7 @@ export function shouldRequestTitle(hasUsableTitle: boolean, n: number): boolean 
 /** What a human message asks of the title model: nothing, a check that the title still fits
  *  (`maintain`, the schedule above, which replies SKIP while it does), or a fresh judgement with
  *  no current title shown (`refresh`, for an aged title). */
-export type TitleRequest = "none" | "maintain" | "refresh";
+type TitleRequest = "none" | "maintain" | "refresh";
 
 export function titleRequest(hasUsableTitle: boolean, n: number, aged: boolean): TitleRequest {
     if (hasUsableTitle && aged) return "refresh";

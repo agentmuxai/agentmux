@@ -17,7 +17,7 @@ import { SCOPE_HINT, SCOPE_LABEL, SCOPE_ORDER } from "./decision-panel-model";
 import type { DecisionActions } from "./decision-panel-actions";
 import type { DecisionState } from "./decision-panel-state";
 
-export interface DecisionViewProps {
+interface DecisionViewProps {
     s: DecisionState;
     d: DecisionActions;
 }

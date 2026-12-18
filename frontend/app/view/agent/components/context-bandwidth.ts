@@ -12,7 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import { formatCompactNumber, formatExactNumber } from "@/util/format-count";
 import { compactionHistoryLines, type CompactionHistory } from "./compaction-hover";
 
-export type CtxBand = "low" | "mid" | "high" | "critical";
+type CtxBand = "low" | "mid" | "high" | "critical";
 
 /** The auto-compact point to measure against: the one given, else the CLI's
  *  default for the window (window − 33K), assumed. */

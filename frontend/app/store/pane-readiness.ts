@@ -92,7 +92,7 @@ export interface PaneReadiness {
     revealComplete: () => void;
 }
 
-export interface PaneReadinessOptions {
+interface PaneReadinessOptions {
     /**
      * Log (do NOT reveal) if gates are still outstanding after this long. Pure
      * diagnostics — the cover stays up. Defaults to 8s.

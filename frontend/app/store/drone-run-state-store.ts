@@ -43,7 +43,7 @@ import {
  * using the model's existing accessors — only writes flow through
  * the slot.
  */
-export interface DroneRunProjections {
+interface DroneRunProjections {
     closed: (next: boolean) => void;
     runId: (next: string) => void;
     droneId: (next: string) => void;
@@ -145,8 +145,5 @@ export function __resetAllSlots(): void {
 
 export type {
     AgentBlockResult,
-    DroneRunCommand,
-    DroneRunEvent,
-    DroneRunState,
     DroneRunStatus,
 };

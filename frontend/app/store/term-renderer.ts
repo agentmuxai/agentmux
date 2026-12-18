@@ -10,9 +10,9 @@
 
 import { createSignal } from "solid-js";
 
-export type TermRendererKind = "webgl" | "dom" | "lost";
+type TermRendererKind = "webgl" | "dom" | "lost";
 
-export interface TermRendererState {
+interface TermRendererState {
     kind: TermRendererKind;
     /** Why, for the DOM renderer or a lost context. */
     why?: string;

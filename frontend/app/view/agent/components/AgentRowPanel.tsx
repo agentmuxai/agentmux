@@ -17,7 +17,7 @@ import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } fr
 import "./AgentCreatePanel.scss";
 import "./AgentRowPanel.scss";
 
-export interface AgentRowPanelProps {
+interface AgentRowPanelProps {
     /** The agent's name. */
     title: string;
     /** What the panel is showing now ("Rename", "Seat"), after the name. */

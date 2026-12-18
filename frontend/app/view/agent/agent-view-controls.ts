@@ -74,7 +74,7 @@ function foldsToClear(nodes: readonly DocumentNode[], before: AgentView, after: 
     return ids;
 }
 
-export interface AgentViewControlsOptions {
+interface AgentViewControlsOptions {
     blockId: string;
     nodes: Accessor<readonly DocumentNode[]>;
     setDocumentState: (update: (prev: DocumentState) => DocumentState) => void;

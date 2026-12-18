@@ -8,7 +8,7 @@
  * not registered does nothing and says so on the console.
  */
 
-export interface ViewActions {
+interface ViewActions {
     /** Puts the browser panes that aren't visible to sleep. */
     hibernateHiddenBrowserPanes(): Promise<unknown>;
     /** Wakes every sleeping browser pane. */

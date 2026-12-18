@@ -168,7 +168,7 @@ interface HandledMessage {
 }
 
 /** What the caller knows about a message that the message itself does not say. */
-export interface HandledExtras {
+interface HandledExtras {
     /** How long `JSON.parse` of the frame took: it runs before the message can be named. */
     parseMs?: number;
     /** The command a response answers (`commandForResponse`, read before handling). */

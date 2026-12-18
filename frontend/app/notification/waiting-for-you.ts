@@ -55,7 +55,7 @@ const bump = () => setVersion((v) => v + 1);
 /** `blockId\0source` → disposes the watch that ends that wait on its own. */
 const watches = new Map<string, () => void>();
 
-export interface WaitingOptions {
+interface WaitingOptions {
     /** How many questions it asks, for the notification's "(+N more)". */
     questionCount?: number;
     /**

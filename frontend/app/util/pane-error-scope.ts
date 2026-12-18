@@ -18,7 +18,7 @@ import { catchError } from "solid-js";
 import { getApi } from "@/util/app-api";
 import { resolveStackSync } from "@/log/source-map-resolver";
 
-export type PaneErrorMode = "pass-on" | "contain";
+type PaneErrorMode = "pass-on" | "contain";
 
 /** An error already logged for a pane, so one passed up through nested scopes is written once, by the nearest. */
 const reported = new WeakSet<object>();

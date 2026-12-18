@@ -22,7 +22,7 @@ import type { LanInstance } from "@/types/rpc/LanInstance";
 import type { PairingState } from "@/app/lan-pairing/lan-pairing-state";
 import { PairDevicePanel } from "./PairDevicePanel";
 
-export type PairChooserProps = {
+type PairChooserProps = {
     /** The pairing state; absent where this window cannot pair computers (a browser tab that is not signed in). */
     pairing?: PairingState;
     lanInstances: Accessor<readonly LanInstance[]>;

@@ -29,7 +29,7 @@ export const NO_SCROLL_INPUT: ScrollInput = {
     scrollbarHeld: () => false,
 };
 
-export interface FollowLog {
+interface FollowLog {
     /** Publish `cause`, then apply a stickToBottom change; logs it once. */
     transitionFollow(cause: string, detail: string | undefined, apply: () => void): void;
     /** Project a follow-controller transition onto stickToBottom (and log it). */

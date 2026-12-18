@@ -29,7 +29,7 @@ import type { MyAgentsListProps } from "./MyAgentsList";
 import { RuntimeBadge } from "./RuntimeBadge";
 import { VaultRowAsks } from "./vault-request-card/vault-row-asks";
 
-export interface MyAgentsRowProps {
+interface MyAgentsRowProps {
     row: RecentSessionRow;
     list: MyAgentsListProps;
     now: Accessor<number>;

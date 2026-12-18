@@ -312,7 +312,7 @@ function cliDisplayName(provider: string): string {
     return PROVIDERS[provider]?.displayName ?? provider;
 }
 
-export type CliNoticeTone = "info" | "warn" | "error";
+type CliNoticeTone = "info" | "warn" | "error";
 
 /** How long it took, in whole seconds (at least 1), or null when the frame doesn't say. */
 function tookSeconds(node: CliNoticeNode): string | null {

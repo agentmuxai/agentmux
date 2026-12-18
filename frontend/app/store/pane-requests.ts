@@ -45,7 +45,7 @@ export interface PaneRequestProps {
     close: () => void;
 }
 
-export interface PaneRequestOptions<P extends object> {
+interface PaneRequestOptions<P extends object> {
     /** What raised it, e.g. `vault-use` or `signin`; part of its "waiting for you" key. */
     source: string;
     Component: (props: P & PaneRequestProps) => JSX.Element;

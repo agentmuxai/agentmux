@@ -80,7 +80,7 @@ export function nextPhase(phase: Phase, state: string | undefined, linkDown: boo
 }
 
 /** What the page does about an upgrade it started, from what the server says now. */
-export type Outcome =
+type Outcome =
     /** Nothing to do yet: the old server is still there (waiting for agents or restarting), or the connection is down. */
     | { kind: "waiting" }
     /** The new version answered: reload the tab. */
@@ -112,7 +112,7 @@ export const GIVE_UP_AFTER_MS = 120_000;
 const PROBE_EVERY_MS = 2_000;
 
 /** What the overlay shows; `hidden` when this tab has no upgrade to show. */
-export type View =
+type View =
     | { kind: "hidden" }
     | { kind: "upgrading"; to: string; step: "waiting" | "stopping" | "starting" | "answering"; platform: string }
     /** The new version answers but this page is not signed in to it: sign in again. */
@@ -123,7 +123,7 @@ export type View =
 
 /** Where the wait stands: how long the cover has been up, and how long the new version has answered the health route
  *  without this page's own connection saying so (0 when it has not). */
-export type Waited = { coverMs: number; answeringMs: number; answering: string | null };
+type Waited = { coverMs: number; answeringMs: number; answering: string | null };
 
 const [probe, setProbe] = createSignal<Probe | null>(null);
 const [coverSince, setCoverSince] = createSignal<number | null>(null);

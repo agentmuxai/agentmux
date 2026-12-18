@@ -73,7 +73,7 @@ export function reconcileWhenLauncherSilent(): void {
         .catch(() => {});
 }
 
-export interface WindowIdentity {
+interface WindowIdentity {
     resolveEntryWindowId: (entry: WindowEntry) => string | null;
     resolveName: (entry: WindowEntry, idx: number) => string;
 }

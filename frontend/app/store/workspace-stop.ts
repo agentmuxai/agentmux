@@ -13,7 +13,7 @@ import { readMuxEventHistory } from "@/app/store/mps-history";
 import type { WorkspaceStopView } from "@/types/rpc/WorkspaceStopView";
 
 /** A stop that is held: when, why as a person reads it, and the id behind it. */
-export interface WorkspaceStop {
+interface WorkspaceStop {
     stopAtMs: number;
     reasonId: string;
     reason: string;

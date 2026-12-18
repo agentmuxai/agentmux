@@ -34,7 +34,7 @@ const PROBE_TIMEOUT_MS = 10000;
 
 export type McpCapabilityStatus = "unknown" | "checking" | McpProbeResult["status"];
 
-export interface McpCapabilityState {
+interface McpCapabilityState {
     status: McpCapabilityStatus;
     toolCount?: number;
     serverName?: string;

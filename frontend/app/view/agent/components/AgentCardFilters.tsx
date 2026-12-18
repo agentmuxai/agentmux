@@ -15,7 +15,7 @@ import { Button, FilterChip, FilterChips } from "@/app/element/ui";
 import { appLocale, t } from "@/app/i18n/i18n";
 import { CARD_FILTERS, filterCounts, type CardFilter, type FilterableCard } from "../defaults/provider-access-model";
 
-export interface AgentCardFiltersProps {
+interface AgentCardFiltersProps {
     /** Every template card, before filtering, with what the install probe knows. */
     cards: readonly FilterableCard[];
     selected: readonly CardFilter[];

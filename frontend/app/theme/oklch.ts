@@ -10,7 +10,7 @@
 
 // ── OKLab / OKLCH ⇄ sRGB (Björn Ottosson's matrices) ───────────────────────
 
-export type Rgb = [number, number, number];
+type Rgb = [number, number, number];
 
 export function srgbToLinear(c: number): number {
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;

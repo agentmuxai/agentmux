@@ -44,7 +44,7 @@ function hoistsOwnChrome(viewType: string): boolean {
     return getPaneTab(viewType) != null;
 }
 
-export interface PaneKinds {
+interface PaneKinds {
     /** The effective view type of the ACTIVE member. */
     effectiveViewType: Accessor<string>;
     /** The pane gets the shared chrome; latched on. */
@@ -183,7 +183,7 @@ interface ViewModelSlot {
     set: (vm: ViewModel | null, owner: object) => void;
 }
 
-export interface ViewModelScopes {
+interface ViewModelScopes {
     viewModelSlotFor: (id: string) => ViewModelSlot;
     keepAliveNodeModelFor: (id: string) => NodeModel;
     /** Drop the slot and wrapper of every blockId that is not in `live`. */
