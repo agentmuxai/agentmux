@@ -140,7 +140,7 @@ fn a_service_envelope_is_service_verified_in_the_marker_the_audit_line_and_the_r
     use jekt_core::envelope::Tier;
     use jekt_core::service::Admitted;
     let mut req = request("wan", N, N, N, N);
-    req.v2 = Some(Delivery { due: None, quote: None, kind: "status", reply: "none", priority: "normal", expires: None, order: None, service: Some(Box::new(Admitted { name: "ci".into(), tier: Tier::Info })) });
+    req.v2 = Some(Delivery { chain: None, due: None, quote: None, kind: "status", reply: "none", priority: "normal", expires: None, order: None, service: Some(Box::new(Admitted { name: "ci".into(), tier: Tier::Info })) });
     let tag = tag_without_clock(&Marker::from_request(&req, &req.message, "info", false, "m1").wrap());
     assert_eq!(field(&tag, "TRUST="), Some("service-verified"), "{tag}");
     assert_eq!(field(&tag, "SERVICE="), Some("ci"), "{tag}");

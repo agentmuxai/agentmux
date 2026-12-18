@@ -724,6 +724,7 @@ mod tests {
     fn a_held_relay_message_keeps_the_receipt_it_owes_and_one_that_asked_for_none_keeps_nothing() {
         use crate::backend::jekt_v2::{Delivery, Due};
         let v2 = |asked: bool| Delivery {
+            chain: None,
             kind: "work",
             reply: "optional",
             priority: "normal",

@@ -927,6 +927,7 @@ mod tests {
             message: text.into(),
             delivery_tier: Some("wan".into()),
             v2: Some(Delivery {
+                chain: None,
                 kind: "work",
                 reply: "optional",
                 priority: "normal",

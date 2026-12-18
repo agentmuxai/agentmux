@@ -21,8 +21,11 @@ use crate::backend::jekt_v2::Terms;
 /// Whether the delivered message carries a root that is the person's own words and still fresh (Jekt 2.2, section 6.2): attested when
 /// this machine received it, and typed within the last day.
 fn fresh_root(delivered: &Delivered, now: i64) -> bool {
-    let typed_at = delivered.quote.as_ref().and_then(|q| q.get("at")).and_then(Value::as_i64);
-    delivered.quote_status.as_deref() == Some("person-attested") && typed_at.is_some_and(|at| now - at <= FRESH_SECS)
+    // A quote has its own `at`; a chain has it at its root.
+    let typed_at = |carried: &Option<Value>| carried.as_ref().and_then(|v| v.get("root").unwrap_or(v).get("at")).and_then(Value::as_i64).is_some_and(|at| now - at <= FRESH_SECS);
+    let by_quote = delivered.quote_status.as_deref() == Some("person-attested") && typed_at(&delivered.quote);
+    let by_chain = delivered.chain_status.as_deref().is_some_and(super::jekt_chain_open::is_verified) && typed_at(&delivered.chain);
+    by_quote || by_chain
 }
 
 /// Whether `terms` can be sent, from where the message is made (before anything is sent): the message `act_on` names must be one this
@@ -51,8 +54,10 @@ pub fn for_send(source: &str, terms: &Terms<'_>, msg: &str, to: &str, now: i64, 
     check_terms(source, terms, now)?;
     let delivered = jekt_delivered::find(source, act_on, now)?;
     let seed: [u8; 32] = instance_seed.and_then(|s| s.try_into().ok()).ok_or_else(|| "this machine has no instance key to sign a link with".to_string())?;
-    let prior = match (&delivered.quote, delivered.quote_status.as_deref()) {
-        (Some(quote), Some(_)) => Prior::Quote(quote),
+    // The chain the message carried goes on; failing that, the plain quote becomes the root.
+    let prior = match (&delivered.chain, &delivered.quote) {
+        (Some(chain), _) => Prior::Chain(chain),
+        (None, Some(quote)) => Prior::Quote(quote),
         _ => Prior::Nothing,
     };
     let link = LinkSource { agent: source, from: &delivered.from, on: &delivered.msg, digest: &delivered.digest, seen: &delivered.trust, msg, to, at: now };

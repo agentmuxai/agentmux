@@ -6,7 +6,7 @@ use super::*;
 const NOW: i64 = 1_796_000_000;
 
 fn delivered(msg: &str, at: i64) -> Delivered {
-    Delivered { msg: msg.to_string(), from: "alice".to_string(), digest: jekt_core::chain::text_digest("please look"), trust: "lan-verified".to_string(), quote: None, quote_status: None, conflict: false, at }
+    Delivered { msg: msg.to_string(), from: "alice".to_string(), digest: jekt_core::chain::text_digest("please look"), trust: "lan-verified".to_string(), quote: None, quote_status: None, chain: None, chain_status: None, conflict: false, at }
 }
 
 #[test]

@@ -78,6 +78,7 @@ mod tests {
             delivery_tier: Some(tier.into()),
             lan_verified: Some(verified),
             v2: Some(Delivery {
+                chain: None,
                 kind: "work",
                 reply: "optional",
                 priority: "normal",

@@ -69,6 +69,7 @@ mod tests {
             message: text.into(),
             delivery_tier: Some(tier.into()),
             v2: Some(Delivery {
+                chain: None,
                 kind: "work",
                 reply: "optional",
                 priority: "normal",

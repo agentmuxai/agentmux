@@ -288,6 +288,12 @@ async fn wrap_for_peer_inner(
         req.request_id = Some(msgid);
         return req;
     }
+    // A message that asks for a sensitive action goes only to a machine that checks a chain (Jekt 2.2, section 7).
+    if terms.action.is_some() && !peer.as_ref().is_some_and(|p| p.features.iter().any(|f| f == jekt_v2::CHAIN_FEATURE)) {
+        refuse_forward(&msgid, "not_sent", "that machine does not check a signed chain (Jekt 2.2), and a message that asks for a `sensitive_action` goes only to one that does");
+        req.request_id = Some(msgid);
+        return req;
+    }
     // Kept in the outbox, a message lives as long as its sender said, or a day (Jekt 2.1, section 4.1).
     terms.expires_in = terms.expires_in.or(Some(crate::backend::jekt_outbox::LIFETIME_SECS));
     // A peer that orders gets each message numbered in its conversation (Jekt 2.1, section 5.1); one that does not is sent no number.

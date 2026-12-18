@@ -669,6 +669,24 @@ fn quote_marker_field(quote: &crate::backend::jekt_v2::Quoted) -> String {
     }
 }
 
+/// The marker's `CHAIN=` field for a provenance chain the envelope carried (Jekt 2.2, section 5.3): its status and the path from the
+/// person's words. Both are this machine's own computation, never a field of the envelope; a broken chain has no path.
+fn chain_marker_field(chain: &crate::backend::jekt_v2::Chained) -> String {
+    match chain.path.as_str() {
+        "" => format!(" CHAIN={}", chain.status),
+        path => format!(" CHAIN={}:{}", chain.status, marker_field(path)),
+    }
+}
+
+/// The block after the body that shows the person's words at the root of a chain, and the path they came by (Jekt 2.2, section 5.3).
+/// The words are the sanitised, quoted exact text of the root, as for a quote.
+fn chain_block(chain: &crate::backend::jekt_v2::Chained) -> String {
+    let Some(root) = &chain.root else { return String::new() };
+    let time = chrono::DateTime::from_timestamp(root.at, 0).map(|d| d.format("%Y-%m-%d %H:%M:%SZ").to_string()).unwrap_or_else(|| root.at.to_string());
+    let words = neutralize_markers(&sanitize_message(&root.text));
+    format!("\n[QUOTED, typed by {} at {time} to {}, {}, via {}]\n{words}\n[/QUOTED]", capped_field(&root.person, 40), capped_field(&root.agent, 40), root.status, marker_field(&chain.path))
+}
+
 /// The block after the body that shows a quote that is not invalid (draft 8.5). The words go through the same sanitising and
 /// quoting of marker-like text as a body does; who typed them and to whom come from the checked quote, not from the sender's body.
 fn quoted_block(quote: &crate::backend::jekt_v2::Quoted) -> String {
@@ -864,9 +882,10 @@ impl<'a> Marker<'a> {
     // only start a turn, and srv refuses one), `optional` when it stated nothing.
     let (version, kind_field, reply_field, expires_field) = v2_marker_fields(v2, reply_none);
     let quote = v2.and_then(|d| d.quote.as_deref());
-    let expires_field = format!("{expires_field}{}{}", quote.map(quote_marker_field).unwrap_or_default(), v2.and_then(|d| d.order.as_deref()).map(order_marker_field).unwrap_or_default());
+    let chain = v2.and_then(|d| d.chain.as_deref());
+    let expires_field = format!("{expires_field}{}{}{}", quote.map(quote_marker_field).unwrap_or_default(), chain.map(chain_marker_field).unwrap_or_default(), v2.and_then(|d| d.order.as_deref()).map(order_marker_field).unwrap_or_default());
     // The quote the sending machine attached goes after the body, written here and never inside it (draft 8.5).
-    let quoted_text = quote.map(quoted_block).unwrap_or_default();
+    let quoted_text = format!("{}{}", quote.map(quoted_block).unwrap_or_default(), chain.map(chain_block).unwrap_or_default());
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
 
     let structured_tag = format!(
