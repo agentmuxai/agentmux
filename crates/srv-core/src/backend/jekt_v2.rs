@@ -141,6 +141,8 @@ pub struct Terms<'a> {
     pub quote_of: Option<&'a str>,
     /// The signed quote the sender's machine made of it (`backend::jekt_quotes::attest`); the envelope carries it.
     pub quote: Option<&'a serde_json::Value>,
+    /// The number the message has in its conversation (Jekt 2.1, section 5.1), when the receiver orders and this machine numbers.
+    pub seq: Option<u64>,
 }
 
 impl<'a> Terms<'a> {
@@ -155,6 +157,7 @@ impl<'a> Terms<'a> {
             thread: asked.and_then(|t| t.thread.as_deref()),
             quote_of: asked.and_then(|t| t.quote_of.as_deref()),
             quote: None,
+            seq: None,
         }
     }
 }
@@ -241,13 +244,15 @@ pub struct Again {
     pub expires: Option<i64>,
     pub reply_by: Option<i64>,
     pub quote: Option<serde_json::Value>,
+    /// The number the message has in its conversation: a message sent again has the number it had.
+    pub seq: Option<u64>,
 }
 
 /// What the first attempt's envelope said that a later one must say again: read from the wire text [`wrap`] made.
 pub fn pinned_by(wire_text: &str) -> Option<Again> {
     let wire: serde_json::Value = serde_json::from_str(wire_text.strip_prefix(PREFIX)?).ok()?;
     let env = wire.get("envelope")?;
-    Some(Again { attempt: 2, expires: env.get("expires").and_then(|v| v.as_i64()), reply_by: env.get("reply_by").and_then(|v| v.as_i64()), quote: env.get("quote").cloned() })
+    Some(Again { attempt: 2, expires: env.get("expires").and_then(|v| v.as_i64()), reply_by: env.get("reply_by").and_then(|v| v.as_i64()), quote: env.get("quote").cloned(), seq: env.get("seq").and_then(|v| v.as_u64()) })
 }
 
 /// [`wrap`] for a message sent again: the same envelope with a new `created`, `attempt` set and a new signature (Jekt 2.1, section 3).
@@ -272,8 +277,9 @@ fn build(out: &Outgoing<'_>, seed: &[u8], seal_to: Option<&SealTo>, again: Optio
     env.priority = Priority::normalise(out.priority.unwrap_or("normal"));
     env.in_reply_to = out.in_reply_to.map(str::to_string);
     env.quote = out.terms.quote.cloned();
+    env.seq = out.terms.seq;
     if let Some(again) = again {
-        (env.attempt, env.expires, env.reply_by, env.quote) = (Some(again.attempt), again.expires, again.reply_by, again.quote.clone());
+        (env.attempt, env.expires, env.reply_by, env.quote, env.seq) = (Some(again.attempt), again.expires, again.reply_by, again.quote.clone(), again.seq);
     }
     // This machine takes receipts (`backend::jekt_receipts`), so the envelope says so.
     env.receipt = Some(true);
@@ -512,6 +518,25 @@ mod tests {
         let Inbound::V2 { delivery: c, .. } = open_at(&other, NOW + 45) else { panic!("opens") };
         assert_ne!(c.due.unwrap().digest, b.digest);
         assert!(pinned_by("not an envelope").is_none());
+    }
+
+    #[test]
+    fn a_numbered_message_keeps_its_number_when_sent_again_and_opens_with_its_place_in_the_conversation() {
+        let first_out = Outgoing { terms: Terms { thread: Some("1796000000000-42-0"), seq: Some(5), ..Terms::default() }, ..out("do the thing") };
+        let first = wrap(&first_out, &seed()).unwrap();
+        let again = pinned_by(&first).unwrap();
+        assert_eq!(again.seq, Some(5));
+        let second = wrap_again(&Outgoing { created: NOW + 40, ..first_out }, &seed(), &Again { attempt: 2, ..again }).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(second.strip_prefix(PREFIX).unwrap()).unwrap();
+        assert_eq!(wire["envelope"]["seq"].as_u64(), Some(5));
+        let pk = public();
+        let Inbound::V2 { delivery, .. } = open(&second, &Expect { now: NOW + 45, ..expect(Some(&pk)) }) else { panic!("opens") };
+        let ordered = delivery.order.expect("numbered");
+        assert_eq!((ordered.seq, ordered.shown), (5, None), "it says where it stood only once it has taken its turn");
+        assert_eq!(ordered.conversation.thread.as_deref(), Some("1796000000000-42-0"));
+        let plain = wrap(&out("no number"), &seed()).unwrap();
+        let Inbound::V2 { delivery, .. } = open(&plain, &Expect { now: NOW + 5, ..expect(Some(&pk)) }) else { panic!("opens") };
+        assert!(delivery.order.is_none());
     }
 
     #[test]

@@ -17,6 +17,7 @@ fn row(msg: &str) -> Row {
         pin_expires: Some(T0 + 86_400),
         pin_reply_by: None,
         pin_quote: None,
+        pin_seq: None,
         told: false,
     }
 }

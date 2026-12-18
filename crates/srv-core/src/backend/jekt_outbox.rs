@@ -43,6 +43,9 @@ pub struct Row {
     pub pin_expires: Option<i64>,
     pub pin_reply_by: Option<i64>,
     pub pin_quote: Option<serde_json::Value>,
+    /// The number the message has in its conversation, as the first envelope gave it.
+    #[serde(default)]
+    pub pin_seq: Option<u64>,
     /// The sending agent has been told how it ended (`gave up`, or expired with no receipt).
     #[serde(default)]
     pub told: bool,
@@ -51,7 +54,7 @@ pub struct Row {
 impl Row {
     /// What a later attempt keeps of the first envelope (section 3), with the number of the attempt about to be made.
     pub fn again(&self) -> Again {
-        Again { attempt: u64::from(self.state.attempts) + 1, expires: self.pin_expires, reply_by: self.pin_reply_by, quote: self.pin_quote.clone() }
+        Again { attempt: u64::from(self.state.attempts) + 1, expires: self.pin_expires, reply_by: self.pin_reply_by, quote: self.pin_quote.clone(), seq: self.pin_seq }
     }
 }
 
@@ -93,7 +96,7 @@ pub fn register(request: &str, caller_uid: &str, msg: &str, wire_text: &str, res
     let Some(expires) = pinned.expires else { return false };
     jekt_receipts::put_in_outbox(msg, expires, resend, 0);
     let Some(state) = jekt_receipts::to_keep(msg) else { return false };
-    let row = Row { state, request: request.to_string(), caller_uid: caller_uid.to_string(), pin_expires: pinned.expires, pin_reply_by: pinned.reply_by, pin_quote: pinned.quote, told: false };
+    let row = Row { state, request: request.to_string(), caller_uid: caller_uid.to_string(), pin_expires: pinned.expires, pin_reply_by: pinned.reply_by, pin_quote: pinned.quote, pin_seq: pinned.seq, told: false };
     keep_in(store, &row, now)
 }
 

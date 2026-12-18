@@ -94,6 +94,7 @@ pub mod agent_intro;
 pub mod supervisor_log;
 pub mod jekt_dedup;
 pub mod jekt_outbox;
+pub mod jekt_seq;
 pub mod jekt_seen;
 pub mod skill_optout;
 pub mod skill_reach;

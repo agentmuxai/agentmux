@@ -1,0 +1,92 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The numbers this machine gave the messages of its conversations (Jekt 2.1, section 5.1), kept across a restart so a number is never
+//! reused while a receiver may remember the conversation.
+//!
+//! Rows live in `db_jekt_seq`, created on first use without a schema bump (like `db_jekt_outbox`): additive, and reversible by dropping the
+//! table. A row is one conversation: the number the next message takes, and the last message given a number (so a message asked for again,
+//! as when it is sent to a second candidate for the same agent, gets the number it already has and no number is lost).
+
+use rusqlite::params;
+
+use super::error::StoreError;
+use super::store::Store;
+
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_seq (
+        conversation TEXT NOT NULL PRIMARY KEY,
+        next         INTEGER NOT NULL,
+        last_msg     TEXT NOT NULL,
+        last_seq     INTEGER NOT NULL,
+        updated_at   INTEGER NOT NULL
+    );";
+
+/// A conversation nothing was sent in for this long is forgotten: a receiver forgets it after an hour, so its next number may start again.
+pub const FORGET_AFTER_SECS: i64 = 7 * 24 * 60 * 60;
+
+/// The most a number may be (section 3): past it the counter is not used and the conversation needs a new thread.
+const MAX_SEQ: u64 = (1 << 53) - 1;
+
+impl Store {
+    /// The number of message `msg` in `conversation` at `now`: the next one, or the one `msg` already has when it was the last given one.
+    /// `None` when the counter is spent.
+    pub fn jekt_seq_take(&self, conversation: &str, msg: &str, now: i64) -> Result<Option<u64>, StoreError> {
+        let mut conn = self.conn.lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        let tx = conn.transaction()?;
+        let kept: Option<(i64, String, i64)> = match tx.query_row(
+            "SELECT next, last_msg, last_seq FROM db_jekt_seq WHERE conversation = ?1",
+            params![conversation],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ) {
+            Ok(row) => Some(row),
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(e) => return Err(e.into()),
+        };
+        if let Some((_, last_msg, last_seq)) = &kept {
+            if last_msg == msg {
+                return Ok(u64::try_from(*last_seq).ok().filter(|n| *n >= 1));
+            }
+        }
+        let seq = kept.as_ref().map_or(1, |(next, ..)| u64::try_from(*next).unwrap_or(0));
+        if seq == 0 || seq > MAX_SEQ {
+            return Ok(None);
+        }
+        let next = i64::try_from(seq + 1).unwrap_or(i64::MAX);
+        tx.execute(
+            "INSERT OR REPLACE INTO db_jekt_seq (conversation, next, last_msg, last_seq, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![conversation, next, msg, seq as i64, now],
+        )?;
+        tx.execute("DELETE FROM db_jekt_seq WHERE updated_at < ?1", params![now - FORGET_AFTER_SECS])?;
+        tx.commit()?;
+        Ok(Some(seq))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_count_from_one_in_each_conversation_and_a_message_asked_for_again_keeps_its_number() {
+        let store = Store::open_in_memory().unwrap();
+        let t = 1_790_000_000;
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t).unwrap(), Some(1));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 1).unwrap(), Some(1), "the same message, a second candidate");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 2).unwrap(), Some(2));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 3).unwrap(), Some(3));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 4).unwrap(), Some(3));
+        assert_eq!(store.jekt_seq_take("a>c#", "msg-4", t + 5).unwrap(), Some(1), "another conversation counts by itself");
+        assert_eq!(store.jekt_seq_take("a>b#t1", "msg-5", t + 6).unwrap(), Some(1), "so does another thread");
+    }
+
+    #[test]
+    fn a_conversation_idle_for_a_week_starts_again() {
+        let store = Store::open_in_memory().unwrap();
+        let t = 1_790_000_000;
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t).unwrap(), Some(1));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 10).unwrap(), Some(2));
+        assert_eq!(store.jekt_seq_take("x>y#", "msg-3", t + FORGET_AFTER_SECS + 100).unwrap(), Some(1), "any put clears the idle ones");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-4", t + FORGET_AFTER_SECS + 101).unwrap(), Some(1));
+    }
+}
