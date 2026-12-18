@@ -5,13 +5,24 @@
 //! already open with writing denied, so what is verified is the file that stays as it is.
 
 use windows_sys::core::GUID;
-use windows_sys::Win32::Foundation::{HANDLE, HWND};
+use windows_sys::Win32::Foundation::{BOOL, HANDLE, HWND};
 use windows_sys::Win32::Security::Cryptography::{CertGetNameStringW, CERT_NAME_SIMPLE_DISPLAY_TYPE};
 use windows_sys::Win32::Security::WinTrust::{
-    WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
-    WINTRUST_DATA, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_WHOLECHAIN, WTD_STATEACTION_CLOSE,
+    WTHelperGetProvCertFromChain, WinVerifyTrust, CRYPT_PROVIDER_DATA, CRYPT_PROVIDER_SGNR, WINTRUST_DATA, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_WHOLECHAIN, WTD_STATEACTION_CLOSE,
     WTD_STATEACTION_VERIFY, WTD_UI_NONE,
 };
+
+// Two of the trust provider's helpers that windows-sys does not carry; wintrust.dll exports them.
+#[link(name = "wintrust")]
+extern "system" {
+    fn WTHelperProvDataFromStateData(state: HANDLE) -> *mut CRYPT_PROVIDER_DATA;
+    fn WTHelperGetProvSignerFromChain(
+        provider: *mut CRYPT_PROVIDER_DATA,
+        signer: u32,
+        counter_signer: BOOL,
+        counter_signer_index: u32,
+    ) -> *mut CRYPT_PROVIDER_SGNR;
+}
 
 /// WINTRUST_ACTION_GENERIC_VERIFY_V2: the ordinary Authenticode check.
 const GENERIC_VERIFY_V2: GUID = GUID { data1: 0x00aac56b, data2: 0xcd44, data3: 0x11d0, data4: [0x8c, 0xc2, 0x00, 0xc0, 0x4f, 0xc2, 0x95, 0xee] };
