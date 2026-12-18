@@ -18,6 +18,7 @@
 
 import { createEffect, createSignal, on, onMount } from "solid-js";
 import { loadConsentedFolders, macProtectedFolder } from "@/util/mac-protected-folders";
+import { isMacOS } from "@/util/platformutil";
 import { isWithin, META_PATH, normalizePath } from "@/app/view/files/files-path";
 import { crawlFolders, DEFAULT_CRAWL, whereOf } from "@/app/view/files/files-find";
 import type { CommandEntry } from "@/app/store/command-registry";
@@ -124,6 +125,9 @@ const PROTECTED_PLACE_IDS = new Set(["desktop", "documents", "downloads"]);
  * names under home. Compared as the host will spell the path, never by touching the disk.
  */
 export function consentRootOf(path: string, places: readonly FsPlaceLike[]): string | null {
+    // No other OS asks, and no consent is ever recorded there: gating off-macOS would skip
+    // Desktop/Documents/Downloads for good (the Files pane's protectedPlace likewise returns null).
+    if (!isMacOS()) return null;
     const home = places.find((p) => p.kind === "home")?.path ?? "";
     const normalized = normalizePath(path, home);
     const lower = normalized.toLowerCase();

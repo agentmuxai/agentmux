@@ -13,6 +13,12 @@ import type { FsEntry } from "@/types/rpc/FsEntry";
 
 const h = vi.hoisted(() => ({
     openPathLink: vi.fn(async (..._args: unknown[]) => {}),
+    mac: true,
+}));
+
+vi.mock("@/util/platformutil", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/util/platformutil")>()),
+    isMacOS: () => h.mac,
 }));
 
 vi.mock("@/app/element/link-destinations", () => ({ openPathLink: h.openPathLink }));
@@ -29,6 +35,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 beforeEach(() => {
     h.openPathLink.mockClear();
+    h.mac = true;
 });
 
 const file = (name: string): FsEntry => ({ name, is_dir: false, is_symlink: false, hidden: false, readonly: false });
@@ -71,6 +78,16 @@ describe("file entries", () => {
         expect(consentRootOf("/Volumes/Data/file.bin", places)).toBe("/Volumes");
         expect(consentRootOf("/Users/u/src/main.ts", places)).toBeNull();
         expect(consentRootOf("/Users/u", places)).toBeNull();
+    });
+
+    it("judges nothing off macOS: no other OS asks, and no consent is recorded there to ask against", () => {
+        h.mac = false;
+        const places = [
+            { id: "home", kind: "home", path: "/Users/u" },
+            { id: "documents", kind: "known", path: "/Users/u/Documents" },
+        ];
+        expect(consentRootOf("/Users/u/Documents/report.txt", places)).toBeNull();
+        expect(consentRootOf("/Volumes/Data/file.bin", places)).toBeNull();
     });
 
     it("a root written with a trailing separator joins the same way", async () => {
