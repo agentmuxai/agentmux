@@ -1173,13 +1173,6 @@ pub struct UiBrowserOpenRequest {
     pub place: PlaceArgs,
 }
 
-/// Response for `POST /api/v1/ui/browser/open`: the new pane's block id,
-/// which the `Browser*` and `UI*` tools take as `pane`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UiBrowserOpenResponse {
-    pub pane: String,
-}
-
 /// `POST /api/v1/agent/pane/close` — backs the `ClosePane` MCP tool.
 /// See docs/specs/SPEC_AGENT_PANE_LIFECYCLE_CONTROL_2026_09_10.md.
 ///
