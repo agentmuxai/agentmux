@@ -314,6 +314,39 @@ describe("the Vault pane", () => {
         expect(setMeta).not.toHaveBeenCalledWith(expect.objectContaining({ "vault:section": expect.anything() }));
     });
 
+    it("shows a linked entry from another Vault when this pane is narrowed to a different one", async () => {
+        entries = [ssn(), apiKey({ id: "api-key-new", link_id: "e_0123456789abcdef", vault_id: "work" })];
+        vaultInfos = [{ id: "personal", name: "Personal", agents: { mode: "all" }, entries: 1, label: "Personal", sharing: null }, { id: "work", name: "Work", agents: { mode: "all" }, entries: 1, label: "Work", sharing: null }];
+        setBlockMeta({ "vault:vault": "personal" });
+        const { container } = renderVault();
+        await screen.findByText("Alex");
+        // The store's vault list must have landed for the narrowing to be the personal Vault.
+        await waitFor(() => expect(screen.getByRole("combobox", { name: "Vault" })).toBeTruthy());
+        await waitFor(() => expect([...container.querySelectorAll("option")].some((o) => o.textContent?.includes("Work"))).toBe(true));
+        expect(container.querySelector('[data-entry="api-key-new"]')).toBeNull();
+        setBlockMeta((prev) => ({ ...prev, "vault:entry-link": "e_0123456789abcdef" }));
+        await waitFor(() => expect(setMeta).toHaveBeenCalledWith({ "vault:vault": "work" }), { timeout: 3000 });
+        await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+        });
+    });
+
+    it("clears the list's filter for a linked entry its words would hide, and marks its row", async () => {
+        entries = [ssn(), apiKey({ id: "api-key-new", link_id: "e_0123456789abcdef" })];
+        const { container } = renderVault();
+        await screen.findByText("Payments test key");
+        const filter = screen.getByPlaceholderText("Filter the Vault") as HTMLInputElement;
+        fireEvent.input(filter, { target: { value: "no such words" } });
+        await waitFor(() => expect(container.querySelector('[data-entry="api-key-new"]')).toBeNull());
+        setBlockMeta({ "vault:entry-link": "e_0123456789abcdef" });
+        await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+        });
+        expect(filter.value).toBe("");
+    });
+
     it("has Import, Export and the note in the body, in words in a wide pane and as icons in a narrow one", async () => {
         renderVault();
         await screen.findByText("Alex");

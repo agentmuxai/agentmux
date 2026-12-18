@@ -31,6 +31,11 @@ export class VaultViewModel {
     focusAtom: Accessor<string>;
     /** An entry to show, by its opaque link id: set by a deep link (`agentmux://vault/entry/<link id>`). */
     entryLinkAtom: Accessor<string>;
+    /** An entry the list should make room for (a linked entry's reveal): switching to its Vault and
+     *  clearing the filter and Expiring-soon narrowing, so its row can be shown and marked. The nonce
+     *  makes asking twice for the same entry show it twice. */
+    revealAtom: Accessor<{ entryId: string; at: number } | null>;
+    askReveal: (entryId: string) => void;
     /** The time a link from another program opened the pane: it shows nothing selected (deep links G4e). One-shot. */
     resetAtom: Accessor<number | undefined>;
     /** The person's own click asked for the linked entry, so its row takes focus (G13). */
@@ -81,6 +86,10 @@ export class VaultViewModel {
             const l = meta()?.["vault:entry-link"];
             return typeof l === "string" ? l : "";
         });
+        const [reveal, setReveal] = createSignal<{ entryId: string; at: number } | null>(null);
+        this.revealAtom = reveal;
+        let revealCount = 0;
+        this.askReveal = (entryId) => setReveal({ entryId, at: ++revealCount });
         this.promptsOpen = createMemo<boolean>(() => meta()?.["vault:prompts-read"] !== true);
         const [transfer, setTransfer] = createSignal<"export" | "import" | null>(null);
         this.transfer = transfer;

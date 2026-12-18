@@ -149,6 +149,8 @@ function revealLinkedEntry(model: VaultViewModel, setSection: (id: VaultPaneSect
             // A link to an entry no longer here: the pane's default focus is as before (link-focus.ts F5).
             if (!entry) return releasePaneFocus(model.blockId);
             setSection(entry.section as VaultPaneSection);
+            // The list makes room for the row (its Vault, and no narrowing filter), or it is not there to mark.
+            model.askReveal(entry.id);
             shown = { id: entry.id, focus, row: null, until: Date.now() + LINK_FOCUS_HOLD_MS };
             mark(shown);
         })
