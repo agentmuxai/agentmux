@@ -140,7 +140,7 @@ case "$tool" in
     done
     for n in "${names[@]}"; do
       case "$n" in
-        package|package:*|build|build:*|bundle|bundle:*|storybook:build) heavy=1; reason="task $n"; break ;;
+        package|package:*|build|build:*|bundle|bundle:*) heavy=1; reason="task $n"; break ;;
       esac
     done
     ;;

@@ -23,7 +23,6 @@
         "build:backend": "task build:backend",
         "build:web": "node scripts/build-web.mjs",
         "package": "task package",
-        "package:portable": "task package:portable",
         "test": "vitest",
         "coverage": "vitest run --coverage",
         "test:e2e": "vitest run --no-file-parallelism test/e2e",
@@ -135,9 +134,6 @@
         "node": ">=24.11.0",
         "npm": ">=11"
     },
-    "workspaces": [
-        "docs"
-    ],
     "overrides": {
         "brace-expansion@5.x": "^5.0.8",
         "@typescript-eslint/typescript-estree": {

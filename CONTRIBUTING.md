@@ -48,14 +48,6 @@ To condense comments in a file, make it a comment-only PR (don't mix it with a m
 
 To build and run AgentMux locally, see [BUILD.md](./BUILD.md).
 
-### UI Component Library
-
-We use [Storybook](https://storybook.js.org/docs) to document and test UI components in isolation. Run it with:
-
-```bash
-task storybook
-```
-
 ### Calling srv from the frontend
 
 Every RPC stub (`RpcApi.SomeCommand(...)`) is generated, and nothing calls srv's commands any other way.
