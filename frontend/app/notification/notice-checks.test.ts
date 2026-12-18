@@ -117,8 +117,22 @@ describe("the Vault review", () => {
         expect(f?.key).toBe("vault-review");
         expect(f?.action).toEqual({ kind: "open-vault", section: "review" });
         expect(f?.subjects).toEqual(["e1", "e2", "e3"]);
-        expect(String(f?.params.parts)).toContain("2");
+        expect(f?.breakdown?.find((p) => p.key.endsWith("expired"))?.subjects).toEqual(["e1", "e2"]);
         expect(f?.snooze).toEqual(["1d", "1w", "version"]);
+    });
+});
+
+describe("the breakdown of a notice", () => {
+    it("is worded from what is still to look at, so a dismissed subject is not reported again", () => {
+        const f = vaultReviewFinding(review({ expired: group(["e1", "e2", "e3"]), no_site: group(["n1"]) }))!;
+        const [all] = visibleNotices([f], [], NOW, "1.0");
+        expect(String(all.params.parts)).toContain("3");
+        expect(String(all.params.parts)).toContain("1");
+        const [later] = visibleNotices([f], [state({ dismissed: ["e1", "e2", "e3"] })], NOW, "1.0");
+        expect(later.visible).toEqual(["n1"]);
+        expect(String(later.params.parts)).not.toContain("3");
+        expect(String(later.params.parts)).not.toMatch(/past their date/);
+        expect(String(later.params.parts)).toMatch(/no site/);
     });
 });
 

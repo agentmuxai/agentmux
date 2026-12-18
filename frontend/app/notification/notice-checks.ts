@@ -31,6 +31,8 @@ export type Finding = {
     params: Record<string, string | number>;
     action: DurableAction;
     snooze: SnoozeChoice[];
+    /** The second line as parts, each the subjects it counts: it is worded again from the subjects still to look at, so a dismissed one is not reported. */
+    breakdown?: { key: string; subjects: string[] }[];
 };
 
 /** A finding as the person sees it now: the subjects that are not dismissed, and which of them they have not been told about. */
@@ -62,7 +64,13 @@ export function visibleNotices(findings: readonly Finding[], states: readonly No
         const told = new Set(state?.told ?? []);
         const visible = [...new Set(f.subjects)].filter((s) => !dismissed.has(s));
         if (visible.length === 0) continue;
-        out.push({ ...f, params: { ...f.params, count: visible.length }, visible, fresh: visible.filter((s) => !told.has(s)) });
+        const shown = new Set(visible);
+        const parts = f.breakdown?.flatMap((p) => {
+            const count = new Set(p.subjects.filter((x) => shown.has(x))).size;
+            return count > 0 ? [t(p.key, { count })] : [];
+        });
+        const params = { ...f.params, ...(parts ? { parts: parts.join(", ") } : {}), count: visible.length };
+        out.push({ ...f, params, visible, fresh: visible.filter((s) => !told.has(s)) });
     }
     return out;
 }
@@ -83,16 +91,20 @@ export type VaultReview = {
     agent_changes: { count: number; seqs: number[] };
 };
 
-const PARTS: [keyof VaultReview, string][] = [
-    ["expired", "notices.vaultReview.part.expired"],
-    ["refused", "notices.vaultReview.part.refused"],
-    ["no_site", "notices.vaultReview.part.noSite"],
-    ["duplicates", "notices.vaultReview.part.duplicates"],
-    ["unused", "notices.vaultReview.part.unused"],
-    ["never_used", "notices.vaultReview.part.neverUsed"],
-    ["proposals", "notices.vaultReview.part.proposals"],
-    ["agent_changes", "notices.vaultReview.part.agentChanges"],
-];
+/** The subjects each part of the breakdown counts, in the order the second line words them. */
+function reviewParts(r: VaultReview): { key: string; subjects: string[] }[] {
+    const ids = (g: Group | undefined) => (g?.entries ?? []).map((e) => e.id);
+    return [
+        { key: "notices.vaultReview.part.expired", subjects: ids(r.expired) },
+        { key: "notices.vaultReview.part.refused", subjects: ids(r.refused) },
+        { key: "notices.vaultReview.part.noSite", subjects: ids(r.no_site) },
+        { key: "notices.vaultReview.part.duplicates", subjects: (r.duplicates?.groups ?? []).flat().map((e) => e.id) },
+        { key: "notices.vaultReview.part.unused", subjects: ids(r.unused) },
+        { key: "notices.vaultReview.part.neverUsed", subjects: ids(r.never_used) },
+        { key: "notices.vaultReview.part.proposals", subjects: ids(r.proposals).map((id) => `proposal:${id}`) },
+        { key: "notices.vaultReview.part.agentChanges", subjects: (r.agent_changes?.seqs ?? []).map((seq) => `change:${seq}`) },
+    ];
+}
 
 /** The entry ids a review names, and the ids of its proposals and changes, once each. */
 export function reviewSubjects(r: VaultReview): string[] {
@@ -108,17 +120,14 @@ export function reviewSubjects(r: VaultReview): string[] {
 export function vaultReviewFinding(r: VaultReview): Finding | null {
     const subjects = reviewSubjects(r);
     if (subjects.length === 0) return null;
-    const parts = PARTS.flatMap(([group, key]) => {
-        const count = (r[group] as { count?: number } | undefined)?.count ?? 0;
-        return count > 0 ? [t(key, { count })] : [];
-    });
     return {
         key: "vault-review",
         subjects,
         severity: "info",
         titleKey: "notices.vaultReview.title",
         messageKey: "notices.vaultReview.message",
-        params: { parts: parts.join(", ") },
+        params: {},
+        breakdown: reviewParts(r),
         action: { kind: "open-vault", section: "review" },
         snooze: ["1d", "1w", "version"],
     };

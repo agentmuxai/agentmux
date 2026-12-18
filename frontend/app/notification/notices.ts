@@ -11,7 +11,7 @@
  * for ten seconds, under a fixed id (so it is rewritten and never stacks) and not in the history (the notices are the record).
  * srv decides what is new, so two windows that start together do not both say it.
  */
-import { createRoot, createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { getSettingsKeyAtom } from "@/app/store/global";
@@ -169,6 +169,8 @@ export function installNotices(): void {
             toast: (count) => pushNotification(toastFor(count)),
         });
         controller = notices;
+        // A change of the setting shows or clears the notices now, not at the next refresh.
+        createEffect(on(() => enabled() !== false, (now, before) => before !== undefined && now !== before && void notices.refresh(false)));
         setTimeout(() => void notices.refresh(true), START_DELAY_MS);
         setInterval(() => void notices.refresh(false), RECHECK_MS);
         onMuxEvent(WpsEvent.NotificationsChanged, () => void notices.reread());

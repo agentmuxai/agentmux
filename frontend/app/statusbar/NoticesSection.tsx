@@ -12,6 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import { runDurableAction } from "@/app/notification/durable-action";
 import { dismissNotice, openNotices, snoozeNotice } from "@/app/notification/notices";
 import type { Notice, SnoozeChoice } from "@/app/notification/notice-checks";
+import { focusWhenRendered } from "@/util/focusutil";
 
 const CHOICE_KEY: Record<SnoozeChoice, string> = {
     "1d": "notices.snooze.day",
@@ -25,7 +26,7 @@ function NoticeCard(props: { notice: Notice; onClose: () => void }): JSX.Element
     // The button that was pressed is replaced by the other row, so focus goes to the new row's first button, not the page.
     const toggle = (on: boolean) => {
         setSnoozing(on);
-        queueMicrotask(() => buttons?.querySelector<HTMLElement>("button")?.focus());
+        focusWhenRendered(() => buttons?.querySelector<HTMLElement>("button"));
     };
     const n = () => props.notice;
     // Going to the place gets the panel out of its way, as a row's button does.
