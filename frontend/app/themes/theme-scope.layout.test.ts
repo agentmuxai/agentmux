@@ -87,11 +87,17 @@ function dom(vars: Record<string, string>, scoped: boolean): string {
     <div class="notification-bubble"><div class="notification-inner"><div class="notification-message" id="b-message">backdrop message</div></div></div>
     <div id="b-inline" style="color: var(--warning-color)">backdrop inline</div>
   </div>
+  <div class="pane-stack" data-backdrop="" style="${scope}">
+    <div class="probe-color" id="stack-color">stack color</div>
+  </div>
+  <div class="block-frame-default" data-backdrop="" style="${scope}">
+    <div class="probe-color" id="frame-color">frame color</div>
+  </div>
 </div>`;
 }
 
 function measureScript(): string {
-    const ids = ["color", "error", "mixed", "tw", "rgb", "menu-shadow", "num", "local", "local-child", "anim", "inline", "stack", "message", "override-color", "b-color", "b-error", "b-message", "b-inline"];
+    const ids = ["color", "error", "mixed", "tw", "rgb", "menu-shadow", "num", "local", "local-child", "anim", "inline", "stack", "message", "override-color", "b-color", "b-error", "b-message", "b-inline", "stack-color", "frame-color"];
     return `<script>
 window.addEventListener("load", () => {
   const ids = ${JSON.stringify(ids)};
