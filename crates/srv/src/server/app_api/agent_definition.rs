@@ -295,6 +295,9 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
         let (picked_model, picked_effort, report) = if super::agent_harness_pick::is_harness(state, &agent) {
             let p = super::agent_harness_pick::pick(state, &agent, model, effort)?;
             (p.model.is_some(), p.effort.is_some(), p.to_json())
+        } else if super::agent_muse_pick::is_muse(state, &agent) {
+            let p = super::agent_muse_pick::pick(state, &agent, model, effort)?;
+            (p.model.is_some(), p.effort.is_some(), p.to_json())
         } else {
             let p = super::agent_runtime_pick::pick(state, &agent, model, effort)?;
             (p.model.is_some(), p.effort.is_some(), p.to_json())

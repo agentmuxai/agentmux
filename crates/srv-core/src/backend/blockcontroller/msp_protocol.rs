@@ -34,9 +34,9 @@ pub(super) fn command_id() -> String {
         .to_string()
 }
 
-/// `session/start` in `cwd` with `mcp_servers`, or `session/resume` of
-/// `resume`. A resume asks for no history: the pane already shows it.
-pub(super) fn session_request(resume: Option<&str>, cwd: &str, mcp_servers: &Map<String, Value>) -> (&'static str, Value) {
+/// `session/start` in `cwd` with `mcp_servers` on `model` (the host's own default when none), or `session/resume` of
+/// `resume`. A resume asks for no history: the pane already shows it, and keeps the model the session ran.
+pub(super) fn session_request(resume: Option<&str>, cwd: &str, mcp_servers: &Map<String, Value>, model: Option<&str>) -> (&'static str, Value) {
     let mut params = json!({ "commandId": command_id() });
     if !mcp_servers.is_empty() {
         params["config"] = json!({ "mcpServers": mcp_servers });
@@ -49,9 +49,61 @@ pub(super) fn session_request(resume: Option<&str>, cwd: &str, mcp_servers: &Map
         }
         None => {
             params["workspaceRoot"] = json!(cwd);
+            if let Some(model) = model {
+                params["modelId"] = json!(model);
+            }
             ("session/start", params)
         }
     }
+}
+
+/// Whether `id` can be a Muse catalog model id (`muse-spark-1.3`). The definition of a Muse agent may still carry a Claude
+/// alias (`sonnet`) it was made with, which Muse does not know and which must never be sent as the model.
+pub fn is_muse_model_id(id: &str) -> bool {
+    id.len() > 5 && id.len() <= 64 && id.starts_with("muse-") && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_'))
+}
+
+/// `model/list` for the session: the catalog the signed-in plan offers, with the session's own model marked active.
+pub(super) fn model_list_params(session_id: &str) -> Value {
+    json!({ "sessionId": session_id })
+}
+
+/// `session/setModel`: the session runs `model_id` from its next model call.
+pub(super) fn set_model_params(session_id: &str, model_id: &str) -> Value {
+    json!({ "sessionId": session_id, "commandId": command_id(), "model": { "modelId": model_id } })
+}
+
+/// A model the plan offers, as `model/list` names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ListedModel {
+    pub id: String,
+    pub label: String,
+    pub active: bool,
+    pub default: bool,
+}
+
+/// The models a `model/list` answer lists, newest first as the host sends them.
+pub(super) fn listed_models(result: &Value) -> Vec<ListedModel> {
+    let flag = |m: &Value, key: &str| m.get(key).and_then(Value::as_bool).unwrap_or(false);
+    result
+        .get("models")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|m| {
+            let id = m.get("modelId").and_then(Value::as_str).filter(|id| !id.is_empty())?;
+            let label = m.get("displayLabel").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or(id);
+            Some(ListedModel { id: id.to_string(), label: label.to_string(), active: flag(m, "isActive"), default: flag(m, "isDefault") })
+        })
+        .collect()
+}
+
+/// An error line for the pane when the host refused the session because of the model AgentMux asked for: the session is
+/// asked for again on the host's own default.
+pub(super) fn model_refused_notice(model: &str) -> String {
+    let message = format!("Muse Code did not accept the model {model} for this session, so it runs the model Muse chooses. Pick one Muse lists for your plan.");
+    json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32603, "message": message } }).to_string()
 }
 
 /// `turn/start` with the user's text. A message sent while a turn runs joins
@@ -234,17 +286,21 @@ mod tests {
     fn a_session_starts_in_the_cwd_or_resumes_without_history() {
         let mut mcp = Map::new();
         mcp.insert("agentmux".into(), json!({"transport": "stdio", "command": "x"}));
-        let (method, p) = session_request(None, "C:/agents/a", &mcp);
+        let (method, p) = session_request(None, "C:/agents/a", &mcp, None);
         assert_eq!(method, "session/start");
         assert_eq!(p["workspaceRoot"], "C:/agents/a");
         assert_eq!(p["config"]["mcpServers"]["agentmux"]["command"], "x");
         assert!(p["commandId"].is_string());
-        let (method, p) = session_request(Some("s1"), "C:/agents/a", &Map::new());
+        let (method, p) = session_request(Some("s1"), "C:/agents/a", &Map::new(), Some("muse-spark-1.3"));
         assert_eq!(method, "session/resume");
         assert_eq!(p["sessionId"], "s1");
         assert_eq!(p["excludeItems"], true);
         assert!(p.get("config").is_none(), "no servers, no config");
         assert!(p.get("workspaceRoot").is_none());
+        assert!(p.get("modelId").is_none(), "a resume keeps the model its session ran");
+        let (_, p) = session_request(None, "C:/agents/a", &Map::new(), Some("muse-spark-1.3"));
+        assert_eq!(p["modelId"], "muse-spark-1.3");
+        assert!(session_request(None, "C:/agents/a", &Map::new(), None).1.get("modelId").is_none());
     }
 
     #[test]

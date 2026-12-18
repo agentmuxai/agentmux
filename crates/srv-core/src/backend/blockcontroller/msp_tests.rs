@@ -98,7 +98,7 @@ fn a_message_before_the_session_waits_and_starts_the_turn_when_it_opens() {
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
     let start = id_of(&fx.send[1]);
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
-    assert_eq!(methods(&fx), ["turn/start"]);
+    assert_eq!(methods(&fx), ["turn/start", "model/list"]);
     let turn = parse(&fx.send[0]);
     assert_eq!(turn["params"]["input"][0]["text"], "one\n\ntwo");
     assert_eq!(turn["params"]["sessionId"], "s1");
@@ -367,7 +367,7 @@ fn a_session_the_host_unloaded_is_resumed_for_the_next_message() {
     assert_eq!(resume["method"], "session/resume");
     assert_eq!(resume["params"]["sessionId"], "s1");
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": resume["id"], "result": {"session": {"sessionId": "s1"}}}));
-    assert_eq!(methods(&fx), ["turn/start"]);
+    assert_eq!(methods(&fx), ["turn/start", "model/list"]);
 }
 
 #[test]
@@ -630,7 +630,7 @@ fn a_launch_that_lost_the_race_to_a_fresh_start_does_not_resume() {
     let mut inner = c.inner.lock().unwrap();
     inner.retired_sessions.push("old".to_string());
     let mut method_after_handshake = |resume: &str| {
-        let init = inner.begin_session("C:/agents/m".into(), Map::new(), Some(resume.to_string()));
+        let init = inner.begin_session("C:/agents/m".into(), Map::new(), Some(resume.to_string()), None);
         let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
         parse(&fx.send[1])["method"].as_str().unwrap().to_string()
     };
@@ -708,4 +708,93 @@ fn a_fresh_start_forgets_the_session_and_closes_the_process_between_turns() {
     assert_eq!(inner.session.session_id(), None, "the old session is forgotten");
     assert_eq!(inner.retired_sessions, vec!["s1".to_string()], "a launch built from the old pane meta must not resume it");
     assert!(inner.stdin_tx.is_none(), "a message now finds the agent not running and starts it");
+}
+
+/// A session past the handshake that was given `model` (the controller sets it after `begin`): `(session, the first request)`.
+fn given_model(model: &str, resume: Option<&str>) -> (MspSession, Value) {
+    let mut s = MspSession::new();
+    let init = s.begin("C:/agents/m".into(), Map::new(), resume.map(str::to_string));
+    s.chosen_model = Some(model.to_string());
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    (s, parse(&fx.send[1]))
+}
+
+#[test]
+fn a_new_session_starts_on_the_model_the_agent_was_given() {
+    let (_, start) = given_model("muse-spark-1.3", None);
+    assert_eq!(start["method"], "session/start");
+    assert_eq!(start["params"]["modelId"], "muse-spark-1.3");
+    let mut plain = MspSession::new();
+    let init = plain.begin("C:/a".into(), Map::new(), None);
+    let fx = plain.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    assert!(parse(&fx.send[1])["params"].get("modelId").is_none(), "no model given: the host's own default");
+}
+
+#[test]
+fn a_resumed_session_is_moved_to_the_model_once_it_is_open() {
+    let (mut s, resume) = given_model("muse-spark-1.3", Some("old"));
+    assert_eq!(resume["method"], "session/resume");
+    assert!(resume["params"].get("modelId").is_none(), "a resume takes no model");
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": resume["id"], "result": {"session": {"sessionId": "old"}}}));
+    assert_eq!(methods(&fx), ["session/setModel", "model/list"]);
+    let set = parse(&fx.send[0]);
+    assert_eq!(set["params"]["sessionId"], "old");
+    assert_eq!(set["params"]["model"]["modelId"], "muse-spark-1.3");
+    let refused = s.on_message(&json!({"jsonrpc": "2.0", "id": set["id"], "error": {"code": -32020, "message": "no such model"}}));
+    assert!(refused.hide, "a refused switch is logged, not shown");
+}
+
+#[test]
+fn a_model_the_host_refuses_is_dropped_and_the_session_opens_on_its_default() {
+    let (mut s, start) = given_model("muse-nope-9", None);
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "error": {"code": -32030, "message": "unknown model", "data": {"kind": "commandRejected"}}}));
+    assert!(fx.hide, "recovered: not shown");
+    assert!(fx.append.iter().any(|l| l.contains("did not accept the model muse-nope-9")), "{:?}", fx.append);
+    assert_eq!(methods(&fx), ["session/start"]);
+    assert!(parse(&fx.send[0])["params"].get("modelId").is_none());
+}
+
+#[test]
+fn the_models_the_plan_lists_are_read_from_model_list() {
+    let mut s = MspSession::new();
+    let init = s.begin("C:/a".into(), Map::new(), None);
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    let start = id_of(&fx.send[1]);
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+    let list = parse(&fx.send[0]);
+    assert_eq!(list["method"], "model/list");
+    assert_eq!(list["params"]["sessionId"], "s1");
+    let answer = json!({"jsonrpc": "2.0", "id": list["id"], "result": {"providerId": "meta", "profileId": null, "source": "live", "models": [
+        {"modelId": "muse-spark-1.3", "displayLabel": "Muse Spark 1.3", "isActive": true, "isDefault": false},
+        {"modelId": "muse-wonder-1.0", "displayLabel": "", "isActive": false, "isDefault": true},
+        {"displayLabel": "no id"}]}});
+    let fx = s.on_message(&answer);
+    assert!(fx.hide);
+    let models = fx.models.expect("the list");
+    let ids: Vec<(&str, &str, bool, bool)> = models.iter().map(|m| (m.id.as_str(), m.label.as_str(), m.active, m.default)).collect();
+    assert_eq!(ids, [("muse-spark-1.3", "Muse Spark 1.3", true, false), ("muse-wonder-1.0", "muse-wonder-1.0", false, true)]);
+}
+
+#[test]
+fn only_a_muse_catalog_id_is_sent_as_the_model() {
+    use super::super::msp_protocol::is_muse_model_id;
+    assert!(is_muse_model_id("muse-spark-1.3"));
+    assert!(is_muse_model_id("muse-wonder-1.0"));
+    for not in ["sonnet", "opus", "claude-fable-5-2", "", "muse-", "Muse-Spark-1.3", "muse spark", "muse-spark-1.3 --x"] {
+        assert!(!is_muse_model_id(not), "{not}");
+    }
+}
+
+#[test]
+fn the_model_comes_from_the_pane_pick_then_the_runtime_and_skips_a_claude_alias() {
+    let meta = |v: Value| -> crate::backend::obj::MetaMapType { v.as_object().unwrap().clone().into_iter().collect() };
+    let both = meta(json!({"agent:harness-choice": {"model": "muse-spark-1.3"}, "agent:runtime": {"model": "muse-wonder-1.0"}}));
+    assert_eq!(chosen_model(&both).as_deref(), Some("muse-spark-1.3"));
+    let runtime = meta(json!({"agent:runtime": {"model": "muse-wonder-1.0"}}));
+    assert_eq!(chosen_model(&runtime).as_deref(), Some("muse-wonder-1.0"));
+    let alias = meta(json!({"agent:runtime": {"model": "sonnet"}}));
+    assert_eq!(chosen_model(&alias), None, "a Claude alias is not a Muse model");
+    let alias_over = meta(json!({"agent:harness-choice": {"model": "sonnet"}, "agent:runtime": {"model": "muse-spark-1.3"}}));
+    assert_eq!(chosen_model(&alias_over).as_deref(), Some("muse-spark-1.3"));
+    assert_eq!(chosen_model(&meta(json!({}))), None);
 }
