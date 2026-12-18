@@ -406,7 +406,11 @@ async function refresh(s: ToolchainState): Promise<void> {
     s.rows.forEach((_, i) => s.setRows(i, { loading: true, found: false, version: undefined }));
     s.wrows.forEach((_, i) => s.setWrows(i, { cliLoading: true, cliFound: false, healthLoading: false, running: false, statusCode: undefined }));
     try {
-        await Promise.all([...s.rows.map((_, i) => probe(s, i, { force: true })), ...s.wrows.map((_, i) => probeWidget(s, i))]);
+        await Promise.all([
+            ...(isWindows() ? [refreshMuseSandbox()] : []),
+            ...s.rows.map((_, i) => probe(s, i, { force: true })),
+            ...s.wrows.map((_, i) => probeWidget(s, i)),
+        ]);
     } finally {
         s.setRefreshing(false);
     }
