@@ -11,11 +11,15 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 const mcpCatalogListMock = vi.fn().mockResolvedValue([]);
 const listAgentDefinitionsMock = vi.fn().mockResolvedValue([]);
 const setReachMock = vi.fn().mockResolvedValue({ all_agents: true, in_containers: false });
+const listForAgentMock = vi.fn();
+const upsertMock = vi.fn().mockResolvedValue({ id: "new-1" });
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         McpCatalogListCommand: (...args: unknown[]) => mcpCatalogListMock(...args),
         ListAgentDefinitionsCommand: (...args: unknown[]) => listAgentDefinitionsMock(...args),
         McpCatalogSetReachCommand: (...args: unknown[]) => setReachMock(...args),
+        McpCatalogListForAgentCommand: (...args: unknown[]) => listForAgentMock(...args),
+        McpCatalogUpsertCommand: (...args: unknown[]) => upsertMock(...args),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -127,5 +131,62 @@ describe("reachLabel", () => {
         expect(reachLabel(item({ all_agents: true, bound_count: 2 }))).toBe("All agents");
         expect(reachLabel(item({ bound_count: 1 }))).toBe("1 agent");
         expect(reachLabel(item({ bound_count: 0 }))).toBe("0 agents");
+    });
+});
+
+describe("McpCatalogModel — shared catalog base", () => {
+    const server = (over: Partial<McpServerCatalogItem>): McpServerCatalogItem => ({
+        id: "s",
+        name: "git",
+        transport: "stdio",
+        config: "{}",
+        is_global: true,
+        created_at: 1,
+        updated_at: 1,
+        added_by: "operator",
+        changed_by: "operator",
+        bindings: [],
+        bound_count: 0,
+        all_agents: false,
+        in_containers: false,
+        ...over,
+    });
+
+    test("boundAgents enriches each bound agent with who bound it and when", async () => {
+        listAgentDefinitionsMock.mockResolvedValue([
+            { id: "a-zed", name: "Zed" },
+            { id: "a-amy", name: "Amy" },
+        ]);
+        listForAgentMock.mockImplementation((_client: unknown, args: { agent_id: string }) =>
+            Promise.resolve(
+                args.agent_id === "a-zed" ? [{ id: "s", bound_to_agent: true }] : [{ id: "s", bound_to_agent: false }],
+            ),
+        );
+        const model = new McpCatalogModel();
+        await model.loadAgents();
+
+        const bound = await model.boundAgents(
+            server({ bound_count: 1, bindings: [{ agent_id: "a-zed", bound_by: "op", bound_at: 42 } as McpServerCatalogItem["bindings"][number]] }),
+        );
+
+        expect(bound).toEqual([{ id: "a-zed", name: "Zed", bound_by: "op", bound_at: 42 }]);
+    });
+
+    test("saveDraft rejects invalid JSON config before any upsert, and saves a valid draft", async () => {
+        upsertMock.mockClear();
+        const model = new McpCatalogModel();
+        await Promise.resolve();
+
+        model.setDraft({ name: "git", transport: "stdio", config: "{nope" });
+        await model.saveDraft();
+        expect(model.errorAtom()).toBe("Config must be valid JSON.");
+        expect(upsertMock).not.toHaveBeenCalled();
+
+        model.setDraft({ name: " git ", transport: "", config: "" });
+        await model.saveDraft();
+        expect(model.errorAtom()).toBeNull();
+        expect(upsertMock).toHaveBeenCalledWith({}, { id: undefined, name: "git", transport: "stdio", config: "{}" });
+        expect(model.draftAtom()).toBeNull();
+        expect(model.selectedIdAtom()).toBe("new-1");
     });
 });
