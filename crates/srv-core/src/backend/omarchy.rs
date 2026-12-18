@@ -157,7 +157,7 @@ pub struct OmarchyAgent {
     pub signed_in: bool,
     /// The plan Omarchy's record names, when it names one.
     pub tier_label: Option<String>,
-    /// The harness's own command is on this computer's PATH, so "Use the CLI on my PATH" can run it.
+    /// The harness's own command is on this computer's PATH, so "Use my own installed harness" can run it.
     pub runs_from_path: bool,
 }
 
@@ -182,7 +182,7 @@ pub struct OmarchyDetectResult {
 }
 
 /// The agents to list. `installed` says whether Omarchy's command of that name is on PATH; `runs_from_path` says whether
-/// AgentMux's own command for that harness is, which is what "Use the CLI on my PATH" needs.
+/// AgentMux's own command for that harness is, which is what "Use my own installed harness" needs.
 pub fn detect(roots: &Roots, installed: impl Fn(&str) -> bool, runs_from_path: impl Fn(&str) -> bool) -> OmarchyDetectResult {
     if !roots.is_omarchy() {
         return OmarchyDetectResult::default();
