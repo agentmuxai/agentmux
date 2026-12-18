@@ -63,8 +63,6 @@ pub const EVENT_BLOCK_FILE: &str = "blockfile";
 pub const EVENT_INSTALL_PROGRESS: &str = "install_progress";
 #[allow(dead_code)]
 pub const EVENT_CONFIG: &str = "config";
-#[allow(dead_code)]
-pub const EVENT_USER_INPUT: &str = "userinput";
 /// Fired by `SubprocessController::spawn_turn` when a user message is
 /// picked up (either direct-spawn or queue drain). Frontend uses this to
 /// promote pending `PendingMessage` entries into the conversation

@@ -41,7 +41,6 @@ export const WpsEvent = {
     // srv dropped events for this window (its WebSocket lane was full); sent straight to the socket,
     // so handled as it arrives (app/store/resync.ts noteEventsDroppedMessage).
     EventsDropped: "ws:eventsdropped",
-    UserInput: "userinput",
     AgentMessageAccepted: "agent-message-accepted",
     // A message reached srv while the agent's process is alive, so it waits for it to end. Payload MessageQueuedEvent.
     AgentMessageQueued: "agent-message-queued",

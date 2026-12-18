@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Catch-all service handler for the smaller service namespaces
-//! (userinput / block / subagent / history / agent).
+//! (block / subagent / history / agent).
 
 use crate::backend::service::{self, WebCallType, WebReturnType};
 
@@ -20,8 +20,6 @@ type Reply = Result<WebReturnType, String>;
 pub(super) async fn handle_misc_service(state: &AppState, call: &WebCallType) -> WebReturnType {
     let args = call.args.as_slice();
     let reply = match (call.service.as_str(), call.method.as_str()) {
-        ("userinput", "SendUserInputResponse") => Ok(send_user_input_response()),
-
         ("block", "GetControllerStatus") => get_controller_status(args),
         ("block", "SendCommand") => Ok(WebReturnType::success_empty()),
         ("block", "SaveTerminalState") => save_terminal_state(state, args),
@@ -53,11 +51,6 @@ pub(super) async fn handle_misc_service(state: &AppState, call: &WebCallType) ->
 /// A success reply carrying `value` as JSON (`null` data if it cannot be encoded).
 fn json_reply<T: serde::Serialize>(value: &T) -> WebReturnType {
     WebReturnType::success(serde_json::to_value(value).unwrap_or_default())
-}
-
-/// Accepted and dropped: user input routing is not wired yet.
-fn send_user_input_response() -> WebReturnType {
-    WebReturnType::success_empty()
 }
 
 fn get_controller_status(args: &[serde_json::Value]) -> Reply {

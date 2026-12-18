@@ -1053,7 +1053,7 @@ function registerBrowserAndFloaterActions() {
 // The store's own subscriptions, then the ones whose handlers sit above it (ui-event-subs.ts).
 function initEventSubs(initOpts: AgentMuxInitOpts) {
     initGlobalEventSubs(initOpts);
-    initUiEventSubs(initOpts);
+    initUiEventSubs();
 }
 
 function initGlobalState(initOpts: AgentMuxInitOpts) {

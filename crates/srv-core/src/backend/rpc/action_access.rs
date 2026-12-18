@@ -115,7 +115,7 @@ mod tests {
             assert!(is_open_for("eventreadhistory", &json!({"event": event, "scope": "", "maxitems": 5})), "{event}");
         }
         // Another pane's output, the person's typing, an agent's turns and the message flow.
-        for event in ["blockfile", "userinput", "agentturn", "message-flow", "controllerstatus", "a-new-event", ""] {
+        for event in ["blockfile", "agentturn", "message-flow", "controllerstatus", "a-new-event", ""] {
             assert!(!is_open_for("eventsub", &json!({"event": event, "allscopes": true})), "{event}");
             assert!(!is_open_for("eventreadhistory", &json!({"event": event, "scope": ""})), "{event}");
         }
