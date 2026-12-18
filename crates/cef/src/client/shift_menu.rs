@@ -72,15 +72,15 @@ pub(crate) fn is_pane_browser(browser: Option<&Browser>) -> bool {
 pub(crate) const MESSAGE_NAME: &str = "agentmux.shift_context_menu";
 /// The capture-phase listener installed in every pane frame. Shift only:
 /// a plain right-click returns untouched, so the page keeps its own menu.
-/// Coordinates are CSS pixels in this frame plus this frame's offset in
-/// the top frame when same-origin allows reading it (a cross-origin
-/// iframe's offset stays 0: the menu still opens, at the click within
-/// its frame). The browser process scales by the page zoom.
+/// Coordinates are CSS pixels in this frame plus every same-origin ancestor
+/// frame's offset up to the top frame (the walk stops at a cross-origin
+/// boundary: the menu still opens, at the click plus what could be read).
+/// The browser process scales by the page zoom.
 const LISTENER_JS: &str = "addEventListener('contextmenu', function (e) {\
  if (!e.shiftKey) return;\
  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();\
  var ox = 0, oy = 0;\
- try { if (window.top !== window && window.frameElement) { var r = window.frameElement.getBoundingClientRect(); ox = r.left; oy = r.top; } } catch (err) {}\
+ try { var w = window; while (w.parent !== w) { var fe = w.frameElement; if (!fe) break; var r = fe.getBoundingClientRect(); ox += r.left; oy += r.top; w = w.parent; } } catch (err) {}\
  if (typeof __agentmuxShiftMenu === 'function') __agentmuxShiftMenu(Math.round(e.clientX), Math.round(e.clientY), Math.round(ox), Math.round(oy));\
  }, true);";
 
@@ -266,5 +266,8 @@ mod tests {
         assert!(LISTENER_JS.contains("if (!e.shiftKey) return;"), "a plain right-click keeps the page's behaviour");
         assert!(LISTENER_JS.contains("stopImmediatePropagation()"), "the page's own handler never runs");
         assert!(LISTENER_JS.contains("}, true);"), "capture phase: ahead of page bubble handlers");
+        assert!(LISTENER_JS.contains("while (w.parent !== w)"), "the offset walk climbs every ancestor frame, not just the nearest");
+        assert!(LISTENER_JS.contains("ox += r.left"), "each ancestor frame's rect adds to the offset");
+        assert!(LISTENER_JS.contains("catch (err)"), "a cross-origin ancestor ends the walk instead of failing the report");
     }
 }
