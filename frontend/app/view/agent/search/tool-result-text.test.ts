@@ -49,4 +49,27 @@ describe("toolResultText", () => {
         expect(toolResultText({ stdout: "needle" }, 0)).toBe("");
         expect(toolResultText(null, 100)).toBe("");
     });
+
+    it("decodes terminal output as the panel draws it: ANSI colours, CR overwrites, backspace, tabs", () => {
+        const red = "\x1b[31m";
+        const reset = "\x1b[0m";
+        expect(toolResultText({ stdout: `hello ${red}world${reset}`, stderr: "", exitCode: 0 }, 1000)).toBe("hello world");
+        expect(toolResultText({ content: `hello ${red}world${reset}` }, 1000)).toBe("hello world");
+        expect(toolResultText(`hello ${red}world${reset}`, 1000)).toBe("hello world");
+        expect(toolResultText({ stdout: "10%\r55%\r100%\ndone", stderr: "" }, 1000)).toBe("100%\ndone");
+        expect(toolResultText({ stdout: "abc\bd", stderr: "" }, 1000)).toBe("abd");
+        expect(toolResultText({ stdout: "a\tb", stderr: "" }, 1000)).toBe("a       b");
+    });
+
+    it("keeps escape codes out of the bound, and leaves raw text alone when the panel does", () => {
+        const red = "\x1b[31m";
+        const reset = "\x1b[0m";
+        const colored = "ab".repeat(50).replace(/./g, (ch) => `${red}${ch}${reset}`);
+        const text = toolResultText({ stdout: colored }, 20);
+        expect(text).toBe("ab".repeat(10));
+        expect(text.length).toBeLessThanOrEqual(20);
+        expect(toolResultText({ content: `hello ${red}world${reset}` }, 1000, false)).toBe(
+            `hello ${red}world${reset}`
+        );
+    });
 });

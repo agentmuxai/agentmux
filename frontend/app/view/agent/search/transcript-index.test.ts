@@ -84,6 +84,24 @@ describe("searchableText", () => {
                 result: { content: [{ type: "text", text: "from a content block" }] },
             })
         ).toBe("Other {}\nfrom a content block");
+        expect(
+            text({
+                type: "tool",
+                id: "a",
+                tool: "Bash",
+                params: {},
+                result: { stdout: "hello \x1b[31mworld\x1b[0m", stderr: "" },
+            })
+        ).toBe("Bash {}\nhello world");
+        expect(
+            text({
+                type: "tool",
+                id: "a",
+                tool: "Read",
+                params: {},
+                result: { content: "hello \x1b[31mworld\x1b[0m" },
+            })
+        ).toBe("Read {}\nhello \x1b[31mworld\x1b[0m");
         expect(text({ type: "shell", id: "a", cmd: "ls -la", title: "List" })).toBe("ls -la List");
         expect(text({ type: "jekt_message", id: "a", from: "x", to: "y", message: "hi" })).toBe("x y hi");
         expect(text({ type: "system_note", id: "a", text: "compacted" })).toBe("compacted");
@@ -152,6 +170,15 @@ describe("createTranscriptIndex", () => {
         const near = [tool("near", { stdout: "needle" + "x".repeat(FOLD_CAP), stderr: "", exitCode: 0 })];
         expect(await index.search(near, "needle", never)).toEqual([{ id: "near", count: 1 }]);
         expect(searchableText(near[0] as never).length).toBeLessThanOrEqual(FOLD_CAP);
+    });
+
+    it("finds a phrase that ANSI colour codes only interrupt in the raw terminal output", async () => {
+        const index = createTranscriptIndex(immediate);
+        const colored = { stdout: "hello \x1b[31mworld\x1b[0m", stderr: "", exitCode: 0 };
+        const nodes = [
+            { type: "tool", id: "t", tool: "Bash", params: { command: "echo hi" }, status: "success", result: colored } as DocumentNode,
+        ];
+        expect(await index.search(nodes, "hello world", never)).toEqual([{ id: "t", count: 1 }]);
     });
 
     it("keeps the indexed text bounded on a long conversation, folding each row once", async () => {
