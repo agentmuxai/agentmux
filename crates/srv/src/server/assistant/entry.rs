@@ -40,6 +40,18 @@ pub(crate) fn parse_list(body: &str) -> Vec<Entry> {
     serde_json::from_str::<List>(body).map(|l| l.connections).unwrap_or_default()
 }
 
+/// The display name of a vendor, by the id AgentMux Cloud's vendor profiles give it; a vendor this build does not know is "Assistant".
+pub(crate) fn vendor_display_name(vendor: &str) -> &'static str {
+    match vendor {
+        "claude" => "Claude",
+        "chatgpt" => "ChatGPT",
+        "gemini" => "Gemini",
+        "grok" => "Grok",
+        "muse" => "Meta Muse",
+        _ => "Assistant",
+    }
+}
+
 impl Entry {
     /// Whether the connection may be used now: ended and paused ones are not.
     pub fn active(&self) -> bool {
@@ -77,9 +89,22 @@ impl Entry {
         self.board_slug()
     }
 
-    /// The name the board shows.
+    /// The name the board shows: the label, not the vendor's own text.
     pub fn board_name(&self) -> String {
-        format!("Assistant: {}", self.name.trim())
+        format!("Assistant: {}", self.label())
+    }
+
+    /// The last four letters and digits of the connection's id, lower case: what tells two connections of one vendor apart.
+    pub fn short_id(&self) -> String {
+        let alnum: String = self.id.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+        alnum[alnum.len().saturating_sub(4)..].to_string()
+    }
+
+    /// How an agent is shown the connection (the board, its first task, the Agents list, errors to a local agent): the vendor's
+    /// fixed display name and a short suffix of the connection's id. The name the vendor sent when it connected (`name`) is free
+    /// text, so it is shown to the person on the consent page and in Connectors, and to no agent.
+    pub fn label(&self) -> String {
+        format!("{} ({})", vendor_display_name(&self.vendor), self.short_id())
     }
 
     /// Who the audit names for what it does: the connection, never the person.
