@@ -17,7 +17,7 @@
 set -euo pipefail
 
 # Keep this list identical to CRATES in ci-nextest-run.sh: it is what makes `list` resolve to that build.
-CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats"
+CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats"
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 bin="${CI_SRV_BINARY:-}"
