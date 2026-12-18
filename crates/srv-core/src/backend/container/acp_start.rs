@@ -22,6 +22,7 @@ use serde_json::Value;
 use super::acp_channel::{self, AcpExecSpec, DockerExec, LaunchedExec};
 use super::image::{resolve_container_image, CONTAINER_CLI_DIR};
 use super::shared_cli::{SharedCli, AGENT_UID};
+use super::if_dropped::IfDropped;
 use super::{CliProvision, ContainerError, ContainerManager, ContainerMountSpec, StartEvent, CONTAINER_CLAUDE_DIR, CONTAINER_WORKSPACE_DIR};
 use crate::backend::cli_notice::{self, ContainerStartState, InstallState};
 
@@ -124,30 +125,6 @@ pub struct AcpContainer {
     /// The config files the harness has in its home.
     pub home_config: Vec<HomeConfig>,
     pub report: Option<PaneReport>,
-}
-
-/// Ends a pane row that was left open when a stop dropped the start.
-struct IfDropped<F: Fn()> {
-    armed: AtomicBool,
-    f: F,
-}
-
-impl<F: Fn()> IfDropped<F> {
-    fn new(f: F) -> Self {
-        Self { armed: AtomicBool::new(true), f }
-    }
-
-    fn disarm(&self) {
-        self.armed.store(false, Ordering::Relaxed);
-    }
-}
-
-impl<F: Fn()> Drop for IfDropped<F> {
-    fn drop(&mut self) {
-        if self.armed.load(Ordering::Relaxed) {
-            (self.f)();
-        }
-    }
 }
 
 impl AcpContainer {

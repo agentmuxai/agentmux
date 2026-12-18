@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 
 use crate::backend::cli_notice::{self, ContainerStartState, InstallState};
 use crate::backend::container::{CliProvision, ContainerError, ContainerManager, ContainerMountSpec, StartEvent, StartObserver};
+use crate::backend::container::if_dropped::IfDropped;
 use crate::backend::container::cli::CliInstall;
 use crate::backend::container::image::resolve_container_image;
 use crate::backend::container::keychain_credentials::StageRefusal;
@@ -326,31 +327,6 @@ pub(crate) fn error_result_frame(message: &str) -> Value {
         "subtype": "error_during_execution",
         "error": {"message": format!("[AgentMux] {message}")}
     })
-}
-
-/// Runs `f` when dropped unless [disarmed](Self::disarm): closes a pane row
-/// whose work was cancelled (a stop drops the start-up future mid-way).
-struct IfDropped<F: Fn()> {
-    armed: AtomicBool,
-    f: F,
-}
-
-impl<F: Fn()> IfDropped<F> {
-    fn new(f: F) -> Self {
-        Self { armed: AtomicBool::new(true), f }
-    }
-
-    fn disarm(&self) {
-        self.armed.store(false, Ordering::Relaxed);
-    }
-}
-
-impl<F: Fn()> Drop for IfDropped<F> {
-    fn drop(&mut self) {
-        if self.armed.load(Ordering::Relaxed) {
-            (self.f)();
-        }
-    }
 }
 
 /// What a container agent's turn does to its workspace folder on the host before the container has it: the
