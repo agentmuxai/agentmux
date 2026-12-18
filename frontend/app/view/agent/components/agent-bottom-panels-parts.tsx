@@ -27,6 +27,7 @@ import { AgentUnavailablePanel } from "../unavailable/AgentUnavailablePanel";
 import { AgentWorkingRow } from "./working-row";
 import { AgentQuestionPanel } from "./AgentQuestionPanel";
 import { AgentSessionNotices } from "./AgentSessionNotices";
+import { MuseSandboxBanner } from "./MuseSandboxBanner";
 import { BackgroundSessionsStrip } from "./BackgroundSessionsStrip";
 import { ForkProviderFallbackBanner } from "./ForkProviderFallbackBanner";
 import { HistoryLoadFailedBanner } from "./HistoryLoadFailedBanner";
@@ -304,6 +305,8 @@ export function SessionBanners(part: Part): JSX.Element {
     const { p } = part;
     return (
         <>
+            {/* Muse Code's Windows sandbox setup, when an existing agent's shell can't run commands until it is done. */}
+            <MuseSandboxBanner providerId={p.providerId} />
             {/* Session banners (interrupted / resume-failed / large /
                 archived). Above the strip, NOT inside the Shell drawer where
                 they used to live: a conversation-level disclosure can't be

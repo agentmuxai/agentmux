@@ -14,7 +14,9 @@ import type { AgentDefinition } from "@/app/store/rpc-api";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { MENU_ICON } from "@/app/util/menu-icons";
-import { Show, type JSX } from "solid-js";
+import { onMount, Show, type JSX } from "solid-js";
+import { isWindows } from "@/util/platformutil";
+import { museSandboxSetupNeeded, refreshMuseSandbox } from "../defaults/muse-sandbox-store";
 import { isAgentInstalling } from "../install-sessions";
 import { AgentCard } from "./AgentCard";
 import { AgentCardFilters } from "./AgentCardFilters";
@@ -158,6 +160,11 @@ function TemplateGrid(part: {
 }): JSX.Element {
     const { s, props } = part;
     const { templates, launch, install } = s;
+    const museSetupNeeded = (agent: AgentDefinition) =>
+        agent.provider === "muse" && install.installState()[agent.id] === true && museSandboxSetupNeeded();
+    onMount(() => {
+        if (isWindows() && part.items.some((agent) => agent.provider === "muse")) void refreshMuseSandbox();
+    });
     return (
         <CardGrid
             class="agent-picker-list"
@@ -182,6 +189,7 @@ function TemplateGrid(part: {
                     }
                     expanded={templates.openGroup() === null && templates.openTemplate() === agent.id}
                     drift={install.driftState()[agent.id]}
+                    setupNeeded={museSetupNeeded(agent) || undefined}
                     onLaunch={templates.handleTemplateSelect}
                     // Right-click → Hide template. Only
                     // template cards; my-agent rows live in

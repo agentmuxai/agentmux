@@ -168,6 +168,42 @@ describe("AgentCard for an agent whose harness is no longer offered", () => {
     });
 });
 
+describe("AgentCard setup-needed tag", () => {
+    it("shows Setup needed for an installed Muse card whose Windows sandbox setup hasn't run", () => {
+        render(() => (
+            <AgentCard
+                agent={makeAgent({ provider: "muse" })}
+                launching={false}
+                disabled={false}
+                installed={true}
+                setupNeeded={true}
+                onLaunch={() => {}}
+            />
+        ));
+        expect(screen.getByText("Setup needed")).toBeTruthy();
+    });
+
+    it("does not show it once the setup is done or while the CLI still needs installing", () => {
+        const { container } = render(() => (
+            <AgentCard agent={makeAgent({ provider: "muse" })} launching={false} disabled={false} installed={true} onLaunch={() => {}} />
+        ));
+        expect(screen.queryByText("Setup needed")).toBeNull();
+        cleanup();
+        render(() => (
+            <AgentCard
+                agent={makeAgent({ provider: "muse" })}
+                launching={false}
+                disabled={false}
+                installed={false}
+                setupNeeded={true}
+                onLaunch={() => {}}
+            />
+        ));
+        expect(screen.queryByText("Setup needed")).toBeNull();
+        expect(container).toBeTruthy();
+    });
+});
+
 describe("AgentCard upgrade badge", () => {
     const renderWith = (props: { installed?: boolean; drift?: any }) =>
         render(() => (

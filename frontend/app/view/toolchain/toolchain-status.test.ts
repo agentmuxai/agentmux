@@ -49,6 +49,15 @@ describe("toolStatus", () => {
         });
         expect(toolStatus(facts(), drift())).toMatchObject({ tone: "ok", subtitle: "Installed" });
     });
+
+    it("shows Setup needed for Muse Code until its Windows sandbox setup is done", () => {
+        expect(toolStatus(facts({ kind: "provider", version: "1.4.14", setupNeeded: true }), drift("1.4.14"))).toEqual({
+            tone: "warn",
+            label: "Setup needed",
+            subtitle: "1.4.14",
+            attention: true,
+        });
+    });
 });
 
 describe("toolNotes", () => {
@@ -78,6 +87,12 @@ describe("toolNotes", () => {
         const notes = toolNotes(facts(), drift("2.0.0", "2.1.0", "2.3.0"));
         expect(notes.map((n) => n.text)).toEqual(["2.1.0 available", "pin 2.1.0 · upstream 2.3.0"]);
         expect(notes[1].title).toBe("AgentMux pins 2.1.0; upstream has 2.3.0.");
+    });
+
+    it("says Setup needed in the Muse entry's notes, with what to do", () => {
+        const notes = toolNotes(facts({ kind: "provider", source: "local_install", setupNeeded: true }), drift("1.4.14"));
+        expect(notes[0]).toMatchObject({ text: "Setup needed" });
+        expect(notes[0].title).toMatch(/open Muse Code to set it up/i);
     });
 });
 

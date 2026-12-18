@@ -9,7 +9,7 @@ const read = vi.hoisted(() => vi.fn());
 vi.mock("@/util/platformutil", () => ({ isWindows: () => platform.windows }));
 vi.mock("./muse-sandbox-state", () => ({ readMuseSandboxState: read }));
 
-import { museSandboxBlocksCreate, museSandboxState, refreshMuseSandbox, resetMuseSandboxForTest, watchMuseSandboxUntilReady } from "./muse-sandbox-store";
+import { museSandboxBlocksCreate, museSandboxSetupNeeded, museSandboxState, refreshMuseSandbox, resetMuseSandboxForTest, watchMuseSandboxUntilReady } from "./muse-sandbox-store";
 
 describe("Create waits for Muse's Windows sandbox setup", () => {
     beforeEach(() => {
@@ -50,6 +50,17 @@ describe("Create waits for Muse's Windows sandbox setup", () => {
         read.mockResolvedValueOnce("setup_required");
         await refreshMuseSandbox();
         expect(museSandboxBlocksCreate()).toBe(false);
+        expect(museSandboxSetupNeeded()).toBe(false);
+    });
+
+    it("says Setup needed only after the check says so on Windows", async () => {
+        expect(museSandboxSetupNeeded()).toBe(false);
+        read.mockResolvedValueOnce("setup_required");
+        await refreshMuseSandbox();
+        expect(museSandboxSetupNeeded()).toBe(true);
+        read.mockResolvedValueOnce("ready");
+        await refreshMuseSandbox();
+        expect(museSandboxSetupNeeded()).toBe(false);
     });
 
     it("an older read that ends late does not undo a newer one", async () => {
