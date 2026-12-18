@@ -46,7 +46,7 @@ pub(crate) fn covers_vault_fill(block_id: &str, agent: &str, field_origin: &str,
 /// Does the committing click `ask` describes pay? The element's text after its name is judged with the
 /// name, so a payment word on any line asks (roadblocks report R7). A control that submits a form (it has an `action`, or
 /// that is why it asks) is judged on its name as it is.
-fn ask_is_payment(ask: &serde_json::Value) -> bool {
+pub(crate) fn ask_is_payment(ask: &serde_json::Value) -> bool {
     let text = |k: &str| ask.get(k).and_then(|v| v.as_str()).unwrap_or("");
     let submits = !text("action").is_empty() || text("why") == "it submits a form";
     bypass::click_is_payment(text("what"), text("description"), submits)
@@ -96,6 +96,15 @@ pub(crate) async fn bypassed_click(
     // A click or a drag in a canvas always asks: a grant for committing clicks does not cover it (spec §4.4).
     if ask.get("canvas").and_then(|v| v.as_bool()) == Some(true) {
         return None;
+    }
+    // A test-mode payment in Stripe's own page or frame, right after the person approved the click that leads to it: the one
+    // approval covers both (`browser_payment_pass`).
+    if crate::server::browser_payment_pass::take(block_id, ask) {
+        let what = ask.get("what").and_then(|v| v.as_str()).unwrap_or("");
+        tracing::info!(agent_id = %agent, block_id = %block_id, what = %what, "[browser-bypass] a test payment made on the approval just given");
+        crate::server::browser_dialog::note_click(block_id, what, crate::server::browser_dialog::How::Auto);
+        let made = proxy_value(state, route, approved, std::time::Duration::from_secs(20)).await;
+        return Some(log.asked(ask).how(How::AutoApproved).outcome(state, made));
     }
     let pane = bypass_pane(block_id);
     let g = match bypass::active_for(&pane, agent) {

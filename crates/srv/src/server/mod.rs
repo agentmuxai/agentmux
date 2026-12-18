@@ -238,6 +238,7 @@ pub(crate) mod browser_canvas_card;
 pub(crate) mod browser_close_route;
 pub(crate) mod browser_click_approval;
 pub(crate) mod browser_dialog;
+pub(crate) mod browser_payment_pass;
 pub(crate) mod browser_permission;
 pub(crate) mod browser_find;
 pub(crate) mod browser_locate;

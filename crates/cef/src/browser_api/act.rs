@@ -357,7 +357,10 @@ const COMMIT_INFO: &str = concat!(
   // fragment (\x23) or a javascript: address, which is how a console draws a button.
   const hrefAttr = link ? String(Element.prototype.getAttribute.call(link, "href") || "").trim() : "";
   const goes = !!link && !buttonLike && !/^(javascript:|\x23)/i.test(hrefAttr);
-  return { committing, why, unreadable: !!unreadable, link: goes, name, description, action, fields, fingerprint, secrets };
+  // The address of the document the element is in, as the browser has it (not a page-written value): the host judges it, for the
+  // test-mode label of a Stripe payment.
+  const url = String(Object.getOwnPropertyDescriptor(Document.prototype, "URL").get.call(this.ownerDocument));
+  return { committing, why, unreadable: !!unreadable, link: goes, name, description, action, fields, fingerprint, secrets, url };
 }"#
 );
 
@@ -565,7 +568,7 @@ pub(super) async fn check_click(
         "" if site_asks => "every click here asks: this site can change an account or cost money",
         why => why,
     };
-    let ask = json!({
+    let mut ask = json!({
         "what": if unreadable {
             format!("Click an element whose name could not be read{in_a_frame}")
         } else if name.is_empty() {
@@ -587,6 +590,7 @@ pub(super) async fn check_click(
         // secrets included, keyed with a secret of this host process.
         "fingerprint": submission_digest(info.get("fingerprint"), info.get("secrets")),
     });
+    super::test_payment::mark(&mut ask, info.get("url"), now);
     if approved {
         // Approved: but the page's own script had the whole wait to
         // change the destination or the values. Click only if it
@@ -1272,6 +1276,7 @@ mod tests {
         assert!(COMMIT_INFO.trim_end().ends_with('}'));
         // check_click reads whether the click is a link, for a site where every other click asks.
         assert!(COMMIT_INFO.contains("unreadable: !!unreadable, link: goes,"));
+        assert!(COMMIT_INFO.contains("Document.prototype, \"URL\").get.call(this.ownerDocument)"), "the click's own address, for the test-payment label");
         assert!(COMMIT_INFO.contains("!!link && !buttonLike && !/^(javascript:|\\x23)/i.test(hrefAttr)"), "a button drawn as an anchor is not a link");
     }
 

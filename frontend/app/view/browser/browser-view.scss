@@ -429,6 +429,12 @@ $browser-nav-stack-below: 388px;
         overflow-wrap: anywhere;
     }
 
+    // A Stripe test payment says so in the card's own colour of text, heavier than the lines around it.
+    .browser-attention-test-payment {
+        color: var(--main-text-color);
+        font-weight: 600;
+    }
+
     // A page's own dialog text: quoted, as text, apart from AgentMux's words.
     .browser-attention-page-text {
         margin: 0;

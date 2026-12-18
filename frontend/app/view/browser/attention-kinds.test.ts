@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { attentionLook, chooserNoticeText, DIALOG_MESSAGE_MAX, dialogMessage, frameNoticeText, noticeText } from "./attention-kinds";
+import { attentionLook, chooserNoticeText, DIALOG_MESSAGE_MAX, dialogMessage, frameNoticeText, isTestPayment, noticeText } from "./attention-kinds";
 
 const a = (over: Partial<BrowserAttention>): BrowserAttention => ({ id: "1", kind: "approval", ...over });
 
@@ -133,5 +133,14 @@ describe("dialogMessage", () => {
         const long = dialogMessage("x".repeat(DIALOG_MESSAGE_MAX + 10));
         expect(long.length).toBe(DIALOG_MESSAGE_MAX + 1);
         expect(long.endsWith("…")).toBe(true);
+    });
+});
+
+describe("isTestPayment", () => {
+    it("is true only for an approval the host marked as a Stripe test payment", () => {
+        expect(isTestPayment(a({ test_payment: "stripe" }))).toBe(true);
+        expect(isTestPayment(a({}))).toBe(false);
+        expect(isTestPayment(a({ test_payment: "other" }))).toBe(false);
+        expect(isTestPayment(a({ kind: "handoff", test_payment: "stripe" }))).toBe(false);
     });
 });
