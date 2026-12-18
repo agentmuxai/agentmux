@@ -604,6 +604,7 @@ describe("runProviderLogin", () => {
         });
 
         expect(outcome).toBe("browser-unavailable");
+        expect(hub.cancelCliLogin).toHaveBeenCalledTimes(1);
         expect(hub.openLoginTerminal).not.toHaveBeenCalled();
     });
 

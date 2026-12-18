@@ -547,7 +547,7 @@ async function runLoginAndConfirm(
         // and orphaning a new one on every retry.
         existingAccountId: agentDefinitionId ? await accountToReconnect(agentDefinitionId, prov) : undefined,
         skipTier1,
-        allowTerminalFallback: via === "terminal",
+        allowTerminalFallback: via === "terminal" || prov.headlessLoginUrlUnsupported === true,
         containerBlockId: via !== "terminal" && runsInContainer(opts.blockId, prov) ? opts.blockId : undefined,
         // Relogin keeps the in-app session open in runProviderLogin
         // (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1).

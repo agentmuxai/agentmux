@@ -26,6 +26,7 @@ import { installPackageField } from "../providers/install-request";
 import type { NotStoredWhy } from "@/app/agent-model/login-store-notice";
 import { loginBackend } from "./login-backend";
 import { persistAndLinkAccount, runProviderLogin, type RunProviderLoginParams } from "./run-provider-login";
+import { t } from "@/app/i18n/i18n";
 
 /** How long a login page or terminal is given to finish: the same window
  *  run-provider-login.ts's own polls use. */
@@ -208,9 +209,7 @@ export async function logInAndConfirm(p: LogInAndConfirmParams): Promise<LoginCo
         case "browser-unavailable":
             return {
                 kind: "error",
-                message:
-                    "Couldn't open a browser login for this provider. " +
-                    "Use “Login via terminal” to sign in with its CLI.",
+                message: t("login.browserUnavailable"),
             };
         case "terminal-timeout":
             return { kind: "not-detected", stage: "terminal" };

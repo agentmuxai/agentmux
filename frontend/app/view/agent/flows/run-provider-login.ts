@@ -572,7 +572,10 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         // cancel, no fallback), as the awaited path does when superseded.
         if (tier1 === "superseded") return "inapp-timeout";
         if (tier1 !== "opened") {
-            if (!p.allowTerminalFallback) return "browser-unavailable";
+            if (!p.allowTerminalFallback) {
+                await loginBackend().cancel().catch(() => {});
+                return "browser-unavailable";
+            }
             if (p.containerBlockId) return endContainerSignIn();
         }
         if (tier1 === "opened") {
@@ -643,7 +646,10 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         }
     }
 
-    if (!p.allowTerminalFallback) return "browser-unavailable";
+    if (!p.allowTerminalFallback) {
+        await loginBackend().cancel().catch(() => {});
+        return "browser-unavailable";
+    }
 
     // Tier 1's login CLI child (piped/PTY, spawned by forceProviderLogin's
     // getApi().runCliLogin) is left running/abandoned when it doesn't
