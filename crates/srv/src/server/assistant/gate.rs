@@ -93,7 +93,7 @@ pub(crate) async fn run(state: &AppState, entry: &Entry, tool: &str, args: &Valu
         "Tasks" => tasks(state, entry, args).await,
         "Memory" => super::memory_read::run(state, entry, args),
         "Presence" => presence(entry, args),
-        "Message" => super::mail::run(state, entry, args),
+        "Message" => super::mail::run(state, entry, args).await,
         other => Answer::refused(format!("no tool named {}", other.chars().take(40).collect::<String>())),
     }
 }
