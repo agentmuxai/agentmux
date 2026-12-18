@@ -14,6 +14,7 @@ const rpc = vi.hoisted(() => ({
 }));
 const openExternal = vi.hoisted(() => vi.fn());
 const createBlock = vi.hoisted(() => vi.fn());
+const refreshMuseSandbox = vi.hoisted(() => vi.fn(async () => "unknown"));
 
 vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
 import * as uiPrefs from "@/app/store/ui-pref";
@@ -32,16 +33,22 @@ vi.mock("@/app/store/toolchain-capabilities", () => ({
     isAvailable: () => true,
     watchCapability: () => () => {},
 }));
+vi.mock("@/app/view/agent/defaults/muse-sandbox-store", () => ({
+    museSandboxSetupNeeded: () => false,
+    refreshMuseSandbox,
+}));
 vi.mock("@/util/clipboard", () => ({ writeText: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("./SystemToolInstallInline", () => ({ SystemToolInstallInline: () => <div data-testid="install-inline" /> }));
 vi.mock("./CliDiskSpace", () => ({ CliDiskSpace: () => <div data-testid="cli-disk-space" /> }));
 
+import { setPlatform } from "@/util/platformutil";
 import { ToolchainView } from "./toolchain-view";
 
 beforeEach(() => {
     localStorage.clear();
     fakePrefs.resetSettingPrefsForTests();
     Object.values(rpc).forEach((f) => f.mockReset());
+    refreshMuseSandbox.mockClear();
     // git and node are found; everything else is not.
     rpc.ResolveCliCommand.mockImplementation((_c: unknown, data: { provider_id: string }) =>
         ["git", "node"].includes(data.provider_id)
@@ -58,7 +65,10 @@ beforeEach(() => {
     rpc.WidgetHealthCommand.mockResolvedValue({ healthy: false });
     rpc.ContainerRuntimeAvailableCommand.mockResolvedValue({ available: false });
 });
-afterEach(() => cleanup());
+afterEach(() => {
+    cleanup();
+    setPlatform("darwin");
+});
 
 describe("ToolchainView", () => {
     it("shows each tool as a card with its status once probed", async () => {
@@ -127,6 +137,16 @@ describe("ToolchainView", () => {
         await waitFor(() => expect(rpc.ResolveCliCommand.mock.calls.length).toBeGreaterThan(before));
         expect(screen.getByRole("button", { name: /Refresh/ })).toBeDisabled();
         finish();
+    });
+
+    it("rechecks Muse's Windows sandbox on Refresh, so a setup done outside the app clears Setup needed", async () => {
+        setPlatform("win32");
+        render(() => <ToolchainView />);
+        await screen.findByRole("button", { name: /^Git,/ });
+        await waitFor(() => expect(refreshMuseSandbox).toHaveBeenCalled());
+        refreshMuseSandbox.mockClear();
+        fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+        await waitFor(() => expect(refreshMuseSandbox).toHaveBeenCalledTimes(1));
     });
 
     it("changes a widget's port, remembers it, and checks the widget there", async () => {

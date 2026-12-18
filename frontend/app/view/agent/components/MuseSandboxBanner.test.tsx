@@ -42,6 +42,15 @@ describe("MuseSandboxBanner", () => {
         expect(screen.getByTestId("muse-sandbox-banner-check-again")).toBeInTheDocument();
     });
 
+    it("renders nothing and asks nothing for a watched remote agent's pane", async () => {
+        read.mockResolvedValue("setup_required");
+        render(() => (
+            <MuseSandboxBanner providerId="muse" meta={{ "remote:computer": "c1", "remote:agent": "korp" }} />
+        ));
+        await waitFor(() => expect(read).not.toHaveBeenCalled());
+        expect(screen.queryByTestId("muse-sandbox-banner")).toBeNull();
+    });
+
     it("renders nothing for another harness, off Windows, or once the setup is done", async () => {
         read.mockResolvedValue("setup_required");
         render(() => <MuseSandboxBanner providerId="claude" />);
