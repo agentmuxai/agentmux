@@ -37,6 +37,8 @@ vi.mock("./palette-groups", async (importOriginal) => {
         },
     };
 });
+vi.mock("./palette-destinations", () => ({ destinationEntries: () => [] }));
+vi.mock("./palette-settings", () => ({ peekSettingsEntries: () => [], loadSettingsEntries: async () => {} }));
 vi.mock("@/app/store/keymodel", () => ({ disableGlobalKeybindings: () => {}, enableGlobalKeybindings: () => {} }));
 vi.mock("@/app/keybindings", () => ({ shortcutFor: () => "", isKeyFor: () => false }));
 vi.mock("@/app/platform/pane-overlay", () => ({
