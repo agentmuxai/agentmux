@@ -4,9 +4,5 @@
 # `node scripts/check-settings-keys.mjs --print` shows every finding now.
 no-description	conn:askbeforewshinstall	nothing reads this setting, so there is nothing to describe (see its schema-not-read entry)
 no-description	conn:wshenabled	nothing reads this setting, so there is nothing to describe (see its schema-not-read entry)
-no-description	window:confirmclose	nothing reads this setting, so there is nothing to describe (see its schema-not-read entry)
-no-description	window:dimensions	nothing reads this setting, so there is nothing to describe (see its schema-not-read entry)
 schema-not-read	conn:askbeforewshinstall	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
 schema-not-read	conn:wshenabled	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
-schema-not-read	window:confirmclose	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
-schema-not-read	window:dimensions	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)

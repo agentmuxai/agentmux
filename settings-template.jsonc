@@ -154,7 +154,6 @@
     // Size of a magnified pane as a fraction of its tab, held to the allowed range.
     // "window:magnifiedblocksize": 0.9,
 
-    // "window:confirmclose": false,
     // Ask before closing a window while an agent in it is mid-turn. Closing stops its agents;
     // the window stays in the workspace, to reopen from the version panel.
     // "window:confirmcloseworking": true,
@@ -178,7 +177,6 @@
     // click it. Pauses while you type and under memory pressure.
     // "window:drawtabonhover": true,
 
-    // "window:dimensions": "",
     // The zoom of the window's title bar, status bar and pane headers (1 is 100%), as you last
     // set it. AgentMux saves it when you zoom them, and a new window, a new tab or a restart
     // starts at it.
