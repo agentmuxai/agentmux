@@ -1059,11 +1059,8 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         std::fs::write(&installer, body).unwrap();
         let sha = file_sha256(&installer).unwrap();
         let handoff = root.path().join("agentmux-updating-test");
-        // A PID that has already exited: Wait-Process returns at once.
-        let mut dead = std::process::Command::new("cmd").args(["/c", "exit", "0"]).spawn().unwrap();
-        let dead_pid = dead.id();
-        dead.wait().unwrap();
-        let script = installer_script(&installer, &sha, &own, "0.60.85", &handoff, dead_pid);
+        // A PID that cannot exist: Wait-Process returns at once.
+        let script = installer_script(&installer, &sha, &own, "0.60.85", &handoff, u32::MAX);
         let mut cmd = std::process::Command::new(powershell_exe());
         cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
             .arg(encoded_command(&script))
