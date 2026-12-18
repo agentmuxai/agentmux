@@ -28,6 +28,9 @@ const MAX_TEXT: usize = 4000;
 const MAX_INBOX: usize = 50;
 const INBOX_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 const SENDS_PER_HOUR: usize = 30;
+/// All of the person's assistants together: each message starts a turn for a leader, so several connections of 30 an hour
+/// each must not be hundreds of turns.
+const ALL_SENDS_PER_HOUR: usize = 60;
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
 /// What the leader reads above an outside assistant's text.
@@ -42,15 +45,30 @@ struct Mail {
 static INBOX: Mutex<Vec<Mail>> = Mutex::new(Vec::new());
 static SENT: Mutex<Vec<(String, i64)>> = Mutex::new(Vec::new());
 
-/// Whether the connection may send now (30 an hour); counts the send when it may.
-fn allow_send(connection: &str, now: i64) -> bool {
-    let Ok(mut sent) = SENT.lock() else { return false };
+/// Why a connection may not send now, or `None`: 30 an hour for one connection and 60 an hour for all of them together. A send
+/// is counted only when it is allowed.
+#[derive(Debug, PartialEq, Eq)]
+enum SendLimit {
+    Connection,
+    All,
+}
+
+fn check_send(connection: &str, now: i64) -> Option<SendLimit> {
+    // A lock that cannot be taken refuses: nothing is sent that cannot be counted.
+    let Ok(mut sent) = SENT.lock() else { return Some(SendLimit::All) };
+    check_in(&mut sent, connection, now)
+}
+
+fn check_in(sent: &mut Vec<(String, i64)>, connection: &str, now: i64) -> Option<SendLimit> {
     sent.retain(|(_, at)| now - at < HOUR_MS);
     if sent.iter().filter(|(c, _)| c == connection).count() >= SENDS_PER_HOUR {
-        return false;
+        return Some(SendLimit::Connection);
+    }
+    if sent.len() >= ALL_SENDS_PER_HOUR {
+        return Some(SendLimit::All);
     }
     sent.push((connection.to_string(), now));
-    true
+    None
 }
 
 /// Puts the leader's answer in the connection's inbox, dropping what is older than a day and the oldest past 50.
@@ -75,10 +93,12 @@ fn take_inbox(connection: &str, now: i64) -> Vec<Value> {
     mine.into_iter().map(|m| json!({ "from": "your leader", "at": m.at / 1000, "text": m.text })).collect()
 }
 
-/// The service name a connection's messages carry: its own name, in the characters a name may have here.
+/// The service name a connection's messages carry: its vendor's id and the short suffix of its own id, so two connections of one
+/// vendor are two services and the vendor's free-text name never reaches a marker.
 fn service_name(entry: &Entry) -> String {
-    let clean: String = entry.name.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' }).take(40).collect();
-    format!("assistant-{}", clean.trim_matches('-'))
+    let vendor: String = entry.vendor.to_ascii_lowercase().chars().filter(char::is_ascii_alphanumeric).take(12).collect();
+    let vendor = if vendor.is_empty() { "other".to_string() } else { vendor };
+    format!("assistant-{vendor}-{}", entry.short_id())
 }
 
 /// The address a leader answers to.
@@ -138,8 +158,14 @@ fn send(state: &AppState, entry: &Entry, args: &serde_json::Map<String, Value>, 
     let Some(leader) = super::leader::leader_of(state, &entry.id) else {
         return Answer::refused("no leader is set up on this person's computer yet, so there is nobody to message: ask the person, or put the question on a task");
     };
-    if !allow_send(&entry.id, now) {
-        return Answer::refused(format!("you have sent {SENDS_PER_HOUR} messages in the last hour, which is the most: wait, or put it on a task"));
+    match check_send(&entry.id, now) {
+        Some(SendLimit::Connection) => {
+            return Answer::refused(format!("you have sent {SENDS_PER_HOUR} messages in the last hour, which is the most: wait, or put it on a task"));
+        }
+        Some(SendLimit::All) => {
+            return Answer::refused(format!("the person's assistants together have sent {ALL_SENDS_PER_HOUR} messages in the last hour, which is the most: wait, or put it on a task"));
+        }
+        None => {}
     }
     let req = leader_request(entry, &leader, text, delivery);
     let resp = state.reactive_handler.inject_message(req);
@@ -168,11 +194,11 @@ pub(super) fn sender_of(state: &AppState, caller_uid: &str, req: &mut InjectionR
 pub(super) fn leader_answers(state: &AppState, entry: &Entry, sender: &str) -> Result<(), String> {
     match super::leader::leader_of(state, &entry.id) {
         Some(leader) if leader.eq_ignore_ascii_case(sender) => {}
-        Some(leader) => return Err(format!("only {leader} is {}'s leader, so only it may answer: tell {leader}", entry.name)),
+        Some(leader) => return Err(format!("only {leader} is {}'s leader, so only it may answer: tell {leader}", entry.label())),
         None => return Err("that assistant has no leader set up".to_string()),
     }
     if entry.public_only() {
-        return Err(format!("{} may see public work only, and a scan cannot tell private text from public, so nothing is sent to it: put what it needs on its board's tasks instead", entry.name));
+        return Err(format!("{} may see public work only, and a scan cannot tell private text from public, so nothing is sent to it: put what it needs on its board's tasks instead", entry.label()));
     }
     Ok(())
 }
@@ -205,7 +231,7 @@ pub(crate) async fn reply_to_assistant(state: &AppState, caller_uid: &str, mut r
     json!({
         "success": true,
         "request_id": req.request_id.clone().unwrap_or_default(),
-        "note": format!("Queued for {}, which reads it when it next calls Message inbox. This text goes to the assistant's vendor, under the vendor's terms, not ours.", entry.name),
+        "note": format!("Queued for {}, which reads it when it next calls Message inbox. This text goes to the assistant's vendor, under the vendor's terms, not ours.", entry.label()),
     })
 }
 
@@ -215,13 +241,37 @@ mod tests {
 
     #[test]
     fn at_most_thirty_sends_an_hour_for_one_connection_and_each_has_its_own() {
+        let mut sent = Vec::new();
         let t0 = 1_000_000;
         for i in 0..SENDS_PER_HOUR {
-            assert!(allow_send("conn_RateA1", t0 + i as i64), "{i}");
+            assert_eq!(check_in(&mut sent, "conn_RateA1", t0 + i as i64), None, "{i}");
         }
-        assert!(!allow_send("conn_RateA1", t0 + 100), "the thirty-first is refused");
-        assert!(allow_send("conn_RateB2", t0 + 100), "another connection has its own count");
-        assert!(allow_send("conn_RateA1", t0 + HOUR_MS + 1_000), "an hour later it may again");
+        assert_eq!(check_in(&mut sent, "conn_RateA1", t0 + 100), Some(SendLimit::Connection), "the thirty-first is refused");
+        assert_eq!(check_in(&mut sent, "conn_RateB2", t0 + 100), None, "another connection has its own count");
+        assert_eq!(check_in(&mut sent, "conn_RateA1", t0 + HOUR_MS + 1_000), None, "an hour later it may again");
+    }
+
+    #[test]
+    fn all_the_connections_together_may_send_sixty_an_hour_and_a_refused_send_is_not_counted() {
+        let mut sent = Vec::new();
+        let t0 = 9_000_000_000_000;
+        // Three connections of twenty each fill the hour.
+        for c in ["conn_AllA1", "conn_AllB2", "conn_AllC3"] {
+            for i in 0..20 {
+                assert_eq!(check_in(&mut sent, c, t0 + i), None, "{c} {i}");
+            }
+        }
+        // A fourth connection, with nothing sent, meets the account's limit, and so does a busy one under its own.
+        assert_eq!(check_in(&mut sent, "conn_AllD4", t0 + 100), Some(SendLimit::All));
+        assert_eq!(check_in(&mut sent, "conn_AllA1", t0 + 100), Some(SendLimit::All));
+        // Refused sends are not counted: an hour after the first twenty, the oldest sends are gone and room is made.
+        assert_eq!(check_in(&mut sent, "conn_AllD4", t0 + HOUR_MS + 1_000), None, "an hour later it may again");
+        // The connection's own limit is reported as its own when it is the one that is full.
+        let (mut alone, t1) = (Vec::new(), 8_000_000_000_000);
+        for i in 0..SENDS_PER_HOUR {
+            assert_eq!(check_in(&mut alone, "conn_AllE5", t1 + i as i64), None);
+        }
+        assert_eq!(check_in(&mut alone, "conn_AllE5", t1 + 100), Some(SendLimit::Connection));
     }
 
     #[test]
@@ -246,8 +296,15 @@ mod tests {
     #[test]
     fn the_service_name_and_the_address_are_made_of_the_connection() {
         let e = Entry { id: "conn_Abc".into(), name: "Claude Duet!".into(), vendor: "claude".into(), scopes: vec![], status: "active".into(), created_at: 0, last_used_at: None, paused_for: None, paused_until: None };
-        assert_eq!(service_name(&e), "assistant-claude-duet");
+        assert_eq!(service_name(&e), "assistant-claude-nabc", "the vendor's id and the id's suffix, never the free-text name");
         assert_eq!(address_of(&e), "assistant:conn_Abc");
+        // Two connections of one vendor are two services; a vendor id with odd characters or none still makes a valid name.
+        let other = Entry { id: "conn_Xyz9".into(), ..e.clone() };
+        assert_ne!(service_name(&e), service_name(&other));
+        let odd = Entry { vendor: "Cl au\u{202E}de!".into(), ..e.clone() };
+        assert_eq!(service_name(&odd), "assistant-claude-nabc");
+        let none = Entry { vendor: String::new(), ..e };
+        assert_eq!(service_name(&none), "assistant-other-nabc");
     }
 
     #[test]
@@ -270,7 +327,7 @@ mod tests {
         assert!(wrapped.trim_end().ends_with("[/JEKT]") && wrapped.contains("[/JEKT-QUOTED]"), "{wrapped}");
         assert!(wrapped.contains("[USER-QUOTED:") && wrapped.contains("[JEKT-QUOTED:") && wrapped.contains("[AGENTMUX-QUOTED]"), "{wrapped}");
         let head = wrapped.lines().next().unwrap();
-        assert!(head.contains("TIER=info") && head.contains("TRUST=service-verified") && head.contains("SERVICE=assistant-claude-duet"), "{head}");
+        assert!(head.contains("TIER=info") && head.contains("TRUST=service-verified") && head.contains("SERVICE=assistant-claude-nabc"), "{head}");
         assert!(!head.contains("ESCALATE") && !head.contains("QUOTE="), "never a person's words, never sensitive: {head}");
     }
 }

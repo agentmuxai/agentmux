@@ -290,6 +290,22 @@ const VIEWS: &[View] = &[
         requires_place: false,
         places: &[
             Place {
+                id: "section",
+                label_key: None,
+                segments: &[Segment::Var(Var { name: "section", kind: Kind::Enum, values: &[EnumValue { id: "jobs", label_key: "deeplinks.places.drone.section.jobs" }, EnumValue { id: "drones", label_key: "deeplinks.places.drone.section.drones" }], min: None, max: None, agent_own: false })],
+                sections: true,
+                anchor: None,
+                params: &[],
+            },
+            Place {
+                id: "job",
+                label_key: Some("deeplinks.places.drone.job"),
+                segments: &[Segment::Lit("job"), Segment::Var(Var { name: "job", kind: Kind::Id, values: &[], min: None, max: None, agent_own: false })],
+                sections: false,
+                anchor: None,
+                params: &[],
+            },
+            Place {
                 id: "graph",
                 label_key: Some("deeplinks.places.drone.graph"),
                 segments: &[Segment::Lit("graph"), Segment::Var(Var { name: "drone", kind: Kind::Id, values: &[], min: None, max: None, agent_own: false })],
@@ -593,11 +609,14 @@ const ALIASES: &[Alias] = &[
     Alias { from: &["task", "{task}"], to: &["kanban", "task", "{task}"] },
     Alias { from: &["reviews"], to: &["kanban", "pulls"] },
     Alias { from: &["history"], to: &["audit", "conversations"] },
+    Alias { from: &["jobs"], to: &["drone", "jobs"] },
+    Alias { from: &["job", "{job}"], to: &["drone", "job", "{job}"] },
+    Alias { from: &["warden"], to: &["drone", "jobs"] },
+    Alias { from: &["warden", "jobs"], to: &["drone", "jobs"] },
 ];
 
 const UNLINKED: &[Unlinked] = &[
     Unlinked { view: "identity", reason: "retired: its parts live in Connectors and the agent pane" },
-    Unlinked { view: "warden", reason: "Jobs only, reached through the drone view" },
     Unlinked { view: "people", reason: "new: its conversation and person places are added with the parts that open them" },
 ];
 

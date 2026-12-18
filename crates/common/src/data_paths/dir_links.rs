@@ -6,8 +6,8 @@
 
 use std::path::Path;
 
-/// Best-effort: ensure `link_path` (a `projects/` subdirectory inside an
-/// [`super::isolated_auth_enabled`]-isolated provider credential dir) is a
+/// Best-effort: ensure `link_path` (a `projects/` subdirectory inside a
+/// provider credential dir) is a
 /// directory junction (Windows) / symlink (Unix) pointing at
 /// `target_dir` (the always-global [`super::DataPaths::identity_history_dir`]),
 /// so a provider's session transcripts stay reachable across a
@@ -28,8 +28,7 @@ use std::path::Path;
 ///
 /// Idempotent: a no-op if `link_path` is already a link pointing at
 /// `target_dir`. If a REAL directory already exists at `link_path` (data
-/// written before this function existed, or before `isolated_auth_enabled`
-/// applied to this bundle), its entries are moved into `target_dir` one
+/// written before this function existed), its entries are moved into `target_dir` one
 /// by one via `rename` (atomic, same-volume — always true here, both
 /// live under the single `~/.agentmux` tree) before the now-empty
 /// directory is replaced with the link. **Never deletes or overwrites

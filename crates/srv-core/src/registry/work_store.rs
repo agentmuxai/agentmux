@@ -22,7 +22,7 @@ pub enum IsolatedWorkReason {
     /// `AGENTMUX_ISOLATED_WORK=1`.
     ExplicitOptIn,
     /// `AGENTMUX_ISOLATED_WORK` is set to anything else: shared. A typo can't
-    /// isolate by accident, the rule `AGENTMUX_ISOLATED_AUTH` follows.
+    /// isolate by accident.
     ExplicitOptOut,
     /// No override; this is a source-tree (`task dev`) build.
     DevBuild,

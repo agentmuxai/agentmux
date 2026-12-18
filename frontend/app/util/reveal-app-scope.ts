@@ -103,6 +103,7 @@ function offerMovedPane(found: PaneElsewhere): void {
         timestamp: new Date().toISOString(),
         type: "info",
         persistent: true,
+        durableAction: { kind: "open-pane", blockId: found.blockId },
         actions: [{ label: t("browserPopups.show"), actionKey: `${id}:show` }],
     });
 }
@@ -142,6 +143,7 @@ export function offerPaneElsewhere(found: PaneElsewhere, why: "refused" | "unkno
         timestamp: new Date().toISOString(),
         type: "info",
         persistent: true,
+        durableAction: { kind: "open-pane", blockId: found.blockId },
         actions,
     });
 }

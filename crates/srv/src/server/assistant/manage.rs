@@ -104,6 +104,10 @@ pub struct AssistantMintReq {
     // The vendor's id (claude, chatgpt, gemini, grok, meta-muse, ...).
     pub vendor: String,
     pub scopes: Vec<String>,
+    // How many days the token lives, 1 to 90; left out it is 30 (AgentMux Cloud's own default).
+    #[serde(default)]
+    #[ts(optional)]
+    pub days: Option<u32>,
 }
 
 // The new connection and its token. The token is in this answer and nowhere else: show it once, never log it.
@@ -334,6 +338,7 @@ async fn post_mint(state: &AppState, body: Value) -> Result<AssistantMinted, Str
     match res.status().as_u16() {
         201 => res.json::<AssistantMinted>().await.map_err(|_| "UNAVAILABLE: AgentMux Cloud's answer could not be read; revoke the new connection in Connectors, Assistants if one appeared".to_string()),
         409 => Err("CONFLICT: five connections made with a token are already live; revoke one first".to_string()),
+        429 => Err("RATE_LIMITED: ten connections were made with a token in the last hour; try again later".to_string()),
         403 => Err("FORBIDDEN: this AgentMux account can't connect assistants".to_string()),
         400 => Err("BAD_REQUEST: AgentMux Cloud does not know that vendor or one of those scopes".to_string()),
         _ => Err("UNAVAILABLE: AgentMux Cloud refused; nothing was made".to_string()),
@@ -369,7 +374,14 @@ fn mint_body(ask: &AssistantMintReq) -> Result<Value, String> {
         return Err("BAD_REQUEST: the vendor is its id: letters, digits and hyphens".to_string());
     }
     let scopes = clean_scopes(&ask.scopes)?;
-    Ok(json!({ "name": name, "vendor": vendor, "scopes": scopes }))
+    let mut body = json!({ "name": name, "vendor": vendor, "scopes": scopes });
+    if let Some(days) = ask.days {
+        if !(1..=90).contains(&days) {
+            return Err("BAD_REQUEST: a token lives 1 to 90 days".to_string());
+        }
+        body["days"] = json!(days);
+    }
+    Ok(body)
 }
 
 fn row_of(e: &Entry, leader: Option<String>) -> AssistantRow {
@@ -548,7 +560,7 @@ pub(crate) async fn ask_scopes(state: &AppState, who: &Who, id: &str, asked: &[S
 pub(super) fn give_back_tasks(state: &AppState, entry: &Entry, who: &Who) {
     let holder = entry.holder();
     let now = agentmux_common::time::now_ms();
-    let reason = format!("{}: the connection {} was ended", who.label(), entry.name.trim());
+    let reason = format!("{}: the connection {} was ended", who.label(), entry.label());
     let mut any = false;
     for s in [work_state::CLAIMED, work_state::BLOCKED] {
         let items = crate::server::work_queue::list_items(state, s, Some(500), Some(&entry.board_slug()), None).unwrap_or_default();
@@ -651,11 +663,22 @@ mod tests {
 
     #[test]
     fn a_token_connection_asks_for_a_name_a_vendor_and_scopes_and_nothing_else() {
-        let ask = |name: &str, vendor: &str, scopes: &[&str]| AssistantMintReq { name: name.to_string(), vendor: vendor.to_string(), scopes: s(scopes) };
+        let ask = |name: &str, vendor: &str, scopes: &[&str]| AssistantMintReq { name: name.to_string(), vendor: vendor.to_string(), scopes: s(scopes), days: None };
         let body = mint_body(&ask("  Grok on my phone ", " Grok ", &["tasks", "tasks", "memory:brief"])).unwrap();
         assert_eq!(body, json!({ "name": "Grok on my phone", "vendor": "grok", "scopes": ["tasks", "memory:brief"] }));
         for bad in [ask("x", "grok", &["tasks"]), ask(&"n".repeat(61), "grok", &["tasks"]), ask("Grok", "", &["tasks"]), ask("Grok", "gr ok", &["tasks"]), ask("Grok", "../x", &["tasks"]), ask("Grok", "grok", &[])] {
             assert!(mint_body(&bad).unwrap_err().starts_with("BAD_REQUEST"), "{:?}", bad);
+        }
+    }
+
+    #[test]
+    fn a_token_may_ask_for_one_to_ninety_days() {
+        let ask = |days: Option<u32>| AssistantMintReq { name: "Grok".into(), vendor: "grok".into(), scopes: s(&["tasks"]), days };
+        assert_eq!(mint_body(&ask(Some(90))).unwrap()["days"], json!(90));
+        assert_eq!(mint_body(&ask(Some(1))).unwrap()["days"], json!(1));
+        assert!(mint_body(&ask(None)).unwrap().get("days").is_none(), "left out, Cloud's own default applies");
+        for bad in [0, 91, 365] {
+            assert!(mint_body(&ask(Some(bad))).unwrap_err().starts_with("BAD_REQUEST"), "{bad}");
         }
     }
 

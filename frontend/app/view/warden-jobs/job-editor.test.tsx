@@ -42,7 +42,6 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 vi.mock("@/app/store/global", () => ({ openLink: vi.fn() }));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: vi.fn() }));
-vi.mock("@/app/view/warden/open-warden", () => ({ openWarden: vi.fn() }));
 vi.mock("@/app/view/agent/use-agent-list", () => ({
     useAgentList: () => [() => [{ id: "uid-b", name: "Builder", is_seeded: 0 }], () => null],
 }));

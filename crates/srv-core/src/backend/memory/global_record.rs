@@ -45,14 +45,10 @@ use crate::backend::storage::store::{GlobalMemoryChange, Store};
 const LOG_FILE: &str = "log.jsonl";
 const HEADS_FILE: &str = "heads.json";
 
-/// This channel's Global Memory scope: `shared`, or `channel:<id>` when it
-/// is isolated.
+/// This channel's Global Memory scope: `shared`, the one scope of the channel's own record (a channel other than `stable`
+/// keeps that record in its own state folder, so the name is not a place two channels meet).
 pub(crate) fn scope() -> String {
-    if agentmux_common::isolated_auth_enabled() {
-        format!("channel:{}", crate::backend::reactive::registry::local_channel_id())
-    } else {
-        "shared".to_string()
-    }
+    "shared".to_string()
 }
 
 fn zone(scope: &str) -> String {

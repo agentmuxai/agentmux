@@ -11,6 +11,7 @@ import { snapshot as snapshotLayout, type LayoutView } from "@/app/store/agent-p
 import { onCleanup, type Accessor } from "solid-js";
 import { scrollTranscriptTo } from "../scroll/one-way-flow";
 import { createNodeSettler, type NodeSettler } from "../scroll/settle-on-node";
+import { findRangeAt } from "../search/search-highlights";
 
 /** What the jump reads of the list's props. */
 export interface JumpProps {
@@ -45,13 +46,33 @@ function layoutIsReady(props: JumpProps, s: JumpHost): boolean {
 }
 
 /**
+ * The scroll position that centers `range` in `scroller` (unzoomed CSS px). `zoom` is the pane's CSS zoom, which
+ * scales the rects `getBoundingClientRect` returns but not scrollTop or clientHeight.
+ */
+export function scrollTopForRange(scroller: HTMLElement, range: Range, zoom: number): number {
+    const box = scroller.getBoundingClientRect();
+    const rect = range.getBoundingClientRect();
+    const z = zoom > 0 ? zoom : 1;
+    const height = rect.height / z;
+    const delta = (rect.top - box.top) / z;
+    return Math.max(0, scroller.scrollTop + delta - (scroller.clientHeight - height) / 2);
+}
+
+/**
  * A jump to a row outside the window aims by the estimate, then re-aims as the rows near it are measured
  * (scroll/settle-on-node.ts). The target is read from the layout slice by node id each frame, so rows that arrive
- * or are measured meanwhile move the aim and not the person's place.
+ * or are measured meanwhile move the aim and not the person's place. With an occurrence offset and a search query,
+ * the aim is the occurrence's text range once it is in the DOM (a shut tool row gets opened by the current-match
+ * reveal on its own frames); until then, and when the row does not draw that occurrence, the row's center is the aim.
  */
-export function createJumpSettler(props: JumpProps, s: JumpHost): { start: (nodeId: string) => void } {
+export function createJumpSettler(
+    props: JumpProps,
+    s: JumpHost,
+    searchQuery: () => string = () => ""
+): { start: (nodeId: string, occurrence?: number) => void } {
     let target = "";
-    const aimAt = (nodeId: string): number | null => {
+    let targetOccurrence: number | undefined;
+    const rowAim = (nodeId: string): number | null => {
         if (!s.scrollRef) return null;
         const idx = props.viewState.indexOf(nodeId);
         if (idx >= s.partition().splitIndex) {
@@ -65,8 +86,18 @@ export function createJumpSettler(props: JumpProps, s: JumpHost): { start: (node
         if (!row) return null;
         return Math.max(0, row.start - s.scrollRef.clientHeight / 2 + row.height / 2); // perf:allow-layout-read — same
     };
+    const aimAt = (): number | null => {
+        if (!s.scrollRef) return null;
+        const needle = targetOccurrence != null ? searchQuery() : "";
+        if (targetOccurrence != null && needle) {
+            const rowEl = s.scrollRef.querySelector<HTMLElement>(`[data-node-id="${target}"]`);
+            const range = rowEl ? findRangeAt(rowEl, needle, targetOccurrence) : null;
+            if (range) return scrollTopForRange(s.scrollRef, range, props.zoomFactor?.() ?? 1);
+        }
+        return rowAim(target);
+    };
     s.settleNode = createNodeSettler({
-        aim: () => aimAt(target),
+        aim: aimAt,
         write: (top) => s.scrollRef && scrollTranscriptTo(s.scrollRef, top),
         userActive: () => s.input.windowOpen() || s.input.pointerHeld(),
         viewKey: () => `${props.zoomFactor?.() ?? 1}:${s.scrollRef?.clientHeight ?? 0}`, // perf:allow-layout-read — same
@@ -77,8 +108,9 @@ export function createJumpSettler(props: JumpProps, s: JumpHost): { start: (node
     });
     onCleanup(() => s.settleNode?.cancel());
     return {
-        start: (nodeId) => {
+        start: (nodeId, occurrence) => {
             target = nodeId;
+            targetOccurrence = occurrence;
             s.settleNode?.start();
         },
     };

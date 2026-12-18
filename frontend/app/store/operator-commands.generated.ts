@@ -390,6 +390,8 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "notifications.clear",
     "notifications.list",
     "notifications.mark_read",
+    "notifications.notice_set",
+    "notifications.notices",
     "notifications.record",
     "notifications.remove",
     "notify.attention",

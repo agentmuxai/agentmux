@@ -11,10 +11,11 @@ import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popo
 import { Button, CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { formatLocale } from "@/app/i18n/i18n";
+import { durableLabelKey, parseDurableAction, type DurableAction, runDurableAction, targetExists } from "@/app/notification/durable-action";
 import { PlaceText } from "@/element/PlaceLink";
 import { formatRelativeTime } from "@/util/format-time";
 import type { NotificationRow } from "@/types/rpc/NotificationRow";
-import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import {
     clearHistory,
     filterRows,
@@ -26,6 +27,8 @@ import {
     setHistoryPanelOpen,
     type HistoryFilter,
 } from "./notification-history-view";
+import { checkPaneTargets, liveTargets } from "./durable-lookup";
+import { NoticesSection } from "./NoticesSection";
 
 /** A row older than this shows its date, not "N days ago" (as a toast does). */
 const AGO_DAYS = 7;
@@ -59,9 +62,20 @@ function params(row: NotificationRow): Record<string, string | number> | undefin
     }
 }
 
-function RowView(props: { row: NotificationRow; fresh: boolean; now: number }): JSX.Element {
+function RowView(props: { row: NotificationRow; fresh: boolean; now: number; onClose: () => void }): JSX.Element {
     const [open, setOpen] = createSignal(false);
     const row = () => props.row;
+    // The row's button is shown only while its target exists.
+    const action = () => {
+        const a = parseDurableAction(row().action);
+        return a && targetExists(a, liveTargets) ? a : null;
+    };
+    // Acting on a row reads it, and the panel gets out of the way of what the button opens.
+    const act = (a: DurableAction) => {
+        markHistoryRead([row().id]);
+        props.onClose();
+        return runDurableAction(a);
+    };
     return (
         <li class="notif-row" data-type={row().type} data-fresh={props.fresh ? "" : undefined} data-testid="notif-row">
             <span class="notif-row__icon" aria-hidden="true">
@@ -82,7 +96,16 @@ function RowView(props: { row: NotificationRow; fresh: boolean; now: number }): 
                         {row().message_key ? <PlaceText k={row().message_key} params={params(row())} via="toast" /> : row().text}
                     </div>
                 </Show>
-                <span class="notif-row__source">{sourceLabel(row().source)}</span>
+                <div class="notif-row__foot">
+                    <span class="notif-row__source">{sourceLabel(row().source)}</span>
+                    <Show when={action()}>
+                        {(a) => (
+                            <Button density="compact" variant="chrome" class="notif-row__action" onClick={() => act(a())}>
+                                {t(durableLabelKey(a()))}
+                            </Button>
+                        )}
+                    </Show>
+                </div>
             </div>
             <CloseButton size="sm" class="notif-row__remove" label={t("statusbar.notifications.remove")} onClick={() => removeHistoryRow(row().id)} />
         </li>
@@ -94,6 +117,17 @@ const EMPTY: Record<HistoryFilter, string> = {
     unread: "statusbar.notifications.emptyUnread",
     errors: "statusbar.notifications.emptyErrors",
 };
+
+/** A row that names a pane asks srv whether it is still there; an answer of "gone" hides the row's button. */
+function watchPaneTargets(): void {
+    createEffect(() => {
+        const panes = historyRows().flatMap((r) => {
+            const a = parseDurableAction(r.action);
+            return a?.kind === "open-pane" ? [a.blockId] : [];
+        });
+        if (panes.length > 0) void checkPaneTargets(panes);
+    });
+}
 
 export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () => void }): JSX.Element {
     const [filter, setFilter] = createSignal<HistoryFilter>("all");
@@ -116,6 +150,7 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
         setHistoryPanelOpen(false);
         void markHistoryRead();
     });
+    watchPaneTargets();
     const shown = createMemo(() => filterRows(historyRows(), filter()));
     const unread = () => historyRows().filter((r) => r.state === "unread").length;
     const errors = () => historyRows().filter((r) => r.type === "error").length;
@@ -129,7 +164,7 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
             class="attention-list notif-panel"
             role="dialog"
             aria-label={t("statusbar.notifications.title")}
-            style={{ width: "380px" }}
+            style={{ width: "min(380px, calc((100vw - 16px) / var(--zoomfactor)))" }}
         >
             <div class="attention-list-header">
                 <span class="attention-list-title">{t("statusbar.notifications.title")}</span>
@@ -142,6 +177,7 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
                     </Button>
                 </span>
             </div>
+            <NoticesSection onClose={props.onClose} />
             <Show
                 when={!asking()}
                 fallback={
@@ -184,7 +220,7 @@ export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () =
                 </div>
                 <Show when={shown().length > 0} fallback={<div class="attention-list-empty">{historyLoaded() ? t(EMPTY[filter()]) : ""}</div>}>
                     <ul class="attention-list-rows notif-panel__rows" aria-label={t("statusbar.notifications.listLabel")}>
-                        <For each={shown()}>{(row) => <RowView row={row} fresh={fresh().has(row.id)} now={now()} />}</For>
+                        <For each={shown()}>{(row) => <RowView row={row} fresh={fresh().has(row.id)} now={now()} onClose={props.onClose} />}</For>
                     </ul>
                 </Show>
             </Show>

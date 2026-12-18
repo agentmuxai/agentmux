@@ -286,8 +286,11 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18`](SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18.md) | SPEC: one account menu on the agent pane's login chip for every harness that has accounts (Copilot first) | active | 2026-12-18 |  |
+| [`SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18`](SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md) | Spec: one Drone pane: Jobs move into it, and the separate Jobs pane goes away | active | 2026-12-18 |  |
 | [`SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17`](SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md) | SPEC: Channels fully isolated: nothing shared between channels, one explicit import instead | active | 2026-12-17 |  |
 | [`SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17`](SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md) | Spec: a notifications item in the status bar: the history of every toast, and notices raised at start | active | 2026-12-17 |  |
+| [`SPEC_WINDOWS_VAULT_KEY_ONLY_AGENTMUX_CAN_UNLOCK_2026_12_17`](SPEC_WINDOWS_VAULT_KEY_ONLY_AGENTMUX_CAN_UNLOCK_2026_12_17.md) | SPEC: Windows: the Vault key only AgentMux's own signed server can unlock | active | 2026-12-17 |  |
 | [`SPEC_VAULT_AUTHENTICATOR_CODES_AND_PASSKEYS_2026_12_16`](SPEC_VAULT_AUTHENTICATOR_CODES_AND_PASSKEYS_2026_12_16.md) | Spec: Vault authenticator codes (bring them in every common way, generate them for use) and passkeys (a built-in authenticator in the Browser pane) | active | 2026-12-16 |  |
 | [`SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15`](SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md) | SPEC: Connect an assistant: one remote MCP endpoint and one flow for any assistant a person uses (Claude Duet first), with Kanban tasks and dream passes | active | 2026-12-15 |  |
 | [`SPEC_PRIVACY_LEVEL_PER_PROVIDER_2026_12_15`](SPEC_PRIVACY_LEVEL_PER_PROVIDER_2026_12_15.md) | Spec: a privacy level per provider and route, and a trimmed startup context for agents on providers we trust less | active | 2026-12-15 |  |

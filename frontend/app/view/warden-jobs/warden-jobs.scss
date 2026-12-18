@@ -29,6 +29,10 @@
             background: var(--accent-bg);
         }
 
+        &[data-marked="true"] td {
+            box-shadow: inset 0 0 0 1px var(--accent-color);
+        }
+
         &:focus-visible {
             @include mixins.focus-ring;
         }
@@ -44,6 +48,11 @@
     align-items: center;
     gap: var(--space-2);
     font-weight: 500;
+}
+
+.warden-jobs-action {
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
 }
 
 .warden-jobs-num {
@@ -149,4 +158,136 @@
     flex-wrap: wrap;
     align-items: flex-end;
     gap: var(--space-2);
+}
+
+// Thin panes: the job list becomes cards (the same pattern as the History tables), so the table
+// never scrolls sideways and the Recent, Cost, State cells and the kind pills stay in view.
+@container warden (max-width: 599px) {
+    .warden-jobs-table {
+        display: block;
+
+        thead {
+            display: none;
+        }
+
+        tbody {
+            display: block;
+        }
+
+        .warden-jobs-row {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            column-gap: var(--space-3);
+            padding: var(--space-2) 0;
+            border-bottom: 1px solid var(--border-color);
+
+            > td {
+                display: block;
+                min-width: 0;
+                padding: 1px 0;
+                border-bottom: 0;
+                overflow-wrap: anywhere;
+                text-align: left;
+                white-space: normal;
+
+                &[data-label]::before {
+                    content: attr(data-label);
+                    display: block;
+                    font-size: 0.85em;
+                    opacity: 0.6;
+                }
+            }
+
+            > td:first-child {
+                grid-column: 1 / -1;
+            }
+
+            &:hover td {
+                background: transparent;
+            }
+
+            &[data-selected="true"] {
+                background: var(--accent-bg);
+            }
+
+            &[data-selected="true"] td {
+                background: transparent;
+            }
+
+            &[data-marked="true"] {
+                box-shadow: inset 0 0 0 1px var(--accent-color);
+            }
+
+            &[data-marked="true"] td {
+                box-shadow: none;
+            }
+        }
+
+        .warden-jobs-name {
+            flex-wrap: wrap;
+        }
+    }
+}
+
+// The History runs table becomes cards below 399 px, so a 340 px pane never scrolls sideways
+// (the seven columns need about 363 px).
+@container warden (max-width: 399px) {
+    .warden-jobs-runs {
+        display: block;
+
+        thead {
+            display: none;
+        }
+
+        tbody {
+            display: block;
+        }
+
+        tr {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            column-gap: var(--space-3);
+            padding: var(--space-2) 0;
+            border-bottom: 1px solid var(--border-color);
+
+            > td {
+                display: block;
+                min-width: 0;
+                padding: 1px 0;
+                border-bottom: 0;
+                overflow-wrap: anywhere;
+                text-align: left;
+                white-space: normal;
+
+                &[data-label]::before {
+                    content: attr(data-label);
+                    display: block;
+                    font-size: 0.85em;
+                    opacity: 0.6;
+                }
+            }
+
+            > td.warden-jobs-summary,
+            > td.warden-jobs-links {
+                grid-column: 1 / -1;
+                max-width: none;
+            }
+
+            &[data-failed="true"] {
+                box-shadow: inset 2px 0 0 var(--error-color);
+                padding-left: var(--space-2);
+            }
+
+            &[data-failed="true"] > td:first-child {
+                box-shadow: none;
+            }
+        }
+    }
+}
+
+@container warden (max-width: 259px) {
+    .warden-jobs-table .warden-jobs-row,
+    .warden-jobs-runs tr {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }

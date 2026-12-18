@@ -16,6 +16,7 @@ import type { AssistantRow } from "@/types/rpc/AssistantRow";
 import { AssistantActivity } from "./assistants-activity";
 import { Address, ConnectCard } from "./assistants-connect";
 import { ageOf, ASSISTANT_SCOPES, clockOf, createAssistantsModel, permissionsLine, scopeLabel, scopesWith, waitingForAssistant, type AssistantsModel } from "./assistants-model";
+import { tokenUnshown, unshownTokenIds } from "./assistants-unshown";
 import { vendorName } from "./assistants-vendors";
 import "./assistants.scss";
 
@@ -140,6 +141,9 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
             <Show when={props.row.paused_for === "abuse"}>
                 <CloudPause row={props.row} />
             </Show>
+            <Show when={tokenUnshown(props.row.id)}>
+                <Notice tone="warning">{t("connectors.assistants.token.notShown")}</Notice>
+            </Show>
             <Show when={props.row.public_only}>
                 <PublicMark row={props.row} m={props.m} />
             </Show>
@@ -201,6 +205,13 @@ export function AssistantsSection(props: { visible: () => boolean }): JSX.Elemen
     const [tokenShown, setTokenShown] = createSignal(false);
     const m = createAssistantsModel(props.visible, () => connecting() !== null);
     const rows = () => m.list()?.assistants ?? [];
+    // A mint that finishes after the card is gone leaves a live connection. Read the list again so its row can say so.
+    createEffect(
+        on(unshownTokenIds, (ids, prev) => {
+            if (prev == null || ids.size === prev.size) return;
+            void m.refresh();
+        })
+    );
     const closeCard = () => {
         setTokenShown(false);
         setConnecting(null);

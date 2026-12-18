@@ -13,6 +13,7 @@
  */
 
 import type { NotificationRow } from "@/types/rpc/NotificationRow";
+import { durableActionJson } from "./durable-action";
 
 /** The most rows that wait for srv. */
 export const MAX_QUEUED_ROWS = 50;
@@ -57,7 +58,7 @@ export function rowOf(n: NotificationType, nowMs: number): NotificationRow {
         text: n.message ?? "",
         message_key: n.messageKey ?? "",
         message_params: n.messageParams ? JSON.stringify(n.messageParams) : "",
-        action: "",
+        action: durableActionJson(n.durableAction),
         state: "unread",
     };
 }
@@ -98,9 +99,16 @@ export async function flush(): Promise<void> {
     }
 }
 
+let recording: () => boolean = () => true;
+
+/** The setting `notify:history` (default on): while it says no, a toast is not kept. What is there stays. */
+export function setHistoryRecording(on: () => boolean): void {
+    recording = on;
+}
+
 /** Keep a toast in the history. A toast raised again under an id still waiting replaces the waiting row. */
 export function recordNotification(n: NotificationType, nowMs: number = Date.now()): void {
-    if (!isRecorded(n)) return;
+    if (!isRecorded(n) || !recording()) return;
     const row = rowOf(n, nowMs);
     // The row being sent is not replaced (it may already be on its way); the newer one waits behind it and replaces it in srv.
     const waiting = queue.findIndex((q, i) => q.id === row.id && !(i === 0 && sending));
@@ -143,6 +151,7 @@ export function markReadById(list: readonly Pick<NotificationType, "id" | "histo
 export function resetNotificationHistory(replacement?: HistoryApi): void {
     api = replacement ?? liveApi;
     queue = [];
+    recording = () => true;
     readEarly.clear();
     sending = false;
     started = false;

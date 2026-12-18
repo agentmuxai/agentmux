@@ -23,7 +23,6 @@ const NAME_LABELS: Record<string, string> = {
     drone: "Drone",
     swarm: "Swarm",
     help: "Help",
-    warden: "Jobs",
     history: "History",
     audit: "Audit",
     vault: "Vault",

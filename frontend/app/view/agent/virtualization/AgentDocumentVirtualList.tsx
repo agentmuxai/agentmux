@@ -228,7 +228,7 @@ interface ListState {
     fillStalled: Accessor<boolean>;
     setFillStalled: Setter<boolean>;
     jumpToBottom: (reason?: string) => void;
-    scrollToNode: (nodeId: string, offsetPx?: number) => void;
+    scrollToNode: (nodeId: string, offsetPx?: number, occurrence?: number) => void;
     /** Lands a jump to a row the list has not measured yet (scroll/settle-on-node.ts); one at a time. */
     settleNode: NodeSettler | null;
 }
@@ -766,8 +766,8 @@ function useScrollObservers(props: AgentDocumentVirtualListProps, s: ListState):
     });
 }
 
-function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState): void {
-    const settler = createJumpSettler(props, s);
+function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, searchQuery: () => string): void {
+    const settler = createJumpSettler(props, s, searchQuery);
     // jumpToBottom: forced scroll-to-bottom that re-engages stick.
     // Exposed to parent so AgentFooter can call it on keystroke. `reason`
     // (typing / sent / queued-turn) only feeds the transition log.
@@ -790,7 +790,9 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState): 
     // position if the target is in the virtualized head, else the
     // streaming buffer's natural DOM offset.
     // With `offsetPx` (scroll-memo.ts, after a reload): the row at that offset, at once; else centered, smoothly.
-    s.scrollToNode = (nodeId: string, offsetPx?: number): void => {
+    // With `occurrence` (search): settle on that occurrence's text range in the row, opening the row to it if its
+    // reveal does; the row's center is the aim until the range is drawn.
+    s.scrollToNode = (nodeId: string, offsetPx?: number, occurrence?: number): void => {
         if (!s.scrollRef) return;
         const idx = props.viewState.indexOf(nodeId);
         if (idx < 0) return;
@@ -810,6 +812,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState): 
                 const top = s.scrollRef.scrollTop; // perf:allow-layout-read — user-initiated scrollToNode
                 const onScreen = row.start >= top && row.start + row.height <= top + viewportPx;
                 if (offsetPx != null) scrollTranscriptTo(s.scrollRef, Math.max(0, row.start + offsetPx));
+                else if (occurrence != null) settler.start(nodeId, occurrence);
                 else if (onScreen) scrollTranscriptTo(s.scrollRef, Math.max(0, center), "smooth");
                 else settler.start(nodeId);
             }
@@ -822,6 +825,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState): 
             const top = s.scrollRef.scrollTop; // perf:allow-layout-read — user-initiated scrollToNode
             const onScreen = elTop >= top && elTop + el.clientHeight <= top + s.scrollRef.clientHeight; // perf:allow-layout-read — user-initiated scrollToNode
             if (offsetPx != null) scrollTranscriptTo(s.scrollRef, Math.max(0, elTop + offsetPx));
+            else if (occurrence != null) settler.start(nodeId, occurrence);
             else if (onScreen) scrollTranscriptTo(s.scrollRef, Math.max(0, center), "smooth");
             // Off screen: the rows above are estimates until drawn, so where the tail sits moves as they are
             // measured; one aim from now would land short (clamped at the bottom), so it settles instead.
@@ -834,7 +838,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState): 
     // would re-fire the jump on each scroll and pin the user on the old target.
     createEffect(() => {
         const cmd = props.scrollCommand?.();
-        if (cmd) untrack(() => s.scrollToNode(cmd.nodeId));
+        if (cmd) untrack(() => s.scrollToNode(cmd.nodeId, undefined, cmd.occurrence));
     });
 }
 
@@ -1333,14 +1337,14 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
         startAgentLayoutShiftObserver();
     });
     const animateEnabled = useAnimateEnabled(props, s);
+    const searchPaint = useSearchPaint();
     useScrollObservers(props, s);
-    useScrollCommands(props, s);
+    useScrollCommands(props, s, () => searchPaint?.searched() ?? "");
     useScrollMemo({ blockId: props.blockId, scroller: () => s.scrollRef, following: props.viewState.stickToBottom, zoom: props.zoomFactor, historyReady: props.viewState.historyReady, scrollToRow: s.scrollToNode });
     useListZoomAnchor(props, () => s.scrollRef, () => s.follow);
     useScrolledOffHolds(props, s);
     const handleScroll = useScrollHandling(props, s);
     const rows = useRowRendering(props, s);
-    const searchPaint = useSearchPaint();
 
     // Nothing renders above the rows, so a loading banner cannot push them down when a scroll-up
     // page loads. The "Load earlier messages" button is a zero-height sticky box and takes no room.

@@ -359,8 +359,8 @@ async fn hold_with_reason(
     let (outcome, duplicate_of) = tokio::task::spawn_blocking(move || keep_once(&mstore, reason, &outcome)).await.ok()?;
     let target = &req.target_agent;
     match outcome {
-        Ok(HoldOutcome::Held) | Ok(HoldOutcome::AlreadyHeld) => {
-            replay.delivered();
+        Ok(kept @ (HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => {
+            replay.delivered(); tell_sender_accepted(req, kept == HoldOutcome::Held);
             crate::backend::agent_resolve::record_uid_fallback("jekt.held");
             let start = match reason { HoldReason::NotRunning => super::jekt_start::start_for_held(state, req, &target_uid), HoldReason::Starting => super::jekt_start::HeldStart::Starting, _ => super::jekt_start::HeldStart::No };
             let error = match reason {
@@ -409,6 +409,15 @@ async fn hold_with_reason(
             tracing::warn!(error = %e, target = %target, "durable jekt: hold failed");
             None
         }
+    }
+}
+
+/// A LAN message was held for its agent: its sender is told `accepted`, so it stops sending the message again, and how it ends is told by the hold.
+/// Only a message that was kept (`kept`) is accepted: the first of two with the same words stands in the other's place.
+fn tell_sender_accepted(req: &InjectionRequest, kept: bool) {
+    let owed = crate::backend::jekt_receipts::Owed::of(req).filter(|_| kept && req.delivery_tier.as_deref() == Some("lan"));
+    if let Some(owed) = owed {
+        owed.send(crate::backend::jekt_receipts::State::Accepted);
     }
 }
 
@@ -702,7 +711,7 @@ mod tests {
             reply: "optional",
             priority: "normal",
             expires: None,
-            due: asked.then(|| Box::new(Due { msg: "msg-held-owed-1".into(), env: "hash".into() })),
+            due: asked.then(|| Box::new(Due { msg: "msg-held-owed-1".into(), env: "hash".into(), digest: "digest".into() })),
             quote: None,
             service: None,
         };

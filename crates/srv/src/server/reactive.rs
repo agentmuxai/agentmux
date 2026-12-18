@@ -263,7 +263,7 @@ pub(crate) mod lan_signer;
 mod registration_flags;
 pub(crate) mod former_slug;
 mod lan_v2;
-mod lan_v2_open;
+mod lan_v2_open; mod lan_v2_copy;
 use lan_v2_open::{open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
@@ -776,7 +776,7 @@ pub(super) async fn handle_reactive_agent(
             // change in shape.
             let mut value = serde_json::to_value(&agent).unwrap_or_default();
             if let Some(obj) = value.as_object_mut() {
-                obj.insert("jekt_features".into(), json!([agentmux_common::jekt_files::FEATURE]));
+                obj.insert("jekt_features".into(), json!(crate::backend::jekt_v2::features()));
                 obj.insert("jekt_versions".into(), json!(crate::backend::jekt_v2::VERSIONS));
             }
             if let Ok(Some(pubkey)) = state.mstore.agent_lan_public_key_load(id) {
@@ -802,7 +802,7 @@ pub(super) async fn handle_reactive_agent(
             let mstore = state.mstore.clone();
             let name = id.to_string();
             if tokio::task::spawn_blocking(move || defined_here(&mstore, &name)).await.ok().flatten().is_some() {
-                return Json(json!({ "agent_id": id, "stopped": true, "jekt_features": [agentmux_common::jekt_files::FEATURE], "jekt_versions": crate::backend::jekt_v2::VERSIONS })).into_response();
+                return Json(json!({ "agent_id": id, "stopped": true, "jekt_features": crate::backend::jekt_v2::features(), "jekt_versions": crate::backend::jekt_v2::VERSIONS })).into_response();
             }
             (StatusCode::NOT_FOUND, Json(json!({"error": "agent not found"}))).into_response()
         }

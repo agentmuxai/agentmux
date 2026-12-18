@@ -29,7 +29,6 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/view/warden/open-warden", () => ({ openWarden: () => Promise.resolve() }));
 
 import { DroneViewModel } from "./drone-model";
 import { DroneTemplatePicker, droneTemplatesIn } from "./drone-template-picker";
@@ -75,7 +74,7 @@ beforeEach(() => {
     rpc.list.mockResolvedValue({ templates: [aJob, approved, pending] });
     rpc.approve.mockResolvedValue({ templates: [aJob, approved, { ...pending, state: "approved" }] });
     rpc.makeDrone.mockResolvedValue({ drone: { id: "d-new", name: "Check and file" } });
-    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({ "drone:section": "drones" }) } as any);
     model.showCanvas();
 });
 

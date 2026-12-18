@@ -10,7 +10,7 @@ use super::Migration;
 use crate::backend::storage::store::Store;
 
 /// The identity store that goes with the shared store at `shared_store_path`: beside it in a channel's own state folder,
-/// else the machine's `<home>/shared/identity-store.db` (which `AGENTMUX_ISOLATED_AUTH` leaves where it is).
+/// else the machine's `<home>/shared/identity-store.db`.
 pub(super) fn identity_store_beside(home: &Path, shared_store_path: &Path) -> PathBuf {
     match shared_store_path.parent() {
         Some(state) if agentmux_common::channel_state_is_own() => state.join("identity-store.db"),

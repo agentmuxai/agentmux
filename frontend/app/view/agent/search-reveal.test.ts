@@ -38,6 +38,13 @@ describe("createSearchReveal (a search match inside a hidden run, #10718)", () =
         expect(jumpTo).toHaveBeenCalledExactlyOnceWith("shown-row");
     });
 
+    it("carries the match's occurrence offset through the opened run", () => {
+        const { reveal, jumpTo, pins } = setup([run("hidden-run:a", ["a"])]);
+        reveal.jumpTo("a", 1);
+        expect(pins()).toEqual(["hidden-run:a"]);
+        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("a", 1);
+    });
+
     it("waits for the opened run to be laid out before jumping", () => {
         const jumpTo = vi.fn();
         let layout: () => void = () => {};

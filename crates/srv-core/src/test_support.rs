@@ -4,7 +4,7 @@
 //! Crate-wide test-only helpers shared across `#[cfg(test)]` modules.
 //!
 //! `ISOLATED_AUTH_ENV_LOCK` guards every test that mutates the process-global
-//! `AGENTMUX_ISOLATED_AUTH`/`AGENTMUX_INSTANCE_DIR` env vars. Before this
+//! `AGENTMUX_INSTANCE_DIR` and related env vars. Before this
 //! existed, `registry::paths`, `migrations::runner`, and
 //! `migrations::m0011_shared_store_backfill` each declared their own
 //! module-local `Mutex<()>` — serializing tests *within* a module but not

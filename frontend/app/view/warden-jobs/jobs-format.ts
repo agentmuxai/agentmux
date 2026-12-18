@@ -78,6 +78,24 @@ export function describeTrigger(job: Pick<JobView, "source" | "trigger_kind" | "
     }
 }
 
+/** What a job does in words (§3.2): Messages {agent}, Files a task, Starts a worker or Runs {drone}. A cloud job's
+ *  Cloud mark and reporter line say it, so it has no sentence of its own. */
+export function describeAction(job: Pick<JobView, "action">): string {
+    const { kind, name } = job.action;
+    switch (kind) {
+        case "message":
+            return t("jobs.manager.action.message", { name });
+        case "task":
+            return t("jobs.manager.action.task");
+        case "spawn":
+            return t("jobs.manager.action.spawn");
+        case "drone":
+            return t("jobs.manager.action.drone", { name });
+        default:
+            return "";
+    }
+}
+
 /** "in 3 h", "in 12 min", "in 40 s", or "now" for a time just reached. */
 export function inWords(thenMs: number, nowMs: number): string {
     const s = Math.round((thenMs - nowMs) / 1000);

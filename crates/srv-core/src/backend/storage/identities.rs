@@ -985,8 +985,8 @@ mod tests {
     /// (`resolve_shared_store_path()`), which resolves to a fresh, empty
     /// per-channel file on every non-`"stable"` channel — the second `Store`
     /// below would have opened a DIFFERENT physical file in that world, and
-    /// this assertion would fail. `Store::open_identity_store` never
-    /// consults `isolated_auth_enabled()` at all, so two independent opens
+    /// this assertion would fail. `Store::open_identity_store` takes
+    /// its path as given, so two independent opens
     /// of the same path always see the same data regardless of what channel
     /// either "process" believes it's running on.
     #[test]

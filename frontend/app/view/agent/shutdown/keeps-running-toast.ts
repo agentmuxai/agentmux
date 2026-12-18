@@ -230,6 +230,7 @@ export function noteKeepsRunning(agents: ParkedAgent[]): void {
         message: KEEPS_RUNNING_NOTE,
         timestamp: new Date().toISOString(),
         type: "info",
+        durableAction: { kind: "go-to-agent", agentId: first.agentId, name: first.name },
         // It closes itself after the countdown (the agent keeps running; My Agents lists it) and says when.
         countdown: TOAST_COUNTDOWN_MS,
         actions: [{ label: tr("myAgentsRow.open"), actionKey }, button(agents, "shutdown", tr("keepsRunning.shutdown"), () => void recheck(agents, agents, [], ask))],

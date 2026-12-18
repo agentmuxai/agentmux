@@ -12,7 +12,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DocumentRow } from "../virtualization/DocumentRow";
-import { findRanges, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT, MAX_RANGES_PER_ROW, paintRanges } from "./search-highlights";
+import { findRangeAt, findRanges, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT, MAX_RANGES_PER_ROW, paintRanges } from "./search-highlights";
 import { SearchPaintContext, type SearchPaint } from "./search-paint";
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 
@@ -70,6 +70,18 @@ describe("finding the words", () => {
         const root = el("<p>fi<em>nd</em></p>");
         expect(findRanges(root, "find")).toEqual([]);
     });
+
+    it("finds the range of a given occurrence without building the earlier ones", () => {
+        const root = el("<p>one two one</p>");
+        const first = findRangeAt(root, "one", 0);
+        const second = findRangeAt(root, "one", 1);
+        expect(first?.toString()).toBe("one");
+        expect(second?.toString()).toBe("one");
+        expect(first?.startOffset).toBe(0);
+        expect(second?.startOffset).toBe(8);
+        expect(findRangeAt(root, "one", 2)).toBeNull();
+        expect(findRangeAt(root, "", 0)).toBeNull();
+    });
 });
 
 describe("painting", () => {
@@ -102,7 +114,7 @@ function mountRows(nodes: DocumentNode[]) {
     const [matches, setMatches] = createSignal<ReadonlySet<string>>(new Set());
     const [searched, setSearched] = createSignal("");
     const [currentId, setCurrentId] = createSignal<string | null>(null);
-    const paint: SearchPaint = { matches, searched, dim: () => false, currentId, reportUnseen: () => {} };
+    const paint: SearchPaint = { matches, searched, dim: () => false, currentId, currentOffset: () => 0, reportUnseen: () => {} };
     const [state] = createSignal(docState());
     const utils = render(() => (
         <SearchPaintContext.Provider value={paint}>

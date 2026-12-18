@@ -33,6 +33,7 @@ import type { Account } from "@/app/view/identity/identity-model";
 import { guideFor, type ProviderGuide } from "@/app/view/accounts/provider-guide";
 import { isContainerAgentMode } from "@/util/runtime-kind";
 import { resolveProviderAlias, type ProviderDefinition } from "../providers";
+import { accountsCanAddAnother } from "../providers/add-another-account";
 import { ENV_CONTENT_TYPE } from "../agent-env";
 import { googleAccountKind } from "../failure/google-account-kind";
 import { cloudProjectEnv, isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
@@ -129,7 +130,7 @@ export interface UseAgentUnavailableResult {
 
 /** Whether the in-app sign-in can add an account for this agent's provider. */
 function canSignInAnotherFor(opts: UseAgentUnavailableOptions): boolean {
-    return ["claude", "agy"].includes(resolveProviderAlias(opts.providerId() ?? ""));
+    return accountsCanAddAnother(opts.providerId());
 }
 
 /** The credentials-revoked notices the panel absorbs, cleared when a new sign-in starts. */

@@ -62,6 +62,7 @@ function announce(agent: string, edit: Extract<AgentEdit, { changed: true }>, co
         timestamp: new Date().toISOString(),
         type: "info",
         expiration: Date.now() + UNDO_MS,
+        durableAction: { kind: "open-settings", page: "keyboard" },
         actions: [
             { label: t("filesFooter.undo"), actionKey: `${id}:undo` },
             { label: t("settings.keyboard.show"), actionKey: `${id}:show` },

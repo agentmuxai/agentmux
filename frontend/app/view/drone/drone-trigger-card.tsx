@@ -3,14 +3,15 @@
 //
 // The Trigger card: what starts this drone, a strip above the canvas (so it never covers a node). It is a view, not
 // a node of the graph and not a second scheduler: the jobs that run the drone own their triggers (real-world jobs
-// spec §3.1), so the card lists them and opens the Jobs pane; "By hand" is the run the bar's Run button also makes.
+// spec §3.1), so the card lists them and opens that job in this pane's Jobs view; "By hand" is the run the bar's Run
+// button also makes.
 
 import { For, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
-import { openWarden } from "@/app/view/warden/open-warden";
+import { openDroneJob } from "./open-drone";
 import type { JobPayload } from "@/types/rpc/JobPayload";
 import type { DroneViewModel } from "./drone-model";
 import { DroneFireAgents } from "./drone-fire-agents";
@@ -55,7 +56,7 @@ export const TriggerCard = (p: { model: DroneViewModel }): JSX.Element => {
                             {job.job_name}
                         </span>
                         <span class="drone-trigger-kind">{triggerKindLabel(job.trigger)}</span>
-                        <Button class="drone-btn" onClick={() => void openWarden("jobs")}>
+                        <Button class="drone-btn" onClick={() => void openDroneJob(job.job_id)}>
                             {t("drone.trigger.openJob")}
                         </Button>
                     </div>

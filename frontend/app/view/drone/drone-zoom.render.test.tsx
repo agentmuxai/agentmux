@@ -42,7 +42,8 @@ afterEach(() => {
 });
 
 function mount(meta: Record<string, unknown> = {}) {
-    model = new DroneViewModel({ blockId: "drone-zoom-block", meta: () => meta } as unknown as PaneTabHostContext);
+    const all = { "drone:section": "drones", ...meta };
+    model = new DroneViewModel({ blockId: "drone-zoom-block", meta: () => all } as unknown as PaneTabHostContext);
     model.showCanvas();
     const { container } = render(() => <DroneView model={model!} />);
     const el = (selector: string) => container.querySelector<HTMLElement>(selector)!;

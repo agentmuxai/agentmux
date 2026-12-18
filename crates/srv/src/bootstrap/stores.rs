@@ -85,7 +85,7 @@ pub struct Stores {
     /// bundles, drone definitions, muxbus/agent M2M credentials, native
     /// memory, cron jobs) — see
     /// `docs/specs/SPEC_IDENTITY_STORE_SPLIT_2026_08_17.md`. Distinct from
-    /// `id_store`: never redirected by `isolated_auth_enabled()`. Falls
+    /// `id_store`: lives in the channel's state folder. Falls
     /// back to `mstore` (never `None`) on the same best-effort terms as
     /// `id_store`'s own fallback, so a resolution/open failure degrades to
     /// today's per-channel behavior instead of panicking.
@@ -127,7 +127,6 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     let global_transcript_store = open_global_transcripts();
     let shared_store = open_shared_store();
     let id_store = pick_id_store(&shared_store, &mstore);
-    adopt_earlier_auth(&shared_store, &id_store);
     let identity_store = open_identity_store(&mstore);
     // The Vault lives in the identity store. Attach it before the WAN identity is opened: its instance
     // key is minted on first boot, and a mint with no Vault store attached yet would refuse (leaving WAN

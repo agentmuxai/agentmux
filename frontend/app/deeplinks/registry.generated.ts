@@ -629,6 +629,37 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             group: "views",
             places: [
                 {
+                    id: "section",
+                    sections: true,
+                    segments: [
+                        {
+                            var: "section",
+                            kind: "enum",
+                            values: [
+                                {
+                                    id: "jobs",
+                                    labelKey: "deeplinks.places.drone.section.jobs"
+                                },
+                                {
+                                    id: "drones",
+                                    labelKey: "deeplinks.places.drone.section.drones"
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    id: "job",
+                    labelKey: "deeplinks.places.drone.job",
+                    segments: [
+                        "job",
+                        {
+                            var: "job",
+                            kind: "id"
+                        }
+                    ]
+                },
+                {
                     id: "graph",
                     labelKey: "deeplinks.places.drone.graph",
                     segments: [
@@ -1024,16 +1055,51 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 "audit",
                 "conversations"
             ]
+        },
+        {
+            from: [
+                "jobs"
+            ],
+            to: [
+                "drone",
+                "jobs"
+            ]
+        },
+        {
+            from: [
+                "job",
+                "{job}"
+            ],
+            to: [
+                "drone",
+                "job",
+                "{job}"
+            ]
+        },
+        {
+            from: [
+                "warden"
+            ],
+            to: [
+                "drone",
+                "jobs"
+            ]
+        },
+        {
+            from: [
+                "warden",
+                "jobs"
+            ],
+            to: [
+                "drone",
+                "jobs"
+            ]
         }
     ],
     unlinked: [
         {
             view: "identity",
             reason: "retired: its parts live in Connectors and the agent pane"
-        },
-        {
-            view: "warden",
-            reason: "Jobs only, reached through the drone view"
         },
         {
             view: "people",

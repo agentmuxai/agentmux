@@ -537,6 +537,15 @@ pub struct SettingsType {
     // SPEC_ATTENTION_TOAST_WITH_LINK_TO_AGENT_2026_11_02.md §3.9.
     #[serde(rename = "notify:waiting:toast", default, skip_serializing_if = "Option::is_none")]
     pub notify_waiting_toast: Option<bool>,
+    // Whether each toast is kept in the notifications history, and whether the checks that raise notices run and whether
+    // they say so with one toast at start. Absence = on. The window reads all three.
+    // SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md §8.
+    #[serde(rename = "notify:history", default, skip_serializing_if = "Option::is_none")]
+    pub notify_history: Option<bool>,
+    #[serde(rename = "notify:notices", default, skip_serializing_if = "Option::is_none")]
+    pub notify_notices: Option<bool>,
+    #[serde(rename = "notify:notices:toast", default, skip_serializing_if = "Option::is_none")]
+    pub notify_notices_toast: Option<bool>,
 
     // -- Messaging bridge settings --
 
@@ -800,11 +809,12 @@ pub struct WidgetConfigType {
 }
 
 /// Sections that moved out of a pane, as `(old view, section, new view)`. An entry that still names
-/// the old pair opens the pane that holds it now: a pane of its own, as the Kanban, Vault, History
-/// and Audit are, or the Swarm (Warden's old Host section). A `vault/<sub>` section keeps its `<sub>`
-/// as the Vault pane's own section (`vault:section`). The frontend has the same table
-/// (`MOVED_SECTIONS` in `frontend/app/store/pane-sections.ts`).
+/// the old pair opens the pane that holds it now: the Drone pane (Warden's Jobs), a pane of its own
+/// as the Kanban, Vault, History and Audit are, or the Swarm (Warden's old Host section). A
+/// `vault/<sub>` section keeps its `<sub>` as the Vault pane's own section (`vault:section`). The
+/// frontend has the same table (`MOVED_SECTIONS` in `frontend/app/store/pane-sections.ts`).
 const MOVED_SECTIONS: &[(&str, &str, &str)] = &[
+    ("warden", "jobs", "drone"),
     ("warden", "kanban", "kanban"),
     ("swarm", "kanban", "kanban"),
     ("warden", "vault", "vault"),
@@ -860,7 +870,7 @@ impl WidgetConfigType {
             self.section.clear();
             return;
         }
-        if let Some((from, _, to)) = MOVED_SECTIONS.iter().find(|(from, moved, _)| *from == view && *moved == id) {
+        if let Some((from, moved, to)) = MOVED_SECTIONS.iter().find(|(from, moved, _)| *from == view && *moved == id) {
             self.block_def.meta.remove(&format!("{from}:section"));
             view = (*to).to_owned();
             self.block_def.meta.insert("view".to_owned(), Value::String(view.clone()));
@@ -869,6 +879,11 @@ impl WidgetConfigType {
                 if let Some(sub) = sub {
                     self.block_def.meta.insert("vault:section".to_owned(), Value::String(sub));
                 }
+            }
+            // Warden's Jobs lands on Drone's Jobs section: say so, so an open Drone pane on Drones
+            // switches to Jobs, and the section@warden-jobs pin still matches Drone on Jobs.
+            if *from == "warden" && *moved == "jobs" {
+                self.block_def.meta.insert("drone:section".to_owned(), Value::String("jobs".to_owned()));
             }
             self.follow_moved_view();
             return;
@@ -1236,6 +1251,15 @@ mod moved_view_tests {
     fn wardens_old_history_section_lands_on_conversations_too() {
         let w = resolved(r#"{ "section": "history", "blockdef": { "meta": { "view": "warden" } } }"#);
         assert_eq!(view_and_section(&w), (Some("audit"), Some("conversations")));
+        assert!(w.section.is_empty());
+    }
+
+    #[test]
+    fn wardens_jobs_section_lands_on_the_drone_pane() {
+        let w = resolved(r#"{ "section": "jobs", "blockdef": { "meta": { "view": "warden", "warden:section": "jobs" } } }"#);
+        assert_eq!(view_and_section(&w), (Some("drone"), None));
+        assert!(!w.block_def.meta.contains_key("warden:section"));
+        assert_eq!(w.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("jobs"));
         assert!(w.section.is_empty());
     }
 

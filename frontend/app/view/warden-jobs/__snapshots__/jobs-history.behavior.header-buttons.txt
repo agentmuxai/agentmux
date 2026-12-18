@@ -64,42 +64,42 @@ loadRuns j1 before=- limit=50
             "Links"
       <tbody>
         <tr>
-          <td data-hover-tip="L863940000" aria-description="L863940000">
+          <td data-label="When" data-hover-tip="L863940000" aria-description="L863940000">
             "1m ago"
-          <td>
+          <td data-label="Run">
             <span class="ui-pill ui-pill--ok" title="ok">
               "ok"
-          <td class="warden-jobs-num">
+          <td class="warden-jobs-num" data-label="Took">
             "0s"
-          <td class="warden-jobs-summary">
-          <td class="warden-jobs-num">
-          <td class="warden-manager-dim">
-          <td class="warden-jobs-links">
+          <td class="warden-jobs-summary" data-label="Summary">
+          <td class="warden-jobs-num" data-label="Cost">
+          <td class="warden-manager-dim" data-label="Account">
+          <td class="warden-jobs-links" data-label="Links">
         <tr>
-          <td data-hover-tip="L863880000" aria-description="L863880000">
+          <td data-label="When" data-hover-tip="L863880000" aria-description="L863880000">
             "2m ago"
-          <td>
+          <td data-label="Run">
             <span class="ui-pill ui-pill--ok" title="ok">
               "ok"
-          <td class="warden-jobs-num">
+          <td class="warden-jobs-num" data-label="Took">
             "0s"
-          <td class="warden-jobs-summary">
-          <td class="warden-jobs-num">
-          <td class="warden-manager-dim">
-          <td class="warden-jobs-links">
+          <td class="warden-jobs-summary" data-label="Summary">
+          <td class="warden-jobs-num" data-label="Cost">
+          <td class="warden-manager-dim" data-label="Account">
+          <td class="warden-jobs-links" data-label="Links">
         <tr>
-          <td data-hover-tip="L863820000" aria-description="L863820000">
+          <td data-label="When" data-hover-tip="L863820000" aria-description="L863820000">
             "3m ago"
-          <td>
+          <td data-label="Run">
             <span class="ui-pill ui-pill--ok" title="ok">
               "ok"
-          <td class="warden-jobs-num">
+          <td class="warden-jobs-num" data-label="Took">
             "0s"
-          <td class="warden-jobs-summary">
-          <td class="warden-jobs-num">
-          <td class="warden-manager-dim">
-          <td class="warden-jobs-links">
-openWarden kanban
+          <td class="warden-jobs-summary" data-label="Summary">
+          <td class="warden-jobs-num" data-label="Cost">
+          <td class="warden-manager-dim" data-label="Account">
+          <td class="warden-jobs-links" data-label="Links">
+openDestination kanban
 onReviewUpdate
 revealBlock blk-1 {"source":"jobs"}
 onEdit
@@ -168,41 +168,41 @@ loadRuns j1 before=- limit=50
             "Links"
       <tbody>
         <tr>
-          <td data-hover-tip="L863940000" aria-description="L863940000">
+          <td data-label="When" data-hover-tip="L863940000" aria-description="L863940000">
             "1m ago"
-          <td>
+          <td data-label="Run">
             <span class="ui-pill ui-pill--ok" title="ok">
               "ok"
-          <td class="warden-jobs-num">
+          <td class="warden-jobs-num" data-label="Took">
             "0s"
-          <td class="warden-jobs-summary">
-          <td class="warden-jobs-num">
-          <td class="warden-manager-dim">
-          <td class="warden-jobs-links">
+          <td class="warden-jobs-summary" data-label="Summary">
+          <td class="warden-jobs-num" data-label="Cost">
+          <td class="warden-manager-dim" data-label="Account">
+          <td class="warden-jobs-links" data-label="Links">
         <tr>
-          <td data-hover-tip="L863880000" aria-description="L863880000">
+          <td data-label="When" data-hover-tip="L863880000" aria-description="L863880000">
             "2m ago"
-          <td>
+          <td data-label="Run">
             <span class="ui-pill ui-pill--ok" title="ok">
               "ok"
-          <td class="warden-jobs-num">
+          <td class="warden-jobs-num" data-label="Took">
             "0s"
-          <td class="warden-jobs-summary">
-          <td class="warden-jobs-num">
-          <td class="warden-manager-dim">
-          <td class="warden-jobs-links">
+          <td class="warden-jobs-summary" data-label="Summary">
+          <td class="warden-jobs-num" data-label="Cost">
+          <td class="warden-manager-dim" data-label="Account">
+          <td class="warden-jobs-links" data-label="Links">
         <tr>
-          <td data-hover-tip="L863820000" aria-description="L863820000">
+          <td data-label="When" data-hover-tip="L863820000" aria-description="L863820000">
             "3m ago"
-          <td>
+          <td data-label="Run">
             <span class="ui-pill ui-pill--ok" title="ok">
               "ok"
-          <td class="warden-jobs-num">
+          <td class="warden-jobs-num" data-label="Took">
             "0s"
-          <td class="warden-jobs-summary">
-          <td class="warden-jobs-num">
-          <td class="warden-manager-dim">
-          <td class="warden-jobs-links">
+          <td class="warden-jobs-summary" data-label="Summary">
+          <td class="warden-jobs-num" data-label="Cost">
+          <td class="warden-manager-dim" data-label="Account">
+          <td class="warden-jobs-links" data-label="Links">
 onReviewUpdate
 loadRuns j1 before=- limit=50
 -- incident without a task, no update
@@ -261,38 +261,38 @@ loadRuns j1 before=- limit=50
             "Links"
       <tbody>
         <tr>
-          <td data-hover-tip="L863940000" aria-description="L863940000">
+          <td data-label="When" data-hover-tip="L863940000" aria-description="L863940000">
             "1m ago"
-          <td>
+          <td data-label="Run">
             <span class="ui-pill ui-pill--ok" title="ok">
               "ok"
-          <td class="warden-jobs-num">
+          <td class="warden-jobs-num" data-label="Took">
             "0s"
-          <td class="warden-jobs-summary">
-          <td class="warden-jobs-num">
-          <td class="warden-manager-dim">
-          <td class="warden-jobs-links">
+          <td class="warden-jobs-summary" data-label="Summary">
+          <td class="warden-jobs-num" data-label="Cost">
+          <td class="warden-manager-dim" data-label="Account">
+          <td class="warden-jobs-links" data-label="Links">
         <tr>
-          <td data-hover-tip="L863880000" aria-description="L863880000">
+          <td data-label="When" data-hover-tip="L863880000" aria-description="L863880000">
             "2m ago"
-          <td>
+          <td data-label="Run">
             <span class="ui-pill ui-pill--ok" title="ok">
               "ok"
-          <td class="warden-jobs-num">
+          <td class="warden-jobs-num" data-label="Took">
             "0s"
-          <td class="warden-jobs-summary">
-          <td class="warden-jobs-num">
-          <td class="warden-manager-dim">
-          <td class="warden-jobs-links">
+          <td class="warden-jobs-summary" data-label="Summary">
+          <td class="warden-jobs-num" data-label="Cost">
+          <td class="warden-manager-dim" data-label="Account">
+          <td class="warden-jobs-links" data-label="Links">
         <tr>
-          <td data-hover-tip="L863820000" aria-description="L863820000">
+          <td data-label="When" data-hover-tip="L863820000" aria-description="L863820000">
             "3m ago"
-          <td>
+          <td data-label="Run">
             <span class="ui-pill ui-pill--ok" title="ok">
               "ok"
-          <td class="warden-jobs-num">
+          <td class="warden-jobs-num" data-label="Took">
             "0s"
-          <td class="warden-jobs-summary">
-          <td class="warden-jobs-num">
-          <td class="warden-manager-dim">
-          <td class="warden-jobs-links">
+          <td class="warden-jobs-summary" data-label="Summary">
+          <td class="warden-jobs-num" data-label="Cost">
+          <td class="warden-manager-dim" data-label="Account">
+          <td class="warden-jobs-links" data-label="Links">

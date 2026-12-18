@@ -37,7 +37,6 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/view/warden/open-warden", () => ({ openWarden: () => Promise.resolve() }));
 
 import { DroneViewModel } from "./drone-model";
 import { DroneView } from "./drone-view";
@@ -91,7 +90,7 @@ beforeEach(() => {
     rpc.templates.mockResolvedValue({ templates: [briefing, triage, asks, upgrade] });
     rpc.makeDrone.mockResolvedValue({ drone: { id: "d-new", name: "Daily briefing" } });
     rpc.getDrone.mockImplementation(async ({ id }: { id: string }) => drone(id, "Opened"));
-    model = new DroneViewModel({ blockId: "drone-landing-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-landing-block", meta: () => ({ "drone:section": "drones" }) } as any);
 });
 
 afterEach(() => {

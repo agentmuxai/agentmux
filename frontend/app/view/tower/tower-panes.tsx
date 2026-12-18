@@ -18,6 +18,7 @@ import { ProcessName } from "./tower-process-name";
 import { formatMem, processDetail } from "./tower-util";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { resolvePaneTabView } from "@/app/store/pane-tab-registry";
 
 type Cpu = (f: number | undefined) => string;
 
@@ -32,7 +33,6 @@ const VIEW_KEYS = new Set([
     "swarm",
     "tower",
     "settings",
-    "warden",
     "history",
     "audit",
     "memory",
@@ -42,8 +42,10 @@ const VIEW_KEYS = new Set([
 ]);
 
 export function viewName(view: string): string {
-    if (VIEW_KEYS.has(view)) return t(`tower.panes.view.${view}`);
-    return view ? view.charAt(0).toUpperCase() + view.slice(1) : t("tower.panes.view.pane");
+    // A view's former ids (workflows, warden, media, ...) read as the pane they are now.
+    const canonical = resolvePaneTabView(view);
+    if (VIEW_KEYS.has(canonical)) return t(`tower.panes.view.${canonical}`);
+    return canonical ? canonical.charAt(0).toUpperCase() + canonical.slice(1) : t("tower.panes.view.pane");
 }
 
 /** A pane's name in its row: its title, else what kind of pane it is. */

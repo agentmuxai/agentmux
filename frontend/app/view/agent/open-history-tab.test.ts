@@ -97,11 +97,11 @@ describe("openOrFocusHistoryTab concurrency (reagent P2 / codex P2 on PR #2539)"
         });
     });
 
-    it("from a pane that isn't the agent's own (Warden, the picker), the tab reads through itself", async () => {
-        getObjectValue.mockReturnValue({ meta: { view: "warden" } });
+    it("from a pane that isn't the agent's own (Drone, the picker), the tab reads through itself", async () => {
+        getObjectValue.mockReturnValue({ meta: { view: "drone" } });
         openBlockInStack.mockResolvedValue("history-block-1");
-        await openOrFocusHistoryTab({ currentBlockId: "warden-block", agentId: "agent-1", provider: "claude", agentName: "Ann" });
-        expect(openBlockInStack).toHaveBeenCalledWith(expect.anything(), { blockId: "warden-block" }, "agent", {
+        await openOrFocusHistoryTab({ currentBlockId: "drone-block", agentId: "agent-1", provider: "claude", agentName: "Ann" });
+        expect(openBlockInStack).toHaveBeenCalledWith(expect.anything(), { blockId: "drone-block" }, "agent", {
             view: "agent",
             agentId: "agent-1",
             "agent:historyTabFor": "agent-1",
@@ -111,12 +111,12 @@ describe("openOrFocusHistoryTab concurrency (reagent P2 / codex P2 on PR #2539)"
     });
 
     it("an agent on a harness AgentMux no longer offers still reads its history with the translator it was written for", async () => {
-        getObjectValue.mockReturnValue({ meta: { view: "warden" } });
+        getObjectValue.mockReturnValue({ meta: { view: "drone" } });
         openBlockInStack.mockResolvedValue("history-block-1");
-        await openOrFocusHistoryTab({ currentBlockId: "warden-block", agentId: "agent-1", provider: "antigravity", agentName: "Ann" });
+        await openOrFocusHistoryTab({ currentBlockId: "drone-block", agentId: "agent-1", provider: "antigravity", agentName: "Ann" });
         expect(openBlockInStack).toHaveBeenCalledWith(
             expect.anything(),
-            { blockId: "warden-block" },
+            { blockId: "drone-block" },
             "agent",
             expect.objectContaining({ agentOutputFormat: "agy-stream-json" })
         );

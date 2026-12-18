@@ -16,10 +16,11 @@
  *   - visible          — whether the search bar is shown
  *   - setVisible       — toggle the bar (Setter so the Ctrl+F handler
  *                        can use functional updaters)
- *   - matches          — current matched node IDs, in document order
- *   - currentIndex     — 0-based index into matches; -1 when none
- *   - matchCount       — derived: matches().length
- *   - highlightId      — derived: matches[currentIndex] or null
+ *   - matches          — current matched row IDs, once per row, in document order
+ *   - currentIndex     — 0-based index of the current occurrence across those rows; -1 when none
+ *   - matchCount       — derived: total occurrences in the matched rows
+ *   - highlightId      — the row of the current occurrence, or null
+ *   - currentOffset    — the current occurrence's 0-based offset within its row; -1 when none
  *   - matchSet         — the matches as a Set, for a row to ask "am I one?" (search/search-paint.ts)
  *   - searched         — the query (lower case) whose matches are showing; "" when there is none
  *   - text             — what is typed in the bar, as typed; undefined until something is typed or the bar is brought
@@ -38,7 +39,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor, type Setter } from "solid-js";
 import type { DocumentNode } from "../../../agent-model/types";
 import { registerSearchForReload, takeStoredSearch, type StoredSearch } from "../search/search-reload";
-import { createTranscriptIndex, firstMatchFrom, type PassClock } from "../search/transcript-index";
+import { createTranscriptIndex, firstMatchFrom, type PassClock, type SearchMatch } from "../search/transcript-index";
 
 /** Typing pauses this long before a pass runs. */
 export const SEARCH_DEBOUNCE_MS = 120;
@@ -59,11 +60,10 @@ export interface UseInSessionSearchOptions {
      */
     document: Accessor<DocumentNode[]>;
     /**
-     * Called with the matched node id when the user navigates to a
-     * result (initial match, next, prev). Optional — search can
-     * function without a scroll target.
+     * Called with the matched node id and the occurrence's offset within that row when the user navigates to a
+     * result (initial match, next, prev). Optional — search can function without a scroll target.
      */
-    jumpTo?: (nodeId: string) => void;
+    jumpTo?: (nodeId: string, occurrence: number) => void;
     /** Called when the search ends (the bar closes), after its matches are cleared. */
     onClose?: () => void;
     /** True while the pane is still bringing its history in. A restored bar keeps its saved current match until that
@@ -84,6 +84,8 @@ export interface UseInSessionSearch {
     currentIndex: Accessor<number>;
     matchCount: Accessor<number>;
     highlightId: Accessor<string | null>;
+    /** The current occurrence's 0-based offset within its row; -1 when none. */
+    currentOffset: Accessor<number>;
     matchSet: Accessor<ReadonlySet<string>>;
     searched: Accessor<string>;
     /** What is typed in the bar, as typed; undefined for a bar nobody has typed in or brought back (it takes the caret). */
@@ -105,32 +107,73 @@ export interface UseInSessionSearch {
 interface SearchView {
     visible: Accessor<boolean>;
     highlightId: Accessor<string | null>;
-    setMatches: Setter<string[]>;
+    hits: Accessor<SearchMatch[]>;
+    currentIndex: Accessor<number>;
+    setHits: Setter<SearchMatch[]>;
     setCurrentIndex: Setter<number>;
     setSearching: Setter<boolean>;
     setSearched: Setter<string>;
     setText: Setter<string | undefined>;
 }
 
-/** Take a pass's matches in: keep the current one by id while it still matches, else pick a start; move the view only for a typed query. */
+/** Where an occurrence index lands among the matched rows: the row's place and the occurrence's offset in it. */
+function locateOccurrence(rows: readonly SearchMatch[], index: number): { row: number; offset: number } | null {
+    if (index < 0) return null;
+    let start = 0;
+    for (let row = 0; row < rows.length; row++) {
+        const end = start + rows[row].count;
+        if (index < end) return { row, offset: index - start };
+        start = end;
+    }
+    return null;
+}
+
+/** The occurrence index of the first occurrence in `row`. */
+function occurrenceStart(rows: readonly SearchMatch[], row: number): number {
+    let start = 0;
+    for (let i = 0; i < row && i < rows.length; i++) start += rows[i].count;
+    return start;
+}
+
+/** The derived match state: row ids once per row, total occurrences, the current row and offset, and the row set. */
+function createSearchMatchState(hits: Accessor<SearchMatch[]>, currentIndex: Accessor<number>) {
+    const matches = createMemo<string[]>(() => hits().map((m) => m.id));
+    const matchCount = createMemo(() => hits().reduce((total, m) => total + m.count, 0));
+    const current = createMemo(() => locateOccurrence(hits(), currentIndex()));
+    const highlightId = createMemo<string | null>(() => {
+        const rows = hits();
+        const at = current();
+        return at ? rows[at.row].id : null;
+    });
+    const currentOffset = createMemo(() => current()?.offset ?? -1);
+    const matchSet = createMemo<ReadonlySet<string>>(() => new Set(matches()));
+    return { matches, matchCount, highlightId, currentOffset, matchSet };
+}
+
+/** Take a pass's matches in: keep the current row while it still matches, else pick a start; move the view only for a typed query. */
 function applyFound(
     opts: UseInSessionSearchOptions,
     view: SearchView,
-    found: string[],
+    found: SearchMatch[],
     typed: boolean,
     nodes: readonly DocumentNode[]
 ): void {
     const held = view.highlightId();
-    view.setMatches(found);
+    const before = view.hits();
+    const at = locateOccurrence(before, view.currentIndex());
+    const heldOffset = held !== null && at !== null && before[at.row].id === held ? at.offset : 0;
+    view.setHits(found);
     if (found.length === 0) {
         view.setCurrentIndex(-1);
         opts.onNoMatch?.();
         return;
     }
-    // The current match is held by id: rows added before it, or the query growing, leave it where it is.
-    const keep = held === null ? -1 : found.indexOf(held);
+    // The current row is held by id: rows added before it, or the query growing, leave it where it is; its
+    // occurrence stays where it was in that row when the row still has that many.
+    const keep = held === null ? -1 : found.findIndex((m) => m.id === held);
     if (keep >= 0) {
-        view.setCurrentIndex(keep);
+        const offset = Math.min(heldOffset, found[keep].count - 1);
+        view.setCurrentIndex(occurrenceStart(found, keep) + offset);
         return;
     }
     // A refresh of a growing transcript never moves the view, and never marks a row it did not move to: with no
@@ -144,22 +187,22 @@ function applyFound(
         top === null
             ? 0
             : firstMatchFrom(
-                  found,
+                  found.map((m) => m.id),
                   nodes.map((n) => n.id),
                   top
               );
-    view.setCurrentIndex(start);
-    opts.jumpTo?.(found[start]);
+    view.setCurrentIndex(occurrenceStart(found, start));
+    opts.jumpTo?.(found[start].id, 0);
 }
 
 /**
  * One try at the match a brought-back bar had: it becomes current when this pass has it. Kept for the next pass while
  * the pane is still bringing its history in (the row may be in rows that have not arrived), spent otherwise.
  */
-function takeSeed(view: SearchView, found: string[], seed: string, restoring: boolean): string | null {
-    const at = found.indexOf(seed);
-    if (at >= 0) {
-        view.setCurrentIndex(at);
+function takeSeed(view: SearchView, found: SearchMatch[], seed: string, restoring: boolean): string | null {
+    const row = found.findIndex((m) => m.id === seed);
+    if (row >= 0) {
+        view.setCurrentIndex(occurrenceStart(found, row));
         return null;
     }
     return restoring ? seed : null;
@@ -197,7 +240,7 @@ function refreshWhileGrowing(
 
 /** The debounced, sliced, cancellable passes over the transcript, and the refresh while it grows. */
 function createSearchPasses(opts: UseInSessionSearchOptions, view: SearchView) {
-    const { visible, highlightId, setMatches, setCurrentIndex, setSearching, setSearched, setText } = view;
+    const { visible, highlightId, setHits, setCurrentIndex, setSearching, setSearched, setText } = view;
     const index = createTranscriptIndex(opts.clock);
     /** The query as searched (lower case); empty when there is none. */
     let query = "";
@@ -301,22 +344,14 @@ export function useInSessionSearch(opts: UseInSessionSearchOptions): UseInSessio
     // A bar that a recycle wrote down comes back open, as it was (search/search-reload.ts).
     const restored: StoredSearch | undefined = opts.blockId ? takeStoredSearch(opts.blockId) : undefined;
     const [visible, setVisible] = createSignal(restored !== undefined);
-    const [matches, setMatches] = createSignal<string[]>([]);
+    const [hits, setHits] = createSignal<SearchMatch[]>([]);
     const [currentIndex, setCurrentIndex] = createSignal(-1);
     const [searching, setSearching] = createSignal(false);
     const [searched, setSearched] = createSignal("");
     const [text, setText] = createSignal<string | undefined>(restored?.text);
     const [dim, setDim] = createSignal(restored?.dim ?? true);
 
-    const matchCount = createMemo(() => matches().length);
-
-    const highlightId = createMemo<string | null>(() => {
-        const m = matches();
-        const idx = currentIndex();
-        return idx >= 0 && idx < m.length ? m[idx] : null;
-    });
-
-    const matchSet = createMemo<ReadonlySet<string>>(() => new Set(matches()));
+    const { matches, matchCount, highlightId, currentOffset, matchSet } = createSearchMatchState(hits, currentIndex);
 
     // Whether the current row's match is out of sight; a new current row starts clear, and its row says if it is not.
     const [unseen, setUnseen] = createSignal(false);
@@ -328,7 +363,9 @@ export function useInSessionSearch(opts: UseInSessionSearchOptions): UseInSessio
     const { performSearch, restore, flushTyping, stop, clearIndex, dropSeed } = createSearchPasses(opts, {
         visible,
         highlightId,
-        setMatches,
+        hits,
+        currentIndex,
+        setHits,
         setCurrentIndex,
         setSearching,
         setSearched,
@@ -345,31 +382,36 @@ export function useInSessionSearch(opts: UseInSessionSearchOptions): UseInSessio
         );
     }
 
+    /** Jump to the row holding occurrence `index`, carrying the occurrence's offset inside that row. */
+    const goToOccurrence = (index: number) => {
+        const rows = hits();
+        const at = locateOccurrence(rows, index);
+        if (!at) return;
+        setCurrentIndex(index);
+        opts.jumpTo?.(rows[at.row].id, at.offset);
+    };
+
     const next = () => {
         if (flushTyping()) return;
         dropSeed();
-        const m = matches();
-        if (m.length === 0) return;
-        const n = (currentIndex() + 1) % m.length;
-        setCurrentIndex(n);
-        opts.jumpTo?.(m[n]);
+        const total = matchCount();
+        if (total === 0) return;
+        goToOccurrence((currentIndex() + 1) % total);
     };
 
     const prev = () => {
         if (flushTyping()) return;
         dropSeed();
-        const m = matches();
-        if (m.length === 0) return;
-        const p = currentIndex() < 0 ? m.length - 1 : (currentIndex() - 1 + m.length) % m.length;
-        setCurrentIndex(p);
-        opts.jumpTo?.(m[p]);
+        const total = matchCount();
+        if (total === 0) return;
+        goToOccurrence(currentIndex() < 0 ? total - 1 : (currentIndex() - 1 + total) % total);
     };
 
     const close = () => {
         stop();
         clearIndex();
         setVisible(false);
-        setMatches([]);
+        setHits([]);
         setCurrentIndex(-1);
         opts.onClose?.();
     };
@@ -381,6 +423,7 @@ export function useInSessionSearch(opts: UseInSessionSearchOptions): UseInSessio
         currentIndex,
         matchCount,
         highlightId,
+        currentOffset,
         matchSet,
         searched,
         text,

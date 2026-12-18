@@ -307,6 +307,7 @@ import type { CommandNativeMemoryReleaseData } from "@/types/rpc/CommandNativeMe
 import type { CommandNativeMemoryRevertData } from "@/types/rpc/CommandNativeMemoryRevertData";
 import type { CommandNativeMemoryWriteFileData } from "@/types/rpc/CommandNativeMemoryWriteFileData";
 import type { CommandNextPromptSuggestionData } from "@/types/rpc/CommandNextPromptSuggestionData";
+import type { CommandNoticeSetData } from "@/types/rpc/CommandNoticeSetData";
 import type { CommandNotificationsListData } from "@/types/rpc/CommandNotificationsListData";
 import type { CommandNotificationsMarkReadData } from "@/types/rpc/CommandNotificationsMarkReadData";
 import type { CommandNotificationsRemoveData } from "@/types/rpc/CommandNotificationsRemoveData";
@@ -604,6 +605,8 @@ import type { NativeMemoryReadFileResult } from "@/types/rpc/NativeMemoryReadFil
 import type { NativeMemoryReleaseResult } from "@/types/rpc/NativeMemoryReleaseResult";
 import type { NativeMemoryRevertResult } from "@/types/rpc/NativeMemoryRevertResult";
 import type { NextPromptSuggestionResult } from "@/types/rpc/NextPromptSuggestionResult";
+import type { NoticeSetResult } from "@/types/rpc/NoticeSetResult";
+import type { NoticesResult } from "@/types/rpc/NoticesResult";
 import type { NotificationRow } from "@/types/rpc/NotificationRow";
 import type { NotificationsListResult } from "@/types/rpc/NotificationsListResult";
 import type { NotificationsUnread } from "@/types/rpc/NotificationsUnread";
@@ -4074,5 +4077,17 @@ export const GeneratedApi = {
   // command "notifications.clear"
   NotificationsClearCommand(client: RpcClient, opts?: RpcOpts): Promise<NotificationsUnread> {
     return client.rpcCall("notifications.clear", {}, opts);
+  },
+  // command "notifications.notices"
+  NotificationsNoticesCommand(client: RpcClient, opts?: RpcOpts): Promise<NoticesResult> {
+    return client.rpcCall("notifications.notices", {}, opts);
+  },
+  // command "notifications.notice_set"
+  NotificationsNoticeSetCommand(
+    client: RpcClient,
+    data: CommandNoticeSetData,
+    opts?: RpcOpts
+  ): Promise<NoticeSetResult> {
+    return client.rpcCall("notifications.notice_set", data, opts);
   },
 };

@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-bashwrap"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-cef"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-common"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "base64 0.22.1",
@@ -211,8 +211,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentmux-keysvc"
+version = "0.60.84"
+dependencies = [
+ "agentmux-common",
+ "tempfile",
+ "windows-service",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "agentmux-lan-firewall"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "windows 0.61.3",
@@ -220,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-launcher"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "agentmux-lan-firewall",
@@ -253,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-mcp"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "anyhow",
@@ -278,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-procstats"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "libc",
@@ -287,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-remote"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -297,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-srv"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "agentmux-lan-firewall",
@@ -361,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-srv-core"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -463,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-tmux-testkit"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "portable-pty",
  "tempfile",
@@ -3434,7 +3444,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "jekt-core"
 version = "0.0.0"
-source = "git+https://github.com/agentmuxai/jekt?rev=d3f9ad450c08bc54849a2004b9a316a96e5c9d15#d3f9ad450c08bc54849a2004b9a316a96e5c9d15"
+source = "git+https://github.com/agentmuxai/jekt?rev=963babd833cda27275ae9d1a9b5a694b78af971b#963babd833cda27275ae9d1a9b5a694b78af971b"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",

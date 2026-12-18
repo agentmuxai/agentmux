@@ -140,6 +140,7 @@ mod tests {
             json!({ "action": "open", "link": "agentmux://settings/recording" }),
             json!({ "action": "open", "view": "settings", "place": "recording" }),
             json!({ "action": "open", "view": "vault" }),
+            json!({ "action": "open", "view": "drone", "place": "job/job-1" }),
             json!({ "action": "open", "view": "editor", "place": "C:/w/a.md" }),
         ] {
             assert_eq!(route(&args).unwrap().0[0].tool, "OpenLink", "{args}");
@@ -167,6 +168,7 @@ mod tests {
         assert_eq!(link_of(&json!({ "link": " agentmux://help " })).unwrap(), "agentmux://help");
         assert_eq!(link_of(&json!({ "view": "settings", "place": "recording", "anchor": "recording.engine" })).unwrap(), "agentmux://settings/recording#recording.engine");
         assert_eq!(link_of(&json!({ "view": "kanban", "place": "task/48139" })).unwrap(), "agentmux://kanban/task/48139");
+        assert_eq!(link_of(&json!({ "view": "drone", "place": "job/job-1" })).unwrap(), "agentmux://drone/job/job-1");
         // Parameters in the registry's order whatever order they came in; a number is written as its digits.
         assert_eq!(link_of(&json!({ "view": "editor", "place": "/w/a.md", "params": { "offset": 4, "line": 2 } })).unwrap(), "agentmux://editor/%2Fw%2Fa.md?line=2&offset=4");
         assert!(link_of(&json!({})).is_err());

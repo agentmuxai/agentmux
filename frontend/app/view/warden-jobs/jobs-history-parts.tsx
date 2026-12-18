@@ -12,7 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import { openLink } from "@/app/store/global";
 import { revealBlock } from "@/app/util/reveal-block";
 import { openDroneGraph } from "@/app/view/drone/open-drone";
-import { openWarden } from "@/app/view/warden/open-warden";
+import { openDestination } from "@/app/deeplinks/open";
 import { vaultAvailable, vaultEntries } from "@/app/view/vault/vault-store";
 import type { JobRunRow } from "@/types/rpc/JobRunRow";
 import { formatDurationShort, formatTimeAgo } from "@/util/format-time";
@@ -55,13 +55,13 @@ function RunRow(props: { run: JobRunRow; now: number }): JSX.Element {
     const transcript = () => transcriptBlock(r());
     return (
         <tr data-failed={r().failed ? "true" : undefined}>
-            <td {...tip(new Date(when()).toLocaleString())}>
+            <td data-label={t("jobs.history.colWhen")} {...tip(new Date(when()).toLocaleString())}>
                 {formatTimeAgo(when(), props.now)}
                 <Show when={r().trigger !== "schedule"}>
                     <span class="warden-manager-dim"> · {r().trigger === "manual" ? t("jobs.history.runNow") : r().trigger.replace("_", "-")}</span>
                 </Show>
             </td>
-            <td>
+            <td data-label={t("jobs.history.colRun")}>
                 <Pill tone={badge().tone} title={badge().detail}>
                     {badge().label}
                 </Pill>
@@ -72,11 +72,11 @@ function RunRow(props: { run: JobRunRow; now: number }): JSX.Element {
                     <span class="warden-manager-dim"> ×{r().skip_count}</span>
                 </Show>
             </td>
-            <td class="warden-jobs-num">{duration()}</td>
-            <td class="warden-jobs-summary">{r().summary}</td>
-            <td class="warden-jobs-num">{cost()}</td>
-            <td class="warden-manager-dim">{r().account_id || r().provider}</td>
-            <td class="warden-jobs-links">
+            <td class="warden-jobs-num" data-label={t("jobs.history.colTook")}>{duration()}</td>
+            <td class="warden-jobs-summary" data-label={t("jobs.history.colSummary")}>{r().summary}</td>
+            <td class="warden-jobs-num" data-label={t("jobs.history.colCost")}>{cost()}</td>
+            <td class="warden-manager-dim" data-label={t("jobs.history.colAccount")}>{r().account_id || r().provider}</td>
+            <td class="warden-jobs-links" data-label={t("jobs.history.colLinks")}>
                 <Show when={transcript()}>
                     {(b) => (
                         <Button density="compact" tone="quiet" icon="message" onClick={() => void revealBlock(b(), { source: "jobs" })}>
@@ -86,7 +86,7 @@ function RunRow(props: { run: JobRunRow; now: number }): JSX.Element {
                 </Show>
                 <Show when={kanbanTask(r())}>
                     {(task) => (
-                        <Button density="compact" tone="quiet" icon="table-columns" title={t("jobs.history.incidentTip")} onClick={() => void openWarden("kanban")}>
+                        <Button density="compact" tone="quiet" icon="table-columns" title={t("jobs.history.incidentTip")} onClick={() => void openDestination({ view: "kanban" }, { source: { kind: "person", via: "click" } })}>
                             {t("jobs.history.kanban", { num: task().num })}
                         </Button>
                     )}
@@ -112,7 +112,7 @@ function IncidentButton(props: { num: number; failures: number }): JSX.Element {
             tone="quiet"
             icon="table-columns"
             title={t("jobs.history.failingTip")}
-            onClick={() => void openWarden("kanban")}
+            onClick={() => void openDestination({ view: "kanban" }, { source: { kind: "person", via: "click" } })}
         >
             {t("jobs.history.failing", { num: props.num, failures: props.failures })}
         </Button>

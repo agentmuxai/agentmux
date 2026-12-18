@@ -31,8 +31,8 @@ vi.mock("@/app/store/global", () => ({ openLink: (url: string) => (h.log.push(`o
 vi.mock("@/app/util/reveal-block", () => ({
     revealBlock: (id: string, opts: unknown) => (h.log.push(`revealBlock ${id} ${JSON.stringify(opts)}`), Promise.resolve()),
 }));
-vi.mock("@/app/view/warden/open-warden", () => ({
-    openWarden: (section: string) => (h.log.push(`openWarden ${section}`), Promise.resolve()),
+vi.mock("@/app/deeplinks/open", () => ({
+    openDestination: (dest: { view: string }) => (h.log.push(`openDestination ${dest.view}`), Promise.resolve({ outcome: "opened" })),
 }));
 vi.mock("@/app/view/vault/vault-store", () => ({
     vaultAvailable: () => h.vaultOn,

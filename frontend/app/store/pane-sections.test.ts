@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SETTINGS_SECTIONS } from "@/app/view/settings/settings-model";
 import { CONNECTORS_SECTIONS, MEMORY_SECTIONS } from "@/app/store/section-panes";
-import { WARDEN_SECTIONS } from "@/app/view/warden/warden-model";
+import { DRONE_SECTIONS } from "@/app/view/drone/drone-sections";
 import { VAULT_SECTIONS } from "@/app/view/vault/vault-kinds";
 import { AUDIT_SECTIONS } from "@/app/view/audit/audit-sections";
 import { SWARM_SECTIONS } from "@/app/view/swarm/swarm-section";
@@ -44,8 +44,19 @@ const BOARD: PaneSections<"todo" | "done"> = {
 let unregister: () => void = () => {};
 const unregisterReal: (() => void)[] = [];
 beforeAll(() => {
-    // Warden, the Vault and the Swarm, as their manifests declare their sections.
-    for (const [view, sections] of [["warden", WARDEN_SECTIONS], ["vault", VAULT_SECTIONS], ["swarm", SWARM_SECTIONS], ["audit", AUDIT_SECTIONS]] as const) {
+    // Drone (which keeps Warden as an alias), the Vault and the Swarm, as their manifests declare their sections.
+    unregisterReal.push(
+        registerPaneTab({
+            apiVersion: 1,
+            view: "drone",
+            aliases: ["workflows", "warden"],
+            label: "Drone",
+            icon: "x",
+            sections: DRONE_SECTIONS,
+            create: () => ({ component: () => null }),
+        })
+    );
+    for (const [view, sections] of [["vault", VAULT_SECTIONS], ["swarm", SWARM_SECTIONS], ["audit", AUDIT_SECTIONS]] as const) {
         unregisterReal.push(registerPaneTab({ apiVersion: 1, view, label: view, icon: "x", sections, create: () => ({ component: () => null }) }));
     }
     unregister = registerPaneTab({
@@ -65,7 +76,7 @@ afterAll(() => {
 
 describe("pane sections", () => {
     it("keeps the selected section under <view>:section, falling back to the default", () => {
-        expect(sectionKeyOf("warden")).toBe("warden:section");
+        expect(sectionKeyOf("drone")).toBe("drone:section");
         expect(sectionOf(BOARD, "test-board", { "test-board:section": "done" })).toBe("done");
         expect(sectionOf(BOARD, "test-board", { "test-board:section": "nope" })).toBe("todo");
         expect(sectionOf(BOARD, "test-board", { "other:section": "done" })).toBe("todo");
@@ -108,7 +119,8 @@ describe("pane sections", () => {
         expect(movedSection("warden", "history")).toEqual({ view: "audit", section: "conversations" });
         expect(movedSection("warden", "audit")).toEqual({ view: "audit" });
         expect(movedSection("warden", "host")).toEqual({ view: "swarm" });
-        expect(movedSection("warden", "jobs")).toBeNull();
+        // The Jobs pane is the Drone pane's Jobs section now.
+        expect(movedSection("warden", "jobs")).toEqual({ view: "drone" });
         expect(movedSection("swarm", "broadcast")).toBeNull();
         // The Vault's own section carries over under the key the Vault pane reads.
         expect(movedMeta({ view: "warden", "warden:section": "vault", "vault:section": "cards" })).toEqual({
@@ -123,8 +135,18 @@ describe("pane sections", () => {
             view: "kanban",
             "kanban:lanes": true,
         });
-        const same = { view: "warden", "warden:section": "jobs" };
-        expect(movedMeta(same)).toBe(same);
+        expect(movedMeta({ view: "warden", "warden:section": "jobs", "term:zoom": 1.2 })).toEqual({
+            view: "drone",
+            "drone:section": "jobs",
+            "term:zoom": 1.2,
+        });
+        // A bare Warden pane (and a warden section it no longer knows) is the Drone pane on Jobs.
+        expect(movedMeta({ view: "warden" })).toEqual({ view: "drone", "drone:section": "jobs" });
+        expect(movedMeta({ view: "warden", "warden:section": "nope", "term:zoom": 1.2 })).toEqual({
+            view: "drone",
+            "drone:section": "jobs",
+            "term:zoom": 1.2,
+        });
         expect(movedMeta(undefined)).toBeUndefined();
         const broadcast = { view: "swarm", "swarm:section": "broadcast" };
         expect(movedMeta(broadcast)).toBe(broadcast);
@@ -136,7 +158,8 @@ describe("pane sections", () => {
         expect(sectionProblem("swarm", "kanban")).toBeNull();
         expect(sectionProblem("warden", "vault/cards")).toBeNull();
         expect(sectionProblem("warden", "history")).toBeNull();
-        expect(sectionProblem("warden", "nope")).toMatch(/no "nope" section/);
+        expect(sectionProblem("warden", "jobs")).toBe(`"warden" is now the drone pane: use "view": "drone"`);
+        expect(sectionProblem("warden", "nope")).toBe(`"warden" is now the drone pane: use "view": "drone"`);
     });
 
     it("says where a retired section went, and opens the pane with no section", () => {
@@ -157,7 +180,7 @@ describe("pane sections", () => {
         const ids = (s: PaneSections) => s.items.map((i) => i.id);
         expect(sdk).toEqual({
             swarm: ids(SWARM_SECTIONS),
-            warden: ids(WARDEN_SECTIONS),
+            drone: ids(DRONE_SECTIONS),
             vault: ids(VAULT_SECTIONS),
             connectors: ids(CONNECTORS_SECTIONS),
             memory: ids(MEMORY_SECTIONS),

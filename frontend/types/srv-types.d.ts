@@ -1037,9 +1037,12 @@ declare global {
         "swarm:section"?: "supervisor" | "broadcast";
         /** The Swarm sections that are open, Broadcast and Supervise (swarm-section.ts). */
         "swarm:open"?: ("supervisor" | "broadcast")[];
-        "warden:section"?: "jobs";
+        /** The Drone pane's selected section: Jobs (its default) or Drones (the cards and builder). */
+        "drone:section"?: "jobs" | "drones";
         /** A saved drone to put on the canvas, set by a link from elsewhere (the Jobs tab's Open graph) and cleared once shown. Read by the Drone pane. */
         "drone:open"?: string | null;
+        /** One-shot job to open in the Drone pane's Jobs view, set by the builder's Open job and cleared once selected. */
+        "drone:job"?: string | null;
         /** A Kanban task to open in the drawer, set by a link from elsewhere (a Swarm row's task chip) and cleared once opened. Read by the Kanban pane. */
         "kanban:open"?: string | null;
         /** The Kanban pane shows one lane per repository. */
@@ -1356,6 +1359,9 @@ declare global {
         "notify:tooltones:flash"?: boolean;
         "notify:waiting:browser"?: boolean;
         "notify:waiting:toast"?: boolean;
+        "notify:history"?: boolean;
+        "notify:notices"?: boolean;
+        "notify:notices:toast"?: boolean;
         "dnd:enabled"?: boolean;
         "dnd:concurrency"?: number;
         "dnd:agentinserttoken"?: boolean;
