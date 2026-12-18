@@ -410,31 +410,10 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::cli_test_fixtures_tests::paths_in;
     use std::fs::{self, File};
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-
-    fn paths_in(root: &Path) -> DataPaths {
-        let version_dir = root
-            .join("channels")
-            .join("c")
-            .join("versions")
-            .join("1.0.0");
-        DataPaths {
-            home_dir: root.to_path_buf(),
-            instance_dir: root.join("channels").join("c"),
-            channel: "c".to_string(),
-            data_dir: version_dir.join("data"),
-            config_dir: root.join("channels").join("c").join("config"),
-            logs_dir: version_dir.join("logs"),
-            cef_cache_dir: version_dir.join("cef-cache"),
-            agents_dir: root.join("channels").join("c").join("agents"),
-            instance_runtime_dir: version_dir.join("runtime"),
-            shared_dir: root.join("shared"),
-            state_dir: root.join("shared"),
-            mode: agentmux_common::RuntimeMode::Portable,
-        }
-    }
 
     fn set_age(path: &Path, now: SystemTime, age: Duration) {
         let f = File::options().write(true).open(path).unwrap();
