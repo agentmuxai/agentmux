@@ -4,8 +4,7 @@
 //! The product name and the file version in a program's version resource.
 
 use agentmux_common::keysvc::version::Version;
-use std::ffi::c_void;
-use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
+use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 
 pub struct Info {
     pub product: String,
@@ -25,47 +24,47 @@ pub fn read(path: &str) -> Option<Info> {
     if size == 0 || size > 1 << 20 {
         return None;
     }
-    let mut block = vec![0u64; (size as usize).div_ceil(8)];
-    // SAFETY: `block` holds at least `size` bytes, as the call is told.
+    let mut block = vec![0u8; size as usize];
+    // SAFETY: `block` holds `size` bytes, as the call is told.
     if unsafe { GetFileVersionInfoW(name.as_ptr(), 0, size, block.as_mut_ptr().cast()) } == 0 {
         return None;
     }
-    let version = fixed_version(block.as_ptr().cast())?;
-    let product = product_name(block.as_ptr().cast()).unwrap_or_default();
+    let version = fixed_version(&block)?;
+    let product = product_name(&block).unwrap_or_default();
     Some(Info { product, version })
 }
 
-/// A value of the version block: the pointer and its length in units, valid while the block lives.
-fn query(block: *const c_void, sub_block: &str) -> Option<(*const c_void, u32)> {
+/// The bytes of the value `sub_block` names, taken from inside `block`: Windows answers with a pointer and a length, and
+/// the answer is used only if it lies wholly within the block. `unit` is the size of one unit of the length.
+fn query<'a>(block: &'a [u8], sub_block: &str, unit: usize) -> Option<&'a [u8]> {
     let sub = wide(sub_block);
-    let mut at: *mut c_void = std::ptr::null_mut();
+    let mut at: *mut core::ffi::c_void = std::ptr::null_mut();
     let mut len = 0u32;
-    // SAFETY: `block` is a version block from the caller; `sub` is NUL-terminated.
-    let ok = unsafe { VerQueryValueW(block, sub.as_ptr(), &mut at, &mut len) } != 0;
-    (ok && !at.is_null() && len > 0).then_some((at as *const c_void, len))
-}
-
-fn fixed_version(block: *const c_void) -> Option<Version> {
-    let (at, len) = query(block, "\\")?;
-    if (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>() {
+    // SAFETY: `block` is a version block Windows filled; `sub` is NUL-terminated; the pointer is only compared below.
+    let ok = unsafe { VerQueryValueW(block.as_ptr().cast(), sub.as_ptr(), &mut at, &mut len) } != 0;
+    if !ok || at.is_null() {
         return None;
     }
-    // SAFETY: Windows says `len` bytes of a fixed-info record start at `at`.
-    let info = unsafe { std::ptr::read_unaligned(at.cast::<VS_FIXEDFILEINFO>()) };
-    Some(Version([info.dwFileVersionMS >> 16, info.dwFileVersionMS & 0xffff, info.dwFileVersionLS >> 16, info.dwFileVersionLS & 0xffff]))
+    let start = (at as usize).checked_sub(block.as_ptr() as usize)?;
+    block.get(start..start.checked_add((len as usize).checked_mul(unit)?)?)
 }
 
-fn product_name(block: *const c_void) -> Option<String> {
-    let (table, len) = query(block, "\\VarFileInfo\\Translation")?;
-    if len < 4 {
-        return None;
-    }
-    // SAFETY: the translation table is at least one (language, code page) pair of two u16s.
-    let (language, code_page) = unsafe { (std::ptr::read_unaligned(table.cast::<u16>()), std::ptr::read_unaligned(table.cast::<u16>().add(1))) };
-    let (value, units) = query(block, &format!("\\StringFileInfo\\{language:04x}{code_page:04x}\\ProductName"))?;
-    // SAFETY: the value is `units` UTF-16 units, the last of them the NUL.
-    let text = unsafe { std::slice::from_raw_parts(value.cast::<u16>(), units as usize) };
-    Some(String::from_utf16_lossy(text).trim_end_matches('\0').to_string())
+fn le_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn fixed_version(block: &[u8]) -> Option<Version> {
+    let info = query(block, "\\", 1)?;
+    let (ms, ls) = (le_u32(info, 8)?, le_u32(info, 12)?);
+    Some(Version([ms >> 16, ms & 0xffff, ls >> 16, ls & 0xffff]))
+}
+
+fn product_name(block: &[u8]) -> Option<String> {
+    let table = query(block, "\\VarFileInfo\\Translation", 1)?;
+    let (language, code_page) = (u16::from_le_bytes(table.get(0..2)?.try_into().ok()?), u16::from_le_bytes(table.get(2..4)?.try_into().ok()?));
+    let value = query(block, &format!("\\StringFileInfo\\{language:04x}{code_page:04x}\\ProductName"), 2)?;
+    let units: Vec<u16> = value.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    Some(String::from_utf16_lossy(&units).trim_end_matches('\0').to_string())
 }
 
 #[cfg(test)]
