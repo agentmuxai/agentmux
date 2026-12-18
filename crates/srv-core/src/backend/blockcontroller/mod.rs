@@ -36,6 +36,7 @@ pub mod health;
 pub mod loop_stop;
 pub mod msp;
 mod msp_sandbox;
+mod msp_workspace_mcp;
 pub mod msp_protocol;
 pub mod msp_session;
 pub mod persistent;
