@@ -594,9 +594,9 @@ fn view_from_block(store: &Store, meta: &MetaMapType, ctx: &ExportContext, warni
                 config.insert("show_controls".into(), Value::Bool(shown));
             }
         }
-        "connectors" | "memory" | "warden" | "settings" | "vault" => {
+        "connectors" | "memory" | "drone" | "settings" | "vault" => {
             let own = meta_str(meta, &format!("{view_type}:section"));
-            if let Some(section) = own.or(if view_type == "warden" { Some("jobs") } else { None }) {
+            if let Some(section) = own {
                 config.insert("section".into(), Value::String(section.to_string()));
             }
         }
@@ -690,10 +690,10 @@ const PLAIN_VIEWS: &[&str] = &[
 /// The sections of the Audit pane, as `frontend/app/view/audit/audit-sections.ts` has them.
 const AUDIT_SECTIONS: &[&str] = &["events", "conversations", "typed", "storage"];
 
-/// The pane a Warden section opens now, or None when it is still Warden's own (Jobs). Host, no
-/// section and an unknown one open the Swarm, Warden's old default; sections with no pane of their
-/// own (LAN, Internet, Ambient) open the Audit. `frontend/app/store/pane-sections.ts` has the same
-/// table for panes opened in the app.
+/// The pane a Warden section opens now, or None when it is the Jobs pane (now the Drone pane's Jobs
+/// section). Host, no section and an unknown one open the Swarm, Warden's old default; sections
+/// with no pane of their own (LAN, Internet, Ambient) open the Audit.
+/// `frontend/app/store/pane-sections.ts` has the same table for panes opened in the app.
 fn warden_section_pane(section: Option<&str>) -> Option<&'static str> {
     match section.unwrap_or("") {
         "jobs" => None,
@@ -1154,9 +1154,9 @@ impl PlanBuilder<'_> {
                 }
                 self.summary.push(if pane == "connectors" { "Connectors" } else { "Mind" }.to_string());
             }
-            // Warden's sections that are panes of their own now are read through
-            // `warden_section_pane`; a file's `vault/<sub>` section keeps its sub.
-            "warden" | "settings" | "vault" => {
+            // Warden's old sections go through `warden_section_pane` (its Jobs is the Drone pane's Jobs);
+            // a file's `vault/<sub>` keeps its sub, and a Drone pane's file names its own section.
+            "warden" | "settings" | "vault" | "drone" => {
                 let section = cfg_str(view, "section");
                 let (pane, section, sub) = pane_section_for(kind, section);
                 meta.insert("view".into(), pane.into());
@@ -1205,8 +1205,11 @@ fn pane_section_for<'a>(kind: &'a str, section: Option<&'a str>) -> (&'a str, Op
                 Some((id, sub)) => (Some(id), Some(sub).filter(|s| !s.is_empty())),
                 None => (None, None),
             };
+            if id.is_none() || id == Some("jobs") {
+                return ("drone", Some("jobs"), None);
+            }
             match warden_section_pane(id) {
-                None => ("warden", id, None),
+                None => ("drone", Some("jobs"), None),
                 Some("vault") => ("vault", None, sub),
                 Some("history") => ("audit", Some("conversations"), None),
                 Some(pane) => (pane, None, None),
@@ -1230,13 +1233,23 @@ fn fold_audit_meta(history: bool, view: &LayoutView, meta: &mut Map<String, Valu
 
 /// A block saved on a pane or section that has moved is written as the pane that holds it now.
 /// Warden was split: a block saved on a section that has a pane of its own now (the app moves it when the block
-/// loads) is written as that pane; what is left of Warden is Jobs, which a live block does not name (the Jobs pane
-/// has no other section), so it is written as such. History became the Audit pane's Conversations section, so a
-/// block saved before that (or a Warden one on History) is written as it, and an Audit pane keeps the section it shows.
+/// loads) is written as that pane; its Jobs is the Drone pane's Jobs section now, so a Warden block with no
+/// section or Jobs is written as Drone on Jobs. A Drone block keeps its own section. History became the Audit
+/// pane's Conversations section, so a block saved before that (or a Warden one on History) is written as it, and
+/// an Audit pane keeps the section it shows.
 fn fold_moved_panes(view_type: &mut String, config: &mut Map<String, Value>, meta: &MetaMapType) {
     if view_type == "warden" {
-        if let Some(pane) = warden_section_pane(Some(meta_str(meta, "warden:section").unwrap_or("jobs"))) {
+        let section = meta_str(meta, "warden:section").filter(|s| !s.is_empty());
+        if section.is_none() || section == Some("jobs") {
+            *view_type = "drone".to_string();
+            config.insert("section".into(), Value::String("jobs".to_string()));
+        } else if let Some(pane) = section.and_then(|s| warden_section_pane(Some(s))) {
             *view_type = pane.to_string();
+        }
+    }
+    if view_type == "drone" && !config.contains_key("section") {
+        if let Some(section) = meta_str(meta, "drone:section").filter(|s| matches!(*s, "jobs" | "drones")) {
+            config.insert("section".into(), Value::String(section.to_string()));
         }
     }
     if view_type == "history" {

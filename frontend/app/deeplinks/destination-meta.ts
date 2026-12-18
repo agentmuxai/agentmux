@@ -86,8 +86,9 @@ function str(v: unknown): string {
  *  the pane's first moment (SPEC_DEEP_LINK_FOCUS_2026_11_30.md). `found` are the places the plan read off it. */
 function namesPlaceInPane(link: ParsedDeepLink, found: (string | undefined)[]): boolean {
     if (found.some((p) => p !== undefined)) return true;
-    // A Kanban task, and an Audit row (SPEC_DEEP_LINK_FOCUS steps 3 and 4).
+    // A Kanban task, an Audit row (SPEC_DEEP_LINK_FOCUS steps 3 and 4), and a Drone job.
     if (link.view === "kanban") return link.place === "task" || link.place === "board-task";
+    if (link.view === "drone") return link.place === "job";
     return link.view === "audit" && (link.place === "sound" || link.place === "message");
 }
 

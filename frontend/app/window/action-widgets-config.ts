@@ -22,7 +22,7 @@ import { isSingletonView } from "@/app/store/widget-singleton";
 import { getPaneTab } from "@/app/store/pane-tab-registry";
 import { fireAndForget } from "@/util/util";
 import { isLightThemeCurrent, widgetRoleColor } from "@/app/block/pane-identity";
-import { movedMeta, sectionKeysIn } from "@/app/store/pane-sections";
+import { movedMeta, sectionKeyOf, sectionKeysIn, sectionMetaOf } from "@/app/store/pane-sections";
 import { paneRoleColor, type PaneColorRole } from "@/app/block/pane-color-scheme";
 import type { JSX } from "solid-js";
 
@@ -207,10 +207,15 @@ const RETIRED_PINS = new Map<string, string>([
     ["media", "editor"],
     // The Reviews pane is part of the Kanban (SPEC_FOLD_REVIEWS_INTO_THE_KANBAN_2026_11_22.md): its pin is the Kanban's.
     ["reviews", "kanban"],
+    // The Jobs pane was folded into the Drone pane's Jobs section (SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md):
+    // both old pins open the Drone pane, which opens on Jobs.
+    ["warden", "drone"],
+    ["jobs", "drone"],
 ]);
 
 /** What a retired pin opens its replacement on: a saved Reviews pin opens the Kanban on the cards
- *  with open pull requests, which is what the Reviews pane showed (the spec's choice B). */
+ *  with open pull requests, which is what the Reviews pane showed (the spec's choice B). Warden and
+ *  Jobs need no entry: the Drone pane opens on its default Jobs section. */
 const RETIRED_PIN_META: Record<string, Record<string, unknown>> = {
     reviews: { "kanban:waits": "open" },
 };
@@ -408,7 +413,13 @@ export async function openWidget(widget: WidgetConfigType, opts: { forceNew?: bo
     const blockdef = meta === widget.blockdef?.meta ? widget.blockdef : { ...widget.blockdef, meta: meta as MetaType };
     const view = meta?.["view"] as string | undefined;
     if (view && (widget.singleton ?? isSingletonView(view)) && !opts.forceNew && !widget.magnified) {
-        await openOrFocusPaneByView(view, blockdef, focusKeysIn(meta));
+        let focus = focusKeysIn(meta);
+        // The Drone pane opens on its default Jobs section: a widget entry that names no section
+        // brings an open Drone pane left on Drones back to Jobs.
+        if (view === "drone" && focus?.[sectionKeyOf("drone")] === undefined) {
+            focus = { ...(focus ?? {}), ...sectionMetaOf("drone", "jobs") } as MetaType;
+        }
+        await openOrFocusPaneByView(view, blockdef, focus);
         return;
     }
     createBlock(blockdef, widget.magnified);

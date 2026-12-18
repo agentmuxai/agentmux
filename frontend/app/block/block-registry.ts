@@ -25,7 +25,6 @@ import { kanbanPaneTab } from "@/app/view/kanban/kanban";
 import { sysinfoPaneTab } from "@/app/view/sysinfo/sysinfo";
 import { toolchainPaneTab } from "@/app/view/toolchain/toolchain";
 import { towerPaneTab } from "@/app/view/tower/tower";
-import { wardenPaneTab } from "@/app/view/warden/warden";
 import { vaultPaneTab } from "@/app/view/vault/vault";
 import { auditPaneTab } from "@/app/view/audit/audit";
 import { moveInPaneTab } from "@/app/view/move-in/move-in";
@@ -58,8 +57,7 @@ const builtins = [
     peoplePaneTab, // native: the persons and Chat's conversations (not a singleton)
     atlasPaneTab, // native — the Swarm's agents as a map
     identityPaneTab, // native — Phase 2c
-    dronePaneTab, // native — Phase 2c (keeps the "workflows" alias)
-    wardenPaneTab, // native — Phase 2c; only Jobs is left of it
+    dronePaneTab, // native — Phase 2c (keeps the "workflows" and "warden" aliases)
     vaultPaneTab, // native — was Warden's Vault section
     auditPaneTab, // native — was Warden's Audit section
     toolchainPaneTab, // native — Phase 2c

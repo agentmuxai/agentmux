@@ -304,7 +304,7 @@ mod tests {
         assert!(history.block_def.meta.get("warden:section").is_none());
         assert!(history.section.is_empty());
 
-        // A section with no pane any more is cleared and the entry stays on Warden.
+        // A section with no pane any more is cleared and the entry stays on its view (which the app now reads as Drone).
         for retired in ["lan", "internet", "ambient"] {
             let mut old: WidgetConfigType = serde_json::from_str(&format!(
                 r#"{{"label":"X","section":"{retired}","blockdef":{{"meta":{{"view":"warden"}}}}}}"#
@@ -316,12 +316,14 @@ mod tests {
             assert!(old.section.is_empty());
         }
 
-        // A section Warden still has is written as before.
+        // Warden's Jobs is the Drone pane's Jobs section now: an entry naming it resolves to Drone.
         let mut jobs: WidgetConfigType =
             serde_json::from_str(r#"{"label":"Jobs","section":"jobs","blockdef":{"meta":{"view":"warden"}}}"#).unwrap();
         jobs.resolve_section();
-        assert_eq!(jobs.block_def.meta.get("view").and_then(|v| v.as_str()), Some("warden"));
-        assert_eq!(jobs.block_def.meta.get("warden:section").and_then(|v| v.as_str()), Some("jobs"));
+        assert_eq!(jobs.block_def.meta.get("view").and_then(|v| v.as_str()), Some("drone"));
+        assert!(jobs.block_def.meta.get("warden:section").is_none());
+        assert_eq!(jobs.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("jobs"));
+        assert!(jobs.section.is_empty());
 
         // No view: nothing to key it by, so the meta is left alone.
         let mut orphan: WidgetConfigType = serde_json::from_str(r#"{"section":"cards"}"#).unwrap();

@@ -347,6 +347,14 @@ describe("a retired pin", () => {
         });
     });
 
+    it("keeps a Warden or Jobs pin on the bar as the Drone, and not twice", () => {
+        const withDrone = { ...wmap(), "defwidget@drone": widget({ label: "Drone", blockdef: { meta: { view: "drone" } } }) };
+        expect(getSavedPinNames({ "widget:pinned": ["term", "warden", "agent"] }, withDrone)).toEqual(["term", "drone", "agent"]);
+        expect(getSavedPinNames({ "widget:pinned": ["term", "jobs", "warden"] }, withDrone)).toEqual(["term", "drone"]);
+        expect(getPinnedWidgets({ "widget:pinned": ["warden"] }, withDrone)[0].widget.blockdef.meta).toEqual({ view: "drone" });
+        expect(getPinnedWidgets({ "widget:pinned": ["jobs"] }, withDrone)[0].widget.blockdef.meta).toEqual({ view: "drone" });
+    });
+
     it("isn't pinned twice when the Editor already is", () => {
         expect(getSavedPinNames({ "widget:pinned": ["editor", "media"] }, wmap())).toEqual(["editor"]);
     });

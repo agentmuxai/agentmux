@@ -99,6 +99,6 @@ loadRuns j1 before=- limit=50
           <td class="warden-manager-dim" data-label="Account">
           <td class="warden-jobs-links" data-label="Links">
 revealBlock blk-9 {"source":"jobs"}
-openWarden kanban
+openDestination kanban
 openLink https://example.com/b
 openLink https://example.com/d

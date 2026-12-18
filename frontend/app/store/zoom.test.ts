@@ -6,7 +6,7 @@
  * Tests for the all-panes zoom stepper (Ctrl+Shift+Scroll — see
  * docs/specs/SPEC_CTRL_SHIFT_SCROLL_ZOOM_ALL_PANES_2026_09_07.md). Existing
  * single-pane zoom (zoomBlockIn/Out, chromeZoomIn/Out) is exercised
- * end-to-end already via section-pane.test.tsx / warden-view.test.tsx; this
+ * end-to-end already via section-pane.test.tsx / drone-pane.sections.render.test.tsx; this
  * file covers zoomAllPanesIn/Out specifically — the actual new logic this
  * feature adds, independent of any one view's rendering.
  */
@@ -15,7 +15,7 @@ import { createEffect, createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // blockMetas/blockViewTypes are the shared source of truth BOTH mocks below
-// read from — mirrors warden-view.test.tsx's real-signal-backed SetMetaCommand
+// read from — mirrors section-pane.test.tsx's real-signal-backed SetMetaCommand
 // mock, extended to multiple blocks instead of one.
 let blockMetas: Map<string, Record<string, unknown>>;
 let blockViewTypes: Map<string, string>;
@@ -67,7 +67,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 // declares it for the built-ins.
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { stubPaneTab } from "@/app/block/pane-tab-test-utils";
-for (const view of ["term", "agent", "swarm", "memory", "warden"]) {
+for (const view of ["term", "agent", "swarm", "memory", "drone"]) {
     registerPaneTab(stubPaneTab(view, { capabilities: { paneZoom: {} } }));
 }
 registerPaneTab(stubPaneTab("editor", { capabilities: { paneZoom: { baseFontSize: 13 } } }));
@@ -137,20 +137,16 @@ describe("zoomAllPanesIn/Out", () => {
         expect(setMetaMock).not.toHaveBeenCalledWith(undefined, expect.objectContaining({ oref: "block:b1" }));
     });
 
-    // Codex review, PR #3090: warden-view.tsx reads/writes the identical
-    // "term:zoom" meta key and applies it as CSS zoom exactly like
-    // memory/swarm (both already included) — leaving it out of
-    // getBlockZoom's allowlist was an oversight, not a deliberate
-    // exclusion (unlike browser, which is excluded on purpose — see the
-    // spec's Non-goals). A warden pane must be part of the batch.
-    it("includes warden panes in the batch — they already speak term:zoom identically to memory/swarm", () => {
+    // The Drone pane reads/writes the identical "term:zoom" meta key and applies it as CSS zoom
+    // exactly like memory/swarm (both already included), so it must be part of the batch.
+    it("includes drone panes in the batch — they already speak term:zoom identically to memory/swarm", () => {
         setBlock("t1", "term");
-        setBlock("w1", "warden");
+        setBlock("d1", "drone");
 
         zoomAllPanesIn();
 
         expect(currentZoom("t1")).toBeCloseTo(1.05, 5);
-        expect(currentZoom("w1")).toBeCloseTo(1.05, 5);
+        expect(currentZoom("d1")).toBeCloseTo(1.05, 5);
     });
 
     it("steps each pane relative to its OWN current zoom, not a shared baseline", () => {

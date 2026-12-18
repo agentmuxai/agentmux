@@ -6155,7 +6155,6 @@
     "tower.panes.view.swarm": "Swarm",
     "tower.panes.view.tower": "Tower",
     "tower.panes.view.settings": "Settings",
-    "tower.panes.view.warden": "Jobs",
     "tower.panes.view.history": "History",
     "tower.panes.view.audit": "Audit",
     "tower.panes.view.memory": "Memory",
@@ -8400,7 +8399,7 @@
     "cmd.view.animations": "Animations: {{name}}",
     "cmd.open.editor": "Open Editor",
     "cmd.open.browser": "Open Browser",
-    "cmd.open.drone": "Open Drone (Workflows)",
+    "cmd.open.drone": "Open Drone",
     "cmd.window.clearRecent": "Clear Recently Used Commands",
     "paletteKeys.paneNew": "New Pane",
     "paletteKeys.tabRename": "Rename Tab",
@@ -9325,5 +9324,7 @@
     "drone.section.jobs": "Jobs",
     "drone.section.drones": "Drones",
     "drone.sections.aria": "Drone section",
-    "deeplinks.places.drone.job": "Job"
+    "deeplinks.places.drone.job": "Job",
+    "deeplinks.places.drone.section.jobs": "Jobs",
+    "deeplinks.places.drone.section.drones": "Drones"
 }

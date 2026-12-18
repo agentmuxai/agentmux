@@ -42,7 +42,6 @@ export type Visibility = "active" | "dormant" | "windowHidden";
 export interface PaneSections {
     swarm: "supervisor" | "broadcast";
     drone: "jobs" | "drones";
-    warden: "jobs";
     vault: "personal" | "cards" | "api-keys" | "logins" | "notes" | "kept" | "activity" | "review";
     connectors: "accounts" | "mcp" | "remotes" | "assistants";
     audit: "events" | "conversations" | "typed" | "storage";
