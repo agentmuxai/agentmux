@@ -127,7 +127,7 @@ fn pending(sent: &Sent, kept: Option<&Kept>) -> bool {
 /// Room for one more sent message when the ledger is at its bound: what has aged out goes first, then the oldest entry that is not pending in the outbox. A pending entry is never dropped to make room (Jekt 2.1, section 4.8): dropping its ledger entry would end it (the outbox's `with_ledger` finds nothing for its row). When every entry is pending, nothing goes and the ledger grows past its bound until one of them ends; new sends are refused before they are wrapped while the outbox is full, which is what bounds the pending count.
 fn make_room(sent: &mut HashMap<String, Sent>, kept: &mut HashMap<String, Kept>, now: i64) {
     let cutoff = now - KEEP_SECS;
-    let pending_ids: std::collections::HashSet<&String> = sent.iter().filter(|(id, s)| pending(s, kept.get(*id))).map(|(id, _)| id).collect();
+    let pending_ids: std::collections::HashSet<String> = sent.iter().filter(|(id, s)| pending(s, kept.get(*id))).map(|(id, _)| (*id).clone()).collect();
     sent.retain(|id, s| s.at > cutoff || pending_ids.contains(id));
     if sent.len() >= MAX_SENT {
         if let Some(oldest) = sent.iter().filter(|(id, _)| !pending_ids.contains(*id)).min_by_key(|(_, s)| s.at).map(|(k, _)| k.clone()) {
