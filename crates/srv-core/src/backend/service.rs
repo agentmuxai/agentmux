@@ -140,7 +140,6 @@ pub const SERVICES: &[&str] = &[
     "client",
     "window",
     "workspace",
-    "userinput",
 ];
 
 /// Check if a service name is valid.

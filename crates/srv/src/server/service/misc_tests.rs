@@ -109,13 +109,6 @@ async fn unknown_method_names_the_service_and_method() {
 }
 
 #[tokio::test]
-async fn user_input_response_is_accepted_and_dropped() {
-    let result = run("userinput", "SendUserInputResponse", vec![serde_json::json!({"x": 1})]).await;
-    assert!(result.success);
-    assert!(result.data.is_none());
-}
-
-#[tokio::test]
 async fn block_send_command_is_an_empty_success() {
     let result = run("block", "SendCommand", vec![]).await;
     assert!(result.success);
