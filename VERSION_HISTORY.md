@@ -1,5 +1,72 @@
 # AgentMux Version History
 
+## 0.60.85 — 2026-12-18
+
+- fix(move-in): advance the dream session scope so follow-up passes read the omitted older history
+- The notifications panel has a To review section: the Vault review raises one notice at start, with one toast, and Snooze and Dismiss are kept
+- Show an assistant leader, its calls, and a pause AgentMux made
+- Settings has controls for the notification history, the notices under To review and the one toast at start
+- Connect an assistant: a connection token may ask for 1 to 90 days, and a limit of ten an hour is told plainly
+- An outside assistant's status line has its invisible format characters stripped, and the agent listing says it is data
+- Windows Vault key service: the messages, key file, versions and caller rules it is built on (no service yet)
+- An outside assistant is shown to agents by its vendor's fixed name and a short id suffix, never by the free-text name the vendor sent
+- Jekt 2.1: a copy of a message this machine already took is answered from a record of it, not delivered again; advertises the resend feature
+- A Muse Code agent now runs the model chosen for it: the model is passed when its session starts, Agents update model sets it for a Muse agent, and the models the plan offers are read from Muse and logged
+- On Windows a Muse Code agent can't be created until Muse's sandbox setup is done: Create waits, the step is explained, and it opens by itself when the setup ends
+- Drone pane: Jobs is its first section, with the Jobs view moved in and the Drones tab beside it
+- Jekt 2.1: a message to a LAN peer is kept in an outbox and sent again until its receipt comes, and Message receipt says resending, gave up or delivered (probably)
+- Windows Vault key service: the service's request handling, key file store and machine-scope wrapping (not installed or started yet)
+- A Muse Code agent keeps its AgentMux tools when its workspace .mcp.json already names the agentmux server: the file now takes the agent's address and key by reference
+- A notice in the notifications bell tells people who installed Muse Code on Windows before its sandbox setup was required that the setup is still to do, and opens Connectors where it is done
+- Revert scoped theme tokens; theme switches regressed style recalc
+- All of a person's outside assistants together may send at most sixty messages an hour to leaders, on top of thirty for one connection
+- search(agent pane): index tool result text and count occurrences
+- A Grok Build or Muse Code agent with no account takes the machine's only login, so a computer with no screen can restart it
+- Delete retired verify-package and Tauri-era benchmark scripts
+- Delete retired dev-tools console scripts and crash-dump registry file
+- Delete obsolete WaveMux sandbox docs, tests and config
+- Delete retired clone-wavemux sandbox provisioning script
+- Delete retired Parsec installer and sandbox-health launcher scripts
+- Drone pane: redirects, migration and deep links for the Jobs fold
+- Delete dead bundle-summary view, styles and test
+- Delete userinput modal paths test for the never-emitted user input chain
+- Windows Vault key service: the service entry point and its pipe (every caller is still refused until the signature checks land)
+- Remove the never-emitted userinput modal chain and event stub
+- search(agent pane): carry the occurrence offset through reveal and scroll
+- search(agent pane): decode terminal ANSI output before indexing tool results
+- Delete zero-reference allow-hidden Rust items and dead RouteGone event
+- Share CrossWindowDragMonitor between macOS and Linux
+- Share find bar and find-state plumbing between hex and Large text viewers
+- An outside assistant's memory notes cannot be named like a Windows device (con, nul, com1 and the rest) or end in a dot
+- Share pane flags, ticker glyph driver and object-URL cache helpers
+- Share job run insert row and bashwrap EOF flush helpers
+- A Copilot agent's account chip opens the account menu like Claude's, with the account list and Sign in again
+- Share MCP shell/pane/overlap argument, env and JSON helpers
+- Share Rust test setup helpers for server and storage tests
+- An Antigravity agent whose provider stays busy through every wait is held for ten minutes, so a message waits instead of starting a turn that is turned away; the waits are stretched a little at random
+- Windows Vault key service: the caller's signature, signer, product name and file version are read from the image it runs from
+- An outside assistant's memory note is read only up to its 40 KB cap, so a huge file in its folder costs no memory
+- search(agent pane): reveal a clipped occurrence inside a tool preview's scroll box
+- search(agent pane): bound terminal cell expansion while decoding indexed output
+- A refused Bedrock call now logs Bedrock's own error type and message, so the cause is visible without reading IAM
+- An Antigravity agent whose account has signed in launches on that account's folder, so the sign-in works; a sign-in's restart no longer starts a second process
+- fix(jobs): Run now success note no longer renders in error red in Jobs history
+- Supervisor: a Claude agent moved to a model route is judged on a live account or the route model, not on its stale sign-in; a failed Claude judge is retried on the next runner
+- Connectors, Assistants can tell the person when the brief for outside assistants last changed and whether it is being served
+- Jekt 2.1: a message that carries a sequence number is delivered in the order it was sent, within a short wait, and its marker says SEQ and ORDER
+- A started Muse or ACP agent that has had no turn yet (one moved in from another computer) is put in the registry, so a message and a task reach it
+- Find in the agent pane: keep the logical terminal cursor advancing for characters dropped over the cell budget, so later backspaces and erases cannot corrupt the retained text
+- An answer from the leader to an outside assistant waits in a file across a restart, and a reply asked for on a message that is not a question is said not to come
+- Jekt 2.1: a message to a peer that orders is numbered in its conversation, and the number is kept when the message is sent again
+- Remove dead Taskfile and package.json entries: storybook tasks, artifacts tasks and their bucket vars, copyfiles task, the phantom docs workspace and the broken package:portable script
+- Fold the MCP and skill catalog view models into one shared catalog model with thin adapters, preserving both public APIs and secret redaction
+- An outside assistant's info, status or result message to an idle leader waits until the leader is next active; only a question wakes it
+- Jekt 2.1: a full outbox refuses a new message before it is made, a message that waited for its turn is not delivered past its expiry, and a message keeps its sequence number across interleaved sends
+- Windows Vault key service: the register request and the registry of servers a verified launcher started (pure rules; not used yet)
+- Jekt 2.2: AgentMux keeps a record of the messages it delivered to each agent, the base of a provenance chain
+- Windows Vault key service: registering the server a verified launcher started, with its process held until it exits (the key is still given to no one)
+- Windows Vault key service: the process protections of the caller are read from Windows
+
 ## 0.60.84 — 2026-12-17
 
 - Vault: a quiet strip of uses that stand out (first use, burst, another host), with This is fine and Turn off for this agent
