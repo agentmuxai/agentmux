@@ -218,19 +218,18 @@ describe("useAccountBinding", () => {
         m.dispose();
     });
 
-    it("a Copilot agent with one account has the menu: its account checked, Sign in again, and Sign in with another account…", async () => {
+    it("a Copilot agent with one account has the menu: its account checked and Sign in again (adding another waits for the keychain check)", async () => {
         const gh = { ...oauth("acc-gh", "octo"), provider: "copilot" } as unknown as Account;
         const m = mount({ accounts: [gh], provider: "copilot", links: [{ provider: "copilot", account_id: "acc-gh" }] });
         await flush();
         expect(m.canSwitchAccount()).toBe(true);
         m.onSwitchAccount(new MouseEvent("click"));
         const items = m.showPicker.mock.calls[0][0] as ContextMenuItem[];
-        expect(items.map((i) => i.label)).toEqual(["octo", undefined, "Sign in again", "Sign in with another account…"]);
+        expect(items.map((i) => i.label)).toEqual(["octo", undefined, "Sign in again"]);
         expect(items[0].checked).toBe(true);
         items.find((i) => i.label === "Sign in again")!.click!();
         expect(m.onLogin).toHaveBeenCalledTimes(1);
-        items.find((i) => i.label === "Sign in with another account…")!.click!();
-        expect(m.signInAnother.mock.calls[0][2]).toBe("copilot");
+        expect(m.signInAnother).not.toHaveBeenCalled();
         m.dispose();
     });
 

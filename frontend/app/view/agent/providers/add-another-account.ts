@@ -11,7 +11,8 @@ import { resolveProviderAlias } from "./catalog";
 const BRANDS: Record<string, string> = {
     claude: "Anthropic",
     agy: "Google",
-    copilot: "GitHub",
+    // copilot: "GitHub" joins when its token is shown to be kept per sign-in (spec §6 V1): it lives in the OS keychain, and a
+    // token shared between folders would let a new sign-in replace the current user's.
 };
 
 /** The brand the sign-in panel names for `providerId`, when it can add another account. */

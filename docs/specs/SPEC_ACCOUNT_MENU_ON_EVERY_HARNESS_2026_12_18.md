@@ -7,7 +7,7 @@
 sign-in item for providers other than Claude "is not built"), `SPEC_AGENT_PANE_API_KEY_ACCOUNT_SWITCH_2026_11_16.md`
 (Claude API-key accounts tagged API), `SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12.md` (agy's isolated sign-ins),
 `SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md` (the panel that already offers the same menu items).
-Code facts were read on origin/main `3e2bdf7113`. Nothing was built or run.
+Code facts were read on origin/main `3e2bdf7113`.
 
 ## 1. Ask
 
@@ -147,7 +147,9 @@ restart need no change (they key on the provider's `auth_config_dir_env_var`).
 ## 5. Phases (each its own PR with a changeset; look check on macOS and Linux for the chip and the menu)
 
 - **P1, Copilot (the operator's case):** the shared list, `AnotherAccountLogin` made generic, the chip always a button, "Sign
-  in again", the Copilot keychain check (V1), tests. Ships Claude's behaviour unchanged.
+  in again", tests. Claude's behaviour is unchanged. **Built (PR #10437) without Copilot's "Sign in with another account…"**:
+  that row waits for V1 and is turned on by adding Copilot to the one list (`providers/add-another-account.ts`) in a small PR
+  after the check.
 - **P2, Codex, Muse, Grok:** Codex's address reader and `NAMED`; their panels checked on a real login each; tests.
 - **P3, one-sign-in harnesses:** the §4.5 menu for Hermes and Pi.
 - User docs (accounts page in the agentmux-docs repository, not in this one): a separate small PR there with P1.

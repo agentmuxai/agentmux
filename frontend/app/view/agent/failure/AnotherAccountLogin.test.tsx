@@ -14,13 +14,9 @@ const open = (providerId?: string) => {
     return panel.mock.calls[0][0] as { provider?: unknown; brand?: string; scope?: string };
 };
 
-describe("AnotherAccountLogin opens the agent's own provider's sign-in", () => {
-    it("Copilot's panel names GitHub and signs in Copilot, not Claude", () => {
-        expect(open("copilot")).toMatchObject({ provider: PROVIDERS.copilot, brand: "GitHub", scope: "pane" });
-    });
-
+describe("AnotherAccountLogin opens the agent's own provider's sign-in panel", () => {
     it("agy keeps Google's, and Claude (or no provider) keeps the default Anthropic panel", () => {
-        expect(open("agy")).toMatchObject({ provider: PROVIDERS.agy, brand: "Google" });
+        expect(open("agy")).toMatchObject({ provider: PROVIDERS.agy, brand: "Google", scope: "pane" });
         expect(open("claude")).toMatchObject({ provider: undefined, brand: "Anthropic" });
         expect(open(undefined)).toMatchObject({ provider: undefined, brand: "Anthropic" });
     });
