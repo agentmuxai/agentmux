@@ -207,15 +207,18 @@ pub(super) fn seed_runtime_args(
 }
 
 /// A pane on an ACP harness starts on the model and effort the agent last had picked (the menu's, or `Agents update`'s),
-/// as a pick made on the pane: the harness applies it when its session opens, if it lists it.
+/// as a pick made on the pane: the harness applies it when its session opens, if it lists it. A Muse Code pane (MSP) takes
+/// the model alone, which its `session/start` asks for.
 pub(super) fn seed_harness_choice(meta: &mut MetaMapType, mstore: &Store, agent: &AgentDefinition, controller_type: &str) {
     let key = crate::backend::harness_options::CHOICE_META_KEY;
-    if controller_type != "acp" || meta.contains_key(key) {
+    if !matches!(controller_type, "acp" | "msp") || meta.contains_key(key) {
         return;
     }
+    let keys: &[&str] = if controller_type == "msp" { &["model"] } else { &["model", "effort"] };
     let remembered = serde_json::from_str::<serde_json::Value>(&mstore.agent_last_runtime_get(&agent.id).unwrap_or_default()).ok();
-    let choice: serde_json::Map<String, serde_json::Value> = ["model", "effort"]
-        .into_iter()
+    let choice: serde_json::Map<String, serde_json::Value> = keys
+        .iter()
+        .copied()
         .filter_map(|k| Some((k.to_string(), remembered.as_ref()?.get(k)?.clone())))
         .collect();
     if !choice.is_empty() {

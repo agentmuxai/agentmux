@@ -39,6 +39,8 @@ pub(super) struct Effects {
     pub model: Option<String>,
     /// The host's answer to a `session/compact` srv sent, by the request's id.
     pub compaction: Option<(u64, CompactAnswer)>,
+    /// The models the plan offers (`model/list`, asked each time a session opens).
+    pub models: Option<Vec<proto::ListedModel>>,
     /// A turn ended `authRequired`: the host's own words for it. The pane is signed out, whatever else says it is not.
     pub sign_in_refused: Option<String>,
 }
@@ -90,6 +92,13 @@ pub(super) struct MspSession {
     /// The `agentmux` server in the workspace's own `.mcp.json`, which the host loads, is the one AgentMux passes (the same command
     /// and agent identity), so a session refused for the clash of their names may be asked for again without ours.
     pub(super) host_has_ours: bool,
+    /// The model the agent was given (a Muse catalog id), asked for in `session/start` and set again on a resumed session; the
+    /// host's own default when none. Set by the controller after `begin`.
+    pub(super) chosen_model: Option<String>,
+    /// The model the `session/start` in flight asked for: a model given while it is in flight is set once the session opens.
+    asked_model: Option<String>,
+    /// The `model/list` in flight.
+    model_list_req: Option<u64>,
 }
 
 impl MspSession {
@@ -112,6 +121,9 @@ impl MspSession {
             quiet: HashSet::new(),
             decided: HashSet::new(),
             host_has_ours: false,
+            chosen_model: None,
+            asked_model: None,
+            model_list_req: None,
         }
     }
 
@@ -169,7 +181,8 @@ impl MspSession {
         let id = self.id();
         self.session_req = Some((id, resume));
         let resume_id = if resume { self.resume.clone() } else { None };
-        let (method, params) = proto::session_request(resume_id.as_deref(), &self.cwd, &self.mcp_servers);
+        self.asked_model = if resume { None } else { self.chosen_model.clone() };
+        let (method, params) = proto::session_request(resume_id.as_deref(), &self.cwd, &self.mcp_servers, self.chosen_model.as_deref());
         proto::request(id, method, params)
     }
 
@@ -333,12 +346,14 @@ impl MspSession {
                     self.session_id = Some(sid.to_string());
                     self.resume = None;
                     fx.session = Some(sid.to_string());
+                    self.move_to_chosen_model(sid, was_resume, fx); // before a waiting message's turn
                     if let Some(text) = self.pending.take() {
                         let sid = sid.to_string();
                         let (_, line) = self.turn_start(&sid, &text);
                         fx.send.push(line);
                         fx.turn_active = Some(true);
                     }
+                    self.ask_for_models(sid, fx);
                 }
                 (None, Some(e)) if name_conflict(e) && !self.mcp_servers.is_empty() && self.host_has_ours => {
                     // The host loads the workspace's own `.mcp.json` as well, and its `agentmux` server is the one AgentMux
@@ -355,6 +370,16 @@ impl MspSession {
                     tracing::warn!(error = %msg, "[msp] an `agentmux` server in the workspace's .mcp.json is not the one AgentMux passes");
                     fx.append.push(proto::mcp_name_clash_error());
                     self.fail(fx);
+                }
+                (None, Some(e)) if !was_resume && self.chosen_model.is_some() && e.pointer("/data/kind").and_then(Value::as_str) != Some("authRequired") => {
+                    // Not opened on the model asked for (it may be the one refused): the host's default instead, and the pane
+                    // says so. A refused sign-in is not retried: the model is not the cause.
+                    let model = self.chosen_model.take().unwrap_or_default();
+                    tracing::warn!(error = %msg, model = %model, "[msp] session/start refused with the chosen model; asking again without it");
+                    fx.hide = true;
+                    fx.append.push(proto::model_refused_notice(&model));
+                    let line = self.session_request(false);
+                    fx.send.push(line);
                 }
                 (None, Some(_)) if was_resume => {
                     // The previous session is gone: a new one instead.
@@ -381,6 +406,13 @@ impl MspSession {
                 fx.append.push(proto::TURN_ENDED_BY_SRV.to_string());
             }
             self.settle(fx);
+        } else if self.model_list_req == Some(id) {
+            self.model_list_req = None;
+            fx.hide = true;
+            match result {
+                Some(r) => fx.models = Some(proto::listed_models(r)),
+                None => tracing::info!(error = %msg, "[msp] model/list was refused"),
+            }
         } else if self.compact_requests.remove(&id) {
             fx.hide = true;
             let reason = |m: &Value| m.pointer("/error/data/reason").and_then(Value::as_str).or_else(|| m.pointer("/error/message").and_then(Value::as_str)).unwrap_or("no reason given").to_string();
@@ -396,6 +428,33 @@ impl MspSession {
             }
             fx.hide = true;
         }
+    }
+
+    /// A resumed session is moved to the chosen model (a resume takes none), and so is a new one when the model changed while its
+    /// start was in flight. Sent before a waiting
+    /// message's turn, so that turn runs on the model.
+    fn move_to_chosen_model(&mut self, sid: &str, was_resume: bool, fx: &mut Effects) {
+        let Some(model) = self.chosen_model.clone().filter(|m| was_resume || self.asked_model.as_deref() != Some(m.as_str())) else { return };
+        let id = self.id();
+        self.quiet.insert(id);
+        fx.send.push(proto::request(id, "session/setModel", proto::set_model_params(sid, &model)));
+    }
+
+    /// The agent was given `model` while it runs: the next session start asks for it, and the open session, if any, is moved to
+    /// it (admitted now, applied at the next model call, even in a turn). The line to send, when a session is open.
+    pub(super) fn switch_model(&mut self, model: &str) -> Option<String> {
+        self.chosen_model = Some(model.to_string());
+        let sid = self.session_id.clone()?;
+        let id = self.id();
+        self.quiet.insert(id);
+        Some(proto::request(id, "session/setModel", proto::set_model_params(&sid, model)))
+    }
+
+    /// The plan's models are asked for each time a session opens.
+    fn ask_for_models(&mut self, sid: &str, fx: &mut Effects) {
+        let id = self.id();
+        self.model_list_req = Some(id);
+        fx.send.push(proto::request(id, "model/list", proto::model_list_params(sid)));
     }
 
     /// `initialize` answered: check the schema, say `initialized`, open the
