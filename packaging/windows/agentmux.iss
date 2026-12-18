@@ -114,6 +114,7 @@ Filename: "{app}\{#AppExe}"; Parameters: "--remove-lan-firewall"; Flags: runhidd
 [Code]
 var
   InstallStarted: Boolean;
+  FrontendSwapFailed: Boolean;
 
 #include "prune-old-versions.iss"
 
@@ -202,6 +203,7 @@ begin
   if not FileExists(Next + '\index.html') then
   begin
     Log('frontend: the new frontend at ' + Next + ' is incomplete; keeping the current frontend');
+    FrontendSwapFailed := True;
     RaiseException('The new frontend was not installed completely (' + Next + '\index.html is missing). Setup did not replace the existing frontend.');
   end;
   if DirExists(Old) then
@@ -221,6 +223,7 @@ begin
     if (not CopyTree(Next, Frontend, True)) or (not FileCopy(Next + '\index.html', Frontend + '\index.html', False)) then
     begin
       Log('frontend: could not copy the new frontend over ' + Frontend);
+      FrontendSwapFailed := True;
       RaiseException('Could not replace the frontend (' + Frontend + ').');
     end;
     DelTree(Next, True, True, True);
@@ -234,6 +237,7 @@ begin
         if not RenameFile(Old, Frontend) then
           Log('frontend: could not restore the previous frontend (' + Old + ' -> ' + Frontend + ')');
       Log('frontend: could not move the new frontend into place (' + Next + ' -> ' + Frontend + ')');
+      FrontendSwapFailed := True;
       RaiseException('Could not move the new frontend into place (' + Next + ' -> ' + Frontend + ').');
     end;
     if DirExists(Old) then
@@ -247,6 +251,16 @@ procedure DeinitializeSetup;
 begin
   if InstallStarted then
     RestoreFrontendIfMissing;
+end;
+
+// A swap failure raises an exception from CurStepChanged(ssPostInstall), which Inno Setup logs and continues from;
+// return a nonzero exit code so a silent upgrade reports failure instead of success.
+function GetCustomSetupExitCode: Integer;
+begin
+  if FrontendSwapFailed then
+    Result := 4
+  else
+    Result := 0;
 end;
 
 // Every earlier version's agentmux-<v>.exe, agentmux-<v>.dll and agentmux-srv-<v>-windows.<arch>.exe stays in runtime\

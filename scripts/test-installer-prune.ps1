@@ -12,7 +12,8 @@
     2. nothing outside runtime\ is touched (data, channels\...\versions\<v>), and the frontend of an earlier version goes;
     3. a setup that aborts while installing the frontend leaves the old frontend in place;
     4. a setup whose old frontend cannot be moved aside copies the new files over it;
-    5. a second setup, with nothing held open, removes the file that was skipped the first time.
+    5. a setup whose frontend swap fails exits non-zero with the old frontend still in place;
+    6. a second setup, with nothing held open, removes the file that was skipped the first time.
   It touches nothing but its own temp folder and one HKCU uninstall key it removes again.
 
   Needs Inno Setup 6 (ISCC.exe). Run: pwsh scripts/test-installer-prune.ps1
@@ -174,6 +175,18 @@ try {
   Check ((Get-Content -Raw (Join-Path $fallbackDir 'runtime\frontend\index.html')).Trim() -eq 'new') "fallback: index.html is the new version's"
   Check (Test-Path (Join-Path $fallbackDir 'runtime\frontend\assets\index-NEWHASH.js')) 'fallback: the new frontend bundle is installed'
   Check (-not (Test-Path (Join-Path $fallbackDir 'runtime\frontend.next'))) 'fallback: frontend.next is removed after copying'
+
+  Write-Host "`n5. setup exits non-zero when the frontend swap fails"
+  $swapFailDir = Seed-Install 'swapfail' $false
+  New-Item -ItemType Directory -Force -Path (Join-Path $swapFailDir 'runtime\frontend.old') | Out-Null
+  $oldBlock = Join-Path $swapFailDir 'runtime\frontend.old\locked.txt'
+  Set-Content -Path $oldBlock -Value 'locked'
+  $indexPath = Join-Path $swapFailDir 'runtime\frontend\index.html'
+  $holdOld = [IO.File]::Open($oldBlock, 'Open', 'Read', 'None')
+  $holdIndex = [IO.File]::Open($indexPath, 'Open', 'Read', 'None')
+  try { Run-SetupExpectFailure $setup $swapFailDir 'swapfail' } finally { $holdIndex.Dispose(); $holdOld.Dispose() }
+  Check ((Get-Content -Raw $indexPath).Trim() -eq 'old') "swapfail: the old index.html is still in place"
+  Check (Test-Path (Join-Path $swapFailDir 'runtime\frontend\assets\index-OLDHASH.js')) 'swapfail: the old frontend bundle is still there'
 }
 finally {
   foreach ($label in 'prune') {
