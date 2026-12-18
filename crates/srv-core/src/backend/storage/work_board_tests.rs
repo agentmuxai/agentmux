@@ -45,6 +45,34 @@ fn claim(s: &Store, agent: &str, uid: &str) -> Option<WorkItem> {
 }
 
 #[test]
+fn a_delta_includes_a_dependent_when_its_predecessor_changes() {
+    let (s, _d) = store();
+    for id in ["a", "b"] {
+        s.work_queue_enqueue(&item(id, 1000)).unwrap();
+        s.work_card_create(id, &NewCard { filed_by: "tester".into(), ..Default::default() }, 1000).unwrap();
+    }
+    s.work_deps_set("b", &["a".to_string()]).unwrap();
+    {
+        let conn = s.conn().lock().unwrap();
+        for (id, at) in [("a", 900i64), ("b", 800i64)] {
+            conn.execute("UPDATE db_work_queue SET updated_at = ?2 WHERE id = ?1", params![id, at]).unwrap();
+            conn.execute("UPDATE db_work_cards SET updated_at = ?2 WHERE work_id = ?1", params![id, at]).unwrap();
+        }
+    }
+    let (before, _) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
+    assert!(before.is_empty(), "nothing changed since 1000");
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_queue SET updated_at = 2000 WHERE id = 'a'", []).unwrap();
+        conn.execute("UPDATE db_work_cards SET updated_at = 2000 WHERE work_id = 'a'", []).unwrap();
+    }
+    let (after, _) = s.work_board_list_since_in(None, 0, 1000, 10, 2000).unwrap();
+    let ids: Vec<&str> = after.iter().map(|t| t.item.id.as_str()).collect();
+    assert!(ids.contains(&"a"), "predecessor changed: {ids:?}");
+    assert!(ids.contains(&"b"), "dependent follows its predecessor: {ids:?}");
+}
+
+#[test]
 fn cards_get_increasing_numbers_and_older_tasks_get_one_when_listed() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("a", 1000)).unwrap();

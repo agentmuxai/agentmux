@@ -36,6 +36,7 @@ vi.mock("@/app/store/mps", () => ({
 vi.mock("./kanban-links", () => ({ publishBoardTasks: h.publish }));
 
 import { BURST_MS, MIN_GAP_MS, followBoard, hasOlderFinished, loadOlderFinished, mergeBoard, readBoardNow, resetBoardFollowing } from "./kanban-follow";
+import { keepUnchanged } from "./kanban-model";
 import type { KanbanBoard } from "./kanban-types";
 
 const board = (n: number) => ({ tasks: [], agents: [], marker: n }) as unknown as KanbanBoard;
@@ -435,7 +436,7 @@ describe("the one follower of the board", () => {
         expect(mergeBoard(prev, delta).agent_colors).toEqual({ u1: "#111", u2: "#222" });
     });
 
-    it("updates an unchanged task's agent names from a delta's names map", () => {
+    it("updates an unchanged task's agent names from a delta's names map and survives keepUnchanged", () => {
         const prev = {
             tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1", target_agent_uid: "u1", target_agent_name: "Old" }],
             agents: [], stamp: 10, now: 100, names: { u1: "Old" },
@@ -443,7 +444,9 @@ describe("the one follower of the board", () => {
         const delta = { tasks: [], agents: [], stamp: 11, now: 110, partial: true, names: { u1: "New" } } as unknown as KanbanBoard;
         const merged = mergeBoard(prev, delta);
         expect(merged.tasks[0].target_agent_name).toBe("New");
-        expect(merged.tasks[0].v).toBe("1");
+        expect(merged.tasks[0].v).toBeUndefined();
+        const kept = keepUnchanged(prev, merged);
+        expect(kept.tasks[0].target_agent_name).toBe("New");
     });
 
     it("keeps an unchanged task object when merging a delta and replaces one with a new version", () => {
