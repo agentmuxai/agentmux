@@ -572,11 +572,11 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         // cancel, no fallback), as the awaited path does when superseded.
         if (tier1 === "superseded") return "inapp-timeout";
         if (tier1 !== "opened") {
+            if (p.containerBlockId) return endContainerSignIn();
             if (!p.allowTerminalFallback) {
                 await loginBackend().cancel().catch(() => {});
                 return "browser-unavailable";
             }
-            if (p.containerBlockId) return endContainerSignIn();
         }
         if (tier1 === "opened") {
             if (!(p.awaitTier1Completion && minted)) {

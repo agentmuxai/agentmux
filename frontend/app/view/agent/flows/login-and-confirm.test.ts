@@ -92,7 +92,7 @@ describe("logInAndConfirm — outcomes that settle inside runProviderLogin", () 
             undefined,
             {
                 kind: "error",
-                message: "Couldn't open a browser login for this provider. Use Sign in with terminal to sign in with its CLI.",
+                message: "Couldn't open a browser sign-in for this provider.",
             },
         ],
     ] as const)("%s (account %j) → %j", async (outcome, account, expected) => {
