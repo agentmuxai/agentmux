@@ -121,6 +121,10 @@ async fn relay_copy(state: &AppState, req: &InjectionRequest, caller_uid: &str) 
 
 /// The hold itself, for [`hold_for_down_peer`] and [`hold_for_silent_peer`].
 async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, name: &str, host: String, caller_uid: &str) -> Option<serde_json::Value> {
+    // A message in the outbox is sent again by its schedule (Jekt 2.1, section 4): a second sender for it would deliver it twice.
+    if req.request_id.as_deref().is_some_and(|id| crate::backend::jekt_outbox::row_of(id).is_some()) {
+        return None;
+    }
     let mstore = state.mstore.clone();
     let target = req.target_agent.clone();
     if tokio::task::spawn_blocking(move || defined_here(&mstore, &target)).await.ok()?.is_some() {

@@ -89,7 +89,7 @@ pub(super) async fn forward_inject_to_peer(
                 );
                 return ForwardOutcome::Stale;
             }
-            echo_jekt_to_sender_with_files(
+            if !forwarded_req.resent { echo_jekt_to_sender_with_files(
                 state,
                 req.source_agent.as_deref(),
                 &req.target_agent,
@@ -100,7 +100,7 @@ pub(super) async fn forward_inject_to_peer(
                 echo_trust_from_peer_body(&body, peer.trust),
                 req.priority.as_deref().unwrap_or("normal"),
                 req.files_delivery.as_ref(),
-            );
+            ); }
             ForwardOutcome::Delivered(body)
         }
         Ok(r) => {
@@ -263,7 +263,7 @@ pub(crate) mod lan_signer;
 mod registration_flags;
 pub(crate) mod former_slug;
 mod lan_v2;
-mod lan_v2_open; mod lan_v2_copy;
+mod lan_v2_open; mod lan_v2_copy; pub(crate) mod lan_outbox;
 use lan_v2_open::{open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
