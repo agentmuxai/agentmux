@@ -28,15 +28,16 @@ impl Protections {
     /// 64-bit process on 64-bit Windows, where data execution prevention is always on and has no policy to read.
     /// Anything not asked for, or not readable (pass 0), counts as absent.
     ///   dep: bit 0 is enabled. aslr: bit 0 bottom-up and bit 2 high-entropy randomization. dynamic: bit 0 prohibits
-    ///   dynamic code. extension: bit 0 disables extension points. image: bit 0 no remote images and bit 2 prefer the
-    ///   system folder.
+    ///   dynamic code and bits 1 and 2 (a thread may opt out, another process may relax it) are clear. extension: bit 0
+    ///   disables extension points. image: bit 0 no remote images and bit 1 no images from low-integrity locations (the
+    ///   system-folder preference, bit 2, only orders the search and is not counted).
     pub fn from_policy_flags(native_64: bool, dep: u32, aslr: u32, dynamic: u32, extension: u32, image: u32) -> Protections {
         Protections {
             data_execution_prevention: native_64 || dep & 1 != 0,
             address_randomization: aslr & 0b101 == 0b101,
-            no_dynamic_code: dynamic & 1 != 0,
+            no_dynamic_code: dynamic & 0b111 == 0b001,
             extension_points_off: extension & 1 != 0,
-            safe_image_loading: image & 0b101 == 0b101,
+            safe_image_loading: image & 0b011 == 0b011,
         }
     }
 }
@@ -264,8 +265,8 @@ mod tests {
 
     #[test]
     fn the_policy_flag_words_add_up_to_the_protections() {
-        assert_eq!(Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b101), Protections::ALL);
-        assert_eq!(Protections::from_policy_flags(false, 1, 0b101, 1, 1, 0b101), Protections::ALL);
+        assert_eq!(Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b011), Protections::ALL);
+        assert_eq!(Protections::from_policy_flags(false, 1, 0b101, 1, 1, 0b011), Protections::ALL);
         let none = Protections::from_policy_flags(false, 0, 0, 0, 0, 0);
         assert!(!none.data_execution_prevention && !none.address_randomization && !none.no_dynamic_code);
         assert!(!none.extension_points_off && !none.safe_image_loading);
@@ -277,6 +278,15 @@ mod tests {
         assert!(!Protections::from_policy_flags(true, 0, 0b100, 1, 1, 0b101).address_randomization);
         assert!(!Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b001).safe_image_loading);
         assert!(!Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b100).safe_image_loading);
+        assert!(!Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b101).safe_image_loading, "the search-order bit is not the second bit");
+        assert!(Protections::from_policy_flags(true, 0, 0b101, 1, 1, 0b111).safe_image_loading);
+    }
+
+    #[test]
+    fn dynamic_code_is_prohibited_only_when_nothing_can_opt_out_or_relax_it() {
+        for (flags, prohibited) in [(0b001, true), (0b011, false), (0b101, false), (0b111, false), (0b000, false), (0b010, false)] {
+            assert_eq!(Protections::from_policy_flags(true, 0, 0b101, flags, 1, 0b011).no_dynamic_code, prohibited, "{flags:03b}");
+        }
     }
 
     #[test]
