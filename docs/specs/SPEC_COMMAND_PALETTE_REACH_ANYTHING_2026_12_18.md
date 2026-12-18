@@ -1,11 +1,12 @@
 # SPEC: Command palette reaches anything — every menu item, settings, and global search
 
 **Date:** 2026-12-18
-**Status:** implemented (Phase 1, PR #10489; Phases 2–3 follow). Approved 2026-12-18, with
-the freeze exception granted for this feature. Phase 1 (registry destinations
-with breadcrumbs, settings results, the coverage guard) is built alongside this
-spec; §4 records one deliberate change from the first draft, made in that build
-(unified ranking while typing).
+**Status:** implemented (Phase 1, PR #10489; Phase 2 in this change; Phase 3
+follows). Approved 2026-12-18, with the freeze exception granted for this
+feature. Phase 1 (registry destinations with breadcrumbs, settings results, the
+coverage guard) shipped in PR #10489; Phase 2 (Kanban tasks and workspace
+files) is built alongside this spec; §4 records one deliberate change from the
+first draft, made in the Phase 1 build (unified ranking while typing).
 **Related:** [`docs/specs/command-palette.md`](command-palette.md) (the palette's original
 spec), [`docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md`](SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md)
 (the destination registry and executor this spec builds on),
@@ -141,6 +142,9 @@ never a call, never a re-sort of the whole corpus. This spec keeps it:
   order — Commands, Views & sections, Settings, Agents, Tasks, Files, Vault —
   each in its own natural order (today's category order for commands; registry
   order for views; index order for settings). History has no browsing presence.
+  Files are the one exception (Phase 2): the crawl is bounded but still
+  thousands of entries, and browsing builds every listed row, so file results
+  join only once a query is typed — the budget §3 sets, kept.
 - **Typing:** one ranking across all sources, as the palette ranks commands
   today: `literalFirstSearch` over *[title, breadcrumb words, keywords]* — exact
   title, then prefix, then word-start, then contains, then a match only in the

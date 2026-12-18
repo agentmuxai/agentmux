@@ -8454,6 +8454,7 @@
     "palette.group.app": "app",
     "palette.group.help": "help",
     "palette.group.agent": "agent",
+    "palette.group.tasks": "tasks",
     "palette.group.dev": "dev",
     "palette.group.widgets": "widgets",
     "palette.group.browser": "browser",
