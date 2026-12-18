@@ -4,4 +4,12 @@
  * What is kept for one kind of notice (§6): the subjects the person was told about, the subjects dismissed for good, and a snooze.
  * Subjects are ids, never values.
  */
-export type NoticeStateRow = { key: string, told: Array<string>, dismissed: Array<string>, snooze_until_ms: number, snooze_version: string, };
+export type NoticeStateRow = { key: string, told: Array<string>, dismissed: Array<string>, 
+/**
+ * Hidden until this time, in milliseconds (0: none).
+ */
+snooze_until_ms: number, 
+/**
+ * Hidden while the app is still this version (empty: none).
+ */
+snooze_version: string, };

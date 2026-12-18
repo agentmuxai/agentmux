@@ -38,6 +38,7 @@ pub mod jekt_local;
 pub mod jekt_sign;
 pub mod jekt_windows;
 pub mod message_terms;
+pub mod keysvc;
 pub mod lan_firewall_rules;
 pub mod lan_install_binding;
 pub mod layout_intent;

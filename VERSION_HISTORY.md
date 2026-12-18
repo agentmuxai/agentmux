@@ -1,5 +1,54 @@
 # AgentMux Version History
 
+## 0.60.84 — 2026-12-17
+
+- Vault: a quiet strip of uses that stand out (first use, burst, another host), with This is fine and Turn off for this agent
+- Mind: the Pollination tab lists the offers between agents, how each ended, and undoes a kept offer on both sides
+- Mind: the Pollination tab wraps a note name that has no break point instead of cutting it in a narrow pane
+- Dreams: a Global Memory dream can add an entry when srv built the operation, and the undo takes it out again
+- Restoring a maximized pane now shows the restored layout on the next frame, each pane as a frame with the loading logo, before the layout change that brings the panes back
+- refactor(data): channel user state and the machine-wide folders have separate roots; every shared-folder user is declared host or state (no behaviour change)
+- Update the bundled browser engine to Chromium 156.0.8078.149 on Windows, macOS and Linux
+- fix(toasts): scroll the stack inside a short window at chrome zoom
+- A browser click named Execute, Create or Deploy, and any click on a cloud console, asks the person first
+- Pollination: a lessons pass can propose a general lesson as a new Global Memory entry, held for a person to approve
+- Show each agent's specialty on its Atlas card
+- Repaint find highlights when the pane is maximized and restored
+- Keep the Preview find bar usable in a narrow Editor
+- Channels other than stable and the headless service keep their sign-ins, identity store, agents and provider logins in their own state folder; the queue and caches stay machine-wide
+- Dreams: a Global Memory dream can be applied, rejected and reverted in the Dreams pane like an agent's
+- Cancel a pending find-highlight frame before the synchronous repaint
+- Mind: the Pollination tab lists the entries a lessons pass proposed for Global Memory and how each stands
+- Keep the Preview find close control beside the step buttons
+- A channel other than stable keeps its Vault key and connector secrets under keychain names of its own
+- agentmux channel import copies accounts, agents, memory or Vault entries from another channel, once, with your yes; a test build can import only the test account
+- The context meter uses the window Ollama reports, and warns when the startup instructions do not fit.
+- Restoring or maximizing a pane no longer pays for the hidden tiles' inert attribute in the layout change's frame: each tile gets it in its own turn after the paint
+- A message an outside assistant sends to its leader is delivered as information, never as something the leader may act on
+- An Antigravity agent whose provider answers busy (a Vertex 429) is sent its turn again after waits that double from 30 s to 10 min, for about two hours, instead of stopping after three
+- Browser sign-in: a refused sign-in says which part failed, and an approved click types a fresh one-time code if the first expired while the person decided
+- fix(lan): a message from a paired machine that is quiet in discovery still finds its sender key, and a quote from an account-listed own machine is attested
+- fix(jekt): a send answer says when its quote_of did not travel to a version 1 peer
+- A channel's cloud sign-in belongs to the gateway it was made on: if cloud:gateway names another, the channel starts signed out of the cloud and says why
+- The agent icon is the robot head.
+- OpenRouter route: Muse Ember 1.1 is served under its paid slug, since the free one ended
+- Connect an assistant: every leader answer to an assistant, and the brief it reads, is scanned for secrets, addresses, hosts, account ids and local paths, and refused on a hit
+- Toasts are recorded: srv keeps a history of up to 200 toasts for 30 days, and the window sends each one it raises (the first step of the notifications status bar item)
+- The status bar shows each waiting part as its own item, and the agents item lists every agent.
+- A notifications bell in the status bar: a badge of what is unread and a panel with the history of toasts, kept for 30 days
+- Vault: a To review section lists entries past their date, refused logins, logins with no site, duplicates, unused and never used entries and agents' proposals
+- fix(lan): a quote from an install the account lists attests only after a week on the account
+- Connect an assistant: the window can make a connection with a token (for a vendor that takes a header), shown once
+- Connect an assistant: a connection's row names its leader and says when Cloud paused it for repeated refused calls
+- A row of the notifications history keeps a button for what it can still do (show the pane, open Settings, go to the agent) while its target exists
+- Show the vendor and what each assistant can do on its row
+- Show a connection token once, to the person only
+- Connect an assistant: the window lists the last calls a connection made (assistantactivity), with no content
+- Make a connection token from the connect card
+- Channels fully isolated: the isolated-auth flag, the shared-auth default and the boot-time adoption pass are removed; a channel's accounts are its own, and the import command brings them over
+- Keep a late RPC response body out of the console
+- Say when a connection token was never shown
+
 ## 0.60.83 — 2026-12-17
 
 - Agent panel: held messages keep their Send now/Cancel controls after connectivity returns
