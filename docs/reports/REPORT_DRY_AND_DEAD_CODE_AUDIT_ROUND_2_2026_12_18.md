@@ -4,7 +4,7 @@
 **Date:** 2026-12-18
 **Author:** Deephar
 **Baseline:** `main` @ `66aac9d2c84bb94f1ccdbe09b1e110061b2f484d` (v0.60.84, 2026-12-18).
-**Compared with:** [the 2026-09-06 DRY and modularity audit](REPORT_DRY_AND_MODULARITY_AUDIT_2026_09_06.md) (main `734214c7f`, v0.55.37), [the 2026-10-20 dead-code analysis](../analysis/ANALYSIS_DEAD_CODE_AND_TREE_SHAKING_2026_10_20.md) (v0.59.35), and the 2026-11-01 architecture/modularity/DRY audit (Loap-3; not in this tree, measured at main `c8d1721eb`). Static analysis only: no code, tests or docs were changed; no builds, labs, benchmarks or `cargo check` were run.
+**Compared with:** [the 2026-09-06 DRY and modularity audit](REPORT_DRY_AND_MODULARITY_AUDIT_2026_09_06.md) (main `734214c7f`, v0.55.37), [the 2026-10-20 dead-code analysis](../analysis/ANALYSIS_DEAD_CODE_AND_TREE_SHAKING_2026_10_20.md) (v0.59.35), and a 2026-11-01 architecture/modularity/DRY audit (not present in this tree; measured at main `c8d1721eb`). Static analysis only: no code, tests or docs were changed; no builds, labs, benchmarks or `cargo check` were run.
 
 ## 0. The short version
 
@@ -25,7 +25,7 @@ Same measurements as 09-06 §1, plus the dead-code pass of 10-20 and the gate ou
 - **Self-annotation:** grep for `kept in sync | must match | mirror of | by convention, not shared | copied from` in non-test source files (excluding `docs/` and generated `frontend/types/rpc/`).
 - **Symbol collisions:** `fn` and `const` names defined in ≥2 non-test Rust files; top-level TypeScript `function`/`const` names in ≥2 non-test files; `pub struct`/`pub enum` names defined in >1 crate. Regex-based, so trait-impl methods and generic names (`new`, `run`, `Entry`, `Plan`, …) dominate the top; numbers are indicators, not a refactor list.
 - **Dependency graph:** path dependencies from each `crates/*/Cargo.toml` (normal dependencies; the `common` self dev-dependency is ignored).
-- **Dead code:** `knip` 5.88.1 (`--reporter json`, all issue types; and `--production`), the CI `knip --dependencies --files` command, `cargo machete`, static allow-hidden/pub-item scans over `crates/**/*.rs`, Cargo feature-reachability search, and the `check-settings-keys.mjs` baseline. No compiler verification was run (`cargo check` was not run on the operator's host); Rust dead-code findings are static and labelled **CONFIRMED (static)** or **LIKELY**, and need one compile when their PR runs.
+- **Dead code:** `knip` 5.88.1 (`--reporter json`, all issue types; and `--production`), the CI `knip --dependencies --files` command, `cargo machete`, static allow-hidden/pub-item scans over `crates/**/*.rs`, Cargo feature-reachability search, and the `check-settings-keys.mjs` baseline. No compiler verification was run (`cargo check` was not run during the audit); Rust dead-code findings are static and labelled **CONFIRMED (static)** or **LIKELY**, and need one compile when their PR runs.
 - **Gates used:** `node scripts/check-import-ratchets.mjs`, `check-function-sizes.mjs --all`, `check-file-sizes.mjs --all`, `check-settings-keys.mjs`, `gen-rpc-stubs.mjs --check`, `gen-mux-events.mjs --check`.
 
 Artifacts (jscpd JSON, knip JSON, scripts and outputs) are local audit scratch, not committed.
@@ -129,16 +129,16 @@ Compared with the 09-06 star, the workspace has five shared intermediate crates 
 | `files-icons.ts` ↔ `files-thumbs.ts` | 166 / 163 | +72/−75 | +65/−68 (60.8%) | Shared icon/thumb helpers |
 | `pane-magnify-hidden.ts` ↔ `pane-minimized.ts` | 44 / 39 | +14/−19 | +9/−14 (79.5%) | Small shared pane state check |
 | `useWindowDrag.darwin.ts` ↔ `.linux.ts` | 143 / 137 | +83/−89 | +83/−89 (42.0%) | Genuinely platform-specific; leave |
-| `browser-section.tsx` ↔ `sign-in-test-mode.tsx` | 434 / 109 | +63/−388 | +50/−375 (88.5%) | Sign-in area — **not for DeepSeek** |
-| `owner_only.rs` ↔ `process_hardening.rs` | 783 / 810 | +673/−646 | +656/−629 (19.0%) | Security hardening — **not for DeepSeek** |
+| `browser-section.tsx` ↔ `sign-in-test-mode.tsx` | 434 / 109 | +63/−388 | +50/−375 (88.5%) | Sign-in area — **routed separately** |
+| `owner_only.rs` ↔ `process_hardening.rs` | 783 / 810 | +673/−646 | +656/−629 (19.0%) | Security hardening — **routed separately** |
 
 ### 3.2 Production Rust clone groups (by value)
 
 1. **Inline test scaffolding:** `agent_handlers/mod.rs` self-clone 105L; `notify_handlers.rs` self-clones 42+35+27L; `session_restore.rs` 45L; `delete_block.rs`↔`tear_off_block.rs` 45L; `persist_subscriber.rs` 31+27L; `ui_handlers` test repeats. ~5.5k lines total; test-only, low risk.
-2. **SQL/DDL and storage setup:** `storage/migrations/store_schema.rs` (377 dup lines) and `object_schema.rs` (147), `store.rs` (298), `history_layer.rs`, `agent_native_memory_versions.rs`; touches Vault/account tables and store setup — **not for DeepSeek**.
+2. **SQL/DDL and storage setup:** `storage/migrations/store_schema.rs` (377 dup lines) and `object_schema.rs` (147), `store.rs` (298), `history_layer.rs`, `agent_native_memory_versions.rs`; touches Vault/account tables and store setup — **routed separately**.
 3. **Migrations:** `m0025` ↔ `m0028` 73L, `m0044` ↔ `m0053` 24L, `m0020`/`m0045` ↔ `mcp_servers.rs` 31/26L. These are deliberate frozen copies of live logic; the policy is stated in `crates/srv-core/src/migrations/mod.rs:52-59`. **Leave them.**
 4. **Launcher IPC handshake:** `cef/src/launcher_ipc/mod.rs` self-clones 51+35+28L (309 dup lines in the file) — Windows/Unix connect and Register handshake repeated; medium risk, host/launcher area.
-5. **UI automation handlers:** `srv/src/server/ui_handlers.rs` 348 dup lines across five handlers sharing target/guard/proxy/error boilerplate; touches pane-authorization guard — **not for DeepSeek**.
+5. **UI automation handlers:** `srv/src/server/ui_handlers.rs` 348 dup lines across five handlers sharing target/guard/proxy/error boilerplate; touches pane-authorization guard — **routed separately**.
 6. **Job store:** `job_cloud.rs` `insert` vs `job_runs.rs` `job_run_insert` 41L identical SQL/params block; low risk extract.
 7. **Launcher supervisors:** `supervisor/unix.rs` ↔ `windows.rs` 30L + 24L clones (whole files 1,071/1,398 lines, 27.5% normalized unchanged); intentionally deferred until a 3-platform plan — **not a mechanical PR**.
 8. **MCP tool boilerplate:** `agents_tool.rs` 231 prod dup lines, `pty_shell.rs`↔`shell.rs` / `panes.rs` / `overlap.rs` / `browser.rs` ~200–450 lines; mostly repeated argument parsing/result formatting. `agents_tool` touches pins/Jekt trust and `browser` touches grants/Vault, so only the shell/pane families are public-safe.
@@ -216,7 +216,7 @@ Static analysis only (no `cargo check`); verify with the compiler in the deletin
 
 ### 7.3 Half-finished paths behind disabled/unwired code
 
-1. **`app_server_protocol.rs` unwired methods/types:** **15** "Unwired until … Slice 4/6" markers (12 async methods: `fork_thread`, `read_thread`, `list_threads`, `archive_thread`, `read_account`, `logout_account`, `login_account`, `cancel_login`, `steer_turn`, … plus enums/structs `ThreadListCwdFilter`, `AccountLoginOptions`, …). ~305 lines, deliberately deferred and test-only allowed. **Not for DeepSeek** (account/login/sign-in protocol); owner decision to finish or drop.
+1. **`app_server_protocol.rs` unwired methods/types:** **15** "Unwired until … Slice 4/6" markers (12 async methods: `fork_thread`, `read_thread`, `list_threads`, `archive_thread`, `read_account`, `logout_account`, `login_account`, `cancel_login`, `steer_turn`, … plus enums/structs `ThreadListCwdFilter`, `AccountLoginOptions`, …). ~305 lines, deliberately deferred and test-only allowed. **Routed separately** (account/login/sign-in protocol); owner decision to finish or drop.
 2. **`userinput` chain:** Rust module already deleted; `EVENT_USER_INPUT` const, `SendUserInputResponse` accepted-and-dropped stub, frontend subscription/modal/service/type remain (see §7.1). Delete as one coordinated public PR series; no producer exists.
 3. **`srv/src/server/service/window_mutate.rs::handle_set_window_opacity`:** 29-line handler, comment at lines 80-85 says "Phase 2, not yet wired: nothing calls this arm today"; no srv reference registers/calls it (the cef host has its own separate `HostCommand::SetWindowOpacity` handler). Owner decision (wire or delete); public UI/window area.
 4. **Launcher saga `IssueCmd` "target not yet wired; log-only"**: one log-only branch at `crates/launcher/src/saga/mod.rs:535`; informational, small.
@@ -229,7 +229,7 @@ Static analysis only (no `cargo check`); verify with the compiler in the deletin
 
 ## 8. Ranked slimming items
 
-Value = lines removed ÷ risk; owning area is the natural reviewer. "Not for DeepSeek" marks the security/Vault/sign-in/Jekt-trust touchpoints for AgentY to route.
+Value = lines removed ÷ risk; owning area is the natural reviewer. Line estimates count non-blank lines (`grep -c .`), so actual diff deletions are higher. "Routed separately" marks the security/Vault/sign-in/Jekt-trust touchpoints for separate routing.
 
 | # | Item | Evidence | Est. lines removed | Risk | Owning area | Route |
 |---:|---|---|---:|---|---|---|
@@ -242,19 +242,19 @@ Value = lines removed ÷ risk; owning area is the natural reviewer. "Not for Dee
 | 7 | MCP tool boilerplate helpers (`pty_shell`/`shell`/`panes`/`overlap` only) | jscpd prod dup: pty_shell/shell 99, panes/pty_shell 96, overlap self 96, plus helpers | **~200–300** | medium | mcp | public (exclude `agents_tool` pins/Jekt and `browser` grants/Vault) |
 | 8 | Rust small helper lifts: `job_cloud`/`job_runs` `insert` SQL/params (41L) and `bash_wrap` EOF/Disconnected flush (25L) | verified copies; low-risk internal helpers | **~65** | low–medium | srv-core storage / bashwrap | public |
 | 9 | Shared test support for repeated inline test setup | 5,524 of 12,203 Rust dup lines are inline tests; top clones agent_handlers 105L, notify_handlers ~111L, session_restore 45L, delete/tear_off 45L, persist_subscriber ~58L | **~250–400** | low (tests only) | srv / srv-core tests | public |
-| 10 | Share `mcp`↔`skill` frontend model (and remaining RPC/storage shape) | mcp-model/skill-model 83.9% unchanged; RPC 47.9%; storage 24.7% (managed.rs landed) | **~100–150** frontend; ~300–500 across RPC/storage | medium for model; high for RPC/storage | agent pane UI; srv-core / srv server | frontend model public; RPC/storage **not for DeepSeek** (MCP configs carry env/secrets; owner decision) |
-| 11 | Extract `ui_handlers` shared handler body | 348 prod dup lines in one file across click/key/query/drag paths | **~150–250** | medium–high (authorization/driven-pane guard) | srv UI automation | **not for DeepSeek** |
-| 12 | Deduplicate `store.rs` constructors and live storage DDL (`store_schema`/`object_schema`) | `store.rs` 298 prod dup lines; `store_schema` 377 + `object_schema` 147; migrations frozen copies excluded | **~150–300** | medium–high (store schema, Vault/account tables) | srv-core storage | **not for DeepSeek** |
-| 13 | Fold `sagas`' twin-sensitive handler clone and other security-adjacent clones | `owner_only`↔`process_hardening` 26L; `hidden_secrets`↔`icon_hints` 20L; `drone_agent`↔`sensitive_handlers` 20L; vault frontend self-clones ~95–153 dup lines; sign-in settings section 20L | **~150–200** | medium | common / cef / srv / vault UI | **not for DeepSeek** |
+| 10 | Share `mcp`↔`skill` frontend model (and remaining RPC/storage shape) | mcp-model/skill-model 83.9% unchanged; RPC 47.9%; storage 24.7% (managed.rs landed) | **~100–150** frontend; ~300–500 across RPC/storage | medium for model; high for RPC/storage | agent pane UI; srv-core / srv server | frontend model public; RPC/storage **routed separately** (MCP configs carry env/secrets; owner decision) |
+| 11 | Extract `ui_handlers` shared handler body | 348 prod dup lines in one file across click/key/query/drag paths | **~150–250** | medium–high (authorization/driven-pane guard) | srv UI automation | **routed separately** |
+| 12 | Deduplicate `store.rs` constructors and live storage DDL (`store_schema`/`object_schema`) | `store.rs` 298 prod dup lines; `store_schema` 377 + `object_schema` 147; migrations frozen copies excluded | **~150–300** | medium–high (store schema, Vault/account tables) | srv-core storage | **routed separately** |
+| 13 | Fold `sagas`' twin-sensitive handler clone and other security-adjacent clones | `owner_only`↔`process_hardening` 26L; `hidden_secrets`↔`icon_hints` 20L; `drone_agent`↔`sensitive_handlers` 20L; vault frontend self-clones ~95–153 dup lines; sign-in settings section 20L | **~150–200** | medium | common / cef / srv / vault UI | **routed separately** |
 | 14 | Launcher supervisors share one start sequence | 30L+24L clones; whole files 1,071/1,398, 27.5% normalized unchanged | ~50–100 | high (needs 3-platform verification; deferred by decision) | launcher | public only with a 3-platform plan; currently parked |
-| 15 | Mechanical unused-export / hand-maintained mirror cleanup | 522 value exports, 966 types, 46 class members, 3 duplicates; `srv-types.d.ts` 1,853 lines with ~56 unreferenced declarations (10-20) | 0–2 per export (mostly `export` keyword); srv-types ~150–300 if types removed | low–medium; touches RPC types, some auth/Jekt types | frontend / API types | partly **not for DeepSeek**; do not bulk-delete auth/identity types |
-| 16 | Owner-decision settings | 4 unread schema keys (`conn:*` 2, `window:*` 2) | ~8–16 schema/template lines | low; owner decides existence | settings | `conn:*` **not for DeepSeek**; `window:*` public |
+| 15 | Mechanical unused-export / hand-maintained mirror cleanup | 522 value exports, 966 types, 46 class members, 3 duplicates; `srv-types.d.ts` 1,853 lines with ~56 unreferenced declarations (10-20) | 0–2 per export (mostly `export` keyword); srv-types ~150–300 if types removed | low–medium; touches RPC types, some auth/Jekt types | frontend / API types | partly **routed separately**; do not bulk-delete auth/identity types |
+| 16 | Owner-decision settings | 4 unread schema keys (`conn:*` 2, `window:*` 2) | ~8–16 schema/template lines | low; owner decides existence | settings | `conn:*` **routed separately**; `window:*` public |
 
 Things **not** to "fix": migration frozen copies (`migrations/mod.rs` policy), generated RPC type/output duplicates, `useWindowDrag`/`window-controls` platform differences, saga/reducer frameworks (decided split), and text duplication in general (0.27% / 0.65% production).
 
 ## 9. Deletion PRs (≤500 lines each, public-repo agent)
 
-These are mechanical, can land independently, and stay under the 500-line guidance. Sizes are lines deleted as measured on the baseline; doc/README follow-ups are noted.
+These are mechanical, can land independently, and stay under the 500-line guidance. Sizes are non-blank lines deleted, as measured on the baseline (`grep -c .`), so actual `git diff` deletions are higher (D1's 492 non-blank lines are 606 diff lines, for example); doc/README follow-ups are noted.
 
 | PR | What to delete/change | Lines (est.) | Risk | Owning area |
 |---|---|---:|---|---|
@@ -279,7 +279,7 @@ These are mechanical, can land independently, and stay under the 500-line guidan
 | **D19** | MCP `pty_shell`/`shell`/`panes`/`overlap` shared arg/response helpers (not `agents_tool`, not `browser`) | **~200–300** | medium | mcp |
 | **D20** | Inline Rust test setup shared `test_support` (srv / srv-core; test-only) | **~250–400** | low | tests |
 
-**Routed "not for DeepSeek"** (AgentY to assign): D21 `ui_handlers.rs` shared body (~150–250, srv UI auth guard); D22 `store.rs` constructors + live storage DDL dedupe (~150–300, Vault/account schema; leave frozen migrations); D23 `owner_only`/`process_hardening`, `hidden_secrets`/`icon_hints`, `drone_agent`/`sensitive_handlers`, vault frontend self-clones, sign-in settings section (~150–200); D24 `app_api/mcp.rs`/`skill.rs` + storage `mcp_servers`/`skills` twins (~300–500; MCP config carries secrets; owner decision); D25 `app_server_protocol.rs` unwired methods (~305, sign-in/account protocol; finish Slice 4/6 or drop); D26 the 3 flagged allow-hidden items + `wconfig` constants and the 4 unread settings split as noted; D27 `srv-types.d.ts` unreferenced auth/Jekt-adjacent type declarations (owner review).
+**Routed separately** (not in the public list): D21 `ui_handlers.rs` shared body (~150–250, srv UI auth guard); D22 `store.rs` constructors + live storage DDL dedupe (~150–300, Vault/account schema; leave frozen migrations); D23 `owner_only`/`process_hardening`, `hidden_secrets`/`icon_hints`, `drone_agent`/`sensitive_handlers`, vault frontend self-clones, sign-in settings section (~150–200); D24 `app_api/mcp.rs`/`skill.rs` + storage `mcp_servers`/`skills` twins (~300–500; MCP config carries secrets; owner decision); D25 `app_server_protocol.rs` unwired methods (~305, sign-in/account protocol; finish Slice 4/6 or drop); D26 the 3 flagged allow-hidden items + `wconfig` constants and the 4 unread settings split as noted; D27 `srv-types.d.ts` unreferenced auth/Jekt-adjacent type declarations (owner review).
 
 ## 10. Limits and confidence
 
