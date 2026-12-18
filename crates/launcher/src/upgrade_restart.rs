@@ -192,6 +192,9 @@ pub fn staged(req: &UpgradeRequest, own_dir: &Path, data_dir: &Path, channel_dir
             Ok(Staged::Launcher(launcher.clone()))
         }
         UpgradeTarget::Installer { installer, sha256 } => {
+            if !crate::updating_window::valid_version(&req.version) {
+                return Err(format!("{} isn't a valid release version", req.version));
+            }
             let name = format!("AgentMux-{}-x64-setup.exe", req.version);
             let named_right = installer.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name.as_str()));
             let in_updates = installer.parent() == Some(data_dir.join("updates").join(&req.version).as_path());
@@ -625,6 +628,7 @@ fn installer_script(
     launcher_pid: u32,
 ) -> String {
     debug_assert!(is_sha256_hex(sha256));
+    debug_assert!(crate::updating_window::valid_version(version));
     let installer_arg = ps_quote(installer);
     let restart = ps_quote(&own_dir.join("agentmux.exe"));
     let new_host = ps_quote(&own_dir.join("runtime").join(format!("agentmux-{version}.exe")));
@@ -634,6 +638,7 @@ fn installer_script(
     let log_path = handoff_dir.join("setup.log");
     let log_quote = ps_quote(&log_path);
     let log_arg = ps_quote(Path::new(&format!("/LOG=\"{}\"", log_path.display())));
+    let version_quote = ps_quote(Path::new(version));
     r#"try { Wait-Process -Id @PID@ -Timeout 120 -ErrorAction SilentlyContinue } catch { }
 try { New-Item -ItemType Directory -Force -Path @HANDOFF@ | Out-Null } catch { }
 $ok = $false; $hashOk = $false; $started = $false; $exitCode = -1; $f = $null;
@@ -654,7 +659,7 @@ if (-not $ok) {
   if ($env:AGENTMUX_UPGRADE_NO_DIALOG -ne '1') {
     try {
       Add-Type -AssemblyName System.Windows.Forms;
-      $body = "AgentMux update to v@VERSION@ failed.`n`nExit code: $exitCode`nSetup log: " + @LOG_QUOTE@ + "`n`n" + $(if ($oldOk) { "Opening the version you had." } else { "The installed files are incomplete, so AgentMux was not started. Run the installer again." });
+      $body = "AgentMux update to " + @VERSION_QUOTE@ + " failed.`n`nExit code: $exitCode`nSetup log: " + @LOG_QUOTE@ + "`n`n" + $(if ($oldOk) { "Opening the version you had." } else { "The installed files are incomplete, so AgentMux was not started. Run the installer again." });
       [System.Windows.Forms.MessageBox]::Show($body, 'AgentMux update failed', 'OK', 'Error') | Out-Null
     } catch { }
   }
@@ -670,7 +675,7 @@ if ($ok -or (Test-Path -LiteralPath @FRONTEND@)) { Start-Process -FilePath @REST
     .replace("@FRONTEND@", &frontend)
     .replace("@MARKER@", &marker)
     .replace("@LOG_QUOTE@", &log_quote)
-    .replace("@VERSION@", version)
+    .replace("@VERSION_QUOTE@", &version_quote)
     .replace("@RESTART@", &restart)
 }
 
@@ -976,6 +981,10 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let portable_dir = root.path().join("agentmux-0.59.26-x64-portable");
         portable(&portable_dir, "0.59.26");
         assert!(staged(&setup_req("0.59.27", &installer), &portable_dir, &data, &data, "0.59.26").is_err());
+        // Versions that reach the hand-off script must be plain release versions.
+        let bad = setup_req("0.59.28-$(calc)", &installer);
+        let err = staged(&bad, &own, &data, &data, "0.59.26").unwrap_err();
+        assert!(err.contains("valid release version"), "{err}");
     }
 
     #[cfg(target_os = "linux")]
