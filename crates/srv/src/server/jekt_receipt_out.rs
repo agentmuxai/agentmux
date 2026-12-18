@@ -29,6 +29,9 @@ fn owed(req: &InjectionRequest) -> Option<(String, String)> {
 pub(super) fn delivered(state: &AppState, req: &InjectionRequest) {
     jekt_receipts::resend_landed(req.request_id.as_deref());
     let Some((msg, env)) = owed(req) else { return };
+    if let Some(owed) = jekt_receipts::Owed::of(req) {
+        crate::backend::jekt_dedup::note(&owed, State::Delivered, None, agentmux_common::time::now_secs()); // a copy of it is now answered from the record
+    }
     let Some(shell) = receipt_request(req, String::new()) else { return };
     let state = state.clone();
     tokio::spawn(async move {
@@ -70,7 +73,7 @@ mod tests {
                 reply: "optional",
                 priority: "normal",
                 expires: None,
-                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into() })),
+                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into(), digest: "digest".into() })),
                 quote: None,
                 service: None,
             }),

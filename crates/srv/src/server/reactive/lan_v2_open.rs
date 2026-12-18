@@ -109,7 +109,7 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
                 req.reply = Some("none".to_string());
             }
             req.v2 = Some(delivery);
-            Ok(())
+            super::lan_v2_copy::answer_copy(req) // a copy of a message already taken is answered, not delivered again
         }
         Inbound::Refused(why) => {
             tracing::warn!(target = %req.target_agent, source = %source, code = why.code(), "Jekt v2 message refused");
