@@ -168,7 +168,7 @@ wrap_client! {
             source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> ::std::os::raw::c_int {
-            let (mut browser, mut message) = (browser, message);
+            let (mut browser, mut frame, mut message) = (browser, frame, message);
             if crate::renderer_map::record(browser.as_deref_mut(), source_process, message.as_deref_mut()) {
                 return 1;
             }
@@ -176,6 +176,9 @@ wrap_client! {
                 return 1;
             }
             let state = self.inner.lock().state.clone();
+            if crate::client::shift_menu::record(&state, browser.as_deref_mut(), frame.as_deref_mut(), source_process, message.as_deref_mut()) {
+                return 1;
+            }
             crate::ipc_query::on_process_message_received(
                 &state,
                 browser.as_deref(),

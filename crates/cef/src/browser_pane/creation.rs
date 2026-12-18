@@ -214,7 +214,7 @@ wrap_task! {
                     client.as_mut(),
                     Some(&url_cef),
                     Some(&settings),
-                    None, // extra_info
+                    crate::client::shift_menu::pane_extra_info().as_mut(), // extra_info: marks this browser a pane's (shift_menu.rs)
                     request_context.as_mut(),
                 );
 
