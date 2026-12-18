@@ -1,9 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Small helpers shared verbatim across every Warden rail section (Host,
-// LAN, Audit, Supervisor) — split out of the original monolithic
-// warden.tsx rather than duplicated per-manager.
+// Small helpers shared verbatim across the rail panels that used to be a
+// single Warden pane — kept in one module rather than duplicated per-manager.
 
 import { createEffect, onCleanup } from "solid-js";
 

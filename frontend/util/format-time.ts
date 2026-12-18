@@ -89,7 +89,7 @@ export function formatElapsedClock(ms: number): string {
  * Relative "time ago" form — consolidates 6+ independently-duplicated
  * implementations (`MyAgentsList.tsx`, the since-removed launch modal,
  * `AgentDisconnectedBanner.tsx`, `swarm-view.tsx`, `usenotification.tsx`,
- * `warden.tsx`, plus devtools-only copies). Migrated from
+ * plus devtools-only copies). Migrated from
  * `MyAgentsList.tsx`'s `formatRelative` (the one with existing test
  * coverage) — same behavior, `now` reordered to a trailing, defaulted
  * parameter so production call sites don't need to pass it explicitly

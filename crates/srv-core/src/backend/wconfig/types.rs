@@ -809,11 +809,12 @@ pub struct WidgetConfigType {
 }
 
 /// Sections that moved out of a pane, as `(old view, section, new view)`. An entry that still names
-/// the old pair opens the pane that holds it now: a pane of its own, as the Kanban, Vault, History
-/// and Audit are, or the Swarm (Warden's old Host section). A `vault/<sub>` section keeps its `<sub>`
-/// as the Vault pane's own section (`vault:section`). The frontend has the same table
-/// (`MOVED_SECTIONS` in `frontend/app/store/pane-sections.ts`).
+/// the old pair opens the pane that holds it now: the Drone pane (Warden's Jobs), a pane of its own
+/// as the Kanban, Vault, History and Audit are, or the Swarm (Warden's old Host section). A
+/// `vault/<sub>` section keeps its `<sub>` as the Vault pane's own section (`vault:section`). The
+/// frontend has the same table (`MOVED_SECTIONS` in `frontend/app/store/pane-sections.ts`).
 const MOVED_SECTIONS: &[(&str, &str, &str)] = &[
+    ("warden", "jobs", "drone"),
     ("warden", "kanban", "kanban"),
     ("swarm", "kanban", "kanban"),
     ("warden", "vault", "vault"),
@@ -1245,6 +1246,15 @@ mod moved_view_tests {
     fn wardens_old_history_section_lands_on_conversations_too() {
         let w = resolved(r#"{ "section": "history", "blockdef": { "meta": { "view": "warden" } } }"#);
         assert_eq!(view_and_section(&w), (Some("audit"), Some("conversations")));
+        assert!(w.section.is_empty());
+    }
+
+    #[test]
+    fn wardens_jobs_section_lands_on_the_drone_pane() {
+        let w = resolved(r#"{ "section": "jobs", "blockdef": { "meta": { "view": "warden", "warden:section": "jobs" } } }"#);
+        assert_eq!(view_and_section(&w), (Some("drone"), None));
+        assert!(!w.block_def.meta.contains_key("warden:section"));
+        assert!(!w.block_def.meta.contains_key("drone:section"));
         assert!(w.section.is_empty());
     }
 

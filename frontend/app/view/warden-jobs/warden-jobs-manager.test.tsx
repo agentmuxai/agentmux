@@ -30,8 +30,8 @@ vi.mock("@/app/store/mps", () => ({
 const jobsChanged = (jobId: string) => events.handlers.get("jobs:changed")?.({ job_id: jobId });
 vi.mock("@/app/store/global", () => ({ openLink: vi.fn() }));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: vi.fn() }));
-const warden = vi.hoisted(() => ({ open: vi.fn() }));
-vi.mock("@/app/view/warden/open-warden", () => ({ openWarden: (section: string) => warden.open(section) }));
+const opened = vi.hoisted(() => ({ open: vi.fn(async (_dest: unknown) => ({ outcome: "opened" })) }));
+vi.mock("@/app/deeplinks/open", () => ({ openDestination: (dest: { view: string }) => opened.open(dest) }));
 const droneOpen = vi.hoisted(() => ({ open: vi.fn(async (_id: string) => {}) }));
 vi.mock("@/app/view/drone/open-drone", () => ({ openDroneGraph: (id: string) => droneOpen.open(id) }));
 
@@ -133,7 +133,7 @@ describe("WardenJobsManager", () => {
         await waitFor(() => expect(screen.getByRole("button", { name: /^Kanban #12$/ })).toBeInTheDocument());
         expect(screen.getAllByRole("button", { name: /Kanban #12/ }).length).toBe(2);
         fireEvent.click(screen.getByRole("button", { name: /Failing: Kanban #12 · 2 in a row/ }));
-        expect(warden.open).toHaveBeenCalledWith("kanban");
+        expect(opened.open).toHaveBeenCalledWith({ view: "kanban" });
     });
 
     it("reloads an open history when srv says its job changed, so an older run's end shows", async () => {

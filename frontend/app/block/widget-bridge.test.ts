@@ -15,11 +15,12 @@ import { themeTokens } from "@/app/themes/theme-tokens";
 // Two sectioned panes, as their manifests declare them (pane-sections.ts).
 const unregister: (() => void)[] = [];
 beforeAll(() => {
-    for (const [view, ids] of [["warden", ["jobs"]], ["vault", ["cards", "logins"]], ["swarm", ["supervisor", "broadcast"]], ["memory", ["global", "skills"]]] as const) {
+    for (const [view, ids] of [["drone", ["jobs", "drones"]], ["vault", ["cards", "logins"]], ["swarm", ["supervisor", "broadcast"]], ["memory", ["global", "skills"]]] as const) {
         unregister.push(
             registerPaneTab({
                 apiVersion: 1,
                 view,
+                ...(view === "drone" ? { aliases: ["workflows", "warden"] } : {}),
                 ...(view === "memory" ? { aliases: ["old-memory"] } : {}),
                 label: view,
                 icon: "x",
@@ -298,7 +299,7 @@ describe("permissions", () => {
             connection: "ssh://attacker",
             "cmd:cwd": "C:\\",
         };
-        for (const view of ["term", "agent", "browser", "warden", "ext:other.widget/main", "constructor", "__proto__", "toString"]) {
+        for (const view of ["term", "agent", "browser", "drone", "ext:other.widget/main", "constructor", "__proto__", "toString"]) {
             expect("result" in (await handleBridgeRequest(h, state, "panes.open", { view, meta: hostile }))).toBe(true);
             expect(h.openPane).toHaveBeenLastCalledWith(view, {}, "right");
         }
@@ -308,7 +309,7 @@ describe("permissions", () => {
         const h = host(pkg({ granted: ["panes"] }));
         const state = await ready(h);
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "jobs", cmd: "x" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("warden", { "warden:section": "jobs" }, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
         await handleBridgeRequest(h, state, "panes.open", { view: "swarm", meta: { "swarm:section": "broadcast", cmd: "x" } });
         expect(h.openPane).toHaveBeenLastCalledWith("swarm", { "swarm:section": "broadcast" }, "right");
         // The Kanban moved from Warden to the Swarm and then out of it: either old call opens the Kanban pane (MOVED_SECTIONS).
@@ -332,13 +333,13 @@ describe("permissions", () => {
         const gone = await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "lan" } });
         expect(JSON.stringify(gone)).toMatch(/that section is gone: LAN peers are in the status bar/);
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "vault:section": "nope", "vault:request": "r1" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("warden", {}, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
         // Through an old view name, the section would land under a key the pane doesn't read: dropped.
         await handleBridgeRequest(h, state, "panes.open", { view: "old-memory", meta: { "old-memory:section": "skills", "memory:section": "skills" } });
         expect(h.openPane).toHaveBeenLastCalledWith("old-memory", {}, "right");
         // A section the pane doesn't declare is dropped.
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "nope" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("warden", {}, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
         // Another pane's section key does nothing on this one.
         await handleBridgeRequest(h, state, "panes.open", { view: "memory", meta: { "warden:section": "jobs" } });
         expect(h.openPane).toHaveBeenLastCalledWith("memory", {}, "right");

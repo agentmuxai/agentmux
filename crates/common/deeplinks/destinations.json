@@ -301,6 +301,20 @@
         },
         { "id": "atlas", "label": "deeplinks.views.atlas", "icon": "map", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [] },
         { "id": "drone", "label": "deeplinks.views.drone", "icon": "diagram-project", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [
+            {
+                "id": "section",
+                "sections": true,
+                "segments": [
+                    {
+                        "var": "section",
+                        "kind": "enum",
+                        "values": [
+                            { "id": "jobs", "label": "deeplinks.places.drone.section.jobs" },
+                            { "id": "drones", "label": "deeplinks.places.drone.section.drones" }
+                        ]
+                    }
+                ]
+            },
             { "id": "job", "label": "deeplinks.places.drone.job", "segments": ["job", { "var": "job", "kind": "id" }] },
             { "id": "graph", "label": "deeplinks.places.drone.graph", "segments": ["graph", { "var": "drone", "kind": "id" }] }
         ] },
@@ -459,11 +473,14 @@
     "aliases": [
         { "from": ["task", "{task}"], "to": ["kanban", "task", "{task}"] },
         { "from": ["reviews"], "to": ["kanban", "pulls"] },
-        { "from": ["history"], "to": ["audit", "conversations"] }
+        { "from": ["history"], "to": ["audit", "conversations"] },
+        { "from": ["jobs"], "to": ["drone", "jobs"] },
+        { "from": ["job", "{job}"], "to": ["drone", "job", "{job}"] },
+        { "from": ["warden"], "to": ["drone", "jobs"] },
+        { "from": ["warden", "jobs"], "to": ["drone", "jobs"] }
     ],
     "unlinked": [
         { "view": "identity", "reason": "retired: its parts live in Connectors and the agent pane" },
-        { "view": "warden", "reason": "Jobs only, reached through the drone view" },
         { "view": "people", "reason": "new: its conversation and person places are added with the parts that open them" }
     ]
 }

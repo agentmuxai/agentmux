@@ -207,10 +207,15 @@ const RETIRED_PINS = new Map<string, string>([
     ["media", "editor"],
     // The Reviews pane is part of the Kanban (SPEC_FOLD_REVIEWS_INTO_THE_KANBAN_2026_11_22.md): its pin is the Kanban's.
     ["reviews", "kanban"],
+    // The Jobs pane was folded into the Drone pane's Jobs section (SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md):
+    // both old pins open the Drone pane, which opens on Jobs.
+    ["warden", "drone"],
+    ["jobs", "drone"],
 ]);
 
 /** What a retired pin opens its replacement on: a saved Reviews pin opens the Kanban on the cards
- *  with open pull requests, which is what the Reviews pane showed (the spec's choice B). */
+ *  with open pull requests, which is what the Reviews pane showed (the spec's choice B). Warden and
+ *  Jobs need no entry: the Drone pane opens on its default Jobs section. */
 const RETIRED_PIN_META: Record<string, Record<string, unknown>> = {
     reviews: { "kanban:waits": "open" },
 };

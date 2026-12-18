@@ -12,7 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import { openLink } from "@/app/store/global";
 import { revealBlock } from "@/app/util/reveal-block";
 import { openDroneGraph } from "@/app/view/drone/open-drone";
-import { openWarden } from "@/app/view/warden/open-warden";
+import { openDestination } from "@/app/deeplinks/open";
 import { vaultAvailable, vaultEntries } from "@/app/view/vault/vault-store";
 import type { JobRunRow } from "@/types/rpc/JobRunRow";
 import { formatDurationShort, formatTimeAgo } from "@/util/format-time";
@@ -86,7 +86,7 @@ function RunRow(props: { run: JobRunRow; now: number }): JSX.Element {
                 </Show>
                 <Show when={kanbanTask(r())}>
                     {(task) => (
-                        <Button density="compact" tone="quiet" icon="table-columns" title={t("jobs.history.incidentTip")} onClick={() => void openWarden("kanban")}>
+                        <Button density="compact" tone="quiet" icon="table-columns" title={t("jobs.history.incidentTip")} onClick={() => void openDestination({ view: "kanban" }, { source: { kind: "person", via: "click" } })}>
                             {t("jobs.history.kanban", { num: task().num })}
                         </Button>
                     )}
@@ -112,7 +112,7 @@ function IncidentButton(props: { num: number; failures: number }): JSX.Element {
             tone="quiet"
             icon="table-columns"
             title={t("jobs.history.failingTip")}
-            onClick={() => void openWarden("kanban")}
+            onClick={() => void openDestination({ view: "kanban" }, { source: { kind: "person", via: "click" } })}
         >
             {t("jobs.history.failing", { num: props.num, failures: props.failures })}
         </Button>

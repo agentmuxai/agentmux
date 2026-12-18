@@ -15,8 +15,10 @@ export const dronePaneTab = lazyPaneTab({
     view: "drone",
     // The Workflows feature was renamed to Drone
     // (SPEC_RENAME_WORKFLOWS_TO_DRONE_2026_05_18); persisted blocks still say
-    // "workflows".
-    aliases: ["workflows"],
+    // "workflows". The Jobs pane was folded into Drone's Jobs section
+    // (SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18), so old "warden" panes
+    // open this pane on its default Jobs section.
+    aliases: ["workflows", "warden"],
     get label() { return t("deeplinks.views.drone"); },
     title: (meta) => sectionTitleOf(DRONE_SECTIONS, "drone", meta),
     icon: "diagram-project",

@@ -1037,7 +1037,6 @@ declare global {
         "swarm:section"?: "supervisor" | "broadcast";
         /** The Swarm sections that are open, Broadcast and Supervise (swarm-section.ts). */
         "swarm:open"?: ("supervisor" | "broadcast")[];
-        "warden:section"?: "jobs";
         /** The Drone pane's selected section: Jobs (its default) or Drones (the cards and builder). */
         "drone:section"?: "jobs" | "drones";
         /** A saved drone to put on the canvas, set by a link from elsewhere (the Jobs tab's Open graph) and cleared once shown. Read by the Drone pane. */

@@ -6155,7 +6155,6 @@
     "tower.panes.view.swarm": "Swarm",
     "tower.panes.view.tower": "Tower",
     "tower.panes.view.settings": "Settings",
-    "tower.panes.view.warden": "Jobs",
     "tower.panes.view.history": "History",
     "tower.panes.view.audit": "Audit",
     "tower.panes.view.memory": "Memory",
@@ -9325,5 +9324,7 @@
     "drone.section.jobs": "Jobs",
     "drone.section.drones": "Drones",
     "drone.sections.aria": "Drone section",
-    "deeplinks.places.drone.job": "Job"
+    "deeplinks.places.drone.job": "Job",
+    "deeplinks.places.drone.section.jobs": "Jobs",
+    "deeplinks.places.drone.section.drones": "Drones"
 }

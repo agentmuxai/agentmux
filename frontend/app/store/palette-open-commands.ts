@@ -24,7 +24,6 @@ export const OPEN_COMMAND_FOR_VIEW: Readonly<Record<string, string>> = {
     people: "open:people",
     vault: "open:vault",
     audit: "open:audit",
-    warden: "open:jobs",
     help: "open:help",
     atlas: "open:atlas",
     swarm: "open:swarm",

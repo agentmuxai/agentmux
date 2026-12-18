@@ -22,7 +22,6 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/view/warden/open-warden", () => ({ openWarden: () => Promise.resolve() }));
 // Several parts of the pane listen for the same event: every listener hears it.
 const listeners = new Set<() => void>();
 const handlers = { get: (_event: string) => () => [...listeners].forEach((l) => l()), clear: () => listeners.clear() };

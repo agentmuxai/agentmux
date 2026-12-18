@@ -34,7 +34,7 @@ function membersMatch(manifest: PaneTabManifest, real: PaneTabInstance, ctx: Pan
 describe("dronePaneTab", () => {
     it("is native, full-bleed, and keeps the workflows alias", () => {
         expect(dronePaneTab.view).toBe("drone");
-        expect(dronePaneTab.aliases).toEqual(["workflows"]);
+        expect(dronePaneTab.aliases).toEqual(["workflows", "warden"]);
         expect(dronePaneTab.create).toBeTypeOf("function");
         expect(dronePaneTab.capabilities).toEqual({ noPadding: true, paneZoom: { baseFontSize: 13 } });
     });

@@ -694,7 +694,8 @@ fn connectors_and_memory_are_written_with_their_section() {
         (json!({ "view": "knowledge", "memory:section": "bundles", "knowledge:section": "skills" }), "memory", "bundles"),
         // Remotes became a section of Connectors; a block saved before is written as that.
         (json!({ "view": "remotes", "remotes:expand": "db1" }), "connectors", "remotes"),
-        (json!({ "view": "warden", "warden:section": "jobs" }), "warden", "jobs"),
+        (json!({ "view": "warden", "warden:section": "jobs" }), "drone", "jobs"),
+        (json!({ "view": "drone", "drone:section": "drones" }), "drone", "drones"),
         (json!({ "view": "settings", "settings:section": "widgets" }), "settings", "widgets"),
         // The Vault is a pane of its own and keeps its own section.
         (json!({ "view": "vault", "vault:section": "cards" }), "vault", "cards"),
@@ -717,8 +718,8 @@ fn wardens_other_sections_are_written_as_the_panes_that_replaced_them() {
         (json!({ "view": "history" }), "audit"),
         (json!({ "view": "warden", "warden:section": "audit" }), "audit"),
         (json!({ "view": "warden", "warden:section": "host" }), "swarm"),
-        (json!({ "view": "warden" }), "warden"),
-        (json!({ "view": "warden", "warden:section": "jobs" }), "warden"),
+        (json!({ "view": "warden" }), "drone"),
+        (json!({ "view": "warden", "warden:section": "jobs" }), "drone"),
         (json!({ "view": "warden", "warden:section": "kanban" }), "kanban"),
         (json!({ "view": "warden", "warden:section": "lan" }), "audit"),
         (json!({ "view": "warden", "warden:section": "internet" }), "audit"),
@@ -726,9 +727,9 @@ fn wardens_other_sections_are_written_as_the_panes_that_replaced_them() {
     ] {
         let v = view_from_block(&store, &meta(m.clone()), &ctx(false), &mut Vec::new());
         assert_eq!(v.view_type, kind, "{m}");
-        // What is left of Warden is Jobs, and a file says so.
+        // Warden's Jobs is the Drone pane's Jobs section, and a file says so.
         let want = match (kind, m["view"].as_str(), m.get("warden:section").and_then(|s| s.as_str())) {
-            ("warden", _, _) => json!({ "section": "jobs" }),
+            ("drone", _, _) => json!({ "section": "jobs" }),
             ("audit", Some("history"), _) | ("audit", Some("warden"), Some("history")) => json!({ "section": "conversations" }),
             _ => json!({}),
         };
@@ -764,7 +765,8 @@ fn connectors_memory_and_old_armory_or_knowledge_entries_open_the_new_panes() {
         (json!({ "type": "armory" }), "connectors", "connectors:section", "accounts"),
         // Files saved before Remotes became a section of Connectors say "remotes".
         (json!({ "type": "remotes" }), "connectors", "connectors:section", "remotes"),
-        (json!({ "type": "warden", "config": { "section": "jobs" } }), "warden", "warden:section", "jobs"),
+        (json!({ "type": "warden", "config": { "section": "jobs" } }), "drone", "drone:section", "jobs"),
+        (json!({ "type": "drone", "config": { "section": "drones" } }), "drone", "drone:section", "drones"),
         (json!({ "type": "settings", "config": { "section": "browser" } }), "settings", "settings:section", "browser"),
         (json!({ "type": "vault", "config": { "section": "cards" } }), "vault", "vault:section", "cards"),
     ] {
@@ -806,7 +808,8 @@ fn old_warden_files_open_the_panes_that_replaced_its_sections() {
         (json!({ "type": "warden", "config": { "section": "history" } }), "audit"),
         (json!({ "type": "warden", "config": { "section": "audit" } }), "audit"),
         (json!({ "type": "warden", "config": { "section": "host" } }), "swarm"),
-        (json!({ "type": "warden" }), "audit"),
+        (json!({ "type": "warden" }), "drone"),
+        (json!({ "type": "warden", "config": { "section": "jobs" } }), "drone"),
         (json!({ "type": "warden", "config": { "section": "kanban" } }), "kanban"),
         (json!({ "type": "warden", "config": { "section": "lan" } }), "audit"),
         (json!({ "type": "warden", "config": { "section": "internet" } }), "audit"),
@@ -820,6 +823,26 @@ fn old_warden_files_open_the_panes_that_replaced_its_sections() {
         assert!(!m.contains_key("warden:section"), "{view}");
         assert!(plan.notes.is_empty(), "{view}: {:?}", plan.notes);
     }
+}
+
+#[test]
+fn a_saved_jobs_file_round_trips_as_the_drone_pane_on_jobs() {
+    let store = Store::open_in_memory().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    // Exporting: a Warden block (Jobs) is Drone on Jobs; a Drone block writes its own section.
+    let exported = view_from_block(&store, &meta(json!({ "view": "warden" })), &ctx(false), &mut Vec::new());
+    assert_eq!((exported.view_type.as_str(), exported.config["section"].as_str()), ("drone", Some("jobs")));
+    let drums = view_from_block(&store, &meta(json!({ "view": "drone", "drone:section": "drones" })), &ctx(false), &mut Vec::new());
+    assert_eq!((drums.view_type.as_str(), drums.config["section"].as_str()), ("drone", Some("drones")));
+    // Importing: the Drone pane keeps its section, and an old Warden file opens Drone on Jobs.
+    let plan = plan_from_doc(&store, &one_pane(json!({ "type": "drone", "config": { "section": "drones" } })), &opts(home.path(), false));
+    let m = block_meta(&plan, 0, 0);
+    assert_eq!((m["view"].as_str(), m["drone:section"].as_str()), (Some("drone"), Some("drones")));
+    let plan = plan_from_doc(&store, &one_pane(json!({ "type": "warden" })), &opts(home.path(), false));
+    let m = block_meta(&plan, 0, 0);
+    assert_eq!((m["view"].as_str(), m["drone:section"].as_str()), (Some("drone"), Some("jobs")));
+    assert!(!m.contains_key("warden:section"));
+    assert!(plan.notes.is_empty(), "{:?}", plan.notes);
 }
 
 #[test]

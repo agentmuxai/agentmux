@@ -112,12 +112,9 @@ function computeEffectiveFontSize(baseFontSize: number, zoom: number): number {
     return Math.max(4, Math.min(64, Math.round(baseFontSize * zoom)));
 }
 
-// "warden" added here per Codex review on PR #3090: warden-view.tsx already
-// reads/writes the identical "term:zoom" meta key and applies it as CSS
-// zoom exactly like memory/swarm (both already listed) — leaving it out
-// was an oversight in this allowlist, not a deliberate exclusion, and it
-// made the all-panes batch below silently skip a pane that individual
-// Ctrl+Scroll already zooms today via the exact same mechanism.
+// The Drone pane reads/writes the identical "term:zoom" meta key and applies
+// it as CSS zoom exactly like memory/swarm (both already listed), so it takes
+// part in the all-panes batch below as it does in individual Ctrl+Scroll zoom.
 export function getBlockZoom(subject: string): number | null {
     const { blockId } = splitSubject(subject);
     const bcm = getBlockComponentModel(blockId);
