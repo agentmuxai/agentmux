@@ -5,7 +5,7 @@
 // selection's row. It is rendered once: nothing above it ever replaces the rows' elements, so a press
 // is never lost because the pressed element was replaced before release (#5208).
 
-import { useAttention, WATCHING_SLOWDOWN } from "@/app/attention/attention";
+import { attentionLevel, onAttention, WATCHING_SLOWDOWN } from "@/app/attention/attention";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { MOS, atoms } from "@/app/store/global";
 import { awaitsBrowserAnswer, isAwaitingUser } from "@/app/store/swarm-line";
@@ -97,7 +97,8 @@ export function useSwarmAgents(model: SwarmViewModel, ctx: PaneTabHostContext): 
     // A watched window (visible but not in use) still follows the list, at a slower rebuild rate instead of
     // freezing; `away` and a pane nobody can see keep the last list and refresh once when visible again.
     const WATCHING_REBUILD_MS = 250 * WATCHING_SLOWDOWN;
-    const attention = useAttention();
+    const [attention, setAttention] = createSignal(attentionLevel());
+    onCleanup(onAttention((next) => setAttention(next)));
     const listing = createFrameMemo<Listing>(() => {
         wake();
         if (ctx.visibility() !== "active" || attention() === "away") return last;

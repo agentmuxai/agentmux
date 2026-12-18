@@ -24,8 +24,22 @@ const attn = vi.hoisted(() => ({ set: null as null | ((level: "active" | "watchi
 vi.mock("@/app/attention/attention", async () => {
     const { createSignal } = await import("solid-js");
     const [level, setLevel] = createSignal<"active" | "watching" | "away">("active");
-    attn.set = setLevel;
-    return { useAttention: () => level, WATCHING_SLOWDOWN: 4 };
+    let current: "active" | "watching" | "away" = "active";
+    const listeners = new Set<(next: "active" | "watching" | "away", prev: "active" | "watching" | "away") => void>();
+    attn.set = (next) => {
+        const prev = current;
+        current = next;
+        setLevel(next);
+        for (const fn of [...listeners]) fn(next, prev);
+    };
+    return {
+        attentionLevel: () => current,
+        onAttention: (fn: (next: "active" | "watching" | "away", prev: "active" | "watching" | "away") => void) => {
+            listeners.add(fn);
+            return () => listeners.delete(fn);
+        },
+        WATCHING_SLOWDOWN: 4,
+    };
 });
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { SwarmViewModel } from "./swarm-model";
