@@ -32,6 +32,7 @@ use axum::Router;
 use crate::state::AppState;
 
 pub mod accessible_name;
+mod test_payment;
 pub mod act;
 pub mod capture;
 pub mod capture_download;

@@ -83,6 +83,7 @@ pub(crate) fn settle_approval(
         )),
         Answer::Yes | Answer::YesAlways | Answer::YesAsking => {
             super::browser_dialog::note_approved_click(block_id, ask);
+            super::browser_payment_pass::note_approved(block_id, ask);
             Ok((waiting, asked.asked_at))
         }
         // Taking the pane over answers its requests as Cancelled: that is not the person's "no".

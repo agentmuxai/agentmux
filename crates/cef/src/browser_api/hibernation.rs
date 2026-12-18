@@ -369,6 +369,7 @@ mod tests {
             id: id.into(),
             parent_id: parent.map(str::to_string),
             url: format!("{origin}/"),
+            fragment: String::new(),
             origin: origin.into(),
             session: None,
         }

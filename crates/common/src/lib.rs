@@ -63,6 +63,7 @@ pub mod platform_name;
 pub mod agent_roots;
 pub mod allowed_origins;
 pub mod high_stakes_sites;
+pub mod stripe_test_mode;
 pub mod debug_privilege;
 pub mod popup_rules;
 pub mod url_guard;

@@ -187,7 +187,7 @@ pub(super) async fn set_files_via_element(
     }
     // The click is checked like `act`'s: one that commits something isn't made here.
     let in_a_frame = frame.map(|f| format!(" (in a frame from {})", f.origin)).unwrap_or_default();
-    match check_click(&mut cdp, obj, facts, &in_a_frame, page, None, false).await? {
+    match check_click(&mut cdp, obj, facts, &in_a_frame, "", page, None, false).await? {
         ClickCheck::Click => {}
         ClickCheck::Ask(_) => {
             return Err(format!(

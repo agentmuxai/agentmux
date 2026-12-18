@@ -115,7 +115,7 @@ async fn download(state: &Arc<AppState>, root: &mut CdpSession, req: &DownloadRe
     let in_a_frame = frame.as_ref().map(|f| format!(" (in a frame from {})", f.origin)).unwrap_or_default();
     // Checked before anything is held: a click waiting for approval holds nothing.
     let approved = req.approved_as.is_some();
-    if let ClickCheck::Ask(ask) = check_click(&mut in_frame, &obj, &located.facts, &in_a_frame, &located.page, req.approved_as.as_ref(), approved).await? {
+    if let ClickCheck::Ask(ask) = check_click(&mut in_frame, &obj, &located.facts, &in_a_frame, &frame.as_ref().map(|f| format!("{}{}", f.url, f.fragment)).unwrap_or_default(), &located.page, req.approved_as.as_ref(), approved).await? {
         return Ok(json!({ "needs_approval": ask }));
     }
 

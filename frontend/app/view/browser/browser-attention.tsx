@@ -13,7 +13,7 @@ import { Rich } from "@/app/i18n/rich";
 import { tip } from "@/app/element/tip";
 import { useMotion } from "@/app/motion/solid";
 import { agentDisplayName, followAgentNames } from "@/app/store/agent-names";
-import { attentionLook, dialogMessage } from "./attention-kinds";
+import { attentionLook, dialogMessage, isTestPayment } from "./attention-kinds";
 import { asksEachLine, hasEnterSpacePower, hasTerminalPower, hasUploadsPower, latePromptLimit, LINE_PREVIEW_CHARS, minutesLabel, siteLabel } from "./bypass";
 import type { BrowserViewModel } from "./browser-model";
 import { handoffAnswer, handoffAnswerLine, handoffBaseline, handoffPageChanged } from "./handoff-done";
@@ -320,6 +320,9 @@ function AttentionDetails(props: Part & LineView): JSX.Element {
                         ? `${(a().description ?? "").slice(0, 200)}…`
                         : a().description}
                 </div>
+            </Show>
+            <Show when={isTestPayment(a())}>
+                <div class="browser-attention-target browser-attention-test-payment">{t("browser.attention.testPayment")}</div>
             </Show>
             <Show when={a().kind === "approval" && a().why}>
                 <div class="browser-attention-target">{t("browser.attention.askedBecause", { why: a().why ?? "" })}</div>

@@ -526,13 +526,14 @@ pub(super) enum ClickCheck {
 /// The checks before a click (spec §5.4). A file input is refused; a click that
 /// commits something is `Ask`ed, unless `approved` and the page still shows
 /// exactly what the person approved (`approved_as`); a click that can't be
-/// classified isn't made. `in_a_frame` names the frame for the banner; `now` is
-/// the page's address.
+/// classified isn't made. `in_a_frame` names the frame for the banner and `own_url` is the address the
+/// browser reports for it, fragment included (empty: the page itself); `now` is the page's address.
 pub(super) async fn check_click(
     cdp: &mut CdpSession,
     obj: &str,
     facts: &DomFacts,
     in_a_frame: &str,
+    own_url: &str,
     now: &str,
     approved_as: Option<&Value>,
     approved: bool,
@@ -565,7 +566,7 @@ pub(super) async fn check_click(
         "" if site_asks => "every click here asks: this site can change an account or cost money",
         why => why,
     };
-    let ask = json!({
+    let mut ask = json!({
         "what": if unreadable {
             format!("Click an element whose name could not be read{in_a_frame}")
         } else if name.is_empty() {
@@ -587,6 +588,7 @@ pub(super) async fn check_click(
         // secrets included, keyed with a secret of this host process.
         "fingerprint": submission_digest(info.get("fingerprint"), info.get("secrets")),
     });
+    super::test_payment::mark(&mut ask, own_url, now);
     if approved {
         // Approved: but the page's own script had the whole wait to
         // change the destination or the values. Click only if it
@@ -991,7 +993,7 @@ async fn act(
     let obj = resolve(cdp, backend, ctx, &req.ref_).await?;
     let after = match req.action.as_str() {
         "click" => {
-            match check_click(cdp, &obj, &facts, &in_a_frame, &now, req.approved_as.as_ref(), req.approved).await? {
+            match check_click(cdp, &obj, &facts, &in_a_frame, &frame.map(|f| format!("{}{}", f.url, f.fragment)).unwrap_or_default(), &now, req.approved_as.as_ref(), req.approved).await? {
                 ClickCheck::Click => {}
                 ClickCheck::Ask(ask) => return Ok(json!({ "needs_approval": ask })),
             }

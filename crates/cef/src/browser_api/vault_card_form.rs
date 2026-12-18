@@ -203,7 +203,7 @@ mod tests {
     }
 
     fn frame(id: &str, origin: &str) -> FrameRef {
-        FrameRef { frame_id: id.into(), session: None, origin: origin.into(), url: format!("{origin}/f"), chain: vec![] }
+        FrameRef { frame_id: id.into(), session: None, origin: origin.into(), url: format!("{origin}/f"), fragment: String::new(), chain: vec![] }
     }
 
     #[test]

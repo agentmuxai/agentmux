@@ -575,6 +575,9 @@ declare global {
         /** Approval: what made the click need it ("it submits a form",
          *  `its name says "Delete"`). */
         why?: string;
+        /** Approval: "stripe" when the click is in Stripe's own page or frame in test mode, which the host judged from the
+         *  address the browser reports; the card then says no real money moves. */
+        test_payment?: string;
         page?: string;
         /** Approval: where the form is sent. */
         action?: string;

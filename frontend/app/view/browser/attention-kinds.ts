@@ -129,3 +129,8 @@ export function dialogMessage(message: string | undefined): string {
     const m = (message ?? "").trim();
     return m.length > DIALOG_MESSAGE_MAX ? `${m.slice(0, DIALOG_MESSAGE_MAX)}…` : m;
 }
+
+/** Whether an approval is a payment in Stripe's test mode, so its card says so (the host sets `test_payment`; only "stripe" counts). */
+export function isTestPayment(a: BrowserAttention): boolean {
+    return a.kind === "approval" && a.test_payment === "stripe";
+}

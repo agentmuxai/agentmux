@@ -88,7 +88,7 @@ pub fn element_line(role: &str, name: &str, local_name: &str, secret: bool) -> S
 /// The frame a node was found in, as a reference needs it; `None` for the page's own frame.
 fn frame_ref(layout: &[FrameLayout], frame_id: &str) -> Option<FrameRef> {
     let l = layout.iter().find(|l| l.raw.id == frame_id)?;
-    Some(FrameRef { frame_id: l.raw.id.clone(), session: l.raw.session.clone(), origin: l.origin.clone(), url: l.raw.url.clone(), chain: l.chain.clone() })
+    Some(FrameRef { frame_id: l.raw.id.clone(), session: l.raw.session.clone(), origin: l.origin.clone(), url: l.raw.url.clone(), fragment: l.raw.fragment.clone(), chain: l.chain.clone() })
 }
 
 /// The page's point `(x, y)` as the frame sees it, for a frame whose top left corner is `offset` from the page's.
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn a_frame_is_found_by_its_id_and_the_page_itself_has_none() {
-        let raw = frames::RawFrame { id: "F1".into(), parent_id: Some("T".into()), url: "https://pay.example/f".into(), origin: "https://pay.example".into(), session: Some("s1".into()) };
+        let raw = frames::RawFrame { id: "F1".into(), parent_id: Some("T".into()), url: "https://pay.example/f".into(), fragment: String::new(), origin: "https://pay.example".into(), session: Some("s1".into()) };
         let layout = vec![FrameLayout { ordinal: 1, parent: 0, depth: 1, raw, owner: Some(9), chain: Vec::new(), is_session_root: true, origin: "https://pay.example".into(), cross_origin: true, placeable: true }];
         let f = frame_ref(&layout, "F1").unwrap();
         assert_eq!((f.frame_id.as_str(), f.session.as_deref(), f.origin.as_str()), ("F1", Some("s1"), "https://pay.example"));
