@@ -70,7 +70,7 @@ export function measureSourcePaneSize(blockId: string): { width: number; height:
 
 /** The destination window `openTearOffWindow` opened, and whether it came
  *  from the warm pool. */
-export interface TearOffWindow {
+interface TearOffWindow {
     label: string;
     pooled: boolean;
 }

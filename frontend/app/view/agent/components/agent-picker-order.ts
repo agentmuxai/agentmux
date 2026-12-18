@@ -13,7 +13,7 @@ import type { AgentDefinition } from "@/app/store/rpc-api";
 import { getCliCatalogEntry } from "../defaults/cli-catalog";
 
 /** The name a template's card shows: the harness's own name, else the template's. */
-export function cardTitle(template: AgentDefinition): string {
+function cardTitle(template: AgentDefinition): string {
     return getCliCatalogEntry(template.provider)?.displayName || template.name;
 }
 

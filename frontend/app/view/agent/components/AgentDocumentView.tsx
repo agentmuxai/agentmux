@@ -238,7 +238,7 @@ AgentDocumentView.displayName = "AgentDocumentView";
 
 // ── Auth panel (bottom-docked, sibling of AgentQuestionPanel) ──────────────
 
-export interface AgentAuthPanelProps {
+interface AgentAuthPanelProps {
     authUrl?: Accessor<string | null>;
     /**
      * User-visible auth-recovery error (e.g. "Login Again" couldn't open a

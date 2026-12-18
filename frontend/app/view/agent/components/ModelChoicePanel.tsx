@@ -17,9 +17,9 @@ import { Rich } from "@/app/i18n/rich";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
-export const MODEL_CHOICE_META_KEY = "agent:model-choice";
+const MODEL_CHOICE_META_KEY = "agent:model-choice";
 
-export interface ModelChoice {
+interface ModelChoice {
     /** The local model the pane asked for. */
     asked: string;
     /** The hosted model the harness would run instead. */

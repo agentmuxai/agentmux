@@ -10,7 +10,7 @@ import { entryIssue } from "@/app/keybindings/registry";
 import { reservedFor } from "@/app/keybindings/reserved";
 
 /** What a pasted text holds: the entries, or why it cannot be read. */
-export type Parsed = { entries: unknown[] } | { error: string };
+type Parsed = { entries: unknown[] } | { error: string };
 
 /** The `keybindings` array as text, for export. */
 export const exportText = (entries: unknown[]): string => JSON.stringify(entries, null, 2);
@@ -29,7 +29,7 @@ export function parseImport(text: string): Parsed {
     return { entries };
 }
 
-export interface ImportPreview {
+interface ImportPreview {
     /** The entries the registry would apply: what is imported. */
     usable: unknown[];
     /** The ones it would skip, with the reason: they are not imported. */

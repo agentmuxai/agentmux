@@ -46,7 +46,7 @@ export interface PlannedChange {
     reserved: { key: string; reserved: Reserved }[];
 }
 
-export interface PlanOptions {
+interface PlanOptions {
     /** Unbind, on the other commands, the keys that block the new ones. */
     replace?: boolean;
 }

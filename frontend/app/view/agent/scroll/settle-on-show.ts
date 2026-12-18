@@ -12,10 +12,10 @@ import { useAgentDormant } from "../agent-dormancy";
  */
 export const SHOW_COVER_MAX_MS = 350;
 /** Frames in a row with no change in size before the cover lifts. */
-export const SHOW_COVER_QUIET_FRAMES = 2;
+const SHOW_COVER_QUIET_FRAMES = 2;
 
 /** Cover the transcript on a show when what it holds changed while hidden. */
-export interface ShowCover {
+interface ShowCover {
     /** Changes identity when the transcript changes (the document's nodes). */
     changes: Accessor<unknown>;
     /** What to watch for size changes while covered (the transcript's containers). */
@@ -27,7 +27,7 @@ export interface ShowCover {
 }
 
 /** `still`: the size held for SHOW_COVER_QUIET_FRAMES frames; `cap`: SHOW_COVER_MAX_MS passed first. */
-export type ShowCoverLift = "still" | "cap";
+type ShowCoverLift = "still" | "cap";
 
 /** Timing primitives, injectable for tests. */
 export interface ShowCoverDeps {

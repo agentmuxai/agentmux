@@ -35,7 +35,7 @@ import { useTick } from "@/app/hook/useTick";
 import { createCurrentMatchReveal, createRowHighlights } from "../search/search-highlights";
 import { useSearchPaint } from "../search/search-paint";
 
-export interface DocumentRowProps {
+interface DocumentRowProps {
     /**
      * Reactive accessor for the current node at this row's slot. Must
      * be an accessor (not a value) so streaming updates that replace
@@ -103,7 +103,7 @@ const rowErrorLoggedAt = new Map<string, number>();
 const ROW_ERROR_LOG_EVERY_MS = 10_000;
 
 /** Log a row's render error, naming the row, at most once per message per 10 s. */
-export function logRowError(kind: string, id: string, err: unknown): void {
+function logRowError(kind: string, id: string, err: unknown): void {
     const message = err instanceof Error ? err.message : String(err);
     const key = `${kind}:${message}`;
     const now = Date.now();

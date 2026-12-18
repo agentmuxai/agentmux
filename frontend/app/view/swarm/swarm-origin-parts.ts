@@ -11,7 +11,7 @@ import type { RemoteSection } from "./swarm-remote";
 export const LOCAL_PART_ID = "local";
 
 /** One labelled part of the list: the keys of its rows, in the list's order. */
-export interface OriginPart {
+interface OriginPart {
     id: string;
     label: string;
     keys: string[];

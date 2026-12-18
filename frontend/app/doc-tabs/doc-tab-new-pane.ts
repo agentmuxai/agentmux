@@ -23,7 +23,7 @@ import { docTabHost, dropDocTab, whenDocTabHost } from "./doc-tab-hosts";
 import "./doc-tabs.scss";
 
 /** The side of the target pane the new pane goes on. */
-export type SplitSide = "left" | "right" | "up" | "down";
+type SplitSide = "left" | "right" | "up" | "down";
 
 /**
  * Move tab `tabId` of block `sourceBlockId` into a new pane on `side` of block

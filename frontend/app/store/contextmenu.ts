@@ -199,7 +199,7 @@ async function getClipboardURL(): Promise<URL | null> {
  * "Undo" (AgentFooter.tsx). When provided, the menu shows even if none of
  * the standard items are enabled (an empty composer still offers Undo).
  */
-export interface TextInputMenuOptions {
+interface TextInputMenuOptions {
     /**
      * Also take files and image data from the clipboard on Paste (the agent
      * composer's image attachments). Receives their paths; the text part is

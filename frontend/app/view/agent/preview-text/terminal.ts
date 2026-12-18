@@ -34,7 +34,7 @@ const NEEDS_DECODE_RE = /[\x00-\x08\x0b-\x1f\x7f\t]/;
  * The search index passes its own smaller budget (the row's remaining cap).
  */
 export const MAX_TERMINAL_COLUMNS = 10_000;
-export const MAX_TERMINAL_CELLS = 1_000_000;
+const MAX_TERMINAL_CELLS = 1_000_000;
 
 interface Cell {
     ch: string;

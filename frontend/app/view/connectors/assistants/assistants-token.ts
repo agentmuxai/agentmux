@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** How long a copied connection token stays on the clipboard, the same as a Vault copy. */
-export const TOKEN_CLIPBOARD_SECS = 30;
+const TOKEN_CLIPBOARD_SECS = 30;
 
 /** How long the token stays on screen. Done, or the card closing, drops it sooner. */
 export const TOKEN_ON_SCREEN_MS = 2 * 60 * 1000;

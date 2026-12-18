@@ -20,7 +20,7 @@ import { parseLink, type ParsedDeepLink } from "@/app/deeplinks/parse";
  *  - `blocked`: any other `agentmux:` URL. A link may only navigate, so it is never handed to the OS.
  *  - `other`: everything else (mailto:, ssh:, a relative link), left to the system handler as before.
  */
-export type LinkTarget =
+type LinkTarget =
     | { kind: "web"; url: string }
     | { kind: "file"; path: string }
     | { kind: "task"; num: number }

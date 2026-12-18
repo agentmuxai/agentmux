@@ -15,7 +15,7 @@
 import { hostHas } from "@/util/host-caps";
 import { getApi } from "@/util/app-api";
 
-export interface DropOutcome {
+interface DropOutcome {
     /** Source paths that were attempted. */
     sources: string[];
     /** Per-source result: destination path on success, error string on failure. */

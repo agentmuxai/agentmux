@@ -13,7 +13,7 @@
 
 import { t } from "@/app/i18n/i18n";
 
-export interface ErrorEntry {
+interface ErrorEntry {
     /** Short headline rendered in the banner's bold first line. */
     title: string;
     /** Sentence-case description; receives the wire `details` object. */

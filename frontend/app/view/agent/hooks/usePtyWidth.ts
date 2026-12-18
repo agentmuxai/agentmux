@@ -40,7 +40,7 @@ import * as MOS from "@/app/store/mos";
 import { onCleanup, onMount, type Accessor } from "solid-js";
 import { deferWhileSizesHeld } from "@/app/platform/pane-size-hold";
 
-export interface UsePtyWidthOpts {
+interface UsePtyWidthOpts {
     blockId: string;
     /** Accessor returning the element whose width drives the PTY cols. */
     elementRef: Accessor<HTMLElement | undefined>;

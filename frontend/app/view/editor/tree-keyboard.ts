@@ -15,7 +15,7 @@ import { samePath } from "@/app/view/files/files-path";
 // Dotfiles match via leading '.' (handled in `isHiddenName`).
 const HIDDEN_NAMES = new Set(["node_modules", "Thumbs.db", "$RECYCLE.BIN"]);
 
-export function isHiddenName(name: string): boolean {
+function isHiddenName(name: string): boolean {
     if (name.startsWith(".")) return true;
     return HIDDEN_NAMES.has(name);
 }
@@ -55,7 +55,7 @@ export interface TreeRow {
 }
 
 /** A folder's entries as the tree shows them: hidden ones only on request. */
-export function shownEntries(entries: DirEntry[] | undefined, showHidden: boolean): DirEntry[] {
+function shownEntries(entries: DirEntry[] | undefined, showHidden: boolean): DirEntry[] {
     if (!entries) return [];
     return showHidden ? entries : entries.filter((e) => !isHiddenName(e.name));
 }
@@ -76,7 +76,7 @@ export function visibleRows(source: TreeSource, showHidden: boolean): TreeRow[] 
 }
 
 /** What a navigation key does: select a row, open or close a folder, or nothing. */
-export type TreeMove =
+type TreeMove =
     | { kind: "select"; path: string }
     | { kind: "expand"; path: string }
     | { kind: "collapse"; path: string }

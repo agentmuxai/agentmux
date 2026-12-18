@@ -15,9 +15,9 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AssistantList } from "@/types/rpc/AssistantList";
 
 /** How often the list is read again while the section is shown: Cloud answers each read, so this is not fast. */
-export const ASSISTANTS_REFRESH_MS = 20_000;
+const ASSISTANTS_REFRESH_MS = 20_000;
 /** ...and while the connect card waits for an assistant's sign-in to arrive. */
-export const ASSISTANTS_WATCH_MS = 3_000;
+const ASSISTANTS_WATCH_MS = 3_000;
 
 /** The things a connection can be allowed to do, in the order they are shown, with the words for each. */
 export const ASSISTANT_SCOPES: readonly { id: string; label: () => string; tip: () => string }[] = [

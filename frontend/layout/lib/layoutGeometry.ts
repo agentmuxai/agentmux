@@ -21,7 +21,7 @@ import {
 import { setTransform } from "./utils";
 import type { LayoutModel } from "./layoutModel";
 
-export interface MainAxisAllocation {
+interface MainAxisAllocation {
     /** Main-axis pixels per child, index-aligned with the children array. */
     px: number[];
     /**

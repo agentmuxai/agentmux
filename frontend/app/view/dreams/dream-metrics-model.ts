@@ -137,7 +137,7 @@ export type SortKey = "name" | "notes" | "estTokens" | "duplicates" | "stale" | 
 export type SortDir = "asc" | "desc";
 
 /** What a column sorts by. */
-export function sortValue(r: MetricsRow, key: Exclude<SortKey, "name">): number {
+function sortValue(r: MetricsRow, key: Exclude<SortKey, "name">): number {
     const l = r.latest;
     switch (key) {
         case "notes": return l?.notes ?? 0;

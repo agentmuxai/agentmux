@@ -35,7 +35,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { LogFn } from "../../../agent-model/types";
 
-export interface MintedAccountDir {
+interface MintedAccountDir {
     accountId: string;
     dir: string;
 }

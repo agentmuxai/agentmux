@@ -13,19 +13,19 @@ import { registerChatSlots, type ChatSlots } from "@/app/view/chat/chat-slots";
 import { ChatAttachButton, ChatDraftTray, ChatMessageAttachments } from "./chat-attachment-view";
 import { ChatAttachmentDrafts, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES } from "./chat-attachments";
 
-export const chatDrafts = new ChatAttachmentDrafts();
+const chatDrafts = new ChatAttachmentDrafts();
 
 const MB = 1024 * 1024;
 
 /** The words for a file that was not added. */
-export function refusalText(why: "count" | "size" | "total", name: string): string {
+function refusalText(why: "count" | "size" | "total", name: string): string {
     if (why === "count") return t("chat.attach.tooMany", { max: MAX_FILES });
     if (why === "size") return t("chat.attach.tooBig", { name, max: MAX_FILE_BYTES / MB });
     return t("chat.attach.tooMuch", { max: MAX_TOTAL_BYTES / MB });
 }
 
 /** Adds files to the unsent message of `conversation`, and says why for each one that cannot be. */
-export function attachFiles(conversation: string, files: File[]): boolean {
+function attachFiles(conversation: string, files: File[]): boolean {
     if (files.length === 0) return false;
     for (const { file, why } of chatDrafts.add(conversation, files)) {
         pushNotification({
@@ -40,7 +40,7 @@ export function attachFiles(conversation: string, files: File[]): boolean {
     return true;
 }
 
-export function chatAttachmentSlots(): ChatSlots {
+function chatAttachmentSlots(): ChatSlots {
     return {
         messageExtras: (message) => <ChatMessageAttachments attachments={message.attachments} />,
         composerExtras: (conversation) => <ChatAttachButton onPick={(files) => attachFiles(conversation, files)} />,

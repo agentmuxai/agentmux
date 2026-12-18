@@ -138,7 +138,7 @@ const setForkState = (s: RowPanelsState, definitionId: string, state: ForkState)
 };
 
 /** An agent with no turn running can be moved without cutting work off; a working one keeps Switch and Fork only. */
-export const canOpenHere = (state: string | undefined): boolean => state === "idle" || state === "stopped";
+const canOpenHere = (state: string | undefined): boolean => state === "idle" || state === "stopped";
 
 const openMap = (s: RowPanelsState): Map<string, string> =>
     s.freshOpen() ?? s.props.openDefinitions?.() ?? new Map<string, string>();

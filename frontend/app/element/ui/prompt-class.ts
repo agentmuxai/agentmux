@@ -17,7 +17,7 @@ export type PromptClass = "blocked" | "confirm" | "allow" | "your-turn" | "quest
 /** The classes, most demanding first: when two fit, the one earlier here wins (spec §2, "Mixed cases"). */
 export const PROMPT_CLASSES: readonly PromptClass[] = ["your-turn", "confirm", "blocked", "allow", "question", "notice"];
 
-export type PromptClassLook = {
+type PromptClassLook = {
     /** The dictionary key of the label under the icon ("Your turn"). */
     labelKey: string;
     /** The icon, a Font Awesome class: the class is told by it as well as by the colour. */
@@ -98,7 +98,7 @@ export const PROMPT_CARDS = {
     "notice.status": "notice",
 } as const satisfies Record<string, PromptClass>;
 
-export type PromptCardId = keyof typeof PROMPT_CARDS;
+type PromptCardId = keyof typeof PROMPT_CARDS;
 
 /** The class of a card by its id. An id the table lacks is a Notice, and says so in development, so a new card cannot ship unclassed. */
 export function promptClassOf(id: string): PromptClass {
@@ -109,7 +109,7 @@ export function promptClassOf(id: string): PromptClass {
 }
 
 /** What a card's author answers to tell Confirm from Allow (spec §5). */
-export type AskFacts = {
+type AskFacts = {
     /** It cannot be undone. */
     irreversible?: boolean;
     /** It sends something out of the machine, or acts as the person. */

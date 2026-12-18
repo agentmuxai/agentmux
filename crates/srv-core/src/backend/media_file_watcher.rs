@@ -216,28 +216,13 @@ impl MediaFileWatcher {
 /// `publish_editor_file_changed`'s per-block scoping — never a global
 /// broadcast.
 fn publish_media_file_changed(broker: &Broker, path: &Path, block_ids: &[String]) {
-    broker.publish_event::<crate::backend::mps_events::MediaFileChanged>(
-        &crate::backend::mps_events::PathChangedEvent { path: path.to_string_lossy().into_owned() },
-        block_ids.iter().map(|id| format!("block:{id}")).collect(),
-        0,
-    );
+    crate::backend::mps_events::publish_path_changed::<crate::backend::mps_events::MediaFileChanged>(broker, path, block_ids);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::mps::MuxEvent;
-    use std::sync::Mutex as StdMutex;
-
-    struct TestClient {
-        events: StdMutex<Vec<(String, MuxEvent)>>,
-    }
-
-    impl super::super::mps::WpsClient for Arc<TestClient> {
-        fn send_event(&self, route_id: &str, event: MuxEvent) {
-            self.events.lock().unwrap().push((route_id.to_string(), event));
-        }
-    }
+    use crate::test_support::RecordingWpsClient;
 
     #[tokio::test]
     async fn test_watch_unwatch_refcounting_does_not_panic() {
@@ -277,7 +262,7 @@ mod tests {
     #[test]
     fn test_publish_scopes_to_every_subscribed_block() {
         let broker = Arc::new(Broker::new());
-        let client = Arc::new(TestClient { events: StdMutex::new(Vec::new()) });
+        let client = Arc::new(RecordingWpsClient::default());
         broker.set_client(Box::new(client.clone()));
 
         broker.subscribe(
@@ -291,7 +276,7 @@ mod tests {
 
         publish_media_file_changed(&broker, Path::new("/tmp/clips/shot.webm"), &["abc".to_string(), "xyz".to_string()]);
 
-        let events = client.events.lock().unwrap();
+        let events = client.received_events();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].0, "route-1");
         assert_eq!(events[0].1.event, EVENT_MEDIA_FILE_CHANGED);
@@ -302,7 +287,7 @@ mod tests {
         // A block watching only "png" should not be scoped in when a
         // ".webm" file changes in the same directory.
         let broker = Arc::new(Broker::new());
-        let client = Arc::new(TestClient { events: StdMutex::new(Vec::new()) });
+        let client = Arc::new(RecordingWpsClient::default());
         broker.set_client(Box::new(client.clone()));
 
         broker.subscribe(
@@ -318,7 +303,7 @@ mod tests {
         // "webm-block" matched, "png-block" did not, so only it is published.
         publish_media_file_changed(&broker, Path::new("/tmp/clips/shot.webm"), &["webm-block".to_string()]);
 
-        let events = client.events.lock().unwrap();
+        let events = client.received_events();
         assert_eq!(events.len(), 0, "png-only block must not receive a .webm change event");
     }
 
@@ -328,7 +313,7 @@ mod tests {
         // through the shared pool must still reach this watcher's own
         // extension-filter + debounce + publish path.
         let broker = Arc::new(Broker::new());
-        let client = Arc::new(TestClient { events: StdMutex::new(Vec::new()) });
+        let client = Arc::new(RecordingWpsClient::default());
         broker.set_client(Box::new(client.clone()));
         broker.subscribe(
             "route-e2e",
@@ -352,7 +337,7 @@ mod tests {
 
         let saw_it = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if !client.events.lock().unwrap().is_empty() {
+                if !client.received_events().is_empty() {
                     return true;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -374,7 +359,7 @@ mod tests {
         // EVENT_MEDIA_FILE_CHANGED, sending the pane to reload a file that's
         // no longer there. Confirm the filter is back.
         let broker = Arc::new(Broker::new());
-        let client = Arc::new(TestClient { events: StdMutex::new(Vec::new()) });
+        let client = Arc::new(RecordingWpsClient::default());
         broker.set_client(Box::new(client.clone()));
         broker.subscribe(
             "route-removed",
@@ -402,7 +387,7 @@ mod tests {
         // to wrongly act on) the Removed event before asserting silence.
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(
-            client.events.lock().unwrap().is_empty(),
+            client.received_events().is_empty(),
             "a Removed event must not trigger EVENT_MEDIA_FILE_CHANGED"
         );
 

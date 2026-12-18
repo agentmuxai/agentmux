@@ -15,7 +15,7 @@ import type { DropDirection } from "@/layout/lib/types";
 import { Logger } from "@/util/logger";
 
 /** How the pill lands: as a tab of the pane it was dropped on, or as a pane beside it. */
-export type ForeignLanding = { asTab: true } | { direction: DropDirection };
+type ForeignLanding = { asTab: true } | { direction: DropDirection };
 
 export function foreignTabMoves(layoutModel: LayoutModel, paneBlockId: () => string | undefined) {
     return {

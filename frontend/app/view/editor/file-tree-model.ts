@@ -30,7 +30,7 @@ import { loadConsentedFolders, macProtectedFolder } from "@/util/mac-protected-f
 import { createSignal, type Accessor } from "solid-js";
 import { entryNamed, isWindowsPath, joinPath, rootHolding, segmentsBelow } from "./tree-keyboard";
 
-export interface Root {
+interface Root {
     /** Display name (e.g. "asaf", "C:", "/", "Macintosh HD") */
     name: string;
     /** Absolute path the tree expands under */

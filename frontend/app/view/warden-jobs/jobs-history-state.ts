@@ -44,7 +44,7 @@ export function mergeReload(fresh: JobRunRow[], shown: JobRunRow[]): JobRunRow[]
 }
 
 /** A note an action or a load left: its text, and whether it is a failure (error style) or a success (neutral). */
-export interface JobHistoryNote {
+interface JobHistoryNote {
     text: string;
     isError: boolean;
 }

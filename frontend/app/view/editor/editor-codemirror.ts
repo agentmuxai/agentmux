@@ -63,7 +63,7 @@ async function loadLanguage(lang: string): Promise<Extension | null> {
     }
 }
 
-export interface CodeMirrorDeps {
+interface CodeMirrorDeps {
     model: EditorViewModel;
     cm: CmHandle;
     root: () => HTMLDivElement | undefined;

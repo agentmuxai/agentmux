@@ -18,7 +18,7 @@
  * "4 matches" and an empty search as "1 match" (Opaz P1 on #3877).
  */
 
-export interface GrepCount {
+interface GrepCount {
     n: number;
     noun: "file" | "match";
 }

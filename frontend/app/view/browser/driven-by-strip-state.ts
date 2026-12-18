@@ -66,7 +66,7 @@ function createPauseControl(model: BrowserViewModel) {
 }
 
 /** Under this strip width (CSS px) its buttons shrink to icons, Stop to one word; the sentence never grows with it. */
-export const NARROW_STRIP_PX = 640;
+const NARROW_STRIP_PX = 640;
 
 /** Whether the strip is narrow, from its own width (the pane's), and the ref that starts watching it. */
 function createStripWidth() {

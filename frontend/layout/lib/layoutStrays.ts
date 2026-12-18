@@ -17,12 +17,12 @@ import { newLayoutNode } from "./layoutNode";
 import { LayoutTreeActionType, type LayoutTreeInsertNodeAction } from "./types";
 
 /** How long a pane may be unplaced before it is taken for a stray: a pane being placed has its node well within it. */
-export const STRAY_GRACE_MS = 2500;
+const STRAY_GRACE_MS = 2500;
 /** How many more looks a busy layout (a drag, an edit on its way to srv) is given before this gives up until the tab changes. */
 const BUSY_RETRIES = 4;
 
 /** What the heal reads of a block: its meta, and whether it is a pane of the tab (not a sub-block of another block). */
-export interface StrayCandidate {
+interface StrayCandidate {
     blockId: string;
     meta?: Record<string, unknown>;
     parentOref?: string;

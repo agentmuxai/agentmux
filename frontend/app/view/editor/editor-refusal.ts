@@ -14,7 +14,7 @@ import { chooseViewer } from "./viewers/viewer-choice";
 import type { ViewerTabs } from "./viewers/viewer-tabs";
 
 /** What the model lends: its block, its viewer state, its error report, and marking a tab's non-text viewer loaded. */
-export interface RefusalHost {
+interface RefusalHost {
     blockId: string;
     viewerTabs: ViewerTabs;
     report: (action: string, e: Error) => void;

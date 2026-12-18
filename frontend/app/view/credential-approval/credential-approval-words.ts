@@ -17,7 +17,7 @@ export function plainText(text: string, max: number = SHOWN_MAX): string {
 }
 
 /** What the saved sign-in question asks, and what its buttons say. */
-export type ApprovalWords = {
+type ApprovalWords = {
     /** The site and the realm as the window shows them (filtered and bounded). */
     origin: string;
     realm: string;

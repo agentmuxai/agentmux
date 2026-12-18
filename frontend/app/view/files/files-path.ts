@@ -12,7 +12,7 @@
 export const META_PATH = "files:path";
 
 /** One clickable breadcrumb segment: its label and the folder it opens. */
-export interface Crumb {
+interface Crumb {
     label: string;
     path: string;
 }

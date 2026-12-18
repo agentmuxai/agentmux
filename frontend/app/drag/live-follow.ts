@@ -81,7 +81,7 @@ export function endLiveFollow(api: Api): void {
 }
 
 /** The landing rect a size is for (`landingKey`), and whether the picture just taken of the pane there is kept (`adopt`). */
-export interface LandingPicture {
+interface LandingPicture {
     landingKey: string;
     adopt?: boolean;
 }
@@ -105,7 +105,7 @@ export function resizeLiveFollow(
     return resizes as Promise<void>;
 }
 
-export interface LandingCapture {
+interface LandingCapture {
     landingKey: string;
     /** The size the picture is shown at for this landing rect, DIP. */
     size: { width: number; height: number };

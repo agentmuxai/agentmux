@@ -300,7 +300,7 @@ export type EditorPaneEvent =
           activeTabId: string | null;
       };
 
-export interface ReducerResult {
+interface ReducerResult {
     state: EditorPaneState;
     events: EditorPaneEvent[];
 }

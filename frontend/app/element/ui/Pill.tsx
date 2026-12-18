@@ -12,7 +12,7 @@ import "./pill.scss";
  */
 export type PillTone = "neutral" | "ok" | "warn" | "error" | "accent";
 
-export interface PillProps {
+interface PillProps {
     /** Default `neutral`. */
     tone?: PillTone;
     /** A Font Awesome solid icon name without its prefix: "check", "circle-up". Decorative: the words carry the meaning. */

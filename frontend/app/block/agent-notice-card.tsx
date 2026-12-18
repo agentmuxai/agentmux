@@ -31,7 +31,7 @@ import "./agent-notice-card.scss";
 export type NoticeChoice = "veto" | "now" | "always";
 
 /** `m:ss` of `seconds`. */
-export function mmss(seconds: number): string {
+function mmss(seconds: number): string {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 

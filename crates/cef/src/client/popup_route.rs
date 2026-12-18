@@ -183,6 +183,17 @@ mod tests {
     }
 
     #[test]
+    fn a_replayed_sign_in_popup_still_gets_its_native_window_without_a_gesture() {
+        // The replay's real inputs (allowed_origins::popup_replay_native): a stopped sign-in
+        // popup re-asked with popup features and no gesture, its site now on the pane's list.
+        // It must still route to the native window with its opener, or the replay would lose it.
+        let mut r = req(Asked::Popup, "https://accounts.google.com/o/oauth2/v2/auth?client_id=x");
+        r.sign_in = true;
+        r.user_gesture = false;
+        assert_eq!(route(&r), Route::NativeWindow, "the replay keeps the opener a sign-in step reports back to");
+    }
+
+    #[test]
     fn a_sign_in_providers_tab_from_a_click_gets_a_window_with_its_opener() {
         // The sign-in step a page opens with `window.open(url)`: not OAuth-shaped, still the provider's own host.
         let mut r = req(Asked::Tab, "https://accounts.google.com/ServiceLogin?service=youtube");

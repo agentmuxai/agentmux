@@ -27,8 +27,8 @@ import { classifyFrame, subscribeLongFrames, type FrameCause, type LongFrame } f
 const PERF_LOG_PREFIX = "[perf]";
 export const WINDOW_MS = 60_000;
 /** A key to paint at or over this is a stall; at or over the hard one it is a freeze. */
-export const STALL_MS = 100;
-export const FREEZE_MS = 250;
+const STALL_MS = 100;
+const FREEZE_MS = 250;
 /** The 99th percentile a surface should stay under (the front door's budget); a window over it is marked. */
 export const BUDGET_P99_MS = 32;
 /** Bounds, so a long burst of keys or a very janky minute does not grow what the probe holds. */
@@ -37,8 +37,8 @@ const MAX_STALLS = 200;
 const RECENT_FRAMES = 512;
 
 /** Where the person is typing. */
-export type Surface = "composer" | "terminal" | "editor" | "palette" | "address-bar" | "input" | "text";
-export type StallCause = FrameCause | "unknown";
+type Surface = "composer" | "terminal" | "editor" | "palette" | "address-bar" | "input" | "text";
+type StallCause = FrameCause | "unknown";
 
 const TEXT_INPUT_TYPES = new Set(["", "text", "search", "url", "email", "tel", "password", "number"]);
 
@@ -96,7 +96,7 @@ function describeWindow(surface: Surface, b: Bucket, causes: ReadonlyMap<StallCa
     );
 }
 
-export interface TypingProbe {
+interface TypingProbe {
     /** A typing key was pressed on `surface` at `startTime` (the event's time stamp). */
     key(surface: Surface, startTime: number): void;
     /** A long frame was seen (so a stall can be matched to what filled it). */

@@ -36,7 +36,7 @@ export interface PaneTabProgress {
 }
 
 /** What the rule reads: the controller's two turn fields and the block's meta. */
-export interface ProgressFacts {
+interface ProgressFacts {
     /** `is_agent_pane` of the block's controller status. False for a terminal pane. */
     isAgentPane: boolean;
     turnActive: boolean;
@@ -45,7 +45,7 @@ export interface ProgressFacts {
 }
 
 /** The META key a question sets while it waits for the user (srv's `META_AWAITING_USER`). */
-export const META_AWAITING_USER = "term:awaiting_user";
+const META_AWAITING_USER = "term:awaiting_user";
 
 /** srv's `decide()`, as far as a pill shows it: working, waiting or signed out, else nothing. */
 export function progressOf(facts: ProgressFacts): PaneTabProgress | null {

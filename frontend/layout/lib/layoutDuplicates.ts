@@ -12,7 +12,7 @@
 import type { LayoutNode, LayoutTreeState } from "./types";
 
 /** Every block a leaf holds: its tab strip, else its one block. A branch holds none itself. */
-export function blockIdsOfLeaf(node: LayoutNode): string[] {
+function blockIdsOfLeaf(node: LayoutNode): string[] {
     const stack = node.data?.blockStack;
     if (stack?.length) return stack;
     return node.data?.blockId ? [node.data.blockId] : [];

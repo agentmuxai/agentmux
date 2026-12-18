@@ -13,7 +13,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, 
 import { COMPACT_ORDER, chooseForms, type RankedSlot } from "./composer-forms";
 
 /** The part of a strip slot the forms need. */
-export interface FormSlot {
+interface FormSlot {
     key: string;
     /** Has a compact form: `render` draws it while its second argument says so. */
     compact?: boolean;
@@ -22,7 +22,7 @@ export interface FormSlot {
     render: (rowSide: "left" | "right", compact: Accessor<boolean>, budget?: Accessor<number | undefined>) => JSX.Element;
 }
 
-export interface SlotForms {
+interface SlotForms {
     /** The slots that show their compact form. */
     compactKeys: Accessor<Set<string>>;
     /** The budget each compact slot with budgets may use, for those that have room for one. */

@@ -60,7 +60,7 @@ function connectorName(tile: ServiceTile): string {
 }
 
 /** One plain line of what the connector is for. */
-export function connectorLine(id: string): string {
+function connectorLine(id: string): string {
     switch (id) {
         case "agentmux":
             return t("connectors.line.agentmux");

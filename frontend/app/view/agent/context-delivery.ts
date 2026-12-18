@@ -50,7 +50,7 @@ const MEMORY_KINDS = new Set(["global_memory", "personal_memory", "running_summa
 const TEXT_KINDS = new Set(["compaction_summary", "command_output"]);
 
 /** True for the single-item compaction summary card, which shows an excerpt, not rows. */
-export function isCompactionSummaryCard(node: ContextDeliveryNode): boolean {
+function isCompactionSummaryCard(node: ContextDeliveryNode): boolean {
     return node.items.length === 1 && node.items[0].kind === "compaction_summary";
 }
 

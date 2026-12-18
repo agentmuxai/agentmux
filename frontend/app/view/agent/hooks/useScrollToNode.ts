@@ -27,7 +27,7 @@ export interface ScrollCommand {
     seq: number;
 }
 
-export interface UseScrollToNode {
+interface UseScrollToNode {
     /**
      * The latest jump request. `null` until the first `jumpTo` call.
      * Consumers should read this inside a `createEffect` and perform

@@ -18,7 +18,7 @@ import { type PromptClass, promptTone } from "./ui/prompt-class";
 // The Cancel button carries `data-modal-dismiss` so a rejected backdrop
 // click (`closeOnBackdropClick={false}`) nudges it (spec §9).
 
-export interface ConfirmModalProps {
+interface ConfirmModalProps {
     open: boolean;
     title: string;
     description?: string;

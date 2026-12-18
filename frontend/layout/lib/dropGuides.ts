@@ -48,7 +48,7 @@ export interface GuideSpot {
     join: boolean;
 }
 
-export interface GuideShown {
+interface GuideShown {
     targetId: string;
     spots: GuideSpot[];
     /** The spot whose drop is shown, or would be made by a release now. */
@@ -367,7 +367,7 @@ function paneRects(model: LayoutModel): { id: string; rect: Dimensions }[] {
 }
 
 /** Where the wide guides (top, bottom: bands across the layout) and the tall ones (left, right: full-height columns) show. */
-export type WideZone = "top" | "bottom" | "left" | "right";
+type WideZone = "top" | "bottom" | "left" | "right";
 
 /** The zone of the layout the pointer is in where the wide or tall guides show: its top or bottom centre, its left or right middle. */
 export function wideZoneAt(model: LayoutModel, offset: { x: number; y: number }): WideZone | undefined {

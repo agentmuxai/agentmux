@@ -92,13 +92,13 @@ export type CatchUpReason = ReinjectionReason | "resumed";
  * (`memory/delivery.rs`). The message is AgentMux's, never the user's, and the
  * pane shows a card for it instead of the text, but the agent's reply is shown.
  */
-export const CATCH_UP_SIGNATURE = "AgentMux catch-up:";
+const CATCH_UP_SIGNATURE = "AgentMux catch-up:";
 
 /** The last words of every catch-up block: Rust's `CATCH_UP_TAIL`. */
-export const CATCH_UP_TAIL = "then stop and wait for them.";
+const CATCH_UP_TAIL = "then stop and wait for them.";
 
 /** The last words before an agent with assigned work was told to carry on (Rust's `CATCH_UP_TAIL_LEGACY`): turns already stored end with them. */
-export const CATCH_UP_TAIL_LEGACY = "Then stop and wait for them.";
+const CATCH_UP_TAIL_LEGACY = "Then stop and wait for them.";
 
 /**
  * True for a catch-up turn's message, with or without memory in it. Structural,
@@ -324,7 +324,7 @@ export function buildMemoryReinjectionNodeFromReplay(
     };
 }
 
-export interface BuildMemoryReinjectionNodeOptions {
+interface BuildMemoryReinjectionNodeOptions {
     /** The triggering frame's own `timestamp` field: the node's time, and its id without a `boundaryUuid`. */
     frameTimestamp: string | null;
     /** The compaction boundary's `uuid` — the node id when present, see memoryReinjectionNodeId. */

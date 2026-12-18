@@ -28,7 +28,7 @@ const HEADER_CONTENT = ".block-frame-header-content";
 const HEADER_HOLDER = ".block-frame-default-header-tabstrip";
 const ADD_BUTTON = ".pane-tab-strip-add-tip";
 
-export interface StripSteps {
+interface StripSteps {
     step: Accessor<PaneTabStep>;
     /** The width, in real px, the strip may take, or undefined while it has not been measured. */
     room: Accessor<number | undefined>;

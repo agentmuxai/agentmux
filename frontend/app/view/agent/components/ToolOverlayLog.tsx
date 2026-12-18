@@ -178,7 +178,7 @@ export function sameToolNode(a: ToolNode, b: ToolNode): boolean {
  * tool, its params and result, its status and where it was written from (tool-renderers/), so only those are compared,
  * the params and the result by content.
  */
-export function sameResultBody(a: ToolNode, b: ToolNode): boolean {
+function sameResultBody(a: ToolNode, b: ToolNode): boolean {
     if (a === b) return true;
     return (
         a.id === b.id &&

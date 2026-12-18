@@ -10,7 +10,7 @@
  */
 
 /** What the page looked like when the card appeared. */
-export type HandoffBaseline = { url: string; title: string; at: number };
+type HandoffBaseline = { url: string; title: string; at: number };
 
 export function handoffBaseline(page: { url: string; title: string }, now: number): HandoffBaseline {
     return { url: page.url, title: page.title, at: now };
@@ -27,7 +27,7 @@ export function handoffPageChanged(base: HandoffBaseline, page: { url: string; t
 }
 
 /** How the person gave the answer: after how many seconds, and whether the page had changed or they confirmed it hadn't. */
-export type HandoffAnswer = { seconds: number; changed: boolean };
+type HandoffAnswer = { seconds: number; changed: boolean };
 
 export function handoffAnswer(base: HandoffBaseline, changed: boolean, now: number): HandoffAnswer {
     return { seconds: Math.max(0, Math.round((now - base.at) / 1000)), changed };

@@ -16,7 +16,7 @@
  * Spec: docs/specs/SPEC_TAB_TEAROFF_POSITION_AND_PAINT_2026-05-07.md
  */
 
-export interface TabGrabOffset {
+interface TabGrabOffset {
     /** Pixels from the LEFT edge of the tab element to the cursor. */
     x: number;
     /** Pixels from the TOP edge of the tab element to the cursor. */

@@ -10,7 +10,7 @@
 import { agentUidOfBlockMeta } from "./swarm-open-parked";
 
 /** What tells one agent's blocks apart from another's, and a closed second pane from the pane that has the agent. */
-export interface PaneIdentity {
+interface PaneIdentity {
     blockId: string;
     /** The agent the block runs (its instance, else its id); "" when the block names none. */
     agent: string;

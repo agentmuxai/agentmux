@@ -38,7 +38,7 @@ const tabs = new Map<string, TabTurns>();
 onTabForgotten((tabId) => void tabs.delete(tabId));
 
 /** Timing primitives, injectable for the tests. */
-export interface TurnDeps {
+interface TurnDeps {
     frame: (cb: () => void) => void;
     now: () => number;
     later: (cb: () => void, ms: number) => () => void;

@@ -74,7 +74,7 @@ export function setZoomStepRatio(blockId: string, ratio: number): () => void {
 /** How much of a wheel notch an event is: a trackpad pinch sends many small ones, a mouse wheel one of about 100. */
 export const wheelNotches = (deltaY: number): number => Math.min(1, Math.max(0.1, Math.abs(deltaY) / 100));
 /** The ratio one step of `notches` multiplies the zoom by, for a block that steps by ratio. */
-export function ratioStepOf(blockId: string, notches: number): number | undefined {
+function ratioStepOf(blockId: string, notches: number): number | undefined {
     const ratio = stepRatios.get(blockId);
     return ratio == null ? undefined : Math.pow(ratio, notches);
 }

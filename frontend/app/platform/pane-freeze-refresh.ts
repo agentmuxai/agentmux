@@ -18,7 +18,7 @@
 import { WpsDomEvent } from "@/store/mps-events";
 
 /** A slow capture may only delay the fade this long; the cover still lifts for the person who already clicked. */
-export const PANE_FREEZE_REFRESH_CAP_MS = 150;
+const PANE_FREEZE_REFRESH_CAP_MS = 150;
 
 /**
  * Dispatch the refresh and resolve once every answer is in, or the cap runs out. `null` when no browser pane

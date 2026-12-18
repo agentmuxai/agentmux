@@ -99,12 +99,14 @@ wrap_render_process_handler! {
         fn on_browser_created(&self, browser: Option<&mut Browser>, extra_info: Option<&mut DictionaryValue>) {
             // An app window's browser gets the pane-rects query lane (ipc_query.rs).
             crate::ipc_query::renderer::on_browser_created(browser.as_deref(), extra_info.as_deref());
+            crate::client::shift_menu::renderer_on_browser_created(browser.as_deref(), extra_info.as_deref());
             let Some(mut frame) = browser.and_then(|b| b.main_frame()) else { return };
             send_report(&mut frame, REPORT_BROWSER);
         }
 
         fn on_browser_destroyed(&self, browser: Option<&mut Browser>) {
             crate::ipc_query::renderer::on_browser_destroyed(browser.as_deref());
+            crate::client::shift_menu::renderer_on_browser_destroyed(browser.as_deref());
         }
 
         // Runs for every frame's document, in whichever process hosts it: a
@@ -112,6 +114,15 @@ wrap_render_process_handler! {
         // page's too (SPEC_TOWER_PANES_VIEW_2026_10_21.md §6.1).
         fn on_context_created(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
             crate::ipc_query::renderer::on_context_created(browser.as_deref(), frame.as_deref(), context.as_deref());
+            // A pane frame (not an app window's, a popup window's or DevTools'):
+            // Shift+right-click opens the pane menu even where the page handles
+            // its own right-click (client::shift_menu). Only pane browsers are
+            // tagged, so no other browser's page menu is ever suppressed.
+            if crate::client::shift_menu::is_pane_browser(browser.as_deref()) {
+                if let Some(c) = context.as_deref() {
+                    crate::client::shift_menu::install(c);
+                }
+            }
             if let Some(frame) = frame {
                 send_report(frame, REPORT_FRAME);
             }

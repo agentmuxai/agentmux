@@ -36,7 +36,7 @@ interface Named {
     labelKey: string;
 }
 
-export interface StateName extends Named {
+interface StateName extends Named {
     tone: PillTone;
 }
 
@@ -106,7 +106,7 @@ export function receiptFile(receipt: string): string {
 }
 
 /** How many offers are open, kept (kept or merged), and declined; the rest ended some other way. */
-export type Summary = {
+type Summary = {
     total: number;
     open: number;
     kept: number;

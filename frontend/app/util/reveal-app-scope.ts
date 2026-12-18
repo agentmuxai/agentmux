@@ -54,7 +54,7 @@ export async function findPaneInOtherWindow(def: BlockDef): Promise<PaneElsewher
 }
 
 /** Show the pane in the window that holds it and raise that window. */
-export async function goToPaneElsewhere(found: PaneElsewhere): Promise<GoResult> {
+async function goToPaneElsewhere(found: PaneElsewhere): Promise<GoResult> {
     const r = await revealInOtherWindow(found.blockId);
     const shown = r.outcome === "revealed" ? "revealed" : r.outcome === "timeout" ? "timeout" : "failed";
     return { shown, reason: r.outcome === "not-found" ? "not-found" : r.reason, raise: r.raise };

@@ -31,7 +31,7 @@ function windowLabel(ms: number): string {
 const W = 600;
 const H = 48;
 
-export interface Series {
+interface Series {
     label: string;
     /** The value plotted, in the chart's own unit; absent where not known. */
     value: (p: HistoryPoint) => number | undefined;

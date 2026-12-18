@@ -16,7 +16,7 @@ import { supervisorEnabled } from "@/app/store/supervisor";
 import { NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 
-export interface LimitSetting {
+interface LimitSetting {
     /** The setting's key, and the row's id with its colons undone. */
     key: string;
     textKey: string;
@@ -45,10 +45,10 @@ export const SUPERVISOR_LIMITS: LimitSetting[] = [
 ];
 
 /** The judge's choices (`supervisor:judge`, srv's `JudgeChoice`): the first that is there, or one runner only. */
-export const JUDGE_CHOICES = ["auto", "claude", "route", "local"] as const;
+const JUDGE_CHOICES = ["auto", "claude", "route", "local"] as const;
 
 /** The judge's text settings: the route and model it asks, and the address of a model server. */
-export const JUDGE_TEXTS = [
+const JUDGE_TEXTS = [
     { key: "supervisor:judge:route", textKey: "judgeRoute", placeholder: "openrouter", keywords: ["route", "openrouter", "model route"] },
     { key: "supervisor:judge:model", textKey: "judgeModel", get placeholder() { return t("settings.supervisor.judgeModel.placeholder"); }, keywords: ["model"] },
     { key: "supervisor:judge:local", textKey: "judgeLocal", placeholder: "http://127.0.0.1:11434", keywords: ["local", "ollama", "lm studio", "model server", "address"] },
@@ -63,7 +63,7 @@ const textValue = (settings: Record<string, unknown> | null | undefined, key: st
     return typeof v === "string" ? v : "";
 };
 
-export interface NoticeSetting {
+interface NoticeSetting {
     key: string;
     textKey: string;
 }
@@ -77,12 +77,12 @@ export const SUPERVISOR_NOTICES: NoticeSetting[] = [
 ];
 
 /** A notice setting's value; every notice is on until turned off. */
-export function noticeOn(settings: Record<string, unknown> | null | undefined, item: NoticeSetting): boolean {
+function noticeOn(settings: Record<string, unknown> | null | undefined, item: NoticeSetting): boolean {
     return settings?.[item.key] !== false;
 }
 
 /** A setting's value, or its default when unset. */
-export function limitValue(settings: Record<string, unknown> | null | undefined, item: LimitSetting): number {
+function limitValue(settings: Record<string, unknown> | null | undefined, item: LimitSetting): number {
     const v = settings?.[item.key];
     return typeof v === "number" ? v : item.fallback;
 }

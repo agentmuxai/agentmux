@@ -11,7 +11,7 @@
  * Its own module with no imports, so layout/index.ts can register it while layoutStack.ts is still
  * being loaded (the two import each other through the app's stores).
  */
-export interface DocPaneMerger {
+interface DocPaneMerger {
     merge(targetBlockId: string, stack: readonly string[], arriving: readonly string[]): Promise<string[]>;
     mergeable(stack: readonly string[]): string[];
 }

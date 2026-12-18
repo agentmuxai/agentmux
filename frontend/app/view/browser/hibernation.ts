@@ -68,7 +68,7 @@ export function readSleep(v: unknown): BrowserSleep | undefined {
 }
 
 /** The estimate when a page has no load time of its own yet (spec §7.2). */
-export const DEFAULT_WAKE_MS = 2000;
+const DEFAULT_WAKE_MS = 2000;
 
 /** "About 2 seconds" (spec §7.2). */
 export function etaLabel(ms: number | undefined): string {
@@ -142,7 +142,7 @@ export function sleepName(s: BrowserSleep): string {
 // ── Wake on intent (spec §6) ───────────────────────────────────────────────
 
 /** How long the pointer rests on a tab pill before its panes start waking. */
-export const HOVER_WAKE_DWELL_MS = 100;
+const HOVER_WAKE_DWELL_MS = 100;
 /** A wake on hover with no switch goes back to sleep after this, unless loaded. */
 export const HOVER_WAKE_GIVE_UP_MS = 10_000;
 /** A shown pane's wake that has not ended this long after it began ends anyway: its card must never outlast it. */
@@ -177,18 +177,18 @@ export function leaveTabPill(tabId: string): void {
 
 // ── When a hidden pane sleeps (spec §5) ────────────────────────────────────
 
-export type Pressure = "normal" | "warn" | "critical";
+type Pressure = "normal" | "warn" | "critical";
 
 /** Minutes hidden before a pane sleeps, unless `browser:hibernateafter` says otherwise. */
-export const HIBERNATE_AFTER_MIN = 30;
+const HIBERNATE_AFTER_MIN = 30;
 /** Minutes hidden before a pane sleeps when memory is short (spec §5.2). */
-export const PRESSURE_AFTER_MIN = { warn: 5, critical: 1 } as const;
+const PRESSURE_AFTER_MIN = { warn: 5, critical: 1 } as const;
 /** How many panes go to sleep per policy tick, oldest-hidden first (spec §5.2). */
-export const PER_TICK: Record<Pressure, number> = { normal: 1, warn: 3, critical: Number.POSITIVE_INFINITY };
+const PER_TICK: Record<Pressure, number> = { normal: 1, warn: 3, critical: Number.POSITIVE_INFINITY };
 /** How often the window looks for panes due to sleep. */
-export const POLICY_TICK_MS = 30_000;
+const POLICY_TICK_MS = 30_000;
 /** Minutes hidden before an awake pane is frozen (no script, no timers) until shown. */
-export const FREEZE_AFTER_MIN = 5;
+const FREEZE_AFTER_MIN = 5;
 /** How many panes are frozen per policy tick: cheap, but each takes a page check. */
 export const FREEZE_PER_TICK = 4;
 /**
@@ -203,9 +203,9 @@ export function setFreezesHiddenPages(on: boolean): void {
     hiddenPagesFreeze = on;
 }
 /** An agent's Browser call this recent keeps its pane awake (spec §5.3). */
-export const AGENT_RECENT_MS = 10 * 60_000;
+const AGENT_RECENT_MS = 10 * 60_000;
 /** A pane that mounts hidden this soon after the window's first load starts asleep (spec §5.4). */
-export const LAUNCH_WINDOW_MS = 20_000;
+const LAUNCH_WINDOW_MS = 20_000;
 
 /** `browser:hibernate`: on unless false. */
 export function hibernationEnabled(): boolean {

@@ -26,14 +26,14 @@ import type { FolderAsk } from "@/types/rpc/FolderAsk";
 import { createAskFeed, createCardAnswer } from "./ask-feed";
 import "./vault-request-card/vault-request-card.scss";
 
-export interface FolderOverlapAskCardProps extends PaneRequestProps {
+interface FolderOverlapAskCardProps extends PaneRequestProps {
     ask: FolderAsk;
     goAhead: () => Promise<void>;
     decline: () => Promise<void>;
 }
 
 /** The ask: who asks, which two agents share a folder, what that means, and the two answers. */
-export function FolderOverlapAskCard(props: FolderOverlapAskCardProps): JSX.Element {
+function FolderOverlapAskCard(props: FolderOverlapAskCardProps): JSX.Element {
     const { busy, error, answer } = createCardAnswer(() => props.close());
     const title = () =>
         props.ask.agent

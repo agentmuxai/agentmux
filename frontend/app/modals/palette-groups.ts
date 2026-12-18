@@ -9,7 +9,7 @@ import { t } from "@/app/i18n/i18n";
 import type { CommandEntry } from "@/app/store/command-registry";
 
 /** The categories in the order the palette lists them; any other follows, by name. */
-export const CATEGORY_ORDER: string[] = ["Open", "View", "Settings", "Split", "Window", "Tab", "Pane", "Agent", "Dev"];
+const CATEGORY_ORDER: string[] = ["Open", "View", "Settings", "Split", "Window", "Tab", "Pane", "Agent", "Dev"];
 
 function categoryRank(category: string): number {
     const i = CATEGORY_ORDER.indexOf(category);
@@ -111,7 +111,7 @@ function groupStartingAt(cmds: CommandEntry[], i: number, typing: boolean, recen
 }
 
 /** A run of rows the screen reader reads as one named group (R26). Typing, the list is one run with no name. */
-export interface PaletteSegment {
+interface PaletteSegment {
     label?: string;
     rows: PaletteRowModel[];
 }

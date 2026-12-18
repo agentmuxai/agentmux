@@ -537,5 +537,3 @@ export const terminalPaneTab: PaneTabManifest = {
         };
     },
 };
-
-export { TermViewModel };

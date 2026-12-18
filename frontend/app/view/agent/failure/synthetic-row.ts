@@ -41,7 +41,7 @@ import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 /** Whether a failure is this pane's own synthetic pre-launch row. */
 const isSynthetic = (f: PaneFailure | null | undefined): boolean => f?.turnAttempted === false;
 
-export interface SyntheticRowInput {
+interface SyntheticRowInput {
     /**
      * The backend's "this pane bailed on auth before any turn ran" signal
      * (`status.canRetry()`). True for the whole pre-launch episode.
@@ -55,7 +55,7 @@ export interface SyntheticRowInput {
     syntheticDismissed: boolean;
 }
 
-export interface SyntheticRowDecision {
+interface SyntheticRowDecision {
     /**
      * - `raise`   — dispatch the synthetic pre-launch FailureObserved.
      * - `retract` — clear it (the agent is no longer unauthenticated).

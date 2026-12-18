@@ -55,7 +55,7 @@ export function pointAnchor(x: number, y: number): DOMRect {
 /** An element (followed live) or a fixed rect. */
 export type PopoverAnchor = Element | DOMRect | null | undefined;
 
-export interface AnchoredPopoverProps {
+interface AnchoredPopoverProps {
     /** Read once, when the panel's first frame runs. */
     anchor: PopoverAnchor;
     placement?: Placement;

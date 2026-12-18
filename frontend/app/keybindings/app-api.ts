@@ -12,7 +12,7 @@ import { englishCommandLabel } from "./labels";
 import { bindingsView, effectiveRows } from "./registry";
 
 /** A shortcut as the Help pane shows it on this platform, with its name in English: it is told to an agent. */
-export interface ShortcutInfo {
+interface ShortcutInfo {
     command: string;
     label: string;
     category: KeyCategory;
@@ -38,7 +38,7 @@ export interface RunResult {
 }
 
 /** What the dispatcher last resolved a key press to, for PressKeys. */
-export interface ResolvedNote {
+interface ResolvedNote {
     command: string;
     /** "global" (the dispatcher) or the pane that matched its own row. */
     by: string;
@@ -78,9 +78,9 @@ const TERMINAL_OWN = new Set(["term:copy", "term:paste", "term:clear"]);
 let lastResolved: ResolvedNote | null = null;
 
 /** A pane's own command runner: true/false, or a result when it needs to say why (or to wait). */
-export type PaneRun = (command: string) => boolean | RunResult | Promise<RunResult>;
+type PaneRun = (command: string) => boolean | RunResult | Promise<RunResult>;
 /** Why a pane won't let MuxAPI run `command` right now, or undefined. */
-export type PaneRefuse = (command: string) => Promise<string | undefined>;
+type PaneRefuse = (command: string) => Promise<string | undefined>;
 
 const paneRunners = new Map<string, { run: PaneRun; refuse?: PaneRefuse }>();
 

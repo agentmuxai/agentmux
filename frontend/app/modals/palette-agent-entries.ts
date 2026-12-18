@@ -14,7 +14,7 @@ import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import type { AgentSeat } from "@/types/rpc/AgentSeat";
 
-export const AGENT_CATEGORY = "Agent";
+const AGENT_CATEGORY = "Agent";
 
 /** How each state reads in the palette (the same words as the status chip). */
 const STATE_TEXT: Record<AgentRuntimeState, string> = {
@@ -28,7 +28,7 @@ const STATE_TEXT: Record<AgentRuntimeState, string> = {
     error: "error",
 };
 
-export const stateText = (state: AgentRuntimeState): string => STATE_TEXT[state] ?? state;
+const stateText = (state: AgentRuntimeState): string => STATE_TEXT[state] ?? state;
 
 /** "Specialist · browser engine" for a seat, "" for an agent with none. */
 export function seatText(seat: Pick<AgentSeat, "role" | "qualifier" | "area"> | undefined): string {

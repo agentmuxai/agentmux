@@ -38,7 +38,7 @@ import { getRuntimeConfig } from "../buildRuntimeArgs";
 import { PROVIDER_FLAGS_META_KEY } from "../launch-args";
 import { effectiveRuntime } from "../runtime-capabilities";
 
-export interface ContextMeter {
+interface ContextMeter {
     /** The reading to display, or null when there is none fit to show. */
     reading: Accessor<ContextReading | null>;
     /** Where its numbers come from, for the tooltip and popover. */
@@ -47,7 +47,7 @@ export interface ContextMeter {
     autoCompact: Accessor<AutoCompactPoint | null>;
 }
 
-export interface ContextMeterOptions {
+interface ContextMeterOptions {
     /**
      * True once the pane's history restore has completed (`InitReady`). Until
      * then the reading is null only because the history seed hasn't landed,

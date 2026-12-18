@@ -58,7 +58,7 @@ const bookmarkListsEqual = (a: BrowserBookmark[], b: BrowserBookmark[]): boolean
         );
     });
 
-export interface BookmarkList {
+interface BookmarkList {
     bookmarks: Accessor<BrowserBookmark[]>;
     bookmarksLoading: Accessor<boolean>;
     /** Why the last load or save failed; null once a later one worked. */
@@ -171,7 +171,7 @@ export function useBookmarkList(model: BrowserViewModel): BookmarkList {
     return { bookmarks, bookmarksLoading, bookmarksError, loadBookmarks, currentBookmark, toggleCurrentBookmark };
 }
 
-export interface StartPage {
+interface StartPage {
     /** Why the last save of the Home page failed; null once a later one worked. */
     startPageError: Accessor<string | null>;
     setCurrentAsStartPage: () => Promise<void>;

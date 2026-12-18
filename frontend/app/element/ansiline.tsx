@@ -63,7 +63,7 @@ type InternalStateType = {
     reverse: boolean;
 };
 
-export type AnsiSegment = SegmentType;
+type AnsiSegment = SegmentType;
 
 type SegmentType = {
     text: string;

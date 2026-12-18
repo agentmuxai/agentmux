@@ -36,10 +36,10 @@ export interface ToolOverlayLogProps {
     onOverflowChange?: (overflows: boolean) => void;
 }
 
-export type LogBranch = "chunks" | "result" | "empty" | "none";
+type LogBranch = "chunks" | "result" | "empty" | "none";
 export type LogChunk = { kind: string; content: string; timestamp: number };
 
-export interface LogView {
+interface LogView {
     isStreaming: () => boolean;
     chunks: () => ReadonlyArray<LogChunk>;
     branch: () => LogBranch;
@@ -155,7 +155,7 @@ export function useLogBranch(props: ToolOverlayLogProps): LogView {
     return { isStreaming, chunks, branch };
 }
 
-export interface ShownContent {
+interface ShownContent {
     shownNode: () => ToolNode;
     shownChunks: () => ReadonlyArray<LogChunk>;
     shownDispatch: () => AgentDispatch | undefined;
@@ -224,7 +224,7 @@ export function usePanelHidden(getEl: () => HTMLDivElement | undefined): Accesso
     return panelHidden;
 }
 
-export interface PreviewScroll {
+interface PreviewScroll {
     follow: ReturnType<typeof createPreviewFollow>;
     overflow: ReturnType<typeof createOverflowReporter>;
     /** Whether the log follows from the start: not a document preview with nothing to show yet. */

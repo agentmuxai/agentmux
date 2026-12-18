@@ -62,7 +62,7 @@ export type GlobalMemoryView =
 export type GlobalMemoryReach = "fleet" | "machine";
 
 /** The app setting that holds the ids of the entries shared with limited providers (see `global_recipient.rs`). */
-export const SHARED_SETTING = "memory:share_with_limited";
+const SHARED_SETTING = "memory:share_with_limited";
 
 /** The editable part of an entry. */
 export interface GlobalMemoryDraft {
@@ -161,9 +161,9 @@ export function agentKindLabel(kind: string): string {
 
 /** The separator between Global Memory sections, as srv's
  *  `GLOBAL_SECTION_SEPARATOR` (storage/bundles.rs). */
-export const GLOBAL_SECTION_SEPARATOR = "\n\n---\n\n";
+const GLOBAL_SECTION_SEPARATOR = "\n\n---\n\n";
 
-export interface DeliveredTotals {
+interface DeliveredTotals {
     /** Every delivered section's tokens. */
     total: number;
     /** Operator Config (system) sections' tokens. */
@@ -175,7 +175,7 @@ export interface DeliveredTotals {
 }
 
 /** `sections`' tokens, summed and split; `null` when there are none to sum. */
-export function deliveredTotals(sections: GlobalMemorySection[] | null): DeliveredTotals | null {
+function deliveredTotals(sections: GlobalMemorySection[] | null): DeliveredTotals | null {
     if (!sections) return null;
     const t: DeliveredTotals = { total: 0, system: 0, workspace: 0, count: sections.length };
     for (const s of sections) {

@@ -525,7 +525,6 @@ export {
     peekMuxObject,
     reloadMuxObject,
     resyncMuxObjects,
-    setObjectValue,
     updateMuxObject,
     updateMuxObjects,
     useMuxObjectValue,

@@ -22,7 +22,7 @@ import { getPinnedKeys, pinIdOf, setWidgetBarState } from "./action-widgets-conf
 import { MENU_ICON } from "@/app/util/menu-icons";
 
 /** A section a pane shows, as a widget-bar entry would name it. */
-export interface ShownSection {
+interface ShownSection {
     view: string;
     /** `<id>` or `<id>/<sub id>`. */
     path: string;

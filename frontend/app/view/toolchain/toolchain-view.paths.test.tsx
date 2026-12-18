@@ -614,7 +614,7 @@ describe("updating a tool that is behind its pin", () => {
         h.installed.codex = { installed: true, version: "0.0.1", source: "system_path" };
         await mount();
         fireEvent.click(card("codex"));
-        await screen.findByText("Use the CLI on my PATH");
+        await screen.findByText("Use my own installed harness");
         expect(screen.queryByTestId("provider-update")).toBeNull();
     });
 
@@ -647,7 +647,7 @@ describe("installing and removing AgentMux's own copy of an agent CLI", () => {
         h.installed.grok = { installed: true, version: "1.60.2", source: "system_path" };
         await mount();
         fireEvent.click(card("grok"));
-        await screen.findByText("Use the CLI on my PATH");
+        await screen.findByText("Use my own installed harness");
         expect(screen.queryByTestId("provider-uninstall")).toBeNull();
         expect(screen.queryByTestId("provider-install")).toBeNull();
     });
@@ -656,7 +656,7 @@ describe("installing and removing AgentMux's own copy of an agent CLI", () => {
         await mount();
         fireEvent.click(card("grok"));
         expect(
-            await screen.findByText(/AgentMux's own copy of .* is not installed\. A copy on your PATH is not used unless "Use the CLI on my PATH" is on\./)
+            await screen.findByText(/AgentMux's own copy of .* is not installed\. A copy on your PATH is not used unless "Use my own installed harness" is on\./)
         ).toBeInTheDocument();
     });
 });
@@ -696,11 +696,11 @@ describe("a card's actions and details", () => {
         await mount();
         open(card("claude"));
         expect(
-            await screen.findByText("You chose Use the CLI on my PATH: AgentMux runs the copy you installed, not its own")
+            await screen.findByText("You chose to use your own installed harness: AgentMux runs the copy you installed, not its own")
         ).toBeInTheDocument();
         expect(document.querySelectorAll(".toolchain-detail-note")).toHaveLength(1);
         const note = within(card("claude")).getByText("your install");
-        expect(note).toHaveAttribute("data-hover-tip", expect.stringContaining("You chose Use the CLI on my PATH"));
+        expect(note).toHaveAttribute("data-hover-tip", expect.stringContaining("You chose to use your own installed harness"));
         expect(within(card("claude")).getByText("up to date")).not.toHaveAttribute("data-hover-tip");
     });
 

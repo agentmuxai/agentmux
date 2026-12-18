@@ -250,4 +250,4 @@ async function performTearOff(
     }
 }
 
-export { CrossWindowDragMonitor, getCurrentDragPayload, setCurrentDragPayload };
+export { CrossWindowDragMonitor };

@@ -11,7 +11,7 @@
 
 import { hexOfBytes, MAX_PATTERN_BYTES } from "../hex/hex-find";
 
-export type LargePattern = { hex: string; length: number; align: 1 | 2 } | { error: string } | null;
+type LargePattern = { hex: string; length: number; align: 1 | 2 } | { error: string } | null;
 
 /**
  * The legacy encodings whose trail bytes can equal an ASCII byte (Shift_JIS 83 5C is one katakana; a search for a
@@ -57,15 +57,15 @@ export function largePatternFor(encoding: string | undefined, text: string): Lar
 }
 
 /** How a typed text is read: "Aa" on matches case, ".*" makes it a regular expression. */
-export interface FindOptions {
+interface FindOptions {
     matchCase: boolean;
     regex: boolean;
 }
 
-export const EXACT: FindOptions = { matchCase: true, regex: false };
+const EXACT: FindOptions = { matchCase: true, regex: false };
 
 /** The longest text srv takes for a text or regex search, in characters. */
-export const MAX_QUERY_CHARS = 1000;
+const MAX_QUERY_CHARS = 1000;
 
 /** What to ask srv for: the bytes of an exact text (`filesearchbytes`), or the text itself (`filesearchtext`, UTF-8 files). */
 export type LargeSearch =
@@ -121,7 +121,7 @@ export function matcherFor(text: string, o: FindOptions): LineMatcher {
     return "";
 }
 
-export interface TextPart {
+interface TextPart {
     text: string;
     hit: boolean;
 }

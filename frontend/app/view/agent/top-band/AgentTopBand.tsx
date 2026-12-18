@@ -19,7 +19,7 @@ import { releaseTopBand, topBandItems, type TopBandItem } from "./top-band-regis
 /** The gap between items when the row's own style cannot be read (no layout engine). */
 const DEFAULT_GAP_PX = 8;
 
-export interface AgentTopBandProps {
+interface AgentTopBandProps {
     blockId: string;
 }
 

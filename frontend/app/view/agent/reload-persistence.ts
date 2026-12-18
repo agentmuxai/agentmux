@@ -55,7 +55,7 @@ let draftTimer: ReturnType<typeof setTimeout> | undefined;
 let lastDraftChange = 0;
 
 /** Write every pending draft now (the debounce, and `pagehide`). */
-export function flushComposerDrafts(): void {
+function flushComposerDrafts(): void {
     clearTimeout(draftTimer);
     draftTimer = undefined;
     for (const blockId of pendingDrafts) writeSession(DRAFT_KEY + blockId, drafts.get(blockId) || undefined);

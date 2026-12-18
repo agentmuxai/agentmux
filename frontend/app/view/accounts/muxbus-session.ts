@@ -8,7 +8,7 @@
  */
 
 /** The parts of `muxbus.status` these helpers read. */
-export interface MuxBusSessionFields {
+interface MuxBusSessionFields {
     connected: boolean;
     valid: boolean;
     needsReauth?: boolean;

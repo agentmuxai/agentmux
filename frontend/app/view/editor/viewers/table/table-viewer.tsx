@@ -24,7 +24,7 @@ import type { FileProbe } from "../viewer-choice";
 import { columnCount, columnWidths, DELIMITER_NAMES, parseDelimited, sniffDelimiter, type Delimiter } from "./delimited";
 import "./table-viewer.scss";
 
-export interface TableViewerProps {
+interface TableViewerProps {
     path: string;
     /** Bumped when the file changed on disk: read it again. */
     revision: number;

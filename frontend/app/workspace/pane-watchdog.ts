@@ -16,7 +16,7 @@
  */
 export const OFFER_AFTER_MS = 8000;
 
-export interface PaneWatchdogDeps {
+interface PaneWatchdogDeps {
     /** The block ids of the panes the displayed tab's layout holds. */
     expected: () => readonly string[];
     /** The block ids of the panes the page has mounted in that tab. */

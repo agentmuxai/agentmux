@@ -15,7 +15,7 @@ import { parseHistoryLines } from "./parseHistoryLines";
 import type { ToolNode, ToolResult } from "../../agent-model/types";
 
 /** Reads one transcript line of a block's output: `null` lines on failure. */
-export type ReadLine = (offset: number) => Promise<{ lines?: string[] | null; stream?: string; gen?: string }>;
+type ReadLine = (offset: number) => Promise<{ lines?: string[] | null; stream?: string; gen?: string }>;
 
 /**
  * The node's result, read back from its recorded line, or null when it's

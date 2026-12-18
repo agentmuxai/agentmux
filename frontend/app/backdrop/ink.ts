@@ -26,7 +26,7 @@ export interface Signals {
 }
 
 /** The hues the default app theme paints (theme.scss: `--accent-color`, `--error-color`, ...). */
-export const APP_SIGNALS: Signals = {
+const APP_SIGNALS: Signals = {
     accent: "#419fe0", // colour: fixed (the app's own hue, an input to the derivation)
     error: "#e54d2e", // colour: fixed (the app's own hue, an input to the derivation)
     warning: "#e0b956", // colour: fixed (the app's own hue, an input to the derivation)
@@ -240,7 +240,7 @@ function readableOnFill(fill: string): string {
 }
 
 /** What `toneMove` did to a colour. */
-export interface ToneMoved {
+interface ToneMoved {
     /** The colour to use: `hex` itself when it already reads, else the same hue and chroma moved in lightness. */
     hex: string;
     /** The WCAG ratio of `hex` on the surface. */

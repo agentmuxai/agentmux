@@ -8,7 +8,7 @@
  * raw `ESC[…` noise.
  */
 
-export interface AnsiSegment {
+interface AnsiSegment {
     text: string;
     /** Space-separated classes, e.g. "log-fg-red log-bold"; empty when plain. */
     cls: string;

@@ -35,7 +35,7 @@ export async function takeKeysForRename(): Promise<void> {
     }
 }
 
-export interface RenameDeps {
+interface RenameDeps {
     save: (tabId: string, name: string) => Promise<unknown>;
 }
 

@@ -15,7 +15,7 @@ import { describePermission, describeSignature, TRUSTED_WIDGET_WARNING } from ".
 
 import "./widget-approval.scss";
 
-export interface WidgetApprovalFacts {
+interface WidgetApprovalFacts {
     version: string;
     author?: string | null;
     kind: WidgetKind;

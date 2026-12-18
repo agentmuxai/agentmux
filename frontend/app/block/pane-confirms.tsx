@@ -34,7 +34,7 @@ function decide(q: PaneConfirmView, approve: boolean, checkbox: boolean): Promis
     return RpcApi.PaneConfirmDecideCommand(TabRpcClient, { request_id: q.id, approve, checkbox }).then(() => {});
 }
 
-export function PaneConfirm(props: { question: PaneConfirmView; decide: Decide } & PaneRequestProps): JSX.Element {
+function PaneConfirm(props: { question: PaneConfirmView; decide: Decide } & PaneRequestProps): JSX.Element {
     const q = props.question;
     const [ticked, setTicked] = createSignal(false);
     const [failed, setFailed] = createSignal("");

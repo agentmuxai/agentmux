@@ -40,7 +40,7 @@ export type Finding = {
 /** A finding as the person sees it now: the subjects that are not dismissed, and which of them they have not been told about. */
 export type Notice = Finding & { visible: string[]; fresh: string[] };
 
-export type Check = { id: string; run: () => Promise<Finding | null> };
+type Check = { id: string; run: () => Promise<Finding | null> };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -168,7 +168,7 @@ async function museSandboxCheck(): Promise<Finding | null> {
 }
 
 /** Every check, in the order the notices show. */
-export const CHECKS: readonly Check[] = [
+const CHECKS: readonly Check[] = [
     { id: "vault-review", run: vaultReviewCheck },
     { id: "muse-sandbox-setup", run: museSandboxCheck },
 ];

@@ -16,7 +16,7 @@ import { createEffect, createSignal } from "solid-js";
 import { focusManager } from "@/app/store/focusManager";
 import { initialFocusTarget, paneToWaitFor } from "./modal-focus-trap";
 
-export type ModalInitialFocus = HTMLElement | (() => HTMLElement | null) | undefined;
+type ModalInitialFocus = HTMLElement | (() => HTMLElement | null) | undefined;
 
 export interface ModalCaret {
     /** Call before the region is locked: locking blurs what has the caret. */

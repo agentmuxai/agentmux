@@ -18,9 +18,7 @@ import { startAllObservers } from "./observers";
 import { flightRecorder, type IpcSplit } from "./flight-recorder";
 import { perfStore } from "./store";
 
-export { markStart, markEnd, timeBlock, timeAsync } from "./marks";
-export { perfStore } from "./store";
-export type { QuantileSnapshot } from "./aggregates";
+export { markStart, markEnd } from "./marks";
 
 let initialized = false;
 
@@ -45,7 +43,7 @@ export function initPerf(): void {
 const PERF_IPC_BLOCKLIST = new Set(["fe_log_structured", "fe_log", "fe_log_batch"]);
 
 /** The host's side of a call, as its answer reports it (crates/cef/src/ipc/timing.rs). */
-export interface HostCallTiming {
+interface HostCallTiming {
     /** From this page's send to the host beginning the call; absent when the host could not tell. */
     waited_ms?: number;
     /** The host's own time on the call. */

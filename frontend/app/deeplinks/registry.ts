@@ -11,20 +11,6 @@ import type { ParsedDeepLink } from "./parse";
 import { DEEPLINK_REGISTRY } from "./registry.generated";
 import type { DeepLinkPlace, DeepLinkRegistry, DeepLinkView } from "./registry-types";
 
-/** The contract every opener is written against (the executor implements it; R11a). */
-export type {
-    CanOpen,
-    DestinationRequest,
-    OpenDestination,
-    OpenOptions,
-    OpenOutcome,
-    OpenOutcomeKind,
-    OpenReasonCode,
-    OpenSource,
-    OpenTarget,
-    OpenWrappers,
-} from "./open-types";
-
 export const DEEPLINKS: DeepLinkRegistry = DEEPLINK_REGISTRY;
 
 export function deepLinkView(id: string): DeepLinkView | undefined {
@@ -47,7 +33,7 @@ export function paneViewOf(view: DeepLinkView): string | null {
 
 /** The label key of a link's place: its enum value's own label when the place is one enum segment
  *  (`settings.sections.recording`), else the place's label; null for the view as it is. */
-export function placeLabelKey(link: Pick<ParsedDeepLink, "view" | "place" | "values">): string | null {
+function placeLabelKey(link: Pick<ParsedDeepLink, "view" | "place" | "values">): string | null {
     const place = deepLinkPlace(link.view, link.place);
     if (!place) return null;
     if (place.labelKey) return place.labelKey;

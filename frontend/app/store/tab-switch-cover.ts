@@ -20,9 +20,9 @@
 import { createSignal } from "solid-js";
 
 /** `hidden`: nothing on screen; `covered`: opaque, the switch is running underneath; `fading`: the reveal. */
-export type TabSwitchCoverPhase = "hidden" | "covered" | "fading";
+type TabSwitchCoverPhase = "hidden" | "covered" | "fading";
 
-export interface TabSwitchCoverState {
+interface TabSwitchCoverState {
     phase: TabSwitchCoverPhase;
     /**
      * The tab the switch is going to, while there is a cover. `null` while a tab is still being created: the new
@@ -57,7 +57,7 @@ type PhaseListener = (phase: TabSwitchCoverPhase) => void;
 const phaseListeners = new Set<PhaseListener>();
 
 /** Watch phase changes without a component scope (schedulers holding work through the reveal, tests). */
-export function onTabSwitchCoverPhase(listener: PhaseListener): () => void {
+function onTabSwitchCoverPhase(listener: PhaseListener): () => void {
     phaseListeners.add(listener);
     return () => phaseListeners.delete(listener);
 }

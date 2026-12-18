@@ -87,7 +87,7 @@ export function attentionLevel(): Attention {
 }
 
 /** The level, reactive. */
-export function useAttention(): Accessor<Attention> {
+function useAttention(): Accessor<Attention> {
     wire();
     return signal;
 }
@@ -114,7 +114,7 @@ export function attentionPeriod(ms: number, at: Attention = attentionLevel()): n
 }
 
 /** Test seam: recompute from the document now (a test that changes visibility or focus calls it). */
-export function refreshAttention(): void {
+function refreshAttention(): void {
     update();
 }
 

@@ -14,7 +14,7 @@
 import { createSignal } from "solid-js";
 import { DURATION_LINGER_MS } from "@/app/motion/tokens";
 
-export interface SaveResult {
+interface SaveResult {
     kind: "saved" | "error";
     /** A new object for each report, so a row can restart the fade for a write that follows another. */
     seq: number;

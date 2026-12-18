@@ -19,7 +19,7 @@ import { firewallMessage, type FirewallSurface } from "./lan-indicator";
 
 /** The verdicts a click can fix: a rule that is missing, or a Block rule. A Public network and an administrator's policy
  *  are not the setup's to change (spec 4.3, 4.4). */
-export function setupCanFix(status: string | null | undefined): boolean {
+function setupCanFix(status: string | null | undefined): boolean {
     return status === "needs-setup" || status === "blocked";
 }
 
@@ -75,7 +75,7 @@ export function createLanFirewallSetup(status?: () => string | null | undefined)
     });
     return { busy, answer, run };
 }
-export type LanFirewallSetup = ReturnType<typeof createLanFirewallSetup>;
+type LanFirewallSetup = ReturnType<typeof createLanFirewallSetup>;
 
 /** The button, shown only for a verdict the setup can fix. */
 export function LanFirewallSetupButton(props: { status: string | null | undefined; setup: LanFirewallSetup }): JSX.Element {

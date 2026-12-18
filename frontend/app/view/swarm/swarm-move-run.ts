@@ -13,7 +13,7 @@ import { MOVE_TIMEOUT_MS, movedLine, type ComputerChoice } from "@/app/view/agen
 import { runMoves, waitingRows, type MoveProgress, type MoveTarget } from "./swarm-move";
 
 /** The run in view: where the agents go, where each stands, and whether a move is still out. */
-export interface MoveRun {
+interface MoveRun {
     computer: string;
     rows: MoveProgress[];
     busy: boolean;

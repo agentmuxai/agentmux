@@ -17,9 +17,9 @@ import type { WidgetSignatureInfo } from "@/types/rpc/WidgetSignatureInfo";
 import { getPlatform } from "@/util/platformutil";
 
 export type AppFilter = "all" | "app";
-export type AppTone = "ok" | "warn" | "idle" | "error";
+type AppTone = "ok" | "warn" | "idle" | "error";
 
-export interface AppStatus {
+interface AppStatus {
     tone: AppTone;
     /** The short line a card shows: "verified 16.0", "not tested here". */
     label: string;
@@ -46,7 +46,7 @@ export function forAnotherOs(entry: AppSkillCatalogEntry, platform: string): boo
     return entry.platforms.length > 0 && !entry.platforms.includes(platform);
 }
 
-export const isAppSkill = (item: SkillCatalogItem): boolean => item.app != null;
+const isAppSkill = (item: SkillCatalogItem): boolean => item.app != null;
 
 export function filterSkills(items: SkillCatalogItem[], filter: AppFilter): SkillCatalogItem[] {
     return filter === "app" ? items.filter(isAppSkill) : items;
@@ -96,7 +96,7 @@ function elsewhereLabel(platform: string | undefined): string {
 }
 
 /** The app version the newest pass on this platform was run against, if any. */
-export function lastPassedAppVersion(app: SkillApp, platform: string): string | null {
+function lastPassedAppVersion(app: SkillApp, platform: string): string | null {
     const passes = recordsFor(app, platform).filter((r) => r.result === "pass");
     return passes.length > 0 ? passes[passes.length - 1].appVersion : null;
 }
@@ -223,7 +223,7 @@ export function catalogStatus(entry: AppSkillCatalogEntry, platform: string): Ap
 }
 
 /** Whether `found` ("16.0.18227.20162") is the tested version `tested` ("16.0") or a build of it: whole parts only, a missing trailing part of `found` counting as 0 ("16" is a build of "16.0"). */
-export function isBuildOf(found: string, tested: string): boolean {
+function isBuildOf(found: string, tested: string): boolean {
     const f = found.split(".");
     return tested.split(".").every((part, i) => (f[i] ?? "0") === part);
 }

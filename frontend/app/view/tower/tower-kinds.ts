@@ -13,7 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import type { TowerProcess, TowerProcessKind } from "@/app/store/rpc-api";
 import type { Sort } from "./tower-util";
 
-export interface KindInfo {
+interface KindInfo {
     label: string;
     /** On a chip, where room is short. */
     short: string;

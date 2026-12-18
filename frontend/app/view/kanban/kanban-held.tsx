@@ -21,7 +21,7 @@ import type { KanbanBoard, KanbanTask } from "./kanban-types";
 
 import "./kanban-held.scss";
 
-export interface HeldTask {
+interface HeldTask {
     id: string;
     num: number;
     title: string;
@@ -89,7 +89,7 @@ function follow(): void {
 }
 
 /** The task this agent pane holds, kept current while the caller is mounted. */
-export function useHeldTask(blockId: () => string): Accessor<HeldTask | null> {
+function useHeldTask(blockId: () => string): Accessor<HeldTask | null> {
     follow();
     return () => held().get(blockId()) ?? null;
 }

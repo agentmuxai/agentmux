@@ -21,12 +21,12 @@ const ENGINE = "agentmux://settings/recording#recording.engine";
 const SWITCH = "agentmux://settings/recording#recording.enable_voice_input";
 
 /** A failure that settings cannot fix: the notice says it and offers no settings link. */
-export function voiceFailureIsTransient(gap: Pick<VoiceSetupGap, "missing">): boolean {
+function voiceFailureIsTransient(gap: Pick<VoiceSetupGap, "missing">): boolean {
     return gap.missing === "groq-rate-limited" || gap.missing === "groq-unavailable" || gap.missing === "groq-network";
 }
 
 /** The notice's title: what happened, when it is not simply that voice input needs setting up. */
-export function voiceSetupTitle(gap: Pick<VoiceSetupGap, "missing">): string {
+function voiceSetupTitle(gap: Pick<VoiceSetupGap, "missing">): string {
     if (gap.missing === "off") return t("voice.setupNotice.offTitle");
     if (gap.missing === "groq-key-refused") return "Voice input: Groq refused the key";
     if (voiceFailureIsTransient(gap)) return "Voice input could not transcribe";

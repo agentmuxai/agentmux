@@ -141,7 +141,7 @@ function depthOf(e: SeatListEntry | undefined): number {
 }
 
 /** A Swarm pane's grouping: the choice, kept in its meta, and what grouping needs to know about each row. */
-export interface SwarmSeats {
+interface SwarmSeats {
     groupBy: Accessor<SwarmGroupBy>;
     setGroupBy: (v: SwarmGroupBy) => void;
     info: Accessor<ReadonlyMap<string, SeatRowInfo>>;

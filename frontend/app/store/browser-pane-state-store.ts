@@ -233,5 +233,3 @@ export function snapshot(blockId: string): BrowserPaneState | null {
 export function __resetAllSlots(): void {
     slots.clear();
 }
-
-export type { BrowserPaneCommand, BrowserPaneEvent, BrowserPaneState };

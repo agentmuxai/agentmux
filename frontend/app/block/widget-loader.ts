@@ -86,7 +86,7 @@ export interface LoadedPackage {
     unregister: (() => void)[];
 }
 
-export type PackageLoadResult = { id: string; ok: true; views: string[] } | { id: string; ok: false; reason: string };
+type PackageLoadResult = { id: string; ok: true; views: string[] } | { id: string; ok: false; reason: string };
 
 /** Points the widget's bare `solid-js` imports (static, side-effect, dynamic,
  *  re-export) at `shims`. Anything else is left exactly as written. */

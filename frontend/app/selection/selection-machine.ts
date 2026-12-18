@@ -119,7 +119,7 @@ export const DEADLINES_MS: Readonly<Partial<Record<SelectionStateKind, number>>>
 
 export const IDLE: SelectionState = { kind: "idle", step: 0 };
 
-export interface Transition {
+interface Transition {
     state: SelectionState;
     effects: SelectionEffect[];
 }

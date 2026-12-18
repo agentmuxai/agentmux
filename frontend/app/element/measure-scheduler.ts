@@ -18,7 +18,7 @@ import { gestureOn, onGesture } from "@/app/drag/gesture";
 export const MEASURE_STEP = 0;
 export const MEASURE_FADE = 1;
 export const MEASURE_REVEAL = 2;
-export type MeasurePhase = typeof MEASURE_STEP | typeof MEASURE_FADE | typeof MEASURE_REVEAL;
+type MeasurePhase = typeof MEASURE_STEP | typeof MEASURE_FADE | typeof MEASURE_REVEAL;
 
 export interface MeasureTask {
     /** Run the look in the next frame, once however often it is asked for before then. */

@@ -27,7 +27,7 @@ export const SNAP_FRACTION = 0.75;
  *  zoom scrollHeight is a whole number and scrollTop is not, so a smaller gap may never close. */
 export const REST_PX = 1;
 
-export interface StepInput {
+interface StepInput {
     pos: number;
     target: number;
     clientHeight: number;
@@ -45,7 +45,7 @@ export function stepToward({ pos, target, clientHeight, dtMs, reducedMotion }: S
     return Math.min(target, pos + Math.max(1, gap * k));
 }
 
-export interface FollowerHost {
+interface FollowerHost {
     /** True while the pane follows and the user is not touching it. */
     active(): boolean;
     reducedMotion(): boolean;

@@ -23,7 +23,7 @@ import { formatRate } from "./av-controls";
 import { createAvPlayback } from "./av-playback";
 import { t } from "@/app/i18n/i18n";
 
-export interface AvViewerProps {
+interface AvViewerProps {
     path: string;
     file?: File;
     revision: number;
@@ -130,7 +130,7 @@ export function AvViewer(props: AvViewerProps): JSX.Element {
 }
 
 /** "1:05", "1:02:09". */
-export function formatDuration(seconds: number): string {
+function formatDuration(seconds: number): string {
     const s = Math.round(seconds);
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);

@@ -292,7 +292,7 @@ function drainWrites(): void {
 }
 
 /** Give this window its own theme. Other windows don't change. The write, not the UI; `applyTheme` is the click. */
-export function setCurrentWindowTheme(themeId: string): Promise<void> {
+function setCurrentWindowTheme(themeId: string): Promise<void> {
     const id = windowId();
     if (!id) return Promise.resolve();
     return ObjectService.UpdateObjectMeta(makeORef("window", id), { "window:theme": themeId } as MetaType);

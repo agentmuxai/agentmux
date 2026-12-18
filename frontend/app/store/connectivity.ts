@@ -19,7 +19,6 @@ import { clockTime } from "@/store/muxbus-delivery";
 import type { ConnectivityStatus } from "@/types/rpc/ConnectivityStatus";
 import type { ServiceStatus } from "@/types/rpc/ServiceStatus";
 
-export type { ConnectivityStatus } from "@/types/rpc/ConnectivityStatus";
 export type { ServiceStatus } from "@/types/rpc/ServiceStatus";
 
 /** The `connectivity:changed` WebSocket event. */
@@ -67,7 +66,7 @@ export async function loadConnectivity(): Promise<void> {
     }
 }
 
-export interface ConnectivityIndicator {
+interface ConnectivityIndicator {
     tone: "warn" | "error";
     label: string;
     tip: string;

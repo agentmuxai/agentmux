@@ -11,7 +11,7 @@ import { t } from "@/app/i18n/i18n";
 import type { Candidate } from "./chat-conversations";
 import { principalKeyOf } from "./chat-model";
 
-export interface MemberPickerProps {
+interface MemberPickerProps {
     candidates: readonly Candidate[];
     /** Keys (`kind:id`) of those picked. */
     picked: ReadonlySet<string>;
@@ -21,7 +21,7 @@ export interface MemberPickerProps {
 }
 
 /** The candidates whose name or id holds every word typed. */
-export function filterCandidates(all: readonly Candidate[], query: string): Candidate[] {
+function filterCandidates(all: readonly Candidate[], query: string): Candidate[] {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length === 0) return [...all];
     return all.filter((c) => {

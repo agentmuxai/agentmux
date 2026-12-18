@@ -68,7 +68,7 @@ let held: {
     tab?: boolean;
 } | null = null;
 
-export interface CssRect {
+interface CssRect {
     left: number;
     top: number;
     width: number;
@@ -83,7 +83,7 @@ let lastPress: { x: number; y: number } | undefined;
  * part of the header the tabs are drawn in, the pictured tab's pill (what is drawn of it), and the header's
  * colour.
  */
-export interface TabStripInPane {
+interface TabStripInPane {
     strip: CssRect;
     own: CssRect;
     background: string;
@@ -110,7 +110,7 @@ const drawsNothing = (colour: string): boolean => !colour || colour === "transpa
  * picture is already of the tab alone), when the tab's pill is not drawn, or when the header has no colour of
  * its own to draw over the others with: the picture then stays as the window shows the pane.
  */
-export function tabStripIn(el: Element, blockId: string): TabStripInPane | undefined {
+function tabStripIn(el: Element, blockId: string): TabStripInPane | undefined {
     const header = el.querySelector(HEADER_SELECTOR);
     if (!header) return undefined;
     const pills = Array.from(header.querySelectorAll<HTMLElement>(".pane-tab[data-tab-id]"));
@@ -254,7 +254,7 @@ async function cropToPane(jpeg_base64: string, rect: CssRect, solo?: TabStripInP
 }
 
 /** `inner` (the page's placeholder) in the picture of `pane`, both CSS px of the window, in the picture's pixels. */
-export function pageRectInPicture(
+function pageRectInPicture(
     inner: CssRect,
     pane: CssRect,
     scale: number,
@@ -428,7 +428,7 @@ export async function peekWindowTabSnapshot(tabId: string, waitMs: number): Prom
 }
 
 /** A pane's picture for the live follow, with the pointer's place in the pane and the pane's size. */
-export interface PaneFollowPicture {
+interface PaneFollowPicture {
     picture: string;
     grab: { x: number; y: number };
     size: { width: number; height: number };

@@ -13,7 +13,7 @@ import { createRoot } from "solid-js";
 import { createContainerStatusStore, type ContainerStatusStore } from "./container-status";
 
 /** The store on srv. */
-export function createLiveContainerStatusStore(): ContainerStatusStore {
+function createLiveContainerStatusStore(): ContainerStatusStore {
     return createContainerStatusStore({
         read: async () => {
             const res = await fetch(`${getWebServerEndpoint()}/api/v1/containers`, { headers: authHeaders() });

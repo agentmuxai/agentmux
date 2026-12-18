@@ -23,7 +23,7 @@ export function formatTime(time: number): string {
 }
 
 /** "Today", "Yesterday", or the date. */
-export function dayLabel(day: number, now: number = Date.now()): string {
+function dayLabel(day: number, now: number = Date.now()): string {
     const today = dayOf(now);
     if (day === today) return t("chat.timeline.today");
     if (day === dayOf(today - 1)) return t("chat.timeline.yesterday");
@@ -129,7 +129,7 @@ function TimelineItemView(props: { item: TimelineItem; conversation: ChatConvers
     return <MessageRun item={item} conversation={props.conversation} />;
 }
 
-export interface ChatTimelineProps {
+interface ChatTimelineProps {
     conversation: ChatConversation;
     /** The pane is the one showing: only then does reading mark messages read. */
     active: boolean;

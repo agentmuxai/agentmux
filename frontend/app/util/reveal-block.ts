@@ -40,7 +40,7 @@ import { paneIdentity } from "./pane-identity";
 import { selectTrace } from "./select-trace";
 import { t } from "@/app/i18n/i18n";
 
-export interface RevealOptions {
+interface RevealOptions {
     /** The tab holding the block, when the caller already knows it. */
     tabId?: string;
     /** Put the caret in the block (its composer / terminal). Default true. */

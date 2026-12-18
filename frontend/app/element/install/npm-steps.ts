@@ -32,7 +32,7 @@ import {
 } from "./install-types";
 import { t } from "@/app/i18n/i18n";
 
-export type NpmStepId = "requirements" | "download" | "setup" | "scripts" | "verify";
+type NpmStepId = "requirements" | "download" | "setup" | "scripts" | "verify";
 type InstallStep = GenericInstallStep<NpmStepId>;
 
 /** Quiet gap after the last download line before "Set up files" starts. */

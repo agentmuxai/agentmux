@@ -138,7 +138,7 @@ function releaseNativePane(blockId: string, token: symbol | null): boolean {
 }
 
 /** What `usePaneRectSync` is given. */
-export interface PaneRectSyncParams {
+interface PaneRectSyncParams {
     model: BrowserViewModel;
     placeholderRef: () => HTMLDivElement | undefined;
     windowLabel: string;
@@ -166,7 +166,7 @@ export interface PaneRectSyncParams {
 }
 
 /** The part of `a` that is also in `b` (device px); an empty box when they do not meet. */
-export function intersectRects(a: PaneRect, b: PaneRect): PaneRect {
+function intersectRects(a: PaneRect, b: PaneRect): PaneRect {
     const left = Math.max(a.x, b.x);
     const top = Math.max(a.y, b.y);
     const right = Math.min(a.x + a.width, b.x + b.width);
@@ -181,7 +181,7 @@ export function intersectRects(a: PaneRect, b: PaneRect): PaneRect {
  * (`null`), the page stays where it is. A page with no real rect yet is sent the pane's rect, held or not.
  * `onRelease` is called when a cut hold ends, so the caller sends the pane's rect even if it equals the last one cut to.
  */
-export function createPageHold(keepInside: () => boolean, onRelease: () => void = () => {}) {
+function createPageHold(keepInside: () => boolean, onRelease: () => void = () => {}) {
     let start: PaneRect | null = null;
     const release = (): void => {
         if (start != null) onRelease(); // the cut page is not at its pane's rect: the next sync must send it

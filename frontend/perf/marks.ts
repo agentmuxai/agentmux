@@ -90,7 +90,7 @@ export function markEnd(interaction: string, suffix: string = "end"): number | n
  * the boundaries are in different call sites (typical for interaction
  * tracking).
  */
-export function timeBlock<T>(interaction: string, fn: () => T): T {
+function timeBlock<T>(interaction: string, fn: () => T): T {
     markStart(interaction);
     try {
         return fn();
@@ -99,7 +99,7 @@ export function timeBlock<T>(interaction: string, fn: () => T): T {
     }
 }
 
-export async function timeAsync<T>(interaction: string, fn: () => Promise<T>): Promise<T> {
+async function timeAsync<T>(interaction: string, fn: () => Promise<T>): Promise<T> {
     markStart(interaction);
     try {
         return await fn();

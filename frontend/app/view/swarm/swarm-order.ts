@@ -59,9 +59,9 @@ export function orderSwarmItems(items: readonly SwarmOrderItem[], workingSince: 
 }
 
 /** Why the list is held where it is. */
-export type SwarmHold = "pointer" | "press" | "menu" | "focus";
+type SwarmHold = "pointer" | "press" | "menu" | "focus";
 
-export interface SwarmOrderHooks {
+interface SwarmOrderHooks {
     /** Called just before a new order is published, while the rows are still where they were. */
     beforeMove?: () => void;
     /** Called just after, once the rows are in their new places. */

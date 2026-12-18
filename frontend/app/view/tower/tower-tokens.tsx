@@ -17,7 +17,7 @@ import { stagesOfBoard } from "@/app/view/kanban/kanban-stages";
 import { TokenRollupView, type RollupRange } from "./tower-token-rollup";
 
 /** How often the open view reads the roll-up again: the figures move only as agents work. */
-export const ROLLUP_REFRESH_MS = 60_000;
+const ROLLUP_REFRESH_MS = 60_000;
 
 /** The board picker's options: every board, then each live board by name. */
 export function boardOptions(boards: readonly KanbanBoardInfo[]): SelectOption[] {

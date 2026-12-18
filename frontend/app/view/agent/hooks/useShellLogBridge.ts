@@ -53,7 +53,7 @@ export const formatLogLine = (tag: string, text: string, level?: "info" | "error
     return `\x1b[90m${body}\x1b[0m`;
 };
 
-export interface ShellLogBridge {
+interface ShellLogBridge {
     /** Log sink for every hook that takes a `LogFn`; only "system" lines reach the shell. */
     log: (tag: string, text: string, level?: "info" | "error" | "warn") => void;
     /** The shell terminal mounted: replay the backlog it hasn't seen, then write live. */

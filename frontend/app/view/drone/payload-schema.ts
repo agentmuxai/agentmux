@@ -10,7 +10,7 @@ import type { PayloadField } from "@/types/rpc/PayloadField";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
 
 /** A reference a node's text makes to the trigger, and whether the field is outside text. */
-export interface TriggerRef {
+interface TriggerRef {
     /** The path under `trigger`, as written (`item.title`). */
     path: string;
     outside: boolean;

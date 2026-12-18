@@ -40,7 +40,7 @@ export type PaneTabMember = Exclude<keyof PaneTabInstance, "component" | "dispos
  *  forward it: a view that has it is not lazy. */
 type LayoutMember = "menuLayout";
 
-export interface LazyPaneTab extends Omit<PaneTabManifest, "create"> {
+interface LazyPaneTab extends Omit<PaneTabManifest, "create"> {
     /** Exactly the members the real instance has. */
     members: readonly PaneTabMember[];
     /** The module with the real `create(ctx)`. */

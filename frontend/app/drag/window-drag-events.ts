@@ -29,7 +29,7 @@
 import { isFileDrag } from "@/util/dnd";
 import { session, type DragKind } from "./drag-session";
 
-export interface WindowDragSubscriber {
+interface WindowDragSubscriber {
     kinds: readonly DragKind[];
     over?: (e: DragEvent) => void;
     drop?: (e: DragEvent) => void;

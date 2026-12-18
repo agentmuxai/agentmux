@@ -43,7 +43,7 @@ export interface SpendCard {
     context?: number;
 }
 
-export interface SpendToday {
+interface SpendToday {
     spent: number;
     /** Null when the agent has no cap. */
     cap: number | null;
@@ -89,7 +89,7 @@ export function readSpendWarning(meta: Record<string, unknown> | null | undefine
 }
 
 /** The UTC day number, read again just after each UTC midnight, so a card read against it expires without another event. */
-export function createUtcDay(): Accessor<number> {
+function createUtcDay(): Accessor<number> {
     const today = () => Math.floor(Date.now() / DAY_MS);
     const [day, setDay] = createSignal(today());
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -165,7 +165,7 @@ export function spendStoppedText(card: SpendCard): string {
 }
 
 /** The card's second line. */
-export function spendStoppedHint(card: SpendCard): string {
+function spendStoppedHint(card: SpendCard): string {
     return card.scope === "route"
         ? "Every agent on the route is stopped until the route's cap is raised in Settings (Advanced) or the UTC day ends."
         : "Its requests are refused until you raise the cap, or the UTC day ends.";
@@ -193,7 +193,7 @@ export async function resetSpendToday(blockId: string): Promise<void> {
 }
 
 /** Takes the card off the pane; the stop stays. Best effort. */
-export async function dismissSpendStopped(blockId: string, card: SpendCard): Promise<void> {
+async function dismissSpendStopped(blockId: string, card: SpendCard): Promise<void> {
     try {
         await RpcApi.SetMetaCommand(TabRpcClient, { oref: MOS.makeORef("block", blockId), meta: { [SPEND_DISMISSED_META_KEY]: card.at } });
     } catch {

@@ -14,7 +14,7 @@
 /** The longest a row's rekey waits for the row to leave the flush queue. */
 export const REKEY_PENDING_MAX_MS = 5_000;
 
-export interface RekeyDeps {
+interface RekeyDeps {
     /** The id history gives the record at `at`, or undefined if it holds no user message. */
     recordId: (record: string, at: { gen: string; line: number }) => string | undefined;
     /** Renames the row; true when the document held it. */

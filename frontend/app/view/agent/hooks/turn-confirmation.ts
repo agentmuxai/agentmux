@@ -6,7 +6,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import { didTurnJustEnd } from "./useControllerStatusEvents";
 
-export interface TurnConfirmation {
+interface TurnConfirmation {
     /** Bumped once per backend-confirmed turn end (true -> false edge, live events only). */
     turnJustEndedAtom: Accessor<number>;
     /** Dispatch ReconcileTurnActive; does not move the edge detector. */

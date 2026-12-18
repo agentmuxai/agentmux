@@ -48,7 +48,7 @@ function LineText(props: { line: SwarmLine; words: readonly string[]; now: numbe
     );
 }
 
-export type AgentCardHeadProps = {
+type AgentCardHeadProps = {
     node: Accessor<AgentTreeNode>;
     model: SwarmViewModel;
     blockMeta: Accessor<Block["meta"] | undefined>;
@@ -220,7 +220,7 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
     );
 }
 
-export type AgentCardLinesProps = {
+type AgentCardLinesProps = {
     node: Accessor<AgentTreeNode>;
     model: SwarmViewModel;
     unavailable: Accessor<AgentUnavailable | null>;

@@ -44,7 +44,7 @@ export function editorHostScopes(
     return scopes;
 }
 
-export interface RemoteOpenTarget {
+interface RemoteOpenTarget {
     blockId: string;
     connection(): string | undefined;
     openFile(path: string): Promise<void>;

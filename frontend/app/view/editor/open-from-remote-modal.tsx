@@ -13,7 +13,7 @@ import { createMemo, createSignal, onMount, Show, type JSX } from "solid-js";
 import { editorHostScopes } from "./open-from-remote";
 import { t } from "@/app/i18n/i18n";
 
-export interface OpenFromRemoteModalProps {
+interface OpenFromRemoteModalProps {
     blockRef: { current: HTMLDivElement };
     anchorRef: { current: HTMLElement };
     /** The editor's own host, if it is on one: it is marked in the list. */

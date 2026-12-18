@@ -39,7 +39,7 @@ function stateWords(state: LanIndicatorState): string {
 }
 
 /** The one line that says what this computer is on the LAN as and whether it is listening. */
-export function lanStateLine(p: HostPopoverPanelProps): string {
+function lanStateLine(p: HostPopoverPanelProps): string {
     const { state } = resolveLanIndicator({
         enabled: p.lanDiscoveryEnabled(),
         peerCount: p.lanCount(),

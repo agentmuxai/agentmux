@@ -29,7 +29,7 @@ export function emptyHistory(): PaneHistory {
     return { entries: [], index: -1 };
 }
 
-export function samePane(a: PaneRef | null | undefined, b: PaneRef | null | undefined): boolean {
+function samePane(a: PaneRef | null | undefined, b: PaneRef | null | undefined): boolean {
     return a != null && b != null && a.tabId === b.tabId && a.blockId === b.blockId;
 }
 
@@ -109,7 +109,7 @@ export function locatePane(ref: PaneRef, tabs: TabBlocks[]): PaneRef | null {
     return holder ? { ...ref, tabId: holder.tabId } : null;
 }
 
-export interface StepResult {
+interface StepResult {
     /** `h` without the dead entries passed on the way, and the entry to go to re-pointed if its pane
      *  was moved to another tab; the cursor still on the current entry. */
     history: PaneHistory;

@@ -65,7 +65,7 @@ export function useWindowTabId(): string | null {
 }
 
 /** How a window tab's container hides or shows (`workspace.tsx`). */
-export interface TabContainerVisibility {
+interface TabContainerVisibility {
     "content-visibility": "visible" | "hidden";
     visibility: "hidden" | null;
     /** `"0"` for a tab kept laid out and not shown — see below. */

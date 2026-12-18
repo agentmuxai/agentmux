@@ -22,7 +22,7 @@ import { ProviderLogo } from "@/element/ProviderLogo";
 import { Show, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 
-export interface DualProviderLogoProps {
+interface DualProviderLogoProps {
     /** Harness/provider id (e.g. "claude", "gemini", "codex", "pi"). */
     harness: string;
     /** Model vendor id (e.g. "anthropic", "google", "openai", "custom"). */

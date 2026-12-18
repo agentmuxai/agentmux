@@ -77,7 +77,7 @@ export function serviceOffered(info: ServiceInfo, clientMode: string | undefined
     return offered.includes(info.service);
 }
 
-export interface ClientOffer {
+interface ClientOffer {
     /** The services AgentMux's own Google client offers in this build, or null when srv doesn't say. */
     offered: string[] | null;
     /** Gmail for early users, on a client of its own; null when srv doesn't say. */
@@ -88,7 +88,7 @@ let offerAsked: Promise<ClientOffer | null> | null = null;
 
 /** What AgentMux's own Google client offers in this build. It is fixed for a running srv, so every row of every
  *  account shares one question; an unanswered one is asked again. */
-export function loadClientOffer(): Promise<ClientOffer | null> {
+function loadClientOffer(): Promise<ClientOffer | null> {
     offerAsked ??= RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).then(
         (info): ClientOffer => ({ offered: info.offeredServices ?? null, gmailEarly: info.gmailEarly ?? null }),
         () => null,

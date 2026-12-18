@@ -26,7 +26,7 @@ import { t } from "@/app/i18n/i18n";
 // A closed window's row: its name and how many of its agents run without it. That it is closed shows in
 // the row (greyed, a reopen button), so the row does not say so; the tooltip has the time. A row held
 // until srv lists the close has nothing to reopen or remove yet: it only keeps its place.
-export const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) => void; remove: (w: ClosedWindow) => void }): JSX.Element => (
+const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) => void; remove: (w: ClosedWindow) => void }): JSX.Element => (
     <Show
         when={!isHeldWindow(props.w)}
         fallback={
@@ -82,7 +82,7 @@ export type OpacityControlComponent = (p: {
 }) => JSX.Element;
 
 /** What an open window's row needs from the panel. */
-export interface OpenRowContext {
+interface OpenRowContext {
     OpacityControl: OpacityControlComponent;
     entries: Accessor<WindowEntry[]>;
     myLabel: Accessor<string | null>;
@@ -94,7 +94,7 @@ export interface OpenRowContext {
 }
 
 /** An open window's row. */
-export const renderOpenRow = (entry: WindowEntry, c: OpenRowContext): JSX.Element => {
+const renderOpenRow = (entry: WindowEntry, c: OpenRowContext): JSX.Element => {
     const i = () => c.entries().findIndex((e) => e.label === entry.label);
     const isCurrent = () => entry.label === c.myLabel();
     const isEditing = () => c.rename.editingLabel() === entry.label;

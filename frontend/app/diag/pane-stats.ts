@@ -37,7 +37,7 @@ export function searchState(visible: boolean, typed: string | undefined): Search
     return typed !== undefined && typed.length > 0 ? 2 : 1;
 }
 
-export interface PaneTotals {
+interface PaneTotals {
     panes: number;
     rows: number;
     /** Panes whose find bar is open. */

@@ -9,7 +9,7 @@ import { Pill, type PillTone } from "@/app/element/ui";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import type { JSX } from "solid-js";
 
-export interface RuntimeChip {
+interface RuntimeChip {
     label: string;
     tone: PillTone;
     icon?: string;

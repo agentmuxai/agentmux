@@ -60,9 +60,9 @@ export interface FrameSample {
  * down out of blank space shown a frame earlier. "tight": it moved down because
  * the content below it shrank or the scroller grew (allowed, and counted).
  */
-export type ViolationKind = "down" | "overshoot" | "tight";
+type ViolationKind = "down" | "overshoot" | "tight";
 
-export interface Violation {
+interface Violation {
     kind: ViolationKind;
     t: number;
     /** The visible row that moved down the most. */
@@ -80,7 +80,7 @@ export interface Violation {
     scrollHeight?: [number, number];
 }
 
-export interface FrameResult {
+interface FrameResult {
     violation: Violation | null;
     /** Blank space below the last row in `cur`, px; 0 when none. */
     gap: number;
@@ -216,7 +216,7 @@ const RING_SIZE = 50;
 const LOG_BURST = 20;
 const LOG_WINDOW_MS = 10_000;
 
-export interface RecorderStats {
+interface RecorderStats {
     pane: string;
     framesChecked: number;
     framesFollowing: number;
@@ -264,7 +264,7 @@ const emptyStats = (pane: string): RecorderStats => ({
  * a high-priority task right after the frame, which can see a state a later task
  * produced but that was never painted. Switch with __agentmuxOneWay.setSampling.
  */
-export type Sampling = "ro" | "post-paint";
+type Sampling = "ro" | "post-paint";
 let sampling: Sampling = "ro";
 
 /** Run `fn` right after the current frame is painted (approximately). */

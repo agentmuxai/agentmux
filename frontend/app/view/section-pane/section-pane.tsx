@@ -16,7 +16,7 @@ import { TabbedPane } from "@/app/element/ui";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import "./section-pane.scss";
 
-export interface PaneSection<Id extends string> {
+interface PaneSection<Id extends string> {
     id: Id;
     label: string;
     icon: string;
@@ -25,7 +25,7 @@ export interface PaneSection<Id extends string> {
     component: (pane: SectionPaneModel<Id>) => JSX.Element;
 }
 
-export interface SectionPaneSpec<Id extends string> {
+interface SectionPaneSpec<Id extends string> {
     view: string;
     /** Section shown when the meta holds none, or an unknown id. */
     defaultSection: Id;
@@ -61,7 +61,7 @@ export function sectionPaneSpec<Id extends string>(
 }
 
 /** The spec's sections as the pane's manifest declares them (`PaneTabManifest.sections`). */
-export function sectionsOfSpec<Id extends string>(spec: SectionPaneSpec<Id>): PaneSections<Id> {
+function sectionsOfSpec<Id extends string>(spec: SectionPaneSpec<Id>): PaneSections<Id> {
     return {
         default: spec.defaultSection,
         items: spec.sections.map(sectionWords),

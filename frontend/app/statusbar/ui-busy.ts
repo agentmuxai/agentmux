@@ -41,7 +41,7 @@ export function uiBusyColor(pct: number): string {
 export const UI_BUSY_CALM_TICKS = 2;
 
 /** The alert's state: whether it is on, and how many calm readings in a row it has seen while on. */
-export interface UiBusyAlert {
+interface UiBusyAlert {
     on: boolean;
     calm: number;
 }
@@ -69,7 +69,7 @@ export function createUiBusyAlert(busy: Accessor<number | null>): Accessor<boole
 }
 
 /** What the meter reads from the world, so a test can give it a clock. */
-export interface UiBusyEnv {
+interface UiBusyEnv {
     now: () => number;
     visible: () => boolean;
     /** Milliseconds of slow frames in the window from `start` to `end`, or null where the engine can't say. */

@@ -55,7 +55,7 @@ export function parseRememberedRuntime(
 
 /** What the user picked, as `rememberRuntime` takes it. An ACP harness's effort is its own string (it has levels such as
  *  "minimal" that `EffortLevel` does not name), so the effort is a string here. */
-export type RuntimePick = Omit<Partial<AgentRuntimeConfig>, "effort"> & { effort?: string };
+type RuntimePick = Omit<Partial<AgentRuntimeConfig>, "effort"> & { effort?: string };
 
 /** The settings of a patch that the user picked, as the stored JSON; `null` if it picked none. */
 export function pickedRuntime(patch: RuntimePick): Record<string, string> | null {

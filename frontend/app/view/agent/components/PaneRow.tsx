@@ -66,7 +66,7 @@ export interface PaneRowAction {
     operatorOnly?: boolean;
 }
 
-export interface PaneRowProps {
+interface PaneRowProps {
     sigil: string;
     title: string;
     /** Compact right-of-title metadata (elapsed, token totals, branch label…). */

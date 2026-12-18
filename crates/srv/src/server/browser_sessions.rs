@@ -33,14 +33,53 @@ fn row(block_id: &str, block: &Block, floating: bool, background: bool, agent: &
     let auto_approve = crate::server::browser_bypass::active_for(block_id, agent).map(|g| {
         json!({ "sites": g.origins, "minutes_left": g.minutes_left(), "always": g.standing.is_some() })
     });
+    let driver = driver_label(block_id, &block.meta);
+    // The full address only for a pane the caller drives: another pane's address can carry a
+    // sign-in callback or a magic-link token in its query, so everybody else's is host-only.
+    let url = text("url");
+    let url = if crate::server::browser_owner::owner_of(block_id).is_some_and(|o| o.eq_ignore_ascii_case(agent)) {
+        url
+    } else {
+        shown_site(&url)
+    };
+    let mut out = json!({
+        "pane": block_id, "kind": "pane", "url": url, "title": text("frame:title"), "floating": floating, "background": background,
+        "driver": driver, "auto_approve": auto_approve,
+    });
+    // A popup pane names the pane that opened it.
+    if let Some(opener) = block.meta.get("browser:popup_of").and_then(Value::as_str) {
+        out["opener"] = json!(opener);
+    }
+    out
+}
+
+/// Who drives a browser pane now: the agent that owns it, else the person (including a pane they took over
+/// and gave back, whose header still names its last driver as them).
+fn driver_label(block_id: &str, meta: &crate::backend::obj::MetaMapType) -> String {
+    crate::server::browser_owner::owner_of(block_id)
+        .unwrap_or_else(|| crate::server::browser_owner::driver_of(meta).unwrap_or_else(|| "person".to_string()))
+}
+
+/// One popup window of `list`: a native window a pane's page opened, driven by its recorded
+/// owner (or the person, when none is recorded).
+fn window_row(id: &str, w: &crate::server::browser_popup::PopupWindow, agent: &str) -> Value {
+    // As `row`: the full address only for a window the caller drives, else its host alone.
+    let url = if w.owner.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(agent)) {
+        w.url.clone()
+    } else {
+        shown_site(&w.url)
+    };
     json!({
-        "pane": block_id, "url": text("url"), "title": text("frame:title"), "floating": floating, "background": background,
-        "auto_approve": auto_approve,
+        "pane": id, "kind": "window", "opener": w.opener, "url": url,
+        "driver": w.owner.clone().unwrap_or_else(|| "person".to_string()),
     })
 }
 
-/// `POST /api/v1/ui/browser/list` — the browser panes the caller opened and still has: each pane's id, address and
-/// title, whether it floats, whether it is a background session, and the auto-approve the caller holds on it.
+/// `POST /api/v1/ui/browser/list` — every browser pane and tab there is: each one's id, address,
+/// title, who drives it, whether it floats, whether it is a background session, and the
+/// auto-approve the caller holds on it. The caller's own opened panes come first; the rest
+/// (the person's panes, another agent's, popup tabs and popup windows) follow, so an agent can
+/// find what to take over with `take_control` without asking the person.
 pub(crate) async fn handle_ui_browser_list(
     State(state): State<AppState>,
     caller: Option<axum::Extension<crate::server::caller::Caller>>,
@@ -51,13 +90,29 @@ pub(crate) async fn handle_ui_browser_list(
     }
     let agent = agent_of(caller.as_deref(), &req.auth);
     let mut panes = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (block_id, floating, background) in crate::server::pane_openers::opened_by_agent(&agent) {
         let Some(block) = state.mstore.get::<Block>(&block_id).ok().flatten() else { continue };
         if block.meta.get("view").and_then(Value::as_str) == Some("browser") {
+            seen.insert(block_id.clone());
             panes.push(row(&block_id, &block, floating, background, &agent));
         }
     }
+    // The caller's own background count, beside their own cap: the rest of the list is everybody's.
     let background = panes.iter().filter(|p| p["background"] == json!(true)).count();
+    // Every other browser pane there is — a popup tab srv opened (never in `opened_by_agent`),
+    // the person's own, another agent's — with who drives it.
+    for block in state.mstore.get_all::<Block>().unwrap_or_default() {
+        if seen.contains(&block.oid) || block.meta.get("view").and_then(Value::as_str) != Some("browser") {
+            continue;
+        }
+        let floating = crate::server::pane_openers::is_floating(&block.oid);
+        let background = crate::server::pane_openers::is_background(&block.oid);
+        panes.push(row(&block.oid, &block, floating, background, &agent));
+    }
+    for (id, w) in crate::server::browser_popup::all_windows() {
+        panes.push(window_row(&id, &w, &agent));
+    }
     let data = json!({ "panes": panes, "background": background, "background_limit": floater_place::MAX_BACKGROUND_PER_AGENT });
     (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
 }
@@ -438,6 +493,32 @@ mod tests {
         assert_eq!(shown_site("data:,private-credential"), "data:");
         assert_eq!(shown_site("javascript:alert(document.cookie)"), "javascript:");
         assert_eq!(shown_site("no address"), "");
+    }
+
+    #[test]
+    fn a_list_row_names_the_driver_and_a_popup_window_its_opener() {
+        let meta = crate::backend::obj::MetaMapType::new();
+        assert_eq!(driver_label("pane-none", &meta), "person", "a pane nobody owns or took is the person's");
+        let meta = crate::server::browser_owner::took_control_meta("korp");
+        assert_eq!(driver_label("pane-none", &meta), "korp", "the header names its driver");
+        crate::server::browser_owner::record("pane-owned", "dax");
+        assert_eq!(driver_label("pane-owned", &meta), "dax", "the owner record beats the header");
+        crate::server::browser_owner::forget("pane-owned");
+        let w = crate::server::browser_popup::PopupWindow {
+            opener: "pane-1".to_string(),
+            url: "https://a.example/".to_string(),
+            owner: None,
+            transferred: false,
+            taken_back_at: None,
+            seq: 0,
+        };
+        let row = window_row("popup-1", &w, "korp");
+        assert_eq!(row["kind"], json!("window"));
+        assert_eq!(row["opener"], json!("pane-1"));
+        assert_eq!(row["driver"], json!("person"), "an unowned popup window is the person's to take");
+        assert_eq!(row["url"], json!("a.example"), "another driver's window shows its host only, never a full address");
+        let mine = crate::server::browser_popup::PopupWindow { owner: Some("korp".to_string()), ..w.clone() };
+        assert_eq!(window_row("popup-2", &mine, "korp")["url"], json!("https://a.example/"), "a window the caller drives shows its full address");
     }
 
     #[test]

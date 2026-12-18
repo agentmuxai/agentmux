@@ -28,7 +28,7 @@ const USE_TONE: Record<string, StatusTone> = {
 
 const statusText = (status: string): string => STATUS_TEXT[status] ?? status;
 
-export interface CardStatus {
+interface CardStatus {
     tone: StatusTone;
     label: string;
 }

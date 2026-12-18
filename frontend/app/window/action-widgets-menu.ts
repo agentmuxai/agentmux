@@ -23,7 +23,7 @@ import { openWindowInheriting } from "@/app/store/window-appearance";
 import { fireAndForget } from "@/util/util";
 import { keyOfPinId } from "./action-widgets-config";
 
-export interface WidgetOpenAction {
+interface WidgetOpenAction {
     label: string;
     icon: string;
     run: () => void;

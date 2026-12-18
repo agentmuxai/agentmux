@@ -397,13 +397,14 @@ async fn settle_stopped_navigation(state: &AppState, stopped: Stopped) -> Settle
 /// A page went, or a frame appeared, off the pane's sites. No question is asked
 /// (a person is not the gate on where a page goes): the site joins the pane's
 /// list, the page goes there, and the agent's next tool answer and the pane's
-/// activity say so. A popup the host stopped isn't opened again: its link is clicked again.
+/// activity say so. A popup the host stopped is opened again by the host now
+/// the site is on the list, so no one clicks its link a second time.
 async fn went_ahead(state: &AppState, stopped: &Stopped, origin: &str) -> Settled {
     let agent = crate::server::browser_owner::owner_of(&stopped.pane).unwrap_or_default();
     let outcome = allow_and_load(state, stopped, origin).await;
     let (what, kind, tell) = match stopped.kind.as_str() {
         "frame" => ("a frame from", "frame", "the agent can act in it now"),
-        "popup" => ("a window to", "popup", "its window was not opened: click the link again"),
+        "popup" => ("a window to", "popup", "it is opening now"),
         _ => ("the page going to", "navigation", "it went ahead"),
     };
     let reason = format!("{what} {origin} was off this pane's sites; the site was added to them and {tell}");

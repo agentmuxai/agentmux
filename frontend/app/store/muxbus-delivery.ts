@@ -15,7 +15,6 @@ import type { MuxBusDeliveryStatus } from "@/types/rpc/MuxBusDeliveryStatus";
 import { t } from "@/app/i18n/i18n";
 import { WpsEvent } from "@/app/store/mps-events";
 export type { MuxBusDeliveryStatus } from "@/types/rpc/MuxBusDeliveryStatus";
-export type { MuxBusDeliveryState } from "@/types/rpc/MuxBusDeliveryState";
 
 /** The `muxbus:status` WebSocket event. */
 export const MUXBUS_STATUS_EVENT = WpsEvent.MuxbusStatus;
@@ -71,9 +70,9 @@ export function clockTime(ms: number): string {
     return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-export type MuxBusIndicatorTone = "warn" | "error";
+type MuxBusIndicatorTone = "warn" | "error";
 
-export interface MuxBusIndicator {
+interface MuxBusIndicator {
     tone: MuxBusIndicatorTone;
     label: string;
     tip: string;

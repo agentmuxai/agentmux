@@ -14,7 +14,7 @@
 import type { LayoutView, RowPosition } from "../../../store/agent-pane-layout/reducer";
 
 /** How far past the mounted window placeholders reach, each side (CSS px). */
-export const SKELETON_BAND_PX = 2400;
+const SKELETON_BAND_PX = 2400;
 /** The most placeholders drawn at once, so a document of tiny rows stays cheap. */
 export const SKELETON_MAX_ROWS = 80;
 

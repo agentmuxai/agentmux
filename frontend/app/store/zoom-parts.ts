@@ -40,7 +40,7 @@ function capabilityOf(blockId: string): PaneZoomCapability | undefined {
 }
 
 /** The parts a pane declares besides its main one; empty for a pane with none (every pane today but two). */
-export function zoomPartsOf(blockId: string): readonly ZoomPartSpec[] {
+function zoomPartsOf(blockId: string): readonly ZoomPartSpec[] {
     return capabilityOf(blockId)?.parts ?? [];
 }
 

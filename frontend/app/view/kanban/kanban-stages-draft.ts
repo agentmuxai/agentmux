@@ -10,7 +10,7 @@ import { MAX_STAGES, NEEDS_SOURCE, STAGE_PALETTE, type KanbanStage, type StageCo
 const BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz";
 
 /** An id for a new stage: `st-` and six base-36 characters. `rand` is for tests. */
-export function newStageId(rand: () => number = Math.random): string {
+function newStageId(rand: () => number = Math.random): string {
     let out = "st-";
     for (let i = 0; i < 6; i++) out += BASE36[Math.floor(rand() * 36)];
     return out;

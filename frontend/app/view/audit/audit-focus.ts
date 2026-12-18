@@ -14,12 +14,12 @@ import { rowOfMessage, type MessageRef } from "./audit-message";
 import { createAuditSounds, kindOfSound, MATCH_MS, rowOf, type SoundRef } from "./audit-sound";
 
 /** How long the row stays lit once found. */
-export const FOCUS_MS = 4000;
+const FOCUS_MS = 4000;
 /** How long the list is given to hold the row (a kind that was off has to be fetched). */
 const AWAIT_MS = 5000;
 
 /** A row asked for: the sound the status bar played, or a message the Messages panel holds. */
-export interface RowAsk {
+interface RowAsk {
     /** When it was asked: the same row asked for again is a new ask. */
     asked: number;
     /** When the row was written, about: the list is paged back until it reaches past this. */
@@ -43,7 +43,7 @@ export const newestAsk = (a: RowAsk | undefined, b: RowAsk | undefined): RowAsk 
  *  the meta from before a restart, asks for nothing. */
 const ASK_FRESH_MS = 10_000;
 
-export function askedRow(read: Accessor<RowAsk | undefined>): Accessor<RowAsk | undefined> {
+function askedRow(read: Accessor<RowAsk | undefined>): Accessor<RowAsk | undefined> {
     return createMemo(
         () => {
             const ask = read();
@@ -54,7 +54,7 @@ export function askedRow(read: Accessor<RowAsk | undefined>): Accessor<RowAsk | 
     );
 }
 
-export function createRowFocus(opts: {
+function createRowFocus(opts: {
     request: Accessor<RowAsk | undefined>;
     entries: Accessor<readonly AuditEntry[]>;
     /** Show rows of this kind (it was filtered out). */

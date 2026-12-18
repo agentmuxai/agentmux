@@ -18,7 +18,7 @@
  */
 
 /** The agent id a remote pane's block carries: never an agent of this computer. */
-export const REMOTE_AGENT_PREFIX = "remote:";
+const REMOTE_AGENT_PREFIX = "remote:";
 
 /** The block meta keys that make a pane remote. */
 export const REMOTE_COMPUTER_KEY = "remote:computer";

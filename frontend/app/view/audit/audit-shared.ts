@@ -13,7 +13,7 @@ import type { AuditQueryResult } from "@/types/rpc/AuditQueryResult";
 import type { AuditTotals } from "@/types/rpc/AuditTotals";
 import { t } from "@/app/i18n/i18n";
 
-export const AUDIT_PAGE = 50;
+const AUDIT_PAGE = 50;
 
 /** Pane meta naming the agent the Audit is filtered to (the Swarm's "Audit for this agent" sets it). */
 export const AUDIT_AGENT_META_KEY = "audit:agent";
@@ -111,7 +111,7 @@ export function pageEntries(res: AuditQueryResult): AuditEntry[] {
 }
 
 /** The entries that came from one channel, in the order of the list. */
-export interface AuditSection {
+interface AuditSection {
     key: string;
     /** "host · channel · version", as far as the entries say. */
     label: string;

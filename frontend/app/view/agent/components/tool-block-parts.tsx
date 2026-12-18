@@ -69,7 +69,7 @@ function ToolElapsedTicker(props: { startMs: number }): JSX.Element {
     return <>{t("toolBlock.elapsedLive", { seconds: String(elapsed()) })}</>;
 }
 
-export const isBashTool = (node: ToolNode): boolean => node.tool.toLowerCase() === "bash";
+const isBashTool = (node: ToolNode): boolean => node.tool.toLowerCase() === "bash";
 
 /**
  * Live-tail: while streaming, the last stdout/stderr line, so the user can watch real output

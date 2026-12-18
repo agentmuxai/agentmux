@@ -30,7 +30,7 @@ export function editorDropVerdict(drag: DragFiles): DropVerdict {
     return { ok: true, message, icon: "fa-file-lines" };
 }
 
-export interface EditorDropTarget {
+interface EditorDropTarget {
     openFile(path: string): Promise<void>;
     /** A file with no host path: its text in a new untitled tab. */
     openText(name: string, content: string): Promise<void>;

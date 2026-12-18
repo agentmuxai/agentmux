@@ -35,7 +35,7 @@ const DRAFT_WRITE_DELAY_MS = 500;
  * What changed in the entries shown: `older` ones went before them, `newer`
  * ones after, or `n` from index `at` were `removed` (forgotten, cleared).
  */
-export type Arrival = "older" | "newer" | "removed";
+type Arrival = "older" | "newer" | "removed";
 
 type Cache = {
     /** Oldest first: the array the composer walks. */

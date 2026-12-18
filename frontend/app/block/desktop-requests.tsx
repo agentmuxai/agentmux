@@ -31,8 +31,6 @@ import type { DesktopRequest } from "@/types/rpc/DesktopRequest";
 import { DesktopRequestCard, type DesktopChoice } from "./desktop-request-card";
 import { t } from "@/app/i18n/i18n";
 
-export type { DesktopChoice };
-
 const [requests, setRequests] = createSignal<DesktopRequest[]>([]);
 const [grants, setGrants] = createSignal<DesktopGrantView[]>([]);
 

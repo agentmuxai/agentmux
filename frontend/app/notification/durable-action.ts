@@ -28,7 +28,7 @@ export type DurableAction =
     /** Open Connectors on a section (`accounts`, where the other agents' rows are), or as it is without one. */
     | { kind: "open-connectors"; section?: string };
 
-export type DurableKind = DurableAction["kind"];
+type DurableKind = DurableAction["kind"];
 
 const KINDS: readonly DurableKind[] = ["open-pane", "open-settings", "open-vault", "open-url", "install-update", "go-to-agent", "open-connectors"];
 

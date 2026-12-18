@@ -16,8 +16,8 @@ import type { UsageWindow } from "@/types/rpc/UsageWindow";
 
 const POLL_MS = 60_000;
 /** The bar turns amber and red here, as the notes to leaders do by default. */
-export const WARN_AT = 75;
-export const HIGH_AT = 90;
+const WARN_AT = 75;
+const HIGH_AT = 90;
 
 const [accounts, setAccounts] = createSignal<AccountView[]>([]);
 let users = 0;
@@ -74,7 +74,7 @@ export function barPercent(w: Pick<UsageWindow, "used_percent">): number {
     return Math.min(100, Math.max(0, Math.round(w.used_percent)));
 }
 
-export type UsageTone = "ok" | "warn" | "high";
+type UsageTone = "ok" | "warn" | "high";
 export function usageTone(w: Pick<UsageWindow, "used_percent">): UsageTone {
     return w.used_percent >= HIGH_AT ? "high" : w.used_percent >= WARN_AT ? "warn" : "ok";
 }

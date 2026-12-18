@@ -77,7 +77,7 @@ const MAX_RECORDED_STRING = 200;
  * through for 500 dispatches after the pane had let it go
  * (SPEC_AGENT_PANE_TOOL_OUTPUT_RETENTION_2026_10_13.md §2.7).
  */
-export function summarizeForLog(value: unknown): unknown {
+function summarizeForLog(value: unknown): unknown {
     if (value == null || typeof value !== "object") return value;
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {

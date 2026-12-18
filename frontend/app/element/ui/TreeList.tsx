@@ -27,7 +27,7 @@ export interface TreeListRow<T = unknown> {
 }
 
 /** A row's place among the rows with the same parent: its number from 1, and how many there are. */
-export interface TreePlace {
+interface TreePlace {
     pos: number;
     size: number;
 }
@@ -53,7 +53,7 @@ export function placesIn(rows: readonly { id: string; depth: number }[]): Map<st
     return places;
 }
 
-export interface TreeListProps<T> {
+interface TreeListProps<T> {
     rows: readonly TreeListRow<T>[];
     /** The tree's accessible name. */
     label: string;

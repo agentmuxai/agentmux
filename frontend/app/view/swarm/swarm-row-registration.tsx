@@ -25,7 +25,7 @@ import { t } from "@/app/i18n/i18n";
 
 export type { RegistrationFlag };
 
-export const REGISTRATION_POLL_MS = 15_000;
+const REGISTRATION_POLL_MS = 15_000;
 
 /**
  * The flags srv holds now (`reactive.registration_flags`): one agent per entry, with a claim by

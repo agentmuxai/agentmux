@@ -30,6 +30,15 @@ export function BrowserPopupNotes(props: { model: BrowserViewModel }): JSX.Eleme
                                 >
                                     {t("browserPopups.show")}
                                 </Button>
+                                <Show when={w.owner}>
+                                    <Button
+                                        density="compact"
+                                        title={t("browserPopups.takeBackTip")}
+                                        onClick={() => model.takeBackPopup(w.id).catch(() => {})}
+                                    >
+                                        {t("browserPopups.takeBack")}
+                                    </Button>
+                                </Show>
                                 <CloseButton
                                     size="sm"
                                     text={t("browserPopups.close")}

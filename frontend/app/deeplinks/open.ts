@@ -63,11 +63,11 @@ export interface PersonInput {
     composing: boolean;
 }
 
-export const TYPING_QUIET_MS = 2000;
+const TYPING_QUIET_MS = 2000;
 export const TYPING_MAX_WAIT_MS = 10_000;
 export const PERSON_OPENS_PER_SECOND = 5;
 export const AGENT_PANES_PER_TAB = 8;
-export const AGENT_PANES_IN_ALL = 24;
+const AGENT_PANES_IN_ALL = 24;
 
 /** What the executor does to the window. The real ones are `open-deps.ts`; the tests give their own. */
 export interface ExecutorDeps {
@@ -444,7 +444,7 @@ export async function openDestination(dest: DestinationRequest | ParsedDeepLink 
 }
 
 /** srv's request for an agent's open, after its guard (1c): the link, where, and who. */
-export interface AgentOpenRequest {
+interface AgentOpenRequest {
     link: string;
     target?: OpenTarget;
     source: Extract<OpenSource, { kind: "agent" }>;

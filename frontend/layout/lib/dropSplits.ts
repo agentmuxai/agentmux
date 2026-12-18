@@ -17,7 +17,7 @@ import { DropDirection, LayoutTreeActionType, type LayoutNode, type LayoutTreeAc
 export type PlacementSide = "left" | "right" | "up" | "down";
 
 /** One split srv commits: the direction that asks for it, and the split of the hovered pane it makes. */
-export interface DropSplit {
+interface DropSplit {
     direction: DropDirection;
     /** The side of the hovered pane the new pane lands on. */
     side: PlacementSide;
@@ -32,7 +32,7 @@ export interface DropSplit {
 const SPLITS = list.splits as DropSplit[];
 
 /** The split srv commits for `direction`; none where it has no split (the middle, a band, no direction). */
-export function dropSplitOf(direction: DropDirection | undefined): DropSplit | undefined {
+function dropSplitOf(direction: DropDirection | undefined): DropSplit | undefined {
     return SPLITS.find((s) => s.direction === direction);
 }
 

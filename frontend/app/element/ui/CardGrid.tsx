@@ -7,7 +7,7 @@ import { createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, o
 import "./card.scss";
 import { revealDetail } from "./detail-reveal";
 
-export interface CardGridProps<T> {
+interface CardGridProps<T> {
     items: readonly T[];
     keyOf: (item: T) => string;
     renderCard: (item: T) => JSX.Element;

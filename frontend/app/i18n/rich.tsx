@@ -8,9 +8,9 @@ import { For, type JSX } from "solid-js";
 import { appLocale, t } from "./i18n";
 import { interpolate, type Params } from "./translate";
 
-export type RichTag = "strong" | "code" | "em";
+type RichTag = "strong" | "code" | "em";
 
-export interface RichPart {
+interface RichPart {
     tag?: RichTag;
     text: string;
 }

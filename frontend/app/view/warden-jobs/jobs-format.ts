@@ -141,7 +141,7 @@ const INFRA_KEYS: Record<string, string> = {
     interrupted: "jobsFormat.infra.interrupted",
 };
 
-export interface RunBadge {
+interface RunBadge {
     label: string;
     tone: PillTone;
     /** Longer words for the tooltip. */

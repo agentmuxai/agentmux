@@ -26,7 +26,7 @@ interface MemoryClaimsPanelProps {
     agentName: string;
 }
 
-export type ReleaseOutcome = { status: "done" | "declined" | "failed"; text: string };
+type ReleaseOutcome = { status: "done" | "declined" | "failed"; text: string };
 
 export function releaseOutcome(payload: any): ReleaseOutcome | null {
     switch (payload?.status) {

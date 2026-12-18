@@ -30,7 +30,7 @@ export const WEDGE_TIMEOUT_MS = 5000;
 /** Don't thrash a pane that keeps failing — recovery is disruptive. */
 const WEDGE_RECOVERY_COOLDOWN_MS = 30000;
 
-export interface WedgeState {
+interface WedgeState {
     /** Writes handed to xterm whose callback has not fired. */
     pending: number;
     /** When the most recent write callback fired (or writes began). */

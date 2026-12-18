@@ -39,7 +39,7 @@ import type { DocumentNode, UserMessageNode } from "../../../agent-model/types";
 import { type DeliveryOutcome, newNoticeId, type OfflineInputDeps, type OfflineNotice, UNKNOWN_HOLD_MS } from "./offline-input";
 
 /** A message as a retry re-sends it. */
-export interface TurnMessage {
+interface TurnMessage {
     text: string;
     /** The attachments it was sent with that can still be sent: an entry
      *  without an id was no longer available then either. */
@@ -48,7 +48,7 @@ export interface TurnMessage {
     system?: boolean;
 }
 
-export function turnMessage(node: UserMessageNode): TurnMessage | null {
+function turnMessage(node: UserMessageNode): TurnMessage | null {
     const attachments = (node.attachments ?? []).flatMap((a) => (a.id ? [{ id: a.id, name: a.name }] : []));
     if (!node.message && attachments.length === 0) return null;
     return { text: node.message, ...(attachments.length > 0 ? { attachments } : {}), ...(node.system ? { system: true } : {}) };
@@ -64,7 +64,7 @@ export function lastUserMessage(doc: readonly DocumentNode[]): TurnMessage | nul
 }
 
 /** The failed turn as a retry would re-send it. */
-export interface FailedTurnSnapshot {
+interface FailedTurnSnapshot {
     /** The operator's message that started it, or null when something else
      *  did (another agent, the Swarm Supervisor, the startup context). */
     message: TurnMessage | null;
@@ -118,7 +118,7 @@ export interface RetryMarkStorage {
     saveMark(mark: RetryMark | null): void;
 }
 
-export type ReconnectDecision =
+type ReconnectDecision =
     | { kind: "retry" }
     | { kind: "offer"; reason: "nothing_to_resend" | "typed" | "read_back" | "tool_ran" | "setting_off" | "retried_once" };
 
@@ -153,7 +153,7 @@ export interface TurnStarted {
     hidden: boolean;
 }
 
-export interface FailedTurnDeps {
+interface FailedTurnDeps {
     /** The pane's failure (`state.failure`). */
     failure: Accessor<PaneFailure | null>;
     /** The last turn this mount of the pane started. A failure that follows

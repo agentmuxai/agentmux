@@ -14,7 +14,7 @@ const PAGE = 5000;
 /** A folder with more pages than this is not one a listing is wanted of: stop rather than loop. */
 const MAX_PAGES = 200;
 
-export interface DirListing {
+interface DirListing {
     /** The canonical folder. */
     path: string;
     entries: FsEntry[];

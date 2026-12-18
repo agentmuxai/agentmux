@@ -64,7 +64,7 @@ function PeerChips(props: { peer: LanInstance; showChannel?: boolean }): JSX.Ele
     );
 }
 
-export function LanPeerRow(props: {
+function LanPeerRow(props: {
     peer: LanInstance;
     pins: readonly LanPinInfo[];
     /** Whether the line names the peer's channel (its host runs more than one instance). */

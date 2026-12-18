@@ -19,7 +19,7 @@ const [intentTab, setIntentTab] = createSignal<string | null>(null);
 export const tabIntentId = intentTab;
 
 /** What the intent was when the switch happened, for the `[tab-intent]` line. */
-export interface IntentLead {
+interface IntentLead {
     /** From the pointer's arrival on the pill to the switch (ms), or null when it did not come by that pill. */
     hoverMs: number | null;
     /** From the press to the switch (ms), or null with no press seen. */
@@ -52,7 +52,7 @@ export function noteTabLeave(tabId: string): void {
 }
 
 /** The lead the window had when it switched to `tabId` by the pill; consumes what was noted. */
-export function takeLead(tabId: string, now: number = performance.now()): IntentLead {
+function takeLead(tabId: string, now: number = performance.now()): IntentLead {
     const hover = arrivedAt?.tabId === tabId ? Math.round(now - arrivedAt.at) : null;
     const press = pressedAt?.tabId === tabId ? Math.round(now - pressedAt.at) : null;
     arrivedAt = null;

@@ -8,7 +8,7 @@
 // fallback label, but downstream lookups need the mapped form ("typescript",
 // "python"). Keep this map in sync with `loadLanguage`'s switch.
 
-export const EXTENSION_MAP: Record<string, string> = {
+const EXTENSION_MAP: Record<string, string> = {
     ".ts": "typescript",
     ".tsx": "typescript",
     ".js": "javascript",

@@ -37,7 +37,7 @@ export interface ProfileCardInput {
     agentName: (id: string) => string;
 }
 
-export interface ProfileCardRows {
+interface ProfileCardRows {
     name: string;
     /** What the profile is: the person's sign-ins, an agent's own profile, Incognito, a shared one. */
     kind: string;
@@ -115,7 +115,7 @@ export function profileCardRows(i: ProfileCardInput): ProfileCardRows {
 }
 
 /** The card's body, for rows already built. */
-export function ProfileCardBody(props: { rows: ProfileCardRows }): JSX.Element {
+function ProfileCardBody(props: { rows: ProfileCardRows }): JSX.Element {
     return (
         <div class="browser-profile-card" data-testid="browser-profile-card">
             <div class="browser-profile-card-name">{props.rows.name}</div>

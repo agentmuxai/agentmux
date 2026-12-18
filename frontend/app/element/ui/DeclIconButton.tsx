@@ -6,7 +6,7 @@ import { createMemo, type JSX } from "solid-js";
 import { makeIconClass } from "@/util/util";
 import { Button } from "./Button";
 
-export interface DeclIconButtonProps {
+interface DeclIconButtonProps {
     decl: IconButtonDecl | ToggleIconButtonDecl;
     className?: string;
 }

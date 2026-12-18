@@ -9,7 +9,7 @@
 
 import { freshSrvInfo } from "@/app/store/srv-info";
 
-export type ServerKindName = "desktop" | "headless" | "web";
+type ServerKindName = "desktop" | "headless" | "web";
 
 /** The kind srv reported, or null while it is not known. For the status bar and the diagnostics, not for a feature to branch on. */
 export function serverKind(): ServerKindName | null {

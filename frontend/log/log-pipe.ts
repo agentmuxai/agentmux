@@ -32,9 +32,9 @@ export const LOG_FLUSH_MS = 100;
 /** Lines held at most; past this the oldest are dropped and counted. */
 export const LOG_BUFFER_MAX = 2000;
 
-export type SendLogBatch = (entries: LogEntry[]) => Promise<unknown>;
+type SendLogBatch = (entries: LogEntry[]) => Promise<unknown>;
 
-export interface LogBatcher {
+interface LogBatcher {
     push(entry: LogEntry): void;
 }
 

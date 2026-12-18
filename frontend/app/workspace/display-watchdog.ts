@@ -26,7 +26,7 @@ export const SOFT_AFTER_MS = 2000;
 export const OFFER_RELOAD_AFTER_MS = 4000;
 export const NONE_SHOWN_SOFT_AFTER_MS = 8000;
 
-export interface DisplayWatchdogDeps {
+interface DisplayWatchdogDeps {
     /** The tab that should be displayed now. */
     expected: () => string;
     /** The tab whose container the page is showing, or null when none (or several) is; null is acted on only after a longer wait. */

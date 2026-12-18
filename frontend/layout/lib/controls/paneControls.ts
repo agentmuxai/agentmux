@@ -16,7 +16,7 @@ import type { LayoutModel } from "../layoutModel";
 import { afterControlPaint, runControl } from "./controlPath";
 
 /** The kind of pane for the timing line, from the store. */
-export function paneKindOf(model: LayoutModel, nodeid: string): string {
+function paneKindOf(model: LayoutModel, nodeid: string): string {
     const data = findNode(model.treeState.rootNode, nodeid)?.data;
     const blockId = data?.activeBlockId || data?.blockId;
     return (blockId && getObjectValue<Block>(makeORef("block", blockId))?.meta?.view) || "unknown";
@@ -68,7 +68,7 @@ function restoreThenChange(model: LayoutModel, nodeid: string): void {
     });
 }
 
-export interface PaneControlHandlers {
+interface PaneControlHandlers {
     onClose: () => void;
     toggleMagnify: () => void;
     toggleMinimize: (opts?: { chip?: boolean }) => void;

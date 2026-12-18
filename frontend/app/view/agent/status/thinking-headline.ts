@@ -38,7 +38,7 @@ interface StreamLine {
 }
 
 /** Feed every stream line; returns a thinking block's headline once, when it becomes clear. */
-export type ThinkingHeadlineTracker = (line: unknown) => string | null;
+type ThinkingHeadlineTracker = (line: unknown) => string | null;
 
 export function createThinkingHeadlineTracker(): ThinkingHeadlineTracker {
     let text = "";

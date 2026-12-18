@@ -23,7 +23,7 @@ import type { Token } from "./tokenize";
 /** The shell grammar is ours (the sync tokenizer), not Shiki's. */
 export const SHELL_LANG = "shell";
 
-export interface EmbeddedBody {
+interface EmbeddedBody {
     /** The heredoc-body token's range in the command. */
     start: number;
     end: number;

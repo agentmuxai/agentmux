@@ -372,10 +372,10 @@ function RemoteBadge(props: { blockId: string; noHeader?: boolean }) {
 }
 
 /** How the readout is mounted: over the pane's corner (the block frame), or in the flow, as a slot of the agent pane's composer strip. */
-export type StatsPlacement = "overlay" | "inline";
+type StatsPlacement = "overlay" | "inline";
 
 /** What an inline badge shows: all of it, or a processor icon and the CPU figure (the full reading is the tooltip). */
-export type StatsForm = "full" | "compact";
+type StatsForm = "full" | "compact";
 
 type LocalBadgeProps = {
     blockId: string;

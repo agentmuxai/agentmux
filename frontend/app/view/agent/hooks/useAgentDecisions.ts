@@ -21,13 +21,13 @@ import type { DocumentNode, ToolNode } from "../../../agent-model/types";
 import type { DecisionOutcome } from "../components/AgentDecisionPanel";
 import type { LogFn } from "./useAgentControllerStatus";
 
-export interface UseAgentDecisionsOptions {
+interface UseAgentDecisionsOptions {
     blockId: string;
     getDocument: () => DocumentNode[];
     log: LogFn;
 }
 
-export interface UseAgentDecisionsResult {
+interface UseAgentDecisionsResult {
     pendingDecisions: () => ToolNode[];
     handleDecide: (decision: DecisionOutcome) => void;
 }

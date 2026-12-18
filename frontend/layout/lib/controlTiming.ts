@@ -34,7 +34,7 @@ export const CONTROL_GIVE_UP_MS = 5000;
 
 export type ControlAction = "minimize" | "maximize" | "close";
 
-export interface ControlLine {
+interface ControlLine {
     action: ControlAction;
     paneKind: string;
     ms: number;
@@ -152,7 +152,7 @@ const realDeps: ControlTimerDeps = {
     log: (level, line) => (level === "warn" ? console.warn(line) : console.info(line)),
 };
 
-export const controlTimer = createControlTimer(realDeps);
+const controlTimer = createControlTimer(realDeps);
 
 /** Times a pane control's handler; call it from the handler's own entry point, in the click. */
 export function timeControl(action: ControlAction, kind: () => string, run: () => void): void {

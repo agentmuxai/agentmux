@@ -44,7 +44,7 @@ interface WaitEntry {
 }
 
 /** In a pane's `kinds`, a wait that srv did not announce: the agent's own question, permission or shutdown ask, or a pane's card. */
-export const OWN_WAIT = "own";
+const OWN_WAIT = "own";
 
 const waiting = new Map<string, Map<string, WaitEntry>>();
 /** `blockId` → when its first source began waiting (unix ms). */
@@ -55,7 +55,7 @@ const bump = () => setVersion((v) => v + 1);
 /** `blockId\0source` → disposes the watch that ends that wait on its own. */
 const watches = new Map<string, () => void>();
 
-export interface WaitingOptions {
+interface WaitingOptions {
     /** How many questions it asks, for the notification's "(+N more)". */
     questionCount?: number;
     /**
@@ -71,7 +71,7 @@ export interface WaitingOptions {
 }
 
 /** The default `what` of a source that gives none. */
-export function defaultWhat(source: string, text?: string): string {
+function defaultWhat(source: string, text?: string): string {
     if (source === "question") return "asks you a question";
     if (source === "permission") {
         // A permission's text is "Allow <tool>?".

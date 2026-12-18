@@ -96,7 +96,7 @@ export function bridgeErrorOf(e: unknown): BridgeError {
     return new BridgeError(ERR.INTERNAL, message);
 }
 
-export type BridgeReply = { result: unknown } | { error: { code: number; message: string; data?: unknown } };
+type BridgeReply = { result: unknown } | { error: { code: number; message: string; data?: unknown } };
 
 const ok = (result: unknown = {}): BridgeReply => ({ result });
 const fail = (code: number, message: string, data?: unknown): BridgeReply => ({ error: { code, message, ...(data ? { data } : {}) } });
@@ -445,7 +445,7 @@ function otherViewAllows(view: string, key: string, value: unknown): boolean {
  * `otherViewAllows` allows: everything else (a controller, a command, a connection) is dropped, so
  * `panes` opens panes and never runs anything.
  */
-export function paneMetaForWidget(pkg: Pick<WidgetPackageInfo, "id" | "panes">, view: string, meta: Record<string, unknown>): Record<string, unknown> {
+function paneMetaForWidget(pkg: Pick<WidgetPackageInfo, "id" | "panes">, view: string, meta: Record<string, unknown>): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     if (pkg.panes.some((p) => p.view === view)) {
         for (const [k, v] of Object.entries(meta)) if (v !== null && v !== undefined) out[`widget:${pkg.id}:${k}`] = v;

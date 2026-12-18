@@ -14,7 +14,7 @@ export type Probe = {
 };
 
 /** How long one request may take: a host that accepts the connection and never answers is "not reachable", not a wait without end. */
-export const PROBE_TIMEOUT_MS = 5_000;
+const PROBE_TIMEOUT_MS = 5_000;
 
 /** The header every response of the server carries. */
 const VERSION_HEADER = "x-agentmux-srv-version";

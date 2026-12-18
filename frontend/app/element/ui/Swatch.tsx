@@ -10,7 +10,7 @@ import "./swatch.scss";
 // A type specimen, the same in every language: not text to translate.
 const DEFAULT_SAMPLE = "Aa";
 
-export interface SwatchProps {
+interface SwatchProps {
     /** The colour the swatch is drawn in: a CSS colour, set as a custom property, so a runtime value never becomes a literal in a stylesheet. */
     color: string;
     /** The colour of the sample text drawn on it (a mini-pane); the theme's text colour when omitted. */
@@ -71,7 +71,7 @@ export interface SwatchOption<T extends string> {
     disabled?: boolean;
 }
 
-export interface SwatchGridProps<T extends string> {
+interface SwatchGridProps<T extends string> {
     options: SwatchOption<T>[];
     /** The chosen option; a value that matches none (or undefined) when the pane has no choice yet. */
     value: T | undefined;

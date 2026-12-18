@@ -36,7 +36,7 @@ pub(crate) async fn omarchy_detect(roots: &Roots) -> OmarchyDetectResult {
         if crate::server::cli_handlers::resolve_provider_cli_on_path(provider_id, omarchy_id).await.is_some() {
             installed.insert(omarchy_id.to_string());
         }
-        // The command AgentMux runs for the harness, which "Use the CLI on my PATH" needs on PATH.
+        // The command AgentMux runs for the harness, which "Use my own installed harness" needs on PATH.
         let Some(provider) = crate::backend::providers::get_provider(provider_id) else { continue };
         if crate::server::cli_handlers::resolve_provider_cli_on_path(provider.id, provider.cli_command).await.is_some() {
             runs_from_path.insert(provider.id.to_string());

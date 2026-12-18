@@ -39,7 +39,7 @@ const TOP_PANES = 5;
 /** Block ids are written short: enough to tell panes apart in one window's line. */
 const ID_CHARS = 8;
 
-export interface RendererState {
+interface RendererState {
     w: string;
     vis: string;
     /** Minutes since the window last had input. */

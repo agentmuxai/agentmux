@@ -42,7 +42,7 @@ function hostCoord(css: number, w: FloaterWindow): number {
 }
 
 /** Where a background session's window is kept: above every display, so no screen shows it. */
-export const BACKGROUND_TOP = -32000;
+const BACKGROUND_TOP = -32000;
 
 /** `r` kept off every screen: its size stays, its place is the top of the work area's left edge, far above it. */
 export function offScreen<T extends { left: number; top: number }>(r: T, area: Rect): T {

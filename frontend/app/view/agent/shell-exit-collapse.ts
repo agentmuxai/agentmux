@@ -22,7 +22,7 @@
  *     open, silently accepting keystrokes that go nowhere.
  */
 
-export interface ShellExitCollapseOptions {
+interface ShellExitCollapseOptions {
     /** The agent block that owns the drawer. */
     parentBlockId: string;
     /**

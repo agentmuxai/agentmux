@@ -19,7 +19,7 @@
 import { ERROR_CATALOG } from "./catalog";
 import { t } from "@/app/i18n/i18n";
 
-export interface TranslatedError {
+interface TranslatedError {
     /** The stable AMX code, or `AMX-LEGACY` for un-typed errors. */
     code: string;
     /** Headline for the banner. */

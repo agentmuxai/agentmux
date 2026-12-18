@@ -20,11 +20,11 @@ import { fireAndForget } from "@/util/util";
 import { createEffect, onCleanup, type Accessor } from "solid-js";
 
 /** What the watched folder reports: image, video and audio files. */
-export const FOLLOWED_EXTENSIONS = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS];
+const FOLLOWED_EXTENSIONS = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS];
 
 /** Whether two paths name the same file, whatever their separators and the
  *  drive letter's case. */
-export function samePath(a: string, b: string): boolean {
+function samePath(a: string, b: string): boolean {
     const norm = (p: string) => p.replace(/\\/g, "/").replace(/^([a-z]):/i, (_, d: string) => d.toLowerCase() + ":");
     return norm(a) === norm(b);
 }

@@ -18,7 +18,7 @@ import type { DataItem } from "./sysinfo-types";
 export const SAMPLE_WINDOW_KEY = "sample:window_ms";
 
 /** Set on the row `gapBetween` adds to draw a step: not a sample, so a merge and the window figures skip it. */
-export const STEP_KEY = "step";
+const STEP_KEY = "step";
 
 /** Whether `row` is a step row, not a sample srv took. */
 export const isStepRow = (row: DataItem): boolean => row[STEP_KEY] === 1;
@@ -40,7 +40,7 @@ export function coversGap(prev: DataItem, cur: DataItem): boolean {
 }
 
 /** `blank(ts)` makes a gap marker; `thresholdMs` is the gap past which the chart needs to join or break. */
-export type GapMarker = (ts: number) => DataItem;
+type GapMarker = (ts: number) => DataItem;
 
 /**
  * What goes between `prev` and `cur`, which are more than the threshold apart:

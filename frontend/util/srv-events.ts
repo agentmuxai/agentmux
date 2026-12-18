@@ -48,7 +48,7 @@ import { PerSourceTracker, type EventCallback, type VersionedEvent } from "./eve
  *   - `workspace_meta_updated` / `tab_meta_updated` / `block_meta_updated`
  *   - `saga_started` / `saga_completed` / `saga_failed`
  */
-export type SrvEvent = VersionedEvent;
+type SrvEvent = VersionedEvent;
 
 // No signal setters — nothing in the srv pipe reads a "latest
 // event"/"version"/"saw any" signal today (those were dead exports,
@@ -64,7 +64,7 @@ const tracker = new PerSourceTracker<SrvEvent>({ source: "srv" }, {});
  * Use this for atom routers — every event matters for correct atom
  * state.
  */
-export function subscribeSrvEvent(cb: EventCallback<SrvEvent>): () => void {
+function subscribeSrvEvent(cb: EventCallback<SrvEvent>): () => void {
     return tracker.subscribe(cb);
 }
 

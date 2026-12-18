@@ -8,7 +8,7 @@ import type { LanPinInfo } from "@/types/rpc/LanPinInfo";
 import type { RefusedKeyInfo } from "@/types/rpc/RefusedKeyInfo";
 import { formatRelativeTime } from "@/util/format-time";
 
-export interface PeerKeyRefusal {
+interface PeerKeyRefusal {
     agent: string;
     refused: RefusedKeyInfo;
 }

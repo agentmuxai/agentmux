@@ -23,7 +23,7 @@ export interface I18nEnv {
     onMissing?: (key: string) => void;
 }
 
-export interface I18n {
+interface I18n {
     /** The text for a key in the effective language, falling back to English key by key. Reactive. */
     t: (key: string, params?: Params) => string;
     /** The language in effect. Reactive. */

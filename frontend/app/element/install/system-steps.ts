@@ -27,7 +27,7 @@ import {
 } from "./install-types";
 import { t } from "@/app/i18n/i18n";
 
-export type SystemStepId = "prepare" | "permission" | "install" | "verify" | "restart";
+type SystemStepId = "prepare" | "permission" | "install" | "verify" | "restart";
 type InstallStep = GenericInstallStep<SystemStepId>;
 
 // Emitted by the backend after a successful install when this process's
@@ -42,7 +42,7 @@ const SPAWN_FAIL_RE = /^spawn (\S+):/;
 const EXIT_RE = /^(\S+) exited Some\((-?\d+)\)/;
 const SUBLINE_MAX = 80;
 
-export interface SystemStepTrackerOptions {
+interface SystemStepTrackerOptions {
     /** Display name, e.g. "Node.js". */
     name: string;
     /** From `toolchain.resolve_install_command` — adds the permission row. */

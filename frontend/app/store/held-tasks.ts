@@ -10,13 +10,13 @@
 
 import { createSignal } from "solid-js";
 
-export interface HeldTask {
+interface HeldTask {
     num: number;
     title: string;
 }
 
 /** What of a Kanban task this needs (a `KanbanTask` has it): who holds it, its state and its number and title. */
-export interface HeldTaskSource {
+interface HeldTaskSource {
     title: string;
     state: string;
     updated_at: number;

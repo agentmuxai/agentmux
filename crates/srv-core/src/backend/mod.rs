@@ -133,6 +133,8 @@ pub mod cli_install;
 pub mod claude_native_bin;
 pub mod cli_prune;
 pub mod cli_uninstall;
+#[cfg(test)]
+pub(crate) mod cli_test_fixtures_tests;
 pub mod cli_notice;
 pub mod startup_files;
 pub mod confined_read;

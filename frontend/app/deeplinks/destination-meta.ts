@@ -76,7 +76,7 @@ export interface PanePlan {
 }
 
 /** Why a link names no pane: a view that is not a pane (the status bar, build 2). */
-export type PlanProblem = { code: "not_yet"; text: string };
+type PlanProblem = { code: "not_yet"; text: string };
 
 function str(v: unknown): string {
     return String(v);

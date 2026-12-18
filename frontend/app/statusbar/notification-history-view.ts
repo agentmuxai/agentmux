@@ -14,7 +14,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { NotificationRow } from "@/types/rpc/NotificationRow";
 import type { NotificationsUnread } from "@/types/rpc/NotificationsUnread";
 
-export type HistoryBadge = { unread: number; worst: "error" | "warning" | "" };
+type HistoryBadge = { unread: number; worst: "error" | "warning" | "" };
 export type HistoryFilter = "all" | "unread" | "errors";
 
 const NONE: HistoryBadge = { unread: 0, worst: "" };

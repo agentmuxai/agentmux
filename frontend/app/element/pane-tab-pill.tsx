@@ -65,7 +65,7 @@ export function dropPositionForPointerX(rect: Pick<DOMRect, "left" | "width">, c
  * What a pane tab's pill carries when dragged: its block, the pane and window tab it comes from, the picked set
  * when it is dragged with several, and its title (the ghost pill's text over another pane's strip).
  */
-export function paneTabDragData(blockId: string, label: string, paneKey?: string, sourceTabId?: string, many?: readonly string[]) {
+function paneTabDragData(blockId: string, label: string, paneKey?: string, sourceTabId?: string, many?: readonly string[]) {
     return {
         kind: "pane-tab",
         blockId,
@@ -90,7 +90,7 @@ interface PillDrag {
 }
 
 /** What a pill's drag reads of the strip's props. */
-export interface PillDragProps<T> {
+interface PillDragProps<T> {
     tab: T;
     getLabel: (tab: T) => string;
     onReorder?: (blockId: string, targetId: string, position: "before" | "after") => boolean | void;
@@ -374,7 +374,7 @@ export function usePillGestures<T>(props: PillGestureProps<T>, id: () => string)
 }
 
 /** What the pill's gestures read of the strip's props. */
-export interface PillGestureProps<T> {
+interface PillGestureProps<T> {
     tab: T;
     active: boolean;
     selection?: PaneTabSelectionApi;

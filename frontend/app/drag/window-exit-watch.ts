@@ -11,7 +11,7 @@
 
 import { endedByEscape } from "./native-cancel";
 
-export interface WindowExitHandlers {
+interface WindowExitHandlers {
     left: () => void;
     entered: () => void;
     cancelled: () => void;
