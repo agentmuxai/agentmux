@@ -157,10 +157,15 @@ fn postponed_in(store: &Store, row: &Row, until: i64, now: i64) -> bool {
     store.jekt_outbox_put(&row.state.msg, Some(until), None, &json, now).is_ok()
 }
 
-/// Mark `msg` as told to its sender, and ended.
+/// Mark `msg` as told to its sender, and ended. The ledger is told too, so the entry stops counting as pending there and may
+/// give way to make room (Jekt 2.1, section 4.8).
 pub fn ended(msg: &str, now: i64) {
+    jekt_receipts::note_ended(msg);
     let Some(store) = STORE.get() else { return };
     let Some(mut row) = row_of(msg) else { return };
+    if let Some(state) = jekt_receipts::to_keep(msg) {
+        row.state = state;
+    }
     row.told = true;
     keep_in(store, &row, now);
 }
@@ -209,7 +214,13 @@ pub fn step(msg: &str, now: i64) -> Step {
 fn restore_all(store: &Store) {
     for json in store.jekt_outbox_all().unwrap_or_default() {
         if let Ok(row) = serde_json::from_str::<Row>(&json) {
+            let told = row.told;
+            let msg = row.state.msg.clone();
             jekt_receipts::restore(row.state);
+            // A row told before `ended` was recorded in its kept state comes back not pending, as it ended.
+            if told {
+                jekt_receipts::note_ended(&msg);
+            }
         }
     }
 }
