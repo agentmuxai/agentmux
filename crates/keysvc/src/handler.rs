@@ -41,6 +41,7 @@ impl<W: Wrap, S: Store> Handler<W, S> {
             Request::Put { account, value } => self.with_account(account, || self.put(user, value)),
             Request::Delete { account } => self.with_account(account, || self.delete(user)),
             Request::Update { .. } => error("updating the service is not available yet"),
+            Request::Register { .. } => error("registering a server is not available yet"),
         }
     }
 
