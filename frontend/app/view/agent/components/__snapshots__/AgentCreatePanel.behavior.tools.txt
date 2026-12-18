@@ -36,7 +36,7 @@
               <span aria-hidden="true">
                 "↗"
       <p class="agent-create-tool-hint">
-        "Installed somewhere AgentMux can't see? Continue anyway: your CLI might still find it."
+        "Installed somewhere AgentMux can't see? Continue anyway: the harness might still find it."
       <div class="agent-create-actions">
         <button type="button" class="ui-button ui-tone-neutral">
           "Cancel"
@@ -97,7 +97,7 @@
               <span aria-hidden="true">
                 "↗"
       <p class="agent-create-tool-hint">
-        "Installed somewhere AgentMux can't see? Continue anyway: your CLI might still find it."
+        "Installed somewhere AgentMux can't see? Continue anyway: the harness might still find it."
       <div class="agent-create-actions">
         <button type="button" class="ui-button ui-tone-neutral">
           "Cancel"
@@ -138,7 +138,7 @@
               <span aria-hidden="true">
                 "↗"
       <p class="agent-create-tool-hint">
-        "Installed somewhere AgentMux can't see? Continue anyway: your CLI might still find it."
+        "Installed somewhere AgentMux can't see? Continue anyway: the harness might still find it."
       <div class="agent-create-actions">
         <button type="button" class="ui-button ui-tone-neutral">
           "Cancel"
@@ -180,7 +180,7 @@
               <span aria-hidden="true">
                 "↗"
       <p class="agent-create-tool-hint">
-        "Installed somewhere AgentMux can't see? Continue anyway: your CLI might still find it."
+        "Installed somewhere AgentMux can't see? Continue anyway: the harness might still find it."
       <div class="agent-create-actions">
         <button type="button" class="ui-button ui-tone-neutral">
           "Cancel"

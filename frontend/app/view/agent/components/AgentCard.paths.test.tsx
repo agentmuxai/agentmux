@@ -218,7 +218,7 @@ describe("AgentCard: the ribbon and chips", () => {
             c.textContent?.includes("Update available")
         )!;
         expect(update.getAttribute("title")).toBe(
-            "A newer CLI version is pinned by AgentMux — update it in the Toolchain pane"
+            "AgentMux has a newer version of this harness ready: update it in the Toolchain pane."
         );
     });
 

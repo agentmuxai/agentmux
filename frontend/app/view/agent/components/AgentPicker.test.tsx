@@ -378,15 +378,17 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         // substring check for "model" alone doesn't catch this (it's
         // still a substring of "modelit"). Assert the exact word boundary
         // instead.
-        expect(hint.textContent).toContain("model it uses next");
+        expect(hint.textContent).toContain("software factory");
+        expect(hint.textContent).toContain("the brain that drives it");
         expect(hint.textContent).not.toMatch(/model[a-z]/i);
     });
 
-    it("says AgentMux installs its own copy of every agent CLI, with no exceptions to link", async () => {
+    it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {
         render(() => <AgentPicker model={makeMockModel() as any} />);
         const note = await screen.findByTestId("agent-templates-managed-note");
-        expect(note.textContent).toContain("its own copy of each agent CLI");
-        expect(note.textContent).toContain('"Use the CLI on my PATH"');
+        expect(note.textContent).toContain("its own copy of each harness");
+        expect(note.textContent).toContain("a native agent works with your account's permissions");
+        expect(note.textContent).toContain('"Use my own installed harness"');
         expect(note.textContent).not.toContain("exceptions");
         expect(note.querySelectorAll("a")).toHaveLength(0);
     });

@@ -719,8 +719,9 @@
 
     // Agent CLIs to run from your own copy on PATH instead of the one AgentMux installs and
     // pins, by provider id (for example goose). Off for every CLI by default: AgentMux runs
-    // only its own copy and never touches yours. Set it from a CLI's row in Toolchain (Use the
-    // CLI on my PATH). See docs/specs/SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md §3.
+    // only its own copy and never touches yours. Set it from a harness's row in Toolchain (Use
+    // my own installed harness). See
+    // docs/specs/SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md §3.
     // "cli:usepath": [],
 
     // The model Claude agents' general-purpose sub-agents run on: sonnet, haiku, opus, a model
