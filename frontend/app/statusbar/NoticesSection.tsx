@@ -60,11 +60,11 @@ function NoticeCard(props: { notice: Notice; onClose: () => void }): JSX.Element
                         {t("notices.open")}
                     </Button>
                     <Show when={n().snooze.length > 0}>
-                        <Button density="compact" variant="chrome" onClick={() => toggle(true)}>
+                        <Button density="compact" variant="chrome" class="notif-panel__filter" onClick={() => toggle(true)}>
                             {t("notices.snooze")}
                         </Button>
                     </Show>
-                    <Button density="compact" variant="chrome" onClick={() => dismissNotice(n().key)}>
+                    <Button density="compact" variant="chrome" class="notif-panel__filter" onClick={() => dismissNotice(n().key)}>
                         {t("notices.dismiss")}
                     </Button>
                 </Show>

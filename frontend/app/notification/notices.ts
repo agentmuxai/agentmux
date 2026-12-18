@@ -151,7 +151,6 @@ export function installNotices(): void {
         const enabled = getSettingsKeyAtom("notify:notices");
         const toastOn = getSettingsKeyAtom("notify:notices:toast");
         const pauseUntil = getSettingsKeyAtom("notify:pause:until");
-        const allowAttention = getSettingsKeyAtom("notify:pause:allowattention");
         const notices = createNotices({
             run: () => runChecks(),
             readStates: async () => (await RpcApi.NotificationsNoticesCommand(TabRpcClient))?.rows ?? [],
@@ -164,7 +163,8 @@ export function installNotices(): void {
             now: Date.now,
             enabled: () => enabled() !== false,
             toastEnabled: () => toastOn() !== false,
-            paused: () => noticesPaused(pauseUntil(), allowAttention() === true, Date.now()),
+            // A review reminder is not an agent asking for input, so "allow attention" never lets it through.
+            paused: () => noticesPaused(pauseUntil(), false, Date.now()),
             inFront,
             toast: (count) => pushNotification(toastFor(count)),
         });
