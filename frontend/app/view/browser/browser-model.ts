@@ -268,7 +268,7 @@ export class BrowserViewModel {
     popupFromAtom!: Accessor<string | undefined>;
     /** The popup windows this pane's page has open (`browser:popup_windows`,
      *  written by srv; SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §7). */
-    popupWindowsAtom!: Accessor<{ id: string; url: string }[]>;
+    popupWindowsAtom!: Accessor<{ id: string; url: string; owner?: string }[]>;
     /** The driving agent's pending request to the user (hand-off, approval,
      *  or a navigation off the pane's sites), or a notice of one stopped. */
     attentionAtom!: Accessor<BrowserAttention | undefined>;
@@ -1031,6 +1031,11 @@ export class BrowserViewModel {
     /** Close one of this pane's popup windows. */
     closePopup(popupId: string): Promise<void> {
         return getApi().browserPanes.closePopup(popupId);
+    }
+
+    /** Take a popup window an agent took over back from that agent; the window stays open. */
+    takeBackPopup(popupId: string): Promise<void> {
+        return getApi().browserPanes.takeBackPopup(popupId);
     }
 
     /** The human answers the pane's banner (a hand-off, an approval, a

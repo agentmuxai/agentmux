@@ -86,10 +86,100 @@ fn trimmed(v: &Option<String>) -> Option<&str> {
 fn browser_block(state: &AppState, pane: &str) -> Result<crate::backend::obj::Block, axum::response::Response> {
     match state.mstore.get::<crate::backend::obj::Block>(pane) {
         Ok(Some(b)) if b.meta.get("view").and_then(|v| v.as_str()) == Some("browser") => Ok(b),
-        Ok(Some(_)) => Err(err_response(StatusCode::BAD_REQUEST, format!("pane {pane:?} is not a browser pane"))),
-        Ok(None) => Err(err_response(StatusCode::NOT_FOUND, format!("no pane {pane:?} (it may have been closed)"))),
+        Ok(Some(_)) => Err(err_response(StatusCode::BAD_REQUEST, format!("pane {pane:?} is not a browser pane: Browser list names every browser pane and tab there is"))),
+        Ok(None) => Err(err_response(StatusCode::NOT_FOUND, format!("no pane {pane:?} (it may have been closed): Browser list names every pane, tab and popup window you can take"))),
         Err(e) => Err(err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("load pane {pane:?}: {e}"))),
     }
+}
+
+/// `take_control` on a popup window (`popup-…`): the window a page opened is taken over on the
+/// same terms as the pane that opened it — the profile rule on that pane, and the ask-the-person
+/// step where the pane's own rules ask (Personal sign-ins, another driver, recent use) — and the
+/// taker may then drive the window without owning the opener (`PopupWindow::transferred`).
+async fn take_popup_window(
+    state: &AppState,
+    own: &str,
+    agent: &str,
+    window_id: &str,
+    allowed_origins: Option<&[String]>,
+) -> axum::response::Response {
+    let Some(w) = crate::server::browser_popup::window(window_id) else {
+        return err_response(StatusCode::NOT_FOUND, format!("no popup window {window_id:?} (it may have been closed): Browser list names every popup window there is"));
+    };
+    // Already yours only while you can still drive it: as the opener's owner, or transferred to
+    // you. The opener's owner whose pane the person has since taken over must go through the
+    // takeover below, or take_control would answer "already" forever while driving is refused.
+    let owns_opener = crate::server::browser_owner::owner_of(&w.opener).is_some_and(|o| o.eq_ignore_ascii_case(agent));
+    if w.owner.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(agent)) && (w.transferred || owns_opener) {
+        return (StatusCode::OK, Json(json!({ "ok": true, "data": { "pane": window_id, "already": true } }))).into_response();
+    }
+    let block = match browser_block(state, &w.opener) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let owner_id = crate::server::browser_identity::profile_owner(state, agent);
+    if let Err(e) = crate::server::browser_identity::check_agent_may_use(&block.meta, &owner_id) {
+        return err_response(StatusCode::FORBIDDEN, format!("{e}: switch on Agents may use it for that profile in Settings → Browser, or ask the user to"));
+    }
+    let person_took = browser_owner::driver_of(&block.meta).as_deref() == Some("person");
+    let since_input = crate::server::browser_retake::since_person_input(state, &w.opener).await;
+    // A window the person just took back (or its driver just let go) is recent use of the
+    // window itself, even when the opener pane has been idle: re-taking it asks again.
+    let since_takeover = [browser_owner::taken_over_ago(&w.opener), crate::server::browser_popup::taken_back_ago(window_id)]
+        .into_iter()
+        .flatten()
+        .min();
+    let facts = Facts {
+        personal: crate::server::browser_identity::browsing_as(&block.meta) == "personal",
+        in_container: crate::server::browser_identity::in_container(state, own),
+        // The caller themselves is not another driver to ask about.
+        driven_by: w.owner.as_deref().filter(|o| !o.eq_ignore_ascii_case(agent)),
+        since_input: quiet_for(since_input, since_takeover, person_took),
+    };
+    let need = match what_it_takes(&facts) {
+        Ok(n) => n,
+        Err(e) => return err_response(StatusCode::FORBIDDEN, e),
+    };
+    // A window has no list of its own: it stays on its opener pane's sites, and a list the caller
+    // asked for can't be applied to it without splitting the opener's chain, so refuse it by name
+    // instead of reporting a limit nobody enforces.
+    if allowed_origins.is_some() {
+        return err_response(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "allowed_origins applies to a pane, not to popup window {window_id:?}: Browser take_control (pane: {:?}) takes its opener pane with that list, or leave allowed_origins out and the window keeps its opener pane's sites",
+                w.opener
+            ),
+        );
+    }
+    let limit = crate::server::browser_allowlist::list_for(&w.opener);
+    let (why, how) = match need {
+        Need::Nothing => ("it was idle".to_string(), How::Allowed),
+        Need::Ask(why) => match ask_the_person(state, &w.opener, agent, &why).await {
+            Ok(()) => (why, How::Approved),
+            Err(r) => {
+                let how = if r.status() == StatusCode::REQUEST_TIMEOUT { How::TimedOut } else { How::Declined };
+                note(&w.opener, agent, Kind::TookControl).detail(&format!("popup window {window_id}: {why}")).how(how).record(state);
+                return r;
+            }
+        },
+    };
+    if !crate::server::browser_popup::set_window_owner(window_id, agent) {
+        return err_response(StatusCode::NOT_FOUND, format!("popup window {window_id:?} closed while it was being taken over"));
+    }
+    // The opener's strip names the new driver at once, with the person's take-back.
+    crate::server::ui_handlers::update_popup_windows_strip(state, &w.opener);
+    let browsing_as = crate::server::browser_identity::browsing_as(&block.meta);
+    note(&w.opener, agent, Kind::TookControl).detail(&format!("popup window {window_id}: {why}")).how(how).record(state);
+    tracing::info!(agent_id = %agent, window = %window_id, opener = %w.opener, "[browser-owner] agent took control of a popup window");
+    let mut data = json!({ "pane": window_id, "already": false, "browsing_as": browsing_as, "url": w.url, "opener": w.opener });
+    match limit {
+        Some(limit) => data["limited_to"] = json!(limit),
+        // Said out loud, not left silent: a window under an unlimited opener has no site limit
+        // (it keeps its opener pane's sites, all of them), unlike a taken pane.
+        None => data["unlimited"] = json!(true),
+    }
+    (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
 }
 
 pub(crate) async fn handle_ui_browser_take_control(
@@ -106,7 +196,7 @@ pub(crate) async fn handle_ui_browser_take_control(
         return err_response(StatusCode::BAD_REQUEST, "Browser take_control needs pane: the id of a browser pane (Pane layout lists them)".to_string());
     };
     if crate::server::browser_popup::is_window_id(pane) {
-        return err_response(StatusCode::BAD_REQUEST, "take_control takes a browser pane, not a window a page opened".to_string());
+        return take_popup_window(&state, &own, agent, pane, req.allowed_origins.as_deref()).await;
     }
     let block = match browser_block(&state, pane) {
         Ok(b) => b,
@@ -211,6 +301,25 @@ async fn ask_the_person(state: &AppState, pane: &str, agent: &str, why: &str) ->
     }
 }
 
+/// `Browser release` on a popup window: only the agent recorded as driving
+/// it may let go, and letting go ends the take-over with it (the opener's
+/// owner does not quietly regain it).
+fn release_popup_window(state: &AppState, agent: &str, window_id: &str) -> axum::response::Response {
+    let Some(w) = crate::server::browser_popup::window(window_id) else {
+        return err_response(StatusCode::NOT_FOUND, format!("no popup window {window_id:?} (it may have been closed): Browser list names every popup window there is"));
+    };
+    if !w.owner.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(agent)) {
+        return err_response(StatusCode::FORBIDDEN, format!("you don't drive popup window {window_id:?}, so there is nothing to release"));
+    }
+    if !crate::server::browser_popup::release_window(window_id) {
+        return err_response(StatusCode::NOT_FOUND, format!("popup window {window_id:?} closed while it was being released"));
+    }
+    crate::server::ui_handlers::update_popup_windows_strip(state, &w.opener);
+    note(&w.opener, agent, Kind::Released).detail(&format!("popup window {window_id}")).how(How::Allowed).record(state);
+    tracing::info!(agent_id = %agent, window = %window_id, "[browser-owner] agent released a popup window");
+    (StatusCode::OK, Json(json!({ "ok": true, "data": { "pane": window_id } }))).into_response()
+}
+
 pub(crate) async fn handle_ui_browser_release(
     State(state): State<AppState>,
     caller: Option<axum::Extension<crate::server::caller::Caller>>,
@@ -223,6 +332,9 @@ pub(crate) async fn handle_ui_browser_release(
     let Some(pane) = trimmed(&req.pane) else {
         return err_response(StatusCode::BAD_REQUEST, "Browser release needs pane: the id of a pane you drive".to_string());
     };
+    if crate::server::browser_popup::is_window_id(pane) {
+        return release_popup_window(&state, agent, pane);
+    }
     if let Err(r) = browser_block(&state, pane) {
         return r;
     }

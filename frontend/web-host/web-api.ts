@@ -107,6 +107,7 @@ function desktopOnlyApi() {
                 "navigate",
                 "showPopup",
                 "closePopup",
+                "takeBackPopup",
                 "goBack",
                 "goForward",
                 "reload",

@@ -4315,6 +4315,8 @@
     "browserPopups.show": "Show",
     "browserPopups.close": "Close",
     "browserPopups.closeTip": "Close this popup window",
+    "browserPopups.takeBack": "Take back",
+    "browserPopups.takeBackTip": "Stop the agent driving this popup window; the window stays open and yours",
     "browserPopups.from": "Popup from <strong>{{origin}}</strong>",
     "browserProfileMenu.thisTab": "this tab",
     "browserProfileMenu.incognitoSub": "Nothing is saved, and it's gone when the tab closes",

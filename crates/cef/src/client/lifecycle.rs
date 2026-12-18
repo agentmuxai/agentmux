@@ -837,14 +837,14 @@ impl AgentMuxHandler {
                 let idp_host = popup_host.as_deref().map(crate::commands::platform::is_known_idp_host).unwrap_or(false);
                 let sign_in = idp_host && crate::commands::platform::is_oauth_authorization_url(&url);
                 let opener = browser.as_deref().and_then(|b| self.opener_pane_of(b));
-                // Our stopped page's link: system browser; off an agent's site list: not opened (allowed_origins.rs).
-                if browser.as_deref().is_some_and(|b| self.popup_from_our_page(b, &url)) || opener.as_deref().is_some_and(|o| self.stop_off_list_popup(o, &url)) {
-                    return true;
-                }
                 let opener_url = browser
                     .as_deref()
                     .map(crate::browser_pane::callbacks::main_frame_url)
                     .unwrap_or_default();
+                // Our stopped page's link: system browser; off its site list: stopped, reopened when srv allows it.
+                if self.popup_stopped_here(browser.as_deref(), opener.as_deref(), &url, asked, user_gesture, &opener_url, super::allowed_origins::popup_replay_native(asked, sign_in)) {
+                    return true;
+                }
                 let own_origins = self.own_origins();
                 let opener_owned = opener
                     .as_deref()

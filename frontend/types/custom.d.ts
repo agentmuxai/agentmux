@@ -376,6 +376,8 @@ declare global {
         showPopup(popupId: string): Promise<void>;
         /** Close a popup window a pane's page opened. */
         closePopup(popupId: string): Promise<void>;
+        /** Take a popup window an agent took over back from that agent; the window stays open. */
+        takeBackPopup(popupId: string): Promise<void>;
         goBack(blockId: string): Promise<void>;
         goForward(blockId: string): Promise<void>;
         reload(blockId: string): Promise<void>;

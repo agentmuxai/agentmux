@@ -194,6 +194,20 @@ async fn handle_ipc(
 }
 
 
+/// Relay the person's popup-window take-back to srv as the host, like the
+/// attention answer: window ownership lives there, not in the host.
+async fn relay_popup_take_back(state: &Arc<AppState>, id: &str) -> Result<(), String> {
+    let body = serde_json::json!({ "event": "take_back", "popup": id, "opener": "", "url": "" });
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let auth_key = state.auth_key.lock().clone();
+    let ipc_token = state.ipc_token.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::client::backend_browser_popup_window(&web_endpoint, &auth_key, &ipc_token, &body)
+    })
+    .await
+    .map_err(|e| format!("browser_popup_take_back: {e}"))?
+}
+
 /// Route a command to the appropriate handler.
 ///
 /// Command names use snake_case to match the Tauri command names.
@@ -955,20 +969,19 @@ async fn route_command(
             state.browser_panes.focus(block_id, state);
             Ok(serde_json::json!(true))
         }
-        // Show and Close on an opener's popup-windows strip
+        // Show, Close and Take back on an opener's popup-windows strip
         // (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §7). Only
-        // a live popup window's label does anything.
-        "browser_popup_show" | "browser_popup_close" => {
-            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            if state.live_popup_label(id).is_none() {
+        // a live popup window's label does anything. Take back is relayed to
+        // srv as the host, like the attention answer: ownership lives there.
+        "browser_popup_show" | "browser_popup_close" | "browser_popup_take_back" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if state.live_popup_label(&id).is_none() {
                 return Err(format!("{cmd}: no popup window {id:?}"));
             }
             tracing::info!("[ipc] {} id={}", cmd, id);
-            if cmd == "browser_popup_show" {
-                crate::ui_tasks::post_show_popup(state, id);
-            } else {
-                crate::ui_tasks::post_close_popup(state, id);
-            }
+            if cmd == "browser_popup_show" { crate::ui_tasks::post_show_popup(state, &id); }
+            else if cmd == "browser_popup_close" { crate::ui_tasks::post_close_popup(state, &id); }
+            else { relay_popup_take_back(state, &id).await?; }
             Ok(serde_json::json!(true))
         }
         "browser_pane_auth_submit" => {

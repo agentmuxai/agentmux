@@ -248,6 +248,11 @@ async fn take_control(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     } else {
         let limit = data["limited_to"].as_array().map(|l| l.iter().filter_map(|o| o.as_str()).collect::<Vec<_>>().join(", ")).filter(|l| !l.is_empty());
         let limit = limit.map_or_else(String::new, |l| format!(" It is limited to {l}."));
+        let limit = if data["unlimited"].as_bool() == Some(true) {
+            format!("{limit} No site limit applies to this window: it keeps its opener pane's sites.")
+        } else {
+            limit
+        };
         format!(
             "You drive pane {pane:?}, which you did not open; it browses as {}.{limit} The user sees you driving it and can take it back with Take over. Read the page before you act: it was not yours until now.",
             data["browsing_as"].as_str().unwrap_or("its own profile")

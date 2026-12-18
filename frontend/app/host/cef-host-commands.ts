@@ -116,6 +116,9 @@ export const cefBrowserPanes: BrowserPaneHostApi = {
     async closePopup(popupId) {
         await invokeCommand("browser_popup_close", { id: popupId });
     },
+    async takeBackPopup(popupId) {
+        await invokeCommand("browser_popup_take_back", { id: popupId });
+    },
     cut: async (blockId) => {
         await invokeCommand("browser_pane_cut", { block_id: blockId });
     },
