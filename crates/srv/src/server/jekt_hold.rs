@@ -504,6 +504,20 @@ pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> 
     }
 }
 
+/// The row for an outside assistant's message to its leader: [`held_row`], and the service name and kind the message was
+/// delivered under, in `wan_json`, so the replay (`request_from_held`) gives it the same service marker (`TRUST=service-verified`,
+/// `SERVICE=`, tier `info`). Called only by the assistant hold: no request from outside reaches it, and a row of any other
+/// kind is never given these.
+pub(super) fn held_assistant_row(req: &InjectionRequest, request_id: String, now: i64) -> crate::backend::storage::jekt_held::HeldJekt {
+    let mut row = held_row(req, request_id, now);
+    if let Some(delivery) = req.v2.as_ref() {
+        if let Some(admitted) = delivery.service.as_deref() {
+            row.wan_json = json!({ "assistant": { "service": admitted.name, "kind": delivery.kind } }).to_string();
+        }
+    }
+    row
+}
+
 /// The WAN verdict a held message from an approved install keeps, as JSON ('' for any other).
 fn wan_json_of(req: &InjectionRequest) -> String {
     if req.delivery_tier.as_deref() != Some("wan") || !verified_peer(req) {

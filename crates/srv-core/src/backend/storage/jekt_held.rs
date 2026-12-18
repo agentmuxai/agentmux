@@ -581,6 +581,13 @@ impl Store {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_outside_assistants_row_owes_no_receipt() {
+        // The sweeps that read `wan_json` for a receipt owed skip a row an assistant's hold wrote, whatever else is in it.
+        assert!(owed_in(r#"{"assistant":{"service":"assistant-claude-ab12","kind":"info"}}"#).is_none());
+        assert!(owed_in("").is_none());
+    }
+
     pub(crate) fn held(id: &str, target: &str, sent_at_ms: i64) -> HeldJekt {
         HeldJekt {
             request_id: id.into(),
