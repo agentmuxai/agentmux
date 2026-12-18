@@ -26,17 +26,17 @@
 // The section row follows chrome zoom like the pane header (and never pane zoom): scale the
 // tab tokens rather than the box, so the row never outgrows the pane width on either platform.
 .ui-tabbed-pane.drone-tabs > .ui-tabs {
-    gap: calc(var(--space-0-5) * var(--zoomfactor, 1));
-    padding: 0 calc(var(--space-2) * var(--zoomfactor, 1));
+    gap: calc(var(--space-0-5) * var(--zoomfactor));
+    padding: 0 calc(var(--space-2) * var(--zoomfactor));
 
     .ui-tab {
-        gap: calc(var(--space-1-5) * var(--zoomfactor, 1));
-        padding: calc(var(--space-1) * 2 * var(--zoomfactor, 1)) calc(var(--space-3) * var(--zoomfactor, 1));
-        font-size: calc(var(--text-sm) * var(--zoomfactor, 1));
+        gap: calc(var(--space-1-5) * var(--zoomfactor));
+        padding: calc(var(--space-1) * 2 * var(--zoomfactor)) calc(var(--space-3) * var(--zoomfactor));
+        font-size: calc(var(--text-sm) * var(--zoomfactor));
 
         i {
-            width: calc(16px * var(--zoomfactor, 1));
-            font-size: calc(12px * var(--zoomfactor, 1));
+            width: calc(16px * var(--zoomfactor));
+            font-size: calc(12px * var(--zoomfactor));
         }
     }
 }
