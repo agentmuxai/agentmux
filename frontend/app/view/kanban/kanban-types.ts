@@ -337,6 +337,8 @@ export interface KanbanBoard {
     task_total?: number | null;
     /** The server's task cap for this delta's full list, so the held count is compared capped too. */
     task_limit?: number | null;
+    /** Agent uid -> display name, so unchanged rows pick up a renamed agent on merge. */
+    names?: Record<string, string> | null;
 }
 
 export interface KanbanEvent {

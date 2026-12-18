@@ -447,7 +447,10 @@ impl Store {
         let sql = format!(
             "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
               WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
-                AND (q.updated_at >= ?4 OR c.updated_at >= ?4)
+                AND (
+                    q.updated_at >= ?4 OR c.updated_at >= ?4
+                    OR (q.state NOT IN ('{done}', '{cancelled}', '{failed}') AND (q.claimed_by != '' OR q.claimed_by_uid != ''))
+                )
                 AND (?3 = '' OR c.board_id = ?3)
               ORDER BY q.updated_at DESC
               LIMIT ?2",

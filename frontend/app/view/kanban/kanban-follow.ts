@@ -63,16 +63,27 @@ const isFinishedState = (state: string): boolean => state === "done" || state ==
  *  concurrent change is not skipped. */
 export function mergeBoard(prev: KanbanBoard, delta: KanbanBoard): KanbanBoard {
     if (!delta.partial) return delta;
+    const names = delta.names ?? prev.names;
+    const withNames = (t: KanbanTask): KanbanTask => {
+        if (!names) return t;
+        let out = t;
+        const claimed = t.claimed_by_uid ? names[t.claimed_by_uid] : undefined;
+        if (claimed != null && claimed !== out.claimed_by_name) out = { ...out, claimed_by_name: claimed };
+        const target = t.target_agent_uid ? names[t.target_agent_uid] : undefined;
+        if (target != null && target !== out.target_agent_name) out = { ...out, target_agent_name: target };
+        return out;
+    };
     const byId = new Map(prev.tasks.map((t) => [t.id, t]));
     for (const t of delta.tasks ?? []) {
         const old = byId.get(t.id);
-        if (!old || !t.v || !old.v || old.v !== t.v) byId.set(t.id, t);
+        if (!old || !t.v || !old.v || old.v !== t.v) byId.set(t.id, withNames(t));
     }
-    const tasks: KanbanTask[] = [...byId.values()].sort((a, b) => b.updated_at - a.updated_at);
+    const tasks: KanbanTask[] = [...byId.values()].map(withNames).sort((a, b) => b.updated_at - a.updated_at);
     const { partial: _partial, page: _page, ...rest } = delta;
     return {
         ...rest,
         tasks,
+        names,
         stamp: delta.page === "finished" ? prev.stamp : delta.stamp,
         finished_more: delta.finished_more ?? prev.finished_more,
     };

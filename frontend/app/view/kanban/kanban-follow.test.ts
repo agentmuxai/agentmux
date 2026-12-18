@@ -425,6 +425,17 @@ describe("the one follower of the board", () => {
         stop();
     });
 
+    it("updates an unchanged task's agent names from a delta's names map", () => {
+        const prev = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1", target_agent_uid: "u1", target_agent_name: "Old" }],
+            agents: [], stamp: 10, now: 100, names: { u1: "Old" },
+        } as unknown as KanbanBoard;
+        const delta = { tasks: [], agents: [], stamp: 11, now: 110, partial: true, names: { u1: "New" } } as unknown as KanbanBoard;
+        const merged = mergeBoard(prev, delta);
+        expect(merged.tasks[0].target_agent_name).toBe("New");
+        expect(merged.tasks[0].v).toBe("1");
+    });
+
     it("keeps an unchanged task object when merging a delta and replaces one with a new version", () => {
         const prev = board(1);
         prev.stamp = 5;
