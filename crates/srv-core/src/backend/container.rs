@@ -34,6 +34,7 @@ pub mod reap;
 pub mod argv;
 pub mod acp_channel;
 pub mod acp_start;
+pub mod if_dropped;
 pub mod cli;
 pub mod cli_release;
 mod signal;
