@@ -85,7 +85,7 @@ describe("openOrFocusPaneIdByView", () => {
         unmounted.clear();
         strays.clear();
         told.length = 0;
-        for (const id of ["warden-1", "mem-1", "settings-1"]) unregisterBlockComponentModel(id);
+        for (const id of ["warden-1", "mem-1", "settings-1", "drone-1", "drone-2"]) unregisterBlockComponentModel(id);
     });
 
     it("shows a minimized pane before it focuses it, instead of opening another", async () => {
@@ -126,6 +126,18 @@ describe("openOrFocusPaneIdByView", () => {
         expect(await openOrFocusPaneIdByView("warden")).toBe("warden-2");
         expect(revealBlock).not.toHaveBeenCalled();
         unregisterBlockComponentModel("warden-2");
+    });
+
+    it("keeps a cross-link in the pane it was clicked in when two Drone panes are open", async () => {
+        register("drone-1", "drone");
+        register("drone-2", "drone");
+        layout.nodes.set("drone-1", { id: "node-d1" });
+        layout.nodes.set("drone-2", { id: "node-d2" });
+        expect(await openOrFocusPaneIdByView("drone", undefined, undefined, { originBlockId: "drone-2" })).toBe("drone-2");
+        expect(calls).toContain("focus:node-d2");
+        expect(calls).not.toContain("focus:node-d1");
+        expect(calls).toContain("give:drone-2");
+        expect(calls).not.toContain("give:drone-1");
     });
 
     it("keeps a stack member of this tab when it was only slow or a newer click took over, instead of opening a copy", async () => {

@@ -42,6 +42,22 @@ describe("open-drone", () => {
         expect(plan.meta[DRONE_JOB_META_KEY]).toBe("j-9");
     });
 
+    it("names the Drone pane it was clicked in, so a second Drone pane keeps the job", async () => {
+        resolve.mockClear();
+        await openDroneJob("j-9", "drone-2");
+        expect(resolve.mock.calls[0][1]).toEqual({
+            source: { kind: "person", via: "click" },
+            target: { kind: "pane", blockId: "drone-2" },
+        });
+        // A refused id falls back to the bare Drone view in the same originating pane.
+        resolve.mockResolvedValueOnce({ outcome: "refused", label: "", reason: { code: "invalid_link", text: "" } });
+        await openDroneJob("Not An Id", "drone-2");
+        expect(resolve.mock.calls[1][1]).toEqual({
+            source: { kind: "person", via: "click" },
+            target: { kind: "pane", blockId: "drone-2" },
+        });
+    });
+
     it("reads a job request only when the meta holds a job id", () => {
         expect(droneJobRequest({ "drone:job": "j-9" })).toBe("j-9");
         for (const meta of [undefined, null, {}, { "drone:job": null }, { "drone:job": "" }, { "drone:job": 7 }]) {

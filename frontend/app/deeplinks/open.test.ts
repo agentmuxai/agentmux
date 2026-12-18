@@ -42,7 +42,7 @@ function fakeWindow(start: Record<string, { view: string; tab?: string; facts?: 
         async openForPerson(plan, how) {
             calls.person++;
             if (!how.newPane && !how.floating) {
-                const found = await deps.findPane(plan);
+                const found = how.originBlockId && panes.has(how.originBlockId) ? how.originBlockId : await deps.findPane(plan);
                 if (found) {
                     await deps.setMeta(found, plan.focusMeta);
                     return found;
@@ -340,6 +340,16 @@ describe("person opens", () => {
         await ex.open("agentmux://history", { source: PERSON });
         expect(w.calls.withoutFocus).toBe(0);
         expect(w.calls.announced).toEqual([]);
+    });
+
+    it("applies a cross-link to the pane it was clicked in when two Drone panes are open", async () => {
+        const w = fakeWindow({ "drone-1": { view: "drone" }, "drone-2": { view: "drone" } });
+        const ex = new Executor(w.deps);
+        const out = await ex.open("agentmux://drone/job/j-9", { source: PERSON, target: { kind: "pane", blockId: "drone-2" } });
+        expect(out).toMatchObject({ outcome: "reused", blockId: "drone-2" });
+        expect(w.calls.setMeta).toContainEqual(["drone-2", expect.objectContaining({ "drone:section": "jobs", "drone:job": "j-9" })]);
+        expect(w.calls.setMeta.some(([id]) => id === "drone-1")).toBe(false);
+        expect(w.panes.get("drone-1")?.meta["drone:job"]).toBeUndefined();
     });
 });
 
