@@ -12,27 +12,17 @@
  * minimized pane stays in those.
  */
 
-import { createSignal, type Accessor } from "solid-js";
+import type { Accessor } from "solid-js";
+import { createPaneFlag } from "./pane-flag";
 
-const signals = new Map<string, [Accessor<boolean>, (v: boolean) => void]>();
-
-function signalFor(blockId: string): [Accessor<boolean>, (v: boolean) => void] {
-    let sig = signals.get(blockId);
-    if (!sig) {
-        sig = createSignal<boolean>(false);
-        signals.set(blockId, sig);
-    }
-    return sig;
-}
+const flag = createPaneFlag();
 
 /** Reactive: false for a block never marked, and for a pane that is expanded. */
 export function isBlockMinimized(blockId: string): Accessor<boolean> {
-    return signalFor(blockId)[0];
+    return flag.get(blockId);
 }
 
 /** Called by the pane's chrome as its minimized state changes, and with false when a member leaves the stack. */
 export function setBlockMinimized(blockId: string, minimized: boolean): void {
-    // Nothing to record for a block that was never minimized.
-    if (!minimized && !signals.has(blockId)) return;
-    signalFor(blockId)[1](minimized);
+    flag.set(blockId, minimized);
 }
