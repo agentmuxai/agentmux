@@ -7,13 +7,10 @@
  * the strip all end the one running. docs/specs/SPEC_EDITOR_REVAMP_UNIFIED_VIEWERS_2026_10_15.md §4.4.5.
  */
 
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
-import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { createMemo, createSignal, type Accessor } from "solid-js";
 import { findMatch, patternFor, type FindMode, type SearchCall } from "./hex-find";
 import { offsetText } from "./hex-layout";
-
-const searchOnSrv: SearchCall = (req) => RpcApi.FileSearchBytesCommand(TabRpcClient, req);
+import { createFindStrip, searchBytesOnSrv, whenFileChanges } from "../find-state";
 
 export interface HexFindParts {
     /** The file on disk; "" for dropped bytes, which srv cannot search. */
@@ -32,35 +29,23 @@ export interface HexFindParts {
     call?: SearchCall;
 }
 
-/**
- * The file was rewritten or cut short: a search in flight finds offsets in the old bytes, so end it.
- */
-function whenFileChanges(revision: Accessor<number> | undefined, busy: Accessor<boolean>, endSearch: () => void) {
-    if (!revision) return;
-    createEffect(on(revision, () => busy() && endSearch(), { defer: true }));
-}
-
 export function createHexFind(o: HexFindParts) {
-    const [open, setOpen] = createSignal(false);
+    const { open, text, status, busy, setText, setStatus, stop, beginRun, isCurrent, endRun, openStrip, closeStrip, bindInput } =
+        createFindStrip(o.focusGrid);
     const [mode, setModeSignal] = createSignal<FindMode>("hex");
-    const [text, setText] = createSignal("");
-    const [status, setStatus] = createSignal("");
-    const [busy, setBusy] = createSignal(false);
-    let input: HTMLInputElement | undefined;
-    let run = 0;
     const pattern = createMemo(() => patternFor(mode(), text()));
     const error = (): string => {
         const p = pattern();
         return p && "error" in p ? p.error : "";
     };
-    const stop = () => {
-        run++;
-        setBusy(false);
-    };
-    whenFileChanges(o.revision, busy, () => {
-        stop();
-        setStatus("");
-    });
+    whenFileChanges(
+        o.revision,
+        () => {
+            stop();
+            setStatus("");
+        },
+        busy
+    );
     const edit = (next: string) => {
         stop();
         setText(next);
@@ -74,49 +59,33 @@ export function createHexFind(o: HexFindParts) {
     const go = async (backward: boolean): Promise<void> => {
         const p = pattern();
         if (!p || "error" in p || !o.size() || !o.path()) return;
-        const mine = ++run;
-        setBusy(true);
-        setStatus("Searching…");
+        const mine = beginRun();
         try {
             const r = await findMatch({
-                call: o.call ?? searchOnSrv,
+                call: o.call ?? searchBytesOnSrv,
                 path: o.path(),
                 hex: p.hex,
                 size: o.size(),
                 cursor: backward ? o.lo() : o.hi(),
                 backward,
-                cancelled: () => mine !== run,
+                cancelled: () => !isCurrent(mine),
             });
-            if (mine !== run || !r) return;
+            if (!isCurrent(mine) || !r) return;
             if (r.found && r.offset >= o.size()) {
                 setStatus("The file changed; search again");
             } else if (r.found) {
                 o.select(r.offset, r.length);
-                setStatus(
-                    `Found at 0x${offsetText(r.offset, 1)}${r.wrapped ? ", from the other end of the file" : ""}`
-                );
+                setStatus(`Found at 0x${offsetText(r.offset, 1)}${r.wrapped ? ", from the other end of the file" : ""}`);
             } else {
                 setStatus("No match");
             }
         } catch (e) {
-            if (mine === run) setStatus(`Couldn't search: ${e instanceof Error ? e.message : String(e)}`);
+            if (isCurrent(mine)) setStatus(`Couldn't search: ${e instanceof Error ? e.message : String(e)}`);
         } finally {
-            if (mine === run) setBusy(false);
+            endRun(mine);
         }
     };
-    const openStrip = () => {
-        setOpen(true);
-        queueMicrotask(() => {
-            input?.focus();
-            input?.select();
-        });
-    };
-    const close = () => {
-        stop();
-        setOpen(false);
-        o.focusGrid();
-    };
-    onCleanup(stop);
+    const close = () => closeStrip(stop);
     return {
         open,
         mode,
@@ -131,7 +100,7 @@ export function createHexFind(o: HexFindParts) {
         previous: () => void go(true),
         openStrip,
         close,
-        bindInput: (el: HTMLInputElement) => (input = el),
+        bindInput,
     };
 }
 
