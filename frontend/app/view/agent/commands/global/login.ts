@@ -124,6 +124,17 @@ function notDetectedResult(stage: "link" | "inapp" | "terminal" | "terminal-clos
     }
 }
 
+function loginAuthEnv(ctx: SlashCommandContext): Record<string, string> {
+    const authEnv: Record<string, string> = {};
+    const envMeta = ctx.block()?.meta?.["cmd:env"];
+    if (envMeta && typeof envMeta === "object") {
+        for (const [k, v] of Object.entries(envMeta)) {
+            if (typeof v === "string") authEnv[k] = v;
+        }
+    }
+    return authEnv;
+}
+
 async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
     const prov = ctx.provider();
     let cliPath: string = ctx.block()?.meta?.["cmd"] ?? "";
@@ -179,13 +190,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
     // credential operation with no turn owed a retry.
     ctx.beginRecoveryFlow(paneSnapshot(ctx.blockId)?.failure?.turnAttempted ?? false);
     try {
-        const authEnv: Record<string, string> = {};
-        const envMeta = ctx.block()?.meta?.["cmd:env"];
-        if (envMeta && typeof envMeta === "object") {
-            for (const [k, v] of Object.entries(envMeta)) {
-                if (typeof v === "string") authEnv[k] = v;
-            }
-        }
+        const authEnv = loginAuthEnv(ctx);
         // The same login-and-confirm core as the pane's own "Login Again"
         // (flows/login-and-confirm.ts): tier 1 opens the link in the
         // AuthUrlBox, and a tier-1 "opened" is polled and persisted there.

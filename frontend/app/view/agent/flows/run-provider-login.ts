@@ -192,6 +192,56 @@ export type ProviderLoginOutcome =
     | "terminal-closed" // tier 3: the person closed the terminal before a login was detected
     | "terminal-unavailable"; // tier 3 itself couldn't open (e.g. unsupported platform)
 
+async function prepareLoginAuthEnv(p: RunProviderLoginParams) {
+    const minted = mintsAccountDir(p.provider.id, p)
+        ? await ensureAccountDir(p.provider.id, p.log, p.existingAccountId)
+        : null;
+    const authEnvForTiers = minted
+        ? withAccountEnv(p.provider.id, { ...p.authEnv, [p.provider.authConfigDirEnvVar]: minted.dir }, p.provider.authConfigDirEnvVar)
+        : p.authEnv;
+    return { minted, authEnvForTiers };
+}
+
+type MintedLoginAccount = NonNullable<Awaited<ReturnType<typeof prepareLoginAuthEnv>>["minted"]>;
+
+async function completeInAppLogin(
+    p: RunProviderLoginParams,
+    minted: MintedLoginAccount,
+    authEnvForTiers: Record<string, string>,
+): Promise<ProviderLoginOutcome> {
+    p.onTierChange?.({
+        tier: "inapp-waiting",
+        deadlineMs: Date.now() + INAPP_COMPLETION_TIMEOUT_MS,
+    });
+    const isCancelled = p.isCancelled ?? (() => false);
+    const { completed, superseded, ended, notStored } = await pollForInAppLoginCompletion(
+        p.cliPath,
+        p.provider.authCheckCommand,
+        authEnvForTiers,
+        isCancelled,
+    );
+    if (!superseded) {
+        await loginBackend().cancel().catch(() => {});
+    }
+    if (!completed) return inAppFailure(ended, notStored);
+    let persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
+    if (!persisted) {
+        p.log("auth", "account registration failed — retrying once…", "warn");
+        persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
+    }
+    if (persisted) {
+        p.onAccountRegistered?.(minted.accountId, minted.dir);
+        await finalizeAccount(p, minted.accountId, minted.dir);
+    } else {
+        p.log(
+            "auth",
+            "your login succeeded, but AgentMux couldn't save the account record — it may still show as not logged in; try again in a moment",
+            "error",
+        );
+    }
+    return "inapp-success";
+}
+
 async function finalizeAccount(
     p: RunProviderLoginParams,
     accountId: string,
@@ -561,10 +611,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     // a caller that does its own completion polling for the "opened" case
     // (login-and-confirm.ts) is responsible for calling the exported
     // `persistAndLinkAccount` once ITS OWN poll confirms success.
-    const minted = mintsAccountDir(p.provider.id, p) ? await ensureAccountDir(p.provider.id, p.log, p.existingAccountId) : null;
-    const authEnvForTiers = minted
-        ? withAccountEnv(p.provider.id, { ...p.authEnv, [p.provider.authConfigDirEnvVar]: minted.dir }, p.provider.authConfigDirEnvVar)
-        : p.authEnv;
+    const { minted, authEnvForTiers } = await prepareLoginAuthEnv(p);
 
     if (!p.skipTier1) {
         const tier1 = await forceProviderLogin({ ...p, authEnv: authEnvForTiers });
@@ -589,60 +636,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
                 if (minted) p.onAccountRegistered?.(minted.accountId, minted.dir);
                 return "opened";
             }
-            // Awaited in-app session (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md
-            // §3.1): the URL is captured and surfaced (forceProviderLogin
-            // already called setAuthUrl + opened a browser); the login child
-            // is alive host-side, either auto-detecting the browser authorize
-            // itself (the happy path for Claude 2.1.198+) or waiting for a
-            // pasted code delivered via setProviderAuth. Stay here until the
-            // child exits and the credential lands in the minted dir.
-            p.onTierChange?.({
-                tier: "inapp-waiting",
-                deadlineMs: Date.now() + INAPP_COMPLETION_TIMEOUT_MS,
-            });
-            const isCancelled = p.isCancelled ?? (() => false);
-            const { completed, superseded, ended, notStored } = await pollForInAppLoginCompletion(
-                p.cliPath,
-                p.provider.authCheckCommand,
-                authEnvForTiers,
-                isCancelled,
-            );
-            // Reap the login child on every exit path THIS ATTEMPT OWNS —
-            // idempotent and host-side (a no-op when the child already
-            // self-exited, the normal success case). On timeout/cancel this
-            // is what actually kills the abandoned child instead of leaving
-            // it to the host's 6-minute backstop. Skipped when superseded:
-            // the host's single global login slot now holds a DIFFERENT
-            // (newer) attempt from another surface — calling this would
-            // kill that unrelated login instead of reaping our own, which
-            // is already gone (codex P2 on PR #2410).
-            if (!superseded) {
-                await loginBackend().cancel().catch(() => {});
-            }
-            if (!completed) return inAppFailure(ended, notStored);
-            // Same persist + one-retry + loud-error contract as tiers 2/3
-            // below (reagent P2 / REPORT_LOGIN_PERSIST_FAILURE_AND_STUCK_
-            // WORKING_2026_07_27.md): the credential is genuinely on disk, so
-            // a persist failure is bookkeeping, not auth — return
-            // "inapp-success" regardless and let callers gate their success
-            // messaging on whether onAccountRegistered fired, exactly like
-            // the terminal-success contract.
-            let persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
-            if (!persisted) {
-                p.log("auth", "account registration failed — retrying once…", "warn");
-                persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
-            }
-            if (persisted) {
-                p.onAccountRegistered?.(minted.accountId, minted.dir);
-                await finalizeAccount(p, minted.accountId, minted.dir);
-            } else {
-                p.log(
-                    "auth",
-                    "your login succeeded, but AgentMux couldn't save the account record — it may still show as not logged in; try again in a moment",
-                    "error",
-                );
-            }
-            return "inapp-success";
+            return completeInAppLogin(p, minted, authEnvForTiers);
         }
     }
 
