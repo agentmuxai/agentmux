@@ -118,6 +118,8 @@ interface AgentCreateFormProps {
      * free sign-up guide. One placement for every harness (#49860).
      */
     footer?: () => JSX.Element;
+    /** The agent can't be created yet (Muse Code's sandbox setup is still to be done): Create stays off. The footer says why. */
+    blocked?: () => boolean;
 }
 
 /**
@@ -287,7 +289,8 @@ function useSubmit(s: SubmitState) {
         && draft.name().trim().length <= 200
         && s.accountsReady()
         && !s.resolvedTemplateProviderId.loading
-        && !s.submitting();
+        && !s.submitting()
+        && !(props.blocked?.() ?? false);
 
     const submit = async () => {
         if (!canSubmit()) return;

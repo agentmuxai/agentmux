@@ -56,7 +56,7 @@ import { resetCapabilities } from "@/app/store/toolchain-capabilities";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import { RpcApi } from "@/app/store/rpc-api";
 import type { AgentDefinition } from "@/app/store/rpc-api";
-import type { JSX } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 
 const template: AgentDefinition = {
     id: "tpl-claude",
@@ -119,6 +119,8 @@ interface RenderOpts {
     onBusyChange?: AnyMock;
     /** Rendered last, directly above Cancel and Create. */
     footer?: () => JSX.Element;
+    /** A reason the agent can't be created yet. */
+    blocked?: () => boolean;
 }
 
 function renderForm(opts: RenderOpts = {}) {
@@ -129,7 +131,7 @@ function renderForm(opts: RenderOpts = {}) {
     const onCancel: AnyMock = opts.onCancel ?? vi.fn();
     const onBusyChange: AnyMock = opts.onBusyChange ?? vi.fn();
     const result = render(() => (
-        <AgentCreateForm template={tpl} draft={draft} onCreated={onCreated} onCancel={onCancel} onBusyChange={onBusyChange} footer={opts.footer} />
+        <AgentCreateForm template={tpl} draft={draft} onCreated={onCreated} onCancel={onCancel} onBusyChange={onBusyChange} footer={opts.footer} blocked={opts.blocked} />
     ));
     return { ...result, draft, onCreated, onCancel, onBusyChange };
 }
@@ -170,6 +172,19 @@ describe("AgentCreateForm", () => {
         // Create also waits for the accounts and provider to load.
         await flush();
         fireEvent.input(nameInput(), { target: { value: "Reviewer" } });
+        expect(submitButton().disabled).toBe(false);
+    });
+
+    it("keeps Create off while something the agent needs is still to be done, and opens it when that is done", async () => {
+        const [waiting, setWaiting] = createSignal(true);
+        const { onCreated } = renderForm({ blocked: waiting });
+        await flush();
+        fireEvent.input(nameInput(), { target: { value: "Reviewer" } });
+        expect(submitButton().disabled).toBe(true);
+        fireEvent.keyDown(nameInput(), { key: "Enter" });
+        await settle();
+        expect(onCreated).not.toHaveBeenCalled();
+        setWaiting(false);
         expect(submitButton().disabled).toBe(false);
     });
 
