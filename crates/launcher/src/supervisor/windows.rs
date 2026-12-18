@@ -10,8 +10,7 @@ use crate::supervisor::{
     HOST_RESTART_BUDGET, HOST_RESTART_WINDOW, SRV_RESTART_BUDGET, SRV_RESTART_WINDOW,
 };
 use crate::{
-    data_dir, event_log, hash, host_pipe, ipc, mem_supervisor, other_instances, saga,
-    srv_spawner, startup_events, state, tray,
+    event_log, hash, host_pipe, ipc, mem_supervisor, srv_spawner, startup_events, state, tray,
 };
 
 /// SPEC_PILLAR1_STEP4 Phase 4 — re-arm the pre-splash for a crash-restart.
@@ -126,28 +125,7 @@ pub(crate) async fn run_windows(
     // can't drift). Host's existing data_dir computation in sidecar.rs
     // still runs as a fallback for `task dev` mode where the launcher
     // is not in the loop.
-    let paths = match data_dir::resolve_paths(launcher_exe_dir, version) {
-        Ok(p) => p,
-        Err(e) => {
-            log(&format!("FATAL: path resolution failed: {}", e));
-            eprintln!("Failed to resolve AgentMux data directories: {}", e);
-            std::process::exit(1);
-        }
-    };
-    // What the user is told after a recovery (SPEC_RECOVERY_NOTICES_AND_TOASTS §4.4).
-    crate::incidents::init(&paths.data_dir);
-    log(&format!(
-        "paths resolved: data={} config={} user_home={} portable={}",
-        paths.data_dir.display(),
-        paths.config_dir.display(),
-        paths.user_home_dir.display(),
-        paths.portable_root.is_some(),
-    ));
-    if let Err(e) = data_dir::ensure_dirs(&paths) {
-        log(&format!("FATAL: failed to create data dirs: {}", e));
-        eprintln!("{}", e);
-        std::process::exit(1);
-    }
+    let paths = super::prepare_launcher_paths(launcher_exe_dir, version);
 
     // 2. Create the launcher's Job Object J0 BEFORE any spawn. Both
     // srv and host will be assigned to it (so they're siblings under
@@ -299,32 +277,9 @@ pub(crate) async fn run_windows(
     } };
 
     // Task #35 (SPEC_WIN10_PAGEFILE_OOM_CRASH_2026_06_29.md P1) — read-only
-    // detection of other, OLDER AgentMux instances still running (the
-    // scenario that stacks multiple CEF processes' memory/commit-charge
-    // overhead across an upgrade). We only reach this point once we've WON
-    // the single-instance pipe bind above, so we know we're not about to
-    // exit as a forwarded second instance. Detection + logging ONLY — no
-    // prompt, no dialog, no IPC to the other instance beyond the liveness
-    // probe itself; see `other_instances.rs` doc comment for why the
-    // cross-instance-quit half is deliberately out of scope.
-    //
-    // reagent (PR #2117 round 1): the body is synchronous I/O (`fs::read_dir`,
-    // named-pipe connect probes) with no `.await` anywhere in it — running it
-    // under plain `tokio::spawn` occupies a multi-thread runtime worker
-    // instead of yielding it, worse than usual here since `channels/local-*`
-    // dirs are documented to accumulate unpruned (CLAUDE.md), so a dev
-    // machine can have many stale siblings to walk/probe. `spawn_blocking`
-    // runs it on the blocking-task pool instead, alongside every other
-    // synchronous-I/O task in this codebase, so it can never starve the
-    // async worker pool the IPC accept loop / host supervision share.
-    {
-        let channels_root = paths.common.home_dir.join("channels");
-        let own_channel = paths.common.channel.clone();
-        let own_version = version.to_string();
-        tokio::task::spawn_blocking(move || {
-            other_instances::log_older_running_instances(&channels_root, &own_channel, &own_version);
-        });
-    }
+    // detection of other, OLDER AgentMux instances still running, off the
+    // async worker pool once this launcher won the single-instance pipe.
+    super::log_older_instances(&paths, version);
 
     // A Store install is opened again by Windows after the Store updates it: this process, so the tray, srv and host come back too.
     crate::store_restart::register_if_packaged();
@@ -386,24 +341,9 @@ pub(crate) async fn run_windows(
     let state = std::sync::Arc::new(tokio::sync::Mutex::new(state::State::default()));
 
     // Pillar 1 Step 6 (SPEC_PILLAR1_STEP6_SAGA_COLLAPSE_2026_07_16) — the
-    // saga registry is in-memory now. The durable SQLite log, its startup
-    // recovery walker (which never compensated anything — it only wrote
-    // failed_compensation tombstones), and the retention vacuum are gone;
-    // retention is a bounded in-memory cap inside the registry. Best-effort
-    // cleanup of the legacy on-disk files so operators don't mistake a
-    // stale sagas.db for live state.
-    let saga_log = std::sync::Arc::new(saga::LauncherSagaLog::new());
-    for legacy in [
-        paths.data_dir.join("db").join("launcher-sagas.db"),
-        paths.data_dir.join("launcher-sagas.db"),
-    ] {
-        for suffix in ["", "-wal", "-shm"] {
-            let p = std::path::PathBuf::from(format!("{}{}", legacy.display(), suffix));
-            if p.exists() && std::fs::remove_file(&p).is_ok() {
-                log(&format!("[saga] removed legacy durable saga log file {:?} (Step 6: registry is in-memory)", p));
-            }
-        }
-    }
+    // saga registry is in-memory; best-effort cleanup of the legacy durable
+    // files so operators don't mistake a stale sagas.db for live state.
+    let saga_log = super::new_saga_log_with_cleanup(&paths);
 
     // Saga coordinator-setup/IPC-server-startup run concurrently with the
     // srv boot below (tokio::join!) instead of sequentially before it.
@@ -425,39 +365,9 @@ pub(crate) async fn run_windows(
             std::sync::Arc::clone(&state),
         ));
 
-        // Phase E.1a — saga coordinator task. Subscribes to the broadcast
-        // bus, drives in-flight sagas. E.1a registry is empty — framework
-        // only. E.5 adds the first concrete saga consumer (tear-off).
-        // LSD-2 — durable saga log is now installed; every lifecycle
-        // transition is persisted.
-        // CPD-3 — install `host_pipe` so saga `IssueCmd::Host` actions
-        // dispatch through the launcher → host wire instead of being
-        // log-only.
-        //
-        // Subscribe BEFORE spawning so the race window between construction
-        // and first `recv()` doesn't drop early events. (reagent P2 PR #609.)
-        // Same pattern as the disk writer above.
-        // with_log() can fail if max_saga_id() fails (e.g. corrupted SQLite
-        // file). Treat as fatal — continuing with a default next_saga_id=1
-        // while the log is attached would let the coordinator silently
-        // mutate prior saga history on restart. Better to crash loudly so
-        // operators see + investigate. (codex P1 PR #645 round 2.)
-        let saga_coord_inner = saga::SagaCoordinator::new(events_tx.clone(), std::sync::Arc::clone(&state))
-            .with_log(std::sync::Arc::clone(&saga_log))
-            .unwrap_or_else(|e| {
-                log(&format!(
-                    "[main] FATAL: failed to seed saga_id allocator from launcher_saga.max(saga_id): {} — refusing to start with degraded coordinator",
-                    e
-                ));
-                std::process::exit(1);
-            })
-            .with_host_pipe(std::sync::Arc::clone(&host_pipe));
-        let saga_coord = std::sync::Arc::new(saga_coord_inner);
-        let saga_rx = events_tx.subscribe();
-        tokio::spawn(saga::run_coordinator(
-            std::sync::Arc::clone(&saga_coord),
-            saga_rx,
-        ));
+        // Phase E.1a — saga coordinator task: platform-neutral construction,
+        // subscription before spawn, and host-pipe wiring.
+        let saga_coord = super::start_saga_coordinator(&events_tx, &state, &saga_log, &host_pipe);
 
         let ipc_handle = ipc::run_ipc_server(
             pipe_path.clone(),

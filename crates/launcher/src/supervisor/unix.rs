@@ -8,8 +8,7 @@ use crate::show_fatal_dialog;
 use crate::supervisor::srv_exit::{respawn_srv, signal_name, srv_exit_action, Srv, SrvAction};
 use crate::supervisor::{HOST_RESTART_BUDGET, HOST_RESTART_WINDOW};
 use crate::{
-    data_dir, event_log, hash, host_pipe, ipc, mem_supervisor, other_instances, saga,
-    srv_spawner, startup_events, state, tray,
+    event_log, hash, host_pipe, ipc, mem_supervisor, srv_spawner, startup_events, state, tray,
 };
 
 /// Await the next delivery of a Unix signal, or never resolve if the
@@ -107,28 +106,7 @@ pub(crate) async fn run_unix(
 
     // 1. Resolve + create data dirs (same authority as run_windows: srv +
     //    host receive these via env so they can't drift).
-    let paths = match data_dir::resolve_paths(launcher_exe_dir, version) {
-        Ok(p) => p,
-        Err(e) => {
-            log(&format!("FATAL: path resolution failed: {}", e));
-            eprintln!("Failed to resolve AgentMux data directories: {}", e);
-            std::process::exit(1);
-        }
-    };
-    // What the user is told after a recovery (SPEC_RECOVERY_NOTICES_AND_TOASTS §4.4).
-    crate::incidents::init(&paths.data_dir);
-    log(&format!(
-        "paths resolved: data={} config={} user_home={} portable={}",
-        paths.data_dir.display(),
-        paths.config_dir.display(),
-        paths.user_home_dir.display(),
-        paths.portable_root.is_some(),
-    ));
-    if let Err(e) = data_dir::ensure_dirs(&paths) {
-        log(&format!("FATAL: failed to create data dirs: {}", e));
-        eprintln!("{}", e);
-        std::process::exit(1);
-    }
+    let paths = super::prepare_launcher_paths(launcher_exe_dir, version);
 
     // -----------------------------------------------------------------
     // A1.1 — IPC server setup on Linux (the wire is up). Mirrors the
@@ -214,25 +192,9 @@ pub(crate) async fn run_unix(
     }
 
     // Task #35 (SPEC_WIN10_PAGEFILE_OOM_CRASH_2026_06_29.md P1) — read-only
-    // detection of other, OLDER AgentMux instances still running. Mirrors
-    // the Windows call site: we only reach this point once we've WON the
-    // single-instance socket bind above. Detection + logging ONLY — see
-    // `other_instances.rs` doc comment.
-    //
-    // reagent (PR #2117 round 1): synchronous I/O (fs::read_dir, socket
-    // connect probes), no `.await` in the body — spawn_blocking instead of
-    // plain tokio::spawn so it runs on the blocking-task pool and can never
-    // occupy/starve an async worker the IPC accept loop or host supervision
-    // needs, especially given channels/local-* dirs are documented to
-    // accumulate unpruned (more siblings to walk/probe over time).
-    {
-        let channels_root = paths.common.home_dir.join("channels");
-        let own_channel = paths.common.channel.clone();
-        let own_version = version.to_string();
-        tokio::task::spawn_blocking(move || {
-            other_instances::log_older_running_instances(&channels_root, &own_channel, &own_version);
-        });
-    }
+    // detection of other, OLDER AgentMux instances still running, off the
+    // async worker pool once this launcher won the single-instance socket.
+    super::log_older_instances(&paths, version);
 
     // Broadcast bus for reducer-emitted events. Same capacity (1024)
     // and rationale as the Windows path.
@@ -253,21 +215,9 @@ pub(crate) async fn run_unix(
     // Canonical state shared between IPC server + saga coordinator.
     let state = std::sync::Arc::new(tokio::sync::Mutex::new(state::State::default()));
 
-    // Pillar 1 Step 6 — in-memory saga registry (see the Windows
-    // supervisor's comment for the full rationale). Best-effort cleanup of
+    // Pillar 1 Step 6 — in-memory saga registry with best-effort cleanup of
     // the legacy durable files.
-    let saga_log = std::sync::Arc::new(saga::LauncherSagaLog::new());
-    for legacy in [
-        paths.data_dir.join("db").join("launcher-sagas.db"),
-        paths.data_dir.join("launcher-sagas.db"),
-    ] {
-        for suffix in ["", "-wal", "-shm"] {
-            let p = std::path::PathBuf::from(format!("{}{}", legacy.display(), suffix));
-            if p.exists() && std::fs::remove_file(&p).is_ok() {
-                log(&format!("[saga] removed legacy durable saga log file {:?} (Step 6: registry is in-memory)", p));
-            }
-        }
-    }
+    let saga_log = super::new_saga_log_with_cleanup(&paths);
 
     // "prep" ends here — everything above (paths, IPC socket, single-instance
     // handshake, other-instances check, event log, saga registry legacy
@@ -296,25 +246,8 @@ pub(crate) async fn run_unix(
             std::sync::Arc::clone(&state),
         ));
 
-        // Saga coordinator. Same construction + error handling as the
-        // Windows path; the coordinator itself is platform-neutral.
-        let saga_coord_inner =
-            saga::SagaCoordinator::new(events_tx.clone(), std::sync::Arc::clone(&state))
-                .with_log(std::sync::Arc::clone(&saga_log))
-                .unwrap_or_else(|e| {
-                    log(&format!(
-                        "[main] FATAL: failed to seed saga_id allocator: {}",
-                        e
-                    ));
-                    std::process::exit(1);
-                })
-                .with_host_pipe(std::sync::Arc::clone(&host_pipe));
-        let saga_coord = std::sync::Arc::new(saga_coord_inner);
-        let saga_rx = events_tx.subscribe();
-        tokio::spawn(saga::run_coordinator(
-            std::sync::Arc::clone(&saga_coord),
-            saga_rx,
-        ));
+        // Saga coordinator: platform-neutral construction and spawn.
+        let saga_coord = super::start_saga_coordinator(&events_tx, &state, &saga_log, &host_pipe);
 
         let ipc_handle = ipc::run_ipc_server(
             socket_path.clone(),
