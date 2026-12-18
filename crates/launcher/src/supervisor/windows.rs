@@ -110,6 +110,23 @@ async fn srv_wedge_dump(
     Ok((written, bytes))
 }
 
+/// The Windows exit decision: a confirmed upgrade quit ends the loop even if the quit has not
+/// settled or a clean-exit relaunch would otherwise be allowed.
+async fn clean_exit_ends_windows_run(
+    code: i32,
+    upgrade_pending: bool,
+    state: &tokio::sync::Mutex<crate::state::State>,
+) -> bool {
+    !crate::host_stop_wait::lost_to_old_host()
+        && super::clean_exit_ends_launcher(
+            code,
+            upgrade_pending,
+            || crate::host_quit::finished(state),
+            super::another_clean_exit_relaunch,
+        )
+        .await
+}
+
 /// Windows main flow: resolve paths → create J0 → spawn srv → spawn
 /// host with srv endpoints in env → supervised wait → cleanup.
 #[cfg(target_os = "windows")]
@@ -938,7 +955,7 @@ pub(crate) async fn run_windows(
                         break 1;
                     }
                 };
-                if code == 0 && !crate::host_stop_wait::lost_to_old_host() && (crate::host_quit::finished(&state).await || !super::another_clean_exit_relaunch()) {
+                if clean_exit_ends_windows_run(code, relaunch.as_ref().is_some_and(|(_, at)| crate::upgrade_restart::still_confirmed(*at)), &state).await {
                     log("CEF host exited cleanly (code 0) — shutting down");
                     break 0;
                 }

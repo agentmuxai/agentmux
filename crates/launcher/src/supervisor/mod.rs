@@ -48,6 +48,34 @@ pub(crate) fn clean_exit_relaunch_allowed(history: &mut Vec<std::time::Instant>,
     true
 }
 
+/// Whether a host exit ends the launcher instead of relaunching the host.
+///
+/// A confirmed upgrade (`upgrade_pending`) ends the launcher on a clean exit even when `finished`
+/// has not settled yet: the old host must not be respawned in place of the upgrade. A non-zero
+/// exit still takes the crash path, and without an upgrade a clean exit keeps the finish and
+/// relaunch-budget rules.
+pub(crate) async fn clean_exit_ends_launcher<F, Fut>(
+    code: i32,
+    upgrade_pending: bool,
+    finished: F,
+    another_clean_exit_relaunch: impl FnOnce() -> bool,
+) -> bool
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    if code != 0 {
+        return false;
+    }
+    if upgrade_pending {
+        return true;
+    }
+    if finished().await {
+        return true;
+    }
+    !another_clean_exit_relaunch()
+}
+
 /// SPEC_SRV_SUPERVISION_RECYCLE_2026_07_11 (#942 Phase 2) — srv gets its
 /// own crash budget: an unexpected srv exit respawns srv and recycles the
 /// host through the existing supervised-restart path (crash-reproject
@@ -130,6 +158,40 @@ mod tests {
         for ordinary in [0, 1, 2, -1, 101] {
             assert!(!is_sandbox_unavailable_exit(ordinary), "{ordinary} keeps the crash-budget relaunch");
         }
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_upgrade_clean_exit_ends_the_launcher_without_relaunching_the_old_host() {
+        let consumed = std::cell::Cell::new(false);
+        let ends = clean_exit_ends_launcher(
+            0,
+            true,
+            || async { false },
+            || {
+                consumed.set(true);
+                true
+            },
+        )
+        .await;
+        assert!(ends, "an upgrade quit is never turned into a relaunch of the old host");
+        assert!(!consumed.get(), "the clean-exit relaunch budget is not consumed during an upgrade");
+    }
+
+    #[tokio::test]
+    async fn a_clean_exit_without_an_upgrade_keeps_the_finish_and_relaunch_rules() {
+        assert!(clean_exit_ends_launcher(0, false, || async { true }, || false).await);
+        assert!(!clean_exit_ends_launcher(0, false, || async { false }, || true).await, "a vanish may be relaunched");
+        assert!(clean_exit_ends_launcher(0, false, || async { false }, || false).await, "past the budget it ends the launcher");
+        assert!(
+            !clean_exit_ends_launcher(
+                1,
+                true,
+                || async { panic!("finished is not asked for a non-zero exit") },
+                || -> bool { panic!("relaunch budget is not asked for a non-zero exit") }
+            )
+            .await,
+            "a non-zero exit still takes the crash path"
+        );
     }
 
     #[test]
