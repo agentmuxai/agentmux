@@ -42,8 +42,19 @@ pub fn exchange<S: Read + Write>(stream: &mut S, request: &Request) -> Result<Re
 
 /// Ask the service on its pipe. Blocks until it answers; the service gives up on a connection after a few seconds.
 pub fn call(request: &Request) -> Result<Response, ClientError> {
-    let mut pipe = std::fs::OpenOptions::new().read(true).write(true).open(protocol::PIPE_NAME).map_err(ClientError::Unavailable)?;
+    let mut pipe = open().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { ClientError::Unavailable(e) } else { ClientError::Io(e) })?;
     exchange(&mut pipe, request)
+}
+
+#[cfg(windows)]
+fn open() -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().access_mode(protocol::CLIENT_ACCESS).open(protocol::PIPE_NAME)
+}
+
+#[cfg(not(windows))]
+fn open() -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().read(true).write(true).open(protocol::PIPE_NAME)
 }
 
 #[cfg(test)]

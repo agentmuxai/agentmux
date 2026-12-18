@@ -258,3 +258,14 @@ fn token_facts() -> Option<(String, u32)> {
         Some((user, session))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::PIPE_SDDL;
+    use agentmux_common::keysvc::protocol::CLIENT_ACCESS;
+
+    #[test]
+    fn the_access_list_gives_users_the_rights_the_client_opens_with() {
+        assert!(PIPE_SDDL.contains(&format!("(A;;{CLIENT_ACCESS:#x};;;AU)")));
+    }
+}
