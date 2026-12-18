@@ -779,6 +779,9 @@ wrap_life_span_handler! {
             // browser is torn down, so no reply lands on a dead browser.
             if let Some(b) = browser.as_deref() {
                 crate::browser_api::cdp::on_browser_closed(b.identifier());
+                // Its last page may have signed in without a load since:
+                // its cookies go to disk before the browser goes away.
+                crate::browser_pane::identity::flush_browser_cookies(b);
             }
             let mut inner = self.inner.lock();
             if let Some(b) = browser.as_deref() {

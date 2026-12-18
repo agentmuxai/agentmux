@@ -29,6 +29,18 @@ fn space(profile: &str, origin: &str) -> Space {
 }
 
 #[test]
+fn a_page_showing_another_account_than_the_entry_warns_and_names_only_the_page_s() {
+    let w = account_warning("work@example.com", &["personal@example.com".to_string()]).expect("a different account warns");
+    assert!(w.contains("personal@example.com"), "{w}");
+    assert!(!w.contains("work@example.com"), "the entry's user name stays out of the answer: {w}");
+    assert!(account_warning("work@example.com", &["Work@Example.com".to_string()]).is_none(), "the entry's own account does not warn");
+    assert!(account_warning("work@example.com", &[]).is_none(), "a page showing no account says nothing here");
+    assert!(account_warning("work", &["personal@example.com".to_string()]).is_none(), "a non-address user name cannot be told apart");
+    let many = account_warning("work@example.com", &["a@example.com".into(), "b@example.com".into()]).unwrap();
+    assert!(many.contains("a@example.com") && many.contains("b@example.com"), "{many}");
+}
+
+#[test]
 fn a_sign_in_is_typed_only_over_https_or_on_this_computer() {
     for ok in ["https://accounts.example.com", "http://localhost", "http://localhost:3000", "http://127.0.0.1:8080", "http://[::1]:5173"] {
         assert!(fillable(ok), "{ok}");

@@ -346,6 +346,26 @@ wrap_completion_callback! {
     }
 }
 
+/// Writes the cookies of `ctx` to disk now.
+fn flush_ctx_cookies(ctx: &cef::RequestContext) {
+    if let Some(cookies) = ctx.cookie_manager(None) {
+        cookies.flush_store(Some(&mut Done::new()));
+    }
+}
+
+/// Writes the cookies of `browser`'s request context to disk now, whatever
+/// jar it browses in. A sign-in often finishes away from any pane load: in
+/// an OAuth popup window, or in-page after a postMessage, after the pane's
+/// last load. Those cookies otherwise sit unflushed (Chromium writes them
+/// about every 30 seconds, and the host does not shut CEF down on quit),
+/// while the page's local storage, written separately, survives — so the
+/// next visit shows every account as signed out.
+pub fn flush_browser_cookies(browser: &cef::Browser) {
+    if let Some(ctx) = browser.host().and_then(|h| h.request_context()) {
+        flush_ctx_cookies(&ctx);
+    }
+}
+
 /// Writes the cookies of `block`'s profile, if it has one, to disk now.
 /// Chromium writes them every 30 seconds or so, and the host doesn't shut
 /// CEF down on quit, so a sign-in made just before quitting was lost; a
@@ -357,9 +377,7 @@ pub fn flush_profile_of_block(block: &str) {
         let Some(p) = r.profiles.get(id) else { return };
         p.ctx.clone()
     };
-    if let Some(cookies) = ctx.cookie_manager(None) {
-        cookies.flush_store(Some(&mut Done::new()));
-    }
+    flush_ctx_cookies(&ctx);
 }
 
 /// srv's list of the named profiles there are: the jar of one not in it is
@@ -428,6 +446,17 @@ mod tests {
     }
 
     use super::*;
+
+    // A sign-in finishing in a popup window, or in-page after a pane's last
+    // load, left its cookies unflushed: the load-end and close paths write
+    // every browser's cookies, not only a pane's named profile at load end.
+    #[test]
+    fn every_browsers_cookies_are_flushed_at_load_end_and_at_close() {
+        let nav = include_str!("../client/navigation.rs");
+        let handlers = include_str!("../client/handlers.rs");
+        assert!(nav.contains("flush_browser_cookies(b)"), "a main-frame load end flushes its browser's cookies");
+        assert!(handlers.contains("flush_browser_cookies(b)"), "a closing browser flushes its cookies");
+    }
 
     #[test]
     fn only_well_formed_incognito_identities_get_a_jar() {

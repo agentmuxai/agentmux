@@ -409,9 +409,15 @@ pub(crate) async fn handle_signin(
 
     let filled = super::browser_signin_fill::fill_detail(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false).await;
     match filled {
-        Ok((site, username_filled)) => {
+        Ok((site, username_filled, page_accounts, account_warning)) => {
             noted(&state, &block_id, &agent, How::Allowed);
             let mut out = json!({ "filled": true, "entry": c.entry, "site": site, "username_filled": username_filled, "password": "[secret: hidden]" });
+            if !page_accounts.is_empty() {
+                out["page_accounts"] = json!(page_accounts);
+            }
+            if let Some(warning) = account_warning {
+                out["account_warning"] = json!(warning);
+            }
             if went_ahead {
                 out["approval"] = json!(uses::WENT_AHEAD);
             }

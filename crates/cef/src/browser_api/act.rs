@@ -823,10 +823,10 @@ pub async fn snapshot_route(
     // A scoped snapshot adds its references to the full snapshot's table, so
     // those stay usable; but never across a navigation. It reads no frames.
     let kept = match scope {
-        Some(_) => state.browser_api.ref_tables.merge_at(&req.block_id, Some(epoch), &url, &rendered.refs),
+        Some(_) => state.browser_api.ref_tables.merge_framed_at(&req.block_id, Some(epoch), &url, &rendered.refs, &[], &rendered.queries),
         None => {
             let mut table = RefTable { url: url.clone(), ..RefTable::default() };
-            table.refs.extend(rendered.refs.iter().cloned());
+            table.refs.extend(rendered.refs.iter().cloned()); table.queries.extend(rendered.queries.iter().cloned());
             for (r, ordinal) in &rendered.ref_frames {
                 if let Some(f) = frame_refs.get(ordinal) {
                     table.frames.insert(r.clone(), f.clone());
@@ -902,7 +902,7 @@ pub async fn find_route(
     let prefix = state.browser_api.ref_tables.next_find_prefix(&req.block_id);
     let mut found = snapshot::find(&nodes, &facts, q, &prefix);
     super::layout_note::put_on_top(&mut found.text, super::layout_note::read(&mut cdp).await);
-    if !state.browser_api.ref_tables.merge_at(&req.block_id, Some(find_epoch), &url, &found.refs) {
+    if !state.browser_api.ref_tables.merge_framed_at(&req.block_id, Some(find_epoch), &url, &found.refs, &[], &found.queries) {
         return fail("the page closed while this was being read; take a new snapshot");
     }
     (
@@ -988,10 +988,9 @@ async fn act(
     let cdp = &mut in_frame;
     let frame_id = frame.map(|f| f.frame_id.as_str());
     let in_a_frame = frame.map(|f| format!(" (in a frame from {})", f.origin)).unwrap_or_default();
-    let facts = super::canvas_clip::described(cdp, backend, &req.ref_).await?;
-    let ctx = isolated_context(cdp, frame_id).await?;
-    let obj = resolve(cdp, backend, ctx, &req.ref_).await?;
-    let after = match req.action.as_str() {
+    // A same-page re-render replaced the snapshot's node: re-found by role and name (refind.rs).
+    let (facts, obj, backend, re_found) = super::refind::facts_and_obj(cdp, table, backend, frame, &req.ref_).await?;
+    let mut after = match req.action.as_str() {
         "click" => {
             match check_click(cdp, &obj, &facts, &in_a_frame, &frame.map(|f| format!("{}{}", f.url, f.fragment)).unwrap_or_default(), &now, req.approved_as.as_ref(), req.approved).await? {
                 ClickCheck::Click => {}
@@ -1115,6 +1114,7 @@ async fn act(
         }
         other => Err(format!("unknown action {other:?}: use click, fill, select or check")),
     }?;
+    if re_found { super::refind::note_re_rendered(&mut after); }
     // The page's own handlers may have turned the field into a secret one
     // during the action: decide on its facts from before and after.
     let facts_after = describe(cdp, backend).await;

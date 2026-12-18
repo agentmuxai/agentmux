@@ -61,6 +61,12 @@ pub struct SigninFillData {
     /// Why a typed password was not kept; empty otherwise.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// Account addresses the page itself shows (a chooser tile, an account
+    /// heading), at most four, when it shows any: the answer names them, so an
+    /// agent can see when the page is about to sign in as another account
+    /// than the Vault entry's. Empty when the page shows none it can tell.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub page_accounts: Vec<String>,
 }
 
 /// A field a person can see and type into: shown, not hidden by style,
@@ -181,7 +187,7 @@ pub async fn signin_fill_route(State(state): State<Arc<AppState>>, Json(req): Js
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         // The page had the password, so this is not "nothing was typed": srv keeps the sign-in counted.
-        Err(note) if typed => (StatusCode::OK, Json(ApiResponse::ok(SigninFillData { filled: false, username_filled: false, typed: true, note }))),
+        Err(note) if typed => (StatusCode::OK, Json(ApiResponse::ok(SigninFillData { filled: false, username_filled: false, typed: true, note, page_accounts: Vec::new() }))),
         Err(e) => fail(e),
     }
 }
@@ -435,7 +441,51 @@ async fn fill_frame(cdp: &mut CdpSession, frame: &str, req: &SigninFillReq, type
     if let Some(focused) = focused {
         give_back_focus(cdp, &focused).await;
     }
-    Ok(Some(Step::Password(SigninFillData { filled: true, username_filled, typed: true, note: String::new() })))
+    let shown_accounts = page_accounts(cdp, ctx).await;
+    Ok(Some(Step::Password(SigninFillData { filled: true, username_filled, typed: true, note: String::new(), page_accounts: shown_accounts })))
+}
+
+/// The account addresses this frame's document shows: `data-email` /
+/// `data-identifier` attributes (an account chooser's tiles), `aria-label`s
+/// and titles naming an account, a visible leaf element whose whole text
+/// is an address, and headings. Bounded and best-effort: a page that shows
+/// none answers empty, which the answer says outright rather than guessing.
+/// A mere mention (a footer's support address) is not an account.
+const PAGE_ACCOUNTS: &str = r#"function () {
+  const re = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+  const out = [];
+  const add = (v) => {
+    if (!v) return;
+    for (const m of String(v).match(re) || []) {
+      const e = m.toLowerCase();
+      if (!out.includes(e) && out.length < 4) out.push(e);
+    }
+  };
+  document.querySelectorAll("[data-email],[data-identifier]").forEach((el) => {
+    add(el.getAttribute("data-email")); add(el.getAttribute("data-identifier")); add(el.textContent);
+  });
+  document.querySelectorAll("[aria-label],[title]").forEach((el) => { add(el.getAttribute("aria-label")); add(el.getAttribute("title")); });
+  document.querySelectorAll("div,span").forEach((el) => {
+    if (el.children.length !== 0) return;
+    const t = (el.textContent || "").trim();
+    if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(t)) return;
+    const s = getComputedStyle(el); const r = el.getBoundingClientRect();
+    if (s.display === "none" || s.visibility === "hidden" || r.width === 0 || r.height === 0) return;
+    add(t);
+  });
+  document.querySelectorAll("h1,h2").forEach((el) => add(el.textContent));
+  return out;
+}"#;
+
+/// The accounts `ctx`'s document shows (see [`PAGE_ACCOUNTS`]); empty when it
+/// shows none or the look fails.
+async fn page_accounts(cdp: &mut CdpSession, ctx: i64) -> Vec<String> {
+    let Some(doc) = object(cdp, ctx, "document").await.ok().flatten() else { return Vec::new() };
+    let found = call_on(cdp, &doc, PAGE_ACCOUNTS, vec![]).await.ok();
+    found
+        .and_then(|v| v.as_array().cloned())
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).take(4).collect())
+        .unwrap_or_default()
 }
 
 /// Gives focus back to the element that had it when a fill started, if it is still in the page and is a
@@ -528,6 +578,16 @@ mod tests {
         // Absent from the request, no focus is kept: a click, Enter and an agent's sign-in behave as before.
         let req: SigninFillReq = serde_json::from_value(json!({ "block_id": "b", "origin": "https://a.example.com", "username": "u", "password": "p" })).unwrap();
         assert!(!req.keep_focus);
+    }
+
+    #[test]
+    fn the_account_probe_reads_the_places_a_page_names_its_account() {
+        for needle in ["data-email", "data-identifier", "aria-label", "h1,h2", "out.length < 4", "getComputedStyle", "$/.test(t)"] {
+            assert!(PAGE_ACCOUNTS.contains(needle), "{needle}");
+        }
+        let none = SigninFillData { filled: true, username_filled: true, typed: true, note: String::new(), page_accounts: Vec::new() };
+        let out = serde_json::to_value(&none).unwrap();
+        assert!(out.get("page_accounts").is_none(), "no account shown, no field: {out}");
     }
 
     #[test]
