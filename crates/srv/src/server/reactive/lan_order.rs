@@ -157,7 +157,7 @@ fn expired_answer(req: &InjectionRequest) -> serde_json::Value {
 /// The message in `req` takes its turn in its conversation (section 5.3). One with no `seq` goes at once. The turn is kept by `replay`,
 /// the claim on the message, until the message has been delivered, so the ones that follow it are delivered after it. `Some` is the answer
 /// for a message that expired while it waited.
-pub(super) async fn take_turn(req: &mut InjectionRequest, replay: &mut replay::Reservation) -> Option<serde_json::Value> {
+pub(super) async fn take_turn(req: &mut InjectionRequest, replay: &mut replay::Reservation) -> Option<Box<serde_json::Value>> {
     let (conversation, seq) = req.v2.as_ref().and_then(|d| d.order.as_deref()).map(|o| (o.conversation.clone(), o.seq))?;
     let started = now_unix_secs();
     if !book().arrive(&conversation, seq, started, wait_secs()) {
@@ -178,7 +178,7 @@ pub(super) async fn take_turn(req: &mut InjectionRequest, replay: &mut replay::R
         tokio::time::sleep(POLL).await;
     };
     if expired(req.v2.as_ref().and_then(|d| d.expires), now_unix_secs()) {
-        return Some(expired_answer(req)); // the turn is given up with `turn`
+        return Some(Box::new(expired_answer(req))); // the turn is given up with `turn`; boxed, as the delivery future must not grow
     }
     if let Some(ordered) = req.v2.as_mut().and_then(|d| d.order.as_deref_mut()) {
         ordered.shown = Some(order.marker());
