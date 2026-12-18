@@ -83,7 +83,7 @@ describe("useInSessionSearch: the pass", () => {
         expect(search.matches()).toEqual([]);
         await vi.advanceTimersByTimeAsync(1);
         expect(search.matches()).toEqual(["a"]);
-        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("a");
+        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("a", 0);
         dispose();
     });
 
@@ -94,7 +94,7 @@ describe("useInSessionSearch: the pass", () => {
         await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         expect(search.matches()).toEqual(["a", "c", "d"]);
         expect(search.currentIndex()).toBe(1);
-        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("c");
+        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("c", 0);
         dispose();
     });
 
@@ -111,7 +111,7 @@ describe("useInSessionSearch: the pass", () => {
         search.performSearch("hello a");
         await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         expect(search.highlightId()).toBe("c");
-        expect(jumpTo.mock.calls).toEqual([["b"], ["c"]]);
+        expect(jumpTo.mock.calls).toEqual([["b", 0], ["c", 0]]);
         dispose();
     });
 
@@ -146,7 +146,7 @@ describe("useInSessionSearch: the pass", () => {
         expect(jumpTo).not.toHaveBeenCalled();
         search.next();
         expect(search.highlightId()).toBe("z");
-        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("z");
+        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("z", 0);
         dispose();
     });
 
@@ -161,7 +161,7 @@ describe("useInSessionSearch: the pass", () => {
         await vi.advanceTimersByTimeAsync(1);
         await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         expect(search.highlightId()).toBe("z");
-        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("z");
+        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("z", 0);
         dispose();
     });
 
@@ -209,7 +209,7 @@ describe("useInSessionSearch: the pass", () => {
         search.next();
         await vi.advanceTimersByTimeAsync(0);
         expect(search.matches()).toEqual(["a"]);
-        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("a");
+        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("a", 0);
         dispose();
     });
 
@@ -250,20 +250,31 @@ describe("useInSessionSearch: the pass", () => {
         expect(search.matches()).toEqual(["a", "b"]);
         expect(search.matchCount()).toBe(3);
         expect(search.currentIndex()).toBe(0);
+        expect(search.currentOffset()).toBe(0);
         expect(search.highlightId()).toBe("a");
         search.next();
         expect(search.currentIndex()).toBe(1);
+        expect(search.currentOffset()).toBe(1);
         expect(search.highlightId()).toBe("a");
         search.next();
         expect(search.currentIndex()).toBe(2);
+        expect(search.currentOffset()).toBe(0);
         expect(search.highlightId()).toBe("b");
         search.next();
         expect(search.currentIndex()).toBe(0);
+        expect(search.currentOffset()).toBe(0);
         expect(search.highlightId()).toBe("a");
         search.prev();
         expect(search.currentIndex()).toBe(2);
+        expect(search.currentOffset()).toBe(0);
         expect(search.highlightId()).toBe("b");
-        expect(jumpTo.mock.calls.map((c) => c[0])).toEqual(["a", "a", "b", "a", "b"]);
+        expect(jumpTo.mock.calls).toEqual([
+            ["a", 0],
+            ["a", 1],
+            ["b", 0],
+            ["a", 0],
+            ["b", 0],
+        ]);
         dispose();
     });
 
@@ -297,7 +308,7 @@ describe("useInSessionSearch: the pass", () => {
         expect(search.matches()).toEqual(["t1"]);
         expect(search.matchCount()).toBe(1);
         expect(search.highlightId()).toBe("t1");
-        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("t1");
+        expect(jumpTo).toHaveBeenCalledExactlyOnceWith("t1", 0);
         dispose();
     });
 

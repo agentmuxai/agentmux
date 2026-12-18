@@ -48,7 +48,7 @@ const tool: ToolNode = {
     result: { stdout: "alpha needle beta", stderr: "", exitCode: 0 },
 };
 
-function mount(node: DocumentNode) {
+function mount(node: DocumentNode, currentOffset = 0) {
     const state = (): DocumentState =>
         ({
             collapsedNodes: new Set(),
@@ -58,12 +58,14 @@ function mount(node: DocumentNode) {
             selectedNode: null,
         }) as unknown as DocumentState;
     const [docState, setDocState] = createSignal(state());
+    const [offset, setOffset] = createSignal(currentOffset);
     const reports: Array<[string, boolean]> = [];
     const paint: SearchPaint = {
         matches: () => new Set(["t1"]),
         searched: () => "needle",
         dim: () => false,
         currentId: () => "t1",
+        currentOffset: offset,
         reportUnseen: (id, unseen) => reports.push([id, unseen]),
     };
     const onTogglePin = (id: string) =>
@@ -83,7 +85,7 @@ function mount(node: DocumentNode) {
             />
         </SearchPaintContext.Provider>
     ));
-    return { utils, docState, reports };
+    return { utils, docState, reports, setOffset };
 }
 
 describe("a match in a tool's output", () => {
@@ -97,6 +99,31 @@ describe("a match in a tool's output", () => {
         const panel = m.utils.container.querySelector(".agent-tool-panel");
         expect(panel?.classList.contains("agent-tool-panel--flow")).toBe(true);
         expect(m.utils.container.querySelector(".agent-tool-overlay")?.textContent).toContain("alpha needle beta");
+        expect(m.reports.at(-1)).toEqual(["t1", false]);
+    });
+
+    it("leaves the row shut when the first occurrence is already in its header", () => {
+        const inHeader: ToolNode = {
+            ...tool,
+            params: { command: "echo needle" },
+            result: { stdout: "output needle", stderr: "", exitCode: 0 },
+        };
+        const m = mount(inHeader, 0);
+        flush();
+        expect(m.docState().pinnedNodes.has("t1")).toBe(false);
+        expect(m.reports.at(-1)).toEqual(["t1", false]);
+    });
+
+    it("opens the row for the second occurrence, which lives in the shut output", () => {
+        const inHeader: ToolNode = {
+            ...tool,
+            params: { command: "echo needle" },
+            result: { stdout: "output needle", stderr: "", exitCode: 0 },
+        };
+        const m = mount(inHeader, 1);
+        flush();
+        expect(m.docState().pinnedNodes.has("t1")).toBe(true);
+        expect(m.utils.container.querySelector(".agent-tool-overlay")?.textContent).toContain("output needle");
         expect(m.reports.at(-1)).toEqual(["t1", false]);
     });
 });

@@ -17,8 +17,8 @@ export interface SearchRevealOptions {
     shown: () => DocumentNode[];
     /** Change the pane's pinned set (a hidden run is open while its id is in it). */
     setPins: (update: (pins: Set<string>) => Set<string>) => void;
-    /** The pane's own jump to a row. */
-    jumpTo: (nodeId: string) => void;
+    /** The pane's own jump to a row, with the occurrence's offset within it when the jump is for a search match. */
+    jumpTo: (nodeId: string, occurrence?: number) => void;
     /** Run a jump once the opened run's rows are laid out; the default waits two frames. */
     afterOpen?: (jump: () => void) => void;
 }
@@ -39,20 +39,22 @@ export function createSearchReveal(opts: SearchRevealOptions) {
             return next;
         });
     };
+    const jump = (nodeId: string, occurrence: number | undefined): void =>
+        occurrence === undefined ? opts.jumpTo(nodeId) : opts.jumpTo(nodeId, occurrence);
     return {
-        jumpTo(nodeId: string): void {
+        jumpTo(nodeId: string, occurrence?: number): void {
             const mine = ++latest;
             const holding = opts
                 .shown()
                 .find((n): n is HiddenRunNode => n.type === "hidden_run" && n.hiddenIds.includes(nodeId));
             closeOpened(holding && opened.has(holding.id) ? holding.id : null);
             const run = holding && !holding.open ? holding : undefined;
-            if (!run) return opts.jumpTo(nodeId);
+            if (!run) return jump(nodeId, occurrence);
             // The row has no place in the list until its run is open and laid out: a jump now would find none.
             opened.add(run.id);
             opts.setPins((pins) => new Set(pins).add(run.id));
             (opts.afterOpen ?? afterTwoFrames)(() => {
-                if (mine === latest) opts.jumpTo(nodeId);
+                if (mine === latest) jump(nodeId, occurrence);
             });
         },
         /** The search ended, or no match is current any more: close the runs it opened. */

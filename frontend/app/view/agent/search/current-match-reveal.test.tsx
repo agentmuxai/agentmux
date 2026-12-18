@@ -35,9 +35,17 @@ afterEach(() => {
 });
 
 /** A row whose body is drawn only while it is open; canOpen is whether it has a body to open. */
-function mountRow(opts: { canOpen: boolean; body: string; startsOpen?: boolean; current?: string }) {
+function mountRow(opts: {
+    canOpen: boolean;
+    body: string;
+    startsOpen?: boolean;
+    current?: string;
+    offset?: number;
+    header?: string;
+}) {
     const [searched, setSearched] = createSignal("needle");
     const [currentId, setCurrentId] = createSignal<string | null>(opts.current ?? "row");
+    const [currentOffset, setCurrentOffset] = createSignal(opts.offset ?? 0);
     const [open, setOpen] = createSignal(opts.startsOpen ?? false);
     const reports: Array<[string, boolean]> = [];
     const toggle = vi.fn(() => setOpen((o) => !o));
@@ -46,6 +54,7 @@ function mountRow(opts: { canOpen: boolean; body: string; startsOpen?: boolean; 
         searched,
         dim: () => false,
         currentId,
+        currentOffset,
         reportUnseen: (id, unseen) => reports.push([id, unseen]),
     };
     function Row() {
@@ -53,13 +62,13 @@ function mountRow(opts: { canOpen: boolean; body: string; startsOpen?: boolean; 
         createCurrentMatchReveal(() => root, paint, () => "row", { canOpen: () => opts.canOpen, isOpen: open, toggle });
         return (
             <div ref={root}>
-                header {open() ? opts.body : ""}
+                {opts.header ?? "header"} {open() ? opts.body : ""}
             </div>
         );
     }
     render(() => <Row />);
     flush();
-    return { reports, toggle, open, setCurrentId, setSearched };
+    return { reports, toggle, open, setCurrentId, setSearched, setCurrentOffset };
 }
 
 describe("the current match", () => {
@@ -96,5 +105,29 @@ describe("the current match", () => {
         const row = mountRow({ canOpen: true, body: "a needle here", current: "other" });
         expect(row.toggle).not.toHaveBeenCalled();
         expect(row.reports).toEqual([]);
+    });
+
+    it("leaves a row shut when the visible text already shows the current occurrence", () => {
+        const row = mountRow({ canOpen: true, header: "a needle header", body: "needle body", offset: 0 });
+        expect(row.toggle).not.toHaveBeenCalled();
+        expect(row.reports.at(-1)).toEqual(["row", false]);
+    });
+
+    it("opens a row for an occurrence past the visible text, and keeps it open for the next one in the same row", () => {
+        const row = mountRow({ canOpen: true, header: "a needle header", body: "needle body", offset: 1 });
+        expect(row.toggle).toHaveBeenCalledTimes(1);
+        expect(row.open()).toBe(true);
+        expect(row.reports.at(-1)).toEqual(["row", false]);
+        // There are two rendered occurrences and the search is on the third: the open row cannot show it.
+        row.setCurrentOffset(2);
+        flush();
+        expect(row.toggle).toHaveBeenCalledTimes(1);
+        expect(row.open()).toBe(true);
+        expect(row.reports.at(-1)).toEqual(["row", true]);
+        // Moving to another row folds it back.
+        row.setCurrentId("other");
+        flush();
+        expect(row.toggle).toHaveBeenCalledTimes(2);
+        expect(row.open()).toBe(false);
     });
 });

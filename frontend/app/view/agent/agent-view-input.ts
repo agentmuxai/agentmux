@@ -59,7 +59,7 @@ export function usePaneInput(p: { found: PaneFoundation; model: AgentViewModel; 
         document: paneModel.document,
         restoring: () => historyRestoring(model.blockId),
         // A match inside a message only the Messages panel holds opens it there: the conversation has no row for it.
-        jumpTo: (id) => void (showInPanelIfHeld(model.blockId, paneModel.document(), id) || reveal.jumpTo(id)),
+        jumpTo: (id, occurrence) => void (showInPanelIfHeld(model.blockId, paneModel.document(), id) || reveal.jumpTo(id, occurrence)),
         onClose: () => {
             reveal.release();
             restoreFocusToComposer(model.blockId);
