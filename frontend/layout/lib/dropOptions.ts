@@ -54,7 +54,7 @@ export interface DropOption {
     future?: FutureLayout;
 }
 
-export function centerOf(subject: DropSubject): "swap" | "join" | "none" {
+function centerOf(subject: DropSubject): "swap" | "join" | "none" {
     return subject.center ?? (subject.pill ? "join" : subject.foreignNode ? "none" : "swap");
 }
 
@@ -174,7 +174,7 @@ const WIDE_ORDER: DropDirection[] = [DropDirection.WideTop, DropDirection.WideCe
 const TALL_ORDER: DropDirection[] = [DropDirection.WideLeft, DropDirection.WideRight];
 
 /** The edge of the layout a wide or tall drop puts its band or column at. */
-export const edgeOfDirection = edgeOfWideDirection;
+const edgeOfDirection = edgeOfWideDirection;
 
 /** Sides first, then the middle, then the drops beside the pane's whole group: the first of two alike is kept. */
 const ORDER: DropDirection[] = [

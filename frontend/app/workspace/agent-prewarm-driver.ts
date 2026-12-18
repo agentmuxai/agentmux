@@ -16,10 +16,10 @@ import { getSettingsKeyAtom } from "@/store/global";
 import { createEffect, createRoot, on } from "solid-js";
 
 /** How long after the last keystroke, click or scroll the window counts as idle. */
-export const PREWARM_QUIET_MS = 2000;
+const PREWARM_QUIET_MS = 2000;
 const TICK_MS = 3000;
 /** A draw on intent starts no pane within this long of a keystroke: typing in the displayed tab must not stall. */
-export const INTENT_KEY_QUIET_MS = 500;
+const INTENT_KEY_QUIET_MS = 500;
 
 let lastInputAt = performance.now();
 let lastKeyAt = Number.NEGATIVE_INFINITY;

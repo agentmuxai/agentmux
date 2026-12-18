@@ -12,7 +12,7 @@ import { DropDirection, FlexDirection, type LayoutNode } from "./types";
  * that sibling (`resolveRowSlipTargets`), whatever the Row's own direction. Undefined for any other
  * pane, whose chips lie along the parent's axis.
  */
-export function slipStack(parent: LayoutNode, nodeId: string): LayoutNode[] | undefined {
+function slipStack(parent: LayoutNode, nodeId: string): LayoutNode[] | undefined {
     if (parent.flexDirection !== FlexDirection.Row || !parent.children?.length) return undefined;
     const targets = resolveRowSlipTargets(parent.children);
     const dock = targets.get(nodeId);

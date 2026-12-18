@@ -31,10 +31,10 @@ export interface GithubPreset {
     hint: string;
 }
 
-export const GITHUB_API = "https://api.github.com";
+const GITHUB_API = "https://api.github.com";
 
 /** The headers every GitHub preset sends. GitHub refuses a request with no User-Agent. */
-export const GITHUB_HEADERS: Record<string, string> = {
+const GITHUB_HEADERS: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
     "User-Agent": "AgentMux-Drone",

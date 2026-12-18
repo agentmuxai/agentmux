@@ -26,7 +26,7 @@ export interface FrameScheduler {
     cancel(handle: unknown): void;
 }
 
-export const browserFrames: FrameScheduler = {
+const browserFrames: FrameScheduler = {
     request: (run) => requestAnimationFrame(() => run()),
     cancel: (handle) => cancelAnimationFrame(handle as number),
 };

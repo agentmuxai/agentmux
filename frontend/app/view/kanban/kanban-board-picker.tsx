@@ -40,7 +40,7 @@ function boardEntry(b: KanbanBoardInfo, selected: string, needs: number, onSelec
 }
 
 /** The menu's rows: the boards, then the board actions, then the archived group. */
-export function pickerEntries(s: KanbanSectionState): MenuEntry[] {
+function pickerEntries(s: KanbanSectionState): MenuEntry[] {
     const live = s.boards().filter((b) => !b.archived);
     const archived = s.boards().filter((b) => b.archived);
     const entries: MenuEntry[] = live.map((b) => boardEntry(b, s.selectedSlug(), s.needsOn()[b.slug] ?? 0, () => s.selectBoard(b.slug)));

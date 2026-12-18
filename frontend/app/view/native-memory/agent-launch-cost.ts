@@ -18,7 +18,7 @@ import { formatCompactNumber } from "@/util/format-count";
 import { shareLabel } from "./memory-tokens";
 
 /** The bar's groups, in launch order. */
-export const LAUNCH_GROUPS: { key: string; label: string; kinds: string[] }[] = [
+const LAUNCH_GROUPS: { key: string; label: string; kinds: string[] }[] = [
     { key: "operator", get label() { return t("globalMemory.strip.operatorConfig"); }, kinds: ["operator_config"] },
     { key: "workspace", get label() { return t("globalMemory.strip.workspace"); }, kinds: ["workspace_global"] },
     { key: "bundles", get label() { return t("deeplinks.places.memory.bundles"); }, kinds: ["bundle"] },

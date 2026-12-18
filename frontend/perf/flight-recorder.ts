@@ -57,8 +57,8 @@ export interface HostSample {
 }
 
 /** A host CPU this high, or an IPC leg this long (ms), puts the stall on the host side rather than the page. */
-export const HOST_BUSY_CPU = 90;
-export const IPC_WAIT_MS = 100;
+const HOST_BUSY_CPU = 90;
+const IPC_WAIT_MS = 100;
 
 export interface FlightRecorder {
     /** A long animation frame was seen. */

@@ -336,7 +336,7 @@ function whenFramesFlow(fn: () => void): () => void {
 }
 
 /** Open `pass` on `model`'s layout, in place of one that is open. Call it in the batch that writes the new rects. */
-export function openSettlingPass(model: LayoutModel, pass: SettlingPass): void {
+function openSettlingPass(model: LayoutModel, pass: SettlingPass): void {
     const state = states.get(model);
     if (!state) return;
     state.cancel?.();
@@ -355,7 +355,7 @@ export function openSettlingPass(model: LayoutModel, pass: SettlingPass): void {
 }
 
 /** End the pass open on `model`'s layout: every tile takes its own rect at once. */
-export function closeSettlingPass(model: LayoutModel): void {
+function closeSettlingPass(model: LayoutModel): void {
     const state = states.get(model);
     if (!state) return;
     state.cancel?.();

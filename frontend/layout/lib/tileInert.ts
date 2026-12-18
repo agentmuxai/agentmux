@@ -16,7 +16,7 @@ import { afterPaint } from "@/perf/instant-path";
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 
 /** How long to wait for a frame before taking the next tile anyway (a hidden window draws none). */
-export const INERT_FRAME_FALLBACK_MS = 100;
+const INERT_FRAME_FALLBACK_MS = 100;
 
 interface Turn {
     apply: () => void;

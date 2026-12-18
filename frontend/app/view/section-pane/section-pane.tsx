@@ -61,7 +61,7 @@ export function sectionPaneSpec<Id extends string>(
 }
 
 /** The spec's sections as the pane's manifest declares them (`PaneTabManifest.sections`). */
-export function sectionsOfSpec<Id extends string>(spec: SectionPaneSpec<Id>): PaneSections<Id> {
+function sectionsOfSpec<Id extends string>(spec: SectionPaneSpec<Id>): PaneSections<Id> {
     return {
         default: spec.defaultSection,
         items: spec.sections.map(sectionWords),

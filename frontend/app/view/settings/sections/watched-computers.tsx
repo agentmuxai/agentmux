@@ -33,7 +33,7 @@ const srvApi: WatchedComputersApi = {
 };
 
 /** The list of watched computers, loaded once and again after each forget. */
-export function createWatchedComputers(api: WatchedComputersApi = srvApi) {
+function createWatchedComputers(api: WatchedComputersApi = srvApi) {
     // A store, reconciled by id: a read that finds the same computers keeps their rows, and the Forget button a
     // keyboard user is on, instead of making new ones every few seconds.
     const [held, setHeld] = createStore<{ list: RemoteComputerInfo[] | null }>({ list: null });

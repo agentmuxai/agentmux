@@ -14,13 +14,13 @@ import type { FlowNode } from "./drone-types";
 type Item = { label: string; value: string };
 
 /** The `show` list as the lines the person edits. */
-export function showToText(show: unknown): string {
+function showToText(show: unknown): string {
     if (!Array.isArray(show)) return "";
     return (show as Item[]).map((i) => `${i.label ?? ""} | ${i.value ?? ""}`).join("\n");
 }
 
 /** The lines the person typed, as the `show` list: text before the first `|` is the label. */
-export function textToShow(text: string): Item[] {
+function textToShow(text: string): Item[] {
     return text
         .split("\n")
         .filter((line) => line.trim() !== "")

@@ -30,7 +30,7 @@ let stopWindowWatch: (() => void) | undefined;
  * as pragmatic-dnd reads it; a `dragenter` from nowhere is it coming back. A `dragend` with no drop effect may
  * be Escape: then nothing is torn off. It ends with its own `dragend`, since the source's release comes first.
  */
-export function watchWindowExit(model: LayoutModel, nodeId: string): () => void {
+function watchWindowExit(model: LayoutModel, nodeId: string): () => void {
     const stop = watchDragWindowExit({
         left: () => leaveWindow(model, nodeId),
         entered: () => returnToWindow(model),

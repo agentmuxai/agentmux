@@ -14,7 +14,7 @@ import { principalKeyOf, type ChatConversation, type ChatMessage, type ChatReact
 import { chatSelf, deleteMessage, jumpToMessage, messagesOf, setReaction, type SendResult } from "./chat-store";
 
 /** The emoji one click away; any other can be typed beside them. */
-export const QUICK_EMOJI = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as const;
+const QUICK_EMOJI = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as const;
 
 /** The first line of a message, for a quote or the composer's banner. */
 export function snippetOf(message: ChatMessage): string {

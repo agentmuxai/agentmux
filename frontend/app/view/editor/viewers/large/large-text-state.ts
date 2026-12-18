@@ -133,7 +133,7 @@ function createLineFeed(props: LargeTextProps) {
  * The match to show in the drawn line `line` (1-based): the current one, else the first marked; null while that line
  * is not drawn (not another line's match).
  */
-export function hitInLine(grid: HTMLElement | undefined, line: number): Element | null {
+function hitInLine(grid: HTMLElement | undefined, line: number): Element | null {
     const row = grid?.querySelector(`.large-text-line[data-line="${line}"]`);
     return row?.querySelector(".large-text-hit-current") ?? row?.querySelector(".large-text-hit") ?? null;
 }

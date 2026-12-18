@@ -23,7 +23,7 @@ import { describePane } from "./slow-interactions";
 
 const PERF_LOG_PREFIX = "[perf]";
 /** The thresholds a frame gap is counted over: one missed frame at 60 Hz, two, three. */
-export const FRAME_STEPS_MS = [17, 33, 50] as const;
+const FRAME_STEPS_MS = [17, 33, 50] as const;
 /** Animation frames are stamped at the display's refresh; a 60 Hz gap of 16.67 ms must not count as over 17. */
 const TOLERANCE_MS = 0.7;
 /** Frames keep being sampled this long after the last input event. */
@@ -31,7 +31,7 @@ export const ACTIVE_MS = 400;
 /** A pointer button held this long is taken as released without our hearing of it (the page lost the pointer). */
 export const POINTER_HOLD_MAX_MS = 30_000;
 /** One line per pane is written this often. */
-export const LOG_EVERY_MS = 300_000;
+const LOG_EVERY_MS = 300_000;
 /** At most this many panes are counted separately in a period; the rest are counted together as `block=- view=-`. */
 export const MAX_PANES = 4;
 const OTHER = "block=- view=-";

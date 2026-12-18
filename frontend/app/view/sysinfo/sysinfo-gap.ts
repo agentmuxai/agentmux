@@ -18,7 +18,7 @@ import type { DataItem } from "./sysinfo-types";
 export const SAMPLE_WINDOW_KEY = "sample:window_ms";
 
 /** Set on the row `gapBetween` adds to draw a step: not a sample, so a merge and the window figures skip it. */
-export const STEP_KEY = "step";
+const STEP_KEY = "step";
 
 /** Whether `row` is a step row, not a sample srv took. */
 export const isStepRow = (row: DataItem): boolean => row[STEP_KEY] === 1;

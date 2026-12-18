@@ -104,7 +104,7 @@ function IssueList(p: { issues: KeybindingIssue[]; edit: KeyboardEdit }): JSX.El
 }
 
 /** One command: what it does, its keys, whether they are the person's, and the buttons that act on it. */
-export function CommandLine(p: { c: () => CommandBindings; edit: KeyboardEdit; nested?: boolean }): JSX.Element {
+function CommandLine(p: { c: () => CommandBindings; edit: KeyboardEdit; nested?: boolean }): JSX.Element {
     const { c, edit } = p;
     let rowEl: HTMLLIElement | undefined;
     const [recording, setRecording] = createSignal(false);
@@ -170,7 +170,7 @@ export function CommandLine(p: { c: () => CommandBindings; edit: KeyboardEdit; n
 }
 
 /** Commands that share a help line ("Go to tab 1–8"): one line that opens into its members. */
-export function GroupLine(p: { row: () => ShortcutRow; edit: KeyboardEdit }): JSX.Element {
+function GroupLine(p: { row: () => ShortcutRow; edit: KeyboardEdit }): JSX.Element {
     const [open, setOpen] = createSignal(false);
     const changed = () => p.row().commands.filter((c) => c.changed).length;
     const commandIds = createMemo(() => p.row().commands.map((c) => c.command));

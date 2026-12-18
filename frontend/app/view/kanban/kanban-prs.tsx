@@ -36,7 +36,7 @@ export function prStateWords(p: KanbanCardPr): string {
 }
 
 /** A pull request's name: "owner/name#12". */
-export const prName = (p: KanbanCardPr): string => `${p.repo}#${p.number}`;
+const prName = (p: KanbanCardPr): string => `${p.repo}#${p.number}`;
 
 export interface PrChipView {
     label: string;
@@ -84,7 +84,7 @@ export interface PrFlowView {
 }
 
 /** Why a pull request waits, in a sentence (the badge's tooltip). */
-export function whyWords(why: string | undefined): string {
+function whyWords(why: string | undefined): string {
     switch (why) {
         case "changes_requested":
             return tr("kanban.why.changesRequested");
@@ -127,7 +127,7 @@ function badgeOf(wait: KanbanWaitsOn | undefined, why: string | undefined): { wo
 }
 
 /** The verdict and checks chips of one pull request; none for what srv was not told. */
-export function flowChips(p: KanbanCardPr): FlowChip[] {
+function flowChips(p: KanbanCardPr): FlowChip[] {
     const chips: FlowChip[] = [];
     const stale = (p.verdicts ?? []).some((v) => v.stale);
     if (p.review === "approved") chips.push({ word: tr("kanban.flow.approved"), icon: "check", tone: "ok" });

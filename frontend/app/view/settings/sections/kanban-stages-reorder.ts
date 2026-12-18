@@ -7,7 +7,7 @@
 
 import { createSignal } from "solid-js";
 
-export const STAGE_MIME = "application/x-agentmux-kanban-stage";
+const STAGE_MIME = "application/x-agentmux-kanban-stage";
 
 /** What a row needs to take part in a reorder drag; the grip takes `onDragStart` and `onDragEnd`, the row the rest. */
 export interface StageReorder {
