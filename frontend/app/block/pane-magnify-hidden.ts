@@ -17,27 +17,17 @@
  * panes the "all panes" consumers see). This one says only "a sibling is maximized".
  */
 
-import { createSignal, type Accessor } from "solid-js";
+import type { Accessor } from "solid-js";
+import { createPaneFlag } from "./pane-flag";
 
-const signals = new Map<string, [Accessor<boolean>, (v: boolean) => void]>();
-
-function signalFor(blockId: string): [Accessor<boolean>, (v: boolean) => void] {
-    let sig = signals.get(blockId);
-    if (!sig) {
-        sig = createSignal<boolean>(false);
-        signals.set(blockId, sig);
-    }
-    return sig;
-}
+const flag = createPaneFlag();
 
 /** Reactive: false for a block never marked, and for a pane in a tab where nothing is maximized. */
 export function isBlockMagnifyHidden(blockId: string): Accessor<boolean> {
-    return signalFor(blockId)[0];
+    return flag.get(blockId);
 }
 
 /** Called as the tab's maximized pane changes, and with false when a member leaves the stack. */
 export function setBlockMagnifyHidden(blockId: string, hidden: boolean): void {
-    // Nothing to record for a block that was never hidden.
-    if (!hidden && !signals.has(blockId)) return;
-    signalFor(blockId)[1](hidden);
+    flag.set(blockId, hidden);
 }

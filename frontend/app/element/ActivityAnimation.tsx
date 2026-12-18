@@ -8,12 +8,13 @@
 // the tooltip reads the bucket and how long it has run ("Building, 4m 12s").
 // SPEC_LONG_RUNNING_ACTIVITY_ANIMATIONS_2026_11_02.md §3.
 
-import { createEffect, on, onCleanup, untrack, type JSX } from "solid-js";
+import { untrack, type JSX } from "solid-js";
 
 import { shouldReduceMotion } from "@/app/motion/motion";
 import { formatDurationShort } from "@/util/format-time";
 import { bucketFrame, bucketTooltip, type Bucket } from "./activity-bucket";
-import { currentTick, subscribeFrames } from "./shared-ticker";
+import { currentTick } from "./shared-ticker";
+import { useTickerGlyph } from "./ticker-glyph";
 import { Tooltip } from "./tooltip";
 import "./ActivityAnimation.scss";
 
@@ -23,38 +24,7 @@ export function ActivityAnimation(props: { bucket: Bucket; since?: number; class
     let el: HTMLSpanElement | undefined;
     const reducedMotion = () => shouldReduceMotion("status");
     const glyph = (tick: number) => (reducedMotion() ? props.bucket.still : bucketFrame(props.bucket, tick));
-    let stop: (() => void) | undefined;
-    const follow = (on: boolean) => {
-        stop?.();
-        stop = on
-            ? subscribeFrames((tick) => {
-                  if (el) el.textContent = glyph(tick);
-              })
-            : undefined;
-    };
-    // Following starts here, not in an effect: an effect queued in a flush that throws never runs.
-    follow(!untrack(reducedMotion));
-    createEffect(
-        on(
-            reducedMotion,
-            (reduced) => {
-                follow(!reduced);
-                if (el) el.textContent = glyph(currentTick());
-            },
-            { defer: true }
-        )
-    );
-    // A new bucket shows its own glyph at once: with motion off nothing else would redraw the still one.
-    createEffect(
-        on(
-            () => props.bucket,
-            () => {
-                if (el) el.textContent = glyph(currentTick());
-            },
-            { defer: true }
-        )
-    );
-    onCleanup(() => stop?.());
+    useTickerGlyph(() => el, glyph, () => props.bucket);
     return (
         <Tooltip
             disable={props.since == null}

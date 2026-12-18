@@ -12,10 +12,11 @@
 // Every animation on screen shares one timer and one tick (shared-ticker.ts).
 // SPEC_AGENT_TURN_MODEL_AND_LIVE_STATUS_2026_10_08.md §6.10.
 
-import { createEffect, on, onCleanup, untrack, type JSX } from "solid-js";
+import { untrack, type JSX } from "solid-js";
 
 import { shouldReduceMotion } from "@/app/motion/motion";
-import { currentTick, subscribeFrames, TICKER_MS } from "./shared-ticker";
+import { currentTick, TICKER_MS } from "./shared-ticker";
+import { useTickerGlyph } from "./ticker-glyph";
 
 export const SPINNER_FRAMES = ["|", "/", "-", "\\"] as const;
 export const SPINNER_FRAME_MS = TICKER_MS;
@@ -26,28 +27,7 @@ export function AsciiSpinner(props: { class?: string }): JSX.Element {
     let el: HTMLSpanElement | undefined;
     const reducedMotion = () => shouldReduceMotion("status");
     const glyph = (tick: number) => (reducedMotion() ? SPINNER_STILL : SPINNER_FRAMES[tick % SPINNER_FRAMES.length]);
-    let stop: (() => void) | undefined;
-    const follow = (on: boolean) => {
-        stop?.();
-        stop = on
-            ? subscribeFrames((tick) => {
-                  if (el) el.textContent = glyph(tick);
-              })
-            : undefined;
-    };
-    // Following starts here, not in an effect: an effect queued in a flush that throws never runs.
-    follow(!untrack(reducedMotion));
-    createEffect(
-        on(
-            reducedMotion,
-            (reduced) => {
-                follow(!reduced);
-                if (el) el.textContent = glyph(currentTick());
-            },
-            { defer: true }
-        )
-    );
-    onCleanup(() => stop?.());
+    useTickerGlyph(() => el, glyph);
     return (
         <span ref={el} class={props.class ?? "agent-spinner-ascii"} aria-hidden="true">
             {untrack(() => glyph(currentTick()))}
