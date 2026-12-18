@@ -77,7 +77,7 @@ export function serviceOffered(info: ServiceInfo, clientMode: string | undefined
     return offered.includes(info.service);
 }
 
-export interface ClientOffer {
+interface ClientOffer {
     /** The services AgentMux's own Google client offers in this build, or null when srv doesn't say. */
     offered: string[] | null;
     /** Gmail for early users, on a client of its own; null when srv doesn't say. */

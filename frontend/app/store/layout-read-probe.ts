@@ -160,7 +160,7 @@ export function createLayoutReadProbe(clock: Clock = realClock) {
     };
 }
 
-export type LayoutReadProbe = ReturnType<typeof createLayoutReadProbe>;
+type LayoutReadProbe = ReturnType<typeof createLayoutReadProbe>;
 
 export const layoutReadProbe = createLayoutReadProbe();
 

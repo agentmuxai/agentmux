@@ -643,7 +643,7 @@ export interface LayoutSlot {
 }
 
 /** The strip's rows, and whether the CPU and memory readout shares the single row's line. */
-export interface ComposerLayout {
+interface ComposerLayout {
     rows: ComposerRow[];
     statsInline: boolean;
 }

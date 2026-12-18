@@ -11,7 +11,7 @@
 
 import { createSignal } from "solid-js";
 
-export interface MessagesUnread {
+interface MessagesUnread {
     unread: number;
     /** Something waits on the person (a sensitive jekt that needs their word). */
     needsYou: boolean;

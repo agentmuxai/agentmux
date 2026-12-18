@@ -33,7 +33,7 @@ export const RETURN_MS = 5000;
 /** How long the toast stays for a request that is new; the status bar's entry keeps the row after it. */
 export const TOAST_LIFETIME_MS = 10_000;
 
-export interface AttentionToastDeps {
+interface AttentionToastDeps {
     items: () => AttentionItem[];
     /** The setting `notify:waiting:toast` (default on). */
     enabled: () => boolean;

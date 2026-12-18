@@ -52,7 +52,7 @@ export function outcomeBlockId(outcome: RevealOutcome): string | undefined {
 }
 
 /** What the host said about raising the window that holds a pane (`getApi().focusWindow`). */
-export type RaiseVerdict = "verified" | "refused" | "unknown";
+type RaiseVerdict = "verified" | "refused" | "unknown";
 
 /**
  * `verified`: the window was raised and is the foreground one when read back. `refused`: the host

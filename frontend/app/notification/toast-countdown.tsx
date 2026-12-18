@@ -10,7 +10,7 @@
 import { t } from "@/app/i18n/i18n";
 import { createSignal, onCleanup, type JSX } from "solid-js";
 
-export type ToastCountdown = {
+type ToastCountdown = {
     /** Whole seconds left. */
     seconds: () => number;
     held: () => boolean;

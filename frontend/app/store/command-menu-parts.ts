@@ -9,7 +9,7 @@
 import { shortcutFor } from "@/app/keybindings";
 import { commandRegistry } from "@/app/store/command-registry";
 
-export interface CommandMenuParts {
+interface CommandMenuParts {
     label: string;
     /** The key in this platform's notation; "" when the command has none. Read when asked, from the shortcut table. */
     readonly shortcut: string;

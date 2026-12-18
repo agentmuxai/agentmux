@@ -254,4 +254,4 @@ export function createConnPicker(props: ConnModalProps) {
     return { ...data, changeConnection, suggestions, handleTypeAheadKeyDown };
 }
 
-export type ConnPickerState = ReturnType<typeof createConnPicker>;
+type ConnPickerState = ReturnType<typeof createConnPicker>;

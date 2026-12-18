@@ -168,7 +168,7 @@ const releaseListeners = new Set<() => void>();
 const keyOverlays = new Set<number>();
 // Ids (in `overlayRects`) of overlays registered with `{ passive: true }`: a toast.
 const passiveOverlays = new Set<number>();
-export interface PaneOverlayOptions {
+interface PaneOverlayOptions {
     /** The overlay takes the keyboard while open (Escape closes it, arrows move in it). */
     keys?: boolean;
     /**

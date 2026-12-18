@@ -13,7 +13,7 @@
  *  turn ends without reporting. */
 export const COMPACT_START_MS = 2 * 60 * 1000;
 
-export interface CompactThenSwitchDeps {
+interface CompactThenSwitchDeps {
     /** Starts `/compact` in the pane. */
     compact: () => Promise<void> | void;
     /** The pane's last compaction boundary (ms), or null: it moves forward when a compaction finishes. */

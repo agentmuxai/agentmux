@@ -6,7 +6,7 @@
 import { isMacOS, isWindows } from "@/util/platformutil";
 
 /** What the thing shown is: a file is selected in its folder, a folder is opened. */
-export type RevealKind = "file" | "folder";
+type RevealKind = "file" | "folder";
 
 /**
  * What the action says: the platform's own file manager by name. Linux file managers can reliably open the

@@ -211,7 +211,7 @@ export function storeStandingLine(offer: StoreOffer | null, checked: string | nu
 }
 
 /** What the Store's last install left (host: store_restart): the app came back `updated`, or `stayed` on the version it was closed on. */
-export type StoreCameBack = { state: "none" | "updated" | "stayed"; from: string; target: string; reopen_failed?: boolean };
+type StoreCameBack = { state: "none" | "updated" | "stayed"; from: string; target: string; reopen_failed?: boolean };
 const [storeStayed, setStoreStayed] = createSignal<StoreCameBack | null>(null);
 export { storeStayed, setStoreStayed };
 
@@ -219,7 +219,7 @@ export { storeStayed, setStoreStayed };
  * What the Store reports while it downloads and installs (the host's `store-update-progress` event). `percent` is
  * null when the Store gave no numbers.
  */
-export type StoreProgress = { phase: "pending" | "downloading" | "installing" | "asking"; percent: number | null; doneBytes: number; totalBytes: number };
+type StoreProgress = { phase: "pending" | "downloading" | "installing" | "asking"; percent: number | null; doneBytes: number; totalBytes: number };
 const [storeProgress, setProgress] = createSignal<StoreProgress | null>(null);
 export { storeProgress };
 

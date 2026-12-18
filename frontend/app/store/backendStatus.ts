@@ -7,9 +7,9 @@
 
 import { createSignal } from "solid-js";
 
-export type BackendStatusState = "connecting" | "running" | "crashed";
+type BackendStatusState = "connecting" | "running" | "crashed";
 
-export interface BackendDeathInfo {
+interface BackendDeathInfo {
     code: number | null;
     signal: number | null;
     pid: number;

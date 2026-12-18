@@ -12,7 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import type { WaitingApp, WaitingPane } from "@/app/notification/waiting-for-you";
 import type { SummaryClick } from "./summary";
 
-export interface LedWait {
+interface LedWait {
     /** Unique among the waits. */
     key: string;
     /** Who asks: the agent's or pane's name, or "AgentMux" for a request with no pane. */

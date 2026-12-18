@@ -24,7 +24,7 @@ export function restartingLine(version: string | undefined, passwordAsked: boole
 /** Agents are named one by one up to this many; more are counted. */
 const NAMED_AT_MOST = 3;
 
-export interface UpdateWait {
+interface UpdateWait {
     /** Who the restart waits for, a sentence each. */
     lines: string[];
     /** What going ahead now cuts short. */

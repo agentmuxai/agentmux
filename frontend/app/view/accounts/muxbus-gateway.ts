@@ -11,7 +11,7 @@ import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
 import { t } from "@/app/i18n/i18n";
 
 /** What the status bar shows for the gateway, or null when there is nothing to say (production, nothing pending). */
-export interface GatewayNotice {
+interface GatewayNotice {
     label: string;
     tip: string;
     /** The setting is not a gateway, or names another one than the one in use: worth a look. */

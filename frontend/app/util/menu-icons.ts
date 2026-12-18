@@ -72,7 +72,7 @@ export const MENU_ICON = {
     more: "ellipsis",
 } as const;
 
-export type MenuIconName = (typeof MENU_ICON)[keyof typeof MENU_ICON];
+type MenuIconName = (typeof MENU_ICON)[keyof typeof MENU_ICON];
 
 /**
  * The class list of a menu row's leading icon: a fixed-width Font Awesome glyph in the shared

@@ -36,7 +36,7 @@ export interface PaneTabProgress {
 }
 
 /** What the rule reads: the controller's two turn fields and the block's meta. */
-export interface ProgressFacts {
+interface ProgressFacts {
     /** `is_agent_pane` of the block's controller status. False for a terminal pane. */
     isAgentPane: boolean;
     turnActive: boolean;

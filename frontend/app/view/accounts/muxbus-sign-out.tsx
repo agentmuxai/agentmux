@@ -17,7 +17,7 @@ import type { MuxBusController } from "./AgentMuxConnectPanel";
 import "./muxbus-sign-out.scss";
 import { t } from "@/app/i18n/i18n";
 
-export interface MuxBusSignOutButtonProps {
+interface MuxBusSignOutButtonProps {
     muxbus: MuxBusController;
     /** The button's text; "Sign out" by default. */
     label?: string;

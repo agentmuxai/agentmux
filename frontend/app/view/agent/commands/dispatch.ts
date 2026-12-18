@@ -34,7 +34,7 @@ import { parseSlashCommand } from "./parse";
 import type { SlashChoice, SlashCommand, SlashCommandContext, SlashResult } from "./types";
 import type { SlashCommandRegistry } from "./registry";
 
-export type DispatchOutcome =
+type DispatchOutcome =
     | { kind: "handled" } // command ran (ok or error) — do NOT fall through
     | { kind: "passthrough" }; // no matching command — caller sends as user message
 

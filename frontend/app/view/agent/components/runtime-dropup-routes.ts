@@ -67,7 +67,7 @@ export function parseDisclosureValue(value: string): string | null {
     return value.startsWith(MORE_PREFIX) && value.length > MORE_PREFIX.length ? value.slice(MORE_PREFIX.length) : null;
 }
 
-export interface PaneRouteModel {
+interface PaneRouteModel {
     route: string;
     route_label: string;
     model: string;

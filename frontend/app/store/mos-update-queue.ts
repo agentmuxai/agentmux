@@ -49,7 +49,7 @@ export const SLOW_SLICE_LOG_WINDOW_MS = 5_000;
 /** What one update is assumed to cost before any slice has been timed. */
 const INITIAL_UPDATE_MS = 1;
 
-export interface MuxUpdateQueueDeps {
+interface MuxUpdateQueueDeps {
     /** Applies updates in one reactive flush (`batch()` around `updateMuxObject`). */
     applyBatch(updates: MuxObjUpdate[]): void;
     /** The clock, in ms. */

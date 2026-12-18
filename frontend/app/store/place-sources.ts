@@ -9,7 +9,7 @@ import { untrack } from "solid-js";
 import { getObjectValue, makeORef } from "@/app/store/mos";
 import type { ViewPlace } from "./pane-history-core";
 
-export interface PlaceSource {
+interface PlaceSource {
     /** Where the view stands now. Cheap, and no layout read: it runs on every recorded step. */
     read(): ViewPlace | undefined;
     /** Put the view back at `place`, the way the view's own links reach it. False when that place is gone. */

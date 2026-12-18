@@ -78,7 +78,7 @@ const EVENT_SINGLETON_CLAIM = WpsEvent.SingletonClaim;
  * kind constant. (The original consumer, the bundle-manager modal, was
  * removed in #1789; no kind is defined today.)
  */
-export type SingletonKind = string;
+type SingletonKind = string;
 
 /**
  * Payload of an `EVENT_SINGLETON_CLAIM` MPS event. `data` on the wire.

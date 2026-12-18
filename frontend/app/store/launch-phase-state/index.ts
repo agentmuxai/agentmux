@@ -3,4 +3,4 @@
 
 export { createLaunchPhaseStore } from "./launch-phase-store";
 export type { LaunchPhaseStore } from "./launch-phase-store";
-export type { AuthStatus, LoginFailure, LoginVia, MountResult } from "./types";
+export type { AuthStatus, LoginVia, MountResult } from "./types";

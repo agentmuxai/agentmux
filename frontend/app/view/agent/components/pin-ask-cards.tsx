@@ -25,7 +25,7 @@ import type { PinAsk } from "@/types/rpc/PinAsk";
 import { createAskFeed, createCardAnswer } from "./ask-feed";
 import "./vault-request-card/vault-request-card.scss";
 
-export interface PinAskCardProps extends PaneRequestProps {
+interface PinAskCardProps extends PaneRequestProps {
     ask: PinAsk;
     answer: (allow: boolean) => Promise<void>;
 }

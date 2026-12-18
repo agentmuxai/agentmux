@@ -75,7 +75,7 @@ export function createLanFirewallSetup(status?: () => string | null | undefined)
     });
     return { busy, answer, run };
 }
-export type LanFirewallSetup = ReturnType<typeof createLanFirewallSetup>;
+type LanFirewallSetup = ReturnType<typeof createLanFirewallSetup>;
 
 /** The button, shown only for a verdict the setup can fix. */
 export function LanFirewallSetupButton(props: { status: string | null | undefined; setup: LanFirewallSetup }): JSX.Element {

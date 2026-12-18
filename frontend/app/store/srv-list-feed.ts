@@ -10,7 +10,7 @@
  * widget-install requests). It is here once.
  */
 
-export interface SrvListFeed<A> {
+interface SrvListFeed<A> {
     /** The feed's name in the log line of a failed first fetch ("pin asks"). */
     name: string;
     /** Subscribes to srv's event; `onAnswer` is given each one's payload. */

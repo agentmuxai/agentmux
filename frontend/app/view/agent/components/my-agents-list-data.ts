@@ -23,7 +23,7 @@ import { compareRows } from "./my-agents-list-text";
 const SEARCH_LIMIT = 100;
 
 /** The parts of the list's props that decide what is fetched and shown. */
-export interface MyAgentsDataOptions {
+interface MyAgentsDataOptions {
     identityId?: Accessor<string | null | undefined>;
     limit?: number;
     nameFilter?: Accessor<string | null | undefined>;

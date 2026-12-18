@@ -13,7 +13,7 @@ import { Tag } from "../../../element/ui/Tag";
 import { PRIVACY_SUBJECTS } from "../../settings/sections/privacy-settings";
 import { agentPrivacy, routeLevel } from "../privacy-level";
 
-export interface PrivacyChipProps {
+interface PrivacyChipProps {
     /** The agent's provider id (`claude`, `dsh`, ...). */
     provider: string | undefined;
     /** The pane's block meta, whose `agent:route_model` names the route the agent runs on. */

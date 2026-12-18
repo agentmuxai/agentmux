@@ -10,11 +10,7 @@ export { installSoundService } from "./sound-service";
 export {
     notify,
     subscribeSoundEvents,
-    type SoundEvent,
 } from "./sound-events";
 export {
     SOUNDS,
-    type SoundId,
-    type SoundDef,
-    type SoundCategory,
 } from "./sounds";

@@ -43,7 +43,7 @@
  * assertable — same reasoning as `view/agent/failure/synthetic-row.ts`.
  */
 
-export interface ActiveTabDisplayInput {
+interface ActiveTabDisplayInput {
     /** The workspace's committed `activetabid` — backend-authoritative. */
     realActiveTabId: string;
     /** Every tab id the workspace still has, in strip order (pinned first). */
@@ -117,7 +117,7 @@ export function resolveDisplayActiveTabId(input: ActiveTabDisplayInput): string 
  * across a completed `setActive`) or observes a NEW intent, which only a
  * fresh user click can produce.
  */
-export interface TabSelectionDeps {
+interface TabSelectionDeps {
     /** The newest tab the user clicked; null once nothing is pending. */
     latestIntent: () => string | null;
     /** The workspace's committed `activetabid`, re-read each iteration. */

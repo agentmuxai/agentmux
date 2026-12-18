@@ -45,14 +45,14 @@
  * docs/reports/REPORT_TOOL_HOVER_PANEL_SIZE_AND_PLACEMENT_2026_10_02.md
  */
 
-export interface PeekRect {
+interface PeekRect {
     left: number;
     right: number;
     top: number;
     bottom: number;
 }
 
-export interface PeekVerticalBounds {
+interface PeekVerticalBounds {
     top: number;
     bottom: number;
 }
@@ -76,7 +76,7 @@ export const READABLE_WIDTH_CHARS = 120;
 
 // ── Horizontal ───────────────────────────────────────────────────────────────
 
-export interface PeekHorizontalInput {
+interface PeekHorizontalInput {
     row: PeekRect;
     viewport: { width: number; height: number };
     /** The panel's max-content width, with no width cap. */
@@ -173,7 +173,7 @@ export function computePeekHorizontal(input: PeekHorizontalInput): PeekHorizonta
 
 // ── Vertical ─────────────────────────────────────────────────────────────────
 
-export interface PeekVerticalInput {
+interface PeekVerticalInput {
     row: PeekRect;
     /** The pointer's Y, or null if it has not moved over the row yet. */
     mouseY: number | null;

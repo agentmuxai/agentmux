@@ -4,7 +4,7 @@
 import { openWrappers } from "@/app/deeplinks/open";
 
 /** A task as a person names it: its number, on `board` (a slug) or, with none, the default board's. */
-export interface TaskRef {
+interface TaskRef {
     number: number;
     board?: string;
 }

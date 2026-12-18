@@ -56,7 +56,7 @@ export const TAB_TONES: Record<Theme, { selected: OklchTone; unselected: OklchTo
 };
 
 /** What a window tab paints for a slot in a theme, as `#rrggbb`. */
-export interface TabPaint {
+interface TabPaint {
     unselected: string;
     unselectedHover: string;
     selected: string;

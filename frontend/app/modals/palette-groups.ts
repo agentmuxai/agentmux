@@ -111,7 +111,7 @@ function groupStartingAt(cmds: CommandEntry[], i: number, typing: boolean, recen
 }
 
 /** A run of rows the screen reader reads as one named group (R26). Typing, the list is one run with no name. */
-export interface PaletteSegment {
+interface PaletteSegment {
     label?: string;
     rows: PaletteRowModel[];
 }

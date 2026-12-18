@@ -120,7 +120,7 @@ export type FollowEffect =
     /** I4: one telemetry line. */
     | { type: "Transition"; from: FollowState; to: FollowState; cause: string; detail?: string };
 
-export interface FollowResult {
+interface FollowResult {
     state: FollowState;
     effects: FollowEffect[];
 }

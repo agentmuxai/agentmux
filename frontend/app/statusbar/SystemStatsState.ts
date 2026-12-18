@@ -33,7 +33,7 @@ export type SysStats = {
     pagefileSystemManaged: boolean | null;
 };
 
-export type SystemStatsState = ReturnType<typeof createSystemStats>;
+type SystemStatsState = ReturnType<typeof createSystemStats>;
 
 /** A system-info reading as the status bar shows it. */
 function sysStatsOf(vals: Record<string, number>): SysStats {

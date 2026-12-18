@@ -15,7 +15,7 @@ import { createSignal, type Accessor } from "solid-js";
 /** How often the list is read again, for a change the event stream missed. */
 const RECONCILE_EVERY_MS = 60_000;
 
-export interface ContainerStatusDeps {
+interface ContainerStatusDeps {
     /** `GET /api/v1/containers`. */
     read: () => Promise<ContainersList>;
     onContainer: (handler: (status: ContainerStatus) => void) => () => void;
