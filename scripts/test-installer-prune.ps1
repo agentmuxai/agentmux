@@ -10,7 +10,8 @@
     1. versions older than the previous one are removed (their .exe, .dll and srv .exe); the previous version, the
        version installed, a newer one and every other file stay; a file that is in use is skipped without failing setup;
     2. nothing outside runtime\ is touched (data, channels\...\versions\<v>), and the frontend of an earlier version goes;
-    3. a second setup, with nothing held open, removes the file that was skipped the first time.
+    3. a setup that aborts while installing the frontend leaves the old frontend in place;
+    4. a second setup, with nothing held open, removes the file that was skipped the first time.
   It touches nothing but its own temp folder and one HKCU uninstall key it removes again.
 
   Needs Inno Setup 6 (ISCC.exe). Run: pwsh scripts/test-installer-prune.ps1
@@ -78,7 +79,7 @@ function Build-Installer([string]$label) {
 }
 
 # Seeds a long-lived install folder: earlier versions' files, other files, data that is not runtime\, an old frontend.
-function Seed-Install([string]$label) {
+function Seed-Install([string]$label, [bool]$stale = $false) {
   $dir = Join-Path $work "install-$label"
   $runtime = Join-Path $dir 'runtime'
   New-Item -ItemType Directory -Force -Path $runtime | Out-Null
@@ -87,6 +88,12 @@ function Seed-Install([string]$label) {
   New-Item -ItemType Directory -Force -Path (Join-Path $runtime 'frontend\assets') | Out-Null
   Set-Content -Path (Join-Path $runtime 'frontend\index.html') -Value 'old'
   Set-Content -Path (Join-Path $runtime 'frontend\assets\index-OLDHASH.js') -Value 'old'
+  if ($stale) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $runtime 'frontend.next') | Out-Null
+    Set-Content -Path (Join-Path $runtime 'frontend.next\stale.txt') -Value 'stale'
+    New-Item -ItemType Directory -Force -Path (Join-Path $runtime 'frontend.old') | Out-Null
+    Set-Content -Path (Join-Path $runtime 'frontend.old\stale.txt') -Value 'stale'
+  }
   foreach ($f in $outside) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $dir $f)) | Out-Null
     Set-Content -Path (Join-Path $dir $f) -Value 'data'
@@ -109,17 +116,25 @@ function Run-Setup([string]$setup, [string]$dir, [string]$label, [bool]$lockOne)
 
 function Present([string]$dir, [string]$name) { Test-Path (Join-Path $dir "runtime\$name") }
 
+function Run-SetupExpectFailure([string]$setup, [string]$dir, [string]$label) {
+  $log = Join-Path $work "setup-$label.log"
+  $p = Start-Process -FilePath $setup -ArgumentList @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=$dir", "/LOG=$log") -Wait -PassThru
+  Check ($p.ExitCode -ne 0) "${label}: setup exits non-zero when the frontend cannot be installed (got $($p.ExitCode))"
+}
+
 # After any install: the earlier version's bundle is gone, this version's frontend is whole, and the other runtime files stay.
 function Check-Frontend([string]$dir, [string]$label) {
   Check (-not (Present $dir 'frontend\assets\index-OLDHASH.js')) "${label}: an earlier version's frontend bundle is removed"
   Check (Present $dir 'frontend\assets\index-NEWHASH.js') "${label}: this version's frontend bundle is installed"
   Check ((Get-Content -Raw (Join-Path $dir 'runtime\frontend\index.html')).Trim() -eq 'new') "${label}: index.html is this version's"
+  Check (-not (Present $dir 'frontend.next')) "${label}: no frontend.next is left"
+  Check (-not (Present $dir 'frontend.old')) "${label}: no frontend.old is left"
 }
 
 try {
   Write-Host "work folder: $work"
   $setup = Build-Installer 'prune'
-  $dir = Seed-Install 'prune'
+  $dir = Seed-Install 'prune' $true
 
   Write-Host "`n1. per-user upgrade, one old file held open"
   Run-Setup $setup $dir 'upgrade' $true
@@ -139,6 +154,14 @@ try {
   foreach ($n in (Versioned $previous) + (Versioned $newer) + (Versioned $version) + $others) { Check (Present $dir $n) "$n is still untouched" }
   foreach ($f in $outside) { Check (Test-Path (Join-Path $dir $f)) "$f is still untouched" }
   Check ((Get-Content -Raw (Join-Path $work 'setup-again.log')) -match 'old versions: removed 1 files') 'setup log says 1 file removed'
+
+  Write-Host "`n3. setup aborts while installing the frontend"
+  $abortDir = Seed-Install 'abort' $false
+  Set-Content -Path (Join-Path $abortDir 'runtime\frontend.next') -Value 'blocks the new frontend folder'
+  Run-SetupExpectFailure $setup $abortDir 'abort'
+  Check (Test-Path (Join-Path $abortDir 'runtime\frontend\index.html')) 'abort: the old frontend index.html is still there'
+  Check ((Get-Content -Raw (Join-Path $abortDir 'runtime\frontend\index.html')).Trim() -eq 'old') 'abort: index.html is still the old version\'s'
+  Check (Test-Path (Join-Path $abortDir 'runtime\frontend\assets\index-OLDHASH.js')) 'abort: the old frontend bundle is still there'
 }
 finally {
   foreach ($label in 'prune') {
