@@ -1,6 +1,6 @@
 # Spec: one Drone pane: Jobs move into it, and the separate Jobs pane goes away
 
-**Status:** active — approved by the operator, 2026-12-18.
+**Status:** active — approved by the operator, 2026-12-18; built in #10420.
 **Date:** 2026-12-18
 **Author:** Sevi
 **Written against:** `origin/main` 9218778b199e63cdd0f8120acc45e8d93672477a, by reading the code and the docs; nothing was run.
