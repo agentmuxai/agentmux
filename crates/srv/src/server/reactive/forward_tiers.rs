@@ -379,7 +379,9 @@ impl<'a> Tiers<'a> {
                 ForwardOutcome::Inconclusive => self.candidate_seen = true,
             }
         }
-        unpaired.or(action_refused)
+        // A copy that may have taken the message (it was sent there and did not answer) is not told "nothing was sent": the hold and
+        // the resend that follow keep it as the envelope it was.
+        unpaired.or(action_refused.filter(|_| !self.silent_peer && !self.candidate_seen))
     }
 
     /// The holds for a message to another machine's agent, before the relay and the hold for an absent local agent: a peer that
