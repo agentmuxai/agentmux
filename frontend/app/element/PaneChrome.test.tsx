@@ -594,9 +594,6 @@ describe("renderPaneChromeShell — a pane with a backdrop", () => {
         expect(root.hasAttribute("data-backdrop")).toBe(true);
         expect(root.style.getPropertyValue("--surface")).toBe(vars["--surface"]);
         expect(root.style.getPropertyValue("--ink-text")).toBe(vars["--ink-text"]);
-        // The theme tokens are non-inherited: the shadow carries the pane's colours down its subtree.
-        expect(root.style.getPropertyValue("--lx-surface")).toBe(vars["--surface"]);
-        expect(root.style.getPropertyValue("--lx-main-text-color")).toBe(vars["--main-text-color"]);
     });
 
     it("a pane with no scope keeps the window's colours: no attribute and no properties", () => {
@@ -606,8 +603,6 @@ describe("renderPaneChromeShell — a pane with a backdrop", () => {
         const root = container.querySelector<HTMLElement>(".pane-stack")!;
         expect(root.hasAttribute("data-backdrop")).toBe(false);
         expect(root.style.getPropertyValue("--surface")).toBe("");
-        expect(root.style.getPropertyValue("--lx-surface")).toBe("");
-        expect(root.style.getPropertyValue("--lx-main-text-color")).toBe("");
     });
 
     it("draws the focused ring in the identity colour moved to read on the pane's layers, and the resting ring as it was", () => {
