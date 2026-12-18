@@ -221,7 +221,12 @@ pub(crate) fn record(
     let page_url = frame.as_deref().and_then(|f| f.url()).map(|u| CefString::from(&u).to_string()).unwrap_or_default();
     let (can_go_back, can_go_forward) = (b.can_go_back() != 0, b.can_go_forward() != 0);
     let (x, y) = view_point(args.int(0), args.int(1), args.int(2), args.int(3), zoom_factor(b));
-    let payload = menu_payload(&block_id, x, y, &page_url, can_go_back, can_go_forward);
+    // Device-metrics emulation (the agent browser API's zoom) scales the page
+    // without touching the host zoom level: the click paths' own conversion,
+    // so the menu lands where the pointer is at an emulated size too.
+    let label = crate::browser_pane::callbacks::resolve_pane_label_and_block(state, b).map(|(label, _)| label).unwrap_or_default();
+    let (x, y) = crate::browser_api::zoom::scale_point(&label, x as f64, y as f64);
+    let payload = menu_payload(&block_id, x.round() as i32, y.round() as i32, &page_url, can_go_back, can_go_forward);
     crate::events::emit_event_to_window(state, &window_label, "browser-pane-context-menu", &payload);
     true
 }
