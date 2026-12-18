@@ -39,7 +39,7 @@ const ManagedCliNote = (): JSX.Element => (
 
 /** Shared between both branches (fallback and real content) — see agent-picker-readiness.ts for why a single
  *  combined overlay replaced each branch's previous independent partial reflow. */
-export function PickerOverlay(part: { s: AgentPickerState }): JSX.Element {
+function PickerOverlay(part: { s: AgentPickerState }): JSX.Element {
     return <PaneLoadingCover phase={part.s.pickerReadiness.phase} />;
 }
 

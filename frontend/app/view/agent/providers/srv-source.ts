@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../..");
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../..");
 
 export function read(rel: string): string {
     return readFileSync(resolve(repoRoot, rel), "utf8");

@@ -18,7 +18,7 @@ import { getProvider, PROVIDERS, replaceProviderModels } from "./providers";
 import { refreshClaudeModels } from "./providers/claude-models-refresh";
 import { refreshCodexModels } from "./providers/codex-models-refresh";
 
-export const HARNESS_OPTIONS_META_KEY = "agent:harness-options";
+const HARNESS_OPTIONS_META_KEY = "agent:harness-options";
 export const HARNESS_CHOICE_META_KEY = "agent:harness-choice";
 
 export interface HarnessLevel {
@@ -121,7 +121,7 @@ export function pickHarnessOption(
     return run;
 }
 
-export const MIN_REFRESH_INTERVAL_MS = 30_000;
+const MIN_REFRESH_INTERVAL_MS = 30_000;
 const lastRefresh = new Map<string, number>();
 
 /** Ask srv for the models a harness last reported and put them in the provider catalog; at most once per interval per harness. */

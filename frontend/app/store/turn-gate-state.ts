@@ -13,7 +13,7 @@ import { getSettingsKeyAtom } from "@/app/store/global";
 export type TurnGateMode = "off" | "shadow" | "enforce";
 
 /** The mode a setting's value stands for: `off` and `enforce` by name, anything else (including no value) `shadow`, as srv reads it. */
-export function modeOf(value: unknown): TurnGateMode {
+function modeOf(value: unknown): TurnGateMode {
     const v = typeof value === "string" ? value.trim().toLowerCase() : "";
     return v === "off" || v === "enforce" ? v : "shadow";
 }

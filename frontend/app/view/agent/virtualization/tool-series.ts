@@ -29,7 +29,7 @@ import { hiddenRunId } from "./verbosity";
 /** What a Browser answer starts with when nothing has happened yet because the person must act (crates/mcp browser_waiting). */
 const WAITING_PREFIX = "Waiting for the person";
 
-export const isBrowserCall = (node: DocumentNode): node is ToolNode & { type: "tool" } =>
+const isBrowserCall = (node: DocumentNode): node is ToolNode & { type: "tool" } =>
     node.type === "tool" && /^(?:mcp__agentmux__)?Browser$/.test(toolNameOf(node));
 
 /** A thinking block (not a cancelled one), which a Browser series folds in when calls follow it. */

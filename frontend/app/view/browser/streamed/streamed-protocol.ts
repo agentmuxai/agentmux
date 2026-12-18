@@ -6,7 +6,7 @@
 // docs/specs/SPEC_STREAMED_BROWSER_PANE_DEMO_2026_11_15.md §4.
 
 /** First byte of a binary message: a JPEG frame follows. */
-export const FRAME_KIND = 1;
+const FRAME_KIND = 1;
 
 /** One window of the pane: the page it started with, or a window a page opened (a sign-in pop-up, a link to a new tab). */
 export type WindowInfo = { id: number; url: string; title: string; opener: number | null; closable: boolean };

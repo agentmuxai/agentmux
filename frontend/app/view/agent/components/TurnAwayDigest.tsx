@@ -8,7 +8,7 @@ import { markTurnsSeen, unseenTurnsFor } from "@/app/store/turn-awareness";
 import { awaySummary } from "../turn-trigger-text";
 
 /** How long the "While you were away" line stays before it hides itself. */
-export const AWAY_DIGEST_SHOW_SECONDS = 10;
+const AWAY_DIGEST_SHOW_SECONDS = 10;
 
 /**
  * When you come back to a pane where turns you didn't start finished unseen,

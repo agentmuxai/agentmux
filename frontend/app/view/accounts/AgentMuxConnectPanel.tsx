@@ -320,7 +320,7 @@ export function useMuxBusStatus(): MuxBusController {
  * accounts-chooser modal shell (no new SCSS). Uses the controller owned by
  * `AccountsManager` so the tile/row/panel stay in sync.
  */
-export function AgentMuxConnectPanel(props: {
+function AgentMuxConnectPanel(props: {
     muxbus: MuxBusController;
     onClose: () => void;
 }): JSX.Element {

@@ -19,7 +19,7 @@ import { createSignal } from "solid-js";
 import type { AgentRuntimeDropupProps, OptionRow } from "./runtime-dropup-options";
 
 /** The pane meta key srv writes at every launch with the model that really answers; absent off a route. */
-export const ROUTE_MODEL_META_KEY = "agent:route_model";
+const ROUTE_MODEL_META_KEY = "agent:route_model";
 const SWITCH_TIMEOUT_MS = 120_000;
 
 const ATTACHMENT_NODES: ReadonlySet<string> = new Set(["user_message", "jekt_message", "system_note"]);
@@ -57,7 +57,7 @@ export function freshRow(on: boolean): OptionRow {
 }
 
 /** How many of a route's models its list in the panel shows: the first ones in the order srv lists them (the route's curated order, its default first). */
-export const TOP_ROUTE_MODELS = 12;
+const TOP_ROUTE_MODELS = 12;
 
 /** The row value of a route's own row at the bottom of the panel, which opens and closes its list. */
 export const disclosureValue = (route: string) => `${MORE_PREFIX}${route}`;
@@ -133,7 +133,7 @@ export function routeModelNote(m: AgentModelPanelModel, conversationTokens: numb
  * The models a route's list shows: the first `TOP_ROUTE_MODELS` paid ones in the route's order, then all of the free ones (the
  * Free group is short and is the reason to open the list), and the model the agent is on even when it lies further down.
  */
-export function topRouteModels(models: ReadonlyArray<AgentModelPanelModel>): AgentModelPanelModel[] {
+function topRouteModels(models: ReadonlyArray<AgentModelPanelModel>): AgentModelPanelModel[] {
     const top = [...models.filter((m) => !m.free).slice(0, TOP_ROUTE_MODELS), ...models.filter((m) => m.free)];
     const current = models.find((m) => m.current);
     return current && !top.includes(current) ? [...top, current] : top;

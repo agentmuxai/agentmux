@@ -21,7 +21,7 @@ const FOLD_LABEL: Record<string, string> = {
 // (shown at once) and their accessible descriptions. Each says what the choice does to this pane's list: the rows and
 // the history stay complete whatever is chosen, a view only changes what the list shows.
 
-export const PRESET_TIP: Record<PresetName | "custom", string> = {
+const PRESET_TIP: Record<PresetName | "custom", string> = {
     full: "Shows everything as it comes: no row is folded or hidden by the view.",
     standard: "Folds thinking, tool calls and jekts to one line each, hides setup rows, and keeps notes.",
     replies: "Shows only the conversation: hides thinking, tool calls, jekts, notes and setup rows.",
@@ -63,7 +63,7 @@ const SWITCH_TIP: { [K in SwitchKey]: Record<string, string> } = {
 };
 
 /** The sentence for choosing `value` on switch `key`. */
-export function switchTip(key: SwitchKey, value: string): string {
+function switchTip(key: SwitchKey, value: string): string {
     const own = SWITCH_TIP[key][value];
     if (own) return own;
     const rows = ROWS[key];

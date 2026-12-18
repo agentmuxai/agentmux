@@ -12,7 +12,7 @@ import { useAgentDormant } from "../agent-dormancy";
  */
 export const SHOW_COVER_MAX_MS = 350;
 /** Frames in a row with no change in size before the cover lifts. */
-export const SHOW_COVER_QUIET_FRAMES = 2;
+const SHOW_COVER_QUIET_FRAMES = 2;
 
 /** Cover the transcript on a show when what it holds changed while hidden. */
 export interface ShowCover {

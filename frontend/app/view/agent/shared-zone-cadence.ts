@@ -11,7 +11,7 @@
 /** The interval while the count moves (and at the start). */
 export const SHARED_ZONE_POLL_MS = 5_000;
 /** The longest interval, reached after a few checks that found the count unchanged. */
-export const SHARED_ZONE_QUIET_POLL_MS = 30_000;
+const SHARED_ZONE_QUIET_POLL_MS = 30_000;
 
 /** What one check learned: the count moved (or changed stream), stood still, or nothing (hidden, no cursor, failed). */
 export type PollOutcome = "moved" | "still" | "skipped";

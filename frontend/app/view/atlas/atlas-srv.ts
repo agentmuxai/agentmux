@@ -5,7 +5,7 @@ import { authHeaders } from "@/app/store/auth-headers";
 import { getWebServerEndpoint } from "@/util/endpoints";
 
 /** What srv's `route` answers, or null when srv is older than the route or cannot be reached. */
-export async function srvJson<T>(route: string): Promise<T | null> {
+async function srvJson<T>(route: string): Promise<T | null> {
     try {
         const res = await fetch(`${getWebServerEndpoint()}${route}`, { headers: authHeaders() });
         return res.ok ? ((await res.json()) as T) : null;

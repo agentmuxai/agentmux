@@ -52,7 +52,7 @@ export function noteTabLeave(tabId: string): void {
 }
 
 /** The lead the window had when it switched to `tabId` by the pill; consumes what was noted. */
-export function takeLead(tabId: string, now: number = performance.now()): IntentLead {
+function takeLead(tabId: string, now: number = performance.now()): IntentLead {
     const hover = arrivedAt?.tabId === tabId ? Math.round(now - arrivedAt.at) : null;
     const press = pressedAt?.tabId === tabId ? Math.round(now - pressedAt.at) : null;
     arrivedAt = null;

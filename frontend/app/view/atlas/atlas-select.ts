@@ -19,7 +19,7 @@ export interface Rect {
 }
 
 /** A drag shorter than this, both ways, is a press and selects nothing. */
-export const LASSO_MIN_PX = 4;
+const LASSO_MIN_PX = 4;
 
 /** The box between a drag's start and where the pointer is now, whichever way it was dragged. */
 export function rectBetween(ax: number, ay: number, bx: number, by: number): Rect {

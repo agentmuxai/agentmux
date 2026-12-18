@@ -29,7 +29,7 @@ import {
 } from "./virtualization/verbosity";
 
 /** The setting and the pane meta key that hold a view. */
-export const AGENT_VIEW_KEY = "agent:view";
+const AGENT_VIEW_KEY = "agent:view";
 
 /**
  * The composer chip's text: the preset's name, with `· this pane` when the pane keeps its own view.
@@ -62,7 +62,7 @@ export interface AgentViewControls {
  * finishing on screen (`heldOpenNodes`), and whose switch just changed: changing a switch must do
  * what it says, so those go; pins are kept.
  */
-export function foldsToClear(nodes: readonly DocumentNode[], before: AgentView, after: AgentView): Set<string> {
+function foldsToClear(nodes: readonly DocumentNode[], before: AgentView, after: AgentView): Set<string> {
     const changed = new Set(SWITCH_KEYS.filter((k) => before[k] !== after[k]));
     const ids = new Set<string>();
     if (changed.size === 0) return ids;

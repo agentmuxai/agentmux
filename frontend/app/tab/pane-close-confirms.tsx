@@ -84,7 +84,7 @@ export function askInPane<P extends object>(
 }
 
 /** Tests only: forget every open question and its request. */
-export function __resetPaneCloseConfirms(): void {
+function __resetPaneCloseConfirms(): void {
     for (const key of asking.keys()) {
         const host = key.split(":")[0];
         for (const r of paneRequests.of(host)) paneRequests.close(r.id);

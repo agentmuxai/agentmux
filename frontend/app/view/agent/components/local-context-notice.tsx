@@ -17,7 +17,7 @@ import { contextMeterNote, contextShortfallText, isOllamaLoopback, servedContext
 type StripProps = Parameters<typeof AgentComposerStrip>[0];
 
 /** The served context, and the warning when the startup instructions do not fit. The launch cost is read only once a context is known. */
-export function useLocalContext(agentId: Accessor<string>, baseUrl: Accessor<string>, model: Accessor<string>) {
+function useLocalContext(agentId: Accessor<string>, baseUrl: Accessor<string>, model: Accessor<string>) {
     const models = useLocalModels(() => isOllamaLoopback(baseUrl()));
     const context = () => servedContextTokens(models(), baseUrl(), model());
     const [cost] = createResource(

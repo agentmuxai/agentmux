@@ -152,7 +152,7 @@ function buildHarnessRows(s: DropupState): { rows: Row[]; options: OptionRow[] }
 }
 
 /** Single pass builds both the render list (rows, incl. section headers) and the flat option list keyboard nav / selection walks. */
-export function buildRows(s: DropupState, a: DropupAgreement): { rows: Row[]; options: OptionRow[] } {
+function buildRows(s: DropupState, a: DropupAgreement): { rows: Row[]; options: OptionRow[] } {
     if (s.isHarness()) return buildHarnessRows(s);
     const r = s.shown();
     const rows: Row[] = [];

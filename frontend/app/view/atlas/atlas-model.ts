@@ -40,7 +40,7 @@ import { chipStatus } from "../swarm/swarm-status-chip";
 import { t } from "@/app/i18n/i18n";
 
 /** The key of the machine this window's AgentMux runs on. */
-export const LOCAL_MACHINE = "local";
+const LOCAL_MACHINE = "local";
 
 const REMOTE_STATES: Record<RemoteAgentState, AtlasState> = {
     working: "working",
@@ -53,7 +53,7 @@ const REMOTE_STATES: Record<RemoteAgentState, AtlasState> = {
 };
 
 /** A remote agent's state; one its instance did not report, or this build does not know, reads as idle. */
-export function remoteAtlasState(status: string | null | undefined): AtlasState {
+function remoteAtlasState(status: string | null | undefined): AtlasState {
     return status && Object.hasOwn(REMOTE_STATES, status) ? REMOTE_STATES[status as RemoteAgentState] : "idle";
 }
 
@@ -68,7 +68,7 @@ const RUNTIME_STATES: Record<AgentRuntime["state"], AtlasState> = {
     error: "error",
 };
 
-export function runtimeAtlasState(state: AgentRuntime["state"]): AtlasState {
+function runtimeAtlasState(state: AgentRuntime["state"]): AtlasState {
     return RUNTIME_STATES[state] ?? "stopped";
 }
 

@@ -32,7 +32,7 @@ function ButtonFace(props: { unread: number; needsYou: boolean }): JSX.Element {
 }
 
 /** `Messages`, with what it holds: the title and the accessible name of the button. */
-export const buttonTitle = (unread: number, needsYou: boolean): string =>
+const buttonTitle = (unread: number, needsYou: boolean): string =>
     `Messages${unread ? `, ${unread} unread` : ""}${needsYou ? ", needs you" : ""}`;
 
 /**

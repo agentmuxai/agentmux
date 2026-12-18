@@ -16,11 +16,11 @@ import type { AuditEntry } from "@/types/rpc/AuditEntry";
 import { isFailure } from "./audit-shared";
 
 /** How long the row a sound came from stays lit. */
-export const LIT_MS = 3000;
+const LIT_MS = 3000;
 /** A row is the one a sound came from if it was written within this long of it. */
 export const MATCH_MS = 2000;
 /** How long after it played a sound is still "the last sound". */
-export const LAST_SOUND_MS = 60_000;
+const LAST_SOUND_MS = 60_000;
 
 export type RowSound = PlayedSound["event"];
 
@@ -70,10 +70,10 @@ export function litRowId(entries: readonly AuditEntry[], sounds: readonly Played
 }
 
 /** The most of a sound's own words that line shows: a status bar readout is one short line, not a command dump. */
-export const SOUND_WHAT_MAX = 60;
+const SOUND_WHAT_MAX = 60;
 
 /** One line, at most [`SOUND_WHAT_MAX`] characters, with an ellipsis where it was longer. */
-export function clipSoundWhat(s: string, max = SOUND_WHAT_MAX): string {
+function clipSoundWhat(s: string, max = SOUND_WHAT_MAX): string {
     const one = s.replace(/\s+/g, " ").trim();
     return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 }
@@ -154,7 +154,7 @@ export function parseSoundRef(raw: unknown): SoundRef | undefined {
 }
 
 /** What this window played, as a signal for as long as the caller lives. */
-export function usePlayedSounds(): Accessor<readonly PlayedSound[]> {
+function usePlayedSounds(): Accessor<readonly PlayedSound[]> {
     const [sounds, setSounds] = createSignal(recentSounds());
     onCleanup(subscribePlayedSounds(() => setSounds(recentSounds())));
     return sounds;

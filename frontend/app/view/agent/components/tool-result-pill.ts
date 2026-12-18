@@ -19,7 +19,7 @@ export interface ResultPill {
 }
 
 /** A result unloaded from memory still counts as present; opening the row reads it back from the transcript. */
-export const hasToolResult = (node: ToolNode): boolean => node.result != null || node.resultUnloaded != null;
+const hasToolResult = (node: ToolNode): boolean => node.result != null || node.resultUnloaded != null;
 
 /** The live dispatch's pill for an Agent, Task or Workflow call. */
 function dispatchPill(node: ToolNode, d: AgentDispatch | undefined): ResultPill | null {

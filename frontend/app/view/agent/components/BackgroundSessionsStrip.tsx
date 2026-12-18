@@ -19,7 +19,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
 /** The agent pane's meta key srv writes the session ids to. */
-export const BG_SESSIONS_META_KEY = "agent:bgsessions";
+const BG_SESSIONS_META_KEY = "agent:bgsessions";
 
 /** The session ids a pane's meta lists (anything that is not a list of text is none). */
 export function sessionsIn(meta: MetaType | undefined): string[] {

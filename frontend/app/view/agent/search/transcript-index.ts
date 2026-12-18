@@ -17,7 +17,7 @@ import { toolResultText } from "./tool-result-text";
 /** The most characters of one row that are folded and searched. */
 export const FOLD_CAP = 64 * 1024;
 /** How long a pass may run before it yields to the page. */
-export const SLICE_MS = 8;
+const SLICE_MS = 8;
 /** Rows between clock reads inside a slice. */
 const CLOCK_EVERY = 32;
 
@@ -82,7 +82,7 @@ export interface PassClock {
 }
 
 /** `scheduler.yield` where the engine has it, else a zero timeout. */
-export const pageClock: PassClock = {
+const pageClock: PassClock = {
     now: () => performance.now(),
     yieldNow: () => {
         const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;

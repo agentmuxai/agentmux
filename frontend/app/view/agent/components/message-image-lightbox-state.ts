@@ -57,7 +57,7 @@ export type ImageEntry =
 export type MessageLightboxState = ReturnType<typeof createMessageLightbox>;
 
 /** Steps between two positions of a ring of `n`. */
-export function ringDistance(a: number, b: number, n: number): number {
+function ringDistance(a: number, b: number, n: number): number {
     const d = Math.abs(a - b);
     return Math.min(d, n - d);
 }
