@@ -26,8 +26,12 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { FsEntry } from "@/types/rpc/FsEntry";
 
-/** The palette group file entries list under while browsing. */
-export const FILES_GROUP = "Files";
+/**
+ * The palette group crawled file entries list under. Distinct from "Files" — the Files pane's own
+ * commands' category — so browsing can hold these entries back (and rank them) without touching
+ * those commands; GROUP_NAMES displays both as "files".
+ */
+export const FILES_GROUP = "WorkspaceFiles";
 
 const filesChanged = WpsEvent.FilesChanged;
 
@@ -118,6 +122,8 @@ let runId = 0;
 let scheduled: ReturnType<typeof setTimeout> | undefined;
 /** The folder the current entries were crawled from (null: none, or none crawled yet). */
 let crawledRoot: string | null = null;
+/** The folder a crawl is in flight for, so re-showing the palette mid-crawl does not restart it. */
+let crawlingRoot: string | null = null;
 
 /** Crawls the Files pane's folder (when there is one) and swaps the entries in whole when it ends. */
 async function refresh(knownRoot?: string): Promise<void> {
@@ -126,9 +132,11 @@ async function refresh(knownRoot?: string): Promise<void> {
     if (run !== runId) return;
     if (!root) {
         crawledRoot = null;
+        crawlingRoot = null;
         setEntries([]);
         return;
     }
+    crawlingRoot = root;
     const collected: FsEntry[] = [];
     await crawlFolders(
         (rel) => listFolder(root, rel),
@@ -139,6 +147,7 @@ async function refresh(knownRoot?: string): Promise<void> {
     );
     if (run === runId) {
         crawledRoot = root;
+        crawlingRoot = null;
         setEntries(fileEntries(root, collected));
     }
 }
@@ -151,7 +160,8 @@ async function refresh(knownRoot?: string): Promise<void> {
  */
 async function ensureFresh(): Promise<void> {
     const root = await filesPaneRoot().catch(() => null);
-    if (root !== crawledRoot) void refresh(root ?? undefined);
+    if (root === crawledRoot || root === crawlingRoot) return;
+    void refresh(root ?? undefined);
 }
 
 /** Another crawl after a quiet moment: file changes arrive in bursts a folder at a time. */

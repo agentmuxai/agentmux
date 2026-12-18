@@ -45,7 +45,7 @@ vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-te
 vi.mock("./palette-agents", () => ({ usePaletteAgents: () => () => h.agents }));
 vi.mock("./palette-destinations", () => ({ destinationEntries: () => [] }));
 vi.mock("./palette-tasks", () => ({ usePaletteTasks: () => () => [] }));
-vi.mock("./palette-files", () => ({ FILES_GROUP: "Files", usePaletteFiles: () => () => h.files }));
+vi.mock("./palette-files", () => ({ FILES_GROUP: "WorkspaceFiles", usePaletteFiles: () => () => h.files }));
 vi.mock("./palette-settings", () => ({ peekSettingsEntries: () => [], loadSettingsEntries: async () => {} }));
 vi.mock("@/app/store/keymodel", () => ({ disableGlobalKeybindings: () => {}, enableGlobalKeybindings: () => {} }));
 vi.mock("@/app/keybindings", () => ({
@@ -107,7 +107,7 @@ describe("CommandPaletteModal search", () => {
 describe("CommandPaletteModal files", () => {
     it("lists no files while browsing, and a typed query reaches them", () => {
         h.files = [
-            { id: "file:src/main.ts", label: "main.ts", category: "Files", detail: "src", keywords: "src/main.ts", execute: () => {} },
+            { id: "file:src/main.ts", label: "main.ts", category: "WorkspaceFiles", detail: "src", keywords: "src/main.ts", execute: () => {} },
         ];
         // Browsing builds every listed row: the crawl's thousands of files stay out until asked for.
         expect(typeQuery("")).not.toContain("main.ts");

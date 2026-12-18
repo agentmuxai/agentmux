@@ -9,7 +9,7 @@ import { t } from "@/app/i18n/i18n";
 import type { CommandEntry } from "@/app/store/command-registry";
 
 /** The categories in the order the palette lists them; any other follows, by name. */
-const CATEGORY_ORDER: string[] = ["Open", "View", "Settings", "Split", "Window", "Tab", "Pane", "Agent", "Tasks", "Files", "Dev"];
+const CATEGORY_ORDER: string[] = ["Open", "View", "Settings", "Split", "Window", "Tab", "Pane", "Agent", "Tasks", "WorkspaceFiles", "Dev"];
 
 function categoryRank(category: string): number {
     const i = CATEGORY_ORDER.indexOf(category);
@@ -98,6 +98,7 @@ const GROUP_NAMES: Record<string, () => string> = {
     Documents: () => t("palette.group.documents"),
     Editor: () => t("palette.group.editor"),
     Files: () => t("palette.group.files"),
+    WorkspaceFiles: () => t("palette.group.files"),
     Terminal: () => t("palette.group.terminal"),
 };
 

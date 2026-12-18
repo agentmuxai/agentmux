@@ -43,7 +43,7 @@ describe("file entries", () => {
         expect(entries[0].detail).toBe("project");
         expect(entries[1].detail).toBe("src");
         expect(entries[2].detail).toBe("src/lib");
-        expect(entries[0].category).toBe("Files");
+        expect(entries[0].category).toBe("WorkspaceFiles");
         expect(entries[2].keywords).toBe("src/lib/util.ts");
     });
 
