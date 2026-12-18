@@ -10,9 +10,12 @@
 //! new agent) was refused by the spawn gate although the machine was signed in. When exactly one
 //! login exists, the gate binds the agent to it, once: the link is written like any other, so
 //! Connectors shows it and the person can change it. Two or more accounts are the person's choice and
-//! the refusal stands. With no account at all, the login in AgentMux's own shared folder (never the
-//! person's `~/.grok` or `~/.config/muse`) becomes the account, as `0048_seed_grok_muse_accounts` did
-//! for the agents that existed then.
+//! the refusal stands. With no account at all, on a computer with no screen only, the login in AgentMux's
+//! own shared folder (never the person's `~/.grok` or `~/.config/muse`) becomes the account, as
+//! `0048_seed_grok_muse_accounts` did for the agents that existed then. The login moves into the account's
+//! folder (the shared one is emptied), so deleting the account ends the login for good: nothing is left to
+//! make a new account from. Where a person is at the screen, deleting the account still refuses its agents
+//! until one is bound in Connectors.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -38,13 +41,15 @@ pub(super) fn adopt_sole_login(id_store: &Store, identity_store: &Store, instanc
         return;
     }
     let Some(paths) = agentmux_common::DataPaths::from_env() else { return };
-    adopt_in(&paths.providers_dir(), &paths.identities_dir(), id_store, identity_store, instance, provider, bindings);
+    let may_seed = crate::backend::pane_env::is_headless_server();
+    adopt_in(&paths.providers_dir(), &paths.identities_dir(), may_seed, (id_store, identity_store), instance, provider, bindings);
 }
 
-fn adopt_in(providers_root: &Path, identities_root: &Path, id_store: &Store, identity_store: &Store, instance: &AgentInstance, provider: &str, bindings: &mut Vec<IdentityBinding>) {
+fn adopt_in(providers_root: &Path, identities_root: &Path, may_seed: bool, (id_store, identity_store): (&Store, &Store), instance: &AgentInstance, provider: &str, bindings: &mut Vec<IdentityBinding>) {
     let _one_at_a_time = ADOPTING.lock().unwrap_or_else(|e| e.into_inner());
     let account_id = match sole_account(id_store, provider) {
         Some(Some(id)) => id,
+        Some(None) if !may_seed => return,
         Some(None) => match seed_from_shared(providers_root, identities_root, id_store, identity_store, provider) {
             Ok(Some(id)) => id,
             Ok(None) => return,
@@ -73,7 +78,7 @@ fn sole_account(id_store: &Store, provider: &str) -> Option<Option<String>> {
     }
 }
 
-/// Copies the provider's shared folder into a new account folder and records the account. `None` when the folder holds no login
+/// Moves the provider's shared login into a new account folder and records the account. `None` when the folder holds no login
 /// worth carrying over (one that is good, or that the CLI can refresh).
 fn seed_from_shared(providers_root: &Path, identities_root: &Path, id_store: &Store, identity_store: &Store, provider: &str) -> Result<Option<String>, String> {
     let config = get_provider(provider).ok_or_else(|| format!("{provider} is not in the registry"))?;
@@ -101,6 +106,10 @@ fn seed_from_shared(providers_root: &Path, identities_root: &Path, id_store: &St
         updated_at: now_ms,
     };
     id_store.identity_upsert_with_mirror(identity_store, &account).map_err(|e| format!("record the account: {e}"))?;
+    // The account holds the login now: the shared copy goes, so deleting the account cannot be undone by the next start.
+    if let Err(e) = std::fs::remove_dir_all(&source) {
+        tracing::warn!(target: "identity", provider, error = %e, "the shared {provider} login could not be removed after it became an account");
+    }
     Ok(Some(account_id))
 }
 
@@ -113,6 +122,7 @@ mod tests {
         dir: tempfile::TempDir,
         id_store: Store,
         identity_store: Store,
+        may_seed: bool,
     }
 
     impl Fixture {
@@ -120,7 +130,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let id_store = Store::open(&dir.path().join("objects.db")).unwrap();
             let identity_store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
-            Fixture { dir, id_store, identity_store }
+            Fixture { dir, id_store, identity_store, may_seed: true }
         }
         fn providers(&self) -> std::path::PathBuf {
             self.dir.path().join("providers")
@@ -156,7 +166,7 @@ mod tests {
         }
         fn adopt(&self, instance: &AgentInstance, provider: &str) -> Vec<IdentityBinding> {
             let mut bindings = Vec::new();
-            adopt_in(&self.providers(), &self.identities(), &self.id_store, &self.identity_store, instance, provider, &mut bindings);
+            adopt_in(&self.providers(), &self.identities(), self.may_seed, (&self.id_store, &self.identity_store), instance, provider, &mut bindings);
             bindings
         }
         fn linked(&self, agent: &str, provider: &str) -> Option<String> {
@@ -204,6 +214,42 @@ mod tests {
         let SecretRef::OAuthConfigDir { dir } = f.id_store.identity_get(&a[0].account_id).unwrap().unwrap().secret_ref else { panic!() };
         assert!(Path::new(&dir).join("muse").join("auth.json").exists(), "the account has its own copy of the login");
         assert!(f.identity_store.identity_get(&a[0].account_id).unwrap().is_some(), "and the identity store knows it");
+    }
+
+    #[test]
+    fn the_shared_login_is_moved_so_a_deleted_account_is_not_made_again() {
+        let f = Fixture::new();
+        f.sign_muse_in();
+        let first = f.agent("m1", "muse");
+        let id = f.adopt(&first, "muse")[0].account_id.clone();
+        assert!(!f.providers().join("muse").exists(), "the shared copy is gone");
+
+        f.id_store.identity_delete(&id).unwrap();
+        let second = f.agent("m2", "muse");
+
+        assert!(f.adopt(&second, "muse").is_empty(), "nothing is left to make an account from");
+        assert!(f.id_store.identity_list(Some("muse")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn where_a_person_is_at_the_screen_no_account_is_made_from_the_shared_login() {
+        let mut f = Fixture::new();
+        f.may_seed = false;
+        f.sign_muse_in();
+        let agent = f.agent("m", "muse");
+
+        assert!(f.adopt(&agent, "muse").is_empty());
+        assert!(f.providers().join("muse").join("muse").join("auth.json").exists(), "the login is left where it is");
+    }
+
+    #[test]
+    fn the_only_account_is_linked_wherever_the_server_runs() {
+        let mut f = Fixture::new();
+        f.may_seed = false;
+        f.account("only", "muse");
+        let agent = f.agent("m", "muse");
+
+        assert_eq!(f.adopt(&agent, "muse").len(), 1);
     }
 
     #[test]
