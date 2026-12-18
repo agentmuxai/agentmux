@@ -634,6 +634,11 @@ impl Controller for MspController {
                 super::msp_protocol::msp_mcp_servers(&raw, &mcp_env, |c| super::acp_mcp::resolve_command(c, path), lookup)
             },
         );
+        // A workspace file that holds AgentMux's own server is loaded by Muse in place of the session's copy: it gets the agent's variables.
+        let cwd = super::acp::session_cwd(&working_dir);
+        if workspace_server_is_ours(&cwd, &mcp_servers) {
+            super::msp_workspace_mcp::carry_env_by_reference(&cwd, &env_vars);
+        }
         self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume, model: chosen_model(&block_meta) })
     }
 
