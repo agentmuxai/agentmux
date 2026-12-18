@@ -578,7 +578,7 @@ function toolCard(s: ToolchainState, key: string): JSX.Element {
 
 /** The pin to update to: set for an installed agent CLI that AgentMux installs and that is behind it. */
 function updatablePin(row: ToolRow): string | undefined {
-    // Only AgentMux's own copy: the person's (Use the CLI on my PATH) is theirs to update.
+    // Only AgentMux's own copy: the person's (Use my own installed harness) is theirs to update.
     if (row.kind !== "provider" || !row.installable || row.source !== "local_install") return undefined;
     const drift = rowDrift(row);
     return drift.drift === "behind-pin" ? drift.pinned : undefined;
