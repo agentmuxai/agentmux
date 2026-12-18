@@ -760,13 +760,6 @@ pub struct AgentRegistration {
     pub registration_nonce: u64,
 }
 
-/// List of registered agents.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentListResponse {
-    pub agents: Vec<AgentRegistration>,
-}
-
 /// Whether a verified WAN instance is one a human approved (§2.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

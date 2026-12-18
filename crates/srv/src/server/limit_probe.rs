@@ -42,7 +42,11 @@ static PROBING: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::d
 /// quota until a known reset (without one, messages are delivered and a turn
 /// finds out), and the message cannot wait.
 pub(super) fn wants_probe(unavailable: &Unavailable, cannot_wait: bool) -> bool {
-    cannot_wait && unavailable.state == AgentState::Limited && unavailable.resets_at_ms.is_some()
+    cannot_wait
+        && unavailable.state == AgentState::Limited
+        && unavailable.resets_at_ms.is_some()
+        // A busy provider is not a plan's limit a probe can find lifted: the probe would start the same wait again.
+        && unavailable.title != crate::agents::failure::PROVIDER_BUSY_TITLE
 }
 
 /// Takes the probe slot of `key` if its last probe is at least
@@ -239,6 +243,8 @@ mod tests {
     #[test]
     fn only_a_message_that_cannot_wait_probes_an_agent_limited_until_a_known_reset() {
         assert!(wants_probe(&unavailable(AgentState::Limited, Some(5)), true));
+        let busy = Unavailable { title: crate::agents::failure::PROVIDER_BUSY_TITLE.to_string(), ..unavailable(AgentState::Limited, Some(5)) };
+        assert!(!wants_probe(&busy, true), "a busy provider is not probed: the probe would start the same wait again");
         assert!(!wants_probe(&unavailable(AgentState::Limited, Some(5)), false), "a routine message waits for the reset");
         assert!(!wants_probe(&unavailable(AgentState::Limited, None), true), "no reset known: messages are delivered");
         assert!(!wants_probe(&unavailable(AgentState::SignedOut, None), true), "a sign-in is what ends that");

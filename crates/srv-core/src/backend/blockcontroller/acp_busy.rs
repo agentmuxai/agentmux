@@ -12,15 +12,19 @@
 //! (`retry_after`) is believed when that is longer; after [`MAX_ATTEMPTS`] sends (about two hours) the turn is left as the
 //! provider's refusal and the pane shows it as rate-limited, which the leader hears through the agent's failure event. A
 //! Vertex capacity 429 on a Gemini 4 model can last longer than a few minutes, and an agent left idle after the first
-//! three waits sat for hours until a leader noticed. A message the person sent in the meantime is theirs: the turn is not
+//! three waits sat for hours until a leader noticed. Each wait is stretched by up to a fifth at random, so agents that were
+//! refused together do not come back together. A message the person sent in the meantime is theirs: the turn is not
 //! repeated over it.
+//!
+//! A spent ladder also holds the agent: it is stored with a reset ten minutes ahead (`PROVIDER_BUSY_TITLE`), so it counts as
+//! limited until then and a message to it waits for the provider instead of starting a turn that would be turned away.
 
 use std::time::Duration;
 
 use serde_json::Value;
 
 use super::*;
-use crate::agents::failure::{classify, FailureClass};
+use crate::agents::failure::{classify, AgentFailure, FailureClass, PROVIDER_BUSY_HOLD_MS, PROVIDER_BUSY_TITLE};
 
 /// How many times srv sends a busy turn again before it leaves the refusal standing.
 pub(super) const MAX_ATTEMPTS: usize = 16;
@@ -30,6 +34,9 @@ const FIRST_WAIT_SECS: u64 = 30;
 
 /// The longest srv waits between two sends, whatever the provider asks for.
 const LONGEST_WAIT_SECS: u64 = 600;
+
+/// The most a wait is stretched by chance, as a fraction of it.
+const JITTER: f64 = 0.2;
 
 /// The longest reply that can be the provider's busy warning and nothing else: a long one is the agent talking.
 const BUSY_REPLY_MAX: usize = 400;
@@ -43,6 +50,26 @@ pub(super) fn backoff(attempt: usize, asked: Option<u64>) -> Option<Duration> {
     }
     let own = FIRST_WAIT_SECS.saturating_mul(1u64 << attempt.min(16)).min(LONGEST_WAIT_SECS);
     Some(Duration::from_secs(own.max(asked.unwrap_or(0)).min(LONGEST_WAIT_SECS)))
+}
+
+/// `wait` stretched by up to a fifth, `unit` (0 to 1) being the chance: never shorter, so what the provider asked for still holds.
+pub(super) fn with_jitter(wait: Duration, unit: f64) -> Duration {
+    wait.mul_f64(1.0 + JITTER * unit.clamp(0.0, 1.0))
+}
+
+/// A chance in `[0, 1)`.
+fn unit_random() -> f64 {
+    (uuid::Uuid::new_v4().as_u128() % 10_000) as f64 / 10_000.0
+}
+
+/// The failure stored when every wait was spent and the provider is still busy: its own busy failure, held until `now_ms` plus
+/// [`PROVIDER_BUSY_HOLD_MS`] so the agent counts as limited for that long (`agent_state::decide`).
+pub(super) fn spent_failure(said: &str, now_ms: u64) -> AgentFailure {
+    let mut failure = classify(None, None, said.trim(), None);
+    failure.code = FailureClass::RateLimited;
+    failure.title = PROVIDER_BUSY_TITLE.to_string();
+    failure.resets_at_ms = Some(now_ms.saturating_add(PROVIDER_BUSY_HOLD_MS));
+    failure
 }
 
 /// How long a provider's 429 error says to wait, in seconds: `retry_after` (or `retryAfter`, `retry_after_seconds`) in the
@@ -92,7 +119,7 @@ impl AcpStdoutReader {
             Busy::Retrying => true,
             Busy::Superseded => false,
             Busy::Spent => {
-                let failure = classify(None, None, said.trim(), None);
+                let failure = spent_failure(said, agentmux_common::time::now_ms_u64());
                 crate::backend::blockcontroller::persistent::surface_failure(
                     &self.block_id_stdout,
                     &failure,
@@ -107,7 +134,7 @@ impl AcpStdoutReader {
 
     fn retry_busy_turn(&self, retry_after: Option<u64>) -> Busy {
         let attempt = self.watch.lock().unwrap().busy_attempts;
-        let Some(wait) = backoff(attempt, retry_after) else {
+        let Some(wait) = backoff(attempt, retry_after).map(|w| with_jitter(w, unit_random())) else {
             // The next turn gets the whole ladder again.
             self.watch.lock().unwrap().busy_attempts = 0;
             return Busy::Spent;
@@ -184,6 +211,23 @@ mod tests {
         assert_eq!(retry_after_secs(&json!({ "data": { "retry_after_seconds": 2 } })), Some(2));
         assert_eq!(retry_after_secs(&json!({ "data": { "http_status": 429 } })), None);
         assert_eq!(retry_after_secs(&json!({ "message": "busy" })), None);
+    }
+
+    #[test]
+    fn a_wait_is_stretched_by_up_to_a_fifth_and_never_shortened() {
+        let wait = Duration::from_secs(100);
+        assert_eq!(with_jitter(wait, 0.0), wait);
+        assert_eq!(with_jitter(wait, 1.0), Duration::from_secs(120));
+        assert_eq!(with_jitter(wait, 0.5), Duration::from_secs(110));
+        assert_eq!(with_jitter(wait, 7.0), Duration::from_secs(120), "a chance past 1 is 1");
+        assert!((0..50).all(|_| (0.0..1.0).contains(&unit_random())));
+    }
+
+    #[test]
+    fn a_spent_ladder_is_stored_as_a_busy_provider_held_for_ten_minutes() {
+        let failure = spent_failure("\u{26a0} Resource exhausted. Please try again later", 1_000);
+        assert_eq!((failure.code, failure.title.as_str()), (FailureClass::RateLimited, PROVIDER_BUSY_TITLE));
+        assert_eq!(failure.resets_at_ms, Some(1_000 + 10 * 60 * 1000));
     }
 
     #[test]

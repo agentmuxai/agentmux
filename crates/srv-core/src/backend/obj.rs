@@ -189,8 +189,6 @@ macro_rules! impl_mux_obj {
 // ---- Update types ----
 
 pub const UPDATE_TYPE_UPDATE: &str = "update";
-#[allow(dead_code)]
-pub const UPDATE_TYPE_DELETE: &str = "delete";
 
 // ---- UIContext ----
 

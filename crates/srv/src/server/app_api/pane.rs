@@ -124,8 +124,7 @@ pub(super) async fn open_pane_floating(
     super::open_updates::broadcast_new_floater(mstore, event_bus, &new_ws_id, &new_tab_id, &block_id);
 
     // Ask the source window's frontend to open the floating OS window — scoped
-    // to that window (mirrors the window-scoped `userinput` event) so exactly
-    // one window acts. The frontend handler calls the host
+    // to that window so exactly one window acts. The frontend handler calls the host
     // `open_floating_pane_window` command.
     if let Some(agent) = cmd.opener.as_deref() {
         crate::server::browser_sessions::note_opened(state, &block_id, agent, cmd);

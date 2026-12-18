@@ -16,22 +16,6 @@ use serde::{Deserialize, Serialize};
 
 // ── Common message types ───────────────────────────────────────────────────
 
-/// A message received from a messaging platform, normalized for reactive bus injection.
-/// Constructed in Phase 2 when per-message metadata is surfaced to the frontend.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InboundMsg {
-    pub platform: String,
-    pub platform_msg_id: String,
-    pub from_id: String,
-    pub from_name: String,
-    pub channel_id: String,
-    pub text: String,
-    #[serde(default)]
-    pub attachments: Vec<String>,
-    pub received_at: u64,
-}
-
 /// A message to send to a messaging platform.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboundMsg {

@@ -47,7 +47,6 @@ export const KEEP = new Map([
     ["frontend/app/block/widget-install-requests.tsx", { openModal: 1, confirmModal: 1, why: "an install request with no agent pane (Settings, the CLI) has no pane to ask in; one from an agent is a card" }],
     ["frontend/app/store/open-command-palette.ts", { openModal: 1, why: "the command palette is an app-wide launcher" }],
     ["frontend/app/statusbar/ConfigStatus.tsx", { openModal: 1, why: "the config error: the status bar is the window's" }],
-    ["frontend/app/store/ui-event-subs.ts", { openModal: 1, why: "srv's user-input request carries no pane or agent" }],
     ["frontend/app/window/window-close-confirm.tsx", { confirmModal: 2, why: "the confirmations of closing or removing a window: the whole window" }],
     ["frontend/app/window/workspace-modals.tsx", { confirmModal: 1, why: "the workspace confirmations: the whole window" }],
 ]);

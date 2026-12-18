@@ -228,25 +228,6 @@ impl EventBus {
         watches.values().any(|w| w.tab_id == tab_id)
     }
 
-    /// Wait for a connection to appear for the given tab_id (with timeout).
-    #[allow(dead_code)]
-    pub async fn wait_for_connection(
-        &self,
-        tab_id: &str,
-        timeout: std::time::Duration,
-    ) -> bool {
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            if self.has_connections_for(tab_id) {
-                return true;
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return false;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    }
-
     /// Send an event to a single connection by conn_id on a specific lane.
     /// No-op if not found.
     #[cfg(test)]

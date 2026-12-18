@@ -63,8 +63,6 @@ pub const EVENT_BLOCK_FILE: &str = "blockfile";
 pub const EVENT_INSTALL_PROGRESS: &str = "install_progress";
 #[allow(dead_code)]
 pub const EVENT_CONFIG: &str = "config";
-#[allow(dead_code)]
-pub const EVENT_USER_INPUT: &str = "userinput";
 /// Fired by `SubprocessController::spawn_turn` when a user message is
 /// picked up (either direct-spawn or queue drain). Frontend uses this to
 /// promote pending `PendingMessage` entries into the conversation
@@ -100,8 +98,6 @@ pub const EVENT_ATTACHMENT_PROGRESS: &str = "attachment:progress";
 pub const EVENT_ATTACHMENT_READY: &str = "attachment:ready";
 pub const EVENT_ATTACHMENT_FAILED: &str = "attachment:failed";
 pub const EVENT_ATTACHMENT_BATCH_DONE: &str = "attachment:batch-done";
-#[allow(dead_code)]
-pub const EVENT_ROUTE_GONE: &str = "route:gone";
 pub const EVENT_BLOCK_STATS: &str = "blockstats";
 /// Fired when an agent subprocess exits non-zero (or reports an error on its
 /// terminal `result` frame). Carries the classified `AgentFailure` so the pane
@@ -194,16 +190,12 @@ pub const EVENT_BTW_ANSWER_CHUNK: &str = "btw_answer_chunk";
 
 // File operation constants
 #[allow(dead_code)]
-pub const FILE_OP_CREATE: &str = "create";
-#[allow(dead_code)]
 pub const FILE_OP_DELETE: &str = "delete";
 pub const FILE_OP_APPEND: &str = "append";
 pub const FILE_OP_TRUNCATE: &str = "truncate";
 /// A transcript `output` replaced by other content (restore): `pos` names the
 /// new generation and its line count (Phase 5a-3).
 pub const FILE_OP_REPLACE: &str = "replace";
-#[allow(dead_code)]
-pub const FILE_OP_INVALIDATE: &str = "invalidate";
 
 const MAX_PERSIST: usize = 4096;
 const REMAKE_ARR_THRESHOLD: usize = 10 * 1024;

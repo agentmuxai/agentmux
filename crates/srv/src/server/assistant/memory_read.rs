@@ -60,6 +60,15 @@ fn capped(text: &str) -> (String, bool) {
     (text[..end].to_string(), true)
 }
 
+/// At most `MAX_BYTES + 1` bytes of the file: one more than a result carries, so a note over the cap is known to be cut while a
+/// huge file planted in the folder costs no more memory than a small one.
+fn read_up_to_cap(file: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)?.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// The connection's own folder: one per connection, named by what the connection id is made of.
 fn personal_dir(entry: &Entry) -> PathBuf {
     let safe: String = entry.id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')).take(80).collect();
@@ -88,7 +97,7 @@ fn read_personal(dir: &Path, path: &str) -> Answer {
     }
     let file = dir.join(path);
     match std::fs::symlink_metadata(&file) {
-        Ok(meta) if meta.is_file() => match std::fs::read(&file) {
+        Ok(meta) if meta.is_file() => match read_up_to_cap(&file) {
             Ok(bytes) => {
                 let (text, cut) = capped(&String::from_utf8_lossy(&bytes));
                 Answer::ok(json!({ "scope": "personal", "name": path, "truncated": cut, "text": text }).to_string())
@@ -196,6 +205,22 @@ mod tests {
             assert!(read_personal(&dir, refused).is_error, "{refused}");
         }
         assert!(!read_personal(&dir.join("not-there"), "").is_error, "no folder yet is an empty list");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_note_over_the_cap_is_read_only_up_to_it_and_said_to_be_cut() {
+        let dir = std::env::temp_dir().join(format!("assistant-memory-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("exact.md"), "x".repeat(MAX_BYTES)).unwrap();
+        std::fs::write(dir.join("over.md"), "y".repeat(MAX_BYTES + 1)).unwrap();
+        std::fs::write(dir.join("huge.md"), "z".repeat(MAX_BYTES * 5)).unwrap();
+        assert_eq!(read_up_to_cap(&dir.join("huge.md")).unwrap().len(), MAX_BYTES + 1, "no more is read than the cap and one byte");
+        for (name, cut) in [("exact.md", false), ("over.md", true), ("huge.md", true)] {
+            let v: Value = serde_json::from_str(&read_personal(&dir, name).text).unwrap();
+            assert_eq!(v["truncated"].as_bool(), Some(cut), "{name}");
+            assert_eq!(v["text"].as_str().unwrap().len(), MAX_BYTES, "{name}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

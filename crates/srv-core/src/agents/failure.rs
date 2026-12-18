@@ -137,6 +137,14 @@ const ROUTE_REFUSAL_MARKS: [&str; 6] = [
 /// How long a route that answered 402 is held before a message may probe it again.
 pub(crate) const ROUTE_CREDITS_RETRY_MS: u64 = 10 * 60 * 1000;
 
+/// The title of a `RateLimited` failure that srv itself stored once it had sent a turn again after every wait and the provider was
+/// still busy (a 429 that lasts). Unlike any other `RateLimited` failure it carries a reset: the agent counts as limited until then.
+pub const PROVIDER_BUSY_TITLE: &str = "The provider is busy";
+
+/// How long an agent whose provider stayed busy through every wait is held, so a message to it waits instead of starting a turn the
+/// provider would turn away again.
+pub const PROVIDER_BUSY_HOLD_MS: u64 = 10 * 60 * 1000;
+
 impl AgentFailure {
     /// Whether this is the route-out-of-credits failure: the route's key has no balance, whoever asks.
     pub(crate) fn is_route_credits(&self) -> bool {

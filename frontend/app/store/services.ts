@@ -163,15 +163,6 @@ class ObjectServiceType {
 
 export const ObjectService = new ObjectServiceType();
 
-// userinputservice.UserInputService (userinput)
-class UserInputServiceType {
-    SendUserInputResponse(arg1: UserInputResponse): Promise<void> {
-        return MOS.callBackendService("userinput", "SendUserInputResponse", Array.from(arguments))
-    }
-}
-
-export const UserInputService = new UserInputServiceType();
-
 // windowservice.WindowService (window)
 class WindowServiceType {
     CloseWindow(windowId: string): Promise<void> {
