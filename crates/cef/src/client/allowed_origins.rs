@@ -247,9 +247,10 @@ impl AgentMuxHandler {
         asked: super::popup_route::Asked,
         user_gesture: bool,
         opener_url: &str,
+        native_replay: bool,
     ) -> bool {
         browser.is_some_and(|b| self.popup_from_our_page(b, url))
-            || opener.is_some_and(|o| self.stop_off_list_popup(o, url, asked, user_gesture, opener_url))
+            || opener.is_some_and(|o| self.stop_off_list_popup(o, browser, url, asked, user_gesture, opener_url, native_replay))
     }
 
     /// `on_before_popup`: true (cancel) when `opener` is limited and `url` is
@@ -259,18 +260,22 @@ impl AgentMuxHandler {
     pub(super) fn stop_off_list_popup(
         &self,
         opener: &str,
+        browser: Option<&Browser>,
         url: &str,
         asked: super::popup_route::Asked,
         user_gesture: bool,
         opener_url: &str,
+        native_replay: bool,
     ) -> bool {
         if !self.off_list(opener, url) {
             return false;
         }
         let replay = PopupReplay {
+            browser: browser.cloned(),
             opener_url: opener_url.to_string(),
             user_gesture,
             asked: replay_asked(asked),
+            native: native_replay,
         };
         report_off_list(&self.state, opener, opener, url, "popup", Some(replay));
         true
@@ -363,6 +368,28 @@ fn local_notice(state: &crate::state::AppState, pane: &str, url: &str, why: &str
     }
 }
 
+/// Re-ask a page to open a popup window it already asked for, posted when srv has put its site
+/// on the pane's list after the host stopped the first ask. The popup features are what make the
+/// replay arrive as a popup again (`Asked::Popup`): a sign-in provider's popup then routes to its
+/// native window with its opener even without a gesture, exactly as a script's own OAuth popup
+/// does today. Only used for those asks (`popup_replay_native`); every other ask replays at srv.
+wrap_task! {
+    struct DeferredOpenPopupTask {
+        browser: Browser,
+        url: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let browser = self.browser.clone();
+            if let Some(frame) = browser.main_frame() {
+                let code = format!("window.open({}, \"_blank\", \"popup\");", serde_json::to_string(&self.url).unwrap_or_else(|_| "\"\"".to_string()));
+                frame.execute_java_script(Some(&CefString::from(code.as_str())), Some(&CefString::from("")), 0);
+            }
+        }
+    }
+}
+
 /// How the page asked for a stopped popup, carried to its replay at srv.
 fn replay_asked(asked: super::popup_route::Asked) -> &'static str {
     match asked {
@@ -370,6 +397,16 @@ fn replay_asked(asked: super::popup_route::Asked) -> &'static str {
         super::popup_route::Asked::Window => "window",
         _ => "tab",
     }
+}
+
+/// Whether a stopped popup replays with the page's own `window.open` instead of as a pane at
+/// srv: only a sign-in provider's popup. It is the one ask a gesture-less replay still routes to
+/// a native window (with the popup features above it arrives as `Asked::Popup`, and `route`
+/// sends a sign-in popup there whatever the gesture), which keeps the opener a sign-in step
+/// reports back to. Every other ask replayed as JavaScript would arrive gesture-less and land
+/// in the system browser or the opener's own frame, so it goes to srv with its first gesture.
+pub(super) fn popup_replay_native(asked: super::popup_route::Asked, sign_in: bool) -> bool {
+    asked == super::popup_route::Asked::Popup && sign_in
 }
 
 /// The `asked` srv's popup admission reads for a replayed popup: a window ask opens beside the
@@ -385,9 +422,13 @@ fn replay_srv_asked(asked: &str) -> &'static str {
 /// after all": how the page asked for it, the opener's address, and whether
 /// the ask carried a user gesture.
 struct PopupReplay {
+    /// The opener's browser, for a sign-in popup's `window.open` replay.
+    browser: Option<Browser>,
     opener_url: String,
     user_gesture: bool,
     asked: &'static str,
+    /// Replay with `window.open` (see `popup_replay_native`); otherwise as a pane at srv.
+    native: bool,
 }
 
 /// Tell srv that `target` (a pane, or a popup window by its label) tried to
@@ -456,11 +497,22 @@ fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, t
 }
 
 /// Open a popup srv just allowed, as the page's own ask is answered now the
-/// site is on the pane's list: through srv's popup admission with the gesture
-/// it first had, so it opens as a pane (a tab of the opener's pane, beside it
-/// for a window ask) owned by the opener's agent, like one that was never
-/// stopped. Runs on the report thread, which may ask srv.
+/// site is on the pane's list. A sign-in provider's popup re-runs the page's
+/// `window.open` (with popup features, so it arrives as a popup again and
+/// keeps its native window and opener); every other ask goes through srv's
+/// popup admission with the gesture it first had, so it opens as a pane (a
+/// tab of the opener's pane, beside it for a window ask) owned by the
+/// opener's agent, like one that was never stopped. Runs on the report
+/// thread, which may ask srv and post to the UI thread.
 fn replay_stopped_popup(state: &std::sync::Arc<crate::state::AppState>, opener: &str, url: &str, replay: &PopupReplay) {
+    if replay.native {
+        if let Some(browser) = &replay.browser {
+            let mut task = DeferredOpenPopupTask::new(browser.clone(), url.to_string());
+            cef::post_task(cef::ThreadId::UI, Some(&mut task));
+            tracing::info!(opener = %opener, url = %url, "browser-pane sign-in popup re-opened with window.open after its site was allowed");
+            return;
+        }
+    }
     let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
     let auth_key = state.auth_key.lock().clone();
     let ipc_token = state.ipc_token.clone();
@@ -565,6 +617,12 @@ mod tests {
         let opener_url = "https://support.example.com/case";
         assert!(agentmux_common::popup_rules::decide(url, opener_url, true, true, 0).is_ok(), "with its gesture, srv admits it as a pane");
         assert!(agentmux_common::popup_rules::decide(url, opener_url, false, true, 0).is_err(), "gesture-less, every route refuses it");
+        // Only a sign-in provider's popup replays as JavaScript, where the router sends it to a
+        // native window with no gesture at all; a sign-in tab or window ask is a pane either way.
+        assert!(popup_replay_native(Asked::Popup, true), "a sign-in popup keeps its native window and opener");
+        assert!(!popup_replay_native(Asked::Popup, false), "an ordinary popup goes to srv as a pane");
+        assert!(!popup_replay_native(Asked::Tab, true), "a sign-in tab is a pane, as it was before");
+        assert!(!popup_replay_native(Asked::Window, true), "a sign-in window is a pane beside the opener");
     }
     #[test]
     fn a_frames_site_is_asked_about_once_per_pane_and_one_at_a_time() {

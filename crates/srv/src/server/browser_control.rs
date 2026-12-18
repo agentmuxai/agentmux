@@ -106,7 +106,11 @@ async fn take_popup_window(
     let Some(w) = crate::server::browser_popup::window(window_id) else {
         return err_response(StatusCode::NOT_FOUND, format!("no popup window {window_id:?} (it may have been closed): Browser list names every popup window there is"));
     };
-    if w.owner.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(agent)) {
+    // Already yours only while you can still drive it: as the opener's owner, or transferred to
+    // you. The opener's owner whose pane the person has since taken over must go through the
+    // takeover below, or take_control would answer "already" forever while driving is refused.
+    let owns_opener = crate::server::browser_owner::owner_of(&w.opener).is_some_and(|o| o.eq_ignore_ascii_case(agent));
+    if w.owner.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(agent)) && (w.transferred || owns_opener) {
         return (StatusCode::OK, Json(json!({ "ok": true, "data": { "pane": window_id, "already": true } }))).into_response();
     }
     let block = match browser_block(state, &w.opener) {
@@ -122,7 +126,8 @@ async fn take_popup_window(
     let facts = Facts {
         personal: crate::server::browser_identity::browsing_as(&block.meta) == "personal",
         in_container: crate::server::browser_identity::in_container(state, own),
-        driven_by: w.owner.as_deref(),
+        // The caller themselves is not another driver to ask about.
+        driven_by: w.owner.as_deref().filter(|o| !o.eq_ignore_ascii_case(agent)),
         since_input: quiet_for(since_input, browser_owner::taken_over_ago(&w.opener), person_took),
     };
     let need = match what_it_takes(&facts) {
