@@ -26,24 +26,9 @@ async fn run_shell(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 /// Starts a job: srv asks the person first for any Vault secrets it names.
 pub(super) async fn create(arguments: &Value, cx: &ToolCtx<'_>) -> Result<ShellCreateResponse> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
-    let cmd = arguments
-        .get("cmd")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: cmd"))?;
+    let cmd = required_str(arguments, "cmd")?;
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
-    if block_id.is_empty() {
-        anyhow::bail!(
-            "neither AGENTMUX_AGENT_BUS_ID nor AGENTMUX_BLOCKID is set \
-             — cannot associate the shell with a conversation pane. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_shell_env(local_url, auth_key, block_id)?;
 
     let title = arguments
         .get("title")
@@ -88,17 +73,9 @@ pub(super) async fn create(arguments: &Value, cx: &ToolCtx<'_>) -> Result<ShellC
 
 async fn run_shell_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, .. } = *cx;
-    let shell_id = arguments
-        .get("shell_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: shell_id"))?;
+    let shell_id = required_str(arguments, "shell_id")?;
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
 
     let result: ShellStopResponse = cx.post_as("/api/v1/shell/stop", &ShellStopRequest { shell_id: shell_id.to_string() }, "shell/stop").await?;
     Ok(if result.stopped {
@@ -110,21 +87,10 @@ async fn run_shell_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 
 async fn run_shell_input(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, .. } = *cx;
-    let shell_id = arguments
-        .get("shell_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: shell_id"))?;
-    let text = arguments
-        .get("text")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: text"))?;
+    let shell_id = required_str(arguments, "shell_id")?;
+    let text = required_str(arguments, "text")?;
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
 
     let result: ShellInputResponse = cx.post_as("/api/v1/shell/input", &ShellInputRequest { shell_id: shell_id.to_string(), text: text.to_string() }, "shell/input").await?;
     Ok(if result.written {
@@ -148,17 +114,9 @@ async fn run_shell_input(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
 
 async fn run_shell_status(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, .. } = *cx;
-    let shell_id = arguments
-        .get("shell_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: shell_id"))?;
+    let shell_id = required_str(arguments, "shell_id")?;
 
-    if local_url.is_empty() || auth_key.is_empty() {
-        anyhow::bail!(
-            "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
-             Is this agent pane opened via AgentMux?"
-        );
-    }
+    require_srv_env(local_url, auth_key)?;
 
     let result: ShellStatusResponse = cx.post_as("/api/v1/shell/status", &ShellStatusRequest { shell_id: shell_id.to_string() }, "shell/status").await?;
     Ok(if result.running {

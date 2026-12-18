@@ -260,54 +260,14 @@ async fn run_inner(
 mod tests {
     use super::*;
     use crate::backend::obj::{Block, Tab};
-    use crate::server::tests::{dispatch_apply, test_state};
+    use crate::server::tests::test_state;
 
     #[tokio::test]
     async fn happy_path_creates_workspace_tab_and_moves_block() {
         let state = test_state();
         // Seed: workspace with one tab containing a block.
-        let ws_evs = dispatch_apply(
-            &state,
-            agentmux_common::ipc::Command::CreateWorkspace { name: "src".into() },
-        )
-        .await;
-        let ws_id = ws_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let tab_evs = dispatch_apply(
-            &state,
-            agentmux_common::ipc::Command::CreateTab {
-                workspace_id: ws_id.clone(),
-                name: "t".into(),
-            },
-        )
-        .await;
-        let tab_id = tab_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let blk_evs = dispatch_apply(
-            &state,
-            agentmux_common::ipc::Command::CreateBlock {
-                tab_id: tab_id.clone(),
-                meta: serde_json::Value::Null,
-            },
-        )
-        .await;
-        let block_id = blk_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-                _ => None,
-            })
-            .unwrap();
+        let (ws_id, tab_id, block_id) =
+            crate::server::tests::seed_workspace_tab_block(&state, "src", "t", serde_json::Value::Null).await;
 
         let result = run(&state, block_id.clone(), tab_id.clone(), ws_id.clone())
             .await
@@ -337,26 +297,8 @@ mod tests {
     #[tokio::test]
     async fn rejects_when_block_not_in_source_tab() {
         let state = test_state();
-        let ws_evs = dispatch_apply(
-            &state,
-            agentmux_common::ipc::Command::CreateWorkspace { name: "w".into() },
-        )
-        .await;
-        let ws_id = ws_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let _ = dispatch_apply(
-            &state,
-            agentmux_common::ipc::Command::CreateTab {
-                workspace_id: ws_id.clone(),
-                name: "t".into(),
-            },
-        )
-        .await;
+        let ws_id = crate::server::tests::seed_workspace(&state, "w").await;
+        let _ = crate::server::tests::seed_tab(&state, &ws_id, "t").await;
         let err = run(
             &state,
             "ghost-block".into(),

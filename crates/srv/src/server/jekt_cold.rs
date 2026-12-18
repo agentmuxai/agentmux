@@ -68,6 +68,24 @@ pub(super) fn decide_why(
     now_ms: i64,
     after_ms: i64,
 ) -> (Decision, String) {
+    decide_why_for(false, mstore, identity, req, target_uid, target_slug, last_output_ms, now_ms, after_ms)
+}
+
+/// [`decide_why`], for a message of an outside assistant when `assistant`: such a message never "hands the agent work", whatever
+/// its words say (a task number in an assistant's text must not wake a sleeping leader: only a question does, and a question is
+/// not held at all).
+#[allow(clippy::too_many_arguments)]
+fn decide_why_for(
+    assistant: bool,
+    mstore: &Store,
+    identity: &Store,
+    req: &InjectionRequest,
+    target_uid: &str,
+    target_slug: &str,
+    last_output_ms: Option<i64>,
+    now_ms: i64,
+    after_ms: i64,
+) -> (Decision, String) {
     if cold_hold::asks_to_wake(req.priority.as_deref()) {
         // A sender who was told "held" and sent it again to wake the agent:
         // the held copy would arrive a second time behind it.
@@ -86,7 +104,7 @@ pub(super) fn decide_why(
     use crate::backend::agent_availability::{verdict, Availability};
     let quiet_ms = now_ms.saturating_sub(last);
     let idle = Availability::Idle { quiet_for_ms: Some(u64::try_from(quiet_ms).unwrap_or(0)) };
-    let rule = verdict(&idle, false, true, u64::try_from(after_ms).ok(), || hands_over_work(identity, req, target_uid, target_slug, now_ms));
+    let rule = verdict(&idle, false, true, u64::try_from(after_ms).ok(), || !assistant && hands_over_work(identity, req, target_uid, target_slug, now_ms));
     if rule.waits() {
         (Decision::Hold, "idle".to_string())
     } else if after_ms == i64::MAX {
@@ -137,9 +155,14 @@ fn delivered_because(req: &InjectionRequest, why: &str) {
 /// joins a turn costs no new context read), and it does not hand the target work. `activity` is
 /// `cold_hold::session_activity`'s answer, `None` with nothing running. An urgent message is never held.
 pub(super) fn quota_holds(identity: &Store, req: &InjectionRequest, target_uid: &str, target_slug: &str, activity: Option<(bool, Option<i64>)>, now_ms: i64) -> bool {
+    quota_holds_for(false, identity, req, target_uid, target_slug, activity, now_ms)
+}
+
+/// [`quota_holds`], for an outside assistant's message when `assistant` (it never hands the agent work).
+fn quota_holds_for(assistant: bool, identity: &Store, req: &InjectionRequest, target_uid: &str, target_slug: &str, activity: Option<(bool, Option<i64>)>, now_ms: i64) -> bool {
     !cold_hold::asks_to_wake(req.priority.as_deref())
         && matches!(activity, Some((false, _)))
-        && !hands_over_work(identity, req, target_uid, target_slug, now_ms)
+        && (assistant || !hands_over_work(identity, req, target_uid, target_slug, now_ms))
 }
 
 /// Hold `req` when its target is a running Claude session gone cold, or quota mode is tight and the
@@ -188,14 +211,59 @@ async fn hold_decision(
     auth_via: super::ReactiveAuthVia,
     req: &InjectionRequest,
 ) -> Option<crate::backend::storage::jekt_held::HeldJekt> {
+    hold_decision_for(state, auth_via, req, false).await
+}
+
+/// Whether `req` is an outside assistant's message to its leader that may wait: built by this install's own assistant gate (a
+/// service delivery from the address `assistant:<connection>`), of kind `info`, `status` or `result`. A question is never held:
+/// it is the one thing that wakes a sleeping leader.
+fn waits_as_assistant_message(req: &InjectionRequest) -> Result<(), String> {
+    if req.request_id.as_deref().is_none_or(str::is_empty) {
+        return Err("it has no request id".to_string());
+    }
+    let from_assistant = req.source_agent.as_deref().is_some_and(|s| s.starts_with(crate::backend::reactive::sanitize::ASSISTANT_ADDRESS_PREFIX));
+    let Some(delivery) = req.v2.as_ref().filter(|d| from_assistant && d.service.is_some()) else {
+        return Err("it is not a message of an outside assistant".to_string());
+    };
+    if !delivery.service.as_deref().is_some_and(|s| s.name.starts_with("assistant-")) {
+        return Err("its service is not an outside assistant's".to_string());
+    }
+    match delivery.kind {
+        "info" | "status" | "result" => Ok(()),
+        _ => Err("a question from an outside assistant wakes its leader".to_string()),
+    }
+}
+
+/// Keep an outside assistant's `info`, `status` or `result` message to its leader until the leader is next active, when the leader's
+/// session has gone cold (or quota mode is tight and it has no turn in flight), as a routine message from an agent waits. The
+/// message is built by the assistant gate of this install, which is why it is judged here and not as a request from outside:
+/// it carries no signature and needs none (it is a service delivery, never an agent's), and the held row keeps what makes it
+/// one (the service name and kind), so it is delivered later with the marker it would have had now. `None` delivers it as usual.
+pub(crate) async fn hold_assistant_message(state: &AppState, req: &InjectionRequest) -> Option<crate::backend::storage::jekt_held::HeldJekt> {
+    if let Err(why) = waits_as_assistant_message(req) {
+        delivered_because(req, &why);
+        return None;
+    }
+    hold_decision_for(state, super::ReactiveAuthVia::FullAuthKey, req, true).await
+}
+
+/// [`hold_decision`]; `assistant` for a message of an outside assistant that [`waits_as_assistant_message`] has taken.
+async fn hold_decision_for(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    req: &InjectionRequest,
+    assistant: bool,
+) -> Option<crate::backend::storage::jekt_held::HeldJekt> {
     // The messages the hold takes (`outside_the_hold`): a full-key host-tier caller, or a peer on
     // another machine that proved who it is, with an id and a named sender that is not cron. Not a
     // message an agent sends itself (its own loops and reminders). Every other one is let through
     // with its reason in the log, since a hold that does not say why it let a message by cannot be
-    // checked (#2257).
-    if let Some(why) = outside_the_hold(auth_via, req) {
-        delivered_because(req, &why);
-        return None;
+    // checked (#2257). An outside assistant's message is judged by `waits_as_assistant_message` instead.
+    if !assistant {
+        if let Some(why) = outside_the_hold(auth_via, req) {
+            delivered_because(req, &why);
+            return None;
+        }
     }
     let request_id = req.request_id.clone().filter(|id| !id.is_empty())?;
     let Some(route) = crate::backend::reactive::sanitize::route_name(&req.target_agent) else {
@@ -231,23 +299,27 @@ async fn hold_decision(
     let held = tokio::task::spawn_blocking(move || {
         // Urgent or not routine: the sender's own words decide, so a message
         // that is not routine skips even the wake-up bookkeeping.
-        if let Some(why) = cold_hold::why_not_routine(&request, proven_peer) {
-            if !cold_hold::asks_to_wake(request.priority.as_deref()) {
-                return Err(format!("it is not a routine message: {why}"));
+        // An outside assistant's message is routine by what it is (info, status or result from this install's own gate),
+        // which `waits_as_assistant_message` has already checked: no signature is asked of it.
+        if !assistant {
+            if let Some(why) = cold_hold::why_not_routine(&request, proven_peer) {
+                if !cold_hold::asks_to_wake(request.priority.as_deref()) {
+                    return Err(format!("it is not a routine message: {why}"));
+                }
             }
         }
         let last_output = cold_hold::session_last_output(&mstore, &reg.block_id);
-        let (decision, why) = decide_why(&mstore, &identity, &request, &target_uid, &reg.agent_id, last_output, now, after_ms);
+        let (decision, why) = decide_why_for(assistant, &mstore, &identity, &request, &target_uid, &reg.agent_id, last_output, now, after_ms);
         let reason = match decision {
             Decision::Hold => REASON_IDLE,
             Decision::Deliver
-                if quota_tight && quota_holds(&identity, &request, &target_uid, &reg.agent_id, cold_hold::session_activity(&reg.block_id), now) =>
+                if quota_tight && quota_holds_for(assistant, &identity, &request, &target_uid, &reg.agent_id, cold_hold::session_activity(&reg.block_id), now) =>
             {
                 REASON_QUOTA
             }
             Decision::Deliver => return Err(why),
         };
-        let mut row = super::jekt_hold::held_row(&request, request_id, now);
+        let mut row = if assistant { super::jekt_hold::held_assistant_row(&request, request_id, now) } else { super::jekt_hold::held_row(&request, request_id, now) };
         row.target_uid = target_uid;
         row.hold_reason = reason.to_string();
         match mstore.jekt_held_insert(&row) {
@@ -366,6 +438,59 @@ mod tests {
         assert_eq!(decision(&m, &i, &req("thanks, noted"), COLD), "hold");
         assert_eq!(decision(&m, &i, &req("thanks, noted"), WARM), "deliver");
         assert_eq!(decision(&m, &i, &req("thanks, noted"), None), "deliver", "no output yet: nothing to lose");
+    }
+
+    fn assistant_req(kind: &'static str, message: &str) -> InjectionRequest {
+        InjectionRequest {
+            target_agent: "loap".into(),
+            message: message.into(),
+            source_agent: Some("assistant:conn_Ab12".into()),
+            delivery_tier: Some("wan".into()),
+            request_id: Some("rid-1".into()),
+            v2: crate::backend::jekt_v2::outside_assistant_delivery("assistant-claude-ab12", kind, kind == "question"),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_outside_assistants_info_status_and_result_wait_for_a_cold_leader_and_only_a_question_wakes_it() {
+        for kind in ["info", "status", "result"] {
+            assert!(waits_as_assistant_message(&assistant_req(kind, "done")).is_ok(), "{kind}");
+        }
+        assert!(waits_as_assistant_message(&assistant_req("question", "which one?")).is_err(), "a question is delivered at once");
+        // Only the install's own assistant message: not a plain agent message, one from another address, or one with no id.
+        assert!(waits_as_assistant_message(&req("hello")).is_err());
+        let mut other = assistant_req("info", "x");
+        other.source_agent = Some("agentx".into());
+        assert!(waits_as_assistant_message(&other).is_err(), "a service delivery from a name that is not an assistant's address");
+        let mut no_service = assistant_req("info", "x");
+        no_service.v2 = None;
+        assert!(waits_as_assistant_message(&no_service).is_err());
+        let mut registry = assistant_req("info", "x");
+        registry.v2 = crate::backend::jekt_v2::outside_assistant_delivery("github-reviews", "info", false);
+        assert!(waits_as_assistant_message(&registry).is_err(), "a service name that is not an assistant's");
+        let mut no_id = assistant_req("info", "x");
+        no_id.request_id = None;
+        assert!(waits_as_assistant_message(&no_id).is_err());
+    }
+
+    #[test]
+    fn a_task_number_in_an_outside_assistants_words_does_not_wake_a_cold_leader() {
+        let (m, i, _d) = stores();
+        i.work_queue_enqueue(&task("t1", "uid-z", "uid-l", 1)).unwrap();
+        let num = i.work_card_create("t1", &Default::default(), 1).unwrap();
+        let ask = assistant_req("info", &format!("#{num} is done"));
+        // The same words from an agent hand it work and wake it; from an assistant they are only words.
+        let hold = |assistant: bool, r: &InjectionRequest| match decide_why_for(assistant, &m, &i, r, "uid-l", "loap", COLD, NOW, AFTER).0 {
+            Decision::Hold => "hold",
+            Decision::Deliver => "deliver",
+        };
+        assert_eq!(hold(false, &ask), "deliver");
+        assert_eq!(hold(true, &ask), "hold");
+        assert_eq!(hold(true, &assistant_req("info", "all fine")), "hold");
+        assert_eq!(match decide_why_for(true, &m, &i, &assistant_req("info", "all fine"), "uid-l", "loap", WARM, NOW, AFTER).0 { Decision::Hold => "hold", Decision::Deliver => "deliver" }, "deliver", "a warm leader is not held");
+        assert!(quota_holds_for(true, &i, &ask, "uid-l", "loap", Some((false, None)), NOW), "quota mode holds it too");
+        assert!(!quota_holds_for(false, &i, &ask, "uid-l", "loap", Some((false, None)), NOW), "and wakes it when an agent said it");
     }
 
     #[test]
