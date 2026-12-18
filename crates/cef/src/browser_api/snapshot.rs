@@ -155,6 +155,7 @@ fn takes_length_limits(f: &DomFacts) -> bool {
 pub struct Snapshot {
     pub text: String,
     pub refs: Vec<(String, i64)>,
+    pub queries: Vec<(String, ElementQuery)>, // role+name per ref, for re-finding after a re-render
     /// For each reference inside a frame, the frame's ordinal (`f2e5` → 2).
     /// References in the top frame are not listed.
     pub ref_frames: Vec<(String, usize)>,
@@ -295,7 +296,7 @@ pub fn render_with_frames(
             .find(|n| n.get("parentId").is_none())
             .or_else(|| nodes.first()),
     };
-    let mut out = Snapshot { text: String::new(), refs: Vec::new(), ref_frames: Vec::new(), truncated: false };
+    let mut out = Snapshot { text: String::new(), refs: Vec::new(), queries: Vec::new(), ref_frames: Vec::new(), truncated: false };
     let zones = super::shown_once::copy_zones(nodes);
     if let Some(root) = root {
         // A scope inside a zone is still in it: its secret stays masked.
@@ -355,7 +356,7 @@ fn walk(
             return;
         }
         if let (Some(r), Some(b)) = (r, backend) {
-            hand_out(out, r, b, frame);
+            hand_out(out, r, b, frame, role, name);
         }
         out.text.push_str(&indent);
         out.text.push_str(&line);
@@ -469,10 +470,11 @@ fn next_ref(out: &Snapshot, ref_prefix: &str, frame: usize) -> String {
     }
 }
 
-fn hand_out(out: &mut Snapshot, r: String, backend: i64, frame: usize) {
+fn hand_out(out: &mut Snapshot, r: String, backend: i64, frame: usize, role: &str, name: &str) {
     if frame != 0 {
         out.ref_frames.push((r.clone(), frame));
     }
+    out.queries.push((r.clone(), ElementQuery { role: Some(role.to_string()), name: name.to_string(), exact: true }));
     out.refs.push((r, backend));
 }
 
@@ -698,6 +700,7 @@ pub fn first_match(nodes: &[Value], q: &ElementQuery) -> Option<i64> {
 pub struct Found {
     pub text: String,
     pub refs: Vec<(String, i64)>,
+    pub queries: Vec<(String, ElementQuery)>, // per ref: the find that handed it out
     /// Every match, shown or not: the text holds the first `MAX_FIND_MATCHES`.
     pub total: usize,
     /// The page's iframes, whose contents `find` doesn't search.
@@ -709,7 +712,7 @@ pub struct Found {
 /// with `(in <role> "<name>")` naming its nearest named ancestor. References
 /// are `{ref_prefix}e1`, `{ref_prefix}e2`, …; top frame only.
 pub fn find(nodes: &[Value], facts: &HashMap<i64, DomFacts>, q: &ElementQuery, ref_prefix: &str) -> Found {
-    let mut found = Found { text: String::new(), refs: Vec::new(), total: 0, frames: 0 };
+    let mut found = Found { text: String::new(), refs: Vec::new(), queries: Vec::new(), total: 0, frames: 0 };
     let nodes = super::orphan_labels::prepared(nodes);
     let by_id = ids_of(&nodes);
     let zones = super::shown_once::copy_zones(&nodes);
@@ -734,6 +737,7 @@ pub fn find(nodes: &[Value], facts: &HashMap<i64, DomFacts>, q: &ElementQuery, r
             line.push_str(&format!(" (in {in_role} {})", quote(&super::shown_once::mask_where(in_name, in_zone))));
         }
         if let (Some(r), Some(b)) = (r, backend) {
+            found.queries.push((r.clone(), q.clone()));
             found.refs.push((r, b));
         }
         found.text.push_str(&line);
@@ -870,6 +874,7 @@ mod tests {
              - button \"Continue\" [ref=e3]\n"
         );
         assert_eq!(s.refs, vec![("e1".into(), 40), ("e2".into(), 50), ("e3".into(), 60)]);
+        assert_eq!(s.queries.iter().map(|(r, q)| (r.as_str(), q.role.as_deref(), q.name.as_str(), q.exact)).collect::<Vec<_>>(), vec![("e1", Some("textbox"), "Email", true), ("e2", Some("checkbox"), "I agree", true), ("e3", Some("button"), "Continue", true)]);
         assert!(!s.truncated);
     }
 

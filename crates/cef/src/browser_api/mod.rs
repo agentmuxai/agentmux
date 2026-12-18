@@ -75,6 +75,7 @@ pub mod pane_size;
 pub mod press;
 mod read_back_text;
 pub mod ref_tables;
+mod refind;
 pub mod resolver;
 pub mod routes;
 pub mod scroll;

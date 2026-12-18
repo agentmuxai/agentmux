@@ -53,7 +53,7 @@ pub(super) async fn scoped_snapshot(
         snapshot::render_with_frames(&tree.nodes, &tree.facts, Some(backend), &format!("{scope_ref}."), &[])
     });
     let framed: Vec<(String, FrameRef)> = rendered.refs.iter().map(|(r, _)| (r.clone(), frame.clone())).collect();
-    if !tables.merge_framed_at(block_id, Some(epoch), url, &rendered.refs, &framed) {
+    if !tables.merge_framed_at(block_id, Some(epoch), url, &rendered.refs, &framed, &rendered.queries) {
         return Err("the page closed while this was being read; take a new snapshot".to_string());
     }
     Ok(SnapshotData { url: url.to_string(), refs: rendered.refs.len(), truncated: rendered.truncated, snapshot: rendered.text })

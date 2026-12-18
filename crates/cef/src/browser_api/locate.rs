@@ -194,7 +194,7 @@ async fn locate(state: &Arc<AppState>, root: &mut CdpSession, req: &LocateReq, e
     let url = page_url(root).await;
     let name = format!("{}e1", state.browser_api.ref_tables.next_find_prefix(&req.block_id));
     let framed: Vec<(String, FrameRef)> = frame.iter().map(|f| (name.clone(), f.clone())).collect();
-    if !state.browser_api.ref_tables.merge_framed_at(&req.block_id, Some(epoch), &url, &[(name.clone(), control)], &framed) {
+    if !state.browser_api.ref_tables.merge_framed_at(&req.block_id, Some(epoch), &url, &[(name.clone(), control)], &framed, &[]) {
         return Err("the page closed while this was being read; take a new snapshot".to_string());
     }
     Ok(LocateData { ref_: name, line: element_line(&role, &facts.label, &facts.local_name, secret), url, frame: frame.map(|f| f.origin), secret })
