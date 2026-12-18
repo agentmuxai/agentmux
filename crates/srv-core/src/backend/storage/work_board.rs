@@ -450,6 +450,14 @@ impl Store {
                 AND (
                     q.updated_at >= ?4 OR c.updated_at >= ?4
                     OR (q.state NOT IN ('{done}', '{cancelled}', '{failed}') AND (q.claimed_by != '' OR q.claimed_by_uid != ''))
+                    OR EXISTS (
+                        SELECT 1 FROM db_work_deps d JOIN db_work_queue p ON p.id = d.after_id
+                         WHERE d.work_id = q.id AND p.updated_at >= ?4
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM db_work_deps d JOIN db_work_cards pc ON pc.work_id = d.after_id
+                         WHERE d.work_id = q.id AND pc.updated_at >= ?4
+                    )
                 )
                 AND (?3 = '' OR c.board_id = ?3)
               ORDER BY q.updated_at DESC
