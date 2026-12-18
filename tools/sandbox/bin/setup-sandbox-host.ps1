@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Complete setup orchestrator for WaveMux development sandbox.
-    Installs development tools, Parsec remote desktop, and clones WaveMux.
+    Installs development tools and Parsec remote desktop.
 
 .PARAMETER SkipParsec
     Skip Parsec installation
@@ -13,17 +13,11 @@
 .PARAMETER SkipDevTools
     Skip development tools installation
 
-.PARAMETER SkipWaveMux
-    Skip WaveMux repository setup
-
 .PARAMETER Force
     Force reinstall of all components
 
 .PARAMETER Verbose
     Enable verbose output
-
-.PARAMETER WaveMuxBranch
-    WaveMux branch to clone (default: main)
 
 .EXAMPLE
     setup-sandbox-host
@@ -46,10 +40,8 @@
 param(
     [switch]$SkipParsec,
     [switch]$SkipDevTools,
-    [switch]$SkipWaveMux,
     [switch]$Force,
-    [switch]$Verbose,
-    [string]$WaveMuxBranch = "main"
+    [switch]$Verbose
 )
 
 $ErrorActionPreference = "Stop"
@@ -94,10 +86,8 @@ Write-Host "Using: $SetupScript" -ForegroundColor Cyan
 $Params = @{}
 if ($SkipParsec) { $Params['SkipParsec'] = $true }
 if ($SkipDevTools) { $Params['SkipDevTools'] = $true }
-if ($SkipWaveMux) { $Params['SkipWaveMux'] = $true }
 if ($Force) { $Params['Force'] = $true }
 if ($Verbose) { $Params['Verbose'] = $true }
-if ($WaveMuxBranch -ne "main") { $Params['WaveMuxBranch'] = $WaveMuxBranch }
 
 # Execute setup
 & $SetupScript @Params

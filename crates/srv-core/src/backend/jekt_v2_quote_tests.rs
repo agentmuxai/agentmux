@@ -76,10 +76,10 @@ fn without_a_tie_to_that_person_the_quote_is_the_senders_claim_and_still_shown()
 #[test]
 fn a_quote_lifted_from_another_envelope_or_with_its_words_changed_is_invalid_and_not_shown() {
     let lifted = carrying(Some(&quote_of("quote-r4", "yes", 60, "some-other-message")));
-    assert_eq!(opened(&lifted, tie(None)), Some(Quoted { status: "invalid", typed: None }));
+    assert_eq!(opened(&lifted, tie(None)), Some(Quoted { status: "invalid", typed: None, raw: None }));
     let mut changed = quote_of("quote-r5", "yes", 60, MSG);
     changed["text"] = "no, do it all".into();
-    assert_eq!(opened(&carrying(Some(&changed)), tie(None)), Some(Quoted { status: "invalid", typed: None }));
+    assert_eq!(opened(&carrying(Some(&changed)), tie(None)), Some(Quoted { status: "invalid", typed: None, raw: None }));
     assert_eq!(opened(&carrying(Some(&serde_json::json!({"type": "person_message"}))), tie(None)).unwrap().status, "invalid");
 }
 

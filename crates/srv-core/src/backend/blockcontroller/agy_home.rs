@@ -133,6 +133,27 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "[1,2]");
     }
 
+    /// The agent's own environment names only the account's folder (no switch for file storage): once the account has signed in
+    /// the launch still names that folder as agy's home, so agy finds the token the sign-in wrote.
+    #[test]
+    fn an_agent_whose_account_has_signed_in_launches_on_the_account_folder_though_its_environment_lacks_the_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = dir.path().join("acct").join("agy");
+        std::fs::create_dir_all(account.join("antigravity-cli")).unwrap();
+        std::fs::write(account.join("antigravity-cli").join("antigravity-oauth-token"), "{}").unwrap();
+        let mut env = env_of(&[("AGENTMUX_AGY_HOME", account.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")]);
+        crate::backend::agy_signin::claim_signed_in_account("agy", &mut env);
+        let args = launch_args_in("agy", &env, &env, base(), std::path::Path::new("unused")).unwrap();
+        assert_eq!(args, vec!["acp".to_string(), "--disable-telemetry".to_string(), format!("--gemini-dir={}", account.display())]);
+        assert_eq!(env.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE").map(String::as_str), Some("1"), "agy reads the token file only with it");
+
+        // Before any sign-in the folder holds nothing: the launch is as it was.
+        let fresh = dir.path().join("other").join("agy");
+        let mut env = env_of(&[("AGENTMUX_AGY_HOME", fresh.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")]);
+        crate::backend::agy_signin::claim_signed_in_account("agy", &mut env);
+        assert_eq!(launch_args_in("agy", &env, &env, base(), std::path::Path::new("unused")).unwrap(), base());
+    }
+
     #[test]
     fn an_agent_on_an_account_of_its_own_runs_in_that_accounts_folder() {
         let dir = tempfile::tempdir().unwrap();
