@@ -204,6 +204,7 @@ fn parse<T: serde::de::DeserializeOwned + Default>(value: Value) -> Result<T, Re
     serde_json::from_value(value).map_err(|e| fail(StatusCode::BAD_REQUEST, &format!("MoveIn: {e}")))
 }
 
+/// Append one entry to the plan's approval log. The caller decides whether a failure stops the action.
 fn append_approval(
     data_dir: &Path,
     plan_id: &str,
@@ -212,7 +213,7 @@ fn append_approval(
     outcome: &str,
     via: &str,
     detail: Value,
-) {
+) -> Result<(), String> {
     let approval = plan::Approval {
         action: action.to_string(),
         at_ms: agentmux_common::time::now_ms(),
@@ -221,12 +222,14 @@ fn append_approval(
         via: via.to_string(),
         detail,
     };
-    if let Err(e) = plan::append_approval(data_dir, plan_id, &approval) {
+    plan::append_approval(data_dir, plan_id, &approval).map_err(|e| {
         tracing::warn!(plan_id, action, outcome, error = %e, "move-in: the approval could not be recorded");
-    }
+        format!("the person's answer could not be recorded, so this step was not run: {e}")
+    })
 }
 
-/// The person's yes or no to an action, recorded before any work starts.
+/// The person's yes or no to an action, recorded before any work starts. The record is what lets the work
+/// happen, so a log that cannot be written stops the action: an approval that exists nowhere is not one.
 fn record_approval(
     data_dir: &Path,
     plan_id: &str,
@@ -235,20 +238,30 @@ fn record_approval(
     approved: bool,
     via: &str,
     detail: Value,
-) {
-    append_approval(data_dir, plan_id, asker, action, if approved { "approved" } else { "refused" }, via, detail);
+) -> Result<(), Response> {
+    append_approval(data_dir, plan_id, asker, action, if approved { "approved" } else { "refused" }, via, detail)
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, &e))
 }
 
-/// How an approved step ended: recorded after the work, so a failure after partial writes is kept too.
-fn record_result(data_dir: &Path, plan_id: &str, asker: &Asker, action: &str, ok: bool, via: &str, detail: Value) {
-    append_approval(data_dir, plan_id, asker, action, if ok { "completed" } else { "failed" }, via, detail);
+/// The person's answer where no work depends on it: the inventory's approval is written after its dry run,
+/// and a refusal records that nothing will run. A failure is only a warning; the action keeps its answer.
+fn record_answer_best_effort(
+    data_dir: &Path,
+    plan_id: &str,
+    asker: &Asker,
+    action: &str,
+    approved: bool,
+    via: &str,
+    detail: Value,
+) {
+    let _ = append_approval(data_dir, plan_id, asker, action, if approved { "approved" } else { "refused" }, via, detail);
 }
 
 /// The person's stop, timeout, missing window or closed pane, as the action's answer and the approval log's
 /// refusal. Nothing runs on a timeout or with no window connected.
 fn refused_by_person(data_dir: &Path, plan_id: &str, asker: &Asker, action: &str, outcome: Outcome, via: &str, detail: Value) -> Response {
     if !plan_id.is_empty() {
-        record_approval(data_dir, plan_id, asker, action, false, via, detail);
+        record_answer_best_effort(data_dir, plan_id, asker, action, false, via, detail);
     }
     let message = match outcome {
         Outcome::Stopped => "the person stopped it, so nothing was done",
@@ -400,7 +413,7 @@ async fn inventory_action(state: &AppState, data_dir: &Path, asker: &Asker, body
         if let Some(prev) = prior {
             detail["consentFrom"] = json!(prev);
         }
-        record_approval(data_dir, &plan_id, asker, "inventory", true, via, detail);
+        record_answer_best_effort(data_dir, &plan_id, asker, "inventory", true, via, detail);
     }
     Json(json!({ "ok": true, "action": "inventory", "planId": plan_id, "inventory": value.get("inventory"), "plan": value.get("plan") })).into_response()
 }
@@ -487,8 +500,10 @@ async fn run_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &Act
         return refused_by_person(data_dir, &plan_id, asker, "run", outcome, via, import_detail);
     }
     // Record the person's approval before any work starts, so a failure after partial writes is still
-    // covered by the record; the outcome is a second entry after the steps return.
-    record_approval(data_dir, &plan_id, asker, "run", true, via, import_detail.clone());
+    // covered by the record; the outcome is a second entry after the steps return. No record, no work.
+    if let Err(response) = record_approval(data_dir, &plan_id, asker, "run", true, via, import_detail.clone()) {
+        return response;
+    }
     let (ingest_value, domains_value, team_value, ready_value) = match import_and_create(state, &plan_id).await {
         Ok(values) => values,
         Err(response) => {
@@ -560,14 +575,14 @@ async fn run_dreams(state: &AppState, data_dir: &Path, asker: &Asker, plan_id: &
         .await?;
     let dream_detail = json!({ "stage": "dreams", "estimate": cost_body });
     if !approved_dream {
-        record_approval(data_dir, plan_id, asker, "run", false, dream_via, dream_detail);
+        record_answer_best_effort(data_dir, plan_id, asker, "run", false, dream_via, dream_detail);
         return Ok(json!({
             "dreaming": null,
             "dreamingStopped": true,
             "note": "the person did not allow the memory passes; the agents were created and no passes were started",
         }));
     }
-    record_approval(data_dir, plan_id, asker, "run", true, dream_via, dream_detail.clone());
+    record_approval(data_dir, plan_id, asker, "run", true, dream_via, dream_detail.clone())?;
     let dream_body = parse::<DreamBody>(json!({ "planId": plan_id, "proposedId": "" }))?;
     let started = match step_json(move_in_handlers::handle_dream(State(state.clone()), Json(dream_body)).await).await {
         Ok(value) => value,
@@ -633,7 +648,9 @@ async fn undo_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &Ac
     if !approved {
         return refused_by_person(data_dir, &plan_id, asker, "undo", outcome, via, detail);
     }
-    record_approval(data_dir, &plan_id, asker, "undo", true, via, detail.clone());
+    if let Err(response) = record_approval(data_dir, &plan_id, asker, "undo", true, via, detail.clone()) {
+        return response;
+    }
     let undo_body = match parse::<UndoBody>(json!({ "planId": plan_id, "keepAgents": body.keep_agents, "keepRecord": true })) {
         Ok(b) => b,
         Err(response) => return response,
@@ -733,7 +750,7 @@ mod tests {
             requested_by: "Deephar (deephar)".to_string(),
             reason: String::new(),
         };
-        record_approval(dir.path(), "p1", &asker, "inventory", true, "now", json!({ "model": true }));
+        record_approval(dir.path(), "p1", &asker, "inventory", true, "now", json!({ "model": true })).unwrap();
         record_result(dir.path(), "p1", &asker, "inventory", true, "now", json!({ "stage": "done" }));
         let kept = plan::read_approvals(dir.path(), "p1").unwrap();
         assert_eq!(kept.len(), 2);
@@ -742,5 +759,30 @@ mod tests {
         assert_eq!((kept[0].outcome.as_str(), kept[0].via.as_str()), ("approved", "now"));
         assert_eq!(kept[0].detail["model"], true);
         assert_eq!(kept[1].outcome, "completed");
+    }
+
+    /// A pre-work approval that cannot be written stops the action: there is no record of the person's
+    /// answer, and the guarantee is that the work never starts without one. The post-work result stays
+    /// best-effort: a step that already ran keeps its answer.
+    #[test]
+    fn an_approval_that_cannot_be_written_stops_the_work_it_covers() {
+        let dir = tempfile::tempdir().unwrap();
+        let asker = Asker {
+            agent_id: "ag-1".to_string(),
+            name: "Deephar".to_string(),
+            requested_block: "blk".to_string(),
+            requested_by: "Deephar (deephar)".to_string(),
+            reason: String::new(),
+        };
+        let plan_id = "p1";
+        std::fs::create_dir_all(plan::plan_dir(dir.path(), plan_id)).unwrap();
+        std::fs::write(plan::plan_dir(dir.path(), plan_id).join(plan::APPROVALS_JSON), r#"{"version": 99, "approvals": []}"#).unwrap();
+
+        let refused = record_approval(dir.path(), plan_id, &asker, "run", true, "now", json!({ "stage": "import_and_create" }));
+        let response = refused.expect_err("an approval log from another version must stop the work");
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        // The outcome write is best-effort: the step ran, so its answer stands.
+        record_result(dir.path(), plan_id, &asker, "run", true, "now", json!({ "stage": "import_and_create" }));
     }
 }
