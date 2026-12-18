@@ -37,6 +37,7 @@ mod host_quit;
 #[cfg(windows)]
 mod host_stop_wait;
 mod host_restart;
+mod install_gate;
 mod quit_ask;
 mod host_spawn;
 mod incidents;
@@ -365,14 +366,8 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
     // the legacy direct-invoke path — no `runtime/` to descend into. Fall
     // back to exe_dir when there's no runtime/ subdir. Windows always has
     // one, so its behavior is unchanged.
-    let runtime_dir = {
-        let rt = exe_dir.join("runtime");
-        if rt.is_dir() {
-            rt
-        } else {
-            exe_dir.to_path_buf()
-        }
-    };
+    let rt = exe_dir.join("runtime");
+    let runtime_dir = if rt.is_dir() { rt } else { exe_dir.to_path_buf() };
 
     log(&format!(
         "starting — exe={} runtime={}",
@@ -498,6 +493,9 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
         }
     }
 
+    if let Some(code) = install_gate::check_before_start(&real_exe, exe_dir, env!("CARGO_PKG_VERSION")) {
+        std::process::exit(code);
+    }
     prune_old_versions_soon(exe_dir, &runtime_dir);
 
     #[cfg(target_os = "windows")]

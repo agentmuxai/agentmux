@@ -1,10 +1,64 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Linux: tell the person the window process could not start, when the web frontend cannot (the host itself failed).
+// Tell the person the window process could not start, when the web frontend cannot (the host itself failed, or the
+// installed frontend files are missing).
+
+/// Title and body of the notice for a packed host whose bundled frontend is missing.
+pub(crate) fn install_incomplete_text(missing: &std::path::Path) -> (String, String) {
+    (
+        "AgentMux — install incomplete".to_string(),
+        format!(
+            "AgentMux cannot start because its frontend files are missing:\n\n    {}\n\n\
+             The installation is incomplete (for example, an upgrade that stopped partway).\n\n\
+             Reinstall AgentMux by running the installer again.",
+            missing.display()
+        ),
+    )
+}
+
+/// Tell the person that the installed frontend files are missing. Windows shows a native message box; Linux uses the
+/// existing dialog/notification path (one per burst); elsewhere it goes to standard error (the log has it too).
+#[cfg(target_os = "windows")]
+pub(crate) fn show_install_incomplete(missing: &std::path::Path, _log_dir: &std::path::Path) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let (title, body) = install_incomplete_text(missing);
+    let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let body_w: Vec<u16> = body.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: null parent HWND with valid NUL-terminated wide strings.
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), body_w.as_ptr(), title_w.as_ptr(), MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn show_install_incomplete(missing: &std::path::Path, log_dir: &std::path::Path) {
+    let (title, body) = install_incomplete_text(missing);
+    let _ = show(&title, &body, log_dir);
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+pub(crate) fn show_install_incomplete(missing: &std::path::Path, _log_dir: &std::path::Path) {
+    let (title, body) = install_incomplete_text(missing);
+    eprintln!("{title}\n\n{body}");
+}
+
+/// Startup gate for the host: a packaged host whose runtime directory has no `frontend/index.html` refuses to start,
+/// shows the repair notice and exits 1 instead of opening the per-window "install broken" page. Source-tree dev
+/// builds (which load the Vite dev server) pass.
+pub(crate) fn install_frontend_gate(is_dev: bool, log_dir: &std::path::Path) {
+    if is_dev || agentmux_common::is_dev_self() {
+        return;
+    }
+    let Some(missing) = crate::commands::window::missing_frontend_index() else { return };
+    tracing::error!("frontend assets missing at {} — refusing to start the host", missing.display());
+    show_install_incomplete(&missing, log_dir);
+    std::process::exit(1);
+}
 
 /// How a failure notice reaches the person, in the order tried: a dialog (zenity, kdialog), then a desktop notification
 /// (`notify-send`, which a minimal Wayland desktop such as Omarchy has when it has no dialog tool), then standard error.
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shown {
     Dialog,
@@ -15,7 +69,9 @@ pub(crate) enum Shown {
 }
 
 /// A failure shows one notice per burst of restarts: a second one within this time goes to standard error only.
+#[cfg(target_os = "linux")]
 const NOTICE_QUIET: std::time::Duration = std::time::Duration::from_secs(120);
+#[cfg(target_os = "linux")]
 const NOTICE_STAMP: &str = "startup-failure-notice.stamp";
 
 /// The title and body of the notice for a host that could not start. The folder of the host's own logs is in the title

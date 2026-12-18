@@ -131,6 +131,13 @@ fn resolve_frontend_base_url_uncached(ipc_port: u16) -> Result<String, FrontendU
     }
 }
 
+/// The frontend index a packaged host needs, when its runtime directory has no `frontend/index.html`.
+pub(crate) fn missing_frontend_index() -> Option<PathBuf> {
+    let runtime_dir = resolve_host_runtime_dir().ok()?;
+    let index = runtime_dir.join("frontend").join("index.html");
+    (!index.exists()).then_some(index)
+}
+
 /// Resolve the directory that contains this host build's runtime
 /// assets (`frontend/`, the CEF DLLs, locales, etc.).
 ///

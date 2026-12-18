@@ -37,7 +37,6 @@ mod launcher_ipc;
 // below — this module deliberately mixes OS-agnostic pure logic (unit tested on
 // any host) with target_os = "linux"-gated OS interaction (gated within the file). See its own doc comment.
 mod linux_sandbox;
-#[cfg(target_os = "linux")]
 mod startup_error;
 mod logging;
 mod parent_process;
@@ -641,7 +640,7 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
         "Initializing CEF browser process"
     );
     console_ctrl::ignore_ctrl_c_when_launched();
-
+    startup_error::install_frontend_gate(is_dev, &log_dir);
     // macOS 26 Tahoe compat: CEF 146 calls private NSApplication selectors
     // (e.g. `isHandlingSendEvent`, `isSendingEvent`) during NSDraggingSession
     // setup. Apple removed them in macOS 26, so the calls go through
