@@ -26,13 +26,26 @@ const MAX_BYTES: usize = 40 * 1024;
 /// The most notes a listing names.
 const MAX_NOTES: usize = 100;
 
-/// A note's file name: letters, digits, `.`, `_` and `-`, starting with a letter or digit, short.
+/// Whether Windows treats the name as a device, not a file: CON, PRN, AUX, NUL, COM0 to COM9 and LPT0 to LPT9, in any case, with
+/// or without an extension ("con.txt" is the console too). Opening one reads or blocks on the device instead of a note.
+fn is_windows_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    match stem.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" => true,
+        s => s.len() == 4 && (s.starts_with("COM") || s.starts_with("LPT")) && s.as_bytes()[3].is_ascii_digit(),
+    }
+}
+
+/// A note's file name: letters, digits, `.`, `_` and `-`, starting with a letter or digit, short, not ending in a dot (Windows
+/// drops it) and not a Windows device name. The same on every system, so a note one computer keeps can be read on another.
 fn valid_note_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
         && name.len() <= 80
         && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         && !name.contains("..")
+        && !name.ends_with('.')
+        && !is_windows_device_name(name)
 }
 
 /// `text` cut to the cap at a character boundary, and whether it was cut.
@@ -145,6 +158,16 @@ mod tests {
         let long = "x".repeat(81);
         for bad in ["", ".hidden", "../x", "a/b", "a\\b", "a..b", "-x", "name with space", "ünï", long.as_str(), "C:x", "a:b"] {
             assert!(!valid_note_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_windows_device_name_is_never_a_note_name_but_a_name_that_only_starts_like_one_is() {
+        for bad in ["CON", "con", "Prn", "AUX", "nul", "NUL.txt", "con.md", "COM1", "com9.log", "LPT0", "lpt5.x", "aux.tar.gz", "a.", "notes."] {
+            assert!(!valid_note_name(bad), "{bad}");
+        }
+        for ok in ["console.md", "conn", "com", "com10", "comm1", "lpt", "lpt10.md", "auxiliary", "nul2", "my.con", "x.nul", "COMa"] {
+            assert!(valid_note_name(ok), "{ok}");
         }
     }
 
