@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn a_frame_is_found_by_its_id_and_the_page_itself_has_none() {
-        let raw = frames::RawFrame { id: "F1".into(), parent_id: Some("T".into()), url: "https://pay.example/f".into(), origin: "https://pay.example".into(), session: Some("s1".into()) };
+        let raw = frames::RawFrame { id: "F1".into(), parent_id: Some("T".into()), url: "https://pay.example/f".into(), fragment: String::new(), origin: "https://pay.example".into(), session: Some("s1".into()) };
         let layout = vec![FrameLayout { ordinal: 1, parent: 0, depth: 1, raw, owner: Some(9), chain: Vec::new(), is_session_root: true, origin: "https://pay.example".into(), cross_origin: true, placeable: true }];
         let f = frame_ref(&layout, "F1").unwrap();
         assert_eq!((f.frame_id.as_str(), f.session.as_deref(), f.origin.as_str()), ("F1", Some("s1"), "https://pay.example"));
