@@ -75,7 +75,7 @@ describe("the Trigger card", () => {
         const { container } = mount([{ job_id: "a", job_name: "Nightly", trigger: "timer" }]);
         const open = [...container.querySelectorAll(".drone-trigger button")].find((b) => b.textContent === "Open job")!;
         fireEvent.click(open);
-        expect(openDroneJob).toHaveBeenCalledWith("a");
+        expect(openDroneJob).toHaveBeenCalledWith("a", "drone-test-block");
     });
 
     it("keeps its Run in step with the bar's: off when the drone cannot run", () => {

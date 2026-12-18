@@ -220,7 +220,7 @@ export async function openOrFocusPaneIdByView(
     viewType: string,
     blockDef?: BlockDef,
     focusMeta?: MetaType,
-    opts: { switchTabs?: boolean } = {}
+    opts: { switchTabs?: boolean; originBlockId?: string } = {}
 ): Promise<string | undefined> {
     // A Ctrl+click (Cmd on macOS) on a way to open it: a floating window of its own, even where one is
     // already open (float-modifier.ts).
@@ -249,6 +249,26 @@ export async function openOrFocusPaneIdByView(
             recordOpened: recordBlockOpened,
             findMounted(view, identity) {
                 const layoutModel = getLayoutModelForStaticTab();
+                // A cross-link clicked inside a pane (the Trigger card's Open job) stays in that pane:
+                // another pane of the view may be mounted before it in the same tab.
+                if (opts.originBlockId) {
+                    const originBlockId = opts.originBlockId;
+                    const originModel = blockComponentModelMap.get(originBlockId)?.viewModel;
+                    const node = layoutModel.getNodeByBlockId(originBlockId);
+                    if (node?.id != null && originModel?.viewType === view) {
+                        return {
+                            here: {
+                                blockId: originBlockId,
+                                showAndFocus() {
+                                    showBlockInPane(layoutModel, node, originBlockId);
+                                    layoutModel.focusNode(node.id);
+                                    giveBlockFocus(originBlockId);
+                                    emitPaneLocate(originBlockId, { again: true });
+                                },
+                            },
+                        };
+                    }
+                }
                 // In another tab of this window: the most recently registered one.
                 let elsewhere: string | undefined;
                 for (const bcm of blockComponentModelMap.values()) {

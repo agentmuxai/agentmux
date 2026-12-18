@@ -56,7 +56,7 @@ export const TriggerCard = (p: { model: DroneViewModel }): JSX.Element => {
                             {job.job_name}
                         </span>
                         <span class="drone-trigger-kind">{triggerKindLabel(job.trigger)}</span>
-                        <Button class="drone-btn" onClick={() => void openDroneJob(job.job_id)}>
+                        <Button class="drone-btn" onClick={() => void openDroneJob(job.job_id, m.blockId)}>
                             {t("drone.trigger.openJob")}
                         </Button>
                     </div>

@@ -113,6 +113,28 @@ function tabInWorkspace(tabId: string): boolean {
     return [...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])].includes(tabId);
 }
 
+/** A person's open: a new or floating pane through the host, else this window's own pane opener. */
+async function openPersonPane(
+    plan: PanePlan,
+    how: { newPane: boolean; floating: boolean; originBlockId?: string }
+): Promise<string | undefined> {
+    const def: BlockDef = { meta: plan.meta as MetaType };
+    if (how.floating || how.newPane) {
+        const res = await RpcApi.PaneOpenCommand(
+            TabRpcClient,
+            { view: plan.view, meta: plan.meta as MetaType, tab_id: atoms.activeTabId(), ...(how.floating ? { floating: true } : { new: true }) },
+            {}
+        );
+        return res?.block_id;
+    }
+    return openOrFocusPaneIdByView(
+        plan.view,
+        def,
+        plan.focusMeta as MetaType,
+        how.originBlockId ? { originBlockId: how.originBlockId } : undefined
+    );
+}
+
 export function windowDeps(): ExecutorDeps {
     watchPerson();
     readPaneClaims();
@@ -121,18 +143,7 @@ export function windowDeps(): ExecutorDeps {
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
         translate: (key) => t(key),
         gesture: runGesture,
-        async openForPerson(plan, how) {
-            const def: BlockDef = { meta: plan.meta as MetaType };
-            if (how.floating || how.newPane) {
-                const res = await RpcApi.PaneOpenCommand(
-                    TabRpcClient,
-                    { view: plan.view, meta: plan.meta as MetaType, tab_id: atoms.activeTabId(), ...(how.floating ? { floating: true } : { new: true }) },
-                    {}
-                );
-                return res?.block_id;
-            }
-            return openOrFocusPaneIdByView(plan.view, def, plan.focusMeta as MetaType);
-        },
+        openForPerson: openPersonPane,
         async findPane(plan, tabId) {
             const tab = tabId ?? atoms.activeTabId();
             const identity = identityOf(plan);

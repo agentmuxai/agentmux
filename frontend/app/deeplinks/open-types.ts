@@ -9,7 +9,7 @@
 
 import type { DeepLinkValue, ParsedDeepLink } from "./parse";
 
-/** Where a destination shows (R2). Only MuxAPI names one; a link never does. */
+/** Where a destination shows (R2). A link never names one; MuxAPI or an in-app cross-link may. */
 export type OpenTarget =
     /** Next to the caller's own conversation (an agent), or next to the focused pane (a person). The default. */
     | { kind: "beside" }

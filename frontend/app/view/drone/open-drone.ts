@@ -33,9 +33,13 @@ export async function openDroneGraph(droneId: string): Promise<void> {
 }
 
 /** Switches the Drone pane (this tab's, or a new one) to its Jobs section and opens this job's history, through the
- *  resolver (R15): `agentmux://drone/job/<job>`. An id a link can't carry opens the Drone pane as it is. */
-export async function openDroneJob(jobId: string): Promise<void> {
-    const person = { source: { kind: "person", via: "click" } } as const;
-    const out = await openDestination({ view: "drone", place: "job", values: { job: jobId } }, person);
-    if (out.outcome === "refused" && out.reason?.code === "invalid_link") await openDestination({ view: "drone" }, person);
+ *  resolver (R15): `agentmux://drone/job/<job>`. An id a link can't carry opens the Drone pane as it is.
+ *  `originBlockId` is the Drone pane the click came from, so a second Drone pane stays in its own pane. */
+export async function openDroneJob(jobId: string, originBlockId?: string): Promise<void> {
+    const options = {
+        source: { kind: "person", via: "click" } as const,
+        ...(originBlockId ? { target: { kind: "pane" as const, blockId: originBlockId } } : {}),
+    };
+    const out = await openDestination({ view: "drone", place: "job", values: { job: jobId } }, options);
+    if (out.outcome === "refused" && out.reason?.code === "invalid_link") await openDestination({ view: "drone" }, options);
 }

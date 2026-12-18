@@ -76,8 +76,9 @@ export interface ExecutorDeps {
     translate(key: string): string;
     /** Runs a person's open as one step of the window's trail of places (Back and Forward walk it); tests may leave it out. */
     gesture?<T>(run: () => Promise<T>): Promise<T>;
-    /** A person's open: the window's own `openOrFocusPaneIdByView` (it focuses), or a new or floating pane. */
-    openForPerson(plan: PanePlan, how: { newPane: boolean; floating: boolean }): Promise<string | undefined>;
+    /** A person's open: the window's own `openOrFocusPaneIdByView` (it focuses), or a new or floating pane.
+     *  `originBlockId` is the pane the click came from, when the cross-link names it: that pane is used. */
+    openForPerson(plan: PanePlan, how: { newPane: boolean; floating: boolean; originBlockId?: string }): Promise<string | undefined>;
     /** The pane of `view` (and its identity) in `tabId`, or in the shown tab when no tab is named. */
     findPane(plan: PanePlan, tabId?: string): Promise<string | null>;
     setMeta(blockId: string, meta: Record<string, unknown>): Promise<void>;
@@ -248,10 +249,20 @@ export class Executor {
         }
         const newPane = !!options.newPane || options.target?.kind === "new";
         const floating = !!options.floating || options.target?.kind === "window";
-        const before = newPane || floating ? null : await this.deps.findPane(plan);
+        // An in-app cross-link names the pane it was clicked in (two Drone panes may be open): the place
+        // belongs to that pane when it still shows the destination's view; otherwise the usual search runs.
+        const targetPane =
+            !newPane && !floating && options.target?.kind === "pane" && this.deps.paneFacts(options.target.blockId)?.view === plan.view
+                ? options.target.blockId
+                : undefined;
+        const before = newPane || floating ? null : (targetPane ?? (await this.deps.findPane(plan)));
         // The open focuses a pane it finds before it answers: the claim must be there first.
         if (before && claimsFocus(plan)) claimPaneFocus(before);
-        const blockId = await this.deps.openForPerson(plan, { newPane, floating });
+        const blockId = await this.deps.openForPerson(plan, {
+            newPane,
+            floating,
+            ...(targetPane ? { originBlockId: targetPane } : {}),
+        });
         return this.placeOutcome(plan, label, blockId, !!before && before === blockId);
     }
 
