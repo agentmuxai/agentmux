@@ -120,12 +120,33 @@ pub fn row_of(msg: &str) -> Option<Row> {
     serde_json::from_str(&json).ok()
 }
 
-/// Something changed for `msg` (an attempt was made, a receipt came): keep what the ledger now says.
+/// Something changed for `msg` (an attempt was made, a receipt came): keep what the ledger now says. A message the ledger no longer
+/// knows is ended, so it is not looked at again.
 pub fn changed(msg: &str, now: i64) {
     let Some(store) = STORE.get() else { return };
-    let (Some(mut row), Some(state)) = (row_of(msg), jekt_receipts::to_keep(msg)) else { return };
-    row.state = state;
-    keep_in(store, &row, now);
+    let Some(row) = row_of(msg) else { return };
+    keep_in(store, &with_ledger(row, jekt_receipts::to_keep(msg)), now);
+}
+
+/// `row` as the ledger now has it, or as told and ended when the ledger has nothing for it.
+fn with_ledger(mut row: Row, ledger: Option<Restored>) -> Row {
+    match ledger {
+        Some(state) => row.state = state,
+        None => row.told = true,
+    }
+    row
+}
+
+/// `msg` cannot be sent at this time (its peer is not found): look at it again at `until`, with no attempt counted.
+pub fn postpone(msg: &str, until: i64, now: i64) {
+    let Some(store) = STORE.get() else { return };
+    let Some(row) = row_of(msg) else { return };
+    postponed_in(store, &row, until, now);
+}
+
+fn postponed_in(store: &Store, row: &Row, until: i64, now: i64) -> bool {
+    let Ok(json) = serde_json::to_string(row) else { return false };
+    store.jekt_outbox_put(&row.state.msg, Some(until), None, &json, now).is_ok()
 }
 
 /// Mark `msg` as told to its sender, and ended.

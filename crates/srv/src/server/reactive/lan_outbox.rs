@@ -8,8 +8,6 @@
 //!
 //! One sender for a message: while a message is in the outbox the hold for a silent or down peer (`peer_hold`) leaves it alone.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use super::*;
@@ -32,12 +30,6 @@ pub(crate) fn install(state: &AppState) {
     });
 }
 
-/// Messages whose peer was not found, and the time to look for it again.
-fn absent() -> std::sync::MutexGuard<'static, HashMap<String, i64>> {
-    static MAP: std::sync::LazyLock<Mutex<HashMap<String, i64>>> = std::sync::LazyLock::new(Default::default);
-    MAP.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 /// One look: what is due is sent again, ended, or looked at again later.
 pub(crate) async fn pass(state: &AppState) {
     let now = now_unix_secs();
@@ -50,16 +42,28 @@ pub(crate) async fn pass(state: &AppState) {
 async fn settle(state: &AppState, row: &Row, now: i64) {
     let msg = row.state.msg.as_str();
     match jekt_outbox::step(msg, now) {
-        Step::Send if absent().get(msg).is_some_and(|until| *until > now) => {}
         Step::Send => send_again(state, row, now).await,
         Step::Wait | Step::Done => jekt_outbox::changed(msg, now),
         Step::End(how) => {
             tracing::info!(msg, how, "a Jekt v2 message ended with no receipt that settled it");
             crate::backend::jekt_receipts::tell_ended(&crate::backend::reactive::get_global_handler(), msg, how);
             jekt_outbox::ended(msg, now);
-            absent().remove(msg);
         }
     }
+}
+
+/// A refusal of an attempt of `sent` (this machine's own, or the peer's in its answer) ends the message: no receipt will come for it,
+/// so it is not sent again.
+fn end_if_refused(sent: &InjectionRequest, outcome: &ForwardOutcome) {
+    if let (ForwardOutcome::Refused(_), Some(msg)) = (outcome, sent.request_id.as_deref()) {
+        jekt_outbox::ended(msg, now_unix_secs());
+    }
+}
+
+/// What came of the first attempt of `sent`: it is ended when refused. True when the peer gave no answer.
+pub(super) fn first_attempt_ended_or_silent(sent: &InjectionRequest, outcome: &ForwardOutcome) -> bool {
+    end_if_refused(sent, outcome);
+    matches!(outcome, ForwardOutcome::NoAnswer)
 }
 
 /// The next attempt of `row`, to the peer that has its agent now. Nothing is counted when the peer is not found.
@@ -71,10 +75,9 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
         return;
     };
     let Some((url, auth_key)) = state.lan_discovery.find_agent_all(&req.target_agent, &state.http_client).await.into_iter().next() else {
-        absent().insert(msg.to_string(), now + PEER_ABSENT_RETRY_SECS);
+        jekt_outbox::postpone(msg, now + PEER_ABSENT_RETRY_SECS, now);
         return;
     };
-    absent().remove(msg);
     let Some(again) = lan_v2::wrap_again(state, row, req.clone()) else {
         tracing::warn!(msg, "a message in the outbox can no longer be put in an envelope; it is ended");
         jekt_outbox::ended(msg, now);
@@ -91,6 +94,7 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
     let outcome = forward_inject_to_peer(state, &req, &signed, peer).await;
     match &outcome {
         ForwardOutcome::Stale | ForwardOutcome::NoAnswer => state.lan_discovery.evict_agent(&req.target_agent),
+        ForwardOutcome::Refused(_) => end_if_refused(&signed, &outcome),
         _ => {}
     }
     tracing::info!(msg, attempt = row.state.attempts + 1, answered = matches!(outcome, ForwardOutcome::Delivered(_)), "a message in the outbox was sent again");

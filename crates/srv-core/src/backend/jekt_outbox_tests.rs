@@ -79,6 +79,31 @@ fn twenty_four_attempts_without_an_answer_give_up_after_the_last_delay() {
 }
 
 #[test]
+fn a_message_whose_peer_is_not_found_is_not_due_until_it_is_looked_for_again() {
+    let store = Store::open_in_memory().unwrap();
+    sent("msg-away-0001", true);
+    let row = row("msg-away-0001");
+    assert!(keep_in(&store, &row, T0));
+    assert_eq!(store.jekt_outbox_due(T0 + 6, 10).unwrap().len(), 1);
+    assert!(postponed_in(&store, &row, T0 + 36, T0 + 6));
+    assert!(store.jekt_outbox_due(T0 + 35, 10).unwrap().is_empty(), "it no longer fills the pass while it waits");
+    assert_eq!(store.jekt_outbox_due(T0 + 36, 10).unwrap().len(), 1);
+    assert_eq!(serde_json::from_str::<Row>(&store.jekt_outbox_get("msg-away-0001").unwrap().unwrap()).unwrap().state.attempts, row.state.attempts, "no attempt is counted");
+}
+
+#[test]
+fn a_row_the_ledger_has_forgotten_is_ended_and_one_it_knows_is_kept_as_it_says() {
+    let store = Store::open_in_memory().unwrap();
+    sent("msg-forgot-0001", true);
+    let forgotten = with_ledger(row("msg-forgot-0001"), None);
+    assert!(forgotten.told);
+    assert!(keep_in(&store, &forgotten, T0 + 1));
+    assert!(store.jekt_outbox_due(T0 + 9_999, 10).unwrap().is_empty(), "it is not looked at again");
+    let known = with_ledger(row("msg-forgot-0001"), jekt_receipts::to_keep("msg-forgot-0001"));
+    assert!(!known.told);
+}
+
+#[test]
 fn a_row_is_kept_due_at_its_next_attempt_and_comes_back_as_it_was() {
     let store = Store::open_in_memory().unwrap();
     sent("msg-keep-0001", true);

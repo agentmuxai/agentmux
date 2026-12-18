@@ -341,7 +341,7 @@ impl<'a> Tiers<'a> {
             .await;
             // Sticky: a peer that polls fine but did not answer this message is held for, even when another copy of AgentMux on
             // the same machine said no.
-            self.silent_peer |= matches!(outcome, ForwardOutcome::NoAnswer);
+            self.silent_peer |= lan_outbox::first_attempt_ended_or_silent(&lan_forwarded, &outcome);
             match outcome {
                 ForwardOutcome::Refused(body) if body.get("refused_reason").and_then(|v| v.as_str()) == Some("not_paired") => {
                     unpaired.get_or_insert(body);
