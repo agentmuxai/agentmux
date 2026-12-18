@@ -81,9 +81,16 @@
         @include mixins.focus-ring;
     }
 
+    // In a narrow panel the two actions drop onto a second line whole, not word by word.
     .notif-panel__actions {
         display: inline-flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
         gap: var(--space-1);
+
+        .ui-button--chrome {
+            white-space: nowrap;
+        }
     }
 
     .notif-panel__filters {

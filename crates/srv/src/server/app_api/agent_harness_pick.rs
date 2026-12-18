@@ -321,4 +321,14 @@ mod tests {
         super::super::agent_open_steps::seed_harness_choice(&mut other, &state.mstore, &agent, "persistent");
         assert!(other.is_empty(), "only an ACP harness takes it");
     }
+
+    #[tokio::test]
+    async fn a_muse_pane_opened_later_starts_on_the_remembered_model_alone() {
+        let state = crate::server::tests::test_state();
+        let agent = pi_agent(&state, "Piper4");
+        state.mstore.agent_last_runtime_set(&agent.id, r#"{"model":"muse-spark-1.3","effort":"high"}"#).unwrap();
+        let mut meta = MetaMapType::new();
+        super::super::agent_open_steps::seed_harness_choice(&mut meta, &state.mstore, &agent, "msp");
+        assert_eq!(meta[CHOICE_META_KEY], json!({ "model": "muse-spark-1.3" }), "Muse takes the model, not an effort");
+    }
 }

@@ -220,3 +220,28 @@ export function StartAtLoginRow({ a }: { a: AutostartState }): JSX.Element {
         </>
     );
 }
+
+/** The bell's history of toasts, and the notices under To review that are raised at start. */
+export function HistoryGroup(): JSX.Element {
+    const noticesOn = () => (s()["notify:notices"] as boolean | undefined) ?? true;
+    return (
+        <>
+            <SectionHeader label={t("settings.notifications.group.history")} />
+            <SettingRow
+                settingKey="notify:history"
+                id={NOTIFICATIONS_SETTINGS.history.id}
+                label={NOTIFICATIONS_SETTINGS.history.label}
+                description={NOTIFICATIONS_SETTINGS.history.description}
+                control={<ToggleControl checked={(s()["notify:history"] as boolean | undefined) ?? true} onChange={(v) => set("notify:history", v)} />}
+            />
+            <SettingRow
+                settingKey="notify:notices"
+                id={NOTIFICATIONS_SETTINGS.notices.id}
+                label={NOTIFICATIONS_SETTINGS.notices.label}
+                description={NOTIFICATIONS_SETTINGS.notices.description}
+                control={<ToggleControl checked={noticesOn()} onChange={(v) => set("notify:notices", v)} />}
+            />
+            <Show when={noticesOn()}>{kindRow(NOTIFICATIONS_SETTINGS.noticesToast, "notify:notices:toast")}</Show>
+        </>
+    );
+}

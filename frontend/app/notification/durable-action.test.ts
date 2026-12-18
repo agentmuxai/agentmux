@@ -32,6 +32,8 @@ describe("parseDurableAction", () => {
             { kind: "open-url", url: "https://example.com/x" },
             { kind: "install-update" },
             { kind: "go-to-agent", agentId: "ann", name: "Ann" },
+            { kind: "open-connectors", section: "accounts" },
+            { kind: "open-connectors" },
         ];
         for (const a of all) expect(parseDurableAction(JSON.stringify(a))).toEqual(a);
     });

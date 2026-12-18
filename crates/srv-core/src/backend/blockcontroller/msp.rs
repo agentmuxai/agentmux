@@ -73,11 +73,12 @@ pub struct MspController {
 impl MspInner {
     /// A new process's handshake. A fresh start that took the lock after this launch read its resume id has retired it, so
     /// it is not resumed: the launch cannot undo a fresh start that won the race.
-    fn begin_session(&mut self, cwd: String, mcp_servers: serde_json::Map<String, serde_json::Value>, resume: Option<String>) -> String {
+    fn begin_session(&mut self, cwd: String, mcp_servers: serde_json::Map<String, serde_json::Value>, resume: Option<String>, model: Option<String>) -> String {
         let resume = resume.filter(|id| !self.retired_sessions.contains(id));
         let host_has_ours = workspace_server_is_ours(&cwd, &mcp_servers);
         let init = self.session.begin(cwd, mcp_servers, resume);
         self.session.host_has_ours = host_has_ours;
+        self.session.chosen_model = model;
         init
     }
 }
@@ -87,6 +88,25 @@ impl MspInner {
 fn resume_id(block_meta: &super::super::obj::MetaMapType, retired: &[String]) -> Option<String> {
     let saved = super::super::obj::meta_get_string(block_meta, core::META_SESSION_ID, "");
     Some(saved).filter(|s| !s.is_empty() && !retired.contains(s))
+}
+
+/// The model a Muse agent was given, for `session/start`: the pane's pick, else the runtime the agent was made with. Only a Muse
+/// catalog id counts: a definition made with a Claude alias (`sonnet`) names no Muse model, and the host's default runs then.
+fn chosen_model(block_meta: &super::super::obj::MetaMapType) -> Option<String> {
+    let named = |key: &str| block_meta.get(key).and_then(|v| v.get("model")).and_then(serde_json::Value::as_str);
+    [named(crate::backend::harness_options::CHOICE_META_KEY), named("agent:runtime")]
+        .into_iter()
+        .flatten()
+        .find(|m| super::msp_protocol::is_muse_model_id(m))
+        .map(str::to_string)
+}
+
+/// What the signed-in plan offers, as Muse itself lists it (`model/list`), in the log. It is not kept as a list for the computer:
+/// each agent may be signed in to another plan.
+fn note_plan_models(block_id: &str, models: &[super::msp_protocol::ListedModel]) {
+    let tag = |m: &super::msp_protocol::ListedModel| if m.active { " (running)" } else if m.default { " (default)" } else { "" };
+    let listed = models.iter().map(|m| format!("{} [{}]{}", m.id, m.label, tag(m))).collect::<Vec<_>>().join(", ");
+    tracing::info!(block_id = %block_id, models = %listed, "[msp] the models the plan offers");
 }
 
 /// Whether the `agentmux` server in the workspace's own `.mcp.json` (which `muse serve` loads in a trusted workspace) is the one
@@ -130,6 +150,9 @@ fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mst
     // The model Muse Code actually runs, which the agent's row shows instead of the definition's request.
     if let Some(model) = &fx.model {
         cr::observe_acp_model(block_id, model);
+    }
+    if let Some(models) = &fx.models {
+        note_plan_models(block_id, models);
     }
     let note = |text: String| crate::backend::reactive::held_notes::hold(block_id, cr::COMPACTION_NOTE_KEY, &text);
     match &fx.compaction {
@@ -346,6 +369,17 @@ impl MspController {
         Ok(old)
     }
 
+    /// The agent was given `model` (`Agents update model`): an open session moves to it without a restart, even mid-turn, and a
+    /// process not yet started asks for it when its session opens. Ok when it applies later.
+    pub fn switch_model(&self, model: &str) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        let line = inner.session.switch_model(model);
+        match (line, inner.stdin_tx.clone()) {
+            (Some(line), Some(tx)) => tx.try_send(line).map_err(|e| format!("Muse Code stdin send failed: {e}")),
+            _ => Ok(()),
+        }
+    }
+
     /// `/compact`: the host's own `session/compact`, sent between turns (a focus is not part of it). Refused while a turn
     /// runs or before the session is open, so the caller waits for the turn's end and tries again.
     fn send_compact(&self) -> Result<(), String> {
@@ -397,7 +431,7 @@ impl MspController {
     /// Spawn `muse serve` and send `initialize`; the stdout reader carries
     /// the handshake on (`MspSession`).
     fn spawn_process(&self, cli_command: String, cli_args: Vec<String>, launch: Launch) -> Result<(), String> {
-        let Launch { working_dir, env_vars, mcp_servers, resume } = launch;
+        let Launch { working_dir, env_vars, mcp_servers, resume, model } = launch;
         let mut cmd = crate::backend::pane_env::make_cli_cmd(&cli_command);
         cmd.args(&cli_args);
         core::apply_working_dir(&mut cmd, &self.block_id, &working_dir, &env_vars);
@@ -429,7 +463,7 @@ impl MspController {
             inner.stdin_tx = Some(msg_tx.clone());
             inner.stderr_tail.clear();
             Self::set_status(&mut inner, STATUS_RUNNING);
-            let init = inner.begin_session(super::acp::session_cwd(&working_dir), mcp_servers, resume);
+            let init = inner.begin_session(super::acp::session_cwd(&working_dir), mcp_servers, resume, model);
             (inner.generation, init)
         };
         self.health_monitor.set_active_turn(false);
@@ -567,6 +601,8 @@ struct Launch {
     mcp_servers: serde_json::Map<String, serde_json::Value>,
     /// The pane's previous session (`agent:sessionid`).
     resume: Option<String>,
+    /// The model the agent was given, a Muse catalog id (`chosen_model`).
+    model: Option<String>,
 }
 
 impl Controller for MspController {
@@ -598,7 +634,7 @@ impl Controller for MspController {
                 super::msp_protocol::msp_mcp_servers(&raw, &mcp_env, |c| super::acp_mcp::resolve_command(c, path), lookup)
             },
         );
-        self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume })
+        self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume, model: chosen_model(&block_meta) })
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
