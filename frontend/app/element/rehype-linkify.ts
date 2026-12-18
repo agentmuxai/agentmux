@@ -65,4 +65,4 @@ export const rehypeLinkifyWith = (filesLinked: () => boolean): Plugin<[], Root> 
     });
 };
 
-export const rehypeLinkify: Plugin<[], Root> = rehypeLinkifyWith(() => false);
+const rehypeLinkify: Plugin<[], Root> = rehypeLinkifyWith(() => false);

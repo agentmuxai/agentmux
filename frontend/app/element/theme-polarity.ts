@@ -25,7 +25,7 @@ const polarity = createRoot(() =>
 );
 
 /** The current polarity. Reactive; it flips once the theme has settled after its paint. */
-export function themePolarity(): Accessor<ThemePolarity> {
+function themePolarity(): Accessor<ThemePolarity> {
     return polarity;
 }
 

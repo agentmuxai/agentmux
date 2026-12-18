@@ -28,7 +28,7 @@ export function isKnownTheme(themeId: string | undefined | null): themeId is str
 export const LIGHT_THEME_IDS: ReadonlySet<string> = new Set(OMARCHY_THEMES.filter((t) => t.light).map((t) => t.id));
 
 /** Whether a theme id is one of the Omarchy palettes, which carry the Omarchy skin (`data-skin="omarchy"`): every theme does. */
-export function isOmarchyTheme(themeId: string | undefined | null): boolean {
+function isOmarchyTheme(themeId: string | undefined | null): boolean {
     return typeof themeId === "string" && themeId.startsWith("omarchy-");
 }
 

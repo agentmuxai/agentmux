@@ -110,7 +110,7 @@ const drawsNothing = (colour: string): boolean => !colour || colour === "transpa
  * picture is already of the tab alone), when the tab's pill is not drawn, or when the header has no colour of
  * its own to draw over the others with: the picture then stays as the window shows the pane.
  */
-export function tabStripIn(el: Element, blockId: string): TabStripInPane | undefined {
+function tabStripIn(el: Element, blockId: string): TabStripInPane | undefined {
     const header = el.querySelector(HEADER_SELECTOR);
     if (!header) return undefined;
     const pills = Array.from(header.querySelectorAll<HTMLElement>(".pane-tab[data-tab-id]"));
@@ -254,7 +254,7 @@ async function cropToPane(jpeg_base64: string, rect: CssRect, solo?: TabStripInP
 }
 
 /** `inner` (the page's placeholder) in the picture of `pane`, both CSS px of the window, in the picture's pixels. */
-export function pageRectInPicture(
+function pageRectInPicture(
     inner: CssRect,
     pane: CssRect,
     scale: number,

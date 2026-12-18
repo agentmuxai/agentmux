@@ -8,7 +8,7 @@
  * (docs/specs/SPEC_BUTTON_PRESSED_AND_PENDING_FEEDBACK_2026_11_20.md §6).
  */
 
-export const TRACE_SIZE = 50;
+const TRACE_SIZE = 50;
 /** A press pending longer than this goes in the ring. */
 export const TRACE_MIN_MS = 300;
 /** A press still pending after this logs one console line. */

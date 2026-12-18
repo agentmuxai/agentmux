@@ -47,7 +47,7 @@ import { foreignDropHighlightFor, foreignDropRootFor, incomingTabLabel, useForei
 import { useStripScrollInput, useStripWidthAnimation } from "./pane-tab-strip-hooks";
 import { dropPositionForPointerX, pillTooltipContent, usePillDrag, usePillFlash, usePillGestures, usePillProgress, type DocTabDrag, type PaneTabTooltipProps } from "./pane-tab-pill";
 
-export { dropPositionForPointerX, foreignDropHighlightFor, foreignDropRootFor, incomingTabLabel };
+export { dropPositionForPointerX, foreignDropHighlightFor, foreignDropRootFor };
 export type { DocTabDrag };
 import type { PaneTabProgress } from "@/app/store/pane-tab-progress";
 

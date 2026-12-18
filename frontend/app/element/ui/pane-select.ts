@@ -106,7 +106,7 @@ function holdSelection(doc: Document, d: Drag): void {
 }
 
 /** Whether a press on `el` can start no selection: the element, or what it inherits from, is `user-select: none`. */
-export function cannotSelect(win: Window, el: Element | null): boolean {
+function cannotSelect(win: Window, el: Element | null): boolean {
     return !!el && win.getComputedStyle(el).userSelect === "none";
 }
 

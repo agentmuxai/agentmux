@@ -51,7 +51,7 @@ async function storePlacement(blockId: string, maximized: boolean): Promise<void
  * any resize settles, which catches what the host didn't do: the OS un-maximizing on a compositor
  * move or Super+Down on Linux, and zoom from the keyboard on macOS.
  */
-export function useFloatingPlacementSync(label: () => string, blockId: () => string): void {
+function useFloatingPlacementSync(label: () => string, blockId: () => string): void {
     onMount(() => {
         let cleaned = false;
         let unlisten: (() => void) | undefined;

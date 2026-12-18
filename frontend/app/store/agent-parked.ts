@@ -38,11 +38,11 @@ export interface ParkedReopenDeps {
 }
 
 /** What the person is told when the pane is back in its workspace and that workspace could not be shown. */
-export const WORKSPACE_NOT_SHOWN =
+const WORKSPACE_NOT_SHOWN =
     "Its pane is back in its workspace, but that workspace could not be opened in a window.";
 
 /** The block meta srv sets on a parked block: the tab it was parked from. */
-export const PARKED_FROM_TAB_META = "agent:parkedFromTab";
+const PARKED_FROM_TAB_META = "agent:parkedFromTab";
 
 /**
  * Reopen a parked agent's pane where it was. A parked block is in no tab, so it is put back in the tab it was

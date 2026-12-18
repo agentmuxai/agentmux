@@ -16,7 +16,7 @@ import { formatRelativeTime } from "@/util/format-time";
 const NOTIFICATION_AGO_DAYS = 7;
 
 /** The real version, channel, window and tab, read when the button is pressed. */
-export function liveToastDebugEnv(): ToastDebugEnv {
+function liveToastDebugEnv(): ToastDebugEnv {
     const about = getApi().getAboutModalDetails?.();
     let tabId: string | undefined;
     try {

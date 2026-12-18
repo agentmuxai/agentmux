@@ -29,7 +29,7 @@ export function emptyHistory(): PaneHistory {
     return { entries: [], index: -1 };
 }
 
-export function samePane(a: PaneRef | null | undefined, b: PaneRef | null | undefined): boolean {
+function samePane(a: PaneRef | null | undefined, b: PaneRef | null | undefined): boolean {
     return a != null && b != null && a.tabId === b.tabId && a.blockId === b.blockId;
 }
 

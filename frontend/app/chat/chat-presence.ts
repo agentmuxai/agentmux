@@ -16,7 +16,7 @@ import type { ChatPrincipal } from "@/types/rpc/ChatPrincipal";
 import { createSignal } from "solid-js";
 
 /** A typing hint shows this long after the last one arrived. */
-export const TYPING_SHOW_MS = 5000;
+const TYPING_SHOW_MS = 5000;
 /** The most often this window sends a typing hint for one conversation. */
 export const TYPING_SEND_GAP_MS = 3000;
 /** No input for this long and the person is away. */

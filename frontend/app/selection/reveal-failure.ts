@@ -12,7 +12,7 @@ import { isFailure, type SelectionFailure, type SelectionResult } from "./select
 export const WORKSPACE_CLOSED = "workspace-closed";
 
 /** `remote-failed`'s detail when the other window closed before it answered (srv's `WINDOW_CLOSED`). */
-export const WINDOW_CLOSED = "window-closed";
+const WINDOW_CLOSED = "window-closed";
 
 /** What the notice says for each reason a pane could not be shown. */
 const FAIL_TEXT: Record<string, string> = {

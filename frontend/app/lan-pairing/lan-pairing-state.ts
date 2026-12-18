@@ -99,7 +99,7 @@ export function pairingAvailable(): boolean {
 }
 
 /** Make one of the person's calls to srv. Rejects with srv's own sentence when it refused. */
-export async function pairingAct<T = unknown>(args: PairingAction): Promise<T> {
+async function pairingAct<T = unknown>(args: PairingAction): Promise<T> {
     const relay = getApi()?.approvals?.lanPairing;
     if (typeof relay !== "function") throw new Error("This window cannot pair machines.");
     return (await relay(args as Record<string, unknown>)) as T;

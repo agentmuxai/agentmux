@@ -12,7 +12,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { backendStatusAtom, getSettingsKeyAtom } from "@/store/global";
 
-export const SHOW_STATUS_BAR_KEY = "window:showstatusbar";
+const SHOW_STATUS_BAR_KEY = "window:showstatusbar";
 
 /** The pure rule, for the tests. */
 export function statusBarShown(setting: boolean | undefined, backendStatus: string): boolean {

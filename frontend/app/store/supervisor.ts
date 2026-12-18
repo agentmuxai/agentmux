@@ -16,7 +16,7 @@ export const META_SUPERVISOR_MODE = "supervisor:mode";
 export const META_SUPERVISOR_STATE = "supervisor:state";
 
 /** The header srv puts on a continuation (`supervisor_turn_message`). */
-export const SUPERVISOR_HEADER_PREFIX = "[SUPERVISOR:";
+const SUPERVISOR_HEADER_PREFIX = "[SUPERVISOR:";
 
 export const SUPERVISOR_MODES: readonly SupervisorMode[] = ["off", "steady", "drive"];
 

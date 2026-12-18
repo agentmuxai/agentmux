@@ -50,7 +50,7 @@ export function agentNameOf(block: { meta?: Record<string, unknown> } | undefine
 }
 
 /** What the log reads from a block: its agent's name, why its view went away, and where to look at it, each when a line is written. */
-export function blockCoverContext(
+function blockCoverContext(
     blockId: string,
     block: () => { meta?: Record<string, unknown> } | undefined,
     tabDisplayed: () => boolean,
@@ -189,7 +189,7 @@ export function logCoverPhases(
 }
 
 /** The line for a show that needed no cover because an intent draw had the pane current (`tab-intent` in agent-prewarm.ts). */
-export function skippedLine(blockId: string, agent?: string): string {
+function skippedLine(blockId: string, agent?: string): string {
     return `${head(blockId, agent)} show-cover skipped (drawn ahead)`;
 }
 

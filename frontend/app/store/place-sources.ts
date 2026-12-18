@@ -19,7 +19,7 @@ export interface PlaceSource {
 }
 
 /** The views that register a source: a pane of one, just opened, is waited for before its place is read. */
-export const PLACE_VIEWS: ReadonlySet<string> = new Set(["kanban"]);
+const PLACE_VIEWS: ReadonlySet<string> = new Set(["kanban"]);
 
 /** A place larger than this is not a place (it holds content): the entry stays pane-level. */
 const MAX_PLACE_CHARS = 1024;
@@ -52,7 +52,7 @@ export function readPlace(blockId: string): ViewPlace | undefined {
 }
 
 /** Whether the pane's view is one that registers a source. */
-export function joinsPlaces(blockId: string): boolean {
+function joinsPlaces(blockId: string): boolean {
     const view = getObjectValue<Block>(makeORef("block", blockId))?.meta?.view;
     return typeof view === "string" && PLACE_VIEWS.has(view);
 }

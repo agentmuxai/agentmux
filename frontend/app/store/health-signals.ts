@@ -84,7 +84,7 @@ export function applyHealthEvent(signals: HealthSignal[], p: HealthPayload, now:
 }
 
 /** The signals without one kind; `signals` itself when it wasn't active. */
-export function dropKind(signals: HealthSignal[], kind: HealthKind): HealthSignal[] {
+function dropKind(signals: HealthSignal[], kind: HealthKind): HealthSignal[] {
     return signals.some((s) => s.kind === kind) ? signals.filter((s) => s.kind !== kind) : signals;
 }
 

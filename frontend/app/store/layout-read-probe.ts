@@ -194,7 +194,7 @@ function stackAbove(above: Function): string {
     return holder.stack ?? new Error().stack ?? "";
 }
 
-export const INPUT_EVENTS: readonly string[] = ["keydown", "keyup", "focusin", "focusout"];
+const INPUT_EVENTS: readonly string[] = ["keydown", "keyup", "focusin", "focusout"];
 
 /**
  * Names a key's or a focus move's forced layouts: from the window's capture phase (before any page handler) to its bubble

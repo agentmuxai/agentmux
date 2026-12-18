@@ -15,7 +15,7 @@ import { createSignal, onMount, Show, type JSX } from "solid-js";
 
 /** The words for a reading, naming the answering server's own tool when the disk is not encrypted
  *  (the browser's platform when an older server did not say). */
-export function diskEncryptionWords(answer: DiskEncryption, server: NodeJS.Platform | null = null): string {
+function diskEncryptionWords(answer: DiskEncryption, server: NodeJS.Platform | null = null): string {
     if (answer === "off") return t("security.diskEncryption.off", { tool: diskEncryptionTool(server ?? getPlatform()) });
     if (answer === "on") return t("security.diskEncryption.on");
     return t("security.diskEncryption.unknown");

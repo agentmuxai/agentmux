@@ -17,7 +17,7 @@ import { createEffect, createMemo, Show, untrack, type Accessor, type JSX } from
 import type { HostPopoverPanelProps } from "./host-popover-state";
 
 /** The pairing state for the pill, or none where this window cannot pair (a browser tab that is not signed in). Call once, under the pill. */
-export function createPillPairing(): PairingState | undefined {
+function createPillPairing(): PairingState | undefined {
     return pairingAvailable() ? createPairingState() : undefined;
 }
 
@@ -44,7 +44,7 @@ function openOnNewRequest(state: PairingState | undefined, ready: () => boolean,
 }
 
 /** How many things wait on the person: a request to answer, a pairing in progress, a machine trusted before pairing to confirm. */
-export function pairingAttention(state: PairingState | undefined): Accessor<number> {
+function pairingAttention(state: PairingState | undefined): Accessor<number> {
     return createMemo(() => (state && state.loaded() && !state.error() ? attentionCount(state.list()) : 0));
 }
 

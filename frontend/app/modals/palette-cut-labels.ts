@@ -20,7 +20,7 @@ const measured = new WeakMap<HTMLElement, string>();
  * not measured yet, or whose text changed, are read (nothing is read when a keystroke leaves every row as it was);
  * `all` reads every row, for a list whose width changed.
  */
-export function markCutLabels(list: HTMLElement, all = true): void {
+function markCutLabels(list: HTMLElement, all = true): void {
     const rows = Array.from(list.querySelectorAll<HTMLElement>(ITEM));
     const labelOf = new Map(rows.map((row) => [row, row.querySelector<HTMLElement>(LABEL)] as const));
     const items = rows.filter((row) => all || measured.get(row) !== (labelOf.get(row)?.textContent ?? ""));

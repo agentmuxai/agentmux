@@ -14,7 +14,7 @@ import { restartingLine } from "./update-wait";
 import { t } from "@/app/i18n/i18n";
 
 /** What to do with a Store install older than the release's upgrade floor. */
-export const STORE_MOVE_OFF_URL = "https://docs.agentmux.ai/installation/#moving-off-the-microsoft-store-build";
+const STORE_MOVE_OFF_URL = "https://docs.agentmux.ai/installation/#moving-off-the-microsoft-store-build";
 
 /** The colour of a message: the plain text colour when none. */
 export type RowTone = "dim" | "warn" | "error";
@@ -182,7 +182,7 @@ const storeBelowFloor = (m: MaintenanceState): RowSpec[] =>
         : none;
 
 /** Other instances of this install stay on their old version after the restart: which, and the command that moves one (the CLI's `update --check` says the same). */
-export const behindText = (behind: string[]): string => {
+const behindText = (behind: string[]): string => {
     const channel = behind[0]?.split(" ")[0] ?? "";
     return t("maintenanceRows.behind", { instances: behind.join(", "), channel });
 };

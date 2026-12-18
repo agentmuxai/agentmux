@@ -20,7 +20,7 @@ export interface PeerSighting {
 }
 
 /** A peer not seen for this long is offline (the Swarm's rule, `swarm_remote.rs` `STALE_AFTER_MS`). */
-export const PEER_STALE_AFTER_MS = 60_000;
+const PEER_STALE_AFTER_MS = 60_000;
 
 /**
  * Whether `host` is this computer, srv's machine `self` (names compare case-insensitively). Only a bare machine name

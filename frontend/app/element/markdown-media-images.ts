@@ -25,9 +25,9 @@ import { fetchMediaBlobResult, MediaTooLargeError, type MediaOwner } from "./loc
 /** At most this many image reads are in flight (the app's own HTTP pool is 6 per host). */
 export const IMAGE_FETCH_MAX_IN_FLIGHT = 6;
 /** How many blobs are kept for a later mount or a re-opened document. */
-export const IMAGE_BLOB_CACHE_MAX_ENTRIES = 128;
+const IMAGE_BLOB_CACHE_MAX_ENTRIES = 128;
 /** And the most bytes they may hold, so a document of large screenshots cannot pin the heap. */
-export const IMAGE_BLOB_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const IMAGE_BLOB_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 
 interface Entry {
     blob: Blob;
@@ -210,5 +210,3 @@ export function __resetImageBlobCache(): void {
     // Test-only: no real fetch may be left counted from the test that made it.
     active = 0;
 }
-
-export { MediaTooLargeError };

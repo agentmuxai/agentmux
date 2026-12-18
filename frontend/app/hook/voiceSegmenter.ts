@@ -13,14 +13,14 @@
  */
 
 /** Below this a frame counts as quiet (a speech already begun goes on above it). */
-export const SILENCE_RMS = 0.012;
+const SILENCE_RMS = 0.012;
 /**
  * The voice gate's loudness floor: a chunk counts as speech only after frames at least this loud. Someone at the mic is
  * well above it; a television or a conversation across the room, even with the mic's own gain, mostly is not.
  */
 export const SPEECH_START_RMS = 0.03;
 /** How many loud frames make speech. One: the floor is the gate, and a blip shorter than MIN_SEGMENT_MS is dropped. */
-export const MIN_VOICED_FRAMES = 1;
+const MIN_VOICED_FRAMES = 1;
 /** A pause this long ends a chunk. */
 export const SILENCE_MS = 600;
 /** A chunk this old is sent at the next short pause, so only the last one waits after the person stops. */
@@ -30,7 +30,7 @@ export const SOFT_PAUSE_MS = 250;
 /** No chunk is longer than this, pause or not. */
 export const MAX_SEGMENT_MS = 12_000;
 /** A chunk shorter than this is dropped: a blip with no real speech. */
-export const MIN_SEGMENT_MS = 350;
+const MIN_SEGMENT_MS = 350;
 
 /** What the cut decision keeps between frames. */
 export interface VadState {

@@ -25,7 +25,7 @@ export interface RedockTarget {
 }
 
 /** A floater's label, from its URL (`?windowLabel=floating-…`), or null in any other window. */
-export function floatingWindowLabel(): string | null {
+function floatingWindowLabel(): string | null {
     const label = new URLSearchParams(window.location.search).get("windowLabel") ?? "";
     return label.startsWith("floating-") ? label : null;
 }

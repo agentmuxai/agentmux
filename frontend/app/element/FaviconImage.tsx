@@ -16,7 +16,7 @@ import { makeIconClass } from "@/util/util";
  * content-security policy; srv sets it), so a site's own favicon is not asked for there: the request would be blocked and logged as
  * a policy error in the console on every pane that has one. The globe shows instead. The desktop app has no such policy.
  */
-export function pageMayShow(src: string | undefined): boolean {
+function pageMayShow(src: string | undefined): boolean {
     if (!src) return false;
     if (hostSurface() !== "web") return true;
     try {

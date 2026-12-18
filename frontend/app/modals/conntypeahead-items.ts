@@ -11,7 +11,7 @@ import { t } from "@/app/i18n/i18n";
 // newConnList -> connList => filteredList -> remoteItems -> sortedRemoteItems => remoteSuggestion
 // filteredList -> createNew
 
-export function filterConnections(
+function filterConnections(
     connList: Array<string>,
     connSelected: string,
     fullConfig: FullConfigType
@@ -23,7 +23,7 @@ export function filterConnections(
     });
 }
 
-export function sortConnSuggestionItems(
+function sortConnSuggestionItems(
     connSuggestions: Array<SuggestionConnectionItem>,
     fullConfig: FullConfigType
 ): Array<SuggestionConnectionItem> {
@@ -56,7 +56,7 @@ export function createFilteredLocalSuggestionItem(
     return [];
 }
 
-export function createS3SuggestionItems(
+function createS3SuggestionItems(
     s3Profiles: Array<string>,
     connStatusMap: Map<string, ConnStatus>,
     connection: string

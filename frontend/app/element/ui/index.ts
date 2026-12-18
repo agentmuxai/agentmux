@@ -8,9 +8,9 @@
 
 export { Button, IconButton, type ButtonProps, type ButtonVariant, type IconButtonProps } from "./Button";
 export { CloseButton, type CloseButtonProps, type CloseButtonSize } from "./CloseButton";
-export { PENDING_SPINNER_DELAY_MS, type PendingMode } from "./pending-press";
+export { type PendingMode } from "./pending-press";
 export { Card, type CardProps } from "./Card";
-export { CardGrid, columnsFor, rowEnd, type CardGridProps } from "./CardGrid";
+export { CardGrid, type CardGridProps } from "./CardGrid";
 export { ConfirmPanel, type ConfirmPanelProps } from "./ConfirmPanel";
 export { Field, useField, type FieldProps } from "./Field";
 export { EmptyState, type EmptyStateProps } from "./EmptyState";
@@ -31,23 +31,22 @@ export {
 } from "./inputs";
 export { Menu, type MenuAnchor, type MenuEntry, type MenuProps } from "./Menu";
 export { MenuTrigger, type MenuTriggerProps } from "./MenuTrigger";
-export { menuEntriesFrom, openMenuAt } from "./open-menu-at";
+export { openMenuAt } from "./open-menu-at";
 export { Notice, type NoticeProps, type NoticeTone } from "./Notice";
 export { PaneBody, PaneScroll, type PaneBodyProps, type PaneScrollProps } from "./PaneBody";
 export { Pill, type PillProps, type PillTone } from "./Pill";
-export { TreeList, placesIn, type TreeListProps, type TreeListRow, type TreePlace } from "./TreeList";
+export { type TreeListProps, type TreeListRow, type TreePlace } from "./TreeList";
 export { SectionHeader, type SectionHeaderProps } from "./SectionHeader";
-export { Swatch, SwatchGrid, type SwatchGridProps, type SwatchOption, type SwatchProps } from "./Swatch";
+export { type SwatchGridProps, type SwatchOption, type SwatchProps } from "./Swatch";
 export { SidePanel, type SidePanelProps } from "./SidePanel";
 export { SegmentedControl, type SegmentedControlProps, type SegmentedOption } from "./SegmentedControl";
-export { densityClass, type UiDensity, type UiTone } from "./shared";
+export { type UiDensity, type UiTone } from "./shared";
 export { StatusDot, type StatusDotProps, type StatusTone } from "./StatusDot";
 export {
     FilterChip,
     FilterChips,
     Tag,
     TagList,
-    TAG_GROUPS,
     type FilterChipProps,
     type FilterChipsProps,
     type TagCorner,

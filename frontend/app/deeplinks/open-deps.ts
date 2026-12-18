@@ -81,7 +81,7 @@ function claimStampOf(blockId: string): number | undefined {
 
 /** The window reads the claim a link writes into a pane's meta (util/link-focus.ts F1). Before the first open of a place
  *  in this window: the resolver's, and an opener of its own (the Audit's rows). */
-export function readPaneClaims(): void {
+function readPaneClaims(): void {
     readClaimStamps(claimStampOf);
 }
 
@@ -90,7 +90,7 @@ export function readPaneClaims(): void {
  * claiming the pane's default focus from the pane's first moment and asking the place to take focus once shown
  * (SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, G13), as the resolver does for a place it opens.
  */
-export function claimedForPerson(meta: Record<string, unknown>): MetaType {
+function claimedForPerson(meta: Record<string, unknown>): MetaType {
     return { ...claimedPlace(meta), [DEST_META.placeFocus]: true } as MetaType;
 }
 
@@ -227,7 +227,7 @@ export function windowDeps(): ExecutorDeps {
 let region: HTMLElement | undefined;
 
 /** The executor's polite live region: one, made on first use, read by screen readers, never focused (G13). */
-export function announcePolite(text: string): void {
+function announcePolite(text: string): void {
     if (typeof document === "undefined") return;
     if (!region || !region.isConnected) {
         region = document.createElement("div");

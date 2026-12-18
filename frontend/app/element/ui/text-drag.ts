@@ -45,7 +45,7 @@ const SKIP = ".xterm, [data-text-drag-skip]";
 import { beginSelectDrag, endSelectDrag } from "./drag-lag";
 
 /** The text field a press landed on, or null. */
-export function textFieldOf(target: EventTarget | null): HTMLInputElement | HTMLTextAreaElement | null {
+function textFieldOf(target: EventTarget | null): HTMLInputElement | HTMLTextAreaElement | null {
     if (!(target instanceof Element)) return null;
     const field = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target : null;
     if (!field || field.closest(SKIP)) return null;
@@ -80,7 +80,7 @@ interface Drag {
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
 /** The caret offset the engine gives for the point (x, y) pulled just inside the field's box, or null. */
-export function caretInField(doc: Document, field: Field, x: number, y: number, box?: DOMRect): number | null {
+function caretInField(doc: Document, field: Field, x: number, y: number, box?: DOMRect): number | null {
     const r = box ?? field.getBoundingClientRect();
     if (r.width < 3 || r.height < 3) return null;
     const probe = (doc as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null })

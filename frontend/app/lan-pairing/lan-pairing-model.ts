@@ -17,7 +17,7 @@ export function sessionLabel(s: Pick<PairSession, "name" | "host" | "install_id"
 }
 
 /** Whether a session is still going (not ended, not failed). */
-export function isOpen(s: PairSession): boolean {
+function isOpen(s: PairSession): boolean {
     return s.phase !== "failed" && s.phase !== "done";
 }
 
@@ -64,7 +64,7 @@ export function peerDetail(peer: Pick<LanInstance, "os" | "version" | "channel">
 }
 
 /** The session with `installId` that is open, if any. */
-export function openSessionWith(list: PairingList, installId: string): PairSession | undefined {
+function openSessionWith(list: PairingList, installId: string): PairSession | undefined {
     return list.sessions.find((s) => s.install_id === installId && isOpen(s));
 }
 
@@ -111,7 +111,7 @@ export function isCodeComplete(typed: string): boolean {
 }
 
 /** The legacy peers still waiting for the person (all of them, until the list is empty). */
-export function legacyWaiting(list: PairingList): LegacyPeer[] {
+function legacyWaiting(list: PairingList): LegacyPeer[] {
     return list.legacy;
 }
 

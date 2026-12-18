@@ -46,7 +46,7 @@ interface KeyCommandSpec {
     dev?: boolean;
 }
 
-export const KEY_COMMANDS: readonly KeyCommandSpec[] = [
+const KEY_COMMANDS: readonly KeyCommandSpec[] = [
     { id: "help:shortcuts", labelKey: "settings.sections.keyboard", category: "Help", icon: "keyboard", keywords: "keys hotkeys chords list sheet help" },
     { id: "pane:new", labelKey: "paletteKeys.paneNew", category: "Pane", icon: "plus", keywords: "add open pane launcher" },
     { id: "tab:rename", labelKey: "paletteKeys.tabRename", category: "Tab", icon: "pen", keywords: "name title tab" },
