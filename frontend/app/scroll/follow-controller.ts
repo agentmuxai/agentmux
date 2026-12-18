@@ -9,7 +9,9 @@
  *
  * Invariants it enforces:
  *   I1. Only a user gesture leaves FOLLOWING: UserEscape, JumpToNode, or a
- *       user scroll that moved the transcript up. No geometry reading, clamp,
+ *       user scroll that moved the transcript up — plus the named Detach a
+ *       search reveal uses to move a preview box (preview-follow.ts), which
+ *       is the reader's jump by another name. No geometry reading, clamp,
  *       anchoring adjustment or pagination step can.
  *   I2. LoadOlder is emitted only for a user scroll, only while DETACHED, and
  *       never changes the follow state.
@@ -104,6 +106,13 @@ export type FollowEvent =
     | { type: "JumpToBottom"; reason: string }
     /** Search or a deep link. */
     | { type: "JumpToNode"; nodeId: string }
+    /**
+     * A named, deliberate leave of FOLLOWING that is not a gesture on this scroller: a search reveal
+     * moving a tool preview's box to an occurrence (preview-follow.ts `revealTo`). Without it the
+     * programmatic scrollTop write cannot detach (non-user Scroll events never do, I1), and the next
+     * content resize pins back to the bottom, over the occurrence just revealed.
+     */
+    | { type: "Detach"; reason: string }
     /** `via` and `geo` (what was observed) only feed the transition log; the reducer never reads them. */
     | { type: "BecameZeroSize"; via?: SizeSource; geo?: ScrollGeometry }
     | { type: "BecameSized"; via?: SizeSource; geo?: ScrollGeometry }
@@ -239,6 +248,9 @@ export function followReducer(state: FollowState, event: FollowEvent): FollowRes
 
         case "JumpToNode":
             return go(state, withIntent(state, "DETACHED"), "jump-to-node", `node=${event.nodeId.slice(0, 8)}`);
+
+        case "Detach":
+            return go(state, withIntent(state, "DETACHED"), `detach:${event.reason}`);
 
         case "BecameZeroSize":
             if (state.kind === "SUSPENDED") return stay(state);

@@ -88,7 +88,9 @@ export function clippedScroller(range: Range, row: HTMLElement): HTMLElement | n
 /**
  * Bring a clipped occurrence into view inside its own scroll container(s) before the transcript aims at it, so the
  * match is visible inside the preview rather than clipped, and the outer aim lands on the row holding it. The inner
- * preview box is moved through scrollPreviewTo; the transcript scroll still goes through scrollTranscriptTo.
+ * preview box is moved through scrollPreviewTo, which routes through the preview's follow controller when it has
+ * one (detaching its follow first, so a still-streaming preview cannot pin back over the match); the transcript
+ * scroll still goes through scrollTranscriptTo.
  */
 export function revealClippedRange(range: Range, row: HTMLElement, zoom: number): void {
     for (let pass = 0; pass < 4; pass++) {

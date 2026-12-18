@@ -334,6 +334,30 @@ describe("followReducer — §5.3, row by row", () => {
         });
     });
 
+    describe("Detach", () => {
+        it("detaches from any state, keeping a hidden pane hidden", () => {
+            const r = followReducer(FOLLOWING, { type: "Detach", reason: "search-reveal" });
+            expect(r.state).toBe(DETACHED);
+            expect(transition(r.effects)).toMatchObject({ cause: "detach:search-reveal" });
+            expect(followReducer(DETACHED, { type: "Detach", reason: "search-reveal" })).toEqual({
+                state: DETACHED,
+                effects: [],
+            });
+            expect(followReducer(suspended("FOLLOWING"), { type: "Detach", reason: "search-reveal" }).state).toEqual(
+                suspended("DETACHED")
+            );
+        });
+
+        it("a streamed chunk afterwards grows the content without pinning back over the reveal", () => {
+            const r = run(FOLLOWING, [
+                { type: "Detach", reason: "search-reveal" },
+                { type: "ContentResized", geo: at(500, 2000) },
+            ]);
+            expect(r.state).toBe(DETACHED);
+            expect(pinCause(r.effects)).toBeUndefined();
+        });
+    });
+
     describe("BecameZeroSize / BecameSized", () => {
         it("log which observer saw the size and the geometry it saw", () => {
             const hidden = followReducer(FOLLOWING, {
@@ -406,6 +430,7 @@ describe("followReducer — invariants", () => {
         scroll(at(0, 1000), at(0, 700)),
         { type: "JumpToBottom", reason: "typing" },
         { type: "JumpToNode", nodeId: "n" },
+        { type: "Detach", reason: "search-reveal" },
         { type: "BecameZeroSize" },
         { type: "BecameSized" },
         { type: "Reset" },
@@ -419,7 +444,8 @@ describe("followReducer — invariants", () => {
     ];
 
     it("I1: only a user gesture leaves FOLLOWING", () => {
-        const gestures = new Set(["UserEscape", "JumpToNode"]);
+        // JumpToNode and the named Detach are the deliberate jumps (search / deep link), not gestures.
+        const gestures = new Set(["UserEscape", "JumpToNode", "Detach"]);
         for (const e of EVENTS) {
             const r = followReducer(FOLLOWING, e);
             if (intentOf(r.state) === "DETACHED") {
