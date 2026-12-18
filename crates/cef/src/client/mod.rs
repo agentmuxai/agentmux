@@ -92,6 +92,7 @@ pub(crate) mod host_page;
 mod recovery_pages;
 pub(crate) mod error_catalog;
 mod context_menu;
+pub(crate) mod shift_menu;
 // Both call sites are Windows-only, but the module is also built for tests on
 // every target: it is pure integer geometry with no Win32 types, so its tests
 // run on every CI target instead of only windows-latest. See the module's own

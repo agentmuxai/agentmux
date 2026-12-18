@@ -112,6 +112,13 @@ wrap_render_process_handler! {
         // page's too (SPEC_TOWER_PANES_VIEW_2026_10_21.md §6.1).
         fn on_context_created(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
             crate::ipc_query::renderer::on_context_created(browser.as_deref(), frame.as_deref(), context.as_deref());
+            // A pane frame (not an app window's): Shift+right-click opens the pane menu
+            // even where the page handles its own right-click (client::shift_menu).
+            if !crate::ipc_query::renderer::is_app_browser(browser.as_deref()) {
+                if let Some(c) = context.as_deref() {
+                    crate::client::shift_menu::install(c);
+                }
+            }
             if let Some(frame) = frame {
                 send_report(frame, REPORT_FRAME);
             }

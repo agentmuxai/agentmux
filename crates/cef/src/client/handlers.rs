@@ -176,6 +176,9 @@ wrap_client! {
                 return 1;
             }
             let state = self.inner.lock().state.clone();
+            if crate::client::shift_menu::record(&state, browser.as_deref_mut(), frame.as_deref_mut(), source_process, message.as_deref_mut()) {
+                return 1;
+            }
             crate::ipc_query::on_process_message_received(
                 &state,
                 browser.as_deref(),
