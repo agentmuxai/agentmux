@@ -10,7 +10,7 @@
  */
 
 import { onCleanup, createMemo, type Accessor } from "solid-js";
-import { LIVE_FEED_RESTORE_BYTES } from "../../agent-model/live-feed";
+import { LIVE_FEED_MAX_FINISHED_BYTES } from "../../agent-model/live-feed";
 import type { DocumentNode } from "../../agent-model/types";
 import type { AgentViewModel } from "./agent-model";
 import { createAgentViewControls, registerAgentViewControls } from "./agent-view-controls";
@@ -67,7 +67,7 @@ export function useHistoryAndFeed(found: PaneFoundation, model: AgentViewModel, 
         // K + the turn in flight; Claude only. Read after this body runs.
         restoreTurns: () =>
             liveFeed.liveFeedOn() && outputFormat() === "claude-stream-json" && Number.isFinite(liveFeed.liveFeedTurns) ? liveFeed.liveFeedTurns + 1 : undefined,
-        restoreBytes: () => (liveFeed.liveFeedOn() ? LIVE_FEED_RESTORE_BYTES : undefined), // what the feed keeps, by size
+        restoreBytes: () => (liveFeed.liveFeedOn() ? LIVE_FEED_MAX_FINISHED_BYTES : undefined), // what the feed keeps, by size
         // see the options; a prewarming pane fills, and so does a pane in a hidden tab (not in a hidden window) when memory allows
         fillPaused: () => windowHidden() || !liveFeed.followingBottom() || (renderDormant() && !hiddenFill.allowed()),
         fillHidden: renderDormant,

@@ -626,15 +626,6 @@ export class EditorViewModel {
         return this._openFileWithMode(filePath, "preview");
     }
 
-    /** Convert the active tab from preview → pinned. The view calls this
-     *  when the user double-clicks the preview tab in the strip. No-op if
-     *  the tab is already pinned. */
-    pinActiveTab(): void {
-        const tab = this.activeTabAtom();
-        if (!tab || !tab.isPreview) return;
-        dispatch(this.blockId, { type: "PinTab", tabId: tab.id, source: "user" });
-    }
-
     private async _openFileWithMode(filePath: string, mode: "preview" | "pinned", opts?: OpenFileOpts): Promise<void> {
         const canonical = canonicalizePath(filePath);
         // If a load is already in flight for this path, we still need to

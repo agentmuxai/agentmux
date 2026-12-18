@@ -85,12 +85,6 @@ export class ChatNotifier {
     /** The counts now, reactive. */
     totals = (): ChatTotals => this.totalsSignal[0]();
 
-    /** Each conversation's unread count and mentions, for the rail. Not reactive: the rail has its own state. */
-    countOf(conversation: string): { unread: number; mentions: number } {
-        const c = this.byConversation.get(conversation);
-        return { unread: c?.unread ?? 0, mentions: c?.mentions ?? 0 };
-    }
-
     /** `chat.list` answered: replaces everything, and counts as nothing new (no toast for what was waiting). */
     applyList(me: ChatPrincipal, conversations: ChatConversation[]): void {
         this.me = me;

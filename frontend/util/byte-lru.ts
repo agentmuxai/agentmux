@@ -54,9 +54,4 @@ export class ByteLru<V> {
             this.entries.delete(oldest);
         }
     }
-
-    clear(): void {
-        this.entries.clear();
-        this.total = 0;
-    }
 }

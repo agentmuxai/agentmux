@@ -217,11 +217,6 @@ export class PredictiveEcho {
         }
     }
 
-    /** Rolling p50 round-trip (ms); Infinity until the first confirmation. */
-    get roundTripP50(): number {
-        return this.rttP50;
-    }
-
     /** Outstanding (unconfirmed) prediction count — for diagnostics/tests. */
     get pending(): number {
         return this.queue.length;

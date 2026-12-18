@@ -38,9 +38,4 @@ export class TypeAhead {
     active(now: number = Date.now()): boolean {
         return this.buffer !== "" && now - this.last <= TYPEAHEAD_RESET_MS;
     }
-
-    reset(): void {
-        this.buffer = "";
-        this.last = 0;
-    }
 }

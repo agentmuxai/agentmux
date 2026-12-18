@@ -8,7 +8,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { MOS, atoms, fetchMuxFile, getSettingsKeyAtom, openLink, setTermRendererAtom } from "@/app/store/global";
 import * as services from "@/app/store/services";
-import { PLATFORM, PlatformMacOS, PlatformWindows } from "@/util/platformutil";
+import { PLATFORM, PlatformWindows } from "@/util/platformutil";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { base64ToArray, fireAndForget } from "@/util/util";
 import { SearchAddon } from "@xterm/addon-search";
@@ -651,10 +651,6 @@ export class TermWrap {
         if (data.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
             this.terminal.scrollToBottom();
         }
-    }
-
-    addFocusListener(focusFn: () => void) {
-        this.terminal.textarea.addEventListener("focus", focusFn);
     }
 
     handleNewFileSubjectData(msg: WSFileEventData) {

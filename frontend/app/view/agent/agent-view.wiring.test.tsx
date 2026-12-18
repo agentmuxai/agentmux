@@ -47,7 +47,7 @@ vi.mock("@/app/store/global", () => ({ getBlockMetaKeyAtom: () => () => undefine
 vi.mock("@/app/store/pane-zoom-local", () => ({ paneZoom: () => 1 }));
 vi.mock("@/app/store/agent-pane-state/types", () => ({ isAuthFailure: (f: { auth?: boolean } | null) => !!f?.auth, isStopping: () => false }));
 vi.mock("@/app/window/window-focus", () => ({ makeWindowFocusSignal: () => () => true }));
-vi.mock("../../agent-model/live-feed", () => ({ LIVE_FEED_RESTORE_BYTES: 1000 }));
+vi.mock("../../agent-model/live-feed", () => ({ LIVE_FEED_MAX_FINISHED_BYTES: 1000 }));
 vi.mock("../../agent-model/state", () => ({ createAgentAtoms: h.hook("createAgentAtoms", () => ({ documentStateAtom: [() => ({}), (u: unknown) => h.fns.setDocState(u)] })) }));
 vi.mock("./agent-view-commands", () => ({ registerAgentViewCommands: () => {} }));
 vi.mock("./agent-view-controls", () => ({

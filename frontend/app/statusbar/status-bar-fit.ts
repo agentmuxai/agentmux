@@ -56,7 +56,7 @@ export function slotDropAt(
  * The bar is latched (width-fit.ts): once it has gone to a step because of how long its values are, it stays until its
  * width changes.
  */
-export const FIT_ORDER = ["short", "low", "rows", "1", "2", "3", "4"] as const;
+const FIT_ORDER = ["short", "low", "rows", "1", "2", "3", "4"] as const;
 
 /** The `data-fit` values, as width-fit.ts steps through them. */
 export const FIT_TIERS: readonly string[] = FIT_ORDER;
