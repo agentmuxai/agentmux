@@ -31,7 +31,7 @@
  * that lesson on the same file.
  */
 
-export interface RetryRecheckAfterBindDeps {
+interface RetryRecheckAfterBindDeps {
     /** Re-run the auth check against current state; true = now authenticated. */
     recheck: () => Promise<boolean>;
     /** Whether the pane is still in a state worth continuing to poll for

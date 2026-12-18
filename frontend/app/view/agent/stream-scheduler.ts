@@ -308,7 +308,7 @@ function noteFlushedPanes(ran: number): void {
 }
 
 /** What the scheduler has done since the page loaded: a handful of counters, nothing allocated per frame. */
-export interface StreamSchedulerStats {
+interface StreamSchedulerStats {
     /** Frames in which at least one pane flushed. */
     frames: number;
     /** Panes flushed in those frames. */

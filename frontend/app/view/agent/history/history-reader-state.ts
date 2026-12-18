@@ -86,7 +86,7 @@ export interface AgentHistoryViewProps {
 }
 
 /** What the reader's parts call on each other: each is made by one group and read by the others. */
-export interface HistoryActions {
+interface HistoryActions {
     publishNow(): void;
     publishSoon(): void;
     recover(): void;

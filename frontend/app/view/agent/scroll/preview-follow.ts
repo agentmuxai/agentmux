@@ -23,7 +23,7 @@
 import { DETACHED, FOLLOWING, intentOf, type ScrollGeometry } from "../../../scroll/follow-controller";
 import { createFollowScroll, type FollowScroll } from "../../../scroll/follow-scroll";
 
-export interface PreviewFollow {
+interface PreviewFollow {
     /** Bind to the scroller once mounted; returns the cleanup. */
     attach(el: HTMLElement): () => void;
     following(): boolean;
@@ -53,7 +53,7 @@ export interface PreviewFollow {
     restart(following: boolean): void;
 }
 
-export interface PreviewFollowOptions {
+interface PreviewFollowOptions {
     el: () => HTMLElement | undefined;
     /** Inside a content-visibility:hidden panel: read and write no geometry. */
     hidden: () => boolean;

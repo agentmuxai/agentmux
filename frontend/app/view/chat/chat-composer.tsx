@@ -22,7 +22,7 @@ import { CHAT_MAX_BODY, type ChatConversation, type ChatMessage } from "./chat-m
 import { chatSlots } from "./chat-slots";
 import { chatSelf, editMessage, messagesOf, sendMessage } from "./chat-store";
 
-export interface ChatComposerProps {
+interface ChatComposerProps {
     conversation: ChatConversation;
     /** The saved draft of this conversation. */
     draft: string;

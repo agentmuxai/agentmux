@@ -38,7 +38,7 @@ import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 import type { LogFn } from "./useAgentControllerStatus";
 import { isRemotePane } from "@/app/store/remote-pane-guard";
 
-export interface UseSnapshotPersistenceOptions {
+interface UseSnapshotPersistenceOptions {
     blockId: string;
     /** AgentDefinition slug/UUID — used for the agent-anchored snapshot zone. */
     definitionId: string;

@@ -27,7 +27,6 @@ import { isTextCard } from "../context-delivery";
 import { isContentFirstTool } from "../../../agent-model/tool-descriptors";
 import { rowDisclosureIn } from "./disclosure";
 
-export type { NodeKind } from "@/app/agent-model/types";
 import type { NodeKind } from "@/app/agent-model/types";
 
 // ── Estimator helpers ───────────────────────────────────────────────────────

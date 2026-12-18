@@ -16,7 +16,7 @@ import { MemberPicker } from "./chat-picker";
 
 type Kind = ChatCreateRequest["kind"];
 
-export interface ChatNewProps {
+interface ChatNewProps {
     /** The new conversation's id, once it is made. */
     onDone: (conversation: string) => void;
     onCancel: () => void;

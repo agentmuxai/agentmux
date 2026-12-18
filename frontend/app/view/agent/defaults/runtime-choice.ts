@@ -13,7 +13,7 @@ import { parseRuntimeKind } from "@/util/runtime-kind";
  */
 const LAST_RUNTIME_KEY = "agentCreate:lastRuntime";
 
-export type RuntimeChoice = "host" | "container";
+type RuntimeChoice = "host" | "container";
 
 const legacyRuntime = (): string | undefined => localStorage.getItem(LAST_RUNTIME_KEY) ?? undefined;
 

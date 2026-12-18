@@ -22,7 +22,7 @@ export function readSrvProviders(): string {
     return [read(`${dir}.rs`), ...files.sort().map((f) => read(`${dir}/${f}`))].join("\n");
 }
 
-export interface SrvStatic {
+interface SrvStatic {
     /** The Rust static's name, e.g. `CLAUDE`. */
     name: string;
     /** The provider's id, e.g. `claude`. */

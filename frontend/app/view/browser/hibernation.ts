@@ -177,7 +177,7 @@ export function leaveTabPill(tabId: string): void {
 
 // ── When a hidden pane sleeps (spec §5) ────────────────────────────────────
 
-export type Pressure = "normal" | "warn" | "critical";
+type Pressure = "normal" | "warn" | "critical";
 
 /** Minutes hidden before a pane sleeps, unless `browser:hibernateafter` says otherwise. */
 const HIBERNATE_AFTER_MIN = 30;

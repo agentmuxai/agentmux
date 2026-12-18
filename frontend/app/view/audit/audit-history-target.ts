@@ -8,7 +8,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AuditHistoryLink } from "@/types/rpc/AuditHistoryLink";
 
-export interface HistoryTarget {
+interface HistoryTarget {
     agentId: string;
     agentName: string;
     provider?: string;

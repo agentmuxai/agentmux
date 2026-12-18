@@ -67,7 +67,7 @@ export function fontSizeFor(em: number): number {
 }
 
 /** Where the copies of a name fall: the tile's size and, for each of its two names, the centres of every copy that touches the tile. */
-export interface TileGeometry {
+interface TileGeometry {
     width: number;
     height: number;
     /** The centres of the copies to draw: the two names of the brick, and the neighbours that cross the tile's edge. */

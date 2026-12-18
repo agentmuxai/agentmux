@@ -129,7 +129,7 @@ function TimelineItemView(props: { item: TimelineItem; conversation: ChatConvers
     return <MessageRun item={item} conversation={props.conversation} />;
 }
 
-export interface ChatTimelineProps {
+interface ChatTimelineProps {
     conversation: ChatConversation;
     /** The pane is the one showing: only then does reading mark messages read. */
     active: boolean;

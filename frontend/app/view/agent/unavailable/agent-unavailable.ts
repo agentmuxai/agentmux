@@ -704,7 +704,7 @@ export function isDismissed(d: UnavailableDescriptor | null, dismissed: Unavaila
 }
 
 /** The panel's tier for a content width (the pane's layout width, pane zoom divided out). */
-export type PanelTier = "wide" | "medium" | "narrow" | "very-narrow";
+type PanelTier = "wide" | "medium" | "narrow" | "very-narrow";
 
 /**
  * The width the pane's content is laid out in. CSS `zoom` scales the box it shows at, so the visual
@@ -736,7 +736,7 @@ export function panelTier(visualWidth: number): PanelTier {
 }
 
 /** The actions that stay on screen for a tier, and the rest that go behind "More". */
-export interface SplitActions {
+interface SplitActions {
     primary: UnavailableActionId;
     inline: UnavailableActionId[];
     more: UnavailableActionId[];

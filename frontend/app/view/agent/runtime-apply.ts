@@ -109,7 +109,7 @@ async function applyRuntimeChange(
     }
 }
 
-export interface PatchOptions {
+interface PatchOptions {
     /**
      * The change is a correction the app makes to a stored value (a model id the
      * catalog has since replaced), not a choice the user made. It is recorded

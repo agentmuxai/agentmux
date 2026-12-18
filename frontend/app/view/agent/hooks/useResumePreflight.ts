@@ -36,7 +36,7 @@ import type { SessionResumePreflightResult } from "@/app/store/rpc-api";
  */
 const STEPS_VISIBLE_AFTER_MS = 200;
 
-export interface UseResumePreflightResult {
+interface UseResumePreflightResult {
     /** `null` until the RPC resolves, and on any failure. */
     result: () => SessionResumePreflightResult | null;
     /** True once the preflight has been running longer than the reveal delay. */

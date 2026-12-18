@@ -21,9 +21,9 @@ export interface CssBox {
 }
 
 /** What cut a rect, for the host's log: the placeholder was not what showed. */
-export type ClipCause = "window" | "ancestor";
+type ClipCause = "window" | "ancestor";
 
-export interface VisibleRect {
+interface VisibleRect {
     rect: CssBox;
     /** Set when the rect is smaller than the placeholder: what cut it. */
     cut: ClipCause | null;

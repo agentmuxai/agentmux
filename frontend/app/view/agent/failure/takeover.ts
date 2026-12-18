@@ -17,7 +17,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 /** srv waits up to 60 s for the other instance's user to let the release run out and 25 s for the agent to be free, then takes the relay lease. */
 const TAKEOVER_TIMEOUT_MS = 120_000;
 
-export interface TakeoverResult {
+interface TakeoverResult {
     /** False when no other instance was running the agent any more. */
     released: boolean;
     fromChannel?: string;

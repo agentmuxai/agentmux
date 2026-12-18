@@ -10,7 +10,7 @@ import { activityBucket, BUCKET_AFTER_MS, BUCKETS, type Bucket } from "@/app/ele
 import type { ActivityState, CompactionState } from "@/app/store/agent-pane-state/types";
 import { formatDurationShort } from "@/util/format-time";
 
-export interface WorkingOperation {
+interface WorkingOperation {
     bucket: Bucket;
     /** Unix ms the operation began, when known. */
     since?: number;

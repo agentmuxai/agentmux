@@ -23,7 +23,7 @@
 
 import { withMuseSandboxNote } from "./muse-sandbox-note";
 
-export interface CliCatalogEntry {
+interface CliCatalogEntry {
     /** Value stored in AgentDefinition.provider. */
     provider: string;
     /** CLI brand name shown as the card's secondary caption. */

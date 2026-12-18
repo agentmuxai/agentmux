@@ -103,7 +103,7 @@ export interface FillDeps {
     wait(ms: number): Promise<void>;
 }
 
-export interface FillOutcome {
+interface FillOutcome {
     outcome: "done" | "stopped" | "failed";
     pages: number;
     lines: number;

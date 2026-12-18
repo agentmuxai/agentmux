@@ -79,7 +79,7 @@ import { workingFromPhase, type AgentPaneState, type TurnPhase } from "@/app/sto
 import { hasBlockingForegroundToolCall } from "../../agent-model/tool-adapter";
 import type { DocumentNode } from "../../agent-model/types";
 
-export interface WorkingIndicatorInput {
+interface WorkingIndicatorInput {
     /**
      * The pane is still starting up / authenticating. A message sent now cannot
      * be answered immediately either, so it counts as busy.

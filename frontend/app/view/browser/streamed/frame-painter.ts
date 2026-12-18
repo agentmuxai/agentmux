@@ -5,7 +5,7 @@
 // (`createImageBitmap`). A frame that arrives while one is being decoded replaces any frame waiting, so a slow
 // decode shows the newest picture, not a queue of old ones. docs/specs/SPEC_STREAMED_BROWSER_PANE_DEMO_2026_11_15.md §7.
 
-export interface FramePainter {
+interface FramePainter {
     draw(jpeg: Uint8Array): void;
 }
 

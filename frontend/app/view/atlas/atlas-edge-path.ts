@@ -19,10 +19,10 @@ export interface Pt {
 }
 
 /** A node's top left and, when it is taller than `NODE_H` (it lists tasks), its height. */
-export type Anchor = Pt & { h?: number };
+type Anchor = Pt & { h?: number };
 
 /** The two gaps a wrapped report's line runs along the middle of. */
-export interface EdgeGaps {
+interface EdgeGaps {
     x: number;
     level: number;
 }

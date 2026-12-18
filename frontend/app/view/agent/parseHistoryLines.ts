@@ -83,7 +83,7 @@ export function parseHistoryLines(
     };
 }
 
-export interface HistoryParserOptions {
+interface HistoryParserOptions {
     /**
      * Materialize `resumed` session outcomes as nodes. False (default)
      * for the working view (§3.5 demotion); true for the Agent History

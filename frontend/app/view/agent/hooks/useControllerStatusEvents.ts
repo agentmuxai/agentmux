@@ -56,7 +56,7 @@ export function didTurnJustEnd(prev: boolean | undefined, next: boolean): boolea
     return prev === true && next === false;
 }
 
-export interface UseControllerStatusEventsOptions {
+interface UseControllerStatusEventsOptions {
     blockId: string;
     log: LogFn;
     /**

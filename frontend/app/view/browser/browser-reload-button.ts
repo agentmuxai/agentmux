@@ -10,7 +10,7 @@ import { t } from "@/app/i18n/i18n";
  * hears what a press will do.
  */
 
-export interface ReloadButtonState {
+interface ReloadButtonState {
     /** What a press does. */
     action: "reload" | "stop";
     glyph: string;

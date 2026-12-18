@@ -15,7 +15,7 @@ import { isWindows } from "@/util/platformutil";
 import { createSignal } from "solid-js";
 import { readMuseSandboxState, type MuseSandboxState } from "./muse-sandbox-state";
 
-export type MuseSandboxKnown = MuseSandboxState | "checking";
+type MuseSandboxKnown = MuseSandboxState | "checking";
 
 const [state, setState] = createSignal<MuseSandboxKnown>("unknown");
 let latest = 0;

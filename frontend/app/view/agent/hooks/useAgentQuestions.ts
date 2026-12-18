@@ -39,7 +39,7 @@ import type { AnswerOutcome } from "../components/AgentQuestionPanel";
 import type { LogFn } from "./useAgentControllerStatus";
 import { formatDurationShort } from "@/util/format-time";
 
-export interface UseAgentQuestionsOptions {
+interface UseAgentQuestionsOptions {
     blockId: string;
     getDocument: () => DocumentNode[];
     /** Delegate for the non-persistent follow-up fallback. */
@@ -73,7 +73,7 @@ const SAFE_TO_RETRY_VIA_FOLLOWUP = [
     "control_response send failed",
 ] as const;
 
-export interface UseAgentQuestionsResult {
+interface UseAgentQuestionsResult {
     pendingQuestions: () => ToolNode[];
     handleAnswer: (outcome: AnswerOutcome) => void;
     handleCancel: (toolUseId: string) => void;

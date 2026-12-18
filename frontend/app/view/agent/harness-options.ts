@@ -27,7 +27,7 @@ export interface HarnessLevel {
 }
 
 /** What a pane's harness reports running (srv writes it at each session and each switch). */
-export interface HarnessPane {
+interface HarnessPane {
     model?: { config_id: string; current: string };
     effort?: { config_id: string; current: string; levels: HarnessLevel[] };
 }

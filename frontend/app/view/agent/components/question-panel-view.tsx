@@ -18,7 +18,7 @@ import type { RecommendedActions } from "./question-panel-recommended";
 import type { QuestionState } from "./question-panel-state";
 import type { QuestionTimeout } from "./question-panel-timeout";
 
-export interface QuestionViewProps {
+interface QuestionViewProps {
     s: QuestionState;
     a: QuestionAnswers;
     rec: RecommendedActions;

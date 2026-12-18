@@ -104,12 +104,12 @@ export interface SearchMatch {
 }
 
 /** What the index holds: rows in the cache, and the characters of their folded text. */
-export interface IndexStats {
+interface IndexStats {
     rows: number;
     chars: number;
 }
 
-export interface TranscriptIndex {
+interface TranscriptIndex {
     /**
      * The rows whose text holds `query` (already lower case), in document order, each with its occurrence count;
      * null when `cancelled()` turned true during the pass. Rows unchanged since they were folded are not folded again.

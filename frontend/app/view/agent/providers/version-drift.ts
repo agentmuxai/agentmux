@@ -68,7 +68,7 @@ export type PinDrift =
 /** Whether AgentMux's own pin has fallen behind what upstream publishes. */
 export type PinCurrency = "pin-current" | "pin-behind-upstream" | "unknown";
 
-export interface DriftInput {
+interface DriftInput {
     /** Version string as reported by the tool itself; `v` prefixes are fine. */
     installed?: string;
     /** `pinnedVersion` from the provider catalog; absent for system tools. */

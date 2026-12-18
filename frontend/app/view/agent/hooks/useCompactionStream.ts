@@ -79,7 +79,7 @@ import type { CompactionStartedNode } from "../../../agent-model/types";
 import type { StreamFlushQueue } from "../stream-flush-queue";
 import { markTitleStale } from "@/app/store/title-stale";
 
-export interface UseCompactionStreamOptions {
+interface UseCompactionStreamOptions {
     blockId: string;
     model: AgentPaneModel;
     queue: StreamFlushQueue;
@@ -117,7 +117,7 @@ const MAX_PLAUSIBLE_COMPACTION_MS = 10 * 60 * 1000;
  */
 const CLOCK_SKEW_TOLERANCE_MS = 60 * 1000;
 
-export type CompactionTrigger = "manual" | "auto";
+type CompactionTrigger = "manual" | "auto";
 
 /**
  * Validate + resolve a raw `compaction_started` MPS payload into a

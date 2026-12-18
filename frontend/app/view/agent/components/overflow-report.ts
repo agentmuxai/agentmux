@@ -18,7 +18,7 @@
 /** Pixels of slack: a fractional layout can leave `scrollHeight` one above `clientHeight` with nothing to scroll. */
 const SLACK_PX = 1;
 
-export interface OverflowReporterOptions {
+interface OverflowReporterOptions {
     /** The scrolling box. */
     el: () => HTMLElement | undefined;
     /** True while the box is in a `content-visibility: hidden` subtree, where reading layout forces a render. */

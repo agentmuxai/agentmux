@@ -29,13 +29,13 @@ export function logsRunEvent(n: number): boolean {
     return n === 1 || n === 3 || n === 10 || (n > 10 && n % 50 === 0);
 }
 
-export interface ScrollerState {
+interface ScrollerState {
     label: string;
     top: number;
     max: number;
 }
 
-export interface WheelRecord {
+interface WheelRecord {
     t: number;
     dy: number;
     mode: number;
@@ -82,7 +82,7 @@ export function canMove(s: ScrollerState[], dir: -1 | 1): boolean {
     return s.some((x) => (dir < 0 ? x.top > 0 : x.top < x.max));
 }
 
-export interface WheelDiagDeps {
+interface WheelDiagDeps {
     enabled: () => boolean;
     log: (...args: unknown[]) => void;
     later: (fn: () => void, ms: number) => void;

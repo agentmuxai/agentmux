@@ -12,7 +12,7 @@ interface ItemState {
     lastText: string;
 }
 
-export interface CodexTranslatorDiagnostics {
+interface CodexTranslatorDiagnostics {
     unknownEventTypes: Record<string, number>;
     unknownItemTypes: Record<string, number>;
 }

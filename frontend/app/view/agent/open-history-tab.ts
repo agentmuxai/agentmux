@@ -76,7 +76,7 @@ const inFlightOpens = new Map<string, Promise<void>>();
 /** What [`openOrFocusHistoryTab`] opens. `currentBlockId` is the pane the tab
  *  joins; `provider` and `agentName` fill in the tab's display fields when that
  *  pane isn't one of the agent's own (Warden, the agent picker). */
-export interface HistoryTabTarget {
+interface HistoryTabTarget {
     currentBlockId: string;
     agentId: string;
     provider?: string;

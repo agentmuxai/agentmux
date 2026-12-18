@@ -138,7 +138,7 @@ function releaseNativePane(blockId: string, token: symbol | null): boolean {
 }
 
 /** What `usePaneRectSync` is given. */
-export interface PaneRectSyncParams {
+interface PaneRectSyncParams {
     model: BrowserViewModel;
     placeholderRef: () => HTMLDivElement | undefined;
     windowLabel: string;

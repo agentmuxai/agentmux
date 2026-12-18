@@ -23,7 +23,7 @@ import { TOOL_STATUS } from "../../../agent-model/tool-status";
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 
 /** The user's state for one row, as stored in `documentState`. */
-export interface RowFlags {
+interface RowFlags {
     /** In `pinnedNodes`: the user opened a closed-by-default row. */
     pinned?: boolean;
     /** In `collapsedNodes`: the user closed an open-by-default row. */
@@ -33,7 +33,7 @@ export interface RowFlags {
     held?: boolean;
 }
 
-export interface Disclosure {
+interface Disclosure {
     open: boolean;
     /** Why it's open (the layout slice's `Expansion.via`); "default" when closed. */
     via: "default" | "auto" | "pin";

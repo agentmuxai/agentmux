@@ -238,7 +238,7 @@ export function distanceToLine(line: readonly Placed[], p: Placed): number {
 const LABEL_STOPS = [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65, 0.3, 0.7, 0.25, 0.75, 0.2, 0.8, 0.15, 0.85];
 
 /** A label already on the map: its point, and half the width of its text. */
-export interface PlacedLabel extends Placed {
+interface PlacedLabel extends Placed {
     halfW: number;
 }
 

@@ -126,7 +126,7 @@ export function withProviderFlags(args: string[], raw: unknown): string[] {
 }
 
 /** Which runtime settings a change is about to take over from the flags. */
-export interface OverriddenRuntime {
+interface OverriddenRuntime {
     model?: boolean;
     effort?: boolean;
     permissionMode?: boolean;

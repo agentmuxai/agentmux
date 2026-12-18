@@ -92,7 +92,7 @@ function createSearch(conversation: () => string) {
     return { text, setText, results, failed, busy, more };
 }
 
-export interface ChatSearchProps {
+interface ChatSearchProps {
     conversation: string;
     onClose: () => void;
 }

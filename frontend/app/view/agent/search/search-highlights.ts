@@ -95,7 +95,7 @@ function shownText(el: HTMLElement): string {
 }
 
 /** How a row opens and closes, for the search to reach a match inside it. */
-export interface RowDisclosureControls {
+interface RowDisclosureControls {
     /** The row has a part that is shut and a click or key that opens it. */
     canOpen: () => boolean;
     /** The part is open now. */
