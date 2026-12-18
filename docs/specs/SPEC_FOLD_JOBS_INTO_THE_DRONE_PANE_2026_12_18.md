@@ -1,10 +1,10 @@
 # Spec: one Drone pane: Jobs move into it, and the separate Jobs pane goes away
 
-**Status:** active — approved by the operator (relayed by AgentY, 2026-12-18), built under #50441.
+**Status:** active — approved by the operator, 2026-12-18.
 **Date:** 2026-12-18
-**Author:** Sevi@narko, for task #50440 (build: #50441)
+**Author:** Sevi
 **Written against:** `origin/main` 9218778b199e63cdd0f8120acc45e8d93672477a, by reading the code and the docs; nothing was run.
-**Changes:** `SPEC_JOBS_AND_TEMPLATES_2026_10_24.md` (section 3.3, the Jobs tab: the pane becomes the Drone pane's Jobs section; its status line is updated in the build PR). The operator's wording, 2026-12-18 ~00:43Z in AgentY's pane: "merge jobs and drones, so there would just be a drone pane". This is their freeze exception.
+**Changes:** `SPEC_JOBS_AND_TEMPLATES_2026_10_24.md` (section 3.3, the Jobs tab: the pane becomes the Drone pane's Jobs section; its status line is updated in the build PR). The operator's wording, 2026-12-18 ~00:43Z: "merge jobs and drones, so there would just be a drone pane". This is their freeze exception.
 **Neighbours:** `SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md` (places, sections, aliases, the registry), `SPEC_FOLD_REVIEWS_INTO_THE_KANBAN_2026_11_22.md` (the same kind of fold, done before), `SPEC_DRONE_AGENT_FIRST_2026_12_05.md` (the Drone pane's cards and builder), `SPEC_PANE_MODALS_NOT_WINDOW_MODALS_2026_11_02.md`, `docs/reports/REPORT_PANE_ZOOM_COVERAGE_2026_10_22.md`.
 
 ## 1. Requirement
@@ -138,11 +138,10 @@ One docs PR, in the docs repo, held (`hold` label) until the release that carrie
 
 ## 7. Look checks on macOS and Linux
 
-The build's UI PR changes how the Drone pane looks, so before it merges it gets the look check on both other hosts (the workspace rule), while the build host checks Windows:
+The build's UI PR changes how the Drone pane looks, so before it merges it gets the look check on macOS and Linux (the workspace rule), while the build host checks Windows:
 
-- **macOS — starpower**: Clare (platform tester), with Masty or Maop when she is busy.
-- **Linux — charlie**: Maricon (platform tester), with Opaz or Parlo when he is busy.
-- Send each host one message over the LAN with the branch and commit built from current `origin/main`, what to look at, the sizes, zooms and themes, and where to report (the PR, before merge).
+- **macOS** and **Linux**: each platform's tester, with a backup when they are busy.
+- Send each platform one message with the branch and commit built from current `origin/main`, what to look at, the sizes, zooms and themes, and where to report (the PR, before merge).
 
 What to look at, on each host:
 
@@ -180,7 +179,7 @@ What to look at, on each host:
 - **D. Naming.** "job" is when it runs; "drone" is what runs. The one sentence in the pane is "Everything that runs by itself is a job: a job is when it runs, a drone is what runs." The pane stays **Drone**; its sections are **Jobs** and **Drones**; **Open Jobs** stays as a palette entry so people looking for jobs find the view.
 - **E. Jobs that run no drone.** All jobs stay in the list; a row shows what it does in words from a new read-only `action` on `JobView`; the **Drone** pill appears only on a job that runs a drone, the **Cloud** marks only on cloud jobs. No kind is filtered out or dropped.
 - **F. Docs.** Merge `jobs.md` into `drone.md`, delete `jobs.md` and its sidebar entry, fix every link, add the agent-job-versus-drone rule and the catch-up rule, update the deep-link, menu and pane pages; one docs-repo PR held until the release with the build.
-- **G. Look checks.** macOS (starpower) and Linux (charlie) before the UI PR merges, at the sizes, zooms and themes in section 7; in-pane panels follow the pane's zoom, floating menus follow chrome zoom, the header follows chrome zoom; no window modals anywhere in the view.
+- **G. Look checks.** macOS and Linux before the UI PR merges, at the sizes, zooms and themes in section 7; in-pane panels follow the pane's zoom, floating menus follow chrome zoom, the header follows chrome zoom; no window modals anywhere in the view.
 
 ## 11. Build split (small PRs)
 
