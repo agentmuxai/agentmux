@@ -24,7 +24,7 @@ export function JobHistory(props: JobHistoryProps): JSX.Element {
                 <HistoryActions props={props} h={h} />
             </header>
             <Show when={h.note()}>
-                <div class="warden-manager-error">{h.note()}</div>
+                {(note) => <div class={note().isError ? "warden-manager-error" : "warden-manager-dim"}>{note().text}</div>}
             </Show>
             <HistoryDryRun h={h} />
             <HistoryRuns props={props} h={h} />
