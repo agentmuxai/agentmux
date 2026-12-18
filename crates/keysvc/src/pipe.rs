@@ -32,9 +32,11 @@ use windows_sys::Win32::System::Pipes::{
 use windows_sys::Win32::System::Threading::GetCurrentThread;
 use windows_sys::Win32::System::IO::CancelIoEx;
 
-/// The system and administrators may do anything with the pipe; any signed-in local user may read and write it. Who may
-/// have the key is decided by the caller rules, not by this list.
-const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)";
+/// The system and administrators may do anything with the pipe; any signed-in local user may read and write it, and may
+/// not make another instance of it. Generic write includes the right to make an instance (it is the append bit), so the
+/// users' rights are spelled out without it: read and write data, attributes and extended attributes, read control and
+/// synchronize. Who may have the key is decided by the caller rules, not by this list.
+const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;AU)";
 const MOST_AT_ONCE: usize = 16;
 const GIVE_UP_AFTER: Duration = Duration::from_secs(10);
 
