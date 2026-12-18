@@ -1,7 +1,7 @@
 # SPEC: Command palette reaches anything — every menu item, settings, and global search
 
 **Date:** 2026-12-18
-**Status:** implemented (Phase 1; Phases 2–3 follow). Approved 2026-12-18, with
+**Status:** implemented (Phase 1, PR #10489; Phases 2–3 follow). Approved 2026-12-18, with
 the freeze exception granted for this feature. Phase 1 (registry destinations
 with breadcrumbs, settings results, the coverage guard) is built alongside this
 spec; §4 records one deliberate change from the first draft, made in that build
