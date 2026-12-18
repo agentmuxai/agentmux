@@ -539,10 +539,9 @@ pub fn inject_identity_env_for_spawn(
     // identity to a template has always written the link under the
     // template's id, never a launch's.
     //
-    // NOTE: an empty set no longer short-circuits — it falls through to the
-    // definition-provider gate (step 5; spec §2.2 edge case: an agent whose
-    // oauth-class CLI provider has no binding at all is blocked).
-    let bindings = resolve_bindings_for_instance(&identity_store, &instance, &parent_template_id, broker.as_ref());
+    // NOTE: an empty set falls through to the definition-provider gate (step 5; spec §2.2: no binding at all is blocked).
+    let mut bindings = resolve_bindings_for_instance(&identity_store, &instance, &parent_template_id, broker.as_ref());
+    sole_login::adopt_sole_login(&id_store, &identity_store, &instance, def_provider.as_deref().filter(|_| !on_route), &mut bindings);
 
     // Diagnostic only (#30077): an empty legacy identity_id is normal; say what resolves creds (debug).
     steps::note_blank_identity(&instance, block_id, &bindings, on_route);
@@ -567,6 +566,7 @@ pub fn inject_identity_env_for_spawn(
 
 #[path = "inject_steps.rs"]
 pub mod steps;
+#[path = "inject_sole_login.rs"] mod sole_login;
 
 #[cfg(test)]
 mod tests {
