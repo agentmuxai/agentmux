@@ -728,6 +728,32 @@ impl Store {
         summary: &str,
         now_ms: i64,
     ) -> Result<bool, StoreError> {
+        self.finish_run(id, infra_status, cost, summary, None, now_ms)
+    }
+
+    /// Like [`Self::job_run_finish`], and writes the run's outcome in the same close (a Drone run's ledger row
+    /// has no separate report; its outcome is ok or failed when the run ends).
+    pub fn job_run_finish_with_outcome(
+        &self,
+        id: &str,
+        infra_status: &str,
+        cost: Option<RunCost>,
+        summary: &str,
+        outcome: &str,
+        now_ms: i64,
+    ) -> Result<bool, StoreError> {
+        self.finish_run(id, infra_status, cost, summary, Some(outcome), now_ms)
+    }
+
+    fn finish_run(
+        &self,
+        id: &str,
+        infra_status: &str,
+        cost: Option<RunCost>,
+        summary: &str,
+        outcome: Option<&str>,
+        now_ms: i64,
+    ) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
         let c = cost.unwrap_or_default();
         let n = conn.execute(
@@ -738,7 +764,8 @@ impl Store {
                         cost_known = CASE WHEN ?4 THEN ?6 ELSE cost_known END,
                         output_tokens = CASE WHEN ?4 THEN ?7 ELSE output_tokens END,
                         steps = CASE WHEN ?4 THEN ?8 ELSE steps END,
-                        summary = CASE WHEN summary = '' THEN ?9 ELSE summary END
+                        summary = CASE WHEN summary = '' THEN ?9 ELSE summary END,
+                        outcome = COALESCE(?11, outcome)
                   WHERE id = ?1 AND {OPEN_NOT_ENDED}"
             ),
             params![
@@ -751,7 +778,8 @@ impl Store {
                 c.output_tokens,
                 c.steps,
                 clip_summary(summary),
-                state::FINISHED
+                state::FINISHED,
+                outcome
             ],
         )?;
         Ok(n > 0)

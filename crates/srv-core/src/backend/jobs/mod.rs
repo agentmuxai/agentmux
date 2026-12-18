@@ -514,10 +514,30 @@ impl RunLedger {
 
     /// The followed turn ended (or never showed up).
     pub fn turn_finished(&self, run_id: &str, infra_status: &str, cost: Option<RunCost>, summary: &str) {
+        self.close_run(run_id, infra_status, cost, summary, None);
+    }
+
+    /// A run with no separate report (a Drone run): closes the row with its outcome in the same write.
+    pub fn turn_finished_with_outcome(
+        &self,
+        run_id: &str,
+        infra_status: &str,
+        cost: Option<RunCost>,
+        summary: &str,
+        outcome: &str,
+    ) {
+        self.close_run(run_id, infra_status, cost, summary, Some(outcome));
+    }
+
+    fn close_run(&self, run_id: &str, infra_status: &str, cost: Option<RunCost>, summary: &str, outcome: Option<&str>) {
         // Only the call that closes the row retries and reaps: a run stopped on
         // purpose (overlap, timeout) is already closed, and its turn ending later
         // must not file a retry of a run nobody wants again.
-        match self.store.job_run_finish(run_id, infra_status, cost, summary, now_ms()) {
+        let finished = match outcome {
+            Some(outcome) => self.store.job_run_finish_with_outcome(run_id, infra_status, cost, summary, outcome, now_ms()),
+            None => self.store.job_run_finish(run_id, infra_status, cost, summary, now_ms()),
+        };
+        match finished {
             Ok(true) => {
                 self.maybe_retry(run_id);
                 self.reap_worker(run_id);
@@ -617,7 +637,8 @@ impl RunLedger {
     }
 
     /// A Drone run ended: `ok` and the summed cost of its Agent blocks, or
-    /// `error` with its message.
+    /// `error` with its message. Its ledger row concludes `ok` or `failed`
+    /// because no separate report sets a Drone run's outcome.
     pub fn drone_finished(
         &self,
         run_id: &str,
@@ -626,7 +647,8 @@ impl RunLedger {
         error: &str,
     ) {
         let infra_status = if ok { infra::OK } else { infra::ERROR };
-        self.turn_finished(run_id, infra_status, Some(drone_cost(block_states)), error);
+        let outcome = if ok { "ok" } else { "failed" };
+        self.turn_finished_with_outcome(run_id, infra_status, Some(drone_cost(block_states)), error, outcome);
     }
 
     /// A Drone run was cancelled: its row closes `interrupted` with the reason,

@@ -805,12 +805,12 @@ async fn a_drone_run_is_written_to_the_ledger_with_its_cost() {
     .collect();
     rig.ledger.drone_finished(&id, true, &states, "");
     let r = rig.store.job_run_get(&id).unwrap().unwrap();
-    assert_eq!((r.state.as_str(), r.infra.as_str(), r.cost_usd), (state::FINISHED, infra::OK, 0.12));
+    assert_eq!((r.state.as_str(), r.infra.as_str(), r.cost_usd, r.outcome.as_str()), (state::FINISHED, infra::OK, 0.12, "ok"));
 
     let failed = rig.ledger.drone_started("dr-10", "d-9", "Nightly graph", 200, &Value::Null).unwrap();
     rig.ledger.drone_finished(&failed, false, &Default::default(), "block t1: boom");
     let r = rig.store.job_run_get(&failed).unwrap().unwrap();
-    assert_eq!((r.infra.as_str(), r.summary.as_str()), (infra::ERROR, "block t1: boom"));
+    assert_eq!((r.infra.as_str(), r.summary.as_str(), r.outcome.as_str()), (infra::ERROR, "block t1: boom", "failed"));
     assert_eq!(rig.store.job_runs_for_job("d-9", 10, None).unwrap().len(), 2);
 }
 

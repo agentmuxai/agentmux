@@ -124,7 +124,13 @@ fn follow(state: AppState, run_id: String, slug: String, host: String, remote_ru
             if answer.status == OpStatus::Done {
                 failures = 0;
                 if let Some((ok, summary)) = closing(&host, &answer.result) {
-                    ledger.turn_finished(&run_id, if ok { infra::OK } else { infra::ERROR }, None, &summary);
+                    ledger.turn_finished_with_outcome(
+                        &run_id,
+                        if ok { infra::OK } else { infra::ERROR },
+                        None,
+                        &summary,
+                        if ok { "ok" } else { "failed" },
+                    );
                     return;
                 }
             } else {
