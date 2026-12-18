@@ -989,7 +989,7 @@ async fn act(
     let frame_id = frame.map(|f| f.frame_id.as_str());
     let in_a_frame = frame.map(|f| format!(" (in a frame from {})", f.origin)).unwrap_or_default();
     // A same-page re-render replaced the snapshot's node: re-found by role and name (refind.rs).
-    let (facts, obj, backend, re_found) = super::refind::facts_and_obj(cdp, table, backend, frame_id, &req.ref_).await?;
+    let (facts, obj, backend, re_found) = super::refind::facts_and_obj(cdp, table, backend, frame, &req.ref_).await?;
     let mut after = match req.action.as_str() {
         "click" => {
             match check_click(cdp, &obj, &facts, &in_a_frame, &frame.map(|f| format!("{}{}", f.url, f.fragment)).unwrap_or_default(), &now, req.approved_as.as_ref(), req.approved).await? {

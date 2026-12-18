@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use super::act::{call, isolated_context, resolve};
 use super::canvas_clip;
 use super::cdp::CdpSession;
+use super::frames::FrameRef;
 use super::ref_tables::RefTable;
 use super::snapshot::{self, DomFacts};
 
@@ -20,12 +21,12 @@ pub(super) async fn facts_and_obj(
     cdp: &mut CdpSession,
     table: &RefTable,
     backend: i64,
-    frame_id: Option<&str>,
+    frame: Option<&FrameRef>,
     r: &str,
 ) -> Result<(DomFacts, String, i64, bool), String> {
-    let (mut facts, backend, mut re_found) = described_or_refound(cdp, table, backend, r).await?;
-    let ctx = isolated_context(cdp, frame_id).await?;
-    let (obj, backend, fresh) = resolve_or_refound(cdp, table, backend, ctx, r, re_found).await?;
+    let (mut facts, backend, mut re_found) = described_or_refound(cdp, table, backend, frame, r).await?;
+    let ctx = isolated_context(cdp, frame.map(|f| f.frame_id.as_str())).await?;
+    let (obj, backend, fresh) = resolve_or_refound(cdp, table, backend, ctx, frame, r, re_found).await?;
     if let Some(f) = fresh {
         facts = f;
         re_found = true;
@@ -41,11 +42,12 @@ pub(super) async fn described_or_refound(
     cdp: &mut CdpSession,
     table: &RefTable,
     backend: i64,
+    frame: Option<&FrameRef>,
     r: &str,
 ) -> Result<(DomFacts, i64, bool), String> {
     match canvas_clip::described(cdp, backend, r).await {
         Ok(f) => Ok((f, backend, false)),
-        Err(e) if e.contains("is gone from the page") => match refound_backend(cdp, table, r).await {
+        Err(e) if e.contains("is gone from the page") => match refound_backend(cdp, table, frame, r).await {
             Some(fresh) => Ok((canvas_clip::described(cdp, fresh, r).await?, fresh, true)),
             None => Err(e),
         },
@@ -61,12 +63,13 @@ pub(super) async fn resolve_or_refound(
     table: &RefTable,
     backend: i64,
     ctx: i64,
+    frame: Option<&FrameRef>,
     r: &str,
     already_refound: bool,
 ) -> Result<(String, i64, Option<DomFacts>), String> {
     match resolve(cdp, backend, ctx, r).await {
         Ok(o) => Ok((o, backend, None)),
-        Err(e) if !already_refound => match refound_backend(cdp, table, r).await {
+        Err(e) if !already_refound => match refound_backend(cdp, table, frame, r).await {
             Some(fresh) if fresh != backend => {
                 let facts = canvas_clip::described(cdp, fresh, r).await?;
                 Ok((resolve(cdp, fresh, ctx, r).await?, fresh, Some(facts)))
@@ -77,17 +80,29 @@ pub(super) async fn resolve_or_refound(
     }
 }
 
+/// The `Accessibility.getFullAXTree` parameters for `frame`'s tree on this
+/// session: a same-process iframe is read by its `frameId` in the root
+/// session; a frame with its own session is that session's root tree, read
+/// whole (as `frames::read_frames` reads them). Searching the main frame
+/// for an iframe's element could re-find a same-named main-frame control.
+fn ax_tree_params(frame: Option<&FrameRef>) -> Value {
+    match frame {
+        Some(f) if f.session.is_none() => json!({ "frameId": f.frame_id }),
+        _ => json!({}),
+    }
+}
+
 /// The element `r` names now: a fresh accessibility tree in this frame,
 /// matched by the role and name the snapshot recorded for `r`. Only a
 /// unique match counts — an ambiguous name re-finds nothing, and the
 /// caller keeps the original "gone" refusal.
-pub(super) async fn refound_backend(cdp: &mut CdpSession, table: &RefTable, r: &str) -> Option<i64> {
+pub(super) async fn refound_backend(cdp: &mut CdpSession, table: &RefTable, frame: Option<&FrameRef>, r: &str) -> Option<i64> {
     let q = table.queries.get(r)?;
     if q.name.trim().is_empty() {
         return None;
     }
     let _ = call(cdp, "Accessibility.enable", json!({})).await;
-    let tree = call(cdp, "Accessibility.getFullAXTree", json!({})).await.ok()?;
+    let tree = call(cdp, "Accessibility.getFullAXTree", ax_tree_params(frame)).await.ok()?;
     let nodes = tree.get("nodes")?.as_array()?;
     let mut candidates = snapshot::find_candidates(nodes, q).into_iter();
     let only = candidates.next()?;
@@ -114,6 +129,15 @@ pub(super) fn note_re_rendered(after: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refind_reads_the_references_own_frame_tree() {
+        let same_process = FrameRef { frame_id: "F1".into(), session: None, origin: "http://a".into(), url: "http://a/in".into(), fragment: String::new(), chain: vec![] };
+        let own_session = FrameRef { session: Some("S1".into()), ..same_process.clone() };
+        assert_eq!(ax_tree_params(Some(&same_process)), json!({ "frameId": "F1" }), "a same-process iframe is read by frameId in the root session");
+        assert_eq!(ax_tree_params(Some(&own_session)), json!({}), "a frame with its own session is that session's root tree");
+        assert_eq!(ax_tree_params(None), json!({}), "the main frame is read whole");
+    }
 
     #[test]
     fn a_re_rendered_answer_says_the_element_was_found_again() {
