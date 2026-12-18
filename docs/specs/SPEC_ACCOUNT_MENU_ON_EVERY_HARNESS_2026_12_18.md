@@ -2,7 +2,7 @@
 
 **Author:** Hollis@narko
 **Date:** 2026-12-18
-**Status:** draft for AgentX. Not committed (ships in the build's PR).
+**Status:** active. Approved 2026-12-18 (D1-D4 as recommended). Building: phase 1 in PR #10437.
 **Related:** `SPEC_ACCOUNT_SWITCH_FROM_THE_COMPOSER_NO_BIND_2026_10_26.md` (the chip as the one door; its §3.7 says the
 sign-in item for providers other than Claude "is not built"), `SPEC_AGENT_PANE_API_KEY_ACCOUNT_SWITCH_2026_11_16.md`
 (Claude API-key accounts tagged API), `SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12.md` (agy's isolated sign-ins),
