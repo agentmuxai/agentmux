@@ -5,10 +5,7 @@
 
 .DESCRIPTION
     Complete setup orchestrator for WaveMux development sandbox.
-    Installs development tools and Parsec remote desktop.
-
-.PARAMETER SkipParsec
-    Skip Parsec installation
+    Installs development tools.
 
 .PARAMETER SkipDevTools
     Skip development tools installation
@@ -23,10 +20,6 @@
     setup-sandbox-host
     Full sandbox setup
 
-.EXAMPLE
-    setup-sandbox-host -SkipParsec
-    Setup without Parsec (already installed)
-
 .NOTES
     Part of @a5af/sandbox package (located in wavemux/tools/sandbox)
 
@@ -38,7 +31,6 @@
 #>
 
 param(
-    [switch]$SkipParsec,
     [switch]$SkipDevTools,
     [switch]$Force,
     [switch]$Verbose
@@ -84,7 +76,6 @@ Write-Host "Using: $SetupScript" -ForegroundColor Cyan
 
 # Build parameters
 $Params = @{}
-if ($SkipParsec) { $Params['SkipParsec'] = $true }
 if ($SkipDevTools) { $Params['SkipDevTools'] = $true }
 if ($Force) { $Params['Force'] = $true }
 if ($Verbose) { $Params['Verbose'] = $true }

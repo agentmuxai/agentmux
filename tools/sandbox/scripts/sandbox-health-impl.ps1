@@ -5,7 +5,6 @@
 
 .DESCRIPTION
     Validates that the sandbox is properly configured:
-    - Parsec service and VDA status
     - Development tools installation
     - Instance isolation
 
@@ -97,52 +96,6 @@ function Add-CheckResult {
     }
 }
 
-function Test-ParsecService {
-    $Service = Get-Service -Name "Parsec" -ErrorAction SilentlyContinue
-
-    if (-not $Service) {
-        Add-CheckResult -Name "Parsec Service" -Status "ERROR" -Message "Not installed" -Details "Parsec service not found"
-        return
-    }
-
-    if ($Service.Status -eq "Running") {
-        Add-CheckResult -Name "Parsec Service" -Status "OK" -Message "Running" -Details "Service status: $($Service.Status)"
-    }
-    else {
-        Add-CheckResult -Name "Parsec Service" -Status "WARN" -Message "Not running" -Details "Service status: $($Service.Status)"
-    }
-}
-
-function Test-ParsecVDA {
-    # Check for Parsec VDA in device manager
-    $VDA = Get-PnpDevice -FriendlyName "*Parsec*" -ErrorAction SilentlyContinue
-
-    if ($VDA) {
-        if ($VDA.Status -eq "OK") {
-            Add-CheckResult -Name "Parsec VDA" -Status "OK" -Message "Active" -Details "Virtual display adapter present"
-        }
-        else {
-            Add-CheckResult -Name "Parsec VDA" -Status "WARN" -Message "Present but status: $($VDA.Status)" -Details "May need driver reinstall"
-        }
-    }
-    else {
-        # Check Parsec config for virtual display fallback
-        $ConfigPath = "$env:APPDATA\Parsec\config.json"
-        if (Test-Path $ConfigPath) {
-            $Config = Get-Content $ConfigPath -Raw | ConvertFrom-Json
-            if ($Config.host_virtual_monitor_fallback -eq 1) {
-                Add-CheckResult -Name "Parsec VDA" -Status "OK" -Message "Fallback enabled" -Details "Using virtual display fallback"
-            }
-            else {
-                Add-CheckResult -Name "Parsec VDA" -Status "WARN" -Message "Not installed" -Details "Consider enabling 'Fallback To Virtual Display' in Parsec settings"
-            }
-        }
-        else {
-            Add-CheckResult -Name "Parsec VDA" -Status "WARN" -Message "Not configured" -Details "Parsec config not found"
-        }
-    }
-}
-
 function Test-DevTool {
     param(
         [string]$Name,
@@ -193,13 +146,7 @@ if ($OutputFormat -eq 'text') {
     Write-Host "  Time: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor Gray
     Write-Host "==========================================" -ForegroundColor Cyan
     Write-Host ""
-    Write-Host "Remote Access" -ForegroundColor Cyan
-    Write-Host "-------------" -ForegroundColor Cyan
 }
-
-# Parsec checks
-Test-ParsecService
-Test-ParsecVDA
 
 if ($OutputFormat -eq 'text') {
     Write-Host ""
