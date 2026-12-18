@@ -517,7 +517,9 @@ impl RunLedger {
         self.close_run(run_id, infra_status, cost, summary, None);
     }
 
-    /// A run with no separate report (a Drone run): closes the row with its outcome in the same write.
+    /// A run with no separate report (a Drone run): closes the row, decides retries as before, then records its
+    /// outcome. The outcome is written after `maybe_retry` so a transient infrastructure failure can still be
+    /// retried before the run is marked `failed`.
     pub fn turn_finished_with_outcome(
         &self,
         run_id: &str,
@@ -533,14 +535,15 @@ impl RunLedger {
         // Only the call that closes the row retries and reaps: a run stopped on
         // purpose (overlap, timeout) is already closed, and its turn ending later
         // must not file a retry of a run nobody wants again.
-        let finished = match outcome {
-            Some(outcome) => self.store.job_run_finish_with_outcome(run_id, infra_status, cost, summary, outcome, now_ms()),
-            None => self.store.job_run_finish(run_id, infra_status, cost, summary, now_ms()),
-        };
-        match finished {
+        match self.store.job_run_finish(run_id, infra_status, cost, summary, now_ms()) {
             Ok(true) => {
                 self.maybe_retry(run_id);
                 self.reap_worker(run_id);
+                if let Some(outcome) = outcome {
+                    if let Err(e) = self.store.job_run_report(run_id, outcome, summary, &Value::Null) {
+                        tracing::warn!(run_id, error = %e, "jobs: couldn't record a run's outcome");
+                    }
+                }
             }
             Ok(false) => {}
             Err(e) => tracing::warn!(run_id, error = %e, "jobs: couldn't close a run"),

@@ -591,6 +591,21 @@ async fn an_infrastructure_failure_is_retried_with_backoff_up_to_the_limit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_failed_drone_run_with_a_transient_error_is_still_retried_and_records_outcome_failed() {
+    let rig = rig();
+    let job = make(&rig, "j-drone-retry", |j| j.policy.retries = 1);
+    let first = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    rig.ledger.drone_finished(&first, false, &Default::default(), "block http: Rate limited by the API (429)");
+    let runs = rig.runs("j-drone-retry");
+    assert_eq!(runs.len(), 2, "the failed Drone run files its retry");
+    let failed = runs.iter().find(|r| r.id == first).unwrap();
+    assert_eq!((failed.infra.as_str(), failed.outcome.as_str()), (infra::ERROR, "failed"));
+    let retry = runs.iter().find(|r| r.trigger == TRIGGER_RETRY).expect("a retry was filed");
+    assert_eq!((retry.attempt, retry.reason.as_str()), (2, reason::RETRY_WAIT));
+    assert_eq!(failed.links["retried_by"], retry.id.as_str());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn retries_are_for_infrastructure_failures_only() {
     let rig = rig();
     let job = make(&rig, "j-noretry", |j| j.policy.retries = 3);
