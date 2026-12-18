@@ -743,7 +743,7 @@ mod tests {
         let sources: Vec<Source> = (1..=8).map(|n| source(&format!("s:{n}"), &long)).collect();
         let caps = Caps { max_input_tokens: 6_000, session_share_pct: 100, ..Caps::default() };
 
-        let first_input = Input { dream_id: "d-test", memory_kind: "personal", files: &[], sessions: &sources, protected: &[] };
+        let first_input = Input { dream_id: "d-test", memory_kind: "personal", files: &[], sessions: &sources, protected: &[], lessons: false, offers: &[], targets: &[], routing: false };
         let first = build(&first_input, &caps).expect("the first pass builds");
         let first_names: Vec<&str> = first.sources.iter().map(|s| s.name.as_str()).collect();
         assert!(!first_names.is_empty() && first_names.len() < sources.len(), "the first pass omits some sources: {first_names:?}");
@@ -756,7 +756,7 @@ mod tests {
         assert!(!exhausted, "the first pass omitted older sources, so the history is not exhausted");
         let window = before_window(sources.clone(), Some(&cursor));
         assert!(!window.is_empty(), "older sources remain for the second pass");
-        let second_input = Input { dream_id: "d-test", memory_kind: "personal", files: &[], sessions: &window, protected: &[] };
+        let second_input = Input { dream_id: "d-test", memory_kind: "personal", files: &[], sessions: &window, protected: &[], lessons: false, offers: &[], targets: &[], routing: false };
         let second = build(&second_input, &caps).expect("the second pass builds");
         let second_names: Vec<&str> = second.sources.iter().map(|s| s.name.as_str()).collect();
         assert!(!second_names.is_empty(), "the second pass reads the older text");
