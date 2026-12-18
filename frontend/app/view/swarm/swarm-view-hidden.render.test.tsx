@@ -12,6 +12,13 @@ import { cleanup, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const attn = vi.hoisted(() => ({ set: null as null | ((level: "active" | "watching" | "away") => void) }));
+vi.mock("@/app/attention/attention", async () => {
+    const { createSignal } = await import("solid-js");
+    const [level, setLevel] = createSignal<"active" | "watching" | "away">("active");
+    attn.set = setLevel;
+    return { useAttention: () => level };
+});
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: () => {} }));
@@ -103,6 +110,22 @@ describe("a Swarm pane's list while it can't be seen", () => {
         setSource(4);
         frame();
         expect(built.mock.calls.length).toBe(before + 2);
+    });
+});
+
+describe("a Swarm pane's list while its window is only watched", () => {
+    it("does not rebuild on events while watched, and rebuilds once when the window is used again", () => {
+        const { built, setSource } = setup("active");
+        frame();
+        const before = built.mock.calls.length;
+        attn.set?.("watching");
+        frame();
+        setSource(1);
+        frame();
+        expect(built.mock.calls.length).toBe(before);
+        attn.set?.("active");
+        frame();
+        expect(built.mock.calls.length).toBe(before + 1);
     });
 });
 

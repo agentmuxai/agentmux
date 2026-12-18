@@ -5,6 +5,7 @@
 // selection's row. It is rendered once: nothing above it ever replaces the rows' elements, so a press
 // is never lost because the pressed element was replaced before release (#5208).
 
+import { useAttention } from "@/app/attention/attention";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { MOS, atoms } from "@/app/store/global";
 import { awaitsBrowserAnswer, isAwaitingUser } from "@/app/store/swarm-line";
@@ -86,8 +87,11 @@ export function useSwarmAgents(model: SwarmViewModel, ctx: PaneTabHostContext): 
     // rebuilds at most once a frame: a burst of agent events (a broadcast starting a turn on
     // many agents) used to rebuild once per event, 161 times in one measured minute.
     let last: Listing = NOTHING_LISTED;
+    const attention = useAttention();
     const listing = createFrameMemo<Listing>(() => {
-        if (ctx.visibility() !== "active") return last;
+        // An inactive pane or a watched window (visible but not in use) keeps its last list and rebuilds
+        // once when it is shown/focused; no rAF rebuild per agent event for a window nobody is using.
+        if (ctx.visibility() !== "active" || attention() !== "active") return last;
         const built = oneRowPerAgent(model.buildTree());
         // A rebuild for one agent's event leaves every other row's node object alone, so those rows
         // do not re-run their memos and effects on each frame while panes stream (swarm-node-identity.ts, #49720).

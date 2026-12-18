@@ -296,10 +296,14 @@ function createRowSources(node: Accessor<AgentTreeNode>) {
         tick();
         return longRunningToolRows(node().blockId, Date.now());
     });
-    const ownBackgroundRows = createMemo(() => {
-        tick();
-        return visibleBackgroundTasks(node().backgroundTasks.own, Date.now());
-    });
+    const ownBackgroundRows = createMemo(
+        () => {
+            tick();
+            return visibleBackgroundTasks(node().backgroundTasks.own, Date.now());
+        },
+        undefined,
+        { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) }
+    );
     const supervisorDecisions = createMemo(() => supervisorRows(blockMeta()));
     // Out of quota until a reset, or signed out: why a quiet agent is quiet. It counts
     // down with the row's tick, so the chip is gone when the reset passes.

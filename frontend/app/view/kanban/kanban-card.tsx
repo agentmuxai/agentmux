@@ -223,6 +223,10 @@ function makeDraggable(s: CardState) {
 export function KanbanCard(props: KanbanCardProps): JSX.Element {
     const s = createCardState(props);
     const { t, column, stripe, open } = s;
+    // Memos with string/number equality: when the shared 10 s clock ticks, an unchanged card's
+    // text and tooltip signals do not fire, so its DOM is left alone.
+    const age = createMemo(() => formatAge(Math.max(0, props.now - t().updated_at)));
+    const ageTip = createMemo(() => cardAgeTip(t().updated_at, props.now));
     return (
         <div
             ref={(el) => (s.el.current = el)}
@@ -274,8 +278,8 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
             <PrFlowLine card={t().card} />
             <div class="kanban-card__foot">
                 <span>{tr("kanbanBoard.card.from", { who: requestedBy(t()) })}</span>
-                <span class="kanban-card__age" {...tip(cardAgeTip(t().updated_at, props.now))}>
-                    {formatAge(Math.max(0, props.now - t().updated_at))}
+                <span class="kanban-card__age" {...tip(ageTip())}>
+                    {age()}
                 </span>
             </div>
         </div>
@@ -322,7 +326,7 @@ function QuietPill({ s }: { s: CardState }) {
     return (
         <Show when={since()}>
             {(at) => {
-                const minutes = () => Math.max(1, Math.floor((props.now - at()) / 60_000));
+                const minutes = createMemo(() => Math.max(1, Math.floor((props.now - at()) / 60_000)));
                 return (
                     <Pill icon="clock" title={tr("kanban.quiet.title", { minutes: minutes() })}>
                         {tr("kanban.quiet.label", { minutes: minutes() })}

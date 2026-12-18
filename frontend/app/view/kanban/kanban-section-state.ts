@@ -8,6 +8,7 @@
 
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 
+import { useAttention } from "@/app/attention/attention";
 import { useTick } from "@/app/hook/useTick";
 import { useAccountEpisodes } from "@/app/store/account-availability";
 import { settingsAtom } from "@/app/store/config-signals";
@@ -165,9 +166,18 @@ export function createKanbanSection(props: SectionProps) {
         undefined,
         { equals: sameStages }
     );
+    // The board's relative ages tick only while this window is in use. A watched window keeps the last
+    // reading (it is refreshed once when focus returns) instead of repainting every card every 10 s.
     const tick = useTick(10_000);
+    const attention = useAttention();
+    let lastNow = Date.now();
     const { bindContainer, narrow } = useNarrow();
-    const now = () => (tick(), Date.now());
+    const now = () => {
+        if (attention() !== "active") return lastNow;
+        tick();
+        lastNow = Date.now();
+        return lastNow;
+    };
     const [query, setQuery] = createSignal("");
     const [repo, setRepo] = createSignal("");
     // The "waits on" filter (kanban-columns WAITS_FILTERS): cards by what their open pull requests wait on.
