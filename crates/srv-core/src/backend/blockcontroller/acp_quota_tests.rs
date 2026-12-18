@@ -258,7 +258,8 @@ async fn a_provider_that_stays_busy_is_given_up_on_and_the_agent_is_held() {
     p.say_then_end("done");
     assert_eq!(p.failure(), None);
 }
- as its reply and ends the turn as answered: the pane must not read as idle and well.
+
+/// Hermes shows the gateway's 401 as its reply and ends the turn as answered: the pane must not read as idle and well.
 #[tokio::test]
 async fn a_reply_that_is_the_gateways_refusal_of_the_token_is_a_failure_until_a_turn_works() {
     let mut p = pane("hermes");

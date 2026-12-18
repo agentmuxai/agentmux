@@ -255,8 +255,11 @@ pub(super) async fn hold_for_unavailable(
     use crate::backend::agent_state::AgentState;
     let reason = HoldReason::for_state(unavailable.state).unwrap_or(HoldReason::Limited);
     let target = &req.target_agent;
+    let busy = unavailable.title == crate::agents::failure::PROVIDER_BUSY_TITLE;
     let why = match (unavailable.state, unavailable.resets_at_ms.and_then(local_time_label)) {
         (AgentState::SignedOut, _) => format!("{target} needs to sign in again"),
+        (_, Some(until)) if busy => format!("{target}'s provider is busy until {until}"),
+        (_, None) if busy => format!("{target}'s provider is busy"),
         (_, Some(until)) => format!("{target}'s account is out of quota until {until}"),
         (_, None) => format!("{target}'s account is out of quota"),
     };
