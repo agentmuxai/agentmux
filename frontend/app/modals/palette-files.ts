@@ -84,6 +84,16 @@ export function fileEntries(root: string, crawled: readonly FsEntry[]): CommandE
 }
 
 /**
+ * Appends one crawl batch, trimmed to the entry allowance the snapshot still has. The crawl checks
+ * its limit before a listing but delivers the whole batch after, and a single folder can list far
+ * past the allowance — trimming at collection is what bounds the published snapshot.
+ */
+export function appendBatch(collected: FsEntry[], batch: readonly FsEntry[], maxEntries: number): void {
+    const room = maxEntries - collected.length;
+    if (room > 0) collected.push(...batch.slice(0, room));
+}
+
+/**
  * The folder an open local Files pane is showing: the first block on screen whose view is Files,
  * unconfined (no root gate) and on this computer (no connection). Loaded on use only — the layout
  * graph is not the palette's to import statically.
@@ -197,8 +207,8 @@ async function refresh(knownRoot?: string): Promise<void> {
     const collected: FsEntry[] = [];
     await crawlFolders(
         (rel) => listFolder(root, rel, places),
-        (batch) => collected.push(...batch),
-        () => run !== runId,
+        (batch) => appendBatch(collected, batch, PALETTE_CRAWL.maxEntries),
+        () => run !== runId || collected.length >= PALETTE_CRAWL.maxEntries,
         false,
         PALETTE_CRAWL,
     );

@@ -8,7 +8,7 @@
 // words — and that choosing one opens it through the file opener.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { consentRootOf, fileEntries } from "./palette-files";
+import { appendBatch, consentRootOf, fileEntries } from "./palette-files";
 import type { FsEntry } from "@/types/rpc/FsEntry";
 
 const h = vi.hoisted(() => ({
@@ -88,6 +88,16 @@ describe("file entries", () => {
         ];
         expect(consentRootOf("/Users/u/Documents/report.txt", places)).toBeNull();
         expect(consentRootOf("/Volumes/Data/file.bin", places)).toBeNull();
+    });
+
+    it("collection trims each batch to the allowance a huge folder cannot burst past the cap", () => {
+        const collected: FsEntry[] = [];
+        appendBatch(collected, [file("a.ts"), file("b.ts"), file("c.ts")], 2);
+        expect(collected.map((e) => e.name)).toEqual(["a.ts", "b.ts"]);
+        appendBatch(collected, [file("d.ts")], 2);
+        expect(collected.map((e) => e.name)).toEqual(["a.ts", "b.ts"]);
+        appendBatch(collected, [file("e.ts"), file("f.ts")], 4);
+        expect(collected.map((e) => e.name)).toEqual(["a.ts", "b.ts", "e.ts", "f.ts"]);
     });
 
     it("a root written with a trailing separator joins the same way", async () => {
