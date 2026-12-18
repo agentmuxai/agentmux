@@ -801,10 +801,9 @@ impl AgentMuxHandler {
             return;
         }
 
-        // The host IPC creds go into every load of our own frontend (ipc_credentials.rs).
-        if let Some(b) = browser.as_deref() {
-            self.inject_ipc_credentials(b, false);
-        }
+        // The host IPC creds go into every load of our own frontend (ipc_credentials.rs), and the
+        // browser's cookies are flushed to disk (a sign-in finishing in a popup window counts too).
+        if let Some(b) = browser.as_deref() { self.inject_ipc_credentials(b, false); crate::browser_pane::identity::flush_browser_cookies(b); }
 
         // Pane-specific on_load_end work (focus subclass re-install after
         // Chromium rebuilds Chrome_RenderWidgetHostHWND on navigation).

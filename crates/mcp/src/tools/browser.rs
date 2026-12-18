@@ -1070,11 +1070,31 @@ fn signin_text(body: &Value) -> String {
         "the password (the form has no user name field)"
     };
     format!(
-        "Browser signin: typed {user} of the Vault entry {} into the sign-in form on {} (hidden: not shown to you, in snapshots or in read-backs). Submit the form by its button, then take a snapshot to see whether the site accepted it.{}",
+        "Browser signin: typed {user} of the Vault entry {} into the sign-in form on {} (hidden: not shown to you, in snapshots or in read-backs). Submit the form by its button, then take a snapshot to see whether the site accepted it.{}{}",
         d("entry"),
         d("site"),
+        account_text(body),
         approval_text(body.pointer("/data/approval"))
     )
+}
+
+/// Which account the page itself shows after a sign-in was typed, or that
+/// it shows none: an agent that submitted a chooser's tile must be able to
+/// see, in this answer, that the page is signing in as another account
+/// than the Vault entry's (srv's `account_warning`).
+fn account_text(body: &Value) -> String {
+    if let Some(w) = body.pointer("/data/account_warning").and_then(Value::as_str).filter(|w| !w.is_empty()) {
+        return format!(" Warning: {w}.");
+    }
+    let accounts: Vec<&str> = body
+        .pointer("/data/page_accounts")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if accounts.is_empty() {
+        return " The page does not show which account this sign-in is for.".to_string();
+    }
+    format!(" The page shows the account{} {}.", if accounts.len() == 1 { "" } else { "s" }, accounts.join(", "))
 }
 
 /// The agent's answer to a capture: the entry, never the value.
@@ -1216,6 +1236,21 @@ mod tests {
         }
         let answered = serde_json::json!({ "ok": true, "data": { "entry": "login-x", "site": "https://x.example", "username_filled": true } });
         assert!(!signin_text(&answered).contains("didn't answer"));
+    }
+
+    #[test]
+    fn a_signin_answer_names_the_account_the_page_shows_and_warns_on_another() {
+        let base = |extra: Value| {
+            let mut d = serde_json::json!({ "entry": "login-x", "site": "https://x.example", "username_filled": true });
+            d.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            signin_text(&serde_json::json!({ "ok": true, "data": d }))
+        };
+        let shown = base(serde_json::json!({ "page_accounts": ["a@example.com"] }));
+        assert!(shown.contains("The page shows the account a@example.com."), "{shown}");
+        let warned = base(serde_json::json!({ "page_accounts": ["a@example.com"], "account_warning": "the page shows the account a@example.com, which is not the account of the Vault sign-in just typed" }));
+        assert!(warned.contains("Warning: the page shows the account a@example.com"), "{warned}");
+        let blind = base(serde_json::json!({}));
+        assert!(blind.contains("The page does not show which account this sign-in is for."), "{blind}");
     }
 
     #[test]

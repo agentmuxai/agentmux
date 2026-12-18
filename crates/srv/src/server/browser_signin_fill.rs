@@ -158,14 +158,14 @@ pub(crate) async fn fill_picked(state: &AppState, block_id: &str, entry: &str, k
 /// edited (its site, or who it is shared with, included), while they were asked.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn fill_as(state: &AppState, block_id: &str, entry: &str, profile: &str, actor: &str, shown: Option<(i64, String, i64)>, reason: &str, keep_focus: bool) -> Result<(String, bool), String> {
-    fill_detail(state, block_id, entry, profile, actor, shown, reason, keep_focus).await.map_err(|(e, _)| e)
+    fill_detail(state, block_id, entry, profile, actor, shown, reason, keep_focus).await.map(|(site, filled, _, _)| (site, filled)).map_err(|(e, _)| e)
 }
 
 /// [`fill_as`], and when it fails, whether it is known that nothing was typed: a refusal before the host was asked, or the
 /// host's own answer that no field took the password. A lost answer, or a page that had the password and refused it, is
 /// not known (`false`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn fill_detail(state: &AppState, block_id: &str, entry: &str, profile: &str, actor: &str, shown: Option<(i64, String, i64)>, reason: &str, keep_focus: bool) -> Result<(String, bool), (String, bool)> {
+pub(crate) async fn fill_detail(state: &AppState, block_id: &str, entry: &str, profile: &str, actor: &str, shown: Option<(i64, String, i64)>, reason: &str, keep_focus: bool) -> Result<(String, bool, Vec<String>, Option<String>), (String, bool)> {
     let origins = form_origins(block_id);
     // An agent's sign-in is limited to the Vaults it may use, and in its own profile's tab to the logins shared with it.
     let own = shown.is_some().then(|| super::browser_signin::own_uid(state, actor, profile)).flatten();
@@ -191,7 +191,7 @@ pub(crate) async fn fill_detail(state: &AppState, block_id: &str, entry: &str, p
     if !fillable(&origin) {
         return Err((format!("{origin} isn't https, so the sign-in wasn't typed"), true));
     }
-    let body = json!({ "block_id": block_id, "origin": origin, "username": username, "password": password.as_str(), "keep_focus": keep_focus });
+    let body = json!({ "block_id": block_id, "origin": origin, "username": &username, "password": password.as_str(), "keep_focus": keep_focus });
     let typed = super::ui_handlers::proxy_value(state, "signin_fill", body, HOST_WAIT).await;
     drop(password);
     // A password the page had and refused is not a failure to type it.
@@ -214,7 +214,32 @@ pub(crate) async fn fill_detail(state: &AppState, block_id: &str, entry: &str, p
         super::vault_handlers::publish(state);
     }
     let typed = typed.map_err(|(code, e)| (e, code == axum::http::StatusCode::BAD_REQUEST))?;
-    Ok((origin, typed.get("username_filled").and_then(Value::as_bool).unwrap_or(false)))
+    let page_accounts: Vec<String> = typed
+        .get("page_accounts")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).take(4).collect())
+        .unwrap_or_default();
+    let warning = account_warning(&username, &page_accounts);
+    Ok((origin, typed.get("username_filled").and_then(Value::as_bool).unwrap_or(false), page_accounts, warning))
+}
+
+/// When the page shows an account the Vault entry is not for: the entry's
+/// user name is an address, the page shows addresses, and none of them is
+/// it. The warning names only what the page showed (never the entry's user
+/// name, which is not the agent's to learn here). A user name that is not
+/// an address can never be told apart this way, and says nothing.
+pub(crate) fn account_warning(username: &str, page_accounts: &[String]) -> Option<String> {
+    if !username.contains('@') || page_accounts.is_empty() {
+        return None;
+    }
+    if page_accounts.iter().any(|a| a.eq_ignore_ascii_case(username)) {
+        return None;
+    }
+    Some(format!(
+        "the page shows the account{} {}, which is not the account of the Vault sign-in just typed: submitting may sign in as that account instead. Take a snapshot and check which account the page is signing in as before submitting",
+        if page_accounts.len() == 1 { "" } else { "s" },
+        page_accounts.join(", ")
+    ))
 }
 
 /// `browser.signin_fill`, from the window only: an agent's sign-in goes through
