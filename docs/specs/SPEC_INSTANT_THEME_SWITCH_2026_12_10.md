@@ -270,3 +270,24 @@ Same testbed dev build, dev home and panes, agents idle (no streaming), CDP clic
 First themed frame is press to the frame two animation frames after the `data-theme` write; time to settle is press until `settledWindowTheme` equals the new theme and the JS surfaces are settled (0 clicks unsettled). One flip trace: pointerdown → write 6 ms; the click task is 66 ms with one `UpdateLayoutTree` of 59 ms (before: 136 ms then 145 ms across two tasks); first Paint at +71 ms; the after-paint callback is 5 ms; the uPlot `_commit` runs 4 ms in a `FireIdleCallback` (`frontend/perf/idle.ts`, `requestIdleCallback` timeout) at +213 ms; a tail of ~10 `UpdateLayoutTree` tasks (8–27 ms each, +81 to +239 ms) and a `transitionend` at +262 ms look like existing CSS colour transitions, and are after the first themed frame and after JS settle. Layouts per click rose 10 → 18 and recalcs fell 21 → 18.
 
 Caveats: this is the idle control, not the streaming case (streaming added ~25–30% in the previous control); one trace; dev unminified build; the first-frame time is two animation frames after the write, not a compositor timestamp (the trace's first Paint at +71 ms agrees); the widget pane was still an unapproved placeholder.
+
+### Scoped theme tokens (PR #10358, reverted)
+
+PR #10358 (`9f5cce4edd`) registered the changing theme tokens non-inherited and built a per-theme
+`#am-theme-token-scope` stylesheet of consumer rules. Measured on a Windows dev build served by `task dev`,
+same isolated dev home with one tab of six seeded agent panes, ten logo-menu theme clicks per arm (alternating
+light and dark), CDP `devtools.timeline` trace:
+
+| | Before (parent `002cd670e9`) | After #10358 (`9f5cce4edd`) |
+|---|---|---|
+| `UpdateLayoutTree` sum per click, median / p95 | 203 / 216 ms | 264–292 / 276–298 ms (two runs) |
+| Largest `UpdateLayoutTree` event, median | 94 ms | 134–150 ms |
+| Click → first themed frame, median / p95 | 189 / 224 ms | 254–286 / 284–302 ms |
+| Press → `data-theme` write, median | 13.6 ms | 14.1 ms |
+| Elements in the main recalc | 5,588 | 9,836–10,623 |
+
+The regression came from rebuilding and replacing the ~125 KB generated stylesheet text on every click:
+the stylesheet change invalidated and re-matched more elements than the inherited root token change had.
+PR #10358 was reverted (revert of `9f5cce4edd`), restoring the inherited token baseline above; the follow-up
+work for §4.8 is to prebuild each theme's sheet once and switch between them without rewriting stylesheet
+text or adding rules per click.
