@@ -842,16 +842,14 @@ impl AgentMuxHandler {
                     .map(crate::browser_pane::callbacks::main_frame_url)
                     .unwrap_or_default();
                 // Our stopped page's link: system browser; off its site list: stopped, reopened when srv allows it.
-                if self.popup_stopped_here(browser.as_deref(), opener.as_deref(), &url, asked, user_gesture, &opener_url, super::allowed_origins::popup_replay_native(asked, sign_in)) {
+                if self.popup_stopped_here(browser.as_deref(), opener.as_deref(), &url, asked, user_gesture, &opener_url, super::allowed_origins::popup_replay_native(asked, sign_in, idp_host, user_gesture)) {
                     return true;
                 }
                 let own_origins = self.own_origins();
                 let opener_owned = opener
                     .as_deref()
                     .is_some_and(|o| self.state.owned_panes.lock().contains(o));
-                // Popup windows the pane has open, plus those this handler
-                // let CEF create that haven't arrived in on_after_created yet:
-                // several window.open calls from one click all count.
+                // Popup windows the pane has open or being created (several window.open calls from one click all count).
                 let windows_open = opener
                     .as_deref()
                     .map(|o| {
@@ -869,6 +867,8 @@ impl AgentMuxHandler {
                     windows_open,
                     sign_in,
                     idp_host,
+                    // The host's own replay of a stopped ask (noted just before its `window.open` ran), taken once here.
+                    replayed: browser.as_deref().is_some_and(|b| super::allowed_origins::take_pending_replay(b.identifier(), &url)),
                     external: is_external,
                     own_origins: &own_origins,
                 });

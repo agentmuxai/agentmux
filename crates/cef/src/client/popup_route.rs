@@ -58,6 +58,10 @@ pub(crate) struct Request<'a> {
     /// A known sign-in provider's host, whatever the path (`is_known_idp_host`): a page there that a person
     /// opened from a click may be waiting on its opener.
     pub idp_host: bool,
+    /// The host's own replay of a stopped ask (`allowed_origins` pending replays): this very
+    /// `window.open` is the replay, noted by the replay task just before it ran. Only the host's
+    /// replay is ever marked, never a page's own call.
+    pub replayed: bool,
     /// An http(s) URL off this machine (`is_external_http_url`).
     pub external: bool,
     /// AgentMux's own origins (its frontend, srv), never opened in-app.
@@ -75,6 +79,14 @@ pub(crate) fn route(r: &Request) -> Route {
         // had, whatever else holds. Only a popup: a sign-in link opened as a
         // new window (shift-click) asked for a full browsing context.
         Asked::Popup if r.sign_in => return Route::NativeWindow,
+        // The host's replay of a stopped sign-in-provider tab ask, re-asked with popup features
+        // and no gesture: it keeps the native window with its opener the click would have got,
+        // instead of landing as a pane with none. Marked only for the host's own replay of a
+        // click's ask (`popup_replay_native` checked the gesture when it stopped the ask), and
+        // held to the same known pane and popup cap as the click itself.
+        Asked::Popup if r.replayed && r.idp_host && r.opener.is_some() && r.windows_open < popup_rules::MAX_POPUPS_PER_PANE => {
+            return Route::NativeWindow
+        }
         // A sign-in provider's page a click opened as a tab (`window.open(url)` with no features, a `_blank`
         // link) is as often a sign-in step that talks to its opener (`window.opener`, `postMessage`) as a plain
         // link: a separate pane has no opener and the step never finishes. It gets the child window too, and
@@ -123,6 +135,7 @@ mod tests {
             windows_open: 0,
             sign_in: false,
             idp_host: false,
+            replayed: false,
             external: !popup_rules::is_loopback(url),
             own_origins: &[],
         }
@@ -191,6 +204,33 @@ mod tests {
         r.sign_in = true;
         r.user_gesture = false;
         assert_eq!(route(&r), Route::NativeWindow, "the replay keeps the opener a sign-in step reports back to");
+    }
+
+    #[test]
+    fn a_replayed_sign_in_tab_keeps_its_native_window_without_a_gesture() {
+        // A stopped IdP tab ask (a click's `window.open(url)` to `ServiceLogin`) replayed by the
+        // host with popup features: no gesture reaches the replay, so without the replay mark it
+        // would fall through to the system browser and lose its opener.
+        let mut r = req(Asked::Popup, "https://accounts.google.com/ServiceLogin?service=youtube");
+        r.idp_host = true;
+        r.replayed = true;
+        r.user_gesture = false;
+        assert_eq!(route(&r), Route::NativeWindow, "the replay of a stopped IdP tab keeps its opener");
+        // The mark is the host's, not the page's: the same ask without it (a script's own
+        // gesture-less popup to a provider host) is never a native window.
+        r.replayed = false;
+        assert_ne!(route(&r), Route::NativeWindow, "an unmarked gesture-less popup to an IdP host gets no window");
+        // And the mark alone, off a provider host, confers nothing.
+        r.replayed = true;
+        r.idp_host = false;
+        assert_ne!(route(&r), Route::NativeWindow, "a replayed ask off a provider host follows the ordinary rules");
+        // The replay is held to the click's own terms: a known pane, under the popup cap.
+        r.idp_host = true;
+        r.opener = None;
+        assert_ne!(route(&r), Route::NativeWindow, "a replay with no known opener gets no window");
+        r.opener = Some("pane-1");
+        r.windows_open = popup_rules::MAX_POPUPS_PER_PANE;
+        assert_ne!(route(&r), Route::NativeWindow, "a replay past the popup cap gets no window");
     }
 
     #[test]
