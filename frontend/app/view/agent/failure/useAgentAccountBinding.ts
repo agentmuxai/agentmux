@@ -5,6 +5,7 @@ import { getBlockMetaKeyAtom } from "@/app/store/global";
 import type { Accessor } from "solid-js";
 import type { Account } from "@/app/view/identity/identity-model";
 import type { PrepMeta } from "./prep-window";
+import { agyRoute } from "../unavailable/cloud-project";
 import { useAccountBinding } from "./useAccountBinding";
 
 /**
@@ -31,5 +32,6 @@ export function useAgentAccountBinding(opts: {
         agentName: meta("agentName"),
         signedOut: opts.signedOut,
         onLogin: opts.onLogin,
+        route: () => (opts.providerId() === "agy" ? agyRoute(getBlockMetaKeyAtom(opts.blockId, "cmd:env")()) : undefined),
     });
 }

@@ -32,6 +32,7 @@ function mount(opts: {
     quota?: Record<string, string>;
     provider?: string;
     signedOut?: boolean;
+    route?: "vertex" | "key";
 }) {
     const switchAccount = vi.fn(async () => opts.switchResult ?? { status: "switched", account_label: "", failed: [] });
     const notify = vi.fn();
@@ -67,6 +68,7 @@ function mount(opts: {
             pendingAccountId: () => opts.pending,
             signedOut: () => !!opts.signedOut,
             onLogin,
+            route: () => opts.route,
             deps,
         });
         return { ...b, setAgentId, dispose };
@@ -231,6 +233,24 @@ describe("useAccountBinding", () => {
         expect(m.onLogin).toHaveBeenCalledTimes(1);
         expect(m.signInAnother).not.toHaveBeenCalled();
         m.dispose();
+    });
+
+    it("an agent on a hand-chosen route says so in its menu, and that another account leaves it; no value is shown", async () => {
+        const m = mount({ accounts: [], provider: "agy", route: "vertex" });
+        await flush();
+        m.onSwitchAccount(new MouseEvent("click"));
+        const items = m.showPicker.mock.calls[0][0] as ContextMenuItem[];
+        const route = items.find((i) => i.label === "Running via Google Cloud (Vertex)")!;
+        expect(route.enabled).toBe(false);
+        expect(items.find((i) => i.label === "Sign in with another account…")!.sublabel).toBe("Doesn't change the route");
+        const plain = mount({ accounts: [], provider: "agy" });
+        await flush();
+        plain.onSwitchAccount(new MouseEvent("click"));
+        const rows = plain.showPicker.mock.calls[0][0] as ContextMenuItem[];
+        expect(rows.find((i) => i.label === "Sign in with another account…")!.sublabel).toBeUndefined();
+        expect(rows.some((i) => i.enabled === false)).toBe(false);
+        m.dispose();
+        plain.dispose();
     });
 
     it("a signed-out agent's chip menu has Log in and the accounts it could use", async () => {

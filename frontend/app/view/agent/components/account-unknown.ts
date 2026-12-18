@@ -9,7 +9,7 @@ import { middleTruncate } from "./composer-forms";
  * When it cannot, the composer says so by name ("Muse account (email unknown)") instead of the bare "Logged in", so the
  * person sees an account is there and that its address is what is missing.
  */
-const NAMED: Record<string, string> = { muse: "Muse", copilot: "Copilot", grok: "Grok" };
+const NAMED: Record<string, string> = { muse: "Muse", codex: "Codex", copilot: "Copilot", grok: "Grok" };
 
 /** The chip's text and its hover for a signed-in account of `providerId` whose address is unknown; undefined for any other provider. */
 export function unknownAccount(providerId: string | undefined): { label: string; why: string } | undefined {

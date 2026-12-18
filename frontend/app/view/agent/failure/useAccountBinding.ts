@@ -116,6 +116,8 @@ export interface AccountBindingOptions {
     /** The agent is signed out: its chip menu offers "Log in" (`onLogin`) next to the accounts. */
     signedOut?: Accessor<boolean>;
     onLogin?: () => void;
+    /** The route the agent runs on when the person chose one by hand (agy's Google Cloud or API key): the menu says so and that signing in another account leaves it. */
+    route?: Accessor<"vertex" | "key" | undefined>;
     deps?: Partial<AccountBindingDeps>;
 }
 
@@ -183,12 +185,15 @@ function accountSwitching(args: {
 
 /** A provider with accounts always has the menu (even with one account, it is the way to sign in again or add another).
  *  The sign-in rows at the foot of the chip menu: Log in (signed out) or Sign in again (signed in), then another account. */
-function menuActions(have: { logIn?: () => void; signInAgain?: () => void; signInAnother?: () => void }): ContextMenuItem[] {
+function menuActions(have: { logIn?: () => void; signInAgain?: () => void; signInAnother?: () => void; route?: "vertex" | "key" }): ContextMenuItem[] {
     const out: ContextMenuItem[] = [];
     if (have.logIn) out.push({ label: t("failureRow.logIn"), click: () => have.logIn?.() });
     // Signed in: a way back in when the sign-in was refused or has run out before the agent noticed.
     if (have.signInAgain) out.push({ label: t("accountBinding.signInAgain"), click: () => have.signInAgain?.() });
-    if (have.signInAnother) out.push({ label: t("accountBinding.signInAnother"), click: () => have.signInAnother?.() });
+    if (have.route) out.unshift({ label: t(have.route === "vertex" ? "accountBinding.routeVertex" : "accountBinding.routeKey"), enabled: false });
+    if (have.signInAnother) {
+        out.push({ label: t("accountBinding.signInAnother"), sublabel: have.route ? t("accountBinding.routeKept") : undefined, click: () => have.signInAnother?.() });
+    }
     return out;
 }
 
@@ -315,7 +320,7 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         const current = linkedAccountId();
         const items: ContextMenuItem[] = switchChoices().map((a) => menuRow(a, accountCache(), current, quotaNote(a.id), () => void switchTo(a)));
         const [logIn, signInAgain] = [canLogIn(), canSignInAgain()].map((on) => (on ? opts.onLogin : undefined));
-        const actions = menuActions({ logIn, signInAgain, signInAnother: canSignInAnother() ? signInAnother : undefined });
+        const actions = menuActions({ logIn, signInAgain, signInAnother: canSignInAnother() ? signInAnother : undefined, route: opts.route?.() });
         if (items.length > 0 && actions.length > 0) items.push({ type: "separator" });
         items.push(...actions);
         if (items.length === 0) return;
