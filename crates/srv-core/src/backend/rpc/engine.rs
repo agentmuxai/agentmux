@@ -113,12 +113,6 @@ impl RpcResponseHandler {
         self.canceled.load(Ordering::Relaxed)
     }
 
-    /// Get the source route ID of the request.
-    #[allow(dead_code)]
-    pub fn get_source(&self) -> &str {
-        &self.source
-    }
-
     /// Mark this handler as canceled.
     fn cancel(&self) {
         self.canceled.store(true, Ordering::Relaxed);

@@ -165,30 +165,6 @@ pub async fn post_message(
     Ok(())
 }
 
-/// POST to a slash-command `response_url`. Stub for the deferred-response
-/// path (spec §2.5, §4.3) — not called anywhere in v1 scope; slash commands
-/// are explicitly out of scope for this PR. Kept so the module shape doesn't
-/// need rework when they land.
-#[allow(dead_code)]
-pub async fn post_response_url(
-    http: &reqwest::Client,
-    response_url: &str,
-    body: serde_json::Value,
-) -> Result<(), String> {
-    let resp = http
-        .post(response_url)
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("slack rest: response_url post http error: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("slack rest: response_url post failed: {}", resp.status()));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

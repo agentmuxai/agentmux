@@ -65,7 +65,6 @@ export const WpsEvent = {
     AttachmentReady: "attachment:ready",
     AttachmentFailed: "attachment:failed",
     AttachmentBatchDone: "attachment:batch-done",
-    RouteGone: "route:gone",
     BlockStats: "blockstats",
     AgentFailure: "agentfailure",
     ShellNodeCreate: "shell_node_create",

@@ -105,8 +105,6 @@ pub const META_KEY_CONTROLLER: &str = "controller";
 pub const META_KEY_CONNECTION: &str = "connection";
 pub const META_KEY_CMD: &str = "cmd";
 pub const META_KEY_CMD_CWD: &str = "cmd:cwd";
-#[allow(dead_code)]
-pub const META_KEY_CMD_SHELL: &str = "cmd:shell";
 pub const META_KEY_CMD_ARGS: &str = "cmd:args";
 pub const META_KEY_CMD_ENV: &str = "cmd:env";
 /// On an agent block: the block id of its shell drawer, the headless terminal
@@ -176,16 +174,6 @@ pub const META_KEY_CMD_CLEAR_ON_START: &str = "cmd:clearonstart";
 pub const META_KEY_CMD_CLOSE_ON_EXIT: &str = "cmd:closeonexit";
 pub const META_KEY_CMD_CLOSE_ON_EXIT_FORCE: &str = "cmd:closeonexitforce";
 pub const META_KEY_CMD_CLOSE_ON_EXIT_DELAY: &str = "cmd:closeonexitdelay";
-#[allow(dead_code)]
-pub const META_KEY_CMD_INIT_SCRIPT: &str = "cmd:initscript";
-#[allow(dead_code)]
-pub const META_KEY_CMD_INIT_SCRIPT_BASH: &str = "cmd:initscript.bash";
-#[allow(dead_code)]
-pub const META_KEY_CMD_INIT_SCRIPT_ZSH: &str = "cmd:initscript.zsh";
-#[allow(dead_code)]
-pub const META_KEY_CMD_INIT_SCRIPT_FISH: &str = "cmd:initscript.fish";
-#[allow(dead_code)]
-pub const META_KEY_CMD_INIT_SCRIPT_PWSH: &str = "cmd:initscript.pwsh";
 pub const META_KEY_TERM_LOCAL_SHELL_PATH: &str = "term:localshellpath";
 pub const META_KEY_TERM_LOCAL_SHELL_OPTS: &str = "term:localshellopts";
 
@@ -766,15 +754,6 @@ pub(crate) fn close_on_exit(tab_id: String, block_id: String) {
 /// Get all controllers (snapshot).
 pub fn get_all_controllers() -> HashMap<String, Arc<dyn Controller>> {
     CONTROLLER_REGISTRY.read().unwrap().clone()
-}
-
-/// Stop all running controllers gracefully.
-#[allow(dead_code)]
-pub fn stop_all_controllers() {
-    let controllers = get_all_controllers();
-    for (_, ctrl) in controllers {
-        let _ = ctrl.stop(true, STATUS_DONE);
-    }
 }
 
 // ---- Public API functions ----
