@@ -43,8 +43,14 @@ export function mergeReload(fresh: JobRunRow[], shown: JobRunRow[]): JobRunRow[]
     return [...fresh, ...shown.filter((r) => !seen.has(r.id) && r.started_at_ms <= oldest)];
 }
 
+/** A note an action or a load left: its text, and whether it is a failure (error style) or a success (neutral). */
+export interface JobHistoryNote {
+    text: string;
+    isError: boolean;
+}
+
 /** The runs shown, loaded a page at a time and read again when the job changes or the list polls. */
-function createRunsLoader(props: JobHistoryProps, setNote: Setter<string | null>, onJobOpened: () => void) {
+function createRunsLoader(props: JobHistoryProps, setNote: Setter<JobHistoryNote | null>, onJobOpened: () => void) {
     const [runs, setRuns] = createSignal<JobRunRow[]>([]);
     const [more, setMore] = createSignal(false);
 
@@ -58,7 +64,7 @@ function createRunsLoader(props: JobHistoryProps, setNote: Setter<string | null>
         try {
             return (await props.loadRuns(props.job.id, before, limit)).runs;
         } catch (e) {
-            setNote(String(e));
+            setNote({ text: String(e), isError: true });
             return null;
         }
     };
@@ -125,7 +131,7 @@ function createRunsLoader(props: JobHistoryProps, setNote: Setter<string | null>
 /** The job's actions and its dry run: which one is running, and what each left behind. */
 function createJobActions(
     props: JobHistoryProps,
-    ui: { setNote: Setter<string | null>; setConfirmDelete: Setter<boolean>; setDry: Setter<JobsDryRunResult | null> }
+    ui: { setNote: Setter<JobHistoryNote | null>; setConfirmDelete: Setter<boolean>; setDry: Setter<JobsDryRunResult | null> }
 ) {
     const [busy, setBusy] = createSignal<string | null>(null);
 
@@ -134,10 +140,15 @@ function createJobActions(
         ui.setNote(null);
         try {
             const res = await props.act({ action, job_id: props.job.id });
-            if (action === "run_now") ui.setNote(res.ok ? "Started." : `Not run: ${res.error ?? res.outcome ?? "unknown"}`);
+            if (action === "run_now")
+                ui.setNote(
+                    res.ok
+                        ? { text: "Started.", isError: false }
+                        : { text: `Not run: ${res.error ?? res.outcome ?? "unknown"}`, isError: true }
+                );
             if (action === "delete") props.onClose();
         } catch (e) {
-            ui.setNote(String(e));
+            ui.setNote({ text: String(e), isError: true });
         } finally {
             setBusy(null);
             ui.setConfirmDelete(false);
@@ -150,7 +161,7 @@ function createJobActions(
         try {
             ui.setDry(await props.dryRun(props.job.id));
         } catch (e) {
-            ui.setNote(String(e));
+            ui.setNote({ text: String(e), isError: true });
         } finally {
             setBusy(null);
         }
@@ -160,7 +171,7 @@ function createJobActions(
 }
 
 export function createJobHistory(props: JobHistoryProps) {
-    const [note, setNote] = createSignal<string | null>(null);
+    const [note, setNote] = createSignal<JobHistoryNote | null>(null);
     const [confirmDelete, setConfirmDelete] = createSignal(false);
     const [dry, setDry] = createSignal<JobsDryRunResult | null>(null);
     const [agents] = useAgentList();

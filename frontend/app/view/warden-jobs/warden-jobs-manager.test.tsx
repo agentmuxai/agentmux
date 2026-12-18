@@ -104,6 +104,9 @@ describe("WardenJobsManager", () => {
         fireEvent.click(screen.getByRole("button", { name: /Run now/ }));
         await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "run_now", job_id: "j1" }));
         await waitFor(() => expect(screen.getByText("Started.")).toBeInTheDocument());
+        // A success note is neutral, not the error style a failure gets (#50455).
+        expect(screen.getByText("Started.")).toHaveClass("warden-manager-dim");
+        expect(screen.getByText("Started.")).not.toHaveClass("warden-manager-error");
 
         fireEvent.click(screen.getByRole("button", { name: /^Pause$/ }));
         await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause", job_id: "j1" }));
