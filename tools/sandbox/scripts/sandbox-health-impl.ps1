@@ -5,7 +5,6 @@
 
 .DESCRIPTION
     Validates that the sandbox is properly configured:
-    - Development tools installation
     - Instance isolation
 
 .PARAMETER OutputFormat
@@ -96,36 +95,6 @@ function Add-CheckResult {
     }
 }
 
-function Test-DevTool {
-    param(
-        [string]$Name,
-        [string]$Command,
-        [string]$VersionArg,
-        [string]$MinVersion,
-        [bool]$Required = $true
-    )
-
-    $Exe = Get-Command $Command -ErrorAction SilentlyContinue
-
-    if (-not $Exe) {
-        $Status = if ($Required) { "ERROR" } else { "WARN" }
-        Add-CheckResult -Name $Name -Status $Status -Message "Not installed" -Details "Command '$Command' not found in PATH"
-        return
-    }
-
-    try {
-        $VersionOutput = & $Command $VersionArg 2>&1
-        $Version = if ($VersionOutput -match '(\d+\.\d+\.\d+)') { $Matches[1] }
-                   elseif ($VersionOutput -match 'v(\d+\.\d+\.\d+)') { $Matches[1] }
-                   else { "unknown" }
-
-        Add-CheckResult -Name $Name -Status "OK" -Message "v$Version" -Details "Path: $($Exe.Source)"
-    }
-    catch {
-        Add-CheckResult -Name $Name -Status "WARN" -Message "Installed but version check failed" -Details $_.Exception.Message
-    }
-}
-
 function Test-WaveMuxInstance {
     if (Test-Path $InstanceDir) {
         $Files = Get-ChildItem -Path $InstanceDir -ErrorAction SilentlyContinue
@@ -147,21 +116,6 @@ if ($OutputFormat -eq 'text') {
     Write-Host "==========================================" -ForegroundColor Cyan
     Write-Host ""
 }
-
-if ($OutputFormat -eq 'text') {
-    Write-Host ""
-    Write-Host "Development Tools" -ForegroundColor Cyan
-    Write-Host "-----------------" -ForegroundColor Cyan
-}
-
-# Dev tool checks
-Test-DevTool -Name "Node.js" -Command "node" -VersionArg "--version" -MinVersion "18.0.0"
-Test-DevTool -Name "npm" -Command "npm" -VersionArg "--version" -MinVersion "9.0.0"
-Test-DevTool -Name "Go" -Command "go" -VersionArg "version" -MinVersion "1.21.0"
-Test-DevTool -Name "Zig" -Command "zig" -VersionArg "version" -MinVersion "0.11.0"
-Test-DevTool -Name "Task" -Command "task" -VersionArg "--version" -MinVersion "3.0.0"
-Test-DevTool -Name "Git" -Command "git" -VersionArg "--version" -MinVersion "2.0.0"
-Test-DevTool -Name "VS Code" -Command "code" -VersionArg "--version" -MinVersion "1.0.0" -Required $false
 
 if ($OutputFormat -eq 'text') {
     Write-Host ""

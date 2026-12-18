@@ -4,23 +4,11 @@
     Complete sandbox host setup for WaveMux development
 
 .DESCRIPTION
-    Orchestrates the complete setup of a Windows machine as a WaveMux
-    development sandbox, including:
-    - Development tools (Node.js, Go, Zig, Task, Git, VS Code)
-    - Instance isolation configuration
-
-.PARAMETER SkipDevTools
-    Skip development tools installation (use if already installed)
-
-.PARAMETER Force
-    Force reinstall of all components
-
-.PARAMETER Verbose
-    Enable verbose output
+    Orchestrates the setup of a Windows machine as a WaveMux development sandbox.
 
 .EXAMPLE
     pwsh scripts/setup-sandbox-impl.ps1
-    Full sandbox setup
+    Run the sandbox setup
 
 .NOTES
     Part of @agentmuxhq/sandbox package
@@ -34,21 +22,7 @@
       3 = Script error
 #>
 
-param(
-    [switch]$SkipDevTools,
-    [switch]$Force,
-    [switch]$Verbose
-)
-
 $ErrorActionPreference = "Stop"
-
-# Get script directory
-$ScriptDir = $PSScriptRoot
-
-# State tracking
-$script:StepResults = @{
-    DevTools = @{ Status = "PENDING"; Message = "" }
-}
 
 function Write-Banner {
     param([string]$Text)
@@ -87,102 +61,10 @@ function Write-Status {
     Write-Host "$Prefix $Message" -ForegroundColor $Color
 }
 
-function Test-IsAdmin {
-    $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $Principal = New-Object Security.Principal.WindowsPrincipal($Identity)
-    return $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
-function Install-DevTools {
-    Write-Banner "Development Tools"
-
-    if ($SkipDevTools) {
-        Write-Status "Skipping development tools installation" "SKIP"
-        $script:StepResults.DevTools.Status = "SKIPPED"
-        return $true
-    }
-
-    $DevToolsScript = Join-Path $ScriptDir "install-dev-tools.ps1"
-
-    if (-not (Test-Path $DevToolsScript)) {
-        Write-Status "install-dev-tools.ps1 not found" "ERROR"
-        $script:StepResults.DevTools.Status = "FAILED"
-        $script:StepResults.DevTools.Message = "Script not found"
-        return $false
-    }
-
-    $Params = @{}
-    if ($Force) { $Params['Force'] = $true }
-    if ($Verbose) { $Params['Verbose'] = $true }
-
-    try {
-        & $DevToolsScript @Params
-        $ExitCode = $LASTEXITCODE
-
-        if ($ExitCode -eq 0) {
-            $script:StepResults.DevTools.Status = "OK"
-            return $true
-        }
-        elseif ($ExitCode -eq 1) {
-            $script:StepResults.DevTools.Status = "WARN"
-            $script:StepResults.DevTools.Message = "Completed with warnings"
-            return $true
-        }
-        else {
-            $script:StepResults.DevTools.Status = "FAILED"
-            $script:StepResults.DevTools.Message = "Exit code: $ExitCode"
-            return $false
-        }
-    }
-    catch {
-        $script:StepResults.DevTools.Status = "FAILED"
-        $script:StepResults.DevTools.Message = $_.Exception.Message
-        return $false
-    }
-}
-
 function Show-Summary {
     Write-Banner "Setup Summary"
-
-    $AllOK = $true
-    $HasWarnings = $false
-
-    foreach ($Step in @("DevTools")) {
-        $Result = $script:StepResults[$Step]
-        $Status = $Result.Status
-        $Message = $Result.Message
-
-        $StatusColor = switch ($Status) {
-            "OK" { "Green" }
-            "WARN" { "Yellow"; $HasWarnings = $true }
-            "SKIPPED" { "Cyan" }
-            "FAILED" { "Red"; $AllOK = $false }
-            default { "White" }
-        }
-
-        $StatusText = "[$Status]".PadRight(10)
-        Write-Host "$StatusText $Step" -ForegroundColor $StatusColor
-        if ($Message) {
-            Write-Host "           $Message" -ForegroundColor Gray
-        }
-    }
-
-    Write-Host ""
-
-    if ($AllOK -and -not $HasWarnings) {
-        Write-Status "Sandbox setup complete!" "OK"
-        return 0
-    }
-    elseif ($AllOK) {
-        Write-Status "Setup complete with warnings" "WARN"
-        return 1
-    }
-    else {
-        Write-Status "Setup failed" "ERROR"
-        Write-Host ""
-        Write-Host "Review the errors above and re-run with -Verbose for details" -ForegroundColor Yellow
-        return 2
-    }
+    Write-Status "Sandbox setup complete!" "OK"
+    return 0
 }
 
 # Main execution
@@ -191,19 +73,6 @@ Write-Banner "WaveMux Sandbox Setup"
 
 Write-Host "This script will configure this machine as a WaveMux development sandbox." -ForegroundColor White
 Write-Host ""
-Write-Host "Components to install:" -ForegroundColor Cyan
-Write-Host "  - Development tools (Node.js, Go, Zig, Task, Git, VS Code)" -ForegroundColor White
-Write-Host ""
-
-# Check admin for some operations
-if (-not (Test-IsAdmin)) {
-    Write-Status "Not running as Administrator" "WARN"
-    Write-Host "Some installations may prompt for elevation." -ForegroundColor Yellow
-    Write-Host ""
-}
-
-# Run setup steps
-$DevToolsOK = Install-DevTools
 
 # Show summary and exit
 $ExitCode = Show-Summary
