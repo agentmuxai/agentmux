@@ -77,6 +77,19 @@ describe("the theme token scope lifecycle", () => {
         expect(sheet.textContent).toContain(".dynamic-probe{--main-text-color:var(--lx-main-text-color,#efeeea)}");
     });
 
+    it("rescans when an existing stylesheet's contents are rewritten (CodeMirror reuses its style element)", async () => {
+        addCss("fixture", css);
+        initThemeTokenScope();
+        const sheet = document.getElementById(THEME_SCOPE_STYLE_ID)!;
+        const dynamic = addCss("dynamic", ".first-probe { color: var(--main-text-color); }");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(sheet.textContent).toContain(".first-probe{--main-text-color:var(--lx-main-text-color,#efeeea)}");
+        dynamic.textContent = ".second-probe { color: var(--main-text-color); }";
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(sheet.textContent).not.toContain(".first-probe");
+        expect(sheet.textContent).toContain(".second-probe{--main-text-color:var(--lx-main-text-color,#efeeea)}");
+    });
+
     it("does nothing where no stylesheet has theme rules", () => {
         expect(() => initThemeTokenScope()).not.toThrow();
         expect(() => applyThemeTokenScope("omarchy-white")).not.toThrow();

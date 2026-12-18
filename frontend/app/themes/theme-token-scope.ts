@@ -188,21 +188,40 @@ export function initThemeTokenScope(): void {
     observeStyleSheets();
 }
 
+/** Whether `node` is or sits in a document stylesheet element other than our own generated one. */
+function isForeignSheetNode(node: Node | null): boolean {
+    const el = (node?.nodeType === 1 ? node : node?.parentElement) as Element | null;
+    if (!el) return false;
+    if (el.id === THEME_SCOPE_STYLE_ID) return false;
+    return el.tagName === "STYLE" || el.tagName === "LINK";
+}
+
 function observeStyleSheets(): void {
     if (styleObserver || typeof MutationObserver === "undefined" || typeof document === "undefined" || !document.head) return;
     styleObserver = new MutationObserver((records) => {
         for (const record of records) {
-            for (const node of record.addedNodes) {
-                if (!(node instanceof Element)) continue;
-                const tag = node.tagName;
-                if ((tag === "STYLE" || tag === "LINK") && node.id !== THEME_SCOPE_STYLE_ID) {
+            if (record.type === "characterData") {
+                if (isForeignSheetNode(record.target)) {
+                    queueRescan();
+                    return;
+                }
+                continue;
+            }
+            // CodeMirror's style-mod reuses one <style> element and rewrites its contents when another theme module
+            // mounts, so a sheet can change with no child added to <head>: watch the sheet's own subtree too.
+            if (isForeignSheetNode(record.target)) {
+                queueRescan();
+                return;
+            }
+            for (const node of [...record.addedNodes, ...record.removedNodes]) {
+                if (node instanceof Element && isForeignSheetNode(node)) {
                     queueRescan();
                     return;
                 }
             }
         }
     });
-    styleObserver.observe(document.head, { childList: true });
+    styleObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
 }
 
 function queueRescan(): void {
