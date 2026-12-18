@@ -58,15 +58,6 @@ struct Inner {
 }
 
 impl JobObjectTracker {
-    /// Inherent convenience wrapper — the canonical way callers should
-    /// use `assign_process` is via the `TrackerHandle` trait, which
-    /// dispatches across platforms. This stays inherent for internal
-    /// callers that hold a concrete `JobObjectTracker`.
-    #[allow(dead_code)]
-    pub fn assign_inherent(&self, pid: u32) -> Result<(), String> {
-        <Self as TrackerHandle>::assign_process(self, pid)
-    }
-
     pub fn new(block_id: &str) -> Result<Self, String> {
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
