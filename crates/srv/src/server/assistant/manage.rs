@@ -64,6 +64,19 @@ pub struct AssistantRow {
     pub public: bool,
 }
 
+// The brief assistants are told to follow. Any agent on this computer can edit it, so the person sees when it last changed
+// and whether it is being served: it is not when it holds something that must not leave this computer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AssistantBrief {
+    // When the entry was last saved, in milliseconds; none when it is not set up.
+    pub changed_at: Option<i64>,
+    // Whether assistants are given it now.
+    pub served: bool,
+    // Why not, when it is not served (never the content).
+    pub why_not: Option<String>,
+}
+
 // What the Assistants section shows: where an assistant connects to, and the ones that have.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -71,6 +84,7 @@ pub struct AssistantList {
     // The address the person gives their assistant's settings.
     pub mcp_url: String,
     pub assistants: Vec<AssistantRow>,
+    pub brief: AssistantBrief,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, ts_rs::TS)]
@@ -410,7 +424,8 @@ pub(crate) async fn list(state: &AppState, refresh: bool) -> Result<AssistantLis
         crate::muxbus::assistant_wake::notifier().notify_one();
     }
     let assistants = list_entries(state).await?.iter().map(|e| row_of(e, super::leader::leader_of(state, &e.id))).collect();
-    Ok(AssistantList { mcp_url: format!("{}/api/assistant/mcp", crate::muxbus::gateway::rest_base_url().trim_end_matches('/')), assistants })
+    let brief = super::memory_read::brief_status(state);
+    Ok(AssistantList { mcp_url: format!("{}/api/assistant/mcp", crate::muxbus::gateway::rest_base_url().trim_end_matches('/')), assistants, brief })
 }
 
 /// The audit line for a change: who, what, which connection and how it went. No content.

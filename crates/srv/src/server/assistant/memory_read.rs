@@ -120,6 +120,22 @@ fn brief_text(is_global: bool, is_system: bool, instructions: &str, hostname: &s
     Ok(instructions.to_string())
 }
 
+/// What the window shows of the brief: when it was last saved and whether it is served (or why not). The same check as serving it.
+pub(super) fn brief_status(state: &AppState) -> super::manage::AssistantBrief {
+    let found = state.id_store.bundle_get(BRIEF_ENTRY_ID).ok().flatten();
+    brief_info(found.as_ref().map(|b| (b.is_global, b.is_system, b.instructions.as_str(), b.updated_at)), &state.hostname)
+}
+
+fn brief_info(found: Option<(bool, bool, &str, i64)>, hostname: &str) -> super::manage::AssistantBrief {
+    match found {
+        Some((is_global, is_system, instructions, updated_at)) => {
+            let served = brief_text(is_global, is_system, instructions, hostname);
+            super::manage::AssistantBrief { changed_at: Some(updated_at), served: served.is_ok(), why_not: served.err() }
+        }
+        None => super::manage::AssistantBrief { changed_at: None, served: false, why_not: Some("the brief for outside assistants is not set up on this computer yet".to_string()) },
+    }
+}
+
 fn brief(state: &AppState) -> Answer {
     match state.id_store.bundle_get(BRIEF_ENTRY_ID) {
         Ok(Some(b)) => match brief_text(b.is_global, b.is_system, &b.instructions, &state.hostname) {
@@ -222,6 +238,19 @@ mod tests {
             assert_eq!(v["text"].as_str().unwrap().len(), MAX_BYTES, "{name}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_window_is_told_when_the_brief_changed_and_whether_it_is_served_and_never_what_it_says() {
+        let ok = brief_info(Some((true, false, "rules", 1234)), "narko");
+        assert_eq!((ok.changed_at, ok.served, ok.why_not), (Some(1234), true, None));
+        let leaky = brief_info(Some((true, false, "the box at 10.0.0.12", 99)), "narko");
+        assert_eq!((leaky.changed_at, leaky.served), (Some(99), false), "the time is shown even when it is held back");
+        let why = leaky.why_not.unwrap();
+        assert!(why.contains("not served") && !why.contains("10.0.0"), "{why}");
+        let none = brief_info(None, "narko");
+        assert_eq!((none.changed_at, none.served), (None, false));
+        assert!(none.why_not.unwrap().contains("not set up"));
     }
 
     #[test]

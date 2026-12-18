@@ -53,7 +53,7 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     public: false,
     ...over,
 });
-const answer = (rows: AssistantRow[]): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows });
+const answer = (rows: AssistantRow[]): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows, brief: { changed_at: null, served: true, why_not: null } });
 
 beforeEach(() => {
     resetUnshownTokens();
