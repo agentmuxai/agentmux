@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-keysvc"
-version = "0.60.83"
+version = "0.60.84"
 dependencies = [
  "agentmux-common",
  "tempfile",
