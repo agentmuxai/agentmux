@@ -665,7 +665,7 @@ pub(crate) async fn restore_active_tab(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::tests::{dispatch_apply, test_state};
+    use crate::server::tests::{dispatch_apply, seed_block, seed_tab, seed_workspace, seed_workspace_tab_block, test_state};
 
     #[tokio::test]
     async fn no_snapshot_means_nothing_to_load() {
@@ -693,32 +693,11 @@ mod tests {
     #[tokio::test]
     async fn snapshot_workspace_captures_tab_and_block_meta() {
         let state = test_state();
-        let ws_evs = dispatch_apply(&state, Command::CreateWorkspace { name: "w".into() }).await;
-        let ws_id = ws_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let tab_evs = dispatch_apply(
+        let (ws_id, _tab_id, _block_id) = seed_workspace_tab_block(
             &state,
-            Command::CreateTab { workspace_id: ws_id.clone(), name: "mytab".into() },
-        )
-        .await;
-        let tab_id = tab_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        dispatch_apply(
-            &state,
-            Command::CreateBlock {
-                tab_id: tab_id.clone(),
-                meta: json!({ "view": "agent", "agent:name": "test-agent" }),
-            },
+            "w",
+            "mytab",
+            json!({ "view": "agent", "agent:name": "test-agent" }),
         )
         .await;
 
@@ -747,48 +726,10 @@ mod tests {
     #[tokio::test]
     async fn round_trip_snapshot_then_restore_recreates_tabs_and_blocks() {
         let state = test_state();
-        let ws_evs = dispatch_apply(&state, Command::CreateWorkspace { name: "w".into() }).await;
-        let ws_id = ws_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let tab_evs = dispatch_apply(
-            &state,
-            Command::CreateTab { workspace_id: ws_id.clone(), name: "mytab".into() },
-        )
-        .await;
-        let tab_id = tab_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let blk1 = dispatch_apply(
-            &state,
-            Command::CreateBlock { tab_id: tab_id.clone(), meta: json!({"view": "agent"}) },
-        )
-        .await
-        .iter()
-        .find_map(|e| match e {
-            Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-            _ => None,
-        })
-        .unwrap();
-        let blk2 = dispatch_apply(
-            &state,
-            Command::CreateBlock { tab_id: tab_id.clone(), meta: json!({"view": "sysinfo"}) },
-        )
-        .await
-        .iter()
-        .find_map(|e| match e {
-            Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-            _ => None,
-        })
-        .unwrap();
+        let ws_id = seed_workspace(&state, "w").await;
+        let tab_id = seed_tab(&state, &ws_id, "mytab").await;
+        let blk1 = seed_block(&state, &tab_id, json!({"view": "agent"})).await;
+        let blk2 = seed_block(&state, &tab_id, json!({"view": "sysinfo"})).await;
         // Give the tab a real split layout referencing both blocks.
         let tree = agentmux_common::LayoutNode {
             id: "root".into(),
@@ -861,48 +802,10 @@ mod tests {
     #[tokio::test]
     async fn snapshot_and_restore_preserves_magnifiednodeid() {
         let state = test_state();
-        let ws_evs = dispatch_apply(&state, Command::CreateWorkspace { name: "w".into() }).await;
-        let ws_id = ws_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let tab_evs = dispatch_apply(
-            &state,
-            Command::CreateTab { workspace_id: ws_id.clone(), name: "mytab".into() },
-        )
-        .await;
-        let tab_id = tab_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let blk1 = dispatch_apply(
-            &state,
-            Command::CreateBlock { tab_id: tab_id.clone(), meta: json!({"view": "agent"}) },
-        )
-        .await
-        .iter()
-        .find_map(|e| match e {
-            Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-            _ => None,
-        })
-        .unwrap();
-        let blk2 = dispatch_apply(
-            &state,
-            Command::CreateBlock { tab_id: tab_id.clone(), meta: json!({"view": "sysinfo"}) },
-        )
-        .await
-        .iter()
-        .find_map(|e| match e {
-            Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-            _ => None,
-        })
-        .unwrap();
+        let ws_id = seed_workspace(&state, "w").await;
+        let tab_id = seed_tab(&state, &ws_id, "mytab").await;
+        let blk1 = seed_block(&state, &tab_id, json!({"view": "agent"})).await;
+        let blk2 = seed_block(&state, &tab_id, json!({"view": "sysinfo"})).await;
         let tree = agentmux_common::LayoutNode {
             id: "root".into(),
             flex_direction: agentmux_common::FlexDirection::Row,
@@ -951,53 +854,16 @@ mod tests {
     #[tokio::test]
     async fn snapshot_and_restore_preserves_active_tab_when_not_the_first() {
         let state = test_state();
-        let ws_evs = dispatch_apply(&state, Command::CreateWorkspace { name: "w".into() }).await;
-        let ws_id = ws_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
-                _ => None,
-            })
-            .unwrap();
+        let ws_id = seed_workspace(&state, "w").await;
 
         // tab1 is created first (and would be the default active tab per
         // wcore/tab.rs's first-tab-wins rule) but tab2 is the one the user
         // actually left active.
-        let tab1_evs = dispatch_apply(
-            &state,
-            Command::CreateTab { workspace_id: ws_id.clone(), name: "tab-one".into() },
-        )
-        .await;
-        let tab1_id = tab1_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        dispatch_apply(
-            &state,
-            Command::CreateBlock { tab_id: tab1_id.clone(), meta: json!({"view": "agent"}) },
-        )
-        .await;
+        let tab1_id = seed_tab(&state, &ws_id, "tab-one").await;
+        seed_block(&state, &tab1_id, json!({"view": "agent"})).await;
 
-        let tab2_evs = dispatch_apply(
-            &state,
-            Command::CreateTab { workspace_id: ws_id.clone(), name: "tab-two".into() },
-        )
-        .await;
-        let tab2_id = tab2_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        dispatch_apply(
-            &state,
-            Command::CreateBlock { tab_id: tab2_id.clone(), meta: json!({"view": "sysinfo"}) },
-        )
-        .await;
+        let tab2_id = seed_tab(&state, &ws_id, "tab-two").await;
+        seed_block(&state, &tab2_id, json!({"view": "sysinfo"})).await;
 
         dispatch_apply(
             &state,
@@ -1030,25 +896,9 @@ mod tests {
         use crate::server::app_api::agent_spawn::COACHED_BY_META_KEY;
         use crate::server::browser_owner::OWNER_META_KEY;
         let state = test_state();
-        let ws_id = dispatch_apply(&state, Command::CreateWorkspace { name: "w".into() })
-            .await
-            .iter()
-            .find_map(|e| match e {
-                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let tab_id = dispatch_apply(&state, Command::CreateTab { workspace_id: ws_id.clone(), name: "t".into() })
-            .await
-            .iter()
-            .find_map(|e| match e {
-                Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-                _ => None,
-            })
-            .unwrap();
         let mark = json!({ "agent": "Lead", "id": "lead-def", "block_id": "lead-pane" });
         let meta = json!({ "view": "agent", COACHED_BY_META_KEY: mark, OWNER_META_KEY: "lead" });
-        dispatch_apply(&state, Command::CreateBlock { tab_id, meta }).await;
+        let (ws_id, _tab_id, _block_id) = seed_workspace_tab_block(&state, "w", "t", meta).await;
         let snap = snapshot_workspace(&state.mstore, &ws_id).unwrap();
         save_last_session_snapshot(&state.mstore, snap);
 
@@ -1066,31 +916,8 @@ mod tests {
         // relaunched again) must still find and replay the same snapshot —
         // restoring does not consume/clear it.
         let state = test_state();
-        let ws_evs = dispatch_apply(&state, Command::CreateWorkspace { name: "w".into() }).await;
-        let ws_id = ws_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let tab_evs = dispatch_apply(
-            &state,
-            Command::CreateTab { workspace_id: ws_id.clone(), name: "t".into() },
-        )
-        .await;
-        let tab_id = tab_evs
-            .iter()
-            .find_map(|e| match e {
-                Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        dispatch_apply(
-            &state,
-            Command::CreateBlock { tab_id: tab_id.clone(), meta: json!({"view": "agent"}) },
-        )
-        .await;
+        let (ws_id, _tab_id, _block_id) =
+            seed_workspace_tab_block(&state, "w", "t", json!({"view": "agent"})).await;
         let snap = snapshot_workspace(&state.mstore, &ws_id).unwrap();
         save_last_session_snapshot(&state.mstore, snap);
 
