@@ -70,6 +70,7 @@ pub struct AssistantRow {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct AssistantBrief {
     // When the entry was last saved, in milliseconds; none when it is not set up.
+    #[ts(type = "number | null")]
     pub changed_at: Option<i64>,
     // Whether assistants are given it now.
     pub served: bool,
