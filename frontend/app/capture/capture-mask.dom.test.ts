@@ -24,6 +24,11 @@ describe("a list of Vault entries drawn by the system", () => {
         expect([...document.querySelectorAll(PRIVATE_SELECTOR)].map((e) => e.textContent)).toEqual(["Stripe key", "AWS"]);
     });
 
+    it("covers the command palette, which lists Vault entry labels and the words typed to find them", () => {
+        document.body.innerHTML = `<div class="command-palette-container">Example login</div>`;
+        expect([...document.querySelectorAll(PRIVATE_SELECTOR)].map((e) => e.textContent)).toEqual(["Example login"]);
+    });
+
     it("covers the Jobs editor's entry picker and the Settings key field", () => {
         for (const cls of ["job-vault-entry", "setting-vault-key", "job-vault-secrets"]) {
             document.body.innerHTML = `<div class="${cls}"></div>`;
