@@ -64,7 +64,7 @@ fn named(failure: &Failed, model: &'static catalog::Model, profile: bedrock::Pro
     let profile_id = bedrock::profile_model(profile, model.id);
     let said = bedrock::refusal(failure.status.as_u16(), failure.error_type.as_deref(), &failure.body, model.label, &profile_id, region)?;
     tracing::warn!(
-        route = bedrock::ROUTE_ID, status = failure.status.as_u16(), error_type = failure.error_type.as_deref().unwrap_or(""),
+        route = bedrock::ROUTE_ID, status = failure.status.as_u16(), aws_said = %aws_said(&failure),
         "model gateway: Bedrock refused: {}", said.message
     );
     let mut answer = refuse(StatusCode::from_u16(said.status).unwrap_or(StatusCode::BAD_GATEWAY), said.kind, &said.message);
@@ -92,9 +92,20 @@ pub(super) async fn named_error(response: reqwest::Response, model: &'static cat
 pub(super) async fn sentence(response: reqwest::Response, model: &'static catalog::Model, profile: bedrock::Profile, region: &str) -> String {
     let failure = failed(response).await;
     let profile_id = bedrock::profile_model(profile, model.id);
-    bedrock::refusal(failure.status.as_u16(), failure.error_type.as_deref(), &failure.body, model.label, &profile_id, region)
+    let sentence = bedrock::refusal(failure.status.as_u16(), failure.error_type.as_deref(), &failure.body, model.label, &profile_id, region)
         .map(|said| said.message)
-        .unwrap_or_else(|| format!("Bedrock refused the request (HTTP {}): {}", failure.status.as_u16(), message_of(&failure.body)))
+        .unwrap_or_else(|| format!("Bedrock refused the request (HTTP {}): {}", failure.status.as_u16(), message_of(&failure.body)));
+    tracing::warn!(route = bedrock::ROUTE_ID, status = failure.status.as_u16(), aws_said = %aws_said(&failure), "model gateway: Bedrock did not serve a call srv made: {sentence}");
+    sentence
+}
+
+/// What Bedrock itself said, for the srv log: its error type and its message, cut short. The sentence the harness is shown
+/// names the likeliest cause, so this is what tells the cause apart. It holds only Bedrock's answer: the request, the key and its
+/// header never reach it.
+fn aws_said(failure: &Failed) -> String {
+    const MOST: usize = 300;
+    let message: String = message_of(&failure.body).chars().take(MOST).collect();
+    format!("{}: {message}", failure.error_type.as_deref().unwrap_or("no error type"))
 }
 
 /// What a Chat Completions error says, for the harness: the message in its error object, or the first of its words.
@@ -204,5 +215,38 @@ impl Stream for Translated {
                 Poll::Pending => return Poll::Pending,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failure(error_type: Option<&str>, body: &str) -> Failed {
+        Failed { status: StatusCode::FORBIDDEN, error_type: error_type.map(str::to_string), retry_after: None, body: body.to_string() }
+    }
+
+    #[test]
+    fn the_log_line_carries_bedrocks_error_type_and_message() {
+        let f = failure(Some("AccessDeniedException"), r#"{"message":"User is not authorized to perform: bedrock:InvokeModel on resource the-profile"}"#);
+        assert_eq!(
+            aws_said(&f),
+            "AccessDeniedException: User is not authorized to perform: bedrock:InvokeModel on resource the-profile"
+        );
+    }
+
+    #[test]
+    fn the_log_line_is_cut_and_names_a_missing_error_type() {
+        let long = format!(r#"{{"message":"{}"}}"#, "x".repeat(2_000));
+        let line = aws_said(&failure(None, &long));
+        assert!(line.starts_with("no error type: x"), "{line}");
+        assert_eq!(line.chars().count(), "no error type: ".len() + 300);
+    }
+
+    #[test]
+    fn the_log_line_holds_only_what_bedrock_answered() {
+        // The key is sent in a header and never echoed; the line is built from the answer alone, so nothing else can reach it.
+        let line = aws_said(&failure(Some("AccessDeniedException"), "plain text, not json"));
+        assert_eq!(line, "AccessDeniedException: plain text, not json");
     }
 }
