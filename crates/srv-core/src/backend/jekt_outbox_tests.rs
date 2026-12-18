@@ -18,6 +18,8 @@ fn row(msg: &str) -> Row {
         pin_reply_by: None,
         pin_quote: None,
         pin_seq: None,
+        pin_chain: None,
+        pin_action: None,
         told: false,
     }
 }

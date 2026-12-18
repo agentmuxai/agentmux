@@ -282,17 +282,30 @@ async fn wrap_for_peer_inner(
     let instance_id = instance.instance_id.clone();
     let (msgid, ts) = msgid_and_ts(&req);
     let mut terms = crate::backend::jekt_v2::Terms::of(&req);
-    // Kept in the outbox, a message lives as long as its sender said, or a day (Jekt 2.1, section 4.1).
-    let keep = crate::backend::jekt_outbox::has_room();
-    if keep {
-        terms.expires_in = terms.expires_in.or(Some(crate::backend::jekt_outbox::LIFETIME_SECS));
+    // A full outbox takes no new message and drops none (Jekt 2.1, section 4.8): the sender is told, before anything is made or recorded.
+    if !crate::backend::jekt_outbox::has_room() {
+        refuse_forward(&msgid, "outbox_full", "this machine keeps as many Jekt messages waiting for a receipt as it may: send it again when some have been answered");
+        req.request_id = Some(msgid);
+        return req;
     }
+    // Kept in the outbox, a message lives as long as its sender said, or a day (Jekt 2.1, section 4.1).
+    terms.expires_in = terms.expires_in.or(Some(crate::backend::jekt_outbox::LIFETIME_SECS));
     // A peer that orders gets each message numbered in its conversation (Jekt 2.1, section 5.1); one that does not is sent no number.
     if peer.as_ref().is_some_and(|p| p.features.iter().any(|f| f == jekt_v2::SEQ_FEATURE)) {
         let conversation = format!("{signer}\n{}\n{}\n{}", instance.instance_id, req.target_agent, terms.thread.unwrap_or(""));
         terms.seq = state.mstore.jekt_seq_take(&conversation, &msgid, ts).ok().flatten();
     }
     let quote = crate::backend::jekt_quotes::for_send(&signer, terms.quote_of, &msgid, &req.target_agent, ts, Some(&instance.private_key));
+    // The signed chain of what the agent acts on, made from this machine's record of the delivery (Jekt 2.2): a message that asks for a
+    // sensitive action is not sent without it.
+    let chain = match crate::backend::jekt_chain::for_send(&signer, &terms, &msgid, &req.target_agent, ts, Some(&instance.private_key)) {
+        Ok(chain) => chain,
+        Err(why) => {
+            refuse_forward(&msgid, "not_sent", &why);
+            req.request_id = Some(msgid);
+            return req;
+        }
+    };
     let outgoing = jekt_v2::Outgoing {
         msgid: &msgid,
         source: &signer,
@@ -301,14 +314,14 @@ async fn wrap_for_peer_inner(
         created: ts,
         text: &req.message,
         priority: req.priority.as_deref(),
-        terms: crate::backend::jekt_v2::Terms { quote: quote.as_ref(), ..terms },
+        terms: crate::backend::jekt_v2::Terms { quote: quote.as_ref(), chain: chain.as_ref(), ..terms },
         in_reply_to: req.in_reply_to.as_deref(),
     };
     let Some(wire) = jekt_v2::wrap(&outgoing, &seed) else {
         return req;
     };
     let wire = jekt_v2::with_cert(&wire, &seed, &instance.private_key, &signer, ts);
-    if let Some(request) = request.filter(|_| keep) {
+    if let Some(request) = request {
         crate::backend::jekt_outbox::register(&request, caller_uid, &msgid, &wire, resend, ts);
     }
     req.request_id = Some(msgid);
@@ -316,6 +329,38 @@ async fn wrap_for_peer_inner(
     req.message = wire;
     (req.lan_sig, req.lan_sig_v2, req.source_uid) = (None, None, None);
     req
+}
+
+/// Messages this machine will not forward, by id, and why: set where the message is made, taken where it would be sent. Kept off the request,
+/// which the delivery futures carry by value and which must not grow.
+fn refused_forwards() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, (&'static str, String)>> {
+    static MAP: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (&'static str, String)>>> = std::sync::LazyLock::new(Default::default);
+    MAP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn refuse_forward(msgid: &str, code: &'static str, why: &str) {
+    let mut map = refused_forwards();
+    if map.len() >= 1_000 {
+        map.clear(); // an entry is taken in the same send it is made in; this only bounds a mistake
+    }
+    map.insert(msgid.to_string(), (code, why.to_string()));
+}
+
+/// Why `req` is not forwarded, if it was refused when it was made (`refuse_forward`): said once.
+pub(super) fn refused_forward(req: &InjectionRequest) -> Option<(&'static str, String)> {
+    refused_forwards().remove(req.request_id.as_deref()?)
+}
+
+/// The answer to the sending agent for a message this machine will not forward.
+pub(super) fn refusal(req: &InjectionRequest, (code, why): &(&str, String)) -> serde_json::Value {
+    serde_json::json!({
+        "success": false,
+        "refused": true,
+        "refused_reason": code,
+        "request_id": req.request_id.clone().unwrap_or_default(),
+        "error": why,
+        "timestamp": agentmux_common::time::now_ms_u64(),
+    })
 }
 
 /// The message of an outbox row, as an envelope for its next attempt (Jekt 2.1, section 3): the same id and words, a new `created` and

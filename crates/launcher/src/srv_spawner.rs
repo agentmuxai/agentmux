@@ -267,6 +267,34 @@ fn spawn_in_launcher_tree(
     cmd: &mut Command,
     #[cfg(target_os = "windows")] job_handle: windows_sys::Win32::Foundation::HANDLE,
 ) -> Result<(Child, u32), SrvSpawnError> {
+    spawn_tree(
+        cmd,
+        #[cfg(target_os = "windows")]
+        job_handle,
+        #[cfg(target_os = "windows")]
+        false,
+    )
+}
+
+/// [`spawn_in_launcher_tree`] for the daemon: on Windows the Vault key service is told its pid before it runs.
+fn spawn_daemon_in_launcher_tree(
+    cmd: &mut Command,
+    #[cfg(target_os = "windows")] job_handle: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<(Child, u32), SrvSpawnError> {
+    spawn_tree(
+        cmd,
+        #[cfg(target_os = "windows")]
+        job_handle,
+        #[cfg(target_os = "windows")]
+        true,
+    )
+}
+
+fn spawn_tree(
+    cmd: &mut Command,
+    #[cfg(target_os = "windows")] job_handle: windows_sys::Win32::Foundation::HANDLE,
+    #[cfg(target_os = "windows")] tell_key_service: bool,
+) -> Result<(Child, u32), SrvSpawnError> {
     #[cfg(target_os = "windows")]
     cmd.creation_flags(agentmux_common::win32::CREATE_SUSPENDED | agentmux_common::win32::CREATE_NO_WINDOW);
     #[cfg(target_os = "linux")]
@@ -288,6 +316,9 @@ fn spawn_in_launcher_tree(
                 let _ = child.start_kill();
                 return Err(SrvSpawnError::JobAssignFailed(e));
             }
+        }
+        if tell_key_service {
+            crate::key_service::register_and_log(pid);
         }
         if let Err(e) = agentmux_common::win32::resume_main_thread(pid) {
             let _ = child.start_kill();
@@ -525,7 +556,7 @@ async fn spawn_srv_once(
         cmd.env(agentmux_common::incidents::RESTART_ID_ENV, id);
     }
 
-    let (mut child, pid) = spawn_in_launcher_tree(
+    let (mut child, pid) = spawn_daemon_in_launcher_tree(
         &mut cmd,
         #[cfg(target_os = "windows")]
         job_handle,

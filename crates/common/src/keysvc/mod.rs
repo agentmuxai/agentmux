@@ -8,6 +8,8 @@
 //! caller from Windows and asks [`policy::decide`]; the server's client and the service share [`protocol`].
 
 pub mod blob;
+pub mod client;
 pub mod policy;
 pub mod protocol;
+pub mod registry;
 pub mod version;

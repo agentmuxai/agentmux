@@ -42,6 +42,7 @@ mod host_spawn;
 mod incidents;
 mod ipc;
 mod job_object;
+mod key_service;
 mod logging;
 mod mem_supervisor;
 // OS toast presenter (SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24). Started by the

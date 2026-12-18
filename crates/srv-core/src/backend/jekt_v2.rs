@@ -110,6 +110,9 @@ pub struct Quoted {
     pub status: &'static str,
     /// The person's words and who they were typed to; `None` for an invalid quote, which is not shown.
     pub typed: Option<Typed>,
+    /// The quote as the envelope carried it, when it is not invalid: a message acted on carries it on as the root of a chain
+    /// (`backend::jekt_delivered`).
+    pub raw: Option<serde_json::Value>,
 }
 
 /// A quote's contents, as the receiver shows them.
@@ -143,6 +146,11 @@ pub struct Terms<'a> {
     pub quote: Option<&'a serde_json::Value>,
     /// The number the message has in its conversation (Jekt 2.1, section 5.1), when the receiver orders and this machine numbers.
     pub seq: Option<u64>,
+    /// The message the agent acts on, by the `MSGID` it was shown (Jekt 2.2, section 4.1), and the sensitive action it asks for.
+    pub act_on: Option<&'a str>,
+    pub action: Option<&'a str>,
+    /// The signed chain the sender's machine made of it (`backend::jekt_chain::for_send`); the envelope carries it.
+    pub chain: Option<&'a serde_json::Value>,
 }
 
 impl<'a> Terms<'a> {
@@ -158,6 +166,9 @@ impl<'a> Terms<'a> {
             quote_of: asked.and_then(|t| t.quote_of.as_deref()),
             quote: None,
             seq: None,
+            act_on: asked.and_then(|t| t.act_on.as_deref()),
+            action: asked.and_then(|t| t.action.as_deref()),
+            chain: None,
         }
     }
 }
@@ -246,13 +257,16 @@ pub struct Again {
     pub quote: Option<serde_json::Value>,
     /// The number the message has in its conversation: a message sent again has the number it had.
     pub seq: Option<u64>,
+    /// The chain and the action it carried: a copy says the same thing, links and all.
+    pub chain: Option<serde_json::Value>,
+    pub action: Option<String>,
 }
 
 /// What the first attempt's envelope said that a later one must say again: read from the wire text [`wrap`] made.
 pub fn pinned_by(wire_text: &str) -> Option<Again> {
     let wire: serde_json::Value = serde_json::from_str(wire_text.strip_prefix(PREFIX)?).ok()?;
     let env = wire.get("envelope")?;
-    Some(Again { attempt: 2, expires: env.get("expires").and_then(|v| v.as_i64()), reply_by: env.get("reply_by").and_then(|v| v.as_i64()), quote: env.get("quote").cloned(), seq: env.get("seq").and_then(|v| v.as_u64()) })
+    Some(Again { attempt: 2, expires: env.get("expires").and_then(|v| v.as_i64()), reply_by: env.get("reply_by").and_then(|v| v.as_i64()), quote: env.get("quote").cloned(), seq: env.get("seq").and_then(|v| v.as_u64()), chain: env.get("chain").cloned(), action: env.get("action").and_then(|v| v.as_str()).map(str::to_string) })
 }
 
 /// [`wrap`] for a message sent again: the same envelope with a new `created`, `attempt` set and a new signature (Jekt 2.1, section 3).
@@ -278,8 +292,14 @@ fn build(out: &Outgoing<'_>, seed: &[u8], seal_to: Option<&SealTo>, again: Optio
     env.in_reply_to = out.in_reply_to.map(str::to_string);
     env.quote = out.terms.quote.cloned();
     env.seq = out.terms.seq;
+    (env.chain, env.action) = (out.terms.chain.cloned(), out.terms.action.map(str::to_string));
     if let Some(again) = again {
         (env.attempt, env.expires, env.reply_by, env.quote, env.seq) = (Some(again.attempt), again.expires, again.reply_by, again.quote.clone(), again.seq);
+        (env.chain, env.action) = (again.chain.clone(), again.action.clone());
+    }
+    // A message that asks for a sensitive action names `chain` in `crit`, so a receiver that cannot check one refuses it (Jekt 2.2, section 6.2).
+    if env.action.is_some() {
+        env.crit = Some(vec!["chain".to_string()]);
     }
     // This machine takes receipts (`backend::jekt_receipts`), so the envelope says so.
     env.receipt = Some(true);
@@ -357,7 +377,7 @@ pub enum Inbound {
 /// tying that instance to the person, and the instance must be the one the envelope says it came from.
 fn check_quote_of(quote: &serde_json::Value, env: &Envelope, expect: &Expect<'_>) -> Quoted {
     use jekt_core::quote::{check_quote, hash8, Quote, QuoteContext, QuoteStatus};
-    let invalid = || Quoted { status: QuoteStatus::Invalid.as_str(), typed: None };
+    let invalid = || Quoted { status: QuoteStatus::Invalid.as_str(), typed: None, raw: None };
     let Ok(parsed) = serde_json::from_value::<Quote>(quote.clone()) else { return invalid() };
     let key = expect
         .quote_tie
@@ -369,7 +389,7 @@ fn check_quote_of(quote: &serde_json::Value, env: &Envelope, expect: &Expect<'_>
         return invalid();
     }
     let typed = Typed { hash8: hash8(&parsed).to_string(), person: parsed.person, agent: parsed.agent, at: parsed.at, text: parsed.text };
-    Quoted { status: status.as_str(), typed: Some(typed) }
+    Quoted { status: status.as_str(), typed: Some(typed), raw: Some(quote.clone()) }
 }
 
 /// Look at `message` as the draft's section 1.2 says, with this install's own service registry.

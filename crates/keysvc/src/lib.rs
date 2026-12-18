@@ -7,14 +7,25 @@
 
 pub mod acl;
 #[cfg(windows)]
+mod authenticode;
+#[cfg(windows)]
 mod caller;
+#[cfg(windows)]
+mod fileinfo;
 #[cfg(windows)]
 mod handle;
 pub mod handler;
 #[cfg(windows)]
 pub mod machine;
 #[cfg(windows)]
+mod mitigations;
+#[cfg(windows)]
 mod pipe;
+pub mod paths;
+#[cfg(windows)]
+mod process;
+#[cfg(windows)]
+mod register;
 #[cfg(windows)]
 pub mod service;
 pub mod store;
