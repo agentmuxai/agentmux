@@ -22,6 +22,8 @@ import { createBlock } from "@/store/block-layout-actions";
 import { CORE_TOOLS, LOCAL_MODEL_TOOLS, cliCommandForPlatform, currentPlatform, rowIconClass, type CoreTool } from "@/app/store/toolchain-catalog";
 import { EXTERNAL_WIDGETS, widgetCliCommandForPlatform } from "@/app/view/agent/providers/widget-catalog";
 import { getProviderList } from "@/app/view/agent/providers";
+import { museSandboxSetupNeeded, refreshMuseSandbox } from "@/app/view/agent/defaults/muse-sandbox-store";
+import { isWindows } from "@/util/platformutil";
 import { checkProviderInstalled, invalidateInstallCheck, onInstallCheckInvalidated } from "@/app/view/agent/install-check-cache";
 import { resolveDrift } from "@/app/view/agent/providers/version-drift";
 import { ensureCapability, getCapability, isAvailable, watchCapability } from "@/app/store/toolchain-capabilities";
@@ -383,6 +385,7 @@ function startProbes(s: ToolchainState): void {
     // comparison immediately, and the upstream column fills in later or
     // not at all.
     void checkLatestVersions(s, { auto: true });
+    if (isWindows()) void refreshMuseSandbox();
     s.wrows.forEach((_, i) => void probeWidget(s, i));
     // Background-poll liveness tools (docker) so this view self-heals —
     // e.g. reflects "user just started Docker Desktop" — within a few
@@ -403,7 +406,11 @@ async function refresh(s: ToolchainState): Promise<void> {
     s.rows.forEach((_, i) => s.setRows(i, { loading: true, found: false, version: undefined }));
     s.wrows.forEach((_, i) => s.setWrows(i, { cliLoading: true, cliFound: false, healthLoading: false, running: false, statusCode: undefined }));
     try {
-        await Promise.all([...s.rows.map((_, i) => probe(s, i, { force: true })), ...s.wrows.map((_, i) => probeWidget(s, i))]);
+        await Promise.all([
+            ...(isWindows() ? [refreshMuseSandbox()] : []),
+            ...s.rows.map((_, i) => probe(s, i, { force: true })),
+            ...s.wrows.map((_, i) => probeWidget(s, i)),
+        ]);
     } finally {
         s.setRefreshing(false);
     }
@@ -551,8 +558,9 @@ function toolCard(s: ToolchainState, key: string): JSX.Element {
     return (
         <Show when={toolByKey(s, key)}>
             {(row) => {
-                const status = () => toolStatus(row(), rowDrift(row()));
-                const notes = () => toolNotes(row(), rowDrift(row()));
+                const setupNeeded = () => row().kind === "provider" && row().id === "muse" && row().found && museSandboxSetupNeeded();
+                const status = () => toolStatus({ ...row(), setupNeeded: setupNeeded() }, rowDrift(row()));
+                const notes = () => toolNotes({ ...row(), setupNeeded: setupNeeded() }, rowDrift(row()));
                 return (
                     <Card
                         class="toolchain-card"

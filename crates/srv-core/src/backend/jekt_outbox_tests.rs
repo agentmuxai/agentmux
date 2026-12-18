@@ -121,3 +121,15 @@ fn a_row_is_kept_due_at_its_next_attempt_and_comes_back_as_it_was() {
     assert!(keep_in(&store, &told, T0 + 7));
     assert!(store.jekt_outbox_due(T0 + 9_999, 10).unwrap().is_empty(), "a message that was told is ended");
 }
+
+#[test]
+fn a_full_outbox_still_takes_a_message_that_already_has_its_entry() {
+    let store = Store::open_in_memory().unwrap();
+    assert!(room_for(Some(&store), "msg-new-0001"), "room to spare");
+    for i in 0..MAX_LIVE {
+        store.jekt_outbox_put(&format!("msg-fill-{i}"), Some(T0), None, "{}", T0).unwrap();
+    }
+    assert!(!room_for(Some(&store), "msg-new-0001"), "full, and no entry yet: refused");
+    assert!(room_for(Some(&store), "msg-fill-0"), "tried on another candidate: the entry it already has is reused");
+    assert!(room_for(None, "msg-new-0001"), "no store attached: nothing is kept, so nothing refuses");
+}

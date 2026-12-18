@@ -282,8 +282,8 @@ async fn wrap_for_peer_inner(
     let instance_id = instance.instance_id.clone();
     let (msgid, ts) = msgid_and_ts(&req);
     let mut terms = crate::backend::jekt_v2::Terms::of(&req);
-    // A full outbox takes no new message and drops none (Jekt 2.1, section 4.8): the sender is told, before anything is made or recorded.
-    if !crate::backend::jekt_outbox::has_room() {
+    // A full outbox takes no new message and drops none (Jekt 2.1, section 4.8): the sender is told, before anything is made or recorded. A message that already has its entry (tried on another candidate) reuses that entry instead.
+    if !crate::backend::jekt_outbox::may_send(&msgid) {
         refuse_forward(&msgid, "outbox_full", "this machine keeps as many Jekt messages waiting for a receipt as it may: send it again when some have been answered");
         req.request_id = Some(msgid);
         return req;

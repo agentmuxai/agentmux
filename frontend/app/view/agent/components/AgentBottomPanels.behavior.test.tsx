@@ -51,6 +51,7 @@ vi.mock("./AgentQuestionPanel", async () => ({
 vi.mock("../pane-requests/PaneRequestDock", async () => ({ PaneRequestDock: await h.stand("PaneRequestDock") }));
 vi.mock("./ModelChoicePanel", async () => ({ ModelChoicePanel: await h.stand("ModelChoicePanel") }));
 vi.mock("./AgentSessionNotices", async () => ({ AgentSessionNotices: await h.stand("AgentSessionNotices", { read: ["blockAtom"] }) }));
+vi.mock("./MuseSandboxBanner", () => ({ MuseSandboxBanner: () => null }));
 vi.mock("./ForkProviderFallbackBanner", async () => ({ ForkProviderFallbackBanner: await h.stand("ForkProviderFallbackBanner", { read: ["meta"] }) }));
 vi.mock("./HistoryLoadFailedBanner", async () => ({ HistoryLoadFailedBanner: await h.stand("HistoryLoadFailedBanner", { read: ["phase"] }) }));
 vi.mock("./PaneRow", async () => ({ PaneRow: await h.stand("PaneRow", { children: true }) }));

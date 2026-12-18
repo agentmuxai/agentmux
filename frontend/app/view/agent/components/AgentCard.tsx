@@ -90,6 +90,8 @@ interface AgentCardProps {
     titleSuffix?: string;
     /** Chips shown before the card's own (the Omarchy group's default star and sign-in state). */
     extraTags?: TagSpec[];
+    /** Muse Code is installed, but its Windows sandbox setup hasn't run yet. */
+    setupNeeded?: boolean;
 }
 
 /** Below this width a card shows two chips and its corner action drops to its own line. */
@@ -142,6 +144,16 @@ function cardTags(props: AgentCardProps): TagSpec[] {
             tone: "ok",
             icon: "download",
             label: props.installing ? t("agentCard.installing") : t("agentCard.install"),
+        });
+    }
+    if (props.installed !== false && props.setupNeeded) {
+        out.push({
+            id: "setup-needed",
+            label: t("museSandbox.setupNeeded"),
+            tone: "warn",
+            icon: "shield-halved",
+            group: "fact",
+            title: t("museSandbox.setupNeededTip"),
         });
     }
     const now = new Date();

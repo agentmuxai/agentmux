@@ -84,7 +84,7 @@ pub fn run_updating_window(version: &str, script_pid: u32, dir: &std::path::Path
             let p = uw::phase(&uw::Inputs {
                 elapsed: started.elapsed(),
                 script_ended_for: script_ended_at.map(|t| t.elapsed()),
-                new_splash: uw::new_splash_marker(dir).exists(),
+                new_splash: uw::new_splash_marker(dir, version).exists(),
                 failed: script_ended_at.is_some() && uw::failed_marker(dir).exists(),
             });
             if p == uw::Phase::Close {

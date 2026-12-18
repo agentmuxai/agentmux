@@ -414,20 +414,6 @@ impl MspController {
         Ok(())
     }
 
-    /// The shell tool runs inside a Windows sandbox that needs a one-time setup: say so in the pane when it has not run.
-    #[cfg(windows)]
-    fn note_unready_sandbox(&self, cli_command: &str) {
-        let (cli, outlet) = (cli_command.to_string(), self.outlet());
-        tokio::spawn(async move {
-            if super::msp_sandbox::needs_setup(&cli).await {
-                outlet.write(&super::msp_sandbox::setup_required_line());
-            }
-        });
-    }
-
-    #[cfg(not(windows))]
-    fn note_unready_sandbox(&self, _cli_command: &str) {}
-
     /// Spawn `muse serve` and send `initialize`; the stdout reader carries
     /// the handshake on (`MspSession`).
     fn spawn_process(&self, cli_command: String, cli_args: Vec<String>, launch: Launch) -> Result<(), String> {
@@ -488,7 +474,6 @@ impl MspController {
             });
         }
 
-        self.note_unready_sandbox(&cli_command);
         spawn_stdin_writer(self.block_id.clone(), stdin, msg_rx);
 
         let outlet = self.outlet();

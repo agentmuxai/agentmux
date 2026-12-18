@@ -18,6 +18,8 @@ export interface ToolFacts {
     version?: string;
     source?: string;
     kind: "core" | "local" | "provider";
+    /** Muse Code is installed on Windows, but its sandbox setup hasn't run yet. */
+    setupNeeded?: boolean;
 }
 
 interface ToolStatus {
@@ -41,6 +43,9 @@ export function toolStatus(row: ToolFacts, drift: DriftResult): ToolStatus {
             : { tone: "warn", label: t("toolchainStatus.notFound"), subtitle: t("toolchainStatus.notFound"), attention: true };
     }
     const subtitle = row.version ?? t("toolchain.systemInstall.installed");
+    if (row.setupNeeded) {
+        return { tone: "warn", label: t("museSandbox.setupNeeded"), subtitle, attention: true };
+    }
     if (drift.drift === "behind-pin") {
         return { tone: "warn", label: t("toolchainStatus.updateAvailable", { version: String(drift.pinned) }), subtitle, attention: false };
     }
@@ -61,6 +66,7 @@ interface ToolNote {
 export function toolNotes(row: ToolFacts, drift: DriftResult): ToolNote[] {
     if (row.loading || !row.found) return [];
     const notes: ToolNote[] = [];
+    if (row.setupNeeded) notes.push({ text: t("museSandbox.setupNeeded"), title: t("museSandbox.setupNeededTip") });
     if (row.source === "local_install") notes.push({ text: t("toolchainStatus.managed") });
     if (row.kind === "provider" && row.source === "system_path") {
         notes.push({
