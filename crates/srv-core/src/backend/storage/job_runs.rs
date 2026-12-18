@@ -326,6 +326,50 @@ const DECISIVE: &str = "((state IN ('finished','missed','lost')
                              OR outcome = 'failed')
                             AND NOT (json_valid(links) AND json_extract(links, '$.retried_by') IS NOT NULL))";
 
+/// Insert one run row, ignoring a duplicate id or slot. Returns the number of rows inserted (0 or 1).
+pub(super) fn insert_run_row(conn: &rusqlite::Connection, run: &JobRun) -> Result<usize, StoreError> {
+    Ok(conn.execute(
+        &format!(
+            "INSERT OR IGNORE INTO db_job_runs ({COLS}) VALUES \
+             (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32)"
+        ),
+        params![
+            run.id,
+            run.job_id,
+            run.job_source,
+            run.job_name,
+            run.template_id,
+            run.template_version,
+            run.trigger,
+            run.scheduled_for_ms,
+            run.triggered_by,
+            run.attempt,
+            run.state,
+            run.reason,
+            run.infra,
+            run.outcome,
+            run.summary,
+            run.target_agent_uid,
+            run.block_id,
+            run.turn_id,
+            run.account_id,
+            run.provider,
+            run.started_at_ms,
+            run.ended_at_ms,
+            run.cost_usd,
+            run.cost_known as i64,
+            run.cost_partial as i64,
+            run.output_tokens,
+            run.steps,
+            run.links.to_string(),
+            run.skip_count,
+            run.last_skip_at_ms,
+            run.reporter,
+            run.recorded_by,
+        ],
+    )?)
+}
+
 impl Store {
     /// Create the table if this store doesn't have it yet (a test store, or
     /// one opened before this build). Idempotent.
@@ -337,47 +381,7 @@ impl Store {
     /// or its id is already taken: another scheduler has this slot.
     pub fn job_run_insert(&self, run: &JobRun) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
-        let n = conn.execute(
-            &format!(
-                "INSERT OR IGNORE INTO db_job_runs ({COLS}) VALUES \
-                 (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32)"
-            ),
-            params![
-                run.id,
-                run.job_id,
-                run.job_source,
-                run.job_name,
-                run.template_id,
-                run.template_version,
-                run.trigger,
-                run.scheduled_for_ms,
-                run.triggered_by,
-                run.attempt,
-                run.state,
-                run.reason,
-                run.infra,
-                run.outcome,
-                run.summary,
-                run.target_agent_uid,
-                run.block_id,
-                run.turn_id,
-                run.account_id,
-                run.provider,
-                run.started_at_ms,
-                run.ended_at_ms,
-                run.cost_usd,
-                run.cost_known as i64,
-                run.cost_partial as i64,
-                run.output_tokens,
-                run.steps,
-                run.links.to_string(),
-                run.skip_count,
-                run.last_skip_at_ms,
-                run.reporter,
-                run.recorded_by,
-            ],
-        )?;
-        Ok(n > 0)
+        Ok(insert_run_row(&conn, run)? > 0)
     }
 
     pub fn job_run_get(&self, id: &str) -> Result<Option<JobRun>, StoreError> {
