@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn a_scoped_snapshot_in_a_frame_keeps_each_reference_with_its_frame() {
         let tables = RefTables::default();
-        let frame = FrameRef { frame_id: "A".into(), session: None, origin: "http://a".into(), url: "http://a/in".into(), chain: vec![] };
+        let frame = FrameRef { frame_id: "A".into(), session: None, origin: "http://a".into(), url: "http://a/in".into(), fragment: String::new(), chain: vec![] };
         tables.put("p", RefTable { url: "http://a/".into(), refs: HashMap::from([("f1e12".to_string(), 5)]), frames: HashMap::from([("f1e12".to_string(), frame.clone())]) });
         let refs = [("f1e12.e1".to_string(), 8)];
         assert!(tables.merge_framed_at("p", None, "http://a/", &refs, &[("f1e12.e1".to_string(), frame.clone())]));

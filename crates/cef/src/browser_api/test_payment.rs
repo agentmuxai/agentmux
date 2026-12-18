@@ -7,8 +7,8 @@
 
 use serde_json::{json, Value};
 
-/// Sets `test_payment: "stripe"` on `ask` when the click's frame (`own_url`, empty for the page itself) or the page is a Stripe
-/// test-mode address.
+/// Sets `test_payment: "stripe"` on `ask` when the click's frame (`own_url`: its whole address with the fragment, which CDP
+/// reports apart; empty for the page itself) or the page is a Stripe test-mode address.
 pub(super) fn mark(ask: &mut Value, own_url: &str, page: &str) {
     if [own_url, page].iter().any(|u| agentmux_common::stripe_test_mode::is_stripe_test_page(u)) {
         ask["test_payment"] = json!("stripe");

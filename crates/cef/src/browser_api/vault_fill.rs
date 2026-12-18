@@ -478,7 +478,7 @@ mod tests {
 
     #[test]
     fn a_field_the_page_ignores_is_typed_key_by_key_only_in_another_sites_frame_with_a_session_of_its_own() {
-        let frame = Some(frames::FrameRef { frame_id: "f".into(), session: Some("s".into()), origin: "https://js.stripe.com".into(), url: String::new(), chain: vec![] });
+        let frame = Some(frames::FrameRef { frame_id: "f".into(), session: Some("s".into()), origin: "https://js.stripe.com".into(), url: String::new(), fragment: String::new(), chain: vec![] });
         assert!(in_another_sites_frame("https://js.stripe.com", "https://shop.example/pay", &frame));
         assert!(!in_another_sites_frame("https://shop.example", "https://shop.example/pay", &frame), "a frame of the page's own site is the page's");
         assert!(!in_another_sites_frame("https://shop.example", "https://shop.example/pay", &None), "the page's own field is not a frame's");

@@ -88,7 +88,7 @@ pub fn element_line(role: &str, name: &str, local_name: &str, secret: bool) -> S
 /// The frame a node was found in, as a reference needs it; `None` for the page's own frame.
 fn frame_ref(layout: &[FrameLayout], frame_id: &str) -> Option<FrameRef> {
     let l = layout.iter().find(|l| l.raw.id == frame_id)?;
-    Some(FrameRef { frame_id: l.raw.id.clone(), session: l.raw.session.clone(), origin: l.origin.clone(), url: l.raw.url.clone(), chain: l.chain.clone() })
+    Some(FrameRef { frame_id: l.raw.id.clone(), session: l.raw.session.clone(), origin: l.origin.clone(), url: l.raw.url.clone(), fragment: l.raw.fragment.clone(), chain: l.chain.clone() })
 }
 
 /// The page's point `(x, y)` as the frame sees it, for a frame whose top left corner is `offset` from the page's.

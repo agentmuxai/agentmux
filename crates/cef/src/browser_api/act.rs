@@ -527,7 +527,7 @@ pub(super) enum ClickCheck {
 /// commits something is `Ask`ed, unless `approved` and the page still shows
 /// exactly what the person approved (`approved_as`); a click that can't be
 /// classified isn't made. `in_a_frame` names the frame for the banner and `own_url` is the address the
-/// browser reports for it (empty: the page itself); `now` is the page's address.
+/// browser reports for it, fragment included (empty: the page itself); `now` is the page's address.
 pub(super) async fn check_click(
     cdp: &mut CdpSession,
     obj: &str,
@@ -993,7 +993,7 @@ async fn act(
     let obj = resolve(cdp, backend, ctx, &req.ref_).await?;
     let after = match req.action.as_str() {
         "click" => {
-            match check_click(cdp, &obj, &facts, &in_a_frame, frame.map_or("", |f| f.url.as_str()), &now, req.approved_as.as_ref(), req.approved).await? {
+            match check_click(cdp, &obj, &facts, &in_a_frame, &frame.map(|f| format!("{}{}", f.url, f.fragment)).unwrap_or_default(), &now, req.approved_as.as_ref(), req.approved).await? {
                 ClickCheck::Click => {}
                 ClickCheck::Ask(ask) => return Ok(json!({ "needs_approval": ask })),
             }
