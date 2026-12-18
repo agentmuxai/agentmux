@@ -257,6 +257,12 @@ fn record_answer_best_effort(
     let _ = append_approval(data_dir, plan_id, asker, action, if approved { "approved" } else { "refused" }, via, detail);
 }
 
+/// How an approved step ended: recorded after the work, so a failure after partial writes is kept too. A
+/// step that already ran keeps its answer when this record cannot be written; the warning is the trace.
+fn record_result(data_dir: &Path, plan_id: &str, asker: &Asker, action: &str, ok: bool, via: &str, detail: Value) {
+    let _ = append_approval(data_dir, plan_id, asker, action, if ok { "completed" } else { "failed" }, via, detail);
+}
+
 /// The person's stop, timeout, missing window or closed pane, as the action's answer and the approval log's
 /// refusal. Nothing runs on a timeout or with no window connected.
 fn refused_by_person(data_dir: &Path, plan_id: &str, asker: &Asker, action: &str, outcome: Outcome, via: &str, detail: Value) -> Response {
