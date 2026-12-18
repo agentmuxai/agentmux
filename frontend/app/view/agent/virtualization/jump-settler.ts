@@ -58,6 +58,47 @@ export function scrollTopForRange(scroller: HTMLElement, range: Range, zoom: num
     return Math.max(0, scroller.scrollTop + delta - (scroller.clientHeight - height) / 2);
 }
 
+/** Whether a box scrolls its own overflow vertically. */
+function scrollsVertically(el: HTMLElement): boolean {
+    const style = getComputedStyle(el);
+    const overflow = style.overflowY || style.overflow || "";
+    return overflow === "auto" || overflow === "scroll" || overflow === "overlay";
+}
+
+/**
+ * The nearest scrollable ancestor of `range` inside `row` whose box clips the range, or null when no inner scroller
+ * clips it. A tool preview scrolls its output in its own box (`.agent-tool-overlay-log`, `overflow-y: auto`) inside
+ * a height-capped panel; the transcript's outer aim cannot reach text clipped there.
+ */
+export function clippedScroller(range: Range, row: HTMLElement): HTMLElement | null {
+    const start = range.startContainer;
+    let el: Element | null = start.nodeType === Node.ELEMENT_NODE ? (start as Element) : start.parentElement;
+    const rect = range.getBoundingClientRect();
+    while (el && el !== row) {
+        if (el instanceof HTMLElement && el.scrollHeight > el.clientHeight + 1 && scrollsVertically(el)) {
+            const box = el.getBoundingClientRect();
+            if (rect.top < box.top - 1 || rect.bottom > box.bottom + 1) return el;
+        }
+        el = el.parentElement;
+    }
+    return null;
+}
+
+/**
+ * Bring a clipped occurrence into view inside its own scroll container(s) before the transcript aims at it, so the
+ * match is visible inside the preview rather than clipped, and the outer aim lands on the row holding it. Writes the
+ * inner box's scrollTop directly (not the transcript's); the transcript scroll still goes through scrollTranscriptTo.
+ */
+export function revealClippedRange(range: Range, row: HTMLElement, zoom: number): void {
+    for (let pass = 0; pass < 4; pass++) {
+        const scroller = clippedScroller(range, row);
+        if (!scroller) return;
+        const top = scrollTopForRange(scroller, range, zoom);
+        if (Math.abs(top - scroller.scrollTop) < 0.5) return;
+        scroller.scrollTop = top;
+    }
+}
+
 /**
  * A jump to a row outside the window aims by the estimate, then re-aims as the rows near it are measured
  * (scroll/settle-on-node.ts). The target is read from the layout slice by node id each frame, so rows that arrive
@@ -88,11 +129,18 @@ export function createJumpSettler(
     };
     const aimAt = (): number | null => {
         if (!s.scrollRef) return null;
+        const zoom = props.zoomFactor?.() ?? 1;
         const needle = targetOccurrence != null ? searchQuery() : "";
         if (targetOccurrence != null && needle) {
             const rowEl = s.scrollRef.querySelector<HTMLElement>(`[data-node-id="${target}"]`);
             const range = rowEl ? findRangeAt(rowEl, needle, targetOccurrence) : null;
-            if (range) return scrollTopForRange(s.scrollRef, range, props.zoomFactor?.() ?? 1);
+            if (range && rowEl) {
+                revealClippedRange(range, rowEl, zoom);
+                // A range that is still clipped (e.g. a preview cap keeps it out of its scroll range) keeps the row
+                // centered, so the outer jump never scrolls the tool row itself offscreen for a hidden match.
+                if (clippedScroller(range, rowEl)) return rowAim(target);
+                return scrollTopForRange(s.scrollRef, range, zoom);
+            }
         }
         return rowAim(target);
     };

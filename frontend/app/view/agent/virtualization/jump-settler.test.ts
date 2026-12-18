@@ -123,4 +123,66 @@ describe("createJumpSettler with an occurrence", () => {
         flush();
         dispose();
     });
+
+    it("scrolls a clipped occurrence inside its tool preview before centering the transcript", () => {
+        const scroller = document.createElement("div");
+        const row = document.createElement("div");
+        row.dataset.nodeId = "r";
+        const preview = document.createElement("div");
+        preview.style.overflowY = "auto";
+        preview.textContent = "one two one";
+        row.append(preview);
+        scroller.append(row);
+        document.body.append(scroller);
+        let previewScroll = 0;
+        Object.defineProperty(preview, "scrollTop", {
+            get: () => previewScroll,
+            set: (value: number) => {
+                previewScroll = value;
+            },
+            configurable: true,
+        });
+        Object.defineProperty(preview, "clientHeight", { value: 100, configurable: true });
+        Object.defineProperty(preview, "scrollHeight", { value: 400, configurable: true });
+        preview.getBoundingClientRect = () => rect(50, 100);
+        Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+        Object.defineProperty(scroller, "scrollTop", { value: 500, writable: true, configurable: true });
+        scroller.getBoundingClientRect = () => rect(0, 400);
+        const originalRangeRect = Range.prototype.getBoundingClientRect;
+        Range.prototype.getBoundingClientRect = function (this: Range) {
+            // The second occurrence sits far down the preview and moves up as the preview scrolls.
+            return this.startOffset === 8 ? rect(300 - previewScroll, 20) : rect(60, 20);
+        };
+        cleanupDom = () => {
+            scroller.remove();
+            Range.prototype.getBoundingClientRect = originalRangeRect;
+        };
+        let dispose = (): void => {};
+        createRoot((d) => {
+            dispose = d;
+            const s = {
+                scrollRef: scroller,
+                partition: () => ({ splitIndex: 0 }),
+                input: { windowOpen: () => false, pointerHeld: () => false },
+                settleNode: null as never,
+            };
+            const settler = createJumpSettler(
+                {
+                    viewState: { indexOf: () => 0 },
+                    layoutView: () => null as unknown as LayoutView,
+                    zoomFactor: () => 1,
+                },
+                s,
+                () => "one"
+            );
+            settler.start("r", 1);
+        });
+        // The preview was scrolled to center its second "one" (box top 50, height 100, range top 300, height 20):
+        // 0 + (300 - 50) - (100 - 20) / 2 = 210. The range is then at top 90, so the outer transcript aims at
+        // 500 + 90 - (400 - 20) / 2 = 400.
+        expect(previewScroll).toBe(210);
+        expect((scroller as HTMLElement).scrollTop).toBe(400);
+        flush();
+        dispose();
+    });
 });
