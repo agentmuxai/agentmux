@@ -320,11 +320,11 @@ impl<'a> Tiers<'a> {
             let enveloped = Box::pin(lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key)).await;
             let quote_left_off = crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX);
             if crate::backend::jekt_v2::Terms::of(req).action.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX) {
-                // This machine's own reason, when it refused to make the envelope; else that copy only takes words, and the next may not.
-                if let Some(why) = lan_v2::refused_forward(&enveloped) {
-                    return Some(lan_v2::refusal(req, &why));
-                }
-                action_refused.get_or_insert_with(|| refused_answer(req, "that machine takes messages only as version 1 words, and a message that asks for a `sensitive_action` goes only as a signed Jekt v2 envelope; nothing was sent".to_string()));
+                // This candidate could not take the envelope: this machine's own reason when it refused to make it (a copy
+                // without the chain feature, say), else that copy only takes words. Either way it is this candidate's refusal,
+                // not the loop's answer: the next copy is tried, and the stored answer is told only at the end, through the
+                // silent-peer filter, so a copy that may already have the message is never contradicted by it.
+                note_action_refusal(&mut action_refused, req, lan_v2::refused_forward(&enveloped));
                 continue;
             }
             let lan_forwarded = lan_v2::sign_and_log(&state.mstore, caller_uid, enveloped, &peer_url);
@@ -502,4 +502,46 @@ impl<'a> Tiers<'a> {
 /// The answer to a send that was refused, with the reason for the sender in plain words.
 fn refused_answer(req: &InjectionRequest, plain: String) -> serde_json::Value {
     serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id, "error": plain })
+}
+
+/// Note a candidate that could not take a sensitive-action message as a signed envelope: the first such refusal is the answer
+/// kept for the end of the loop (told only if no copy may already have the message), and later candidates are still tried.
+fn note_action_refusal(slot: &mut Option<serde_json::Value>, req: &InjectionRequest, why: Option<(&str, String)>) {
+    if slot.is_none() {
+        *slot = Some(match why {
+            Some(why) => lan_v2::refusal(req, &why),
+            None => refused_answer(req, "that machine takes messages only as version 1 words, and a message that asks for a `sensitive_action` goes only as a signed Jekt v2 envelope; nothing was sent".to_string()),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req() -> InjectionRequest {
+        InjectionRequest { request_id: Some("msg-action-1".to_string()), ..Default::default() }
+    }
+
+    #[test]
+    fn a_candidate_chain_refusal_is_noted_once_and_the_next_candidate_is_still_tried() {
+        let req = req();
+        let mut slot: Option<serde_json::Value> = None;
+        // First copy: speaks v2 without the chain feature, so making the envelope was refused (not_sent).
+        note_action_refusal(&mut slot, &req, Some(("not_sent", "that machine does not check a signed chain".to_string())));
+        let first = slot.clone().unwrap();
+        assert_eq!((first["refused_reason"].as_str(), first["request_id"].as_str(), first["success"].as_bool()), (Some("not_sent"), Some("msg-action-1"), Some(false)));
+        // A later copy that only takes words is noted the same way; the first candidate's answer stands.
+        note_action_refusal(&mut slot, &req, None);
+        assert_eq!(slot, Some(first), "the first candidate's refusal stands, and the loop went on");
+    }
+
+    #[test]
+    fn a_words_only_candidate_notes_the_words_answer() {
+        let req = req();
+        let mut slot = None;
+        note_action_refusal(&mut slot, &req, None);
+        let body = slot.unwrap();
+        assert_eq!((body["success"].as_bool(), body["error"].as_str().unwrap().contains("version 1 words")), (Some(false), true));
+    }
 }
