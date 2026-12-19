@@ -13,6 +13,8 @@ describe("toolResultText", () => {
     it("reads the terminal shapes: a raw string, stdout and stderr, output, and content", () => {
         expect(toolResultText("plain result", 1000)).toBe("plain result");
         expect(toolResultText({ stdout: "out", stderr: "err", exitCode: 1 }, 1000)).toBe("out\nerr");
+        expect(toolResultText([{ count: 4821, ok: true }], 1000)).toBe("4821\ntrue");
+        expect(toolResultText({ count: 4821, ok: true, note: null }, 1000)).toBe("4821\ntrue");
         expect(toolResultText({ output: "from output" }, 1000)).toBe("from output");
         expect(toolResultText({ content: "from content" }, 1000)).toBe("from content");
     });
@@ -30,7 +32,7 @@ describe("toolResultText", () => {
         );
     });
 
-    it("leaves out image data, base64 files, whole old files and non-text fields", () => {
+    it("leaves out image data, base64 files, whole old files and metadata scalars, keeping the drawn values", () => {
         const result = {
             content: "caption",
             images: [{ mediaType: "image/png", data: "A".repeat(10_000) }],
@@ -40,7 +42,7 @@ describe("toolResultText", () => {
             exitCode: 0,
             interrupted: false,
         };
-        expect(toolResultText(result, 10_000)).toBe("caption\nimage");
+        expect(toolResultText(result, 10_000)).toBe("caption\nimage\n100\n50");
     });
 
     it("fills up to the character limit and stops", () => {

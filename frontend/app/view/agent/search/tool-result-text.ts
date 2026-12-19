@@ -28,6 +28,9 @@ const SKIP_KEYS = new Set([
     "type",
     "mediaType",
     "media_type",
+    "exitCode", // terminal status, not part of the drawn body
+    "interrupted",
+    "line", // match position, not the line's text
 ]);
 
 /** The longest JSON nesting searched inside a result (real results are two or three levels deep). */
@@ -54,9 +57,10 @@ function terminalDisplayText(value: string, room: number): string {
 
 /**
  * The words of `result`, at most `limit` characters, joined in field order and separated by a newline so a query
- * never matches across two unrelated fields. Numbers, booleans and null carry no output text. With `terminal`
- * (default true for a direct call; `searchableText` turns it off for panels that draw their text raw), every string
- * is decoded as the terminal preview shows it. Pure.
+ * never matches across two unrelated fields. Strings carry their text; numbers and booleans render as their text
+ * the way RecordTable's cells and CompactResult's JSON show them. Null and undefined carry no output text. With
+ * `terminal` (default true for a direct call; `searchableText` turns it off for panels that draw their text raw),
+ * every string is decoded as the terminal preview shows it. Pure.
  */
 export function toolResultText(result: unknown, limit: number, terminal: boolean = true): string {
     if (result == null || limit <= 0) return "";
@@ -77,6 +81,10 @@ export function toolResultText(result: unknown, limit: number, terminal: boolean
         if (used >= limit || value == null || depth > MAX_DEPTH) return;
         if (typeof value === "string") {
             append(value);
+            return;
+        }
+        if (typeof value === "number" || typeof value === "boolean") {
+            append(String(value));
             return;
         }
         if (Array.isArray(value)) {
