@@ -143,7 +143,6 @@ pub(super) async fn page_now(cdp: &mut CdpSession, before: &str) -> Option<Value
 /// (`scripts/click_point.js`).
 const CLICK_POINT: &str = include_str!("scripts/click_point.js");
 
-
 /// Focus and select the current contents, so inserted text replaces them.
 pub(super) const PREPARE_FILL: &str = r#"function () {
   if (this.disabled || (this.matches && this.matches(":disabled"))) return { error: "the field is disabled" };
