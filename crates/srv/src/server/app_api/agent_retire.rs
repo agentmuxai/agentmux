@@ -295,6 +295,9 @@ async fn execute_one(state: &AppState, dir: &std::path::Path, r: &Retirement, no
             if let Err(e) = state.mstore.agent_handover_set(&def.id, Some(&mark)) {
                 tracing::warn!(agent = %def.id, error = %e, "retire: the retired mark could not be saved; the agent is hidden but not barred from starting");
             }
+            // Retired: stop its scheduled jobs from firing into an agent nobody can wake, leaving them paused so a
+            // restore or a leader can hand one on or resume it.
+            crate::server::cron_authority::pause_jobs_of(state, &def.id, &def.slug, "owner retired");
             Ok(true)
         }
         // Not retired (kept meanwhile, or it failed): the mark it had before goes back.
@@ -344,7 +347,20 @@ fn restore(state: &AppState, def: &AgentDefinition, by: &str, now_ms: i64) -> Re
         state.mstore.agent_handover_set(&def.id, None).map_err(internal)?;
     }
     let back = state.id_store.retirement_restored(&def.id, by, now_ms).map_err(internal)?;
-    Ok(json!({ "restored": true, "retirement": back.unwrap_or(latest), "note": "it is in My Agents again; its archive stays where it was written" }))
+    let paused = crate::server::cron_authority::paused_jobs_of(state, &def.id, &def.slug);
+    let paused_json: Vec<Value> = paused.iter().map(|(id, name, reason)| json!({ "id": id, "name": name, "reason": reason })).collect();
+    let paused_note = if paused.is_empty() {
+        String::new()
+    } else {
+        let jobs: Vec<String> = paused.iter().map(|(id, name, reason)| format!("{name} [{id}]: {reason}")).collect();
+        format!("; {} scheduled job(s) stay paused ({}); resume them with Schedule resume", paused.len(), jobs.join(", "))
+    };
+    Ok(json!({
+        "restored": true,
+        "retirement": back.unwrap_or(latest),
+        "paused_jobs": paused_json,
+        "note": format!("it is in My Agents again; its archive stays where it was written{paused_note}"),
+    }))
 }
 
 /// Starts the loop once: every minute the countdowns that ran out are carried out, and every few hours the rules look at the roster

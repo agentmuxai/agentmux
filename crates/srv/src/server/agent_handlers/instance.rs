@@ -228,7 +228,7 @@ pub(crate) async fn delete_agent_instance(
         .map_err(|e| format!("deleteagentinstance: {e}"))?;
     // The same delete as `deleteagent`, so the same follow-up: an agent that is gone leaves no job running.
     if deleted {
-        crate::server::cron_authority::pause_jobs_of(state, &cmd.id, &slug);
+        crate::server::cron_authority::pause_jobs_of(state, &cmd.id, &slug, "owner deleted");
     }
     // Unconditional, matching the sibling `deleteagent` handler
     // (ReAgent P1 round 2 on PR #3262). Gating on `deleted`

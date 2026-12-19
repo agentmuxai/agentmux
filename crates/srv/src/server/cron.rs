@@ -91,6 +91,7 @@ pub struct CronJobView {
     pub prompt: String,
     pub target: String,
     pub enabled: bool,
+    pub paused_reason: String,
     pub last_fired: Option<i64>,
     pub fire_count: i64,
     pub max_fires: Option<i64>,
@@ -138,6 +139,7 @@ fn to_view(job: &CronJob) -> CronJobView {
         prompt: job.prompt.clone(),
         target: job.target.clone(),
         enabled: job.enabled,
+        paused_reason: job.paused_reason.clone(),
         last_fired: job.last_fired,
         fire_count: job.fire_count,
         max_fires: job.max_fires,
@@ -281,6 +283,17 @@ fn who(state: &AppState, caller: Option<&Caller>) -> Who {
             }
         }
     }
+}
+
+/// Record a Schedule action in the audit log under the caller that asked for it.
+fn audit_job_action(state: &AppState, caller: Option<&Caller>, job: &CronJob, action: &str, ok: bool, error: Option<&str>) {
+    let source = match caller.and_then(Caller::uid) {
+        Some(uid) => state.mstore.agent_def_get(uid).ok().flatten().map(|d| d.slug).unwrap_or_else(|| uid.to_string()),
+        None => "you".to_string(),
+    };
+    let request_id = Uuid::new_v4().to_string();
+    let reason = format!("job {} ({})", job.id, job.name);
+    state.reactive_handler.log_fleet_action_audit(Some(&source), &job.id, "", action, ok, error, &request_id, Some(&reason));
 }
 
 /// What a container agent is told for a job whose runs start things on the
@@ -872,8 +885,8 @@ pub(super) async fn handle_cron_delete(
     caller: Option<axum::Extension<super::caller::Caller>>,
     Path(id): Path<String>,
 ) -> (StatusCode, Json<Value>) {
-    let store = match job_for_change(&state, caller.as_deref(), &id) {
-        Ok((store, _)) => store,
+    let (store, job) = match job_for_change(&state, caller.as_deref(), &id) {
+        Ok(found) => found,
         Err(refused) => return refused,
     };
 
@@ -882,11 +895,19 @@ pub(super) async fn handle_cron_delete(
 
     match store.cron_delete(&id) {
         Ok(true) => {
+            audit_job_action(&state, caller.as_deref(), &job, "schedule.delete", true, None);
             publish_cron_changed(&state);
             (StatusCode::OK, Json(json!({"ok": true})))
         }
-        Ok(false) => (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
+        Ok(false) => {
+            audit_job_action(&state, caller.as_deref(), &job, "schedule.delete", false, Some("job not found"));
+            (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"})))
+        }
+        Err(e) => {
+            let message = e.to_string();
+            audit_job_action(&state, caller.as_deref(), &job, "schedule.delete", false, Some(&message));
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": message})))
+        }
     }
 }
 
@@ -916,7 +937,7 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         Err(refused) => return refused,
     };
     if let Some(action) = body.get("action").and_then(Value::as_str) {
-        return set_enabled(state, &store, id, action, origin);
+        return set_enabled(state, &store, id, action, origin, caller);
     }
     let Some(fields) = body.as_object() else { return bad_request("an edit is a JSON object of job fields") };
     if job.action_kind == "spawn" && !origin.from_host {
@@ -980,6 +1001,9 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         // The target as it was: a job by name keeps firing by name.
         def.apply_to(&mut edited, &|_| (job.target.clone(), job.target_uid.clone()));
     }
+    if edited.enabled {
+        edited.paused_reason.clear();
+    }
     match store.cron_update_definition(&edited) {
         Ok(true) => {}
         Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))),
@@ -995,20 +1019,21 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
 }
 
 /// Pause or resume job `id`.
-fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: Origin) -> Answer {
-    let enabled = match action {
-        "resume" => true,
-        "pause" => false,
+fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: Origin, caller: Option<&Caller>) -> Answer {
+    let (enabled, audit_action) = match action {
+        "resume" => (true, "schedule.resume"),
+        "pause" => (false, "schedule.pause"),
         other => return bad_request(format!("unknown action '{other}' (use 'pause' or 'resume')")),
     };
+    let current = store.cron_get(id).ok().flatten();
     if enabled {
-        if let Ok(Some(job)) = store.cron_get(id) {
-            let mut def = JobDefinition::from_job(&job);
+        if let Some(job) = &current {
+            let mut def = JobDefinition::from_job(job);
             def.enabled = true;
             if let Err(stop) = super::drone_turn_on::allowed(state, &def, origin, true) {
                 return stop.answer();
             }
-            if !super::job_actions::operator_made(&job) && matches!(def.action, Action::Drone { .. }) {
+            if !super::job_actions::operator_made(job) && matches!(def.action, Action::Drone { .. }) {
                 let who = (job.created_by_uid.as_str(), job.created_by.as_str());
                 if let Err(why) = check_agent_drone_job(state, who, &def) {
                     return bad_request(why);
@@ -1017,9 +1042,24 @@ fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: 
         }
     }
     match store.cron_set_enabled(id, enabled) {
-        Ok(true) => {}
-        Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))),
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
+        Ok(true) => {
+            if let Some(job) = &current {
+                audit_job_action(state, caller, job, audit_action, true, None);
+            }
+        }
+        Ok(false) => {
+            if let Some(job) = &current {
+                audit_job_action(state, caller, job, audit_action, false, Some("job not found"));
+            }
+            return (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"})));
+        }
+        Err(e) => {
+            let message = e.to_string();
+            if let Some(job) = &current {
+                audit_job_action(state, caller, job, audit_action, false, Some(&message));
+            }
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": message})));
+        }
     }
 
     if enabled {
