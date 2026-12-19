@@ -6,6 +6,10 @@
 // at any width or zoom.
 
 .kanban-stage-strip {
+    // Ahead of the section bar (order: -2) and the Needs you section (order: -1) in the narrow
+    // list, so the overview stays at the top of the board at any width.
+    order: -3;
+    align-self: start;
     grid-column: 1 / -1;
     display: flex;
     flex-wrap: wrap;

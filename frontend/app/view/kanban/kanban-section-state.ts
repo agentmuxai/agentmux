@@ -9,8 +9,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
 
 import { useTick } from "@/app/hook/useTick";
-import { onMuxEvent } from "@/app/store/mps";
-import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { useAccountEpisodes } from "@/app/store/account-availability";
@@ -203,7 +201,7 @@ export function createKanbanSection(props: SectionProps) {
     const defaultSlug = () => defaultSlugOf(model.everything());
     const selectedSlug = () => resolveBoard(boards(), wanted(), defaultSlug());
     const selectedInfo = () => infoOf(boards(), selectedSlug());
-    const stageCounts = useStageCounts(model, selectedSlug);
+    const stageCounts = useStageCounts(model, selectedSlug, () => props.visible);
     const episodes = useAccountEpisodes();
     const needsOn = createMemo(() => needsByBoard(model.everything(), episodes()));
     // An archived board is read-only: no new tasks.
@@ -247,23 +245,36 @@ export function createKanbanSection(props: SectionProps) {
     };
 }
 
-/** The counted strip's numbers, from srv's short counts answer: refetched when the board changes
- *  (its stamp moves) or the board shown changes. A failed read leaves the last counts (or none:
- *  the strip stays hidden until one lands). */
-function useStageCounts(model: KanbanModel, slug: () => string): Accessor<KanbanStageCounts | null> {
+/** The counted strip's numbers, from srv's short counts answer. Refetched when the followed board
+ *  changes (its stamp moves — already gated on visibility and coalesced by the shared follower, so
+ *  no second subscription of our own), when the board shown changes, and on a slow poll while
+ *  visible, which also bounds holder-state drift the queue event may not carry. Changing board
+ *  clears the counts at once, and an answer for another board is ignored, so a failed read never
+ *  leaves another board's numbers above this board's columns. */
+function useStageCounts(model: KanbanModel, slug: () => string, visible: () => boolean): Accessor<KanbanStageCounts | null> {
     const [counts, setCounts] = createSignal<KanbanStageCounts | null>(null);
-    const [changed, setChanged] = createSignal(0);
-    onMount(() => onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1)));
+    const [poked, setPoked] = createSignal(0);
+    let shownFor: string | null = null;
+    onMount(() => {
+        const iv = setInterval(() => {
+            if (visible()) setPoked((n) => n + 1);
+        }, 15_000);
+        onCleanup(() => clearInterval(iv));
+    });
     createEffect(() => {
         const board = slug();
         model.everything()?.stamp;
-        changed();
-        if (!board) return;
+        poked();
+        if (!visible() || !board) return;
+        if (shownFor !== board) {
+            shownFor = board;
+            setCounts(null);
+        }
         let live = true;
         void Promise.resolve()
             .then(() => RpcApi.KanbanStageCountsCommand(TabRpcClient, { board }))
             .then((res) => {
-                if (live) setCounts(res);
+                if (live && res.board === board) setCounts(res);
             })
             .catch(() => undefined);
         onCleanup(() => {

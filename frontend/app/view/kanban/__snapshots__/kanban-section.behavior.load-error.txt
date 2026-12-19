@@ -2,7 +2,6 @@ subscribe accountavailability
 subscribe workqueue:changed
 rpc KanbanList
 subscribe agents:changed
-subscribe workqueue:changed
 -- failed
 <div class="kanban-container">
 <div class="warden-manager-body kanban">
