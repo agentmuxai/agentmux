@@ -123,6 +123,10 @@
     align-items: center;
     gap: var(--space-2);
     font-size: var(--text-sm);
+
+    .ui-pill {
+        flex: none;
+    }
 }
 
 .history-entry-topic {
@@ -135,6 +139,7 @@
 .history-pass-tokens {
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
 }
 
 .history-entry-text {
