@@ -185,6 +185,7 @@ impl AcpStdoutReader {
             }
             let Some(sid) = inner.session_id.clone() else { return };
             inner.pending_prompt = Some(prompt);
+            inner.pending_failed_write = false;
             flush_held_prompt(
                 &block_id,
                 &rpc_id,

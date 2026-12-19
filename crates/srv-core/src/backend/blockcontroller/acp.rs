@@ -229,6 +229,11 @@ struct AcpInner {
     kill_tx: Option<tokio::sync::oneshot::Sender<bool>>,
     /// First user prompt, deferred until session/create completes.
     pending_prompt: Option<String>,
+    /// Whether `pending_prompt` holds a message whose send failed after a reservation was taken for it
+    /// (`write_prompt`): a resubmission of the same words is a retry of that message, and the queued copy
+    /// is dropped at the join instead of sent twice. Any other queued prompt is the person's own message,
+    /// and an identical later message is a second message, not a retry.
+    pending_failed_write: bool,
     /// The text of the last prompt sent (not `/compact`): what srv sends again when the provider says it is busy (`acp_busy`).
     last_prompt: Option<String>,
     /// A first prompt held for the person to accept the hosted model the harness runs instead of the local one asked
@@ -342,9 +347,10 @@ impl AcpInner {
     /// [`Self::joined_with_queue`] for a prompt about to be sent: the text is kept as the last prompt, for the turn to be sent
     /// again when the provider says it is busy (`acp_busy`).
     fn joined_to_send(&mut self, message: String) -> String {
-        // A retry of the message already queued (its first send was reported deferred, not sent) takes
-        // the queued copy as the text: joining would send the same words twice in one prompt.
-        if self.pending_prompt.as_deref() == Some(message.as_str()) {
+        // A retry of a message whose send failed and was queued (reported deferred, not sent) takes the
+        // queued copy as the text: joining would send the same words twice in one prompt. A prompt queued
+        // any other way is the person's own message; identical words then are a second message.
+        if self.pending_failed_write && self.pending_prompt.as_deref() == Some(message.as_str()) {
             self.pending_prompt = None;
         }
         let text = self.joined_with_queue(message);
@@ -354,8 +360,8 @@ impl AcpInner {
 
     fn peek_joined_with_queue(&self, message: &str) -> String {
         match self.pending_prompt.as_deref() {
-            // A retry of the message already queued goes as the one copy, not two.
-            Some(earlier) if earlier == message => earlier.to_string(),
+            // A retry of a failed-send message already queued goes as the one copy, not two.
+            Some(earlier) if self.pending_failed_write && earlier == message => earlier.to_string(),
             Some(earlier) => format!("{earlier}\n\n{message}"),
             None => message.to_string(),
         }
@@ -363,6 +369,9 @@ impl AcpInner {
 
     /// The queue, if any, followed by `message`, taken as one text.
     fn joined_with_queue(&mut self, message: String) -> String {
+        // Whatever was queued is being taken into a send or a new queueing now: it is no longer the
+        // untouched failed-send copy a retry may dedup against.
+        self.pending_failed_write = false;
         match self.pending_prompt.take() {
             Some(earlier) => format!("{earlier}\n\n{message}"),
             None => message,
@@ -446,6 +455,7 @@ impl AcpController {
                 stdin_tx: None,
                 kill_tx: None,
                 pending_prompt: None,
+                pending_failed_write: false,
                 last_prompt: None,
                 pending_model_choice: None,
                 announced_commands: None,
@@ -834,6 +844,7 @@ impl AcpController {
                             Some(queued) => format!("{message}\n\n{queued}"),
                             None => message,
                         });
+                        inner.pending_failed_write = true;
                         requeued = true;
                     }
                 }

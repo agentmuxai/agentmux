@@ -624,6 +624,7 @@ impl AcpStdoutReader {
                 } else {
                     // Refused (no credentials found): no session will open, as when `session/new` is refused.
                     inner.pending_prompt = None;
+                    inner.pending_failed_write = false;
                     inner.session_failed = true;
                     state.turn_ended_by_error = true;
                     None
@@ -643,6 +644,7 @@ impl AcpStdoutReader {
                 // version): no session will ever open.
                 inner.init_request_id = None;
                 inner.pending_prompt = None;
+                inner.pending_failed_write = false;
                 inner.session_failed = true;
                 state.turn_ended_by_error = true;
             }
@@ -650,6 +652,7 @@ impl AcpStdoutReader {
                 // session/new refused (pi: "Authentication
                 // required"): the queued prompt can't run.
                 inner.pending_prompt = None;
+                inner.pending_failed_write = false;
                 inner.session_failed = true;
                 state.turn_ended_by_error = true;
             }
@@ -1154,6 +1157,7 @@ fn flush_held_prompt(
     sid: &str,
 ) {
     let Some(prompt) = inner.pending_prompt.take() else { return };
+    inner.pending_failed_write = false;
     let reservation = match super::reserve_vertex_prompt(inner, block_id, &prompt) {
         Ok(reservation) => reservation,
         Err(error) => {

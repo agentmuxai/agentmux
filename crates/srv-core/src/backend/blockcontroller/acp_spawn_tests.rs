@@ -534,6 +534,22 @@ async fn a_vertex_prompt_that_cannot_be_written_is_queued_and_reported_deferred_
     assert_eq!(prompt_sent(&mut rx).1, "hello vertex");
 }
 
+/// The dedup above is only for a failed-send copy: a message queued the ordinary way (behind a turn)
+/// and a second, identical message sent after are two messages the person sent, and both go.
+#[tokio::test]
+async fn an_ordinary_queued_message_and_an_identical_later_one_both_go() {
+    let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+        inner.pending_prompt = Some("hi".into());
+    }
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hi".to_vec())).unwrap(), SendOutcome::Sent);
+    assert_eq!(prompt_sent(&mut rx).1, "hi\n\nhi", "neither copy is dropped as a retry");
+}
+
 /// The process is gone when the turn ends: the message stays queued for the next start, which sends it.
 #[tokio::test]
 async fn a_queued_message_stays_queued_when_the_process_is_gone_at_the_turns_end() {
