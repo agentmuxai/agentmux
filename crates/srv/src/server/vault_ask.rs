@@ -16,10 +16,6 @@ use crate::backend::vault::uses::{self, Ended, UseAnswer, UseRequest};
 use super::browser_vault_fill::Waiting;
 use super::AppState;
 
-/// How long past its own wait a caller waits, so srv's decision on silence
-/// always reaches it first.
-const GRACE: Duration = Duration::from_secs(5);
-
 /// The Activity action of a use that nobody answered and that went ahead.
 const ASKED: &str = "asked to use it";
 
@@ -62,7 +58,7 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     let mut waiting = Waiting::new(id, state.clone());
     super::vault_handlers::publish(state);
     let _asking = crate::backend::user_attention::Asking::start(&state.broker, &state.mstore, &attention_block, "vault", &headline);
-    let answer = match wait_for_answer(answer, wait + GRACE).await {
+    let answer = match wait_for_answer(answer, wait).await {
         AnswerWait::Answer(Some(a)) => Some(a),
         // The request was taken down without an answer: as a no.
         AnswerWait::Answer(None) => Some(UseAnswer::of(uses::Decision::Deny)),
