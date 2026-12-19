@@ -84,6 +84,7 @@ pub(super) async fn handle_service(
     State(state): State<AppState>,
     caller: Option<Extension<super::caller::Caller>>,
     credential: Option<Extension<super::window_credential::Credential>>,
+    mode: Option<Extension<super::dispatch_guard::Mode>>,
     body: axum::body::Bytes,
 ) -> Json<WebReturnType> {
     let call: WebCallType = match serde_json::from_slice(&body) {
@@ -96,7 +97,8 @@ pub(super) async fn handle_service(
         return Json(super::window_credential::handle_service(&call, credential));
     }
     // The service route is the window's: every other credential reaches the methods `channel_policy` lists for it.
-    if let Some(refusal) = super::channel_policy::refuse_service_call(credential, super::dispatch_guard::current_mode(), &call.service, &call.method) {
+    let mode = mode.map(|Extension(mode)| mode).unwrap_or_else(super::dispatch_guard::current_mode);
+    if let Some(refusal) = super::channel_policy::refuse_service_call(credential, mode, &call.service, &call.method) {
         let kind = match credential {
             Some(super::window_credential::Credential::Host) => "host",
             Some(super::window_credential::Credential::Client) => "client",
