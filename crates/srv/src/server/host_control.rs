@@ -371,7 +371,8 @@ pub(crate) struct Held {
 impl Held {
     /// Take a notice in. `None` when there was nothing to do (the same stop again, or a cancel with none held). A
     /// changed or cancelled stop ends what an agent asked of the one before: its answer is the timer's to give again.
-    fn take(&mut self, notice: Notice) -> Option<(Plan, u64)> {
+    fn take(&mut self, notice: Notice) -> Option<(Plan, u64, bool)> {
+        let cancelled_work = matches!((self.stop, notice), (Some(Stop { reason: Reason::Work { .. }, .. }), Notice::Clear));
         let what = plan(self.stop, notice);
         match what {
             Plan::Nothing => return None,
@@ -380,7 +381,7 @@ impl Held {
         }
         self.keep = None;
         self.generation += 1;
-        Some((what, self.generation))
+        Some((what, self.generation, cancelled_work))
     }
 
     /// An agent asks for the stop to be pushed back: only while one is pending, and by 1 to 240 minutes. srv records
@@ -464,7 +465,7 @@ pub(crate) async fn handle_notice(State(state): State<AppState>, Json(req): Json
 
 /// Hold the notice, show it, tell the agents, and remind them a minute before; or take it back.
 fn apply(state: &AppState, notice: Notice) {
-    let Some((what, generation)) = held().take(notice) else { return };
+    let Some((what, generation, cancelled_work)) = held().take(notice) else { return };
     match what {
         Plan::Announce(stop) => {
             tracing::info!(reason = stop.reason.id(), stop_at_ms = stop.at_ms, "the external host set a workspace stop");
@@ -483,7 +484,9 @@ fn apply(state: &AppState, notice: Notice) {
         Plan::Cancel => {
             tracing::info!("the external host cancelled the workspace stop");
             publish(state, &WorkspaceStopView { status: "cleared", stop_at_ms: 0, idle_minutes: 0, reason_id: String::new(), reason: String::new() });
-            tell_agents(state, CANCEL_NOTE);
+            if !cancelled_work {
+                tell_agents(state, CANCEL_NOTE);
+            }
         }
         Plan::Nothing => {}
     }

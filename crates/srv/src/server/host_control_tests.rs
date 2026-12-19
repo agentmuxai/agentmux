@@ -203,6 +203,10 @@ fn a_work_hold_replaces_and_clears_like_a_stop_without_a_second_same_value_annou
     assert_eq!(plan(Some(work), Notice::Set(work)), Plan::Nothing);
     assert_eq!(plan(Some(work), Notice::Set(stop)), Plan::Announce(stop));
     assert_eq!(plan(Some(work), Notice::Clear), Plan::Cancel);
+    let mut held = Held::default();
+    held.take(Notice::Set(work));
+    let (_, _, cancelled_work) = held.take(Notice::Clear).expect("work hold to clear");
+    assert!(cancelled_work);
 }
 
 #[test]
@@ -299,12 +303,14 @@ fn a_new_or_cancelled_stop_ends_what_was_asked_of_the_one_before_and_the_same_no
     held.ask_keep_running(30, "agent:a", NOW as u64).unwrap();
     assert!(held.take(Notice::Set(a)).is_none(), "the same notice again");
     assert!(held.keep.is_some(), "and what was asked stands");
-    let (plan, generation) = held.take(Notice::Set(stop_at(40, Reason::Person))).expect("a moved stop");
+    let (plan, generation, cancelled_work) = held.take(Notice::Set(stop_at(40, Reason::Person))).expect("a moved stop");
     assert_eq!(plan, Plan::Announce(stop_at(40, Reason::Person)));
+    assert!(!cancelled_work);
     assert_eq!(held.keep, None, "the timer answered with a new stop");
     held.ask_keep_running(15, "agent:a", NOW as u64).unwrap();
-    let (cancelled, later) = held.take(Notice::Clear).expect("a stop to cancel");
+    let (cancelled, later, cancelled_work) = held.take(Notice::Clear).expect("a stop to cancel");
     assert_eq!(cancelled, Plan::Cancel);
+    assert!(!cancelled_work);
     assert!(later > generation, "a reminder task for the old stop sees it is no longer current");
     assert_eq!(held.stop, None);
     assert_eq!(held.keep, None);
