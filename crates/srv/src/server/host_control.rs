@@ -218,6 +218,7 @@ pub(crate) async fn handle_shutdown(State(state): State<AppState>, Json(req): Js
 pub(crate) enum Reason {
     Person,
     Timer { idle_minutes: u32 },
+    Work { idle_minutes: u32 },
     Credit,
     Cap,
 }
@@ -227,6 +228,7 @@ impl Reason {
         match self {
             Reason::Person => "person",
             Reason::Timer { .. } => "timer",
+            Reason::Work { .. } => "work",
             Reason::Credit => "credit",
             Reason::Cap => "cap",
         }
@@ -237,6 +239,9 @@ impl Reason {
         match self {
             Reason::Person => "you asked".to_string(),
             Reason::Timer { idle_minutes } => format!("nothing has happened for {idle_minutes} minutes"),
+            Reason::Work { idle_minutes } => format!(
+                "Work is still running, so this workspace is staying up. It will stop {idle_minutes} minutes after the work ends, or after 4 hours of the same work."
+            ),
             Reason::Credit => "your credit ran out".to_string(),
             Reason::Cap => "a daily cap was reached".to_string(),
         }
@@ -258,8 +263,17 @@ pub(crate) enum Notice {
 }
 
 /// The notice in a request, or why it is refused. A stop needs both a time and a reason id; neither cancels.
-/// `idleMinutes` goes with `timer` and with nothing else.
+/// A work hold has no stop time; `idleMinutes` goes with `timer` and `work`.
 pub(crate) fn parse_notice(stop_at: Option<u64>, reason: Option<&str>, idle_minutes: Option<u32>, now_ms: u64) -> Result<Notice, &'static str> {
+    if reason == Some("work") {
+        if stop_at.is_some() {
+            return Err("a hold has no stop time");
+        }
+        return match idle_minutes {
+            Some(m) if (1..=1440).contains(&m) => Ok(Notice::Set(Stop { at_ms: 0, reason: Reason::Work { idle_minutes: m } })),
+            _ => Err("a work hold needs idleMinutes between 1 and 1440"),
+        };
+    }
     let (Some(at_ms), Some(reason)) = (stop_at, reason) else {
         return match (stop_at, reason, idle_minutes) {
             (None, None, None) => Ok(Notice::Clear),
@@ -272,11 +286,11 @@ pub(crate) fn parse_notice(stop_at: Option<u64>, reason: Option<&str>, idle_minu
     let reason = match (reason, idle_minutes) {
         ("timer", Some(m)) if (1..=1440).contains(&m) => Reason::Timer { idle_minutes: m },
         ("timer", _) => return Err("a timer stop needs idleMinutes between 1 and 1440"),
-        (_, Some(_)) => return Err("idleMinutes goes only with a timer stop"),
+        (_, Some(_)) => return Err("idleMinutes goes only with a timer stop or work hold"),
         ("person", None) => Reason::Person,
         ("credit", None) => Reason::Credit,
         ("cap", None) => Reason::Cap,
-        _ => return Err("the reason is not one of person, timer, credit, cap"),
+        _ => return Err("the reason is not one of person, timer, credit, cap, work"),
     };
     Ok(Notice::Set(Stop { at_ms, reason }))
 }
@@ -454,13 +468,21 @@ fn apply(state: &AppState, notice: Notice) {
     match what {
         Plan::Announce(stop) => {
             tracing::info!(reason = stop.reason.id(), stop_at_ms = stop.at_ms, "the external host set a workspace stop");
-            publish(state, &WorkspaceStopView { status: "pending", stop_at_ms: stop.at_ms as i64, reason_id: stop.reason.id().to_string(), reason: stop.reason.phrase() });
-            tell_agents(state, &stop_note(stop));
-            remind_later(state.clone(), stop, generation);
+            publish(state, &WorkspaceStopView {
+                status: "pending",
+                stop_at_ms: stop.at_ms as i64,
+                idle_minutes: match stop.reason { Reason::Timer { idle_minutes } | Reason::Work { idle_minutes } => idle_minutes, _ => 0 },
+                reason_id: stop.reason.id().to_string(),
+                reason: stop.reason.phrase(),
+            });
+            if !matches!(stop.reason, Reason::Work { .. }) {
+                tell_agents(state, &stop_note(stop));
+                remind_later(state.clone(), stop, generation);
+            }
         }
         Plan::Cancel => {
             tracing::info!("the external host cancelled the workspace stop");
-            publish(state, &WorkspaceStopView { status: "cleared", stop_at_ms: 0, reason_id: String::new(), reason: String::new() });
+            publish(state, &WorkspaceStopView { status: "cleared", stop_at_ms: 0, idle_minutes: 0, reason_id: String::new(), reason: String::new() });
             tell_agents(state, CANCEL_NOTE);
         }
         Plan::Nothing => {}

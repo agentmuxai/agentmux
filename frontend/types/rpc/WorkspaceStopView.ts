@@ -9,7 +9,11 @@ export type WorkspaceStopView = { status: "pending" | "cleared",
  */
 stop_at_ms: number, 
 /**
- * `person`, `timer`, `credit` or `cap`; empty when `cleared`.
+ * The idle timer length in minutes for `timer` and `work`; 0 otherwise.
+ */
+idle_minutes: number, 
+/**
+ * `person`, `timer`, `work`, `credit` or `cap`; empty when `cleared`.
  */
 reason_id: string, 
 /**

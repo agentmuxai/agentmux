@@ -122,7 +122,7 @@ fn parse(stop_at: Option<u64>, reason: Option<&str>, idle: Option<u32>) -> Resul
 }
 
 #[test]
-fn a_stop_names_one_of_four_reason_ids_and_only_a_timer_carries_minutes() {
+fn a_stop_names_one_of_five_reason_ids_and_work_has_no_stop_time() {
     assert_eq!(parse(ms(10), Some("person"), None), Ok(Notice::Set(Stop { at_ms: (NOW + 10 * MIN) as u64, reason: Reason::Person })));
     assert_eq!(parse(ms(10), Some("credit"), None).map(|n| matches!(n, Notice::Set(s) if s.reason == Reason::Credit)), Ok(true));
     assert_eq!(parse(ms(10), Some("cap"), None).map(|n| matches!(n, Notice::Set(s) if s.reason == Reason::Cap)), Ok(true));
@@ -134,6 +134,12 @@ fn a_stop_names_one_of_four_reason_ids_and_only_a_timer_carries_minutes() {
     assert!(parse(ms(10), Some("timer"), Some(0)).is_err());
     assert!(parse(ms(10), Some("timer"), Some(1441)).is_err());
     assert!(parse(ms(10), Some("person"), Some(50)).is_err(), "minutes go only with a timer");
+    assert_eq!(
+        parse(None, Some("work"), Some(50)),
+        Ok(Notice::Set(Stop { at_ms: 0, reason: Reason::Work { idle_minutes: 50 } }))
+    );
+    assert!(parse(ms(10), Some("work"), Some(50)).is_err());
+    assert!(parse(None, Some("work"), None).is_err());
 }
 
 #[test]
@@ -166,6 +172,10 @@ fn the_phrases_are_fixed_and_the_note_names_the_time() {
     assert_eq!(Reason::Timer { idle_minutes: 50 }.phrase(), "nothing has happened for 50 minutes");
     assert_eq!(Reason::Credit.phrase(), "your credit ran out");
     assert_eq!(Reason::Cap.phrase(), "a daily cap was reached");
+    assert_eq!(
+        Reason::Work { idle_minutes: 50 }.phrase(),
+        "Work is still running, so this workspace is staying up. It will stop 50 minutes after the work ends, or after 4 hours of the same work."
+    );
     // 1_800_000_000 s is 08:00:00 UTC; eight hours on is 16:00.
     let stop = Stop { at_ms: 1_800_000_000_000 + 8 * 60 * 60 * 1000, reason: Reason::Timer { idle_minutes: 50 } };
     assert_eq!(clock(stop.at_ms), "16:00 UTC");
@@ -186,13 +196,23 @@ fn a_repeated_notice_says_nothing_again_a_changed_one_does_and_a_cancel_needs_a_
 }
 
 #[test]
+fn a_work_hold_replaces_and_clears_like_a_stop_without_a_second_same_value_announcement() {
+    let work = Stop { at_ms: 0, reason: Reason::Work { idle_minutes: 50 } };
+    let stop = stop_at(10, Reason::Person);
+    assert_eq!(plan(None, Notice::Set(work)), Plan::Announce(work));
+    assert_eq!(plan(Some(work), Notice::Set(work)), Plan::Nothing);
+    assert_eq!(plan(Some(work), Notice::Set(stop)), Plan::Announce(stop));
+    assert_eq!(plan(Some(work), Notice::Clear), Plan::Cancel);
+}
+
+#[test]
 fn the_event_a_page_reads_has_this_shape() {
-    let pending = WorkspaceStopView { status: "pending", stop_at_ms: 1_800_000_600_000, reason_id: "timer".into(), reason: "nothing has happened for 50 minutes".into() };
+    let pending = WorkspaceStopView { status: "pending", stop_at_ms: 1_800_000_600_000, idle_minutes: 50, reason_id: "timer".into(), reason: "nothing has happened for 50 minutes".into() };
     assert_eq!(
         serde_json::to_value(&pending).unwrap(),
-        json!({ "status": "pending", "stop_at_ms": 1_800_000_600_000i64, "reason_id": "timer", "reason": "nothing has happened for 50 minutes" })
+        json!({ "status": "pending", "stop_at_ms": 1_800_000_600_000i64, "idle_minutes": 50, "reason_id": "timer", "reason": "nothing has happened for 50 minutes" })
     );
-    let cleared = WorkspaceStopView { status: "cleared", stop_at_ms: 0, reason_id: String::new(), reason: String::new() };
+    let cleared = WorkspaceStopView { status: "cleared", stop_at_ms: 0, idle_minutes: 0, reason_id: String::new(), reason: String::new() };
     assert_eq!(serde_json::to_value(&cleared).unwrap()["status"], "cleared");
 }
 
