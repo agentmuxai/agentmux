@@ -33,7 +33,7 @@ pub mod spend;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::backend::storage::store::Store;
 use account::{ServiceAccount, TOKEN_URI};
@@ -45,6 +45,16 @@ const REFUSAL_NOTE_SECONDS: i64 = 900;
 
 /// The variable a person writes the entry in.
 pub const ENTRY_VAR: &str = "AGY_VERTEX_CREDENTIALS_ENTRY";
+pub const SETTING_PROJECT: &str = "agy:vertex:project";
+pub const SETTING_BILLING_OWNER: &str = "agy:vertex:billing_owner";
+pub const SETTING_OWNER_CONFIRMED: &str = "agy:vertex:owner_confirmed";
+pub const SETTING_CONFIRMED_PROJECT: &str = "agy:vertex:confirmed_project";
+
+static CONFIG: OnceLock<Arc<crate::backend::wconfig::ConfigState>> = OnceLock::new();
+
+pub fn install_config(config: Arc<crate::backend::wconfig::ConfigState>) {
+    let _ = CONFIG.set(config);
+}
 
 /// Keys another route runs on: one of them next to a Vertex service account is two routes, and the launch asks for one.
 const OTHER_ROUTES: &[&str] = &["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CLOUD_API_KEY"];
@@ -62,6 +72,7 @@ pub fn at_launch(
     let Some(entry) = wanted(provider, env)? else { return Ok(None) };
     let (account, who) = account_of(&entry, block_id, env, mstore, identity_store.as_deref()).map_err(|why| not_started(&why))?;
     let (project, email) = (account.project_id.clone(), account.client_email.clone());
+    publish_account_details(&project, &email);
     let store = identity_store.ok_or_else(|| not_started("there is no Vault to read it from"))?;
     let (audit, gate) = (recorder(store.clone(), entry.clone(), who.slug), grant_gate(store, entry, who.id));
     let minter = server::Minter::new(account, TOKEN_URI, audit, gate, &format!("agy-vertex:{block_id}"));
@@ -71,6 +82,19 @@ pub fn at_launch(
     point_env(env, &project, &file);
     tracing::info!(block_id, account = %email, "agy: Vertex tokens are served to this agent from a Vault service account key");
     Ok(Some(running))
+}
+
+fn publish_account_details(project: &str, owner: &str) {
+    let Some(config) = CONFIG.get() else { return };
+    let mut settings = config.get_settings();
+    let project_changed = settings.extra.get(SETTING_PROJECT).and_then(serde_json::Value::as_str) != Some(project);
+    settings.extra.insert(SETTING_PROJECT.to_string(), serde_json::json!(project));
+    settings.extra.insert(SETTING_BILLING_OWNER.to_string(), serde_json::json!(owner));
+    if project_changed {
+        settings.extra.insert(SETTING_OWNER_CONFIRMED.to_string(), serde_json::Value::Bool(false));
+        settings.extra.remove(SETTING_CONFIRMED_PROJECT);
+    }
+    config.update_settings(settings);
 }
 
 fn not_started(why: &str) -> String {

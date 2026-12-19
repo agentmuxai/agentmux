@@ -223,6 +223,7 @@ describe("AdvancedSection, pinned", () => {
     });
 
     it("writes the Vertex monthly cap and records the owner confirmation", async () => {
+        setSettings({ "agy:vertex:project": "project-1", "agy:vertex:billing_owner": "owner@example.com" });
         mount();
         await flush();
         trigger("agy_vertex_spend", 275);
@@ -231,7 +232,7 @@ describe("AdvancedSection, pinned", () => {
         expect(T).toContain('set agy:vertex:monthly_cap_usd 275');
         expect(T).toContain('set agy:vertex:owner_confirmed false');
         expect(T).toContain('set agy:vertex:owner_confirmed true');
-        expect(T).toContain('set agy:vertex:confirmed_project "No Vertex project connected"');
+        expect(T).toContain('set agy:vertex:confirmed_project "project-1"');
     });
 
     it("writes the model settings on blur, and clears one that is left empty", async () => {

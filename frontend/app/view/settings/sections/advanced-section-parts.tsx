@@ -143,7 +143,6 @@ function BedrockRouteSettings(): JSX.Element {
                         }}
                     />
                 }
-
             />
             <SettingRow
                 id={ADVANCED_SETTINGS.bedrockProfile.id}
@@ -174,12 +173,13 @@ function AgyVertexSpendSettings(): JSX.Element {
     };
     const project = () => {
         const value = s()[AGY_VERTEX_PROJECT];
-        return typeof value === "string" && value.trim() ? value.trim() : t("settings.advanced.agyVertexSpend.notConnected");
+        return typeof value === "string" && value.trim() ? value.trim() : undefined;
     };
     const owner = () => {
         const value = s()[AGY_VERTEX_OWNER];
         return typeof value === "string" && value.trim() ? value.trim() : t("settings.advanced.agyVertexSpend.ownerUnknown");
     };
+    const confirmed = () => s()[AGY_VERTEX_CONFIRMED] === true && s()[AGY_VERTEX_CONFIRMED_PROJECT] === project();
     return (
         <>
             <SectionHeader label={t("settings.advanced.agyVertexSpend.group")} />
@@ -191,7 +191,7 @@ function AgyVertexSpendSettings(): JSX.Element {
                     <div>
                         <div>
                             <strong>{t("settings.advanced.agyVertexSpend.project")}</strong>
-                            <span>{project()}</span>
+                            <span>{project() ?? t("settings.advanced.agyVertexSpend.notConnected")}</span>
                         </div>
                         <div>
                             <strong>{t("settings.advanced.agyVertexSpend.owner")}</strong>
@@ -212,12 +212,15 @@ function AgyVertexSpendSettings(): JSX.Element {
                         />
                         <div>{t("settings.advanced.agyVertexSpend.monthReset")}</div>
                         <Show
-                            when={s()[AGY_VERTEX_CONFIRMED] === true}
+                            when={confirmed()}
                             fallback={
                                 <Button
+                                    disabled={!project()}
                                     onClick={() => {
+                                        const connectedProject = project();
+                                        if (!connectedProject) return;
                                         set(AGY_VERTEX_CONFIRMED, true);
-                                        set(AGY_VERTEX_CONFIRMED_PROJECT, project());
+                                        set(AGY_VERTEX_CONFIRMED_PROJECT, connectedProject);
                                     }}
                                 >
                                     {t("settings.advanced.agyVertexSpend.confirm")}
