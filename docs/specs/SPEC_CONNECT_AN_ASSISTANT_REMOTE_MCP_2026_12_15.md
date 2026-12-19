@@ -1,6 +1,7 @@
 # SPEC: Connect an assistant: one remote MCP endpoint and one flow for any assistant a person uses (Claude Duet first), with Kanban tasks and dream passes
 
 **Status:** active, approved 2026-12-15 (spec task #50305). Build #50306: steps 1 to 3 are on main (the Kanban, memory read, status line, messages to the leader, and a scan of everything sent to a vendor); step 4 is under way (limits, the pause for abuse, connection tokens, and the desktop command that makes a token connection); step 5 (dreams) remains.
+**Endpoint address (2026-12-16):** the connector is served under its own name, `https://mcp.agentmux.ai/api/assistant/mcp` (staging: `https://mcp.staging.agentmux.ai/api/assistant/mcp`), with its sign-in and consent pages and its OAuth documents on the same host. `muxbus.*` stays for AgentMux's own channels (the desktop's calls, jekts); it is not renamed and has no compatibility front. The desktop shows the `mcp.*` address in Connectors, Assistants.
 **Author:** Loap@narko.
 **Scope:** a reusable facility: any person can connect their own assistant (a vendor-hosted agent or chat app) to their
 AgentMux so it can pick up their Kanban tasks, read a narrow slice of memory, message its leader and, optionally,
