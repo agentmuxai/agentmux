@@ -99,17 +99,25 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
             if let Some(folder) = made_folder {
                 let _ = std::fs::remove_dir_all(folder);
             }
-            let cleanup = if key_written {
-                key_to_keep.and_then(|(key_id, _)| secrets.dest_delete(key_id).err())
-            } else {
-                None
-            };
+            let cleanup = cleanup_written_key(secrets, key_to_keep, key_written);
             let message = match cleanup {
                 Some(cleanup) => format!("{e}; removing its copied key also failed: {cleanup}"),
                 None => e,
             };
             report.connections_unreadable.push(format!("{label} ({message})"));
         }
+    }
+}
+
+pub(super) fn cleanup_written_key(
+    secrets: &dyn Secrets,
+    key_to_keep: Option<(&str, zeroize::Zeroizing<String>)>,
+    key_written: bool,
+) -> Option<String> {
+    if key_written {
+        key_to_keep.and_then(|(key_id, _)| secrets.dest_delete(key_id).err())
+    } else {
+        None
     }
 }
 

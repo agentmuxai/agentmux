@@ -38,11 +38,16 @@ fn key(n: u8) -> Key {
 struct Fake {
     source: BTreeMap<String, String>,
     put: RefCell<BTreeMap<String, String>>,
+    delete_error: bool,
 }
 
 impl Fake {
     fn new(source: &[(&str, &str)]) -> Self {
-        Self { source: source.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), put: RefCell::default() }
+        Self {
+            source: source.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            put: RefCell::default(),
+            delete_error: false,
+        }
     }
 }
 
@@ -57,6 +62,9 @@ impl Secrets for Fake {
         Ok(new)
     }
     fn dest_delete(&self, id: &str) -> Result<(), String> {
+        if self.delete_error {
+            return Err("delete failed".into());
+        }
         self.put.borrow_mut().remove(id);
         Ok(())
     }
@@ -66,6 +74,35 @@ impl Secrets for Fake {
     fn dest_vault_key(&self) -> Result<Key, String> {
         Ok(key(2))
     }
+}
+
+#[test]
+fn a_failed_savepoint_release_rolls_back_the_row() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection.execute("CREATE TABLE copied (id TEXT PRIMARY KEY)", []).unwrap();
+    connection.execute_batch("BEGIN").unwrap();
+    let result = super::rows::atomically(&connection, || {
+        connection.execute("INSERT INTO copied (id) VALUES ('a1')", []).unwrap();
+        connection.execute_batch("RELEASE channel_import_row").unwrap();
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM copied"), 0);
+}
+
+#[test]
+fn copied_key_cleanup_only_removes_a_key_this_import_wrote() {
+    let secrets = Fake::new(&[]);
+    secrets.put.borrow_mut().insert("a1".into(), "secret".into());
+    assert!(accounts::cleanup_written_key(&secrets, Some(("a1", Zeroizing::new("secret".into()))), false).is_none());
+    assert_eq!(secrets.put.borrow().get("a1").map(String::as_str), Some("secret"));
+
+    assert!(accounts::cleanup_written_key(&secrets, Some(("a1", Zeroizing::new("secret".into()))), true).is_none());
+    assert!(secrets.put.borrow().get("a1").is_none());
+
+    let failing = Fake { delete_error: true, ..Fake::new(&[]) };
+    let error = accounts::cleanup_written_key(&failing, Some(("a1", Zeroizing::new("secret".into()))), true);
+    assert_eq!(error.as_deref(), Some("delete failed"));
 }
 
 fn plan<'a>(src: &'a Side, dst: &'a Side) -> Plan<'a> {
