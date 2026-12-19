@@ -55,8 +55,10 @@ const MAX_LEASE_SECS: u64 = 6 * 60;
 const REVOKE_WINDOW_SECS: u64 = 60;
 /// The largest service request body a host may sign and srv will admit.
 pub(crate) const SERVICE_BODY_MAX: usize = 64 * 1024;
+/// The maximum number of distinct service-call proofs retained in the replay window.
 const SERVICE_NONCE_MAX: usize = 4096;
-const SERVICE_NONCE_TTL_SECS: u64 = 120;
+/// Proofs may be dated 60 seconds ahead and remain valid for 60 seconds after that.
+const SERVICE_NONCE_TTL_SECS: u64 = 2 * REVOKE_WINDOW_SECS;
 
 /// Why a call was refused: the status and a line for the host.
 pub(crate) type Refusal = (StatusCode, &'static str);
@@ -277,7 +279,6 @@ impl Host {
         if req.v != 1 || !conn_ok(&req.conn) || !workspace_ok(&req.workspace) {
             return Err((StatusCode::BAD_REQUEST, "a field is not valid"));
         }
-
         if req.workspace != self.workspace {
             return Err((StatusCode::FORBIDDEN, "signed for another workspace"));
         }

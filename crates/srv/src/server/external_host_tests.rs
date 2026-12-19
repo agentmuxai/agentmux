@@ -99,7 +99,7 @@ fn attest_req(key: &SigningKey, conn: &str, nonce: &str, person: &str, valid_unt
     }
 }
 
-fn status(r: Result<String, Refusal>) -> u16 {
+fn status<T: std::fmt::Debug>(r: Result<T, Refusal>) -> u16 {
     r.expect_err("it was refused").0.as_u16()
 }
 

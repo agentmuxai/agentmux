@@ -120,8 +120,10 @@ pub(super) async fn auth_middleware(
                 return refusal;
             }
             let external_host = request_external_host(&req);
-            if req.uri().path() == super::window_credential::SERVICE_ROUTE && request_mode(&req).external_host && external_host.is_some() {
-                return admit_external_service_call(req, next, external_host.unwrap()).await;
+            if req.uri().path() == super::window_credential::SERVICE_ROUTE && request_mode(&req).external_host {
+                if let Some(external_host) = external_host {
+                    return admit_external_service_call(req, next, external_host).await;
+                }
             }
             // Identity M4a: `caller_middleware` derives a `Caller` only for a
             // request marked as full-key authenticated — never by default.
