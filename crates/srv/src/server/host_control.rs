@@ -390,7 +390,7 @@ impl Held {
         if !(1..=MAX_KEEP_MINUTES).contains(&minutes) {
             return Err(KeepRefusal::Minutes);
         }
-        if self.stop.is_none() {
+        if self.stop.is_none() || self.stop.is_some_and(|s| matches!(s.reason, Reason::Work { .. })) {
             return Err(KeepRefusal::NoStop);
         }
         let keep = KeepRunning { minutes, by: by.to_string(), at_ms };

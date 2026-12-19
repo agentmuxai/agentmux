@@ -284,6 +284,13 @@ fn an_agent_may_put_a_pending_stop_back_by_one_to_two_hundred_forty_minutes_and_
     for bad in [0, 241, u32::MAX] {
         assert_eq!(held.ask_keep_running(bad, "agent:a", NOW as u64), Err(KeepRefusal::Minutes), "{bad}");
     }
+
+    #[test]
+    fn an_agent_cannot_put_back_a_work_hold() {
+        let mut held = Held::default();
+        held.take(Notice::Set(Stop { at_ms: 0, reason: Reason::Work { idle_minutes: 50 } }));
+        assert_eq!(held.ask_keep_running(30, "agent:a", NOW as u64), Err(KeepRefusal::NoStop));
+    }
 }
 
 #[test]

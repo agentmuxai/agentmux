@@ -46,16 +46,11 @@ const WorkspaceStopStatus = (): JSX.Element => {
         <Show when={workspaceStop()}>
             {(stop) => {
                 const tip = () => t("workspaceStop.tip", { time: clockTime(stop().stopAtMs), reason: stop().reason });
-                if (stop().work) {
-                    return (
-                        <div class="status-bar-item" data-tip={stop().reason} aria-label={stop().reason}>
-                            <i class="fa-solid fa-hourglass-half status-icon" />
-                            <span>{stop().reason}</span>
-                        </div>
-                    );
-                }
                 return (
-                    <>
+                    <Show
+                        when={stop().work}
+                        fallback={
+                            <>
                         <StatusChip
                             ref={(el) => {
                                 chip = el;
@@ -107,7 +102,14 @@ const WorkspaceStopStatus = (): JSX.Element => {
                                 </div>
                             </AnchoredPopover>
                         </Show>
-                    </>
+                            </>
+                        }
+                    >
+                        <div class="status-bar-item" data-tip={stop().reason} aria-label={stop().reason}>
+                            <i class="fa-solid fa-hourglass-half status-icon" />
+                            <span>{stop().reason}</span>
+                        </div>
+                    </Show>
                 );
             }}
         </Show>
