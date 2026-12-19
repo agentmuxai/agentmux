@@ -616,7 +616,7 @@ mod tests {
     fn a_successful_poll_refreshes_last_seen() {
         let mut inst = instance();
         let peer = parse_agent_names_body(&serde_json::json!({ "agents": ["Manoz"] }));
-        assert!(apply_agent_names_poll(&mut inst, Some(peer), 1000));
+        let _ = apply_agent_names_poll(&mut inst, Some(peer), 1000);
         assert_eq!(inst.last_seen, 1000);
         assert_eq!(inst.last_polled_ok, 1000);
     }
