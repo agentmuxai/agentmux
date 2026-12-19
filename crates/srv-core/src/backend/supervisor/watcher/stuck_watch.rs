@@ -421,6 +421,7 @@ mod tests {
         let mut ladders = locked(&m.ladders);
         let ladder = ladders.get_mut("b").unwrap();
         assert!(matches!(stuck::step(ladder, 1_000, &reading, &th, 30_000), Step::Flag(_)), "the same hung turn is flagged again");
+        drop(ladders);
         // An abandoned look for an earlier turn never clears the turn running now.
         m.unflag("b", 999);
         assert!(locked(&m.ladders).get("b").unwrap().flagged);
