@@ -717,6 +717,10 @@ impl CheckCliAuthResult {
 pub struct EnsureProviderAuthDirReq {
     /// Provider id or alias (e.g. "claude").
     pub provider_id: String,
+    /// The agent the folder is for. One that signs in where Omarchy does gets an empty path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_id: Option<String>,
 }
 
 /// Result of `provider.ensureauthdir`.
