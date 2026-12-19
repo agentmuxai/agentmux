@@ -27,7 +27,7 @@ fn open_clipboard_retry() -> bool {
     // Another app briefly holding the clipboard open is routine (clipboard
     // managers, screenshot tools); one failed open must not fail the read.
     for _ in 0..20 {
-        if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+        if OpenClipboard(std::ptr::null_mut()) != 0 {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
