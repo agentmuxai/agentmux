@@ -11,10 +11,10 @@
 //! arguments, and answers 404 when no host is registered, so a desktop or a plain headless srv has none of
 //! these routes.
 //!
-//! - `POST /api/v1/host/activity`: `{ busy, agentsWorking, lastOutputAt, keepRunning }`; `keepRunning` is the last
-//!   thing an agent asked for (`app_api::workspace_stop`), for the host to honour or not. A turn counts only while its pane
-//!   has written output in the last ten minutes (`ACTIVE_WINDOW_MS`), so a hung turn cannot keep a workspace
-//!   up for ever; a pane process that wrote that recently counts as busy too.
+//! - `POST /api/v1/host/activity`: `{ busy, agentsWorking, lastOutputAt, holdCeilingMs, heldBy, keepRunning }`;
+//!   `keepRunning` is the last thing an agent asked for (`app_api::workspace_stop`), for the host to honour or not.
+//!   Recent output, an in-flight turn, and a running command count as busy; silent work is bounded by the
+//!   four-hour ceiling so a stuck pane cannot keep a workspace up for ever.
 //! - `POST /api/v1/host/shutdown`: srv's own graceful teardown (the one SIGTERM runs: interrupt turns, save
 //!   final state) and the answer when it is done, within the deadline given.
 //! - `POST /api/v1/host/notice`: the stop time and why, as the fixed reason ids `person`, `timer`, `credit`
@@ -36,8 +36,10 @@ use super::AppState;
 use crate::backend::blockcontroller::{get_all_controllers, shell::ShellController, STATUS_RUNNING};
 use crate::backend::shutdown_events::WorkspaceStopView;
 
-/// A turn or a pane process counts as working only if it wrote output this recently.
+/// A turn or a pane process with recent output counts as working for this long.
 pub(crate) const ACTIVE_WINDOW_MS: i64 = 10 * 60 * 1000;
+/// The maximum age of silent work that may keep an external workspace alive.
+pub(crate) const HOLD_CEILING_MS: i64 = 4 * 60 * 60 * 1000;
 /// The longest graceful shutdown a caller may ask for.
 const MAX_DEADLINE_SECS: u64 = 120;
 /// The furthest ahead a stop may be set.
@@ -62,24 +64,59 @@ fn refused((status, error): Refusal) -> Response {
 pub(crate) struct Seen {
     pub turn_active: bool,
     pub last_output_ms: Option<i64>,
+    pub turn_started_ms: Option<i64>,
+    pub command_started_ms: Option<i64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Activity {
     pub busy: bool,
     pub agents_working: usize,
     pub last_output_at: Option<i64>,
+    pub held_by: Vec<&'static str>,
 }
 
-/// The workspace's activity from its running panes. A turn that has been silent for `ACTIVE_WINDOW_MS` is not
-/// working (the guard against a stuck turn); a pane that wrote output within it is busy even with no turn.
+/// The workspace's activity from its running panes. Recent output keeps a pane busy for `ACTIVE_WINDOW_MS`.
+/// An in-flight turn with no output yet and a running command are held for `HOLD_CEILING_MS`, measured from
+/// the later of their start and last output. An in-flight turn whose output went stale still observes the
+/// existing ten-minute stuck-turn guard.
 pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
     let recent = |s: &Seen| s.last_output_ms.is_some_and(|t| now_ms - t <= ACTIVE_WINDOW_MS);
-    let agents_working = running.iter().filter(|s| s.turn_active && recent(s)).count();
+    let within_ceiling = |started: Option<i64>, last_output: Option<i64>| {
+        started
+            .into_iter()
+            .chain(last_output)
+            .max()
+            .is_some_and(|t| now_ms.saturating_sub(t) <= HOLD_CEILING_MS)
+    };
+    let turn_counts = |s: &Seen| {
+        s.turn_active
+            && (recent(s)
+                || s.turn_started_ms.is_some_and(|started| {
+                    now_ms.saturating_sub(started) <= HOLD_CEILING_MS
+                        && s.last_output_ms.is_none_or(|output| output < started)
+                }))
+    };
+    let command_counts = |s: &Seen| {
+        s.command_started_ms.is_some()
+            && within_ceiling(s.command_started_ms, s.last_output_ms)
+    };
+    let agents_working = running.iter().filter(|s| turn_counts(s)).count();
+    let mut held_by = Vec::new();
+    if running.iter().any(turn_counts) {
+        held_by.push("turn");
+    }
+    if running.iter().any(command_counts) {
+        held_by.push("command");
+    }
+    if running.iter().any(recent) {
+        held_by.push("recent output");
+    }
     Activity {
-        busy: agents_working > 0 || running.iter().any(recent),
+        busy: !held_by.is_empty(),
         agents_working,
         last_output_at: running.iter().filter_map(|s| s.last_output_ms).max(),
+        held_by,
     }
 }
 
@@ -95,7 +132,13 @@ fn running_panes(now_ms: i64) -> Vec<Seen> {
                 Some(shell) => shell.last_output_secs_ago().map(|secs| now_ms - secs as i64 * 1000),
                 None => ctrl.last_output_ms(),
             };
-            Some(Seen { turn_active: status.turn_active, last_output_ms })
+            let turn_started_ms = ctrl
+                .turn_tracker()
+                .and_then(|tracker| tracker.pass_started_ms());
+            let command_started_ms = (ctrl.controller_type() == crate::backend::blockcontroller::BLOCK_CONTROLLER_CMD)
+                .then_some(status.spawn_ts_ms)
+                .flatten();
+            Some(Seen { turn_active: status.turn_active, last_output_ms, turn_started_ms, command_started_ms })
         })
         .collect()
 }
@@ -121,7 +164,15 @@ pub(crate) async fn handle_activity(Json(req): Json<ActivityRequest>) -> Respons
     let now = current_ms() as i64;
     let a = summarize(&running_panes(now), now);
     let keep = current().1.map(|k| json!({ "minutes": k.minutes, "by": k.by, "atMs": k.at_ms }));
-    Json(json!({ "ok": true, "busy": a.busy, "agentsWorking": a.agents_working, "lastOutputAt": a.last_output_at, "keepRunning": keep })).into_response()
+    Json(json!({
+        "ok": true,
+        "busy": a.busy,
+        "agentsWorking": a.agents_working,
+        "lastOutputAt": a.last_output_at,
+        "holdCeilingMs": HOLD_CEILING_MS,
+        "heldBy": a.held_by,
+        "keepRunning": keep
+    })).into_response()
 }
 
 #[derive(Debug, Deserialize)]
