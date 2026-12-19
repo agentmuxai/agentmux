@@ -313,6 +313,11 @@ export function tellRevealFailure(blockId: string, failure: { reason: string; de
 
 const selectionTrace = createSelectionTrace();
 const selection = createSelectionRunner(liveDeps, selectionTrace);
+/** A counter that advances with every selection transition in this window; a delayed follow-up compares it to see
+ *  whether a newer selection has started since it began. */
+export function selectionEpoch(): number {
+    return selection.state().step;
+}
 (globalThis as { __selectionTrace?: () => string[] }).__selectionTrace = () =>
     selectionTrace.entries().map((e) => `${new Date(e.at).toISOString()} ${e.line}`);
 
