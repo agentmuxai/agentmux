@@ -504,6 +504,10 @@ impl LanDiscovery {
             tokio::select! {
                 _ = &mut cancel => {
                     tracing::debug!("UDP peer discovery stopping");
+                    // Release the socket held for directed probes: keeping it
+                    // would hold the port after shutdown, so a rebuilt daemon's
+                    // bind fails and its UDP discovery never starts.
+                    *self.probe_state.socket.lock() = None;
                     return;
                 }
                 _ = ticker.tick() => {
@@ -1187,5 +1191,29 @@ mod tests {
         let listed = a.get_all_instances();
         assert_eq!(listed.len(), 1, "the reply refreshed the stale entry: {listed:?}");
         assert_eq!(listed[0].hostname, "host-b");
+    }
+
+    /// When the loop ends the held socket is released, so the port is free for
+    /// a rebuilt daemon to bind and a probe on the stopped instance sends nothing.
+    #[tokio::test]
+    async fn the_probe_socket_is_released_when_the_loop_ends() {
+        let a = instance("id-a", "host-a", 55001, "key-a");
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let (cancel, rx) = oneshot::channel();
+        tokio::spawn(
+            a.clone()
+                .udp_peer_loop_on(Arc::new(socket), || Vec::new(), std::time::Duration::from_secs(3600), rx),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while a.probe_state.socket.lock().is_none() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(a.probe_state.socket.lock().is_some(), "the loop holds its socket for directed probes");
+        let _ = cancel.send(());
+        while a.probe_state.socket.lock().is_some() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(a.probe_state.socket.lock().is_none(), "released on cancel");
+        assert!(!a.directed_probe("127.0.0.1", DESKTOP_DISCOVERY_PORT).await, "a stopped instance probes nothing");
     }
 }
