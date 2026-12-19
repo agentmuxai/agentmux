@@ -148,7 +148,11 @@ macro_rules! cap_enum {
 
 cap_enum!(
     /// `account.sign_in`: does this server offer an AgentMux account sign-in.
-    SignIn { Offered => "offered", OptionalOffByDefault => "optional-off-by-default", GivenByHost => "given-by-host" }
+    SignIn {
+        Offered => "offered",
+        OptionalOffByDefault => "optional-off-by-default",
+        GivenByHost => "given-by-host"
+    }
 );
 cap_enum!(
     /// `account.source`: where the account comes from.
@@ -327,7 +331,9 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
             account_sign_in: SignIn::GivenByHost,
             account_source: AccountSource::Cloud,
             account_sign_out: SignOut::EndsCloudSession,
-            relay_connect: false,
+            // Web does not accept a person's account token, but a future
+            // workspace-scoped relay credential must not be excluded by kind.
+            relay_connect: true,
             lan_discovery: Lan::Never,
             listen_shape: ListenShape::GatewayOnly,
             page_access: PageAccess::CloudGateway,
@@ -424,8 +430,9 @@ mod tests {
         // The decision that started this: sign-in is offered on Desktop, optional and off on Headless, given on Web.
         assert_eq!((d.account_sign_in, h.account_sign_in, w.account_sign_in), (SignIn::Offered, SignIn::OptionalOffByDefault, SignIn::GivenByHost));
         assert_eq!((d.account_source, h.account_source, w.account_source), (AccountSource::Person, AccountSource::Person, AccountSource::Cloud));
-        // A workspace never joins the relay with the person's account, never listens on a LAN, never updates itself.
-        assert!(d.relay_connect && h.relay_connect && !w.relay_connect);
+        // Web does not accept the person's account token; relay capability
+        // remains available for a future workspace-scoped credential.
+        assert!(d.relay_connect && h.relay_connect && w.relay_connect);
         assert_eq!(w.lan_discovery, Lan::Never);
         assert_eq!(h.lan_discovery, Lan::AskedAtSetup);
         assert!(!w.update_self_apply && w.update_who == UpdateWho::Cloud);

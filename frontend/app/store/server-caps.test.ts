@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { serverCap, serverCapIs, serverCapOn, serverKind } from "./server-caps";
+import { accountSignInOffered, serverCap, serverCapIs, serverCapOn, serverKind } from "./server-caps";
 import { noteSrvConnectionOpened, noteSrvInfoMessage, onSrvInfo, UI_VERSION } from "./srv-info";
 
 describe("server capabilities", () => {
@@ -18,6 +18,7 @@ describe("server capabilities", () => {
         expect(serverCapIs("account.sign_in", "offered")).toBe(false);
         expect(serverCapOn("vault")).toBe(true);
         expect(serverCapOn("relay.connect")).toBe(false);
+        expect(accountSignInOffered()).toBe(false);
     });
 
     it("knows nothing from a srv that predates the table, and stays quiet instead of guessing", () => {
@@ -26,6 +27,7 @@ describe("server capabilities", () => {
         expect(serverCap("account.sign_in")).toBeUndefined();
         expect(serverCapOn("vault")).toBe(false);
         expect(serverCapIs("account.sign_in", "offered")).toBe(false);
+        expect(accountSignInOffered()).toBe(true);
     });
 
     it("takes a kind it knows and no other", () => {

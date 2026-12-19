@@ -460,3 +460,193 @@ async fn a_background_run_with_capture_rules_is_remembered_as_a_capture_job() {
     // The capture rules go on to srv with the job.
     assert_eq!(srv.seen.lock().unwrap()[0].1["capture"], capture);
 }
+
+#[test]
+fn a_job_shell_is_named_for_where_it_runs() {
+    // Local: cmd.exe on Windows, sh elsewhere (the pipe job's shell, not the PTY's).
+    assert_eq!(job_shell_label(None), if cfg!(windows) { "cmd.exe" } else { "sh" });
+    assert_eq!(job_shell_label(Some("local")), if cfg!(windows) { "cmd.exe" } else { "sh" });
+    // WSL: the distro's sh. SSH: the remote login shell, whatever it is.
+    assert_eq!((job_shell(Some("wsl://Ubuntu")), job_shell_label(Some("wsl://Ubuntu"))), (JobShell::Posix, "sh in the distro"));
+    assert_eq!((job_shell(Some("me@box")), job_shell_label(Some("me@box"))), (JobShell::Remote, "the remote host's login shell"));
+}
+
+#[test]
+fn only_the_forms_a_shell_does_not_expand_are_flagged() {
+    let names = vec!["API_KEY".to_string(), "TOKEN".to_string()];
+    // cmd.exe expands %NAME% only: $NAME, ${NAME} and $env:NAME go in literally.
+    assert_eq!(
+        unexpanded_forms("deploy %API_KEY% $TOKEN ${TOKEN} $env:API_KEY", &names, JobShell::Cmd),
+        ["$TOKEN".to_string(), "$env:API_KEY".to_string(), "${TOKEN}".to_string()]
+    );
+    // sh expands $NAME and ${NAME}: $env:NAME (PowerShell) and %NAME% (cmd.exe) do not reach the command.
+    assert_eq!(
+        unexpanded_forms("deploy $API_KEY %TOKEN% $env:TOKEN", &names, JobShell::Posix),
+        ["$env:TOKEN".to_string(), "%TOKEN%".to_string()]
+    );
+    // A form a child shell the command starts would expand is not flagged:
+    // PowerShell reads $env:NAME (quoting permitting, below), bash reads $NAME under cmd.exe.
+    assert!(unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
+    // Under a POSIX outer shell, double-quoted $env: is expanded by sh itself ($env
+    // goes empty, PowerShell sees `:API_KEY`), so it is flagged; single-quoted it
+    // reaches PowerShell intact and is exempt.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    assert!(unexpanded_forms("pwsh -Command 'deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
+    // Single quotes inside a double-quoted argument are literal there, not quoting:
+    // sh still expands $env inside the double quotes, so the reference is flagged.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"Write-Host '$env:API_KEY'\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    // A real single-quoted span after a double-quoted one is still a span.
+    assert!(unexpanded_forms("pwsh -Command \"x\" 'deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
+    assert_eq!(
+        unexpanded_forms("pwsh -Command deploy $env:API_KEY", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    // One protected and one unprotected occurrence: still flagged.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command 'deploy $env:API_KEY' \"$env:API_KEY\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    assert!(unexpanded_forms("bash -c \"deploy $API_KEY\"", &names, JobShell::Cmd).is_empty());
+    assert!(unexpanded_forms("cmd /c \"deploy %API_KEY%\"", &names, JobShell::Posix).is_empty());
+    // Only a shell in command position counts: a shell name as an argument or path starts nothing.
+    assert_eq!(
+        unexpanded_forms("deploy ./cmd/config.json %API_KEY%", &names, JobShell::Posix),
+        ["%API_KEY%".to_string()]
+    );
+    assert_eq!(
+        unexpanded_forms("echo bash $API_KEY", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    assert!(unexpanded_forms("make && pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
+    // ...but the child only rescues its own forms: pwsh does not read a bare $NAME from the environment.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"deploy $API_KEY\"", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    // A longer name sharing the secret's prefix is a different variable, not a placeholder for it.
+    assert!(unexpanded_forms("deploy $API_KEY_2 $env:API_KEY_2", &names, JobShell::Cmd).is_empty());
+    assert_eq!(
+        unexpanded_forms("deploy $API_KEY_2 $API_KEY", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    // The right form for the shell, and names nobody was given, are not flagged.
+    assert!(unexpanded_forms("deploy $API_KEY ${TOKEN}", &names, JobShell::Posix).is_empty());
+    assert!(unexpanded_forms("deploy %API_KEY%", &names, JobShell::Cmd).is_empty());
+    assert!(unexpanded_forms("deploy $OTHER %OTHER%", &names, JobShell::Cmd).is_empty());
+}
+
+#[test]
+fn a_secrets_note_names_the_shell_the_variables_and_the_unexpanded_forms() {
+    // srv refuses Vault values over WSL and SSH, so over those connections only a
+    // capture-only run gets a note: it names the shell, with no variable list.
+    let capture = json!([{ "as": { "kind": "api-key", "label": "made-up token" }, "from": { "stdout": "all" } }]);
+    let args = json!({ "capture": capture, "connection": "me@box" });
+    let note = secrets_note(&args, "deploy %API_KEY%");
+    assert_eq!(note, "Ran in the remote host's login shell.", "{note}");
+    let args = json!({ "capture": capture, "connection": "wsl://Ubuntu" });
+    let note = secrets_note(&args, "deploy $env:API_KEY");
+    assert_eq!(note, "Ran in sh in the distro.", "{note}");
+    // Locally, the note lists the variables and this shell's syntax for reading them,
+    // and warns on a form it does not expand. Which local shell depends on this machine.
+    let args = json!({ "secrets": { "API_KEY": "api-key-made-up" } });
+    if cfg!(windows) {
+        let note = secrets_note(&args, "deploy $env:API_KEY");
+        assert!(note.contains("Ran in cmd.exe."), "{note}");
+        assert!(note.contains("environment variables (API_KEY)"), "{note}");
+        assert!(note.contains("%NAME% (e.g. %API_KEY%)"), "{note}");
+        assert!(note.contains("Warning: $env:API_KEY in the command"), "{note}");
+        assert!(note.contains("use %NAME%"), "{note}");
+    } else {
+        let note = secrets_note(&args, "deploy %API_KEY%");
+        assert!(note.contains("Ran in sh."), "{note}");
+        assert!(note.contains("environment variables (API_KEY)"), "{note}");
+        assert!(note.contains("$NAME (e.g. $API_KEY)"), "{note}");
+        assert!(note.contains("Warning: %API_KEY% in the command"), "{note}");
+        assert!(note.contains("use $NAME"), "{note}");
+    }
+    // No value (here only the made-up entry id the agent named) ever reaches the note as a value.
+    let note = secrets_note(&args, "deploy");
+    assert!(!note.contains("made-up-value"), "{note}");
+    // secret_files variables hold paths, not values, and are named as such.
+    if cfg!(windows) {
+        let args = json!({ "secret_files": { "KEY_FILE": "api-key-made-up" } });
+        let note = secrets_note(&args, "deploy --key %KEY_FILE%");
+        assert!(note.contains("secret_files put the path to the file holding each value in environment variable(s) (KEY_FILE)"), "{note}");
+        assert!(!note.contains("The secrets are environment variables"), "{note}");
+        assert!(!note.contains("Warning:"), "{note}");
+        // Both kinds together: values as variables, files as paths, one warning scan over both names.
+        let args = json!({ "secrets": { "API_KEY": "api-key-made-up" }, "secret_files": { "KEY_FILE": "api-key-made-up" } });
+        let note = secrets_note(&args, "deploy $KEY_FILE");
+        assert!(note.contains("The secrets are environment variables (API_KEY)"), "{note}");
+        assert!(note.contains("environment variable(s) (KEY_FILE)"), "{note}");
+        assert!(note.contains("Warning: $KEY_FILE in the command"), "{note}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_with_secrets_says_which_shell_ran_it() {
+    use super::super::test_stub::{stub_srv, Fixture};
+    // One body serves both calls: the create answer's shell_id and the output poll's ended job.
+    let srv = stub_srv("200 OK", json!({ "shell_id": "sh-sec-1", "running": false, "exit_code": 7, "output": "deployed\n", "truncated": false }));
+    let fx = Fixture::new(&srv);
+    let said: Value = serde_json::from_str(
+        &call_terminal(
+            &json!({ "action": "run", "command": "deploy --token $API_KEY", "secrets": { "API_KEY": "api-key-made-up" } }),
+            &fx.cx(),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    let label = if cfg!(windows) { "cmd.exe" } else { "sh" };
+    assert_eq!(said["shell"].as_str(), Some(label), "{said}");
+    assert_eq!(said["exit_code"].as_i64(), Some(7), "{said}");
+    let note = said["note"].as_str().unwrap();
+    assert!(note.contains(&format!("Ran in {label}.")), "{note}");
+    assert!(note.contains("environment variables (API_KEY)"), "{note}");
+    if cfg!(windows) {
+        // cmd.exe does not expand $API_KEY: the answer says so.
+        assert!(note.contains("Warning: $API_KEY in the command"), "{note}");
+        assert!(note.contains("use %NAME%"), "{note}");
+    } else {
+        assert!(!note.contains("Warning:"), "{note}");
+    }
+    // The names went to srv; no value was ever in this process to print.
+    let seen = srv.seen.lock().unwrap().clone();
+    assert_eq!(seen[0].0, "/api/v1/shell/create");
+    assert_eq!(seen[0].1["secrets"], json!({ "API_KEY": "api-key-made-up" }));
+    assert!(!said.to_string().contains("made-up-value"), "{said}");
+}
+
+#[tokio::test]
+async fn a_background_capture_run_over_ssh_names_the_remote_shell() {
+    use super::super::test_stub::{stub_srv, Fixture};
+    // srv refuses Vault values over SSH, so over SSH only a capture-only run names
+    // a shell: the remote login shell, with no variables to list.
+    let srv = stub_srv("200 OK", json!({ "shell_id": "sh-sec-2" }));
+    let fx = Fixture::new(&srv);
+    let capture = json!([{ "as": { "kind": "api-key", "label": "made-up token" }, "from": { "stdout": "all" } }]);
+    let said: Value = serde_json::from_str(
+        &call_terminal(
+            &json!({
+                "action": "run", "command": "deploy",
+                "background": true, "connection": "me@box", "capture": capture,
+            }),
+            &fx.cx(),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(said["shell"].as_str(), Some("the remote host's login shell"), "{said}");
+    let note = said["note"].as_str().unwrap();
+    assert!(note.contains("Ran in the remote host's login shell."), "{note}");
+    assert!(!note.contains("environment variables"), "{note}");
+    assert!(srv.seen.lock().unwrap()[0].1.get("secrets").is_none_or(|s| s.is_null()), "{said}");
+}

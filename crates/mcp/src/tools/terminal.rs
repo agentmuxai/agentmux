@@ -1075,6 +1075,11 @@ fn gives_secrets(arguments: &Value) -> bool {
 /// How long `run` with `secrets` waits for srv to know the job before saying it may not have started.
 const NEVER_STARTED: Duration = Duration::from_secs(15);
 
+mod secrets_shell;
+use secrets_shell::say_which_shell;
+#[cfg(test)]
+use secrets_shell::{JobShell, job_shell, job_shell_label, secrets_note, unexpanded_forms};
+
 /// `run` with `secrets`, not in the background: starts the job (srv asks the person
 /// first), waits for it to end, and returns its output as srv cleaned it of the
 /// Vault values, with its exit code. A job that outlasts `timeout_ms` keeps running
@@ -1096,6 +1101,7 @@ async fn run_with_secrets(
     if let Some(a) = created.approval {
         out["approval"] = json!(a);
     }
+    say_which_shell(&mut out, arguments, command);
     Ok(out)
 }
 
@@ -1230,6 +1236,11 @@ async fn run_background(arguments: &Value, command: &str, cx: &ToolCtx<'_>) -> R
     });
     if let Some(a) = created.approval {
         out["approval"] = json!(a);
+    }
+    // A background job given Vault values runs in the same job shell as a
+    // foreground one, so its answer names that shell the same way.
+    if gives_secrets(arguments) {
+        say_which_shell(&mut out, arguments, command);
     }
     Ok(out)
 }
