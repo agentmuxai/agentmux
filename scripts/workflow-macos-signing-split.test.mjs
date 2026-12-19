@@ -211,10 +211,13 @@ describe("the signing job runs nothing from the built commit", () => {
     it("takes its scripts from the revision of this workflow file named by its identity token", () => {
         expect(text).toMatch(/job_workflow_sha/);
         const checkouts = stepsOf("sign").filter((s) => /uses: actions\/checkout@/.test(s));
-        expect(checkouts).toHaveLength(1);
-        expect(checkouts[0]).toMatch(/ref: \$\{\{ steps\.identity\.outputs\.sha \}\}/);
-        expect(checkouts[0]).toMatch(/path: signing-scripts/);
-        expect(checkouts[0]).toMatch(/persist-credentials: false/);
+        expect(checkouts).toHaveLength(3);
+        for (const checkout of checkouts) {
+            expect(checkout).toMatch(/ref: \$\{\{ steps\.identity\.outputs\.sha \}\}/);
+            expect(checkout).toMatch(/path: signing-scripts/);
+            expect(checkout).toMatch(/persist-credentials: false/);
+        }
+        expect(text.match(/run: sleep 60/g)).toHaveLength(2);
     });
 
     it("unpacks the build job's zip with the checking script before it signs anything", () => {
