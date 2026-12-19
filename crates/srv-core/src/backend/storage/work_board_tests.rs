@@ -688,6 +688,27 @@ fn a_new_claim_after_expiry_ends_the_last_holders_right_to_finish() {
 }
 
 #[test]
+fn a_lease_expired_reclaim_still_waits_for_an_unfinished_dependency() {
+    let (s, _d) = store();
+    for id in ["pre", "dep"] {
+        s.work_queue_enqueue(&item(id, 1_000)).unwrap();
+        s.work_card_create(id, &NewCard::default(), 1_000).unwrap();
+    }
+    let first = s.work_claim_one("dep", &claim_filter("mirin", "uid-m"), 1_000, 1_000).unwrap().unwrap();
+    assert_eq!(first.id, "dep");
+    assert_eq!(s.work_queue_reap(2_000).unwrap(), (1, 0));
+    s.work_deps_set("dep", &["pre".to_string()]).unwrap();
+
+    assert!(
+        s.work_claim_one("dep", &claim_filter("mirin", "uid-m"), 3_000, 60_000).unwrap().is_none(),
+        "an unfinished prerequisite still gates the expired reclaim"
+    );
+    s.work_queue_cancel("pre", "done", 3_500).unwrap();
+    let again = s.work_claim_one("dep", &claim_filter("mirin", "uid-m"), 4_000, 60_000).unwrap().expect("re-claims once it can run");
+    assert_eq!(again.0.attempts, first.attempts + 1);
+}
+
+#[test]
 fn a_lease_expired_task_submitted_by_its_last_holder_keeps_that_holder_for_review() {
     let (s, _d) = store();
     let mut once = item("w", 1_000);

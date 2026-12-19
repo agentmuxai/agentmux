@@ -1384,16 +1384,18 @@ fn claim_expired_locked(
         return Ok(None);
     };
     let sql = format!(
-        "UPDATE db_work_queue
+        "UPDATE db_work_queue AS q
             SET state = '{claimed}', claimed_by = ?1, claimed_by_uid = ?5, claim_expires = ?2,
                 attempts = attempts + 1, max_attempts = MAX(max_attempts, attempts + 1),
                 expired_holder = '', expired_holder_uid = '', updated_at = ?3
-          WHERE id = ?4 AND state = ?6
-            AND ((expired_holder_uid <> '' AND expired_holder_uid = ?5)
-                 OR ((expired_holder_uid = '' OR ?5 = '') AND expired_holder <> '' AND expired_holder = ?1))
-            AND (?7 = '' OR kind = ?7)
+          WHERE q.id = ?4 AND q.state = ?6
+            AND ((q.expired_holder_uid <> '' AND q.expired_holder_uid = ?5)
+                 OR ((q.expired_holder_uid = '' OR ?5 = '') AND q.expired_holder <> '' AND q.expired_holder = ?1))
+            AND (?7 = '' OR q.kind = ?7)
+            AND NOT {waits}
           RETURNING {COLS}",
         claimed = work_state::CLAIMED,
+        waits = WAITS_ON_UNFINISHED,
     );
     let expires = now_ms + lease_ms;
     let kind = filter.kind.clone().unwrap_or_default();
