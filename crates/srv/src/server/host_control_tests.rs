@@ -17,7 +17,30 @@ const MIN: i64 = 60 * 1000;
 const WORKSPACE: &str = "ws-test-1";
 
 fn seen(turn_active: bool, minutes_ago: Option<i64>) -> Seen {
-    Seen { turn_active, last_output_ms: minutes_ago.map(|m| NOW - m * MIN) }
+    Seen {
+        turn_active,
+        last_output_ms: minutes_ago.map(|m| NOW - m * MIN),
+        turn_started_ms: None,
+        command_started_ms: None,
+    }
+}
+
+fn silent_turn(minutes_ago: i64) -> Seen {
+    Seen {
+        turn_active: true,
+        last_output_ms: None,
+        turn_started_ms: Some(NOW - minutes_ago * MIN),
+        command_started_ms: None,
+    }
+}
+
+fn command(started_minutes_ago: i64, output_minutes_ago: Option<i64>) -> Seen {
+    Seen {
+        turn_active: false,
+        last_output_ms: output_minutes_ago.map(|m| NOW - m * MIN),
+        turn_started_ms: None,
+        command_started_ms: Some(NOW - started_minutes_ago * MIN),
+    }
 }
 
 #[test]
@@ -26,6 +49,7 @@ fn a_turn_that_wrote_output_recently_is_working() {
     assert!(a.busy);
     assert_eq!(a.agents_working, 2);
     assert_eq!(a.last_output_at, Some(NOW - MIN));
+    assert_eq!(a.held_by, vec!["turn", "recent output"]);
 }
 
 #[test]
@@ -34,6 +58,7 @@ fn a_turn_silent_for_ten_minutes_is_not_working_so_a_stuck_turn_cannot_hold_a_wo
     assert!(!a.busy);
     assert_eq!(a.agents_working, 0);
     assert_eq!(a.last_output_at, Some(NOW - 11 * MIN), "the last output is still reported");
+    assert!(a.held_by.is_empty());
     let edge = summarize(&[seen(true, Some(10))], NOW);
     assert!(edge.busy, "exactly ten minutes is still inside the window");
 }
@@ -43,12 +68,35 @@ fn a_pane_process_that_wrote_output_recently_is_busy_with_no_agent_working() {
     let a = summarize(&[seen(false, Some(2)), seen(false, Some(40))], NOW);
     assert!(a.busy);
     assert_eq!(a.agents_working, 0);
+    assert_eq!(a.held_by, vec!["recent output"]);
     assert!(!summarize(&[seen(false, Some(40))], NOW).busy);
 }
 
 #[test]
 fn no_panes_is_idle_with_no_last_output() {
-    assert_eq!(summarize(&[], NOW), Activity { busy: false, agents_working: 0, last_output_at: None });
+    assert_eq!(summarize(&[], NOW), Activity { busy: false, agents_working: 0, last_output_at: None, held_by: vec![] });
+}
+
+#[test]
+fn a_silent_turn_counts_until_the_four_hour_ceiling() {
+    let a = summarize(&[silent_turn(30)], NOW);
+    assert!(a.busy);
+    assert_eq!(a.agents_working, 1);
+    assert_eq!(a.held_by, vec!["turn"]);
+    assert!(!summarize(&[silent_turn(241)], NOW).busy);
+}
+
+#[test]
+fn a_running_command_counts_until_the_four_hour_ceiling_and_output_refreshes_it() {
+    assert_eq!(summarize(&[command(30, None)], NOW).held_by, vec!["command"]);
+    assert!(!summarize(&[command(241, None)], NOW).busy);
+    assert!(summarize(&[command(241, Some(30))], NOW).busy);
+    assert_eq!(summarize(&[command(241, Some(30))], NOW).held_by, vec!["command", "recent output"]);
+}
+
+#[test]
+fn a_turn_with_stale_output_keeps_the_existing_ten_minute_stuck_guard() {
+    assert!(!summarize(&[seen(true, Some(11))], NOW).busy);
 }
 
 fn ms(plus_minutes: i64) -> Option<u64> {
