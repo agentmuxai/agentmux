@@ -400,21 +400,29 @@ fn best_stale_entry<'a>(
 
 /// Whether a directed probe to `address` has been answered, seen in `entries`
 /// as an entry at that address heard from after `before`: the probed endpoint
-/// itself (`port`), or — the peer restarted on another port, so its reply
-/// inserted a fresh entry — an entry for `hostname` at that address on a
-/// different port. An entry for a different host at the same address (the
-/// address was handed to another machine) does not count.
+/// itself (`port`) refreshed, or — the peer restarted on another port, so its
+/// reply inserted a fresh entry — an entry for `hostname` at that address on a
+/// different port heard from at or after `sent_at`, the moment the probe went
+/// out. The `sent_at` bound is what stops an already-fresh sibling instance
+/// of the same host (another channel, another port, heard from by mDNS before
+/// the probe) from satisfying the changed-port clause before any reply
+/// arrives; the probed endpoint needs no such bound, as one address and port
+/// serve one instance. An entry for a different host at the same address (the
+/// address was handed to another machine) never counts.
 fn probe_reply_seen<'a>(
     entries: impl Iterator<Item = &'a LanInstance>,
     hostname: &str,
     address: &str,
     port: u16,
     before: u64,
+    sent_at: u64,
 ) -> bool {
     entries.any(|i| {
         i.address == address
-            && i.last_seen > before
-            && (i.port == port || i.hostname.trim().eq_ignore_ascii_case(hostname.trim()))
+            && ((i.port == port && i.last_seen > before)
+                || (i.port != port
+                    && i.last_seen >= sent_at
+                    && i.hostname.trim().eq_ignore_ascii_case(hostname.trim())))
     })
 }
 
@@ -474,6 +482,7 @@ impl LanDiscovery {
         let Some((address, port, before)) = target else {
             return false;
         };
+        let sent_at = agentmux_common::time::now_secs_u64();
         if !self.directed_probe(&address, DESKTOP_DISCOVERY_PORT).await {
             return false;
         }
@@ -481,7 +490,7 @@ impl LanDiscovery {
         loop {
             {
                 let instances = self.instances.read();
-                if probe_reply_seen(instances.values(), hostname, &address, port, before) {
+                if probe_reply_seen(instances.values(), hostname, &address, port, before, sent_at) {
                     return true;
                 }
             }
@@ -1235,16 +1244,22 @@ mod tests {
             e
         };
         let before = 100;
+        let sent_at = 200;
+        let seen = |entries: &Vec<LanInstance>| probe_reply_seen(entries.iter(), "hostb", "10.0.0.26", 29700, before, sent_at);
         let refreshed = vec![entry("hostb", "10.0.0.26", 29700, 101)];
-        assert!(probe_reply_seen(refreshed.iter(), "hostb", "10.0.0.26", 29700, before));
-        let changed_port = vec![entry("HostB", "10.0.0.26", 29701, 101)];
-        assert!(probe_reply_seen(changed_port.iter(), "hostb", "10.0.0.26", 29700, before));
-        let handed_over = vec![entry("otherhost", "10.0.0.26", 29701, 101)];
-        assert!(!probe_reply_seen(handed_over.iter(), "hostb", "10.0.0.26", 29700, before));
+        assert!(seen(&refreshed), "the probed endpoint refreshed");
+        let changed_port = vec![entry("HostB", "10.0.0.26", 29701, sent_at)];
+        assert!(seen(&changed_port), "heard at a changed port once the probe went out");
+        let handed_over = vec![entry("otherhost", "10.0.0.26", 29701, sent_at)];
+        assert!(!seen(&handed_over), "the address now answers as another host");
         let still_stale = vec![entry("hostb", "10.0.0.26", 29701, before)];
-        assert!(!probe_reply_seen(still_stale.iter(), "hostb", "10.0.0.26", 29700, before));
-        let elsewhere = vec![entry("hostb", "10.0.0.27", 29701, 101)];
-        assert!(!probe_reply_seen(elsewhere.iter(), "hostb", "10.0.0.26", 29700, before));
+        assert!(!seen(&still_stale));
+        let elsewhere = vec![entry("hostb", "10.0.0.27", 29701, sent_at)];
+        assert!(!seen(&elsewhere));
+        // A sibling instance of the same host (another channel, another port)
+        // already fresh from mDNS before the probe went out is not a reply.
+        let sibling = vec![entry("hostb", "10.0.0.26", 29701, sent_at - 1)];
+        assert!(!seen(&sibling), "already fresh before the probe was sent");
     }
 
     const LINK_LOCAL_V6_FOR_TEST: &str = "fe80::1";
