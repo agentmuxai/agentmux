@@ -72,14 +72,6 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     match name {
         "Agents" => {
             let (act, args) = pick("Agents", ACTS, arguments)?;
-            // Your own history only (see AGENTS_TOOL): another agent's goes
-            // through the transcript_request rules, never through a search.
-            if act.action == "search_history" && args.get("agent").is_some() {
-                anyhow::bail!(
-                    "Agents search_history searches only your own history and takes no agent; \
-                     another agent's conversation is shared through its own visibility setting"
-                );
-            }
             // For `move` the host is where the agent goes, not where the action runs: it is srv's to ask that computer.
             if act.action == "open" && wants_view(&args) && remote_op::host_arg(&args).is_none() {
                 anyhow::bail!("Agents open: view shows another computer's agent, so it needs host (the computer's name as Agents list shows it)");
@@ -1333,19 +1325,12 @@ mod tests {
         assert_eq!(args, json!({ "name": "Loap-4", "model": "sonnet", "brief": "b" }));
     }
 
-    /// The search reaches only the caller's own history: an agent is refused
-    /// before anything is sent.
-    #[tokio::test]
-    async fn search_history_takes_no_agent() {
-        let client = reqwest::Client::new();
-        let loops = LoopRegistry::default();
-        let counter = std::sync::atomic::AtomicU64::new(0);
-        let cx = ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
-        let e = call("Agents", &json!({ "action": "search_history", "query": "x", "agent": "Korp" }), &cx)
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(e.starts_with("Agents search_history searches only your own history"), "{e}");
+    /// The server decides who may read the named agent. The argument is kept and sent.
+    #[test]
+    fn search_history_keeps_the_agent_it_is_asked_to_read() {
+        let (act, args) = pick("Agents", ACTS, &json!({ "action": "search_history", "query": "x", "agent": "Korp" })).unwrap();
+        assert_eq!(act.tool, "SearchHistory");
+        assert_eq!(args, json!({ "query": "x", "agent": "Korp" }));
     }
 
     #[test]

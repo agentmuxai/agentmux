@@ -17,12 +17,15 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 
 async fn run_search_history(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, client, .. } = *cx;
-    // Whose history this is, srv takes from this process's
-    // `X-Agent-Token` (sent on every request, see `main`), never from a
-    // name; Agents' search_history refuses an `agent` on purpose — see
-    // AGENTS_TOOL's note. The name is sent only for srv's
-    // actor counters, so a process without one still searches.
-    let slug = std::env::var("AGENTMUX_AGENT_ID").unwrap_or_default();
+    // Whose history to read. An `agent` argument names another agent (the
+    // server allows it for that agent's seat lead or the super seat). With
+    // none, the caller's own slug still goes out, for srv's actor counters
+    // and so a self-search stays a self-search. A process without one still
+    // searches its own row.
+    let from_args = arguments.get("agent").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+    let slug = from_args
+        .map(str::to_string)
+        .unwrap_or_else(|| std::env::var("AGENTMUX_AGENT_ID").unwrap_or_default());
     let query = arguments
         .get("query")
         .and_then(|v| v.as_str())

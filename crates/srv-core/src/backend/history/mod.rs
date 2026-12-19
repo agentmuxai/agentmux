@@ -547,13 +547,10 @@ impl HistoryService {
     /// answerable from disk; before this they were not answerable by the agent
     /// being asked.
     ///
-    /// **Own history only.** Searching another agent's transcript is already a
-    /// governed act — `conversation_visibility` plus the `transcript_request`
-    /// tier rules decide whether one agent may read another's content. A
-    /// search verb that read other agents' sessions directly would be a
-    /// second, ungoverned disclosure path around that machinery, and a more
-    /// dangerous one for looking like an ordinary read tool. Cross-agent
-    /// search must route *through* `transcript_request`, as its own phase.
+    /// This reads the named owner's record. It does not decide who may ask.
+    /// The history search route allows the owner, that agent's seat lead, and
+    /// the super seat, and refuses everyone else before it calls this. The
+    /// read does not start the agent.
     ///
     /// `opts.since_ms`/`until_ms` drop whole sessions on indexed metadata
     /// **before** any file is opened, so a narrow time window costs nothing on

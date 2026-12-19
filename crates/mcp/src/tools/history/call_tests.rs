@@ -30,6 +30,8 @@ fn cases() -> Vec<Case> {
             &["\"hits\"", "\"h1\""],
         ),
         c("SearchHistory", json!({ "query": "x" }), json!({}), "/agentmux/reactive/history/search?query=x&agent=tester", &["{}"]),
+        // A named agent replaces the caller's own slug. The server, not this process, decides who may read it.
+        c("SearchHistory", json!({ "query": "x", "agent": "korp" }), json!({}), "/agentmux/reactive/history/search?query=x&agent=korp", &["{}"]),
         // A tool filter stands in for the query; a flag that is not true, or not a number, sends nothing.
         c(
             "SearchHistory",

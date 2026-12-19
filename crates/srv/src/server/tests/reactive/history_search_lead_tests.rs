@@ -1,0 +1,239 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A seat lead, and the super seat, can search another agent's recorded history while that agent
+//! is stopped, including after it is handed over. Anyone else is refused before a session is read.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+use crate::backend::history::{
+    claude_adapter::ClaudeHistoryAdapter, index::SessionIndex, HistoryService,
+};
+use crate::backend::storage::agents::test_agent_def;
+use crate::backend::storage::AgentDefinition;
+use crate::registry::{AgentSeat, DefinitionStore, Handover};
+use crate::server::routes::build_router;
+use crate::server::tests::{test_state, M4_ACTOR_COUNTERS};
+use crate::server::AppState;
+
+use super::HISTORY_SEARCH_OTHER_AGENT;
+
+struct World {
+    state: AppState,
+    _keep: tempfile::TempDir,
+    _shared: tempfile::TempDir,
+    lead_token: String,
+    owner_token: String,
+    stranger_token: String,
+    super_token: String,
+    id: String,
+    slug: String,
+    phrase: String,
+}
+
+fn seated() -> (AppState, tempfile::TempDir) {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(Arc::new(
+        DefinitionStore::open(dir.path().join("definitions")).unwrap(),
+    ));
+    (state, dir)
+}
+
+fn agent(state: &AppState, cwd: &str) -> AgentDefinition {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let mut def = test_agent_def(&id, &id, "claude", "agent", 1, "");
+    def.working_directory = cwd.to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.agent_def_get(&id).unwrap().unwrap()
+}
+
+/// A Claude session under `cwd`, never a running agent. The folder name is the path with `/` written as `-`.
+fn plant(shared: &std::path::Path, cwd: &str, phrase: &str) {
+    let project = shared
+        .join("identities")
+        .join("acct")
+        .join("claude")
+        .join("projects")
+        .join(cwd.replace('/', "-"));
+    std::fs::create_dir_all(&project).unwrap();
+    let line = format!(
+        r#"{{"type":"user","message":{{"role":"user","content":"{phrase}"}},"timestamp":"2026-09-24T10:00:00Z","cwd":"{cwd}","sessionId":"sess"}}"#
+    );
+    std::fs::write(project.join("sess.jsonl"), format!("{line}\n")).unwrap();
+}
+
+fn world() -> World {
+    let (mut state, keep) = seated();
+    let shared = tempfile::tempdir().unwrap();
+    let phrase = format!("ph{}", uuid::Uuid::new_v4().simple());
+    let cwd = format!("/work/hs{}", uuid::Uuid::new_v4().simple());
+    state.history_service = Arc::new(HistoryService::from_index(SessionIndex::new(vec![
+        Box::new(ClaudeHistoryAdapter::with_roots(
+            None,
+            Some(shared.path().to_path_buf()),
+            None,
+        )),
+    ])));
+    plant(shared.path(), &cwd, &phrase);
+    let owner = agent(&state, &cwd);
+    let lead = agent(&state, "/work/lead");
+    let stranger = agent(&state, "/work/stranger");
+    let holder = agent(&state, "/work/super");
+    let worker = AgentSeat {
+        role: "worker".into(),
+        lead: Some(lead.id.clone()),
+        ..AgentSeat::default()
+    };
+    let super_seat = AgentSeat {
+        role: "super".into(),
+        ..AgentSeat::default()
+    };
+    state
+        .mstore
+        .agent_seat_set(&owner.id, Some(&worker))
+        .unwrap();
+    state
+        .mstore
+        .agent_seat_set(&holder.id, Some(&super_seat))
+        .unwrap();
+    state.mstore.attach_token_index().unwrap();
+    World {
+        lead_token: state.mstore.agent_token_ensure(&lead.id).unwrap(),
+        owner_token: state.mstore.agent_token_ensure(&owner.id).unwrap(),
+        stranger_token: state.mstore.agent_token_ensure(&stranger.id).unwrap(),
+        super_token: state.mstore.agent_token_ensure(&holder.id).unwrap(),
+        id: owner.id,
+        slug: owner.slug,
+        phrase,
+        state,
+        _keep: keep,
+        _shared: shared,
+    }
+}
+
+async fn search(state: &AppState, token: &str, query: &str) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/agentmux/reactive/history/search?{query}"))
+        .header("X-AuthKey", "test-secret-key")
+        .header("X-Agent-Token", token)
+        .body(Body::empty())
+        .unwrap();
+    let resp = build_router(state.clone()).oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+fn found(body: &Value, phrase: &str) -> bool {
+    body["hits"].as_array().is_some_and(|hits| {
+        hits.iter()
+            .any(|hit| hit["snippet"].as_str().unwrap_or("").contains(phrase))
+    })
+}
+
+#[tokio::test]
+async fn a_lead_finds_a_stopped_agents_history_by_its_slug() {
+    let _counters = M4_ACTOR_COUNTERS.lock().await;
+    let world = world();
+    // Naming itself still reads its own row: the caller always sends its own slug.
+    let (status, body) = search(
+        &world.state,
+        &world.owner_token,
+        &format!("agent={}&query={}", world.slug, world.phrase),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(found(&body, &world.phrase), "{body}");
+
+    let (status, body) = search(
+        &world.state,
+        &world.lead_token,
+        &format!("agent={}&query={}", world.slug, world.phrase),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        found(&body, &world.phrase),
+        "the lead reads the stopped agent's record: {body}"
+    );
+}
+
+#[tokio::test]
+async fn an_agent_with_no_lead_relation_is_refused_and_learns_nothing() {
+    let _counters = M4_ACTOR_COUNTERS.lock().await;
+    let world = world();
+    let (status, body) = search(
+        &world.state,
+        &world.stranger_token,
+        &format!("agent={}&query={}", world.slug, world.phrase),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], json!(HISTORY_SEARCH_OTHER_AGENT), "{body}");
+    assert!(!body.to_string().contains(&world.phrase), "{body}");
+}
+
+#[tokio::test]
+async fn a_handed_over_agent_stays_searchable_by_its_lead() {
+    let _counters = M4_ACTOR_COUNTERS.lock().await;
+    let world = world();
+    let mark = Handover {
+        state: Handover::HANDED_OVER.to_string(),
+        to: "another computer".into(),
+        at_ms: 1,
+        manifest_hash: String::new(),
+    };
+    world
+        .state
+        .mstore
+        .agent_handover_set(&world.id, Some(&mark))
+        .unwrap();
+
+    let (status, body) = search(
+        &world.state,
+        &world.lead_token,
+        &format!("agent={}&query={}", world.id, world.phrase),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        found(&body, &world.phrase),
+        "a handed-over agent's record stays readable: {body}"
+    );
+    assert!(
+        world
+            .state
+            .mstore
+            .agent_handover_get(&world.id)
+            .unwrap()
+            .is_some(),
+        "the search does not clear the mark"
+    );
+}
+
+#[tokio::test]
+async fn the_super_seat_finds_a_stopped_agents_history() {
+    let _counters = M4_ACTOR_COUNTERS.lock().await;
+    let world = world();
+    let (status, body) = search(
+        &world.state,
+        &world.super_token,
+        &format!("agent={}&query={}", world.slug, world.phrase),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(found(&body, &world.phrase), "{body}");
+}

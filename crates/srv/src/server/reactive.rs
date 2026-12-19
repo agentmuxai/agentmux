@@ -1177,12 +1177,10 @@ fn default_history_limit() -> usize {
 
 #[derive(serde::Deserialize)]
 pub(super) struct HistorySearchQuery {
-    /// The caller's name, as the MCP sends it. **Never whose history is searched**: that is the row
-    /// of the caller's per-agent token (`X-Agent-Token`, identity M4c-2c,
-    /// SPEC_AGENT_IDENTITY_CARRIED_NOT_DERIVED_2026_09_23.md §6.5.9), and a request without one is
-    /// refused. A name is self-declared (every local agent shares the instance `auth_key`), so
-    /// resolving the owner from it could only guess, and a guess answered "no history" with
-    /// confidence. Kept for the actor counters (M4a-2).
+    /// Whose history to read, by id or slug. Empty, or a name that is the caller: the caller's own
+    /// row. Another agent on this machine: only when the caller is that agent's seat lead or holds
+    /// the super seat. A request with no token is still refused, and the name is never trusted on
+    /// its own. Also kept for the actor counters (M4a-2).
     #[serde(default)]
     agent: String,
     query: String,
@@ -1204,11 +1202,11 @@ pub(super) struct HistorySearchQuery {
     include_inferred: bool,
 }
 
-/// `GET /agentmux/reactive/history/search`: search an agent's own past conversations
-/// (SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md). Unlike `/reactive/transcript` (the live session's
-/// tail), it reads sessions persisted on disk, including ended ones: after a compaction or session
-/// reset an agent answers questions about its own past confidently and wrongly, with nothing
-/// marking the boundary.
+/// `GET /agentmux/reactive/history/search`: search recorded conversations on disk, including
+/// sessions that have ended (SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md). The caller searches its own
+/// row. A seat lead, or the holder of the super seat, may name another agent on this machine.
+/// The search is read-only and does not start the agent, so a stopped or handed-over agent stays
+/// searchable.
 pub(super) async fn handle_reactive_history_search(
     State(state): State<AppState>,
     caller: Option<Extension<super::caller::Caller>>,
@@ -1220,42 +1218,11 @@ pub(super) async fn handle_reactive_history_search(
         super::actor::ActorSite::HistorySearch,
         Some(params.agent.as_str()).filter(|a| !a.trim().is_empty()),
     );
-    // An empty query makes sense only with a `tool` filter ("every call to X"); alone it would
-    // match everything and return a truncated firehose that reads as a real answer.
-    if params.query.trim().is_empty() && params.tool.is_none() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "query must be non-empty unless a tool filter is given"})),
-        )
-            .into_response();
+    if let Some(rejected) = history_search_query_rejected(&params) {
+        return rejected;
     }
-    if let Some(role) = params.role.as_deref() {
-        if role != "user" && role != "assistant" {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({"error": "role must be 'user' or 'assistant'"})),
-            )
-                .into_response();
-        }
-    }
-
-    let started = std::time::Instant::now();
-    let opts = crate::backend::history::index::HistorySearchOptions {
-        query: params.query.clone(),
-        role: params.role.clone(),
-        tool: params.tool.clone(),
-        limit: params.limit.clamp(1, HISTORY_SEARCH_LIMIT_CAP),
-        since_ms: params.since.map(crate::backend::history::unix_time_to_ms),
-        until_ms: params.until.map(crate::backend::history::unix_time_to_ms),
-        max_sessions: Some(params.max_sessions.clamp(1, HISTORY_SEARCH_MAX_SESSIONS_CAP)),
-        include_inferred: params.include_inferred,
-        deadline: Some(started + HISTORY_SEARCH_BUDGET),
-    };
-
-    // Identity M4c-2c (spec §6.5.9): the owner is the caller's own row, from its per-agent token,
-    // never a name. A request without one can't say whose history it is, and resolving a
-    // self-declared name could only guess (on 2026-09-24 a guess answered "no history" for an agent
-    // whose sessions were on disk).
+    // A request without a token can't say who is asking. The name is not a substitute: on
+    // 2026-09-24 resolving one answered "no history" for sessions that were on disk.
     let Some(uid) = caller.as_deref().and_then(super::caller::Caller::uid) else {
         crate::backend::agent_resolve::record_uid_fallback("history.search_refused_unattributed");
         return (
@@ -1264,20 +1231,13 @@ pub(super) async fn handle_reactive_history_search(
         )
             .into_response();
     };
-    let row = match super::app_api::SelfOwner::caller_row(uid, &state.mstore) {
+    let row = match history_search_subject(&state, uid, &params.agent) {
         Ok(row) => row,
-        Err(e) => {
-            // A gone row is the caller's problem; a store fault is ours.
-            let status = if e.to_string().starts_with("store:") {
-                StatusCode::INTERNAL_SERVER_ERROR
-            } else {
-                StatusCode::BAD_REQUEST
-            };
-            return (status, Json(json!({"error": format!("history.search: {e}")})))
-                .into_response();
-        }
+        Err(resp) => return resp,
     };
 
+    let started = std::time::Instant::now();
+    let opts = history_search_options(&params, started);
     // Parsing sessions is blocking filesystem work: keep it off the async workers.
     let history = state.history_service.clone();
     let store = state.identity_store.clone();
@@ -1289,25 +1249,142 @@ pub(super) async fn handle_reactive_history_search(
 
     match result {
         Ok(Ok(outcome)) => (StatusCode::OK, Json(json!(outcome))).into_response(),
-        // Retryable, and distinct from a fault: an index still building is
-        // not an empty history.
+        // Retryable, and distinct from a fault: an index still building is not an empty history.
         Ok(Err(crate::backend::history::HistorySearchError::IndexBuilding)) => (
             StatusCode::SERVICE_UNAVAILABLE,
             [(axum::http::header::RETRY_AFTER, "30")],
             Json(json!({"error": crate::backend::history::HISTORY_INDEX_BUILDING})),
         )
             .into_response(),
-        Ok(Err(e)) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": e.to_string()})),
-        )
-            .into_response(),
+        Ok(Err(e)) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response()
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": format!("history search task failed: {e}")})),
         )
             .into_response(),
     }
+}
+
+/// An empty query makes sense only with a `tool` filter ("every call to X"); alone it would match
+/// everything and return a truncated firehose that reads as a real answer.
+fn history_search_query_rejected(params: &HistorySearchQuery) -> Option<Response> {
+    if params.query.trim().is_empty() && params.tool.is_none() {
+        return Some(
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "query must be non-empty unless a tool filter is given"})),
+            )
+                .into_response(),
+        );
+    }
+    if let Some(role) = params.role.as_deref() {
+        if role != "user" && role != "assistant" {
+            return Some(
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": "role must be 'user' or 'assistant'"})),
+                )
+                    .into_response(),
+            );
+        }
+    }
+    None
+}
+
+fn history_search_options(
+    params: &HistorySearchQuery,
+    started: std::time::Instant,
+) -> crate::backend::history::index::HistorySearchOptions {
+    crate::backend::history::index::HistorySearchOptions {
+        query: params.query.clone(),
+        role: params.role.clone(),
+        tool: params.tool.clone(),
+        limit: params.limit.clamp(1, HISTORY_SEARCH_LIMIT_CAP),
+        since_ms: params.since.map(crate::backend::history::unix_time_to_ms),
+        until_ms: params.until.map(crate::backend::history::unix_time_to_ms),
+        max_sessions: Some(params.max_sessions.clamp(1, HISTORY_SEARCH_MAX_SESSIONS_CAP)),
+        include_inferred: params.include_inferred,
+        deadline: Some(started + HISTORY_SEARCH_BUDGET),
+    }
+}
+
+/// Another agent's history is readable by that agent's seat lead or the super seat, and by no one else.
+const HISTORY_SEARCH_OTHER_AGENT: &str = "Agents search_history reads another agent's history only for that agent's seat lead or the super seat";
+
+/// The row to search. The caller's own row when `requested` is empty or names the caller. Another
+/// agent only when [`history_search_allowed`] says so. A refusal happens before any session is read.
+fn history_search_subject(
+    state: &AppState,
+    uid: &str,
+    requested: &str,
+) -> Result<crate::backend::storage::AgentDefinition, Response> {
+    let caller = match super::app_api::SelfOwner::caller_row(uid, &state.mstore) {
+        Ok(row) => row,
+        Err(e) => return Err(history_search_row_error(&e.to_string())),
+    };
+    let name = requested.trim();
+    if name.is_empty() {
+        return Ok(caller);
+    }
+    let target_id = match crate::backend::agent_resolve::resolve_agent_named(&state.mstore, name) {
+        Ok(id) => id,
+        Err(_) => return Err(history_search_unknown(name)),
+    };
+    if target_id == caller.id {
+        return Ok(caller);
+    }
+    if !history_search_allowed(state, uid, &target_id) {
+        return Err(
+            (StatusCode::FORBIDDEN, Json(json!({"error": HISTORY_SEARCH_OTHER_AGENT}))).into_response(),
+        );
+    }
+    match state.mstore.agent_def_get(&target_id) {
+        Ok(Some(row)) => Ok(row),
+        Ok(None) => Err(history_search_unknown(name)),
+        Err(e) => Err(history_search_row_error(&format!("store: {e}"))),
+    }
+}
+
+/// A gone row is the caller's problem; a store fault is ours.
+fn history_search_row_error(message: &str) -> Response {
+    let status = if message.starts_with("store:") {
+        StatusCode::INTERNAL_SERVER_ERROR
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    (status, Json(json!({"error": format!("history.search: {message}")}))).into_response()
+}
+
+fn history_search_unknown(name: &str) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({"error": format!("history.search: no agent named {name}")})),
+    )
+        .into_response()
+}
+
+/// The caller leads `target_id` (its effective seat's lead), or holds the super seat.
+/// A spawned worker's lead is the seat it is shown with. A qualifier of steward is not enough,
+/// and a lead named on another computer is not a caller on this one.
+fn history_search_allowed(state: &AppState, caller_uid: &str, target_id: &str) -> bool {
+    if history_search_super(state, caller_uid) {
+        return true;
+    }
+    let Some(lead) = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, target_id)
+        .and_then(|seat| seat.lead)
+        .filter(|lead| !lead.is_empty())
+    else {
+        return false;
+    };
+    crate::backend::ack_policy::canon(&state.mstore, &lead)
+        == crate::backend::ack_policy::canon(&state.mstore, caller_uid)
+}
+
+fn history_search_super(state: &AppState, caller_uid: &str) -> bool {
+    let defs = state.mstore.agent_def_list().unwrap_or_default();
+    crate::backend::agent_seat::super_holder(&state.mstore, &defs).as_deref() == Some(caller_uid)
 }
 
 // ---- WS RPC: reactive.registrations (issue #2696, Stash UI indicator) ----
@@ -1426,6 +1503,10 @@ mod registration_flags_tests;
 #[cfg(test)]
 #[path = "tests/reactive/register_tests.rs"]
 mod register_tests;
+
+#[cfg(test)]
+#[path = "tests/reactive/history_search_lead_tests.rs"]
+mod history_search_lead_tests;
 
 /// SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md §9, the unit half of the test plan (items 1–8
 /// and the D5 replay cases 9–10, driven through the verifier). Entries are written straight to
