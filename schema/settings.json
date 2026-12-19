@@ -2320,6 +2320,25 @@
           "x-section": "Agents",
           "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
         },
+        "agy:vertex:monthly_cap_usd": {
+          "type": "number",
+          "default": 150,
+          "minimum": 0,
+          "description": "Local monthly estimate cap for billed Antigravity Vertex prompts, applied per Google Cloud project and UTC month.",
+          "x-section": "Agents"
+        },
+        "agy:vertex:owner_confirmed": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the person confirmed the connected Vertex project for local billing guardrails.",
+          "x-section": "Agents"
+        },
+        "agy:vertex:confirmed_project": {
+          "type": "string",
+          "description": "The Google Cloud project ID the person confirmed for local billing guardrails.",
+          "x-section": "Agents",
+          "x-nodefault": "unset until the person confirms a connected project"
+        },
         "provider:privacy:grok": {
           "type": "string",
           "enum": [

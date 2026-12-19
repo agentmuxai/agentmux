@@ -5,8 +5,14 @@
 //! usage reported after the turn.
 
 use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, OnceLock};
 
 const MILLION: f64 = 1_000_000.0;
+pub const DEFAULT_MONTHLY_CAP_USD: f64 = 150.0;
+pub const SETTING_MONTHLY_CAP_USD: &str = "agy:vertex:monthly_cap_usd";
+pub const SETTING_OWNER_CONFIRMED: &str = "agy:vertex:owner_confirmed";
+pub const SETTING_CONFIRMED_PROJECT: &str = "agy:vertex:confirmed_project";
 
 /// Source: https://cloud.google.com/model-garden/pricing (read 2026-12-18).
 /// Maintained by the AgentMux model-catalog owner; a price change requires a
@@ -111,7 +117,24 @@ pub struct LedgerEntry {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReserveError {
     UnknownProject,
+    OwnerConfirmationRequired,
     CapExceeded { cap_usd: f64, used_usd: f64, requested_usd: f64 },
+}
+
+impl fmt::Display for ReserveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownProject => write!(f, "Google Cloud project is unavailable"),
+            Self::OwnerConfirmationRequired => write!(
+                f,
+                "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+            ),
+            Self::CapExceeded { cap_usd, used_usd, requested_usd } => write!(
+                f,
+                "the local Vertex estimate would exceed the ${cap_usd:.2} monthly cap (used ${used_usd:.2}, requested ${requested_usd:.2})"
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +151,78 @@ pub struct Ledger {
     next_id: u64,
 }
 
+static PROCESS_LEDGER: OnceLock<Mutex<Ledger>> = OnceLock::new();
+static CONFIG: OnceLock<Arc<crate::backend::wconfig::ConfigState>> = OnceLock::new();
+
+fn process_ledger() -> &'static Mutex<Ledger> {
+    PROCESS_LEDGER.get_or_init(|| Mutex::new(Ledger::default()))
+}
+
+fn utc_month() -> String {
+    chrono::Utc::now().format("%Y-%m").to_string()
+}
+
+pub fn install_config(config: Arc<crate::backend::wconfig::ConfigState>) {
+    let _ = CONFIG.set(config);
+}
+
+/// Reserve the conservative preflight estimate for one agy Vertex prompt.
+///
+/// The process-local ledger is intentionally conservative: it prevents concurrent
+/// panes in this AgentMux process from passing the cap together. Settings must
+/// disclose that use of the same Google Cloud project outside this process is
+/// not visible here.
+pub fn reserve_prompt(
+    project: &str,
+    model: &str,
+    prompt_tokens: u64,
+    context_tokens: Option<u64>,
+    first_prompt: bool,
+) -> Result<u64, String> {
+    let config = CONFIG.get().ok_or_else(|| ReserveError::OwnerConfirmationRequired.to_string())?;
+    let settings = config.get_settings();
+    let cap_usd = settings
+        .extra
+        .get(SETTING_MONTHLY_CAP_USD)
+        .and_then(serde_json::Value::as_f64)
+        .filter(|cap| cap.is_finite() && *cap >= 0.0)
+        .unwrap_or(DEFAULT_MONTHLY_CAP_USD);
+    let confirmed = settings.extra.get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let confirmed_project = settings.extra.get(SETTING_CONFIRMED_PROJECT).and_then(serde_json::Value::as_str);
+    if !(confirmed && confirmed_project == Some(project)) {
+        return Err(ReserveError::OwnerConfirmationRequired.to_string());
+    }
+    let table = PriceTable::google_vertex_global();
+    let estimate = preflight_estimate(
+        &table,
+        model,
+        prompt_tokens,
+        context_tokens.unwrap_or_default(),
+        (!first_prompt).then_some(context_tokens.unwrap_or_default()),
+    )
+    .ok_or_else(|| format!("Vertex spend estimate is unavailable for model {model}"))?;
+    let mut ledger = process_ledger().lock().map_err(|_| "Vertex spend ledger is unavailable".to_string())?;
+    ledger
+        .reserve(project, &utc_month(), estimate, cap_usd)
+        .map(|reservation| reservation.id)
+        .map_err(|error| error.to_string())
+}
+
+/// Settle a reservation conservatively when ACP has ended a prompt but has not
+/// exposed billable token usage to AgentMux.
+pub fn settle_prompt(reservation_id: u64, model: &str) {
+    if let Ok(mut ledger) = process_ledger().lock() {
+        let table = PriceTable::google_vertex_global();
+        let _ = ledger.settle(reservation_id, None, &table, model);
+    }
+}
+
+pub fn release_prompt(reservation_id: u64) {
+    if let Ok(mut ledger) = process_ledger().lock() {
+        let _ = ledger.release(reservation_id);
+    }
+}
+
 impl Ledger {
     pub fn reserve(
         &mut self,
@@ -139,6 +234,7 @@ impl Ledger {
         if project.trim().is_empty() || month.trim().is_empty() {
             return Err(ReserveError::UnknownProject);
         }
+
         let key = (project.to_string(), month.to_string());
         let entry = self.entries.entry(key).or_insert(LedgerEntry {
             estimated_usd: 0.0,
@@ -186,6 +282,15 @@ impl Ledger {
             Settlement::Actual { usd } | Settlement::Estimated { usd } | Settlement::UnknownModel { usd } => usd,
         };
         Some(settlement)
+    }
+
+    pub fn release(&mut self, reservation_id: u64) -> Option<Reservation> {
+        let reservation = self.reservations.remove(&reservation_id)?;
+        let key = (reservation.project.clone(), reservation.month.clone());
+        let entry = self.entries.get_mut(&key)?;
+        entry.active_usd -= reservation.estimate.estimated_usd;
+        entry.estimated_usd -= reservation.estimate.estimated_usd;
+        Some(reservation)
     }
 
     pub fn entry(&self, project: &str, month: &str) -> Option<&LedgerEntry> {
@@ -273,5 +378,29 @@ mod tests {
         let estimate = preflight_estimate(&table(), "vertex-test", 1, 1, None).unwrap();
         assert_eq!(ledger.reserve("", "2026-12", estimate, 1.0), Err(ReserveError::UnknownProject));
         assert_eq!(ledger.reserve("project-a", "", estimate, 1.0), Err(ReserveError::UnknownProject));
+    }
+
+    #[test]
+    fn release_returns_a_failed_send_reservation_without_charging_it() {
+        let mut ledger = Ledger::default();
+        let estimate = preflight_estimate(&table(), "vertex-test", 25, 100, None).unwrap();
+        let reservation = ledger.reserve("project-a", "2026-12", estimate, 0.001).unwrap();
+        assert!(ledger.release(reservation.id).is_some());
+        let entry = ledger.entry("project-a", "2026-12").unwrap();
+        assert_eq!(entry.active_usd, 0.0);
+        assert_eq!(entry.estimated_usd, 0.0);
+        assert_eq!(entry.settled_usd, 0.0);
+    }
+
+    #[test]
+    fn reservation_errors_explain_confirmation_and_cap_failures() {
+        assert_eq!(
+            ReserveError::OwnerConfirmationRequired.to_string(),
+            "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+        );
+        assert_eq!(
+            ReserveError::CapExceeded { cap_usd: 1.0, used_usd: 0.5, requested_usd: 0.75 }.to_string(),
+            "the local Vertex estimate would exceed the $1.00 monthly cap (used $0.50, requested $0.75)"
+        );
     }
 }
