@@ -372,14 +372,7 @@ impl MspSession {
                     self.fail(fx);
                 }
                 (None, Some(e)) if !was_resume && self.chosen_model.is_some() && e.pointer("/data/kind").and_then(Value::as_str) != Some("authRequired") => {
-                    // Not opened on the model asked for (it may be the one refused): the host's default instead, and the pane
-                    // says so. A refused sign-in is not retried: the model is not the cause.
-                    let model = self.chosen_model.take().unwrap_or_default();
-                    tracing::warn!(error = %msg, model = %model, "[msp] session/start refused with the chosen model; asking again without it");
-                    fx.hide = true;
-                    fx.append.push(proto::model_refused_notice(&model));
-                    let line = self.session_request(false);
-                    fx.send.push(line);
+                    self.retry_after_model_refusal(msg, fx);
                 }
                 (None, Some(_)) if was_resume => {
                     // The previous session is gone: a new one instead.
@@ -428,6 +421,23 @@ impl MspSession {
             }
             fx.hide = true;
         }
+    }
+
+    /// `session/start` was refused (not a sign-in refusal): ask again, on the host's default — unless a newer model was
+    /// given while the refused request was in flight, which the retry asks for instead. The pane notice names the
+    /// asked-for (refused) model; a request that carried no model has nothing to name.
+    fn retry_after_model_refusal(&mut self, msg: &Value, fx: &mut Effects) {
+        let refused = self.asked_model.clone().unwrap_or_default();
+        if self.asked_model == self.chosen_model {
+            self.chosen_model = None;
+        }
+        tracing::warn!(error = %msg, model = %refused, retry_model = ?self.chosen_model, "[msp] session/start refused with the asked-for model; asking again");
+        fx.hide = true;
+        if !refused.is_empty() {
+            fx.append.push(proto::model_refused_notice(&refused));
+        }
+        let line = self.session_request(false);
+        fx.send.push(line);
     }
 
     /// A resumed session is moved to the chosen model (a resume takes none), and so is a new one when the model changed while its
