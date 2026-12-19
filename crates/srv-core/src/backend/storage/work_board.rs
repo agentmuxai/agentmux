@@ -952,40 +952,42 @@ impl Store {
         let before: Option<String> = conn
             .query_row("SELECT state FROM db_work_queue WHERE id = ?1", params![id], |r| r.get(0))
             .optional()?;
-        let Some(before) = before.filter(|s| s == work_state::OPEN || s == work_state::HELD) else {
-            return Ok(None);
-        };
-        // Bound, never interpolated, as in the queue's own claim.
-        let groups: String = if filter.groups.is_empty() {
-            String::new()
-        } else {
-            let marks: Vec<String> = (0..filter.groups.len()).map(|i| format!("?{}", i + 8)).collect();
-            format!(" OR q.target_group IN ({})", marks.join(","))
-        };
-        let sql = format!(
-            "UPDATE db_work_queue AS q
-                SET state = '{claimed}', claimed_by = ?1, claimed_by_uid = ?5, claim_expires = ?2,
-                    attempts = attempts + 1, expired_holder = '', expired_holder_uid = '', updated_at = ?3
-              WHERE q.id = ?4 AND q.state = ?6
-                AND q.attempts < q.max_attempts
-                AND (q.not_before IS NULL OR q.not_before <= ?3)
-                AND ((q.target_agent_uid <> '' AND q.target_agent_uid = ?5)
-                     OR (q.target_agent_uid = '' AND (q.target_agent = '' OR q.target_agent = ?1)))
-                AND (q.target_group = ''{groups})
-                AND (?7 = '' OR q.kind = ?7)
-                AND NOT {waits}
-              RETURNING {COLS}",
-            claimed = work_state::CLAIMED,
-            waits = WAITS_ON_UNFINISHED,
-        );
-        let expires = now_ms + lease_ms;
-        let kind = filter.kind.clone().unwrap_or_default();
-        let mut binds: Vec<&dyn rusqlite::ToSql> =
-            vec![&filter.agent_id, &expires, &now_ms, &id, &filter.agent_uid, &before, &kind];
-        for g in &filter.groups {
-            binds.push(g);
+        if let Some(before) = before.filter(|s| s == work_state::OPEN || s == work_state::HELD) {
+            // Bound, never interpolated, as in the queue's own claim.
+            let groups: String = if filter.groups.is_empty() {
+                String::new()
+            } else {
+                let marks: Vec<String> = (0..filter.groups.len()).map(|i| format!("?{}", i + 8)).collect();
+                format!(" OR q.target_group IN ({})", marks.join(","))
+            };
+            let sql = format!(
+                "UPDATE db_work_queue AS q
+                    SET state = '{claimed}', claimed_by = ?1, claimed_by_uid = ?5, claim_expires = ?2,
+                        attempts = attempts + 1, expired_holder = '', expired_holder_uid = '', updated_at = ?3
+                  WHERE q.id = ?4 AND q.state = ?6
+                    AND q.attempts < q.max_attempts
+                    AND (q.not_before IS NULL OR q.not_before <= ?3)
+                    AND ((q.target_agent_uid <> '' AND q.target_agent_uid = ?5)
+                         OR (q.target_agent_uid = '' AND (q.target_agent = '' OR q.target_agent = ?1)))
+                    AND (q.target_group = ''{groups})
+                    AND (?7 = '' OR q.kind = ?7)
+                    AND NOT {waits}
+                  RETURNING {COLS}",
+                claimed = work_state::CLAIMED,
+                waits = WAITS_ON_UNFINISHED,
+            );
+            let expires = now_ms + lease_ms;
+            let kind = filter.kind.clone().unwrap_or_default();
+            let mut binds: Vec<&dyn rusqlite::ToSql> =
+                vec![&filter.agent_id, &expires, &now_ms, &id, &filter.agent_uid, &before, &kind];
+            for g in &filter.groups {
+                binds.push(g);
+            }
+            if let Some(item) = conn.query_row(&sql, binds.as_slice(), row_to_item).optional()? {
+                return Ok(Some((item, before)));
+            }
         }
-        Ok(conn.query_row(&sql, binds.as_slice(), row_to_item).optional()?.map(|item| (item, before)))
+        claim_expired_locked(&conn, id, filter, now_ms, lease_ms)
     }
 
     /// An agent re-claims by id the task it last held whose lease expired, while nobody else has claimed it
@@ -998,34 +1000,7 @@ impl Store {
         lease_ms: i64,
     ) -> Result<Option<(WorkItem, String)>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        let before: Option<String> = conn
-            .query_row("SELECT state FROM db_work_queue WHERE id = ?1", params![id], |r| r.get(0))
-            .optional()?;
-        let Some(before) = before.filter(|s| {
-            s == work_state::OPEN
-                || s == work_state::HELD
-                || s == work_state::FAILED
-                || s == work_state::REVIEW
-        }) else {
-            return Ok(None);
-        };
-        let sql = format!(
-            "UPDATE db_work_queue
-                SET state = '{claimed}', claimed_by = ?1, claimed_by_uid = ?5, claim_expires = ?2,
-                    attempts = attempts + 1, max_attempts = MAX(max_attempts, attempts + 1),
-                    expired_holder = '', expired_holder_uid = '', updated_at = ?3
-              WHERE id = ?4 AND state = ?6
-                AND ((expired_holder_uid <> '' AND expired_holder_uid = ?5)
-                     OR ((expired_holder_uid = '' OR ?5 = '') AND expired_holder <> '' AND expired_holder = ?1))
-                AND (?7 = '' OR kind = ?7)
-              RETURNING {COLS}",
-            claimed = work_state::CLAIMED,
-        );
-        let expires = now_ms + lease_ms;
-        let kind = filter.kind.clone().unwrap_or_default();
-        let binds: Vec<&dyn rusqlite::ToSql> =
-            vec![&filter.agent_id, &expires, &now_ms, &id, &filter.agent_uid, &before, &kind];
-        Ok(conn.query_row(&sql, binds.as_slice(), row_to_item).optional()?.map(|item| (item, before)))
+        claim_expired_locked(&conn, id, filter, now_ms, lease_ms)
     }
 
     /// Whether `agent_id` is the last holder whose lease expired on this task, with the old attempt number and
@@ -1384,6 +1359,44 @@ impl Store {
         )?;
         Ok(n > 0)
     }
+}
+
+/// Claim an expired task by id for the agent that last held it, as a new attempt.
+fn claim_expired_locked(
+    conn: &rusqlite::Connection,
+    id: &str,
+    filter: &ClaimFilter,
+    now_ms: i64,
+    lease_ms: i64,
+) -> Result<Option<(WorkItem, String)>, StoreError> {
+    let before: Option<String> = conn
+        .query_row("SELECT state FROM db_work_queue WHERE id = ?1", params![id], |r| r.get(0))
+        .optional()?;
+    let Some(before) = before.filter(|s| {
+        s == work_state::OPEN
+            || s == work_state::HELD
+            || s == work_state::FAILED
+            || s == work_state::REVIEW
+    }) else {
+        return Ok(None);
+    };
+    let sql = format!(
+        "UPDATE db_work_queue
+            SET state = '{claimed}', claimed_by = ?1, claimed_by_uid = ?5, claim_expires = ?2,
+                attempts = attempts + 1, max_attempts = MAX(max_attempts, attempts + 1),
+                expired_holder = '', expired_holder_uid = '', updated_at = ?3
+          WHERE id = ?4 AND state = ?6
+            AND ((expired_holder_uid <> '' AND expired_holder_uid = ?5)
+                 OR ((expired_holder_uid = '' OR ?5 = '') AND expired_holder <> '' AND expired_holder = ?1))
+            AND (?7 = '' OR kind = ?7)
+          RETURNING {COLS}",
+        claimed = work_state::CLAIMED,
+    );
+    let expires = now_ms + lease_ms;
+    let kind = filter.kind.clone().unwrap_or_default();
+    let binds: Vec<&dyn rusqlite::ToSql> =
+        vec![&filter.agent_id, &expires, &now_ms, &id, &filter.agent_uid, &before, &kind];
+    Ok(conn.query_row(&sql, binds.as_slice(), row_to_item).optional()?.map(|item| (item, before)))
 }
 
 #[cfg(test)]
