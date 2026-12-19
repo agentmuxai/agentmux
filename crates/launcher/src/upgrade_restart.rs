@@ -1220,10 +1220,9 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
     #[test]
     fn a_setup_that_stops_for_a_running_agentmux_hands_its_reason_to_the_result() {
         let root = tempfile::tempdir().unwrap();
+        // No frontend and no launcher file in the folder: the script has no old app to start again, so it ends without starting anything.
         let own = root.path().join("AgentMux");
-        let frontend = own.join("runtime").join("frontend").join("index.html");
-        std::fs::create_dir_all(frontend.parent().unwrap()).unwrap();
-        std::fs::write(&frontend, "<html>old</html>").unwrap();
+        std::fs::create_dir_all(&own).unwrap();
         let handoff = root.path().join("agentmux-updating-running");
         let log = handoff.join("setup.log");
         let installer = root.path().join("fake-running-installer.cmd");
@@ -1240,9 +1239,9 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let result = std::fs::read_to_string(handoff_result_path(&handoff)).expect("result written");
         assert!(result.contains("exit_code=5"), "{result}");
         assert!(result.contains("why=AgentMux is running from the folder: agentmux-0.60.85.exe (process 4242)"), "{result}");
-        // The old frontend was never touched, so the version the person had is the one that starts again.
-        assert!(result.contains("frontend=True"), "{result}");
-        assert!(result.contains("starting=old"), "{result}");
+        assert!(result.contains("starting=none"), "{result}");
+        let marker = std::fs::read_to_string(crate::updating_window::failed_marker(&handoff)).expect("failed marker written");
+        assert!(marker.contains("why=AgentMux is running from the folder"), "{marker}");
     }
 
     #[cfg(windows)]
