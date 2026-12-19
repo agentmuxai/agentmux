@@ -113,8 +113,8 @@ fn prepare_process_mode() -> bool {
     };
     agentmux_common::server_kind::set(kind);
     let headless = kind.is_hostless();
-    if agentmux_common::process_hardening::deny_memory_access() && cfg!(windows) {
-        agentmux_common::process_restrictions::apply();
+    if agentmux_common::process_hardening::deny_memory_access() && cfg!(windows) && !agentmux_common::process_restrictions::apply() {
+        eprintln!("agentmux-srv: Windows refused at least one process mitigation policy; the Vault key service reads these back and will not hand this process the key");
     }
     if headless {
         match headless::prepare_env() {
