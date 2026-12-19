@@ -29,6 +29,7 @@
 
 mod account;
 mod server;
+pub mod spend;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
