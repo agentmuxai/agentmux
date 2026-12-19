@@ -373,11 +373,17 @@ impl MspSession {
                 }
                 (None, Some(e)) if !was_resume && self.chosen_model.is_some() && e.pointer("/data/kind").and_then(Value::as_str) != Some("authRequired") => {
                     // Not opened on the model asked for (it may be the one refused): the host's default instead, and the pane
-                    // says so. A refused sign-in is not retried: the model is not the cause.
-                    let model = self.chosen_model.take().unwrap_or_default();
-                    tracing::warn!(error = %msg, model = %model, "[msp] session/start refused with the chosen model; asking again without it");
+                    // says so. A refused sign-in is not retried: the model is not the cause. A newer model given while this
+                    // request was in flight is not the one refused: keep it for the retry, and name the asked-for one.
+                    let refused = self.asked_model.clone().unwrap_or_default();
+                    if self.asked_model == self.chosen_model {
+                        self.chosen_model = None;
+                    }
+                    tracing::warn!(error = %msg, model = %refused, retry_model = ?self.chosen_model, "[msp] session/start refused with the asked-for model; asking again");
                     fx.hide = true;
-                    fx.append.push(proto::model_refused_notice(&model));
+                    if !refused.is_empty() {
+                        fx.append.push(proto::model_refused_notice(&refused));
+                    }
                     let line = self.session_request(false);
                     fx.send.push(line);
                 }

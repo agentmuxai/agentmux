@@ -776,6 +776,26 @@ fn a_model_the_host_refuses_is_dropped_and_the_session_opens_on_its_default() {
 }
 
 #[test]
+fn a_newer_model_given_while_a_start_is_refused_is_kept_for_the_retry_and_the_refused_one_is_named() {
+    let (mut s, start) = given_model("muse-nope-9", None);
+    assert_eq!(s.switch_model("muse-spark-1.3"), None, "no session is open yet: the next start asks for it");
+    let refused = json!({"jsonrpc": "2.0", "id": start["id"], "error": {"code": -32030, "message": "unknown model", "data": {"kind": "commandRejected"}}});
+    let fx = s.on_message(&refused);
+    assert!(fx.hide, "recovered: not shown");
+    assert!(fx.append.iter().any(|l| l.contains("did not open the session on the model muse-nope-9")), "the refused model is named: {:?}", fx.append);
+    assert!(!fx.append.iter().any(|l| l.contains("muse-spark-1.3")), "the newer model was not refused: {:?}", fx.append);
+    assert_eq!(methods(&fx), ["session/start"]);
+    let retry = parse(&fx.send[0]);
+    assert_eq!(retry["params"]["modelId"], "muse-spark-1.3", "the retry asks for the newer model, not the host's default");
+    assert_eq!(s.chosen_model.as_deref(), Some("muse-spark-1.3"));
+
+    // Refusing the newer model too drops it: the next retry is the host's default, naming it.
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": retry["id"], "error": {"code": -32030, "message": "unknown model", "data": {"kind": "commandRejected"}}}));
+    assert!(fx.append.iter().any(|l| l.contains("did not open the session on the model muse-spark-1.3")), "{:?}", fx.append);
+    assert!(parse(&fx.send[0])["params"].get("modelId").is_none(), "both models refused: the host's default");
+}
+
+#[test]
 fn the_models_the_plan_lists_are_read_from_model_list() {
     let mut s = MspSession::new();
     let init = s.begin("C:/a".into(), Map::new(), None);
