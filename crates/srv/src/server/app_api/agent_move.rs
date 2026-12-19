@@ -377,11 +377,18 @@ fn history_facts_with_limits(state: &AppState, target: &crate::backend::storage:
             // The builder counts the agent's memory files against the ceiling and keeps the history reserve free, so
             // compare against that same room: near the ceiling the export leaves the oldest part behind, and the
             // dry-run note must not promise that everything is carried.
+            // Count the content the builder would write (the mirrored, capped and withheld text), not the original
+            // on-disk file sizes, and treat an unreadable memory list as no memory rather than as the whole ceiling.
             let memory_bytes = state
                 .id_store
                 .agent_native_memory_list_meta(&target.id)
-                .map(|rows| rows.iter().map(|r| r.size_bytes.max(0) as u64).sum::<u64>())
-                .unwrap_or(limits.max_total_bytes);
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|row| state.id_store.agent_native_memory_read(&target.id, &row.filename).ok().flatten())
+                        .map(|content| crate::backend::transcript::withhold::text(&content).len() as u64)
+                        .sum::<u64>()
+                })
+                .unwrap_or(0);
             let room = crate::backend::agent_archive::build::conversation_room(limits, memory_bytes);
             let cap = limits.max_total_bytes as i64;
             let note = if bytes > cap {

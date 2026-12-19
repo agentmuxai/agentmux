@@ -294,4 +294,15 @@ async fn a_dry_run_history_note_counts_the_reserve_and_memory_files_against_the_
     let note = history_facts_with_limits(&state, &worker, limits)["note"].as_str().unwrap().to_string();
     assert!(note.contains("room for about 2 MiB") && note.contains("newest part would be carried"), "{note}");
     assert!(!note.contains("all of it would be carried"), "{note}");
+
+    // The builder writes the mirrored content, not the original on-disk size: a large recorded file size does not
+    // shrink the room when the content itself is small.
+    let other = agent(&state, "History-worker-2");
+    let zone = format!("agent:{}:current", other.id);
+    gfs.make_file(&zone, OUTPUT_FILE, FileMeta::default(), FileOpts::default()).unwrap();
+    gfs.write_file(&zone, OUTPUT_FILE, &vec![b'y'; 3 << 20]).unwrap();
+    state.id_store.agent_native_memory_upsert(&other.id, "huge.md", "small", None, "", (2 << 30) as i64, 1).unwrap();
+    let limits = Limits { max_total_bytes: HISTORY_RESERVE_BYTES + (4 << 20), ..Limits::default() };
+    let note = history_facts_with_limits(&state, &other, limits)["note"].as_str().unwrap().to_string();
+    assert!(note.contains("all of it would be carried"), "{note}");
 }
