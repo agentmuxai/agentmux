@@ -37,7 +37,11 @@ impl Secrets for ProcessSecrets {
     }
 
     fn dest_put(&self, account_id: &str, secret: &str) -> Result<bool, String> {
-        let new = crate::identity::secret_store::get_optional(account_id)?.is_none();
+        let new = match crate::identity::secret_store::get_optional(account_id) {
+            Ok(value) => value.is_none(),
+            Err(error) if crate::identity::secret_store::is_needs_consent(&error) => false,
+            Err(error) => return Err(error),
+        };
         crate::identity::secret_store::put(account_id, secret)?;
         Ok(new)
     }
