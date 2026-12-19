@@ -69,8 +69,16 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
         AnswerWait::StillWaiting(answer_rx) => {
             waiting.keep_until_answer();
             let state = state.clone();
+            let identity_store = state.identity_store.clone();
+            let was_unseen = was_unseen;
+            let late_entry = entry.clone();
             tokio::spawn(async move {
-                let _ = answer_rx.await;
+                if let Ok(answer) = answer_rx.await {
+                    let replaced_meanwhile = !was_unseen && agent_set::is_unseen(&identity_store, &late_entry);
+                    if matches!(answer.decision, uses::Decision::Once | uses::Decision::Always) && !replaced_meanwhile {
+                        agent_set::clear(&identity_store, &late_entry);
+                    }
+                }
                 super::vault_handlers::publish(&state);
             });
             None
