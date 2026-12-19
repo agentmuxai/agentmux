@@ -78,14 +78,9 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
             tokio::spawn(async move {
                 if let Ok(answer) = answer_rx.await {
                     let replaced_meanwhile = !was_unseen && agent_set::is_unseen(&identity_store, &late_entry);
-                    if matches!(answer.decision, uses::Decision::Once | uses::Decision::Always) && !replaced_meanwhile {
+                    if clears_unseen(&answer) && !replaced_meanwhile {
                         agent_set::clear(&identity_store, &late_entry);
                     }
-                    let outcome = match answer.decision {
-                        uses::Decision::Once => "approved after caller timed out; use not performed",
-                        uses::Decision::Always => "always approved after caller timed out; use not performed",
-                        uses::Decision::Deny => "denied after caller timed out",
-                    };
                     crate::backend::vault::record_line(
                         &identity_store,
                         crate::backend::vault::Line {
@@ -94,7 +89,7 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
                             actor: &late_agent,
                             action: "answered a request after caller timed out",
                             target: &late_target,
-                            outcome,
+                            outcome: late_answer_outcome(&answer),
                             reason: "",
                         },
                     );
@@ -116,7 +111,7 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
         };
     }
     // The person's yes to a use of a value an agent had the Vault read is their look at it: it is trusted from now on.
-    if matches!(ended, Ended::Once | Ended::Always) && !replaced_meanwhile {
+    if answer.as_ref().is_some_and(clears_unseen) && !replaced_meanwhile {
         agent_set::clear(&state.identity_store, &entry);
     }
     if ended == Ended::WentAhead {
@@ -124,6 +119,22 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
         crate::backend::vault::record_line(&state.identity_store, line);
     }
     (ended, answer)
+}
+
+fn clears_unseen(answer: &UseAnswer) -> bool {
+    matches!(answer.by, uses::By::Person) && matches!(answer.decision, uses::Decision::Once | uses::Decision::Always)
+}
+
+fn late_answer_outcome(answer: &UseAnswer) -> &'static str {
+    match (answer.by, answer.decision) {
+        (uses::By::Person, uses::Decision::Once) => "approved after caller timed out; use not performed",
+        (uses::By::Person, uses::Decision::Always) => "always approved after caller timed out; use not performed",
+        (uses::By::Person, uses::Decision::Deny) => "denied after caller timed out",
+        (uses::By::Silence, uses::Decision::Once) => "approved by silence after caller timed out; use not performed",
+        (uses::By::Silence, uses::Decision::Always) => "always approved by silence after caller timed out; use not performed",
+        (uses::By::Silence, uses::Decision::Deny) => "denied by silence after caller timed out",
+        (uses::By::Crowded, _) => "dropped by crowding after caller timed out",
+    }
 }
 
 /// An agent's plain use of a secret (a fill, a sign-in, a command) goes ahead with no card on its reason and within its pace
@@ -205,8 +216,8 @@ pub(super) fn agent_pane(state: &AppState, caller: Option<&crate::server::caller
 
 #[cfg(test)]
 mod tests {
-    use super::{notice, wait_for_answer, AnswerWait};
-    use crate::backend::vault::uses::{Decision, UseAnswer};
+    use super::{clears_unseen, late_answer_outcome, notice, wait_for_answer, AnswerWait};
+    use crate::backend::vault::uses::{By, Decision, UseAnswer};
     use std::time::Duration;
 
     #[test]
@@ -230,5 +241,20 @@ mod tests {
         };
         tx.send(UseAnswer::of(Decision::Once)).unwrap_or_else(|_| panic!("the detached watcher still owns the request"));
         assert!(rx.await.is_ok());
+    }
+
+    #[test]
+    fn only_a_person_answer_clears_unseen_trust() {
+        assert!(clears_unseen(&UseAnswer::of(Decision::Once)));
+        assert!(clears_unseen(&UseAnswer::of(Decision::Always)));
+        assert!(!clears_unseen(&UseAnswer { by: By::Silence, ..UseAnswer::of(Decision::Once) }));
+        assert!(!clears_unseen(&UseAnswer { by: By::Crowded, ..UseAnswer::of(Decision::Always) }));
+    }
+
+    #[test]
+    fn late_answers_record_who_decided_without_attributing_non_person_answers() {
+        assert_eq!(late_answer_outcome(&UseAnswer::of(Decision::Once)), "approved after caller timed out; use not performed");
+        assert_eq!(late_answer_outcome(&UseAnswer { by: By::Silence, ..UseAnswer::of(Decision::Once) }), "approved by silence after caller timed out; use not performed");
+        assert_eq!(late_answer_outcome(&UseAnswer { by: By::Crowded, ..UseAnswer::of(Decision::Deny) }), "dropped by crowding after caller timed out");
     }
 }
