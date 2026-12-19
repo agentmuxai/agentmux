@@ -14,7 +14,9 @@ use agentmux_common::keysvc::registry::Identity;
 use agentmux_common::keysvc::version::Version;
 use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::Foundation::FALSE;
-use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, OPEN_EXISTING};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, GetFinalPathNameByHandleW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, OPEN_EXISTING, VOLUME_NAME_DOS,
+};
 use windows_sys::Win32::System::Diagnostics::Debug::CheckRemoteDebuggerPresent;
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
@@ -57,7 +59,7 @@ pub fn inspect(pid: u32, user_session: u32) -> Inspected {
     let path = image_path(&process);
     if let Some(path) = &path {
         caller.image_name = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
-        read_image(path, &mut caller);
+        read_image(&process, path, &mut caller);
     }
     caller.protections = mitigations::read(&process);
     let mut session = 0u32;
@@ -81,14 +83,18 @@ fn image_path(process: &Owned) -> Option<String> {
     ok.then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
 
-/// Opens the image so nobody can write to, rename or delete it while it is read (so the name keeps meaning this file
-/// for the version and product lookups, which go by name), then takes the signature, the signer, the product name
-/// and the file version from that file. A file that cannot be opened that way leaves the caller refused.
-fn read_image(path: &str, caller: &mut Caller) {
+/// Opens the image, then checks the opened file's final path against the process's mapped image path before reading
+/// metadata. The handle denies writes, renames and deletes while the path-based version lookups use it.
+fn read_image(process: &Owned, path: &str, caller: &mut Caller) {
     let wide: Vec<u16> = std::ffi::OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect();
     // SAFETY: `wide` is NUL-terminated and lives through the call; the handle is closed by `Owned`.
     let file = unsafe { CreateFileW(wide.as_ptr(), 0x8000_0000, FILE_SHARE_READ, std::ptr::null(), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut()) };
     let Some(file) = Owned::valid(file) else { return };
+    let Some(mapped) = image_path(process) else { return };
+    let Some(opened) = final_path(&file) else { return };
+    if !same_image_path(&opened, &mapped) {
+        return;
+    }
     if let Some(signer) = authenticode::signer(path, file.0) {
         caller.signature_valid = true;
         caller.signer = signer;
@@ -97,6 +103,20 @@ fn read_image(path: &str, caller: &mut Caller) {
         caller.product = info.product;
         caller.version = info.version;
     }
+}
+
+fn final_path(file: &Owned) -> Option<String> {
+    let mut buf = vec![0u16; 32768];
+    // SAFETY: `buf` is writable for its full length and the file handle is open.
+    let len = unsafe { GetFinalPathNameByHandleW(file.0, buf.as_mut_ptr(), buf.len() as u32, VOLUME_NAME_DOS) };
+    (len != 0 && (len as usize) < buf.len()).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+fn same_image_path(opened: &str, mapped: &str) -> bool {
+    let normalize = |path: &str| {
+        path.strip_prefix(r"\\?\").unwrap_or(path).replace('/', "\\").to_ascii_lowercase()
+    };
+    normalize(opened) == normalize(mapped)
 }
 
 #[cfg(test)]
@@ -117,5 +137,11 @@ mod tests {
     fn a_process_that_cannot_be_opened_is_refused() {
         let nobody = facts(u32::MAX - 3, 1);
         assert!(nobody.image_name.is_empty() && nobody.debugger_attached && !nobody.signature_valid);
+    }
+
+    #[test]
+    fn an_opened_image_must_be_the_process_image() {
+        assert!(same_image_path(r"\\?\C:\AgentMux\agentmux.exe", r"c:\agentmux\agentmux.exe"));
+        assert!(!same_image_path(r"\\?\C:\AgentMux\agentmux.exe", r"C:\Other\agentmux.exe"));
     }
 }
