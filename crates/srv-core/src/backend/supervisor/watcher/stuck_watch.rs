@@ -78,6 +78,15 @@ impl Monitor {
         locked(&self.ladders).remove(block_id);
     }
 
+    /// A stuck look was abandoned before it acted (a newer request superseded it): let the same turn be assessed again.
+    fn unflag(&self, block_id: &str, turn: u64) {
+        if let Some(ladder) = locked(&self.ladders).get_mut(block_id) {
+            if ladder.turn == turn {
+                ladder.flagged = false;
+            }
+        }
+    }
+
     fn median_of(&self, block_id: &str) -> Option<u64> {
         let times = locked(&self.turn_times);
         let kept: Vec<u64> = times.get(block_id)?.iter().copied().collect();
@@ -151,7 +160,7 @@ impl Supervisor {
                 Step::Nothing => {}
                 Step::Flag(evidence) => {
                     let sup = self.clone();
-                    tokio::spawn(async move { sup.flag_stuck(&block_id, &block, mode, evidence, now_ms).await });
+                    tokio::spawn(async move { sup.flag_stuck(&block_id, &block, mode, evidence, now_ms, started_ms).await });
                 }
                 Step::GiveUp => self.give_up_on_cancel(&block_id, &block, mode),
             }
@@ -216,7 +225,7 @@ impl Supervisor {
     }
 
     /// A turn that is going nowhere: say so on the row and to the lead, then have the judge look at what it has done.
-    async fn flag_stuck(self: &Arc<Self>, block_id: &str, block: &Block, mode: SupervisorMode, evidence: Evidence, now_ms: u64) {
+    async fn flag_stuck(self: &Arc<Self>, block_id: &str, block: &Block, mode: SupervisorMode, evidence: Evidence, now_ms: u64, started_ms: u64) {
         let what = evidence.describe();
         let line = format!("Stuck: {what}.");
         let mut generation = self.next_generation(block_id);
@@ -234,9 +243,13 @@ impl Supervisor {
         let tasks = task_facts::prompt_text(&task_facts::held_tasks(block));
         let continuations = self.state_for(block_id, block, mode, now_ms).continuations;
         let turn = judge::Turn { mode, digest: &activity.text, continuations, limit: mode.limits().continuations, tasks: &tasks, stuck: &what };
-        let Some((judged, _, judged_generation)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
+        let Some((judged, _, judged_generation)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else {
+            self.stuck.unflag(block_id, started_ms);
+            return;
+        };
         generation = judged_generation;
         if !self.is_current(block_id, generation) {
+            self.stuck.unflag(block_id, started_ms);
             return;
         }
         let verdict = judged.as_ref().map(|j| (j.verdict, j.reason.as_str()));
@@ -394,5 +407,25 @@ mod tests {
         assert_eq!(m.take_note("b", 5_000), None, "told once");
         m.cancelled("b", 10_000, "stale".into());
         assert_eq!(m.take_note("b", 10_000 + stuck::CANCEL_NOTE_KEPT_MS + 1), None, "a note that waited too long is not sent");
+    }
+
+    #[test]
+    fn a_superseded_stuck_look_lets_the_same_turn_be_flagged_again() {
+        let m = Monitor::default();
+        let th = stuck::Thresholds { silent_ms: 20 * 60_000, silent_tool_ms: 60 * 60_000, overlong_ms: 45 * 60_000 };
+        let reading = stuck::Reading { turn_age_ms: 21 * 60_000, silent_ms: 21 * 60_000, tool: None, median_ms: None };
+        let mut ladders = locked(&m.ladders);
+        let ladder = ladders.entry("b".into()).or_default();
+        assert!(matches!(stuck::step(ladder, 1_000, &reading, &th, 30_000), Step::Flag(_)), "newly stuck");
+        drop(ladders);
+        // A mute or mode change drops the judgement as superseded; the abandoned look clears its flag.
+        m.unflag("b", 1_000);
+        let mut ladders = locked(&m.ladders);
+        let ladder = ladders.get_mut("b").unwrap();
+        assert!(matches!(stuck::step(ladder, 1_000, &reading, &th, 30_000), Step::Flag(_)), "the same hung turn is flagged again");
+        drop(ladders);
+        // An abandoned look for an earlier turn never clears the turn running now.
+        m.unflag("b", 999);
+        assert!(locked(&m.ladders).get("b").unwrap().flagged);
     }
 }
