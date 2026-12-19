@@ -243,6 +243,10 @@ pub fn parse_agent_names_body(value: &serde_json::Value) -> PeerAgents {
 /// the states and lines: mDNS can keep the peer looking fresh long after it
 /// stopped answering, and its last "working" would otherwise show indefinitely
 /// (#4703).
+///
+/// A successful poll also advances `last_seen`: mdns-sd emits
+/// `ServiceResolved` only for a new or changed record, so an unchanged
+/// re-announce would age a peer out however well it answers these polls.
 pub(super) fn apply_agent_names_poll(
     entry: &mut LanInstance,
     peer: Option<PeerAgents>,
@@ -260,6 +264,7 @@ pub(super) fn apply_agent_names_poll(
         return changed;
     };
     entry.last_polled_ok = now_secs;
+    entry.last_seen = now_secs;
     let changed = entry.agents != peer.names
         || entry.agent_status != peer.status
         || entry.agent_lines != peer.lines
@@ -599,8 +604,21 @@ mod tests {
             inst.last_polled_ok, 5,
             "a failed poll is not a successful one"
         );
+        assert_eq!(inst.last_seen, 0, "nor does it refresh liveness");
         // Failing again, with nothing left to clear, changes nothing.
         assert!(!apply_agent_names_poll(&mut inst, None, 100));
+    }
+
+    /// mdns-sd emits no event for a plain re-announce of an unchanged record,
+    /// so a peer that keeps announcing but never changes ages out on
+    /// `last_seen` alone — unless its successful polls refresh it.
+    #[test]
+    fn a_successful_poll_refreshes_last_seen() {
+        let mut inst = instance();
+        let peer = parse_agent_names_body(&serde_json::json!({ "agents": ["Manoz"] }));
+        let _ = apply_agent_names_poll(&mut inst, Some(peer), 1000);
+        assert_eq!(inst.last_seen, 1000);
+        assert_eq!(inst.last_polled_ok, 1000);
     }
 
     fn instance() -> LanInstance {

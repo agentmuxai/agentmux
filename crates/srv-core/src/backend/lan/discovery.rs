@@ -413,6 +413,8 @@ pub struct LanDiscovery {
     monitored: bool,
     /// When this daemon was built, for the start-up grace in `health()`.
     started_at: std::time::Instant,
+    /// Directed-probe-on-miss and stale-crossing state (`udp_peers::ProbeState`).
+    probe_state: Arc<udp_peers::ProbeState>,
 }
 
 /// The mDNS *host record* (the A/AAAA name) this instance announces its addresses under: the instance label plus
@@ -606,6 +608,7 @@ impl LanDiscovery {
             announced_v4: announced_v4.clone(),
             monitored: monitor.is_some(),
             started_at: std::time::Instant::now(),
+            probe_state: Arc::new(udp_peers::ProbeState::default()),
         });
 
         if let Some(rx) = monitor {
@@ -707,29 +710,6 @@ impl LanDiscovery {
                 }
             }
 
-            // Garbage-collect entries `get_instances()` would already hide as
-            // stale. This is the only place `self.instances` actually shrinks
-            // now that `ServiceRemoved` no longer deletes (see
-            // `peer_staleness_window_secs`) — without it a genuinely departed
-            // peer would sit in the map forever and this very loop would keep
-            // polling it every cycle.
-            let any_pruned = {
-                let now = agentmux_common::time::now_secs_u64();
-                let mut instances = self.instances.write();
-                let before = instances.len();
-                recent_peers::sweep(&mut instances, now);
-                one_per_instance::drop_superseded(&mut instances);
-                instances.len() != before
-            };
-            // A connected frontend only updates `lanInstancesAtom` on a
-            // `laninstances` WS event — without this, a peer pruned here
-            // would keep showing in an already-open client until some
-            // unrelated ServiceResolved happened to fire a broadcast
-            // [Codex P1 on PR #3245].
-            if any_pruned {
-                self.broadcast_instances();
-            }
-
             // Snapshot (key, url, lan_key) so the lock is not held across any
             // await — the map is read by every inject/discovery call.
             let targets: Vec<(String, String, String)> = {
@@ -785,6 +765,20 @@ impl LanDiscovery {
                         changed |= agent_names::apply_agent_names_poll(entry, peer, now);
                     }
                 }
+            }
+            // Garbage-collect entries `get_instances()` would hide as stale,
+            // after the polls above: a successful poll advances `last_seen`,
+            // and mdns-sd emits no event for an unchanged re-announce, so
+            // sweeping first would prune peers that still answer. A failed
+            // poll leaves `last_seen` alone, so a departed peer is swept
+            // this cycle (#3245).
+            {
+                let now = agentmux_common::time::now_secs_u64();
+                let mut instances = self.instances.write();
+                let before = instances.len();
+                recent_peers::sweep(&mut instances, now);
+                one_per_instance::drop_superseded(&mut instances);
+                changed |= instances.len() != before;
             }
             if changed {
                 self.broadcast_instances();
@@ -1674,7 +1668,7 @@ impl LanDiscoveryController {
         // rule differs: a 2xx whose body has no `lan_public_key` means that
         // peer hosts the agent but hasn't minted a key, so we must keep
         // consuming the stream rather than stopping at the first 2xx.
-        self.pubkey_from_listed_or_quiet(&self.get_all_instances(), agent_id, http).await
+        self.pubkey_from_listed_or_quiet_with_probe_retry(agent_id, http).await
     }
 
     /// [`Self::find_agent_lan_pubkey`]'s fan-out over `peers`. A key is only
@@ -2523,6 +2517,7 @@ mod handle_event_tests {
             announced_v4: Arc::new(Mutex::new(BTreeSet::new())),
             monitored: true,
             started_at: std::time::Instant::now(),
+            probe_state: Arc::new(super::udp_peers::ProbeState::default()),
         }
     }
 

@@ -27,12 +27,31 @@ impl LanDiscovery {
     /// targets peers reads `get_instances` (each instance once) instead.
     pub fn get_all_instances(&self) -> Vec<LanInstance> {
         let now = agentmux_common::time::now_secs_u64();
-        self.instances
-            .read()
-            .values()
-            .filter(|inst| now.saturating_sub(inst.last_seen) <= peer_staleness_window_secs(inst.other_ttl_secs))
-            .cloned()
-            .collect()
+        let entries: Vec<(String, LanInstance)> =
+            self.instances.read().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut fresh = Vec::new();
+        let mut newly_stale: Vec<(String, String, u64, u64)> = Vec::new();
+        {
+            let mut logged = self.probe_state.stale_logged.lock();
+            logged.retain(|key| entries.iter().any(|(k, _)| k == key));
+            for (key, inst) in &entries {
+                let age = now.saturating_sub(inst.last_seen);
+                let window = peer_staleness_window_secs(inst.other_ttl_secs);
+                if age <= window {
+                    logged.remove(key);
+                    fresh.push(inst.clone());
+                } else if logged.insert(key.clone()) {
+                    newly_stale.push((inst.hostname.clone(), inst.address.clone(), age, window));
+                }
+            }
+        }
+        for (hostname, address, age_secs, window_secs) in newly_stale {
+            tracing::info!(
+                hostname, address, age_secs, window_secs,
+                "LAN peer went stale: no announcement within its TTL"
+            );
+        }
+        fresh
     }
 }
 
@@ -278,6 +297,7 @@ mod tests {
             announced_v4: std::sync::Arc::new(parking_lot::Mutex::new(std::collections::BTreeSet::new())),
             monitored: true,
             started_at: std::time::Instant::now(),
+            probe_state: std::sync::Arc::new(super::super::udp_peers::ProbeState::default()),
         };
         for (name, peer) in peers {
             discovery.instances.write().insert(name.to_string(), peer);
@@ -309,6 +329,28 @@ mod tests {
 
     const V4: &str = "198.51.100.25";
     const LINK_LOCAL_V6: &str = "fe80::1";
+
+    #[test]
+    fn a_peer_is_logged_stale_once_per_crossing_and_again_after_it_is_heard_from() {
+        let now = agentmux_common::time::now_secs_u64();
+        let key = "host-v4._agentmux._tcp.local.";
+        let discovery = discovery_with(vec![(key, peer(V4, now, now - 5000))]);
+        // Past its 4500s window: not listed, and the crossing is recorded once.
+        assert!(discovery.get_all_instances().is_empty());
+        assert!(discovery.get_all_instances().is_empty());
+        {
+            let logged = discovery.probe_state.stale_logged.lock();
+            assert_eq!(logged.len(), 1, "one crossing, one record: {logged:?}");
+            assert!(logged.contains(key));
+        }
+        // Heard from again: the record clears, so the next crossing records (and logs) again.
+        discovery.instances.write().get_mut(key).unwrap().last_seen = now;
+        assert_eq!(discovery.get_all_instances().len(), 1);
+        assert!(discovery.probe_state.stale_logged.lock().is_empty());
+        discovery.instances.write().get_mut(key).unwrap().last_seen = now - 5000;
+        assert!(discovery.get_all_instances().is_empty());
+        assert_eq!(discovery.probe_state.stale_logged.lock().len(), 1);
+    }
 
     #[test]
     fn one_machine_found_at_an_ipv4_and_a_link_local_address_is_listed_once_at_the_ipv4_one() {

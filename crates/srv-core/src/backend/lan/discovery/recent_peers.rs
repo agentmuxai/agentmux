@@ -77,6 +77,13 @@ pub(super) fn to_ask(listed: &[LanInstance], now: u64) -> Vec<LanInstance> {
     quiet
 }
 
+/// Every quiet peer kept, for a directed probe to a swept peer's last-known
+/// address ([`super::udp_peers`]): the sweep drops the entry from the live
+/// table, but the peer may still be running and answering.
+pub(super) fn kept_peers() -> Vec<LanInstance> {
+    kept().values().map(|(inst, _)| inst.clone()).collect()
+}
+
 #[cfg(test)]
 #[path = "recent_peers_tests.rs"]
 mod tests;
