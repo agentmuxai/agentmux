@@ -21,7 +21,7 @@
 //! addresses are production's: they are used only while production, or the environment variable, is the gateway
 //! ([`compiled_defaults_apply`]).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use super::discovery::{PRODUCTION_HOSTS, STAGING_HOSTS};
@@ -150,6 +150,9 @@ struct State {
 static BOUND: AtomicBool = AtomicBool::new(false);
 /// Set at start when the channel's recorded gateway differs from the one in use ([`super::gateway_binding`]).
 static MISMATCH: RwLock<Option<super::gateway_binding::Mismatch>> = RwLock::new(None);
+/// Bumped when the binding is cleared, so a mismatch recomputed from the record that clear just removed is
+/// discarded instead of stored again.
+static MISMATCH_GEN: AtomicU64 = AtomicU64::new(0);
 
 static STATE: RwLock<State> = RwLock::new(State { active: Gateway::Production, from_setting: false, wanted: None, refused: None });
 
@@ -205,9 +208,10 @@ fn mismatch() -> Option<super::gateway_binding::Mismatch> {
             return found;
         }
     }
+    let gen = MISMATCH_GEN.load(Ordering::Relaxed);
     let Some(m) = compute_mismatch() else { return None };
     let mut stored = MISMATCH.write().unwrap_or_else(|e| e.into_inner());
-    if stored.is_none() {
+    if stored.is_none() && MISMATCH_GEN.load(Ordering::Relaxed) == gen {
         tracing::warn!(bound = %m.bound, active = %m.active, "this channel's cloud state belongs to another gateway; it starts signed out of the cloud");
         *stored = Some(m);
     }
@@ -243,6 +247,7 @@ pub fn bind_if_unbound() {
 
 /// Forget the recorded gateway, when the person signs out here: the next sign-in binds to the gateway then in use.
 pub fn clear_binding() {
+    MISMATCH_GEN.fetch_add(1, Ordering::Relaxed);
     BOUND.store(false, Ordering::Relaxed);
     if let Some(dir) = crate::registry::resolve_state_root() {
         super::gateway_binding::clear_in(&dir);
