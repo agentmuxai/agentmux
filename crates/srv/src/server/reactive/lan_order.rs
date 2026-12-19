@@ -5,8 +5,9 @@
 //! here, after every check that can refuse it and before it is delivered: it goes at once when its number is the one expected, waits
 //! (at most the order wait) for the numbers before it when they have not come, and is told so in the marker (`SEQ`, `ORDER`).
 //!
-//! The wait is the request's own: the answer to the sender comes when the message is delivered. A message that is dropped while it waits
-//! (its sender gave up the connection) leaves its place, and the sender's resend takes it again.
+//! The wait is the request's own: the answer to the sender comes when the message is delivered. Delivery runs in a spawned task that a
+//! dropped connection does not cancel (see `detached.rs`), so a message whose sender gave up the connection keeps its place until the
+//! wait ends and is then delivered; the sender's resend arrives as a copy and is answered from the record.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -120,7 +121,8 @@ fn book() -> MutexGuard<'static, Book> {
 }
 
 /// A message's place in its conversation, given up when the message is done with: when it has been delivered (the reservation that holds
-/// it is dropped) or when it is dropped while it waits.
+/// it is dropped), when its wait ends without a turn (the clock's, or the message expiring), or when the delivery task finishes. A
+/// dropped connection does not end it early: the spawned delivery runs to its wait's end either way (see the module doc).
 struct Turn {
     conversation: Conversation,
     seq: u64,

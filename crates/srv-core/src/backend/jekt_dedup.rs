@@ -71,7 +71,10 @@ pub fn note(owed: &Owed, state: State, reason: Option<Refusal>, now: i64) {
 }
 
 fn note_in(store: &Store, owed: &Owed, state: State, reason: Option<Refusal>, now: i64) {
-    if owed.digest.is_empty() || (state == State::Refused && reason.is_none()) {
+    // A refusal with no reason is still how the message ended: recorded, so a copy is answered `refused` and not
+    // `accepted` for a message this machine has already refused. Only a row from before the digest was kept makes
+    // no record (there is nothing to answer a copy against).
+    if owed.digest.is_empty() {
         return;
     }
     let _together = records();

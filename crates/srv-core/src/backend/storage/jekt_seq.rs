@@ -88,6 +88,29 @@ impl Store {
         tx.commit()?;
         Ok(Some(seq))
     }
+
+    /// Give back the number `seq` taken for `msg` in `conversation`, because the message carrying it was never made
+    /// (its envelope could not be built): the number must not be burned, or the receiver waits out its ordering
+    /// timeout for a number that will never arrive. The per-message record goes, so a retry of `msg` is numbered
+    /// afresh; and when no later message has been numbered since, the counter steps back so the next message takes
+    /// `seq`. When one has, the gap stands (that number is with a message already made) and only `msg`'s record goes.
+    pub fn jekt_seq_give_back(&self, conversation: &str, msg: &str, seq: u64) -> Result<(), StoreError> {
+        let mut conn = self.conn.lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM db_jekt_seq_msg WHERE msg_id = ?1 AND conversation = ?2 AND seq = ?3", params![msg, conversation, seq as i64])?;
+        // Step the counter back only when `seq` was the last number taken: `next` is still `seq + 1` and the last
+        // message named is `msg`. The last-message columns name no message afterwards (empty, zero), which no real
+        // message id matches.
+        if let Ok(next) = i64::try_from(seq + 1) {
+            tx.execute(
+                "UPDATE db_jekt_seq SET next = ?1, last_msg = '', last_seq = 0 WHERE conversation = ?2 AND next = ?3 AND last_msg = ?4",
+                params![seq as i64, conversation, next, msg],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -122,6 +145,25 @@ mod tests {
         assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 1).unwrap(), Some(1), "the pre-upgrade last message keeps its number, not the stored next");
         assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 2).unwrap(), Some(2), "the next new message takes the stored next");
         assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 3).unwrap(), Some(1));
+    }
+
+    #[test]
+    fn a_number_given_back_before_another_was_taken_is_taken_again_and_a_later_give_back_leaves_no_gap_in_what_was_made() {
+        let store = Store::open_in_memory().unwrap();
+        let t = 1_790_000_000;
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t).unwrap(), Some(1));
+        store.jekt_seq_give_back("a>b#", "msg-1", 1).unwrap();
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 1).unwrap(), Some(1), "the given-back number is taken again, not burned");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 2).unwrap(), Some(2));
+        // msg-2's number already went out on a made message: giving it back now cannot step the counter over msg-3,
+        // and msg-3 keeps its number; only msg-2's own record goes, so its retry is numbered afresh.
+        store.jekt_seq_give_back("a>b#", "msg-2", 1).unwrap();
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 3).unwrap(), Some(2), "a made message keeps its number");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-4", t + 4).unwrap(), Some(3), "the counter never goes back over a taken number");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 5).unwrap(), Some(4), "the given-back message is numbered afresh on its retry");
+        // A give-back naming the wrong number changes nothing.
+        store.jekt_seq_give_back("a>b#", "msg-4", 99).unwrap();
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-4", t + 6).unwrap(), Some(3));
     }
 
     #[test]

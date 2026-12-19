@@ -53,13 +53,24 @@ fn an_end_is_not_undone_and_the_copy_after_expires_is_refused_as_expired() {
 }
 
 #[test]
-fn a_row_from_before_the_digest_was_kept_and_a_refusal_with_no_reason_make_no_record() {
+fn a_row_from_before_the_digest_was_kept_makes_no_record() {
     let store = Store::open_in_memory().unwrap();
     let mut old = owed("env-1");
     old.digest.clear();
     note_in(&store, &old, State::Delivered, None, 1_000);
-    note_in(&store, &owed("env-1"), State::Refused, None, 1_000);
     assert_eq!(answer(&store, "digest-1", "env-2", 1_040), Answer::First);
+}
+
+#[test]
+fn a_refusal_with_no_reason_is_recorded_so_a_copy_is_not_answered_accepted() {
+    let store = Store::open_in_memory().unwrap();
+    note_in(&store, &owed("env-1"), State::Accepted, None, 1_000);
+    note_in(&store, &owed("env-1"), State::Refused, None, 1_001);
+    assert_eq!(
+        answer(&store, "digest-1", "env-2", 1_040),
+        Answer::Receipt { state: State::Refused, reason: None },
+        "the copy hears the refusal, not the earlier acceptance"
+    );
 }
 
 #[test]

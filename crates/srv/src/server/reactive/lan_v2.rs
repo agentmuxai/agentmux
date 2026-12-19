@@ -297,9 +297,18 @@ async fn wrap_for_peer_inner(
     // Kept in the outbox, a message lives as long as its sender said, or a day (Jekt 2.1, section 4.1).
     terms.expires_in = terms.expires_in.or(Some(crate::backend::jekt_outbox::LIFETIME_SECS));
     // A peer that orders gets each message numbered in its conversation (Jekt 2.1, section 5.1); one that does not is sent no number.
+    // A number is taken here, before the envelope is made: if making it then fails, the number goes back
+    // (`give_back`), or the receiver would wait out its ordering timeout for a number that never arrives.
+    let mut taken: Option<(String, String, u64)> = None;
     if peer.as_ref().is_some_and(|p| p.features.iter().any(|f| f == jekt_v2::SEQ_FEATURE)) {
         let conversation = format!("{signer}\n{}\n{}\n{}", instance.instance_id, req.target_agent, terms.thread.unwrap_or(""));
-        terms.seq = state.mstore.jekt_seq_take(&conversation, &msgid, ts).ok().flatten();
+        match state.mstore.jekt_seq_take(&conversation, &msgid, ts) {
+            Ok(seq) => {
+                terms.seq = seq;
+                taken = seq.map(|n| (conversation, msgid.clone(), n));
+            }
+            Err(e) => tracing::warn!(msg = %msgid, error = %e, "[lan_v2] could not take the conversation number: the message goes to this peer without one"),
+        }
     }
     let quote = crate::backend::jekt_quotes::for_send(&signer, terms.quote_of, &msgid, &req.target_agent, ts, Some(&instance.private_key));
     // The signed chain of what the agent acts on, made from this machine's record of the delivery (Jekt 2.2): a message that asks for a
@@ -307,6 +316,7 @@ async fn wrap_for_peer_inner(
     let chain = match crate::backend::jekt_chain::for_send(&signer, &terms, &msgid, &req.target_agent, ts, Some(&instance.private_key)) {
         Ok(chain) => chain,
         Err(why) => {
+            give_back(&state.mstore, &taken);
             refuse_forward(&msgid, "not_sent", &why);
             req.request_id = Some(msgid);
             return req;
@@ -324,6 +334,7 @@ async fn wrap_for_peer_inner(
         in_reply_to: req.in_reply_to.as_deref(),
     };
     let Some(wire) = jekt_v2::wrap(&outgoing, &seed) else {
+        give_back(&state.mstore, &taken);
         return req;
     };
     let wire = jekt_v2::with_cert(&wire, &seed, &instance.private_key, &signer, ts);
@@ -335,6 +346,17 @@ async fn wrap_for_peer_inner(
     req.message = wire;
     (req.lan_sig, req.lan_sig_v2, req.source_uid) = (None, None, None);
     req
+}
+
+/// A conversation number taken for a message that was never made (its chain or envelope could not be built) goes
+/// back to the counter: a number burned with no message behind it leaves a gap the receiver waits out its ordering
+/// timeout for. `taken` is (conversation, msgid, number) as [`wrap_for_peer_inner`] took it.
+fn give_back(store: &crate::backend::storage::store::Store, taken: &Option<(String, String, u64)>) {
+    if let Some((conversation, msgid, seq)) = taken {
+        if let Err(e) = store.jekt_seq_give_back(conversation, msgid, *seq) {
+            tracing::warn!(msg = %msgid, error = %e, "[lan_v2] could not give back the conversation number of a message that was never made");
+        }
+    }
 }
 
 /// Messages this machine will not forward, by id, and why: set where the message is made, taken where it would be sent. Kept off the request,
