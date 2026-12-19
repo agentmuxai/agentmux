@@ -21,7 +21,7 @@
 //! addresses are production's: they are used only while production, or the environment variable, is the gateway
 //! ([`compiled_defaults_apply`]).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use super::discovery::{PRODUCTION_HOSTS, STAGING_HOSTS};
@@ -150,6 +150,9 @@ struct State {
 static BOUND: AtomicBool = AtomicBool::new(false);
 /// Set at start when the channel's recorded gateway differs from the one in use ([`super::gateway_binding`]).
 static MISMATCH: RwLock<Option<super::gateway_binding::Mismatch>> = RwLock::new(None);
+/// Bumped when the binding is cleared, so a mismatch recomputed from the record that clear just removed is
+/// discarded instead of stored again.
+static MISMATCH_GEN: AtomicU64 = AtomicU64::new(0);
 
 static STATE: RwLock<State> = RwLock::new(State { active: Gateway::Production, from_setting: false, wanted: None, refused: None });
 
@@ -181,24 +184,49 @@ pub fn init(setting: Option<&str>) {
         }
     }
     s.wanted = wanted;
-    let active = s.active.label();
     drop(s);
-    let mismatch = crate::registry::resolve_state_root().and_then(|dir| super::gateway_binding::check_in(&dir, &active, env_override().is_some()));
+    let mismatch = compute_mismatch();
     if let Some(m) = &mismatch {
         tracing::warn!(bound = %m.bound, active = %m.active, "this channel's cloud state belongs to another gateway; it starts signed out of the cloud");
     }
     *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = mismatch;
 }
 
+/// The recorded-gateway mismatch against the gateway in use, read from the state root now.
+fn compute_mismatch() -> Option<super::gateway_binding::Mismatch> {
+    let active = active().label();
+    crate::registry::resolve_state_root().and_then(|dir| super::gateway_binding::check_in(&dir, &active, env_override().is_some()))
+}
+
+/// The mismatch [`init`] found, recomputed on demand while none is stored and the channel's record is not yet known
+/// ([`BOUND`]): `init` runs once, so a state root that resolves after it, or a record written after it, would otherwise
+/// leave the channel answering as signed in to another gateway's for the whole run.
+fn mismatch() -> Option<super::gateway_binding::Mismatch> {
+    {
+        let found = MISMATCH.read().unwrap_or_else(|e| e.into_inner()).clone();
+        if found.is_some() || BOUND.load(Ordering::Relaxed) {
+            return found;
+        }
+    }
+    let gen = MISMATCH_GEN.load(Ordering::Relaxed);
+    let Some(m) = compute_mismatch() else { return None };
+    let mut stored = MISMATCH.write().unwrap_or_else(|e| e.into_inner());
+    if stored.is_none() && MISMATCH_GEN.load(Ordering::Relaxed) == gen {
+        tracing::warn!(bound = %m.bound, active = %m.active, "this channel's cloud state belongs to another gateway; it starts signed out of the cloud");
+        *stored = Some(m);
+    }
+    stored.clone()
+}
+
 /// Why this channel is signed out of the cloud because `cloud:gateway` names another gateway than the one its cloud state
 /// belongs to, or `None` when it is not.
 pub fn signed_out_reason() -> Option<String> {
-    MISMATCH.read().unwrap_or_else(|e| e.into_inner()).as_ref().map(super::gateway_binding::Mismatch::message)
+    mismatch().map(|m| m.message())
 }
 
 /// Whether the channel starts signed out of the cloud for that reason: its stored sign-in is not read and none is begun.
 pub fn signed_out_by_binding() -> bool {
-    MISMATCH.read().unwrap_or_else(|e| e.into_inner()).is_some()
+    mismatch().is_some()
 }
 
 /// Record the gateway in use as this channel's, when it has none yet (a sign-in was just read or made). Best effort: a channel
@@ -219,6 +247,7 @@ pub fn bind_if_unbound() {
 
 /// Forget the recorded gateway, when the person signs out here: the next sign-in binds to the gateway then in use.
 pub fn clear_binding() {
+    MISMATCH_GEN.fetch_add(1, Ordering::Relaxed);
     BOUND.store(false, Ordering::Relaxed);
     if let Some(dir) = crate::registry::resolve_state_root() {
         super::gateway_binding::clear_in(&dir);
@@ -476,5 +505,39 @@ mod tests {
         assert!(defaults_apply(&custom("gateway.example.org"), true), "the override keeps the old behaviour");
         assert!(!defaults_apply(&Gateway::Staging, false));
         assert!(!defaults_apply(&custom("gateway.example.org"), false));
+    }
+
+    #[test]
+    fn a_record_written_after_init_is_found_when_the_status_is_asked() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let saved: Vec<(&str, Option<std::ffi::OsString>)> = ["AGENTMUX_STATE_DIR", "AGENTMUX_HOME_OVERRIDE", "AGENTMUX_SHARED_DIR", ENV_VAR]
+            .iter()
+            .map(|k| (*k, std::env::var_os(k)))
+            .collect();
+        std::env::set_var("AGENTMUX_STATE_DIR", dir.path());
+        std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+        std::env::remove_var("AGENTMUX_SHARED_DIR");
+        std::env::remove_var(ENV_VAR);
+        BOUND.store(false, Ordering::Relaxed);
+
+        init(Some("staging"));
+        assert!(!signed_out_by_binding(), "nothing is recorded yet");
+
+        // The record arrives after init: a fresh home's setup finishes, or the file is written by hand.
+        super::super::gateway_binding::write_in(dir.path(), "production").unwrap();
+        assert!(signed_out_by_binding(), "the next ask recomputes the mismatch init found none of");
+        let reason = signed_out_reason().unwrap();
+        assert!(reason.contains("production") && reason.contains("staging"), "{reason}");
+
+        for (key, value) in saved {
+            match value {
+                Some(v) => std::env::set_var(key, v),
+                None => std::env::remove_var(key),
+            }
+        }
+        *STATE.write().unwrap_or_else(|e| e.into_inner()) = State { active: Gateway::Production, from_setting: false, wanted: None, refused: None };
+        *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = None;
+        BOUND.store(false, Ordering::Relaxed);
     }
 }
