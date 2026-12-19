@@ -39,14 +39,15 @@ static ADOPTING: Mutex<()> = Mutex::new(());
 /// agent that has an account, or when the choice is not clear. `parent_template_id` is the launch's
 /// eligible template parent (`""` when it has none): a launch whose bindings came from that template
 /// takes the link on the template, so its next spawn inherits the template's other links with it.
-pub(super) fn adopt_sole_login(id_store: &Store, identity_store: &Store, instance: &AgentInstance, provider: Option<&str>, parent_template_id: &str, bindings: &mut Vec<IdentityBinding>) {
+/// `broker`, when the spawn has one, is told of the writes, so open panels refresh.
+pub(super) fn adopt_sole_login(id_store: &Store, identity_store: &Store, instance: &AgentInstance, provider: Option<&str>, parent_template_id: &str, broker: Option<&Broker>, bindings: &mut Vec<IdentityBinding>) {
     let Some(provider) = provider.filter(|p| PROVIDERS.contains(p)) else { return };
     if bindings.iter().any(|b| resolve_provider_alias(&b.provider) == provider) {
         return;
     }
     let Some(paths) = agentmux_common::DataPaths::from_env() else { return };
     let may_seed = crate::backend::pane_env::is_headless_server();
-    adopt_in(&paths.providers_dir(), &paths.identities_dir(), may_seed, (id_store, identity_store), instance, provider, parent_template_id, bindings);
+    adopt_in(&paths.providers_dir(), &paths.identities_dir(), may_seed, (id_store, identity_store), instance, provider, parent_template_id, broker, bindings);
 }
 
 /// Where the adopted link is written: on the template when the launch has no direct links of its
@@ -66,13 +67,17 @@ fn link_target(identity_store: &Store, instance: &AgentInstance, parent_template
     }
 }
 
-fn adopt_in(providers_root: &Path, identities_root: &Path, may_seed: bool, (id_store, identity_store): (&Store, &Store), instance: &AgentInstance, provider: &str, parent_template_id: &str, bindings: &mut Vec<IdentityBinding>) {
+fn adopt_in(providers_root: &Path, identities_root: &Path, may_seed: bool, (id_store, identity_store): (&Store, &Store), instance: &AgentInstance, provider: &str, parent_template_id: &str, broker: Option<&Broker>, bindings: &mut Vec<IdentityBinding>) {
     let _one_at_a_time = ADOPTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut seeded = false;
     let account_id = match sole_account(id_store, provider) {
         Some(Some(id)) => id,
         Some(None) if !may_seed => return,
         Some(None) => match seed_from_shared(providers_root, identities_root, id_store, identity_store, provider) {
-            Ok(Some(id)) => id,
+            Ok(Some(id)) => {
+                seeded = true;
+                id
+            }
             Ok(None) => return,
             Err(why) => {
                 tracing::warn!(target: "identity", provider, error = %why, "the shared {provider} login could not be made an account");
@@ -87,6 +92,15 @@ fn adopt_in(providers_root: &Path, identities_root: &Path, may_seed: bool, (id_s
         return;
     }
     tracing::info!(target: "identity", provider, agent = %instance.definition_id, on = %target, account = %account_id, "linked an agent with no {provider} account to the machine's only login");
+    // Tell open panels, as a link from Connectors does: without it a connected client keeps
+    // showing no linked account (and, for a seeded account, no account at all) while the
+    // agent runs on one. The event names where the link landed (the template, when it did).
+    if let Some(broker) = broker {
+        if seeded {
+            broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
+        }
+        broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(&target, &(), vec![], 0);
+    }
     bindings.push(IdentityBinding { provider: provider.to_string(), account_id });
 }
 
@@ -145,6 +159,8 @@ mod tests {
         id_store: Store,
         identity_store: Store,
         may_seed: bool,
+        broker: std::sync::Arc<Broker>,
+        events: std::sync::Arc<Mutex<Vec<String>>>,
     }
 
     impl Fixture {
@@ -152,7 +168,14 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let id_store = Store::open(&dir.path().join("objects.db")).unwrap();
             let identity_store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
-            Fixture { dir, id_store, identity_store, may_seed: true }
+            let events = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let broker = std::sync::Arc::new(Broker::new());
+            let seen = events.clone();
+            broker.add_observer(std::sync::Arc::new(move |e| seen.lock().unwrap().push(e.event.clone())));
+            Fixture { dir, id_store, identity_store, may_seed: true, broker, events }
+        }
+        fn published(&self) -> Vec<String> {
+            self.events.lock().unwrap().clone()
         }
         fn providers(&self) -> std::path::PathBuf {
             self.dir.path().join("providers")
@@ -190,7 +213,7 @@ mod tests {
             self.adopt_with_parent(instance, provider, "", Vec::new())
         }
         fn adopt_with_parent(&self, instance: &AgentInstance, provider: &str, parent_template_id: &str, mut bindings: Vec<IdentityBinding>) -> Vec<IdentityBinding> {
-            adopt_in(&self.providers(), &self.identities(), self.may_seed, (&self.id_store, &self.identity_store), instance, provider, parent_template_id, &mut bindings);
+            adopt_in(&self.providers(), &self.identities(), self.may_seed, (&self.id_store, &self.identity_store), instance, provider, parent_template_id, Some(&self.broker), &mut bindings);
             bindings
         }
         fn linked(&self, agent: &str, provider: &str) -> Option<String> {
@@ -210,6 +233,45 @@ mod tests {
         assert_eq!(bindings.len(), 1);
         assert_eq!((bindings[0].provider.as_str(), bindings[0].account_id.as_str()), ("muse", "only"));
         assert_eq!(f.linked("m", "muse").as_deref(), Some("only"), "the link is written, so Connectors shows it");
+    }
+
+    #[test]
+    fn linking_the_only_account_tells_open_panels_the_agents_links_changed() {
+        let f = Fixture::new();
+        f.account("only", "muse");
+        let agent = f.agent("m", "muse");
+
+        assert_eq!(f.adopt(&agent, "muse").len(), 1);
+
+        assert_eq!(f.published(), ["agentidentities:changed:m"], "the account row did not change, so no accounts-changed");
+    }
+
+    #[test]
+    fn seeding_an_account_tells_open_panels_both_changed() {
+        let f = Fixture::new();
+        f.sign_muse_in();
+        let agent = f.agent("m", "muse");
+
+        assert_eq!(f.adopt(&agent, "muse").len(), 1);
+
+        assert_eq!(
+            f.published(),
+            ["identityaccounts:changed", "agentidentities:changed:m"],
+            "a new account row and a new link, in the order a Connectors link announces them"
+        );
+    }
+
+    #[test]
+    fn linking_on_the_template_tells_panels_the_templates_links_changed() {
+        let f = Fixture::new();
+        f.account("only", "muse");
+        let _tpl = f.agent("tpl", "muse");
+        let launch = f.agent("m", "muse");
+
+        assert_eq!(f.adopt_with_parent(&launch, "muse", "tpl", Vec::new()).len(), 1);
+        assert_eq!(f.linked("tpl", "muse").as_deref(), Some("only"), "the link landed on the template");
+
+        assert_eq!(f.published(), ["agentidentities:changed:tpl"], "the event names where the link landed, not the launch");
     }
 
     #[test]
@@ -303,13 +365,13 @@ mod tests {
         f.account("claude-one", "claude");
         let claude = f.agent("c", "claude");
         let mut bindings = Vec::new();
-        adopt_sole_login(&f.id_store, &f.identity_store, &claude, Some("claude"), "", &mut bindings);
+        adopt_sole_login(&f.id_store, &f.identity_store, &claude, Some("claude"), "", None, &mut bindings);
         assert!(bindings.is_empty(), "claude is not adopted");
 
         f.account("muse-one", "muse");
         let muse = f.agent("m", "muse");
         let mut bound = vec![IdentityBinding { provider: "muse".to_string(), account_id: "mine".to_string() }];
-        adopt_sole_login(&f.id_store, &f.identity_store, &muse, Some("muse"), "", &mut bound);
+        adopt_sole_login(&f.id_store, &f.identity_store, &muse, Some("muse"), "", None, &mut bound);
         assert_eq!(bound.len(), 1, "an agent with an account is not given another");
         assert_eq!(f.linked("m", "muse"), None);
     }
