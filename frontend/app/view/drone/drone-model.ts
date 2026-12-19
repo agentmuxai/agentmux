@@ -25,7 +25,6 @@ import {
     registerPane,
     unregisterPane,
     type AgentBlockResult,
-    type DroneRunStatus,
 } from "@/app/store/drone-run-state-store";
 import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";

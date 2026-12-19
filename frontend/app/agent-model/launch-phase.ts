@@ -24,8 +24,8 @@ export type LaunchPhase =
     /** Auth check failed and no real account link exists yet for this
      *  agent+provider (`ListAgentIdentitiesCommand` returns nothing) — its
      *  very first login, not a lapsed one. `blockData?.meta?.["cmd"]` was an
-     *  earlier, broken attempt at this signal: agent-model.ts's launchAgent()
-     *  sets it unconditionally at agent-creation time, before any login ever
+     *  earlier, broken attempt at this signal: launch code set it
+     *  unconditionally at agent-creation time, before any login ever
      *  happens, so it was true on every genuine first-ever login too (reagent
      *  P1 on PR #2304). Kept distinct from `auth-expired` so the conversation
      *  notification never wrongly implies something broke.

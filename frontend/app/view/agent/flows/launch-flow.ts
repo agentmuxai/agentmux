@@ -437,8 +437,8 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         // wording below. A REAL account link can only exist if a prior
         // login completed and got persisted (persistAndLinkAccount/
         // finalizeAccount), unlike blockData?.meta?.["cmd"] (an earlier,
-        // broken attempt at this signal — reagent P1 on PR #2304: agent-
-        // model.ts's launchAgent() writes `cmd` into meta unconditionally
+        // broken attempt at this signal — reagent P1 on PR #2304: launch
+        // code wrote `cmd` into meta unconditionally
         // at agent-CREATION time, before any login ever happens, so it was
         // true on every genuine first-ever login too).
         //
