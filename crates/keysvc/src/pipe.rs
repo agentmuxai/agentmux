@@ -6,9 +6,9 @@
 //! from the pipe's impersonation; the process comes from the pipe's client process id; the decision is [`decide`].
 
 use crate::caller;
-use crate::register::{self, Shared};
 use crate::handle::Owned;
 use crate::handler::Handler;
+use crate::register::{self, Shared};
 use crate::store::Store;
 use crate::wrap::Wrap;
 use agentmux_common::keysvc::policy::{decide, Rules};
@@ -21,14 +21,16 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, RevertToSelf, TokenSessionId, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+    GetTokenInformation, RevertToSelf, TokenSessionId, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+    TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FlushFileBuffers, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
 };
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId, ImpersonateNamedPipeClient,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+    ImpersonateNamedPipeClient, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 use windows_sys::Win32::System::IO::CancelIoEx;
@@ -46,7 +48,11 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 /// Serves the pipe until `stop` is set and a connection (made by [`wake`]) lets the loop see it.
-pub fn serve<W, S>(handler: Arc<Handler<W, S>>, rules: Arc<Rules>, stop: Arc<AtomicBool>) -> Result<(), String>
+pub fn serve<W, S>(
+    handler: Arc<Handler<W, S>>,
+    rules: Arc<Rules>,
+    stop: Arc<AtomicBool>,
+) -> Result<(), String>
 where
     W: Wrap + Send + Sync + 'static,
     S: Store + Send + Sync + 'static,
@@ -59,7 +65,8 @@ where
     while !stop.load(Ordering::SeqCst) {
         let pipe = next;
         // SAFETY: `pipe` is a pipe instance this program made; no overlapped structure, so the call waits for a client.
-        let connected = unsafe { ConnectNamedPipe(pipe.0, std::ptr::null_mut()) } != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+        let connected = unsafe { ConnectNamedPipe(pipe.0, std::ptr::null_mut()) } != 0
+            || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
         let admitted = connected && !stop.load(Ordering::SeqCst) && admit(&busy);
         if !admitted {
             if !connected {
@@ -71,7 +78,8 @@ where
             continue;
         }
         next = create(false)?;
-        let (handler, rules, busy, shared) = (handler.clone(), rules.clone(), busy.clone(), shared.clone());
+        let (handler, rules, busy, shared) =
+            (handler.clone(), rules.clone(), busy.clone(), shared.clone());
         std::thread::spawn(move || {
             connection(pipe, &handler, &rules, &shared);
             busy.fetch_sub(1, Ordering::SeqCst);
@@ -92,29 +100,66 @@ fn admit(busy: &AtomicUsize) -> bool {
 /// Makes the loop in [`serve`] come round once by connecting to the pipe. It fails when no instance is waiting at that
 /// moment, so the caller repeats it until `serve` has returned.
 pub fn wake() {
-    let _ = std::fs::OpenOptions::new().read(true).write(true).open(PIPE_NAME);
+    let _ = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(PIPE_NAME);
 }
 
 fn create(first: bool) -> Result<Owned, String> {
     let sddl = wide(PIPE_SDDL);
     let mut descriptor = std::ptr::null_mut();
     // SAFETY: `sddl` is NUL-terminated and outlives the call; the descriptor Windows makes is freed below.
-    if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) } == 0 {
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
         return Err("could not make the pipe's access list".into());
     }
-    let attributes = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: descriptor, bInheritHandle: 0 };
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor,
+        bInheritHandle: 0,
+    };
     let name = wide(PIPE_NAME);
-    let open = PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+    let open = PIPE_ACCESS_DUPLEX
+        | if first {
+            FILE_FLAG_FIRST_PIPE_INSTANCE
+        } else {
+            0
+        };
     let mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
     let max = protocol::MAX_FRAME as u32;
     // SAFETY: `name` and `attributes` live through the call.
-    let pipe = unsafe { CreateNamedPipeW(name.as_ptr(), open, mode, PIPE_UNLIMITED_INSTANCES, max, max, 0, &attributes) };
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            name.as_ptr(),
+            open,
+            mode,
+            PIPE_UNLIMITED_INSTANCES,
+            max,
+            max,
+            0,
+            &attributes,
+        )
+    };
     // SAFETY: the descriptor came from Windows above and is not used after this.
     unsafe { LocalFree(descriptor) };
-    Owned::valid(pipe).ok_or_else(|| "could not make the pipe (is another program using its name?)".to_string())
+    Owned::valid(pipe)
+        .ok_or_else(|| "could not make the pipe (is another program using its name?)".to_string())
 }
 
-fn connection<W: Wrap, S: Store>(pipe: Owned, handler: &Handler<W, S>, rules: &Rules, shared: &Arc<Shared>) {
+fn connection<W: Wrap, S: Store>(
+    pipe: Owned,
+    handler: &Handler<W, S>,
+    rules: &Rules,
+    shared: &Arc<Shared>,
+) {
     let (done, watch) = watchdog(pipe.0);
     if let Some(response) = answer(&pipe, handler, rules, shared) {
         if let Ok(frame) = protocol::encode(&response) {
@@ -147,26 +192,41 @@ fn watchdog(pipe: HANDLE) -> (mpsc::Sender<()>, std::thread::JoinHandle<()>) {
 }
 
 /// The answer to the request on `pipe`, or `None` when there is nobody to answer.
-fn answer<W: Wrap, S: Store>(pipe: &Owned, handler: &Handler<W, S>, rules: &Rules, shared: &Arc<Shared>) -> Option<Response> {
+fn answer<W: Wrap, S: Store>(
+    pipe: &Owned,
+    handler: &Handler<W, S>,
+    rules: &Rules,
+    shared: &Arc<Shared>,
+) -> Option<Response> {
     let bytes = read_frame(pipe.0)?;
     let request = match protocol::decode::<Request>(&bytes) {
         Ok((request, _)) => request,
-        Err(_) => return Some(Response::Error { message: "not a request".into() }),
+        Err(_) => {
+            return Some(Response::Error {
+                message: "not a request".into(),
+            })
+        }
     };
     let mut pid = 0u32;
     // SAFETY: `pid` is a live u32 for the call.
     if unsafe { GetNamedPipeClientProcessId(pipe.0, &mut pid) } == 0 {
-        return Some(Response::Error { message: "could not tell who is asking".into() });
+        return Some(Response::Error {
+            message: "could not tell who is asking".into(),
+        });
     }
     let Some((user, session)) = identify(pipe.0) else {
-        return Some(Response::Error { message: "could not tell who is asking".into() });
+        return Some(Response::Error {
+            message: "could not tell who is asking".into(),
+        });
     };
     let client = caller::inspect(pid, session);
     if let Request::Register { pid: child } = request {
         return Some(register::register(shared, rules, &client, session, child));
     }
     let mut facts = client.caller;
-    facts.started_by_service = client.identity.is_some_and(|who| shared.registry().is_registered(who));
+    facts.started_by_service = client
+        .identity
+        .is_some_and(|who| shared.registry().is_registered(who));
     let verdict = decide(rules, &facts);
     Some(handler.handle(&user, verdict, &request))
 }
@@ -186,7 +246,15 @@ fn read_exact(pipe: HANDLE, buf: &mut [u8]) -> Option<()> {
         let mut got = 0u32;
         let rest = &mut buf[at..];
         // SAFETY: `rest` is a live buffer of the length given; no overlapped structure.
-        let ok = unsafe { ReadFile(pipe, rest.as_mut_ptr().cast(), rest.len() as u32, &mut got, std::ptr::null_mut()) };
+        let ok = unsafe {
+            ReadFile(
+                pipe,
+                rest.as_mut_ptr().cast(),
+                rest.len() as u32,
+                &mut got,
+                std::ptr::null_mut(),
+            )
+        };
         if ok == 0 || got == 0 {
             return None;
         }
@@ -201,7 +269,15 @@ fn write_all(pipe: HANDLE, bytes: &[u8]) {
         let mut put = 0u32;
         let rest = &bytes[at..];
         // SAFETY: `rest` is a live buffer of the length given; no overlapped structure.
-        let ok = unsafe { WriteFile(pipe, rest.as_ptr().cast(), rest.len() as u32, &mut put, std::ptr::null_mut()) };
+        let ok = unsafe {
+            WriteFile(
+                pipe,
+                rest.as_ptr().cast(),
+                rest.len() as u32,
+                &mut put,
+                std::ptr::null_mut(),
+            )
+        };
         if ok == 0 || put == 0 {
             return;
         }
@@ -218,7 +294,11 @@ fn identify(pipe: HANDLE) -> Option<(String, u32)> {
     let found = token_facts();
     // SAFETY: ends the impersonation begun above. If it fails the answer is dropped, and the thread ends with the connection.
     let reverted = unsafe { RevertToSelf() } != 0;
-    if reverted { found } else { None }
+    if reverted {
+        found
+    } else {
+        None
+    }
 }
 
 fn token_facts() -> Option<(String, u32)> {
@@ -231,7 +311,16 @@ fn token_facts() -> Option<(String, u32)> {
     let mut session = 0u32;
     let mut len = 0u32;
     // SAFETY: `session` is four bytes, as the class needs.
-    if unsafe { GetTokenInformation(token.0, TokenSessionId, (&mut session as *mut u32).cast(), 4, &mut len) } == 0 {
+    if unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenSessionId,
+            (&mut session as *mut u32).cast(),
+            4,
+            &mut len,
+        )
+    } == 0
+    {
         return None;
     }
     // SAFETY: the first call only asks how many bytes the user record needs.
@@ -241,7 +330,16 @@ fn token_facts() -> Option<(String, u32)> {
     }
     let mut record = vec![0u64; (len as usize).div_ceil(8)];
     // SAFETY: `record` is at least `len` bytes and aligned for the record Windows writes into it.
-    if unsafe { GetTokenInformation(token.0, TokenUser, record.as_mut_ptr().cast(), len, &mut len) } == 0 {
+    if unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenUser,
+            record.as_mut_ptr().cast(),
+            len,
+            &mut len,
+        )
+    } == 0
+    {
         return None;
     }
     // SAFETY: Windows wrote a TOKEN_USER at the start of `record`; its SID points inside `record`.

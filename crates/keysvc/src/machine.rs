@@ -9,12 +9,13 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
+    SE_FILE_OBJECT,
 };
-use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION};
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
+use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION};
 
 /// DPAPI under the account this process runs as (the system account, when it is the service). The wrapped bytes open only
 /// for that account on this computer, so an ordinary user holding a copy cannot open them. The user's SID is extra
@@ -22,7 +23,10 @@ use windows_sys::Win32::Security::Cryptography::{
 pub struct ServiceDpapi;
 
 fn blob_of(bytes: &[u8]) -> CRYPT_INTEGER_BLOB {
-    CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_ptr() as *mut u8 }
+    CRYPT_INTEGER_BLOB {
+        cbData: bytes.len() as u32,
+        pbData: bytes.as_ptr() as *mut u8,
+    }
 }
 
 fn entropy_of(user: &str) -> Vec<u8> {
@@ -52,9 +56,22 @@ impl Wrap for ServiceDpapi {
     fn wrap(&self, user: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
         let entropy = entropy_of(user);
         let (input, extra) = (blob_of(plain), blob_of(&entropy));
-        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
-                // SAFETY: both blobs point at live slices for the call; `out` is filled by DPAPI and taken by `take`.
-        let ok = unsafe { CryptProtectData(&input, std::ptr::null(), &extra, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out) };
+        let mut out = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: std::ptr::null_mut(),
+        };
+        // SAFETY: both blobs point at live slices for the call; `out` is filled by DPAPI and taken by `take`.
+        let ok = unsafe {
+            CryptProtectData(
+                &input,
+                std::ptr::null(),
+                &extra,
+                std::ptr::null(),
+                std::ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+        };
         if ok == 0 {
             return Err("Windows could not wrap the key".into());
         }
@@ -64,10 +81,21 @@ impl Wrap for ServiceDpapi {
     fn unwrap(&self, user: &str, wrapped: &[u8]) -> Result<Vec<u8>, String> {
         let entropy = entropy_of(user);
         let (input, extra) = (blob_of(wrapped), blob_of(&entropy));
-        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        let mut out = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: std::ptr::null_mut(),
+        };
         // SAFETY: as in `wrap`.
         let ok = unsafe {
-            CryptUnprotectData(&input, std::ptr::null_mut(), &extra, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            CryptUnprotectData(
+                &input,
+                std::ptr::null_mut(),
+                &extra,
+                std::ptr::null(),
+                std::ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
         };
         if ok == 0 {
             return Err("Windows could not open the wrapped key".into());
@@ -83,7 +111,11 @@ pub fn data_dir() -> Option<PathBuf> {
 
 /// The access list of `path` as SDDL text, or `None` when it cannot be read.
 fn dacl_text(path: &Path) -> Option<String> {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     let mut descriptor = std::ptr::null_mut();
     // SAFETY: `wide` is a NUL-terminated name that outlives the call; only the descriptor is asked for, and it is freed below.
     let status = unsafe {
