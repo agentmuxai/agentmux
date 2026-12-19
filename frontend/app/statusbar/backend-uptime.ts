@@ -32,6 +32,8 @@
  * (e.g. one replayed from the persist ring across an upgrade).
  */
 
+import { t } from "@/app/i18n/i18n";
+
 function pad2(n: number): string {
     return n < 10 ? `0${n}` : `${n}`;
 }
@@ -66,10 +68,10 @@ export function formatUptimeCompact(secs: number): string {
     const m = Math.floor(safe / 60) % 60;
     const h = Math.floor(safe / 3600) % 24;
     const d = Math.floor(safe / 86400);
-    if (d > 0) return h > 0 ? `${d}d ${h}h` : `${d}d`;
-    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
-    if (safe >= 60) return `${m}m`;
-    return `${safe}s`;
+    if (d > 0) return h > 0 ? t("backendStatus.uptimeDaysHours", { d, h }) : t("backendStatus.uptimeDays", { n: d });
+    if (h > 0) return m > 0 ? t("backendStatus.uptimeHoursMinutes", { h, m }) : t("backendStatus.uptimeHours", { n: h });
+    if (safe >= 60) return t("backendStatus.uptimeMinutes", { n: m });
+    return t("backendStatus.uptimeSeconds", { n: safe });
 }
 
 /**
@@ -79,15 +81,24 @@ export function formatUptimeCompact(secs: number): string {
  * so the bar does not re-render on every sysinfo tick. The next minute
  * publishes again. `null` means "keep what is already shown".
  *
- * The panel used to wait for the host's `started_at`. The desktop host sends
- * that. The browser host, which a headless install and a Web workspace use,
- * has returned only a version since it was added, so the row stayed hidden
- * even though this sample already carries srv's monotonic uptime.
+ * The first sample is shown even when no host start time is known: srv's own
+ * monotonic uptime needs none, so the row appears for every host.
  */
 export function publishUptime(previous: number | null, next: number | null): number | null {
     if (next == null) return null;
     if (previous != null && Math.floor(previous / 60) === Math.floor(next / 60)) return null;
     return next;
+}
+
+/**
+ * The uptime a published sample says now: the sample plus the wall time since
+ * it was received. The published value only changes once a minute (above), so
+ * a tip derived from it alone can lag the clock by up to a minute; deriving
+ * from the sample at read time keeps the hovered duration honest. A clock
+ * that stepped backwards counts as no elapsed time.
+ */
+export function freshUptimeSecs(sampleSecs: number, sampleAtMs: number, nowMs: number): number {
+    return sampleSecs + Math.max(0, Math.floor((nowMs - sampleAtMs) / 1000));
 }
 
 /**
