@@ -5,8 +5,11 @@
 //! usage reported after the turn.
 
 use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Mutex, OnceLock};
 
 const MILLION: f64 = 1_000_000.0;
+pub const DEFAULT_MONTHLY_CAP_USD: f64 = 150.0;
 
 /// Source: https://cloud.google.com/model-garden/pricing (read 2026-12-18).
 /// Maintained by the AgentMux model-catalog owner; a price change requires a
@@ -114,6 +117,18 @@ pub enum ReserveError {
     CapExceeded { cap_usd: f64, used_usd: f64, requested_usd: f64 },
 }
 
+impl fmt::Display for ReserveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownProject => write!(f, "Google Cloud project is unavailable"),
+            Self::CapExceeded { cap_usd, used_usd, requested_usd } => write!(
+                f,
+                "the local Vertex estimate would exceed the ${cap_usd:.2} monthly cap (used ${used_usd:.2}, requested ${requested_usd:.2})"
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Settlement {
     Actual { usd: f64 },
@@ -138,6 +153,54 @@ impl Ledger {
     ) -> Result<Reservation, ReserveError> {
         if project.trim().is_empty() || month.trim().is_empty() {
             return Err(ReserveError::UnknownProject);
+        }
+
+        static PROCESS_LEDGER: OnceLock<Mutex<Ledger>> = OnceLock::new();
+
+        fn process_ledger() -> &'static Mutex<Ledger> {
+            PROCESS_LEDGER.get_or_init(|| Mutex::new(Ledger::default()))
+        }
+
+        fn utc_month() -> String {
+            chrono::Utc::now().format("%Y-%m").to_string()
+        }
+
+        /// Reserve the conservative preflight estimate for one agy Vertex prompt.
+        ///
+        /// The process-local ledger is intentionally conservative: it prevents concurrent
+        /// panes in this AgentMux process from passing the cap together. Settings must
+        /// disclose that use of the same Google Cloud project outside this process is
+        /// not visible here.
+        pub fn reserve_prompt(
+            project: &str,
+            model: &str,
+            prompt_tokens: u64,
+            context_tokens: Option<u64>,
+            first_prompt: bool,
+        ) -> Result<u64, String> {
+            let table = PriceTable::google_vertex_global();
+            let estimate = preflight_estimate(
+                &table,
+                model,
+                prompt_tokens,
+                context_tokens.unwrap_or_default(),
+                (!first_prompt).then_some(context_tokens.unwrap_or_default()),
+            )
+            .ok_or_else(|| format!("Vertex spend estimate is unavailable for model {model}"))?;
+            let mut ledger = process_ledger().lock().map_err(|_| "Vertex spend ledger is unavailable".to_string())?;
+            ledger
+                .reserve(project, &utc_month(), estimate, DEFAULT_MONTHLY_CAP_USD)
+                .map(|reservation| reservation.id)
+                .map_err(|error| error.to_string())
+        }
+
+        /// Settle a reservation conservatively when ACP has ended a prompt but has not
+        /// exposed billable token usage to AgentMux.
+        pub fn settle_prompt(reservation_id: u64, model: &str) {
+            if let Ok(mut ledger) = process_ledger().lock() {
+                let table = PriceTable::google_vertex_global();
+                let _ = ledger.settle(reservation_id, None, &table, model);
+            }
         }
         let key = (project.to_string(), month.to_string());
         let entry = self.entries.entry(key).or_insert(LedgerEntry {
