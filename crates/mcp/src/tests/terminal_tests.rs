@@ -494,6 +494,13 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Posix),
         ["$env:API_KEY".to_string()]
     );
+    // A backslash-escaped dollar survives the POSIX outer shell, including
+    // inside double quotes, so PowerShell receives the expression intact.
+    assert!(unexpanded_forms("pwsh -Command \"deploy \\$env:API_KEY\"", &names, JobShell::Posix).is_empty());
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"deploy \\\\$env:API_KEY\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
     assert!(unexpanded_forms("pwsh -Command 'deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
     // Single quotes inside a double-quoted argument are literal there, not quoting:
     // sh still expands $env inside the double quotes, so the reference is flagged.
