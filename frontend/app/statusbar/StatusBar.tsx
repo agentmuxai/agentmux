@@ -136,6 +136,30 @@ const DROP_AT: Record<string, DropAt | undefined> = {
 /** A widget's item goes before AgentMux's own readouts do. */
 const WIDGET_DROP_AT = 2;
 
+/** The nine summary part items, at explicit orders 300–380 (not nine steps of 100, which would push chat off 400). */
+function registerSummaryPartSlots(): void {
+    const slots: { id: string; part: BarPart; order: number; dropAt?: DropAt }[] = [
+        { id: "summary-agents", part: "agents", order: 300, dropAt: 2 },
+        { id: "summary-asks", part: "asks", order: 310 },
+        { id: "summary-browser", part: "browser", order: 320 },
+        { id: "summary-vault", part: "vault", order: 330 },
+        { id: "summary-signedout", part: "signedout", order: 340 },
+        { id: "summary-quota", part: "quota", order: 350 },
+        { id: "summary-held", part: "held", order: 360 },
+        { id: "summary-tasks", part: "tasks", order: 370 },
+        { id: "summary-ended", part: "ended", order: 380, dropAt: 2 },
+    ];
+    for (const slot of slots) {
+        registerStatusBarItem({
+            id: `agentmux:${slot.id}`,
+            side: "right",
+            order: slot.order,
+            render: () => <SummaryPartStatus part={slot.part} />,
+            dropAt: slot.dropAt,
+        });
+    }
+}
+
 /** AgentMux's own items, in the status bar registry. Widgets add theirs
  *  there too (`widget-contributions.tsx`). */
 function registerBuiltinStatusBarItems(): void {
@@ -148,8 +172,7 @@ function registerBuiltinStatusBarItems(): void {
         ["last-sound", "right", () => <LastSoundStatus />],
         // The LED of the waiting chime: no drop tier, so a narrow bar keeps it while it shows (it shows only while something waits).
         ["waiting-led", "right", () => <WaitingLedStatus />],
-        // One item per part, registered below at orders 300–380. Chat stays at 400.
-        ["summary", "right", () => null as unknown as JSX.Element],
+        // Chat stays at 400, after the summary part items at orders 300–380.
         ["chat", "right", () => <ChatStatus />],
         ["dreams", "right", () => <DreamsStatus />],
         ["workspace-stop", "right", () => <WorkspaceStopStatus />],
@@ -171,33 +194,11 @@ function registerBuiltinStatusBarItems(): void {
     ];
     // The bell sits before the agents item (order 300) of the summary, so the two groups read as what happened, then what waits.
     registerStatusBarItem({ id: NOTIFICATIONS_ID, side: "right", order: 290, render: () => <NotificationsStatus />, dropAt: 3 });
+    registerSummaryPartSlots();
     const next = { left: 0, right: 0 };
     for (const [id, side, render] of builtins) {
-        if (id === "summary") {
-            // Explicit orders, not nine steps of 100: that would push chat off 400. The bell takes 290, before these.
-            const slots: { id: string; part: BarPart; order: number; dropAt?: DropAt }[] = [
-                { id: "summary-agents", part: "agents", order: 300, dropAt: 2 },
-                { id: "summary-asks", part: "asks", order: 310 },
-                { id: "summary-browser", part: "browser", order: 320 },
-                { id: "summary-vault", part: "vault", order: 330 },
-                { id: "summary-signedout", part: "signedout", order: 340 },
-                { id: "summary-quota", part: "quota", order: 350 },
-                { id: "summary-held", part: "held", order: 360 },
-                { id: "summary-tasks", part: "tasks", order: 370 },
-                { id: "summary-ended", part: "ended", order: 380, dropAt: 2 },
-            ];
-            for (const slot of slots) {
-                registerStatusBarItem({
-                    id: `agentmux:${slot.id}`,
-                    side: "right",
-                    order: slot.order,
-                    render: () => <SummaryPartStatus part={slot.part} />,
-                    dropAt: slot.dropAt,
-                });
-            }
-            next.right = 300;
-            continue;
-        }
+        // The summary part items occupy orders 300–380 on the right; the right items after them resume at 400.
+        if (side === "right" && next.right === 200) next.right = 300;
         next[side] += 100;
         registerStatusBarItem({ id: `agentmux:${id}`, side, order: next[side], render, dropAt: DROP_AT[id] });
     }
