@@ -21,9 +21,12 @@ export function statusDotColor(status: string | null, worst: HealthLevel): strin
     }
 }
 
-/** The trigger's tooltip, naming the active signals. */
-export function statusDotTip(labels: string[]): string {
+/** The trigger's tooltip, naming the active signals. `uptime` is the full duration
+ *  already formatted. The uptime text sits inside this chip, so the duration lives
+ *  in this one tip rather than a second hover tip on the text. */
+export function statusDotTip(labels: string[], uptime?: string | null): string {
+    const up = uptime ? ` (up ${uptime})` : "";
     return labels.length
-        ? `Backend status: ${labels.join(", ")}. Click for details`
-        : "Backend status, click for details";
+        ? `Backend status${up}: ${labels.join(", ")}. Click for details`
+        : `Backend status${up}, click for details`;
 }

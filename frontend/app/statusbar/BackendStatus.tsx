@@ -21,6 +21,12 @@ import { t } from "@/app/i18n/i18n";
 import { statusDotColor, statusDotTip } from "./backend-dot";
 import { StatusChip } from "./StatusChip";
 
+/** The chip's one tooltip. The uptime text is inside the chip, so it does not carry its own hover tip. */
+function chipTip(labels: string[], status: string | null, secs: number | null): string {
+    const uptime = status === "running" && secs != null ? formatUptime(secs) : null;
+    return statusDotTip(labels, uptime);
+}
+
 function gpuColor(c: ReturnType<typeof getGpuInfo>["classification"]): string {
     switch (c) {
         case "hardware":
@@ -291,8 +297,8 @@ const BackendStatus = (): JSX.Element => {
         <Show when={backendStatus() !== null && icon() !== null}>
             <StatusChip
                 ref={(el) => { triggerRef = el; }}
-                data-tip={statusDotTip(tipLabels())}
-                aria-label={statusDotTip(tipLabels())}
+                data-tip={chipTip(tipLabels(), backendStatus(), uptimeSecs())}
+                aria-label={chipTip(tipLabels(), backendStatus(), uptimeSecs())}
                 aria-haspopup="dialog"
                 aria-expanded={popoverOpen()}
                 onClick={handleClick}
@@ -305,7 +311,7 @@ const BackendStatus = (): JSX.Element => {
                     {icon()}
                 </span>
                 <Show when={backendStatus() === "running" && uptimeSecs() != null}>
-                    <span class="stat-mono stat-uptime" {...tip(formatUptime(uptimeSecs() ?? 0))}>
+                    <span class="stat-mono stat-uptime">
                         {formatUptimeCompact(uptimeSecs() ?? 0)}
                     </span>
                 </Show>
