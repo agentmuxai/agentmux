@@ -41,7 +41,7 @@ fn default_history_limit() -> usize {
 }
 
 #[derive(serde::Deserialize)]
-struct HistorySearchQuery {
+pub(super) struct HistorySearchQuery {
     /// Whose history to read, by id or slug. Empty, or the caller's own id or slug: the caller's
     /// row, without resolving the name. A slug is not unique, so resolving the caller's own slug
     /// can miss the row or land on a different one. Another agent on this machine: only when the
