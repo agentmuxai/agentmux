@@ -40,6 +40,7 @@
     "signin.panel.signInNoLongerWorks": "ⓘ The sign-in for <strong>{{who}}</strong> no longer works. Sign in again to reconnect.",
     "signin.panel.disconnect": "Disconnect",
     "signin.github.needsCloud": "GitHub tokens for your agents come from AgentMux Cloud, so this needs your AgentMux Cloud account.",
+    "signin.github.workspaceUnavailable": "Connecting GitHub is not available in this workspace. GitHub access comes from your AgentMux Cloud account, and a workspace receives its account from AgentMux Cloud instead of signing in itself.",
     "agentPicker.filters.free": "Free",
     "agentPicker.filters.local": "Local",
     "agentPicker.filters.installed": "Installed",

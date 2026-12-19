@@ -11,8 +11,10 @@ const connect = vi.fn(async () => {});
 const disconnect = vi.fn(async () => {});
 const cancel = vi.fn(async () => {});
 const refresh = vi.fn(async () => {});
+const accountSignInOffered = vi.hoisted(() => vi.fn(() => true));
 const [loading, setLoading] = createSignal(false);
 const [identityProviders, setIdentityProviders] = createSignal<string[]>([]);
+vi.mock("@/app/store/server-caps", async (original) => ({ ...(await original<Record<string, unknown>>()), accountSignInOffered }));
 vi.mock("@/app/view/accounts/AgentMuxConnectPanel", () => ({
     useMuxBusStatus: () => ({
         connect,
@@ -34,6 +36,7 @@ describe("MuxBusSignIn", () => {
         for (const f of [connect, disconnect, cancel, refresh]) f.mockClear();
         setLoading(false);
         setIdentityProviders([]);
+        accountSignInOffered.mockReturnValue(true);
     });
     afterEach(() => cleanup());
 
@@ -69,6 +72,18 @@ describe("MuxBusSignIn", () => {
         expect(disconnect).toHaveBeenCalledTimes(1);
         acceptMuxbusDelivery({ state: "reconnecting", since_ms: Date.now() });
         expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    });
+
+    it("in a Web workspace says the account is provided and offers neither Sign in nor Sign out", () => {
+        accountSignInOffered.mockReturnValue(false);
+        acceptMuxbusDelivery({ state: "needs_sign_in", since_ms: Date.now(), account_email: "a@b.c", sign_in_unreachable: false });
+        setIdentityProviders(["Google"]);
+        render(() => <MuxBusSignIn />);
+        expect(screen.getByText(/receives its AgentMux Cloud account from AgentMux Cloud/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+        expect(screen.queryByRole("button", { name: /Continue with/ })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+        expect(connect).not.toHaveBeenCalled();
     });
 
     it("lets a running sign-in be cancelled", () => {
