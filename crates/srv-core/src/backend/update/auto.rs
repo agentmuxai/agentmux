@@ -36,7 +36,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// The first wait after a failed check; it doubles up to [`BACKOFF_MAX`].
 const BACKOFF_START: Duration = Duration::from_secs(15 * 60);
 const BACKOFF_MAX: Duration = Duration::from_secs(24 * 60 * 60);
-/// How often the switch is looked at while it is off.
+/// How often local update state is looked at while an unattended apply is enabled.
+/// This does not call GitHub; release checks stay on [`CHECK_EVERY`].
 const OFF_RECHECK: Duration = Duration::from_secs(5 * 60);
 /// A release whose download failed is tried again at the next checks, this
 /// many times, then left to the user's click.
@@ -82,35 +83,40 @@ async fn run(config: Arc<ConfigState>) {
     tokio::time::sleep(FIRST_CHECK_AFTER + FIRST_CHECK_JITTER.mul_f64(fraction())).await;
     let mut failures = 0u32;
     let mut tries = DownloadTries::default();
+    let mut check_at = tokio::time::Instant::now();
     loop {
         let on = switches(&config);
-        if !on.check {
-            tokio::time::sleep(OFF_RECHECK).await;
-            continue;
+        let now = tokio::time::Instant::now();
+        if on.check && now >= check_at {
+            let wait = match check::check_now().await {
+                Ok(status) => {
+                    failures = 0;
+                    if on.download {
+                        maybe_download(&status, &mut tries);
+                    }
+                    if on.apply {
+                        maybe_apply(&status);
+                    }
+                    wait_after_good_check(after_good_check(fraction()), check::limited_for())
+                }
+                Err(e) => {
+                    failures = failures.saturating_add(1);
+                    tracing::info!(error = %e, failures, "update: background check failed");
+                    after_failure(failures)
+                }
+            };
+            check_at = tokio::time::Instant::now() + wait;
         }
-        let wait = match check::check_now().await {
-            Ok(status) => {
-                failures = 0;
-                if on.download {
-                    maybe_download(&status, &mut tries);
-                }
-                if on.apply {
-                    maybe_apply(&status);
-                }
-                let wait = wait_after_good_check(after_good_check(fraction()), check::limited_for());
-                if on.apply && status.install == "headless-user" {
-                    wait.min(OFF_RECHECK)
-                } else {
-                    wait
-                }
-            }
-            Err(e) => {
-                failures = failures.saturating_add(1);
-                tracing::info!(error = %e, failures, "update: background check failed");
-                after_failure(failures)
-            }
-        };
-        tokio::time::sleep(wait).await;
+
+        // A staged download can finish between GitHub checks. Read only the local
+        // status on this short timer, so Headless apply remains timely without
+        // turning the release check into a five-minute poll.
+        if on.apply {
+            maybe_apply(&check::current_status());
+        }
+        let local_at = tokio::time::Instant::now() + OFF_RECHECK;
+        let sleep_until = if on.check { check_at.min(local_at) } else { local_at };
+        tokio::time::sleep_until(sleep_until).await;
     }
 }
 
@@ -125,6 +131,7 @@ fn maybe_apply(status: &AppUpdateStatus) {
         return;
     }
     if let Err(error) = super::restart::start(false, Vec::new()) {
+        check::clear_ready_at(&download.version);
         tracing::info!(%error, version = %download.version, "update: Headless auto-apply not started");
     } else {
         tracing::info!(version = %download.version, "update: applying staged Headless update");

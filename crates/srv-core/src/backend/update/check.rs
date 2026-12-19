@@ -518,6 +518,21 @@ pub(crate) fn set_download(download: Option<DownloadStatus>) -> bool {
     })
 }
 
+/// Stop an unattended apply retry after a lasting restart failure. A new download
+/// gets a new readiness timestamp and is the explicit retry.
+pub(crate) fn clear_ready_at(version: &str) -> bool {
+    let Some(bus) = EVENT_BUS.get() else { return false };
+    update(bus, |cur| {
+        let mut next = cur.clone();
+        let Some(download) = next.download.as_mut() else { return None };
+        if download.version != version || download.ready_at.is_none() {
+            return None;
+        }
+        download.ready_at = None;
+        Some(next)
+    })
+}
+
 /// The other instances of a Headless install that stay on an older version once this one restarts (`update::behind`), or `None`
 /// for an install that has none to name.
 fn behind_of(kind: &InstallKind) -> Option<Vec<String>> {
