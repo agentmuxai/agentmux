@@ -18,12 +18,12 @@ export function GithubCloudSignIn(): JSX.Element {
     onMount(() => void muxbus.refresh());
     return (
         <div class="oauth-cloud-signin" role="status">
-            <div class="oauth-cloud-signin-text">{GITHUB_CLOUD_SIGN_IN_TEXT}</div>
-            <div class="oauth-cloud-signin-note">{t("signin.github.needsCloud")}</div>
             <Show
                 when={accountSignInOffered()}
-                fallback={<div class="oauth-cloud-signin-note">{t("signin.workspaceProvided")}</div>}
+                fallback={<div class="oauth-cloud-signin-text">{t("signin.github.workspaceUnavailable")}</div>}
             >
+                <div class="oauth-cloud-signin-text">{GITHUB_CLOUD_SIGN_IN_TEXT}</div>
+                <div class="oauth-cloud-signin-note">{t("signin.github.needsCloud")}</div>
                 <MuxBusSignInChoices
                     identityProviders={muxbus.identityProviders()}
                     loading={muxbus.loading()}

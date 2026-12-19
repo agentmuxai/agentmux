@@ -36,13 +36,17 @@ fn account_sign_in_offered_for(kind: agentmux_common::server_kind::ServerKind) -
 /// Whether the person's account may supply the relay credential for this
 /// server. Workspace-scoped relay credentials are a separate path.
 pub fn person_account_relay_allowed() -> bool {
-    let caps = agentmux_common::server_kind::caps();
-    account_sign_in_offered() && caps.relay_connect
+    person_account_relay_allowed_for(agentmux_common::server_kind::server_kind())
+}
+
+/// `person_account_relay_allowed` for one kind of server: the sign-in is offered and the relay capability is on.
+pub fn person_account_relay_allowed_for(kind: agentmux_common::server_kind::ServerKind) -> bool {
+    account_sign_in_offered_for(kind) && agentmux_common::server_kind::caps_for(kind).relay_connect
 }
 
 #[cfg(test)]
 mod capability_tests {
-    use super::{account_sign_in_offered_for, person_account_relay_allowed};
+    use super::{account_sign_in_offered_for, person_account_relay_allowed, person_account_relay_allowed_for};
     use agentmux_common::server_kind::{caps_for, ServerKind};
 
     #[test]
@@ -57,6 +61,13 @@ mod capability_tests {
         assert!(account_sign_in_offered_for(ServerKind::Headless));
         assert!(caps_for(ServerKind::Desktop).relay_connect);
         assert!(person_account_relay_allowed());
+    }
+
+    #[test]
+    fn the_person_account_relay_is_allowed_on_desktop_and_headless_and_never_on_web() {
+        assert!(person_account_relay_allowed_for(ServerKind::Desktop));
+        assert!(person_account_relay_allowed_for(ServerKind::Headless));
+        assert!(!person_account_relay_allowed_for(ServerKind::Web));
     }
 }
 pub mod relay;
