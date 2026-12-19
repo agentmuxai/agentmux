@@ -8,6 +8,16 @@ use std::collections::HashMap;
 
 const MILLION: f64 = 1_000_000.0;
 
+/// Source: https://cloud.google.com/model-garden/pricing (read 2026-12-18).
+/// Maintained by the AgentMux model-catalog owner; a price change requires a
+/// new source date and review before a model is added or updated.
+pub const GOOGLE_VERTEX_PRICING_SOURCE: &str = "https://cloud.google.com/model-garden/pricing";
+pub const GOOGLE_VERTEX_PRICING_READ_DATE: &str = "2026-12-18";
+
+pub const GEMINI_4_NEON: &str = "gemini-4-neon";
+pub const GEMINI_4_HYDROGEN: &str = "gemini-4-hydrogen";
+pub const GEMINI_4_ARGON: &str = "gemini-4-argon";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelPrice {
     pub model: String,
@@ -29,6 +39,23 @@ pub struct PriceTable {
 }
 
 impl PriceTable {
+    pub fn google_vertex_global() -> Self {
+        let mut table = Self::default();
+        for (model, input_usd_per_million, output_usd_per_million) in [
+            (GEMINI_4_NEON, 3.0, 15.0),
+            (GEMINI_4_HYDROGEN, 1.5, 7.5),
+            (GEMINI_4_ARGON, 4.0, 20.0),
+        ] {
+            table.insert(ModelPrice {
+                model: model.to_string(),
+                input_usd_per_million,
+                output_usd_per_million,
+                max_output_tokens: 1_000_000,
+            });
+        }
+        table
+    }
+
     pub fn insert(&mut self, price: ModelPrice) {
         self.models.insert(price.model.clone(), price);
     }
@@ -185,6 +212,20 @@ mod tests {
     #[test]
     fn unknown_models_cannot_be_estimated() {
         assert!(preflight_estimate(&table(), "missing", 1, 1, None).is_none());
+    }
+
+    #[test]
+    fn google_table_contains_only_verified_global_models() {
+        let table = PriceTable::google_vertex_global();
+        assert_eq!(table.get(GEMINI_4_NEON).unwrap().input_usd_per_million, 3.0);
+        assert_eq!(table.get(GEMINI_4_NEON).unwrap().output_usd_per_million, 15.0);
+        assert_eq!(table.get(GEMINI_4_HYDROGEN).unwrap().input_usd_per_million, 1.5);
+        assert_eq!(table.get(GEMINI_4_HYDROGEN).unwrap().output_usd_per_million, 7.5);
+        assert_eq!(table.get(GEMINI_4_ARGON).unwrap().input_usd_per_million, 4.0);
+        assert_eq!(table.get(GEMINI_4_ARGON).unwrap().output_usd_per_million, 20.0);
+        assert!(table.get("unverified-model").is_none());
+        assert_eq!(GOOGLE_VERTEX_PRICING_READ_DATE, "2026-12-18");
+        assert!(GOOGLE_VERTEX_PRICING_SOURCE.starts_with("https://"));
     }
 
     #[test]
