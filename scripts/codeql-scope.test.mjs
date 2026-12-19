@@ -84,14 +84,11 @@ describe("code scanning workflow", () => {
         expect(on).toMatch(/\n {2}push:\n {4}branches: \[main\]\n/);
     });
 
-    it("skips the Rust analysis in the merge queue only, in every CodeQL step", () => {
+    it("skips the Rust analysis in the merge queue only, in every step", () => {
         const steps = workflow.slice(workflow.indexOf("\n    steps:")).split(/\n {6}- name: /).slice(1);
-        const codeqlSteps = steps.filter((step) => /uses: (actions\/checkout|github\/codeql-action)/.test(step));
-        expect(codeqlSteps).toHaveLength(5);
-        for (const step of codeqlSteps) {
-            expect(step).toContain("github.event_name != 'merge_group' || matrix.language != 'rust'");
+        expect(steps).toHaveLength(3);
+        for (const step of steps) {
+            expect(step).toContain("if: github.event_name != 'merge_group' || matrix.language != 'rust'");
         }
-        // The checkout retries wait only after a failed attempt, which cannot happen when the checkout was skipped.
-        expect(steps.filter((step) => /run: sleep 60/.test(step))).toHaveLength(2);
     });
 });

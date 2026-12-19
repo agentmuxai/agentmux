@@ -510,24 +510,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        id: checkout
-        continue-on-error: true
-      - name: Wait before retrying checkout
-        if: steps.checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Retry checkout
-        uses: actions/checkout@v4
-        id: retry_checkout
-        if: steps.checkout.outcome == 'failure'
-        continue-on-error: true
-      - name: Wait before the final checkout attempt
-        if: steps.retry_checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Final checkout attempt
-        uses: actions/checkout@v4
-        if: steps.retry_checkout.outcome == 'failure'
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -563,24 +545,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        id: checkout
-        continue-on-error: true
-      - name: Wait before retrying checkout
-        if: steps.checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Retry checkout
-        uses: actions/checkout@v4
-        id: retry_checkout
-        if: steps.checkout.outcome == 'failure'
-        continue-on-error: true
-      - name: Wait before the final checkout attempt
-        if: steps.retry_checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Final checkout attempt
-        uses: actions/checkout@v4
-        if: steps.retry_checkout.outcome == 'failure'
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -640,24 +604,6 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
-        id: checkout
-        continue-on-error: true
-      - name: Wait before retrying checkout
-        if: steps.checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Retry checkout
-        uses: actions/checkout@v4
-        id: retry_checkout
-        if: steps.checkout.outcome == 'failure'
-        continue-on-error: true
-      - name: Wait before the final checkout attempt
-        if: steps.retry_checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Final checkout attempt
-        uses: actions/checkout@v4
-        if: steps.retry_checkout.outcome == 'failure'
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -695,24 +641,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        id: checkout
-        continue-on-error: true
-      - name: Wait before retrying checkout
-        if: steps.checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Retry checkout
-        uses: actions/checkout@v4
-        id: retry_checkout
-        if: steps.checkout.outcome == 'failure'
-        continue-on-error: true
-      - name: Wait before the final checkout attempt
-        if: steps.retry_checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Final checkout attempt
-        uses: actions/checkout@v4
-        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -753,32 +681,6 @@ jobs:
           sparse-checkout: |
             scripts/ci-nightly-status.mjs
           sparse-checkout-cone-mode: false
-        id: checkout
-        continue-on-error: true
-      - name: Wait before retrying checkout
-        if: steps.checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Retry checkout
-        uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            scripts/ci-nightly-status.mjs
-          sparse-checkout-cone-mode: false
-        id: retry_checkout
-        if: steps.checkout.outcome == 'failure'
-        continue-on-error: true
-      - name: Wait before the final checkout attempt
-        if: steps.retry_checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Final checkout attempt
-        uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            scripts/ci-nightly-status.mjs
-          sparse-checkout-cone-mode: false
-        if: steps.retry_checkout.outcome == 'failure'
       - name: Open, update or close the nightly-red issue
         env:
           GH_TOKEN: ${{ github.token }}

@@ -46,42 +46,6 @@ jobs:
             scripts/lib/no-codex-class.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
-        id: checkout
-        continue-on-error: true
-      - name: Wait before retrying checkout
-        if: steps.checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Retry checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          sparse-checkout: |
-            scripts/ci-codex-review-gate.mjs
-            scripts/lib/github-rest.mjs
-            scripts/lib/is-main.mjs
-            scripts/lib/no-codex-class.mjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-        id: retry_checkout
-        if: steps.checkout.outcome == 'failure'
-        continue-on-error: true
-      - name: Wait before the final checkout attempt
-        if: steps.retry_checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Final checkout attempt
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          sparse-checkout: |
-            scripts/ci-codex-review-gate.mjs
-            scripts/lib/github-rest.mjs
-            scripts/lib/is-main.mjs
-            scripts/lib/no-codex-class.mjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-        if: steps.retry_checkout.outcome == 'failure'
       - name: Dispatch the gate for PRs that missed an input
         env:
           GITHUB_TOKEN: ${{ github.token }}

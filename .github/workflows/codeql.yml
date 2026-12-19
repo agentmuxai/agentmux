@@ -56,24 +56,6 @@ jobs:
       - name: Check out the repository
         if: github.event_name != 'merge_group' || matrix.language != 'rust'
         uses: actions/checkout@v4
-        id: check_out_the_repository
-        continue-on-error: true
-      - name: Wait before retrying Check out the repository
-        if: steps.check_out_the_repository.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Retry Check out the repository
-        uses: actions/checkout@v4
-        id: retry_check_out_the_repository
-        if: ${{ steps.check_out_the_repository.outcome == 'failure' && (github.event_name != 'merge_group' || matrix.language != 'rust') }}
-        continue-on-error: true
-      - name: Wait before the final Check out the repository attempt
-        if: steps.retry_check_out_the_repository.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Final Check out the repository attempt
-        uses: actions/checkout@v4
-        if: ${{ steps.retry_check_out_the_repository.outcome == 'failure' && (github.event_name != 'merge_group' || matrix.language != 'rust') }}
 
       - name: Initialize CodeQL
         if: github.event_name != 'merge_group' || matrix.language != 'rust'
