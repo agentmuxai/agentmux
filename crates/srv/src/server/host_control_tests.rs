@@ -103,6 +103,13 @@ fn a_new_turn_is_held_even_when_the_pane_has_stale_output_from_an_earlier_turn()
         command_started_ms: None,
     };
     assert!(summarize(&[new_turn], NOW).busy);
+    let hung_turn = Seen {
+        turn_active: true,
+        last_output_ms: Some(NOW - 11 * MIN),
+        turn_started_ms: Some(NOW - 30 * MIN),
+        command_started_ms: None,
+    };
+    assert!(!summarize(&[hung_turn], NOW).busy);
     assert!(!summarize(&[silent_turn(241)], NOW).busy);
 }
 
