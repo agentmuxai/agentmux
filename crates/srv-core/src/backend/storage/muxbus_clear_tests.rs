@@ -38,17 +38,36 @@ fn agent_rows(store: &Store, prefix: &str) -> i64 {
     conn.query_row("SELECT COUNT(*) FROM db_agent_credentials WHERE substr(agent_id, 1, length(?1)) = ?1", params![prefix], |r| r.get::<_, i64>(0)).unwrap()
 }
 
+/// This test's state root in `dir`, no home/shared overrides, optionally a named channel; returns the env to restore.
+fn set_env(dir: &std::path::Path, channel: Option<&str>) -> Vec<(&'static str, Option<std::ffi::OsString>)> {
+    let keys = ["AGENTMUX_STATE_DIR", "AGENTMUX_HOME_OVERRIDE", "AGENTMUX_SHARED_DIR", "AGENTMUX_CHANNEL", crate::muxbus::gateway::ENV_VAR];
+    let saved: Vec<(&str, Option<std::ffi::OsString>)> = keys.iter().map(|k| (*k, std::env::var_os(k))).collect();
+    std::env::set_var("AGENTMUX_STATE_DIR", dir);
+    for k in ["AGENTMUX_HOME_OVERRIDE", "AGENTMUX_SHARED_DIR", crate::muxbus::gateway::ENV_VAR] {
+        std::env::remove_var(k);
+    }
+    match channel {
+        Some(channel) => std::env::set_var("AGENTMUX_CHANNEL", channel),
+        None => std::env::remove_var("AGENTMUX_CHANNEL"),
+    }
+    saved
+}
+
+fn restore_env(saved: Vec<(&'static str, Option<std::ffi::OsString>)>) {
+    for (key, value) in saved {
+        match value {
+            Some(v) => std::env::set_var(key, v),
+            None => std::env::remove_var(key),
+        }
+    }
+}
+
 #[test]
 fn signing_out_on_another_gateway_clears_the_recorded_gateways_sign_in() {
     let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     file_store();
     let dir = tempfile::tempdir().unwrap();
-    let keys = ["AGENTMUX_STATE_DIR", "AGENTMUX_HOME_OVERRIDE", "AGENTMUX_SHARED_DIR", "AGENTMUX_CHANNEL", crate::muxbus::gateway::ENV_VAR];
-    let saved: Vec<(&str, Option<std::ffi::OsString>)> = keys.iter().map(|k| (*k, std::env::var_os(k))).collect();
-    std::env::set_var("AGENTMUX_STATE_DIR", dir.path());
-    for k in ["AGENTMUX_HOME_OVERRIDE", "AGENTMUX_SHARED_DIR", "AGENTMUX_CHANNEL", crate::muxbus::gateway::ENV_VAR] {
-        std::env::remove_var(k);
-    }
+    let saved = set_env(dir.path(), None);
 
     let store = Store::open_in_memory().unwrap();
 
@@ -91,10 +110,47 @@ fn signing_out_on_another_gateway_clears_the_recorded_gateways_sign_in() {
     // Back to the process defaults for the tests sharing this process.
     crate::muxbus::gateway::init(Some("production"));
     crate::muxbus::gateway::clear_binding();
-    for (key, value) in saved {
-        match value {
-            Some(v) => std::env::set_var(key, v),
-            None => std::env::remove_var(key),
-        }
-    }
+    restore_env(saved);
+}
+
+#[test]
+fn a_production_bound_clear_on_a_shared_channel_keeps_the_active_gateways_agent_credentials() {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    file_store();
+    let dir = tempfile::tempdir().unwrap();
+    let channel = format!("clearbound-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let saved = set_env(dir.path(), Some(&channel));
+
+    let store = Store::open_in_memory().unwrap();
+    crate::muxbus::gateway::clear_binding();
+
+    // This channel's sign-in lives on production, with a per-agent credential under it.
+    crate::muxbus::gateway::init(Some("production"));
+    store.muxbus_save(&creds("made-up-access-production")).unwrap();
+    store.agent_credential_save("agentx", "made-up-client", "made-up-secret", "made-up-endpoint").unwrap();
+    assert!(store.muxbus_load().unwrap().is_some());
+
+    // The channel now starts on staging, which gets a per-agent credential of its own here.
+    crate::muxbus::gateway::init(Some("staging"));
+    assert!(crate::muxbus::gateway::signed_out_by_binding());
+    store.muxbus_save(&creds("made-up-access-staging")).unwrap();
+    store.agent_credential_save("agenty", "made-up-client", "made-up-secret", "made-up-endpoint").unwrap();
+
+    store.muxbus_clear_bound().unwrap();
+
+    // Production's sign-in is gone; staging's per-agent credential survives production's bare
+    // `<channel>/` prefix.
+    let prod_row = row_id_for(Some(&channel), store_is_channel_local());
+    assert_eq!(cred_rows(&store, &prod_row), 0, "production row gone");
+    let prod_ns = crate::muxbus::gateway::scoped_in(namespace_for(Some(&channel)), None);
+    assert!(secret_store::get_optional(&blob_key(&prod_ns)).unwrap().is_none(), "no keychain blob");
+    assert!(read_split_tokens(&prod_ns).unwrap().is_none(), "no split tokens");
+    assert_eq!(agent_rows(&store, &format!("{channel}/")), 1, "only staging's agent credential remains");
+    assert_eq!(agent_rows(&store, &format!("{channel}/gateway:staging/")), 1);
+    assert_eq!(cred_rows(&store, "%@gateway:staging"), 1, "staging's own row untouched");
+
+    crate::muxbus::gateway::init(Some("production"));
+    crate::muxbus::gateway::clear_binding();
+    restore_env(saved);
 }

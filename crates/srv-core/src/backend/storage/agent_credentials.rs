@@ -232,7 +232,9 @@ impl Store {
     }
 
     /// The rows behind `prefix` (a channel's `<channel>/`), or, with an empty
-    /// prefix, the unprefixed ones.
+    /// prefix, the unprefixed ones. Rows scoped to a gateway (`gateway:<scope>/`
+    /// after the prefix) belong to that gateway's sign-in and survive a clear
+    /// that is not scoped to it.
     pub(super) fn agent_credentials_clear_prefix(&self, prefix: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         if prefix.is_empty() {
@@ -241,7 +243,8 @@ impl Store {
             conn.execute("DELETE FROM db_agent_credentials WHERE instr(agent_id, '/') = 0", [])?;
         } else {
             conn.execute(
-                "DELETE FROM db_agent_credentials WHERE substr(agent_id, 1, length(?1)) = ?1",
+                "DELETE FROM db_agent_credentials
+                 WHERE substr(agent_id, 1, length(?1)) = ?1 AND substr(agent_id, length(?1) + 1, 8) != 'gateway:'",
                 params![prefix],
             )?;
         }
