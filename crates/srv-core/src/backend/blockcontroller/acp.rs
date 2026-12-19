@@ -835,9 +835,11 @@ impl AcpController {
                 crate::backend::agy_vertex::spend::release_prompt(reservation);
             }
             if requeued {
-                // The Vertex prompt is safely queued for a later flush; report
-                // success so a caller retry cannot send it twice.
-                return Ok(());
+                // The Vertex prompt is queued for a later flush, and the caller is told it did not go
+                // out: reporting success would leave it sitting in `pending_prompt` with no turn active
+                // and nobody knowing. The flush sends it once; a fresh message joins the queue
+                // (`joined_to_send`) instead of sending a second copy.
+                return Err(format!("{e} (the message is queued and goes out when the agent can take a prompt)"));
             }
             return Err(e);
         }

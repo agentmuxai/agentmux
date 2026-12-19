@@ -914,8 +914,7 @@ impl AcpStdoutReader {
         if let Some(resolved_id) = resolved_id {
             let reservation = self.inner_clone.lock().unwrap().vertex_reservations.remove(&resolved_id);
             if let Some(reservation) = reservation {
-                let busy_refusal = json.get("error").is_some_and(busy::busy_error)
-                    || busy::busy_reply(&self.watch.lock().unwrap().reply);
+                let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
                 if busy_refusal {
                     crate::backend::agy_vertex::spend::release_prompt(reservation);
                 } else {
