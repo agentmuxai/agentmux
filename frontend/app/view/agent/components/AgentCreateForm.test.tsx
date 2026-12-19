@@ -530,7 +530,7 @@ describe("AgentCreateForm", () => {
         expect(screen.getByTestId("create-agy-route-google").textContent).toContain("starts agy's login flow");
         expect(screen.getByTestId("create-agy-route-key").textContent).toContain("Use a Gemini API key");
         expect(screen.getByTestId("create-agy-route-key").textContent).toContain("AI Studio");
-        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("Vault-backed GEMINI_API_KEY");
+        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("Vault-backed Gemini API key setting");
         const cloud = screen.getByTestId("create-agy-route-cloud").textContent ?? "";
         expect(cloud).toContain("Use a Vertex AI project");
         expect(cloud).toContain("automatically selects Google Cloud credentials");
