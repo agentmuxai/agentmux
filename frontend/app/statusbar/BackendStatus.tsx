@@ -9,7 +9,7 @@ import { getGpuInfo } from "@/util/gpuutil";
 import { Accessor, createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { tip } from "@/app/element/tip";
-import { formatUptime, formatUptimeCompact, publishUptime, resolveUptimeSecs } from "./backend-uptime";
+import { formatUptime, formatUptimeCompact, freshUptimeSecs, publishUptime, resolveUptimeSecs } from "./backend-uptime";
 import { useBackendPanelWidth } from "./use-backend-panel-width";
 import { Button } from "@/app/element/ui";
 import { healthSignals, startHealthSignals, worstHealthLevel } from "@/app/store/health-signals";
@@ -207,6 +207,9 @@ const BackendStatus = (): JSX.Element => {
     const backendStatus = atoms.backendStatusAtom;
     const [popoverOpen, setPopoverOpen] = createSignal(false);
     const [restarting, setRestarting] = createSignal(false);
+    // Bumped when the chip is hovered or focused, so the tip text is derived from the live uptime at that
+    // moment rather than from whenever the chip last rendered (the published sample changes once a minute).
+    const [tipEpoch, setTipEpoch] = createSignal(0);
 
     const handleRestart = () => {
         setRestarting(true);
@@ -223,7 +226,14 @@ const BackendStatus = (): JSX.Element => {
     };
 
     const [startedAt, setStartedAt] = createSignal<number | null>(null);
-    const [uptimeSecs, setUptimeSecs] = createSignal<number | null>(null);
+    // The last published uptime sample and when it was received: the bar shows the sample (updated once a
+    // minute), while a tip derives the live value from it at read time (`liveUptimeSecs` below).
+    const [uptimeSample, setUptimeSample] = createSignal<{ secs: number; atMs: number } | null>(null);
+    const uptimeSecs = () => uptimeSample()?.secs ?? null;
+    const liveUptimeSecs = () => {
+        const sample = uptimeSample();
+        return sample ? freshUptimeSecs(sample.secs, sample.atMs, Date.now()) : null;
+    };
     const [backendInfo, setBackendInfo] = createSignal<BackendInfo | null>(null);
     let triggerRef: HTMLButtonElement | undefined;
     const gpu = getGpuInfo(); // WebGL/GPU capability — static for the renderer process
@@ -257,7 +267,7 @@ const BackendStatus = (): JSX.Element => {
         const unsub = onMuxEvent(WpsEvent.SysInfo, (data) => {
                 const resolved = resolveUptimeSecs(data?.uptime_secs, data?.ts, startedAt());
                 const next = publishUptime(uptimeSecs(), resolved);
-                if (next != null) setUptimeSecs(next);
+                if (next != null) setUptimeSample({ secs: next, atMs: Date.now() });
             }, "local");
         onCleanup(() => unsub?.());
     });
@@ -276,6 +286,10 @@ const BackendStatus = (): JSX.Element => {
     const color = () => statusDotColor(backendStatus(), worstHealthLevel());
     const healthLabels = () => healthSignals().map((s) => healthLabel(s.kind, s.payload));
     const tipLabels = () => (hasOpenIncident() ? [...healthLabels(), RECOVERED_LABEL] : healthLabels());
+    const chipTipNow = () => {
+        tipEpoch();
+        return chipTip(tipLabels(), backendStatus(), liveUptimeSecs());
+    };
 
     const iconSpin = () => backendStatus() === "connecting";
 
@@ -297,10 +311,12 @@ const BackendStatus = (): JSX.Element => {
         <Show when={backendStatus() !== null && icon() !== null}>
             <StatusChip
                 ref={(el) => { triggerRef = el; }}
-                data-tip={chipTip(tipLabels(), backendStatus(), uptimeSecs())}
-                aria-label={chipTip(tipLabels(), backendStatus(), uptimeSecs())}
+                data-tip={chipTipNow()}
+                aria-label={chipTipNow()}
                 aria-haspopup="dialog"
                 aria-expanded={popoverOpen()}
+                onMouseEnter={() => setTipEpoch((n) => n + 1)}
+                onFocus={() => setTipEpoch((n) => n + 1)}
                 onClick={handleClick}
             >
                 {/* Says a new signal aloud, as the old banner did; nothing visible. */}
@@ -331,7 +347,7 @@ const BackendStatus = (): JSX.Element => {
                     anchor={triggerRef}
                     onClose={() => setPopoverOpen(false)}
                     backendInfo={backendInfo}
-                    uptimeSecs={uptimeSecs}
+                    uptimeSecs={liveUptimeSecs}
                     restarting={restarting}
                     onRestart={handleRestart}
                     gpu={gpu}

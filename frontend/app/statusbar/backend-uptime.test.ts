@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { formatUptime, formatUptimeCompact, publishUptime, resolveUptimeSecs } from "./backend-uptime";
+import { formatUptime, formatUptimeCompact, freshUptimeSecs, publishUptime, resolveUptimeSecs } from "./backend-uptime";
 
 describe("formatUptime", () => {
     it("formats sub-hour uptimes as m:ss", () => {
@@ -107,5 +107,17 @@ describe("publishUptime", () => {
         expect(publishUptime(45, 59)).toBeNull();
         expect(publishUptime(45, 60)).toBe(60);
         expect(publishUptime(60, null)).toBeNull();
+    });
+});
+
+describe("freshUptimeSecs", () => {
+    it("adds the wall time since the sample was received", () => {
+        expect(freshUptimeSecs(240, 1_000_000, 1_000_000)).toBe(240);
+        expect(freshUptimeSecs(240, 1_000_000, 1_045_000)).toBe(285);
+        expect(freshUptimeSecs(240, 1_000_000, 1_045_900)).toBe(285);
+    });
+
+    it("counts no elapsed time when the clock stepped backwards", () => {
+        expect(freshUptimeSecs(240, 1_000_000, 900_000)).toBe(240);
     });
 });
