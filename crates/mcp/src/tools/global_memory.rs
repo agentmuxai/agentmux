@@ -19,11 +19,31 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     }
 }
 
-async fn run_global_memory_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+/// Entries in a list answer past which the agent is told how to narrow it: listing everything costs it the whole index.
+const LONG_LIST: usize = 20;
+
+async fn run_global_memory_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
-    let result = cx.get_json("/api/v1/agent/globalmemory/list", &[], "globalmemory/list").await?;
-    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
+    let query = arguments.get("query").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let since = arguments.get("since").and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))).map(|n| n.to_string());
+    let limit = arguments.get("limit").and_then(|v| v.as_u64()).map(|n| n.to_string());
+    let mut params: Vec<(&str, &str)> = Vec::new();
+    if let Some(q) = query {
+        params.push(("query", q));
+    }
+    if let Some(s) = &since {
+        params.push(("since", s.as_str()));
+    }
+    if let Some(l) = &limit {
+        params.push(("limit", l.as_str()));
+    }
+    let result = cx.get_json("/api/v1/agent/globalmemory/list", &params, "globalmemory/list").await?;
+    let text = serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string());
+    Ok(match result.get("entries").and_then(|v| v.as_array()) {
+        Some(entries) if entries.len() > LONG_LIST => format!("{text}\n{} entries; narrow with query or since to see fewer.", entries.len()),
+        _ => text,
+    })
 }
 
 async fn run_global_memory_read(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {

@@ -232,6 +232,17 @@ fn reach_of(b: &Bundle, machine_only: &std::collections::HashSet<String>) -> &'s
     if b.is_system || machine_only.contains(&b.id) { SCOPE_MACHINE } else { SCOPE_FLEET }
 }
 
+/// How [`global_memory_list_impl`] narrows the entries it returns; `None` everywhere keeps every entry.
+#[derive(Debug, Default)]
+pub(crate) struct GlobalListFilter<'a> {
+    /// Case-insensitive substring of an entry's name or description.
+    pub query: Option<&'a str>,
+    /// Only entries changed after this unix time in milliseconds (the unit `updated_at` uses in the answer).
+    pub since: Option<i64>,
+    /// At most this many entries.
+    pub limit: Option<usize>,
+}
+
 /// Every Global Memory entry Memory → Global shows — id/name/updated_at/system,
 /// no content (mirrors `memory_list_impl`'s summary shape), system rows first
 /// as `bundle_list_global` orders them. System-tier rows are listed so an empty
@@ -240,12 +251,21 @@ fn reach_of(b: &Bundle, machine_only: &std::collections::HashSet<String>) -> &'s
 /// stays structural is that read, write and remove refuse a system id. `removed`
 /// lists the entries taken out of Global Memory and not restored, most recent
 /// first, with when and by whom: each one's id works with `history`, `diff` and
-/// `revert`. Backs the `GlobalMemoryList` MCP tool.
+/// `revert`. The `filter` narrows `entries` only (the removed list is kept whole). Backs the `GlobalMemoryList` MCP tool.
 /// docs/specs/SPEC_GLOBAL_MEMORY_LIST_SYSTEM_ROWS_2026_10_02.md
-pub(crate) fn global_memory_list_impl(state: &AppState) -> Result<serde_json::Value, ApiError> {
+pub(crate) fn global_memory_list_impl(state: &AppState, filter: &GlobalListFilter<'_>) -> Result<serde_json::Value, ApiError> {
     let machine_only = state.id_store.bundle_scope_machine_ids().map_err(|e| format!("globalmemory.list: {e}"))?;
-    let entries: Vec<_> = state.id_store.bundle_list_global()
-        .map_err(|e| format!("globalmemory.list: {e}"))?
+    let mut bundles = state.id_store.bundle_list_global().map_err(|e| format!("globalmemory.list: {e}"))?;
+    if let Some(needle) = filter.query.map(str::to_lowercase) {
+        bundles.retain(|b| b.name.to_lowercase().contains(&needle) || b.description.to_lowercase().contains(&needle));
+    }
+    if let Some(since) = filter.since {
+        bundles.retain(|b| b.updated_at > since);
+    }
+    if let Some(limit) = filter.limit {
+        bundles.truncate(limit);
+    }
+    let entries: Vec<_> = bundles
         .into_iter()
         .map(|b| json!({ "id": b.id, "name": b.name, "updated_at": b.updated_at, "system": b.is_system, "reach": reach_of(&b, &machine_only) }))
         .collect();

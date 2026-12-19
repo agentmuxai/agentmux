@@ -218,7 +218,7 @@ async fn list_includes_system_entries_flagged_and_first() {
     sys.is_system = true;
     state.id_store.bundle_upsert_system(&sys).unwrap();
 
-    let result = global_memory_list_impl(&state).unwrap();
+    let result = global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap();
     let entries = result.get("entries").and_then(|v| v.as_array()).unwrap();
     assert_eq!(entries.len(), 2);
     // System rows sort first (bundle_list_global's order) and say so.
@@ -232,6 +232,31 @@ async fn list_includes_system_entries_flagged_and_first() {
     assert!(global_memory_read_impl(&state, "sys-2").is_err());
     assert!(global_memory_remove_impl(&state, "agent-1", "", "sys-2").is_err());
     assert!(global_memory_write_impl(&state, "agent-1", "", Some("sys-2"), "x", "y", None).is_err());
+}
+
+#[tokio::test]
+async fn list_narrows_by_query_since_and_limit() {
+    let state = crate::server::tests::test_state();
+    let mut billing = ordinary_bundle("filter-billing", true);
+    billing.name = "Billing rules".to_string();
+    billing.description = "invoicing and tax".to_string();
+    billing.updated_at = 1_800_000_000_000;
+    state.id_store.bundle_upsert(&billing).unwrap();
+    let mut other = ordinary_bundle("filter-other", true);
+    other.name = "Release notes".to_string();
+    other.description = "changelog".to_string();
+    other.updated_at = 1_700_000_000_000;
+    state.id_store.bundle_upsert(&other).unwrap();
+
+    let ids = |filter: &GlobalListFilter<'_>| -> Vec<String> {
+        global_memory_list_impl(&state, filter).unwrap()["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(ids(&GlobalListFilter { query: Some("BILLING"), ..Default::default() }), ["filter-billing"], "the name, whatever the case");
+    assert_eq!(ids(&GlobalListFilter { query: Some("Tax"), ..Default::default() }), ["filter-billing"], "or its description");
+    assert!(ids(&GlobalListFilter { query: Some("absent"), ..Default::default() }).is_empty(), "no entry matches");
+    assert_eq!(ids(&GlobalListFilter { since: Some(1_750_000_000_000), ..Default::default() }), ["filter-billing"], "only what changed after");
+    assert_eq!(ids(&GlobalListFilter { since: Some(0), ..Default::default() }).len(), 2, "since nothing narrows");
+    assert_eq!(ids(&GlobalListFilter { limit: Some(1), ..Default::default() }).len(), 1, "at most the limit");
 }
 
 #[tokio::test]
@@ -291,7 +316,7 @@ async fn a_removed_entry_can_be_inspected_and_restored() {
     let first = state.id_store.bundle_version_list(&id).unwrap()[0].id.clone();
     global_memory_remove_impl(&state, "agent-2", "uid-agent-2", &id).unwrap();
 
-    let list = global_memory_list_impl(&state).unwrap();
+    let list = global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap();
     let entry_ids: Vec<&str> = list["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
     assert_eq!(entry_ids, [other.as_str()], "a removed entry is no longer Global Memory");
     assert_eq!(list["removed"][0]["id"], id.as_str());
@@ -308,7 +333,7 @@ async fn a_removed_entry_can_be_inspected_and_restored() {
     let row = state.id_store.bundle_get(&id).unwrap().unwrap();
     assert!(row.is_global);
     assert_eq!(row.instructions, "the rules");
-    let after = global_memory_list_impl(&state).unwrap();
+    let after = global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap();
     let order: Vec<&str> = after["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
     assert_eq!(order, [other.as_str(), id.as_str()], "restored last");
     assert_eq!(after["removed"], serde_json::json!([]));
@@ -322,7 +347,7 @@ async fn a_bundle_that_was_never_global_memory_stays_unreachable() {
     let state = crate::server::tests::test_state();
     state.id_store.bundle_upsert(&ordinary_bundle("private-preset", false)).unwrap();
 
-    assert_eq!(global_memory_list_impl(&state).unwrap()["removed"], serde_json::json!([]));
+    assert_eq!(global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap()["removed"], serde_json::json!([]));
     let err = global_memory_history_impl(&state, "private-preset").unwrap_err().to_string();
     assert!(err.contains("not a Global Memory entry"), "{err}");
     let err = global_memory_revert_impl(&state, "agent-1", "", "private-preset", "any").unwrap_err().to_string();
@@ -334,7 +359,7 @@ async fn a_bundle_that_was_never_global_memory_stays_unreachable() {
     let v1 = state.id_store.bundle_version_list(&id).unwrap()[0].id.clone();
     global_memory_remove_impl(&state, "agent-1", "", &id).unwrap();
     global_memory_revert_impl(&state, "agent-1", "", &id, &v1).unwrap();
-    assert_eq!(global_memory_list_impl(&state).unwrap()["removed"], serde_json::json!([]));
+    assert_eq!(global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap()["removed"], serde_json::json!([]));
 }
 
 /// The Memory pane's Remove demotes through the versioned upsert; that is a
@@ -349,7 +374,7 @@ async fn a_pane_removal_leaves_a_tombstone_too() {
 
     let newest = state.id_store.bundle_version_latest(&id).unwrap().unwrap();
     assert_eq!((newest.source.as_str(), newest.written_by.as_str()), ("remove", "armory-ui"));
-    assert_eq!(global_memory_list_impl(&state).unwrap()["removed"][0]["id"], id.as_str());
+    assert_eq!(global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap()["removed"][0]["id"], id.as_str());
     // Saving a private bundle that was never global records nothing.
     state.id_store.bundle_upsert_with_version(&ordinary_bundle("plain", false), "armory-ui", "", "human", "{}").unwrap();
     assert!(state.id_store.bundle_version_latest("plain").unwrap().is_none());
@@ -391,7 +416,7 @@ async fn remove_refuses_to_touch_a_non_global_bundle() {
 // anything is written, so a test makes it first.
 
 fn entry_reach(state: &AppState, id: &str) -> String {
-    let list = global_memory_list_impl(state).unwrap();
+    let list = global_memory_list_impl(state, &GlobalListFilter::default()).unwrap();
     let entries = list.get("entries").and_then(|v| v.as_array()).unwrap();
     entries
         .iter()

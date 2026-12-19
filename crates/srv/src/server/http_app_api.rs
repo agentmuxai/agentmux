@@ -547,13 +547,25 @@ pub(super) async fn handle_agent_globalmemory_reach(
     app_api_response(app_api::global_memory_reach_impl(&state, &agent_id, &req.id, &req.reach))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct AgentGlobalMemoryListQuery {
+    /// Case-insensitive substring of an entry's name or description.
+    pub(super) query: Option<String>,
+    /// Only entries changed after this unix time in milliseconds (the unit `updated_at` uses).
+    pub(super) since: Option<i64>,
+    /// At most this many entries.
+    pub(super) limit: Option<usize>,
+}
+
 /// `GET /api/v1/agent/globalmemory/list` — every Global Memory entry, system
 /// rows first and flagged `system`, summary only (id/name/updated_at/system, no
-/// content). Read, write and remove still refuse a system id. Backs the
+/// content), narrowed by `query`/`since`/`limit` when given. Read, write and
+/// remove still refuse a system id. Backs the
 /// `GlobalMemoryList` MCP tool. See
 /// `docs/specs/SPEC_GLOBAL_MEMORY_LIST_SYSTEM_ROWS_2026_10_02.md`.
-pub(super) async fn handle_agent_globalmemory_list(State(state): State<AppState>) -> impl IntoResponse {
-    app_api_response(app_api::global_memory_list_impl(&state))
+pub(super) async fn handle_agent_globalmemory_list(State(state): State<AppState>, Query(q): Query<AgentGlobalMemoryListQuery>) -> impl IntoResponse {
+    let filter = app_api::GlobalListFilter { query: q.query.as_deref().filter(|s| !s.is_empty()), since: q.since, limit: q.limit };
+    app_api_response(app_api::global_memory_list_impl(&state, &filter))
 }
 
 #[derive(serde::Deserialize)]
