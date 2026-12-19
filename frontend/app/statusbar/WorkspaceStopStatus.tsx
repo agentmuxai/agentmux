@@ -51,57 +51,62 @@ const WorkspaceStopStatus = (): JSX.Element => {
                         when={stop().work}
                         fallback={
                             <>
-                        <StatusChip
-                            ref={(el) => {
-                                chip = el;
-                            }}
-                            data-tip={tip()}
-                            aria-label={tip()}
-                            aria-haspopup="dialog"
-                            aria-expanded={open()}
-                            onClick={toggle}
-                        >
-                            <i class="fa-solid fa-power-off status-icon" style={{ color: "var(--warning-text-color)" }} />
-                            <span style={{ color: "var(--warning-text-color)" }}>{t("workspaceStop.chip", { left: countdown(stop().stopAtMs, now()) })}</span>
-                        </StatusChip>
-                        <Show when={open()}>
-                            <AnchoredPopover
-                                anchor={chip}
-                                placement="top-end"
-                                fitHeight
-                                operatorOnly
-                                onDismiss={(reason) => {
-                                    setOpen(false);
-                                    // Esc gives the keyboard back to the chip it came from; an outside click leaves focus where the person put it.
-                                    if (reason === "escape") chip?.focus();
-                                }}
-                                onShown={() => actions?.querySelector("button")?.focus()}
-                                class="status-bar-popover"
-                                role="dialog"
-                                aria-label={t("workspaceStop.open")}
-                                style={{ width: `${POPOVER_WIDTH}px` }}
-                            >
-                                <p>{tip()}</p>
-                                <Show when={problem()}>
-                                    <div style={{ margin: "var(--space-2) 0" }}>
-                                        <Notice tone="danger">{problem()}</Notice>
-                                    </div>
-                                </Show>
-                                <div
-                                    class="status-bar-popover-row"
+                                <StatusChip
                                     ref={(el) => {
-                                        actions = el;
+                                        chip = el;
                                     }}
+                                    data-tip={tip()}
+                                    aria-label={tip()}
+                                    aria-haspopup="dialog"
+                                    aria-expanded={open()}
+                                    onClick={toggle}
                                 >
-                                    <Button tone="accent" onClick={() => choose(keepRunning)}>
-                                        {t("workspaceStop.keep")}
-                                    </Button>
-                                    <Button tone="danger" onClick={() => choose(stopNow)}>
-                                        {t("workspaceStop.stopNow")}
-                                    </Button>
-                                </div>
-                            </AnchoredPopover>
-                        </Show>
+                                    <i
+                                        class="fa-solid fa-power-off status-icon"
+                                        style={{ color: "var(--warning-text-color)" }}
+                                    />
+                                    <span style={{ color: "var(--warning-text-color)" }}>
+                                        {t("workspaceStop.chip", { left: countdown(stop().stopAtMs, now()) })}
+                                    </span>
+                                </StatusChip>
+                                <Show when={open()}>
+                                    <AnchoredPopover
+                                        anchor={chip}
+                                        placement="top-end"
+                                        fitHeight
+                                        operatorOnly
+                                        onDismiss={(reason) => {
+                                            setOpen(false);
+                                            // Esc gives the keyboard back to the chip it came from; an outside click leaves focus where the person put it.
+                                            if (reason === "escape") chip?.focus();
+                                        }}
+                                        onShown={() => actions?.querySelector("button")?.focus()}
+                                        class="status-bar-popover"
+                                        role="dialog"
+                                        aria-label={t("workspaceStop.open")}
+                                        style={{ width: `${POPOVER_WIDTH}px` }}
+                                    >
+                                        <p>{tip()}</p>
+                                        <Show when={problem()}>
+                                            <div style={{ margin: "var(--space-2) 0" }}>
+                                                <Notice tone="danger">{problem()}</Notice>
+                                            </div>
+                                        </Show>
+                                        <div
+                                            class="status-bar-popover-row"
+                                            ref={(el) => {
+                                                actions = el;
+                                            }}
+                                        >
+                                            <Button tone="accent" onClick={() => choose(keepRunning)}>
+                                                {t("workspaceStop.keep")}
+                                            </Button>
+                                            <Button tone="danger" onClick={() => choose(stopNow)}>
+                                                {t("workspaceStop.stopNow")}
+                                            </Button>
+                                        </div>
+                                    </AnchoredPopover>
+                                </Show>
                             </>
                         }
                     >
