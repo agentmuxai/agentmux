@@ -69,6 +69,10 @@ pub(crate) struct Host {
     service_nonces: Mutex<HashMap<String, u64>>,
 }
 
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct TestHost(pub(crate) Arc<Host>);
+
 static HOST: OnceLock<Host> = OnceLock::new();
 
 /// The registered external host, if srv was started with one.

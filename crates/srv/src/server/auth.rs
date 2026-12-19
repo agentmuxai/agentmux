@@ -119,11 +119,9 @@ pub(super) async fn auth_middleware(
             if let Some(refusal) = socket_refusal(&req) {
                 return refusal;
             }
-            if req.uri().path() == super::window_credential::SERVICE_ROUTE
-                && super::dispatch_guard::current_mode().external_host
-                && super::external_host::host().is_some()
-            {
-                return admit_external_service_call(req, next).await;
+            let external_host = request_external_host(&req);
+            if req.uri().path() == super::window_credential::SERVICE_ROUTE && request_mode(&req).external_host && external_host.is_some() {
+                return admit_external_service_call(req, next, external_host.unwrap()).await;
             }
             // Identity M4a: `caller_middleware` derives a `Caller` only for a
             // request marked as full-key authenticated — never by default.
@@ -145,7 +143,39 @@ pub(super) async fn auth_middleware(
     }
 }
 
-async fn admit_external_service_call(req: Request<Body>, next: Next) -> Response {
+enum AuthHost {
+    Registered(&'static super::external_host::Host),
+    #[cfg(test)]
+    Test(Arc<super::external_host::Host>),
+}
+
+impl AuthHost {
+    fn as_ref(&self) -> &super::external_host::Host {
+        match self {
+            Self::Registered(host) => host,
+            #[cfg(test)]
+            Self::Test(host) => host.as_ref(),
+        }
+    }
+}
+
+fn request_external_host(req: &Request<Body>) -> Option<AuthHost> {
+    #[cfg(test)]
+    if let Some(host) = req.extensions().get::<super::external_host::TestHost>() {
+        return Some(AuthHost::Test(host.0.clone()));
+    }
+    super::external_host::host().map(AuthHost::Registered)
+}
+
+fn request_mode(req: &Request<Body>) -> super::dispatch_guard::Mode {
+    #[cfg(test)]
+    if let Some(mode) = req.extensions().get::<super::dispatch_guard::Mode>() {
+        return *mode;
+    }
+    super::dispatch_guard::current_mode()
+}
+
+async fn admit_external_service_call(req: Request<Body>, next: Next, host: AuthHost) -> Response {
     let Some(header) = req.headers().get(super::external_host::SERVICE_CALL_HEADER) else {
         let mut req = req;
         req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
@@ -171,16 +201,7 @@ async fn admit_external_service_call(req: Request<Body>, next: Next) -> Response
         }
     };
     let target = parts.uri.path_and_query().map_or_else(|| parts.uri.path().to_string(), |value| value.as_str().to_string());
-    let valid = super::external_host::host().is_some_and(|host| {
-        host.check_service_call(
-            header,
-            parts.method.as_str(),
-            &target,
-            &bytes,
-            agentmux_common::time::now_secs_u64(),
-        )
-        .is_ok()
-    });
+    let valid = host.as_ref().check_service_call(header, parts.method.as_str(), &target, &bytes, agentmux_common::time::now_secs_u64()).is_ok();
     parts.extensions.insert(ReactiveAuthVia::FullAuthKey);
     parts.extensions.insert(if valid {
         super::window_credential::Credential::Window

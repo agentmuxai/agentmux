@@ -9,6 +9,13 @@ use serde_json::Value;
 use super::*;
 use crate::backend::rpc::actor::{actor_of, Actor};
 use crate::backend::rpc_types::RpcContext;
+use crate::server::build_router;
+use crate::server::tests::test_state;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use tower::ServiceExt;
 
 const WORKSPACE: &str = "ws-test-1";
 const OTHER_CONN: &str = "connection-id-other-0001";
@@ -40,6 +47,32 @@ fn service_header(key: &SigningKey, workspace: &str, issued_at: u64, nonce: &str
     let digest = service_call_digest(method, target, body);
     let text = format!("amx-host/v1|{workspace}|service|{issued_at}|{nonce}:{digest}");
     format!("{issued_at}.{nonce}.{}", sign(key, &text))
+}
+
+fn external_router(host: Arc<Host>) -> Router {
+    let mode = crate::server::dispatch_guard::Mode { headless: true, external_host: true, ..Default::default() };
+    build_router(test_state()).layer(middleware::from_fn(move |mut req: Request<Body>, next: Next| {
+        let host = host.clone();
+        async move {
+            req.extensions_mut().insert(TestHost(host));
+            req.extensions_mut().insert(mode);
+            next.run(req).await
+        }
+    }))
+}
+
+async fn service_response(host: Arc<Host>, key: Option<&str>, proof: Option<&str>, body: &[u8]) -> (StatusCode, Value) {
+    let mut request = Request::builder().method("POST").uri("/agentmux/service").header("Content-Type", "application/json");
+    if let Some(key) = key {
+        request = request.header("X-AuthKey", key);
+    }
+    if let Some(proof) = proof {
+        request = request.header(SERVICE_CALL_HEADER, proof);
+    }
+    let response = external_router(host).oneshot(request.body(Body::from(body.to_vec())).unwrap()).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
 }
 
 /// A connection the host proxied: it holds the id and has asked for a challenge.
@@ -114,6 +147,41 @@ fn a_service_call_proof_refuses_bodies_over_the_cap() {
         status(host.check_service_call("1800000000.0123456789abcdef0123456789abcdef.", "POST", "/agentmux/service", &vec![0; SERVICE_BODY_MAX + 1], 1_800_000_000)),
         413
     );
+}
+
+#[tokio::test]
+async fn the_external_service_router_requires_and_validates_a_host_proof() {
+    let key = signer();
+    let body = br#"{"service":"client","method":"GetClientData"}"#;
+    let now = agentmux_common::time::now_secs_u64();
+
+    let host = Arc::new(host());
+    let (_, refused) = service_response(host.clone(), Some("test-secret-key"), None, body).await;
+    assert!(refused["error"].as_str().unwrap_or("").starts_with("FORBIDDEN"), "{refused}");
+
+    let valid = service_header(&key, WORKSPACE, now, "11111111111111111111111111111111", "POST", "/agentmux/service", body);
+    let (status, accepted) = service_response(host.clone(), Some("test-secret-key"), Some(&valid), body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(accepted["success"], true, "{accepted}");
+
+    let replay = service_response(host.clone(), Some("test-secret-key"), Some(&valid), body).await.1;
+    assert!(replay["error"].as_str().unwrap_or("").starts_with("FORBIDDEN"), "{replay}");
+
+    let expired_host = Arc::new(host());
+    let expired = service_header(&key, WORKSPACE, now.saturating_sub(61), "22222222222222222222222222222222", "POST", "/agentmux/service", body);
+    let expired = service_response(expired_host, Some("test-secret-key"), Some(&expired), body).await.1;
+    assert!(expired["error"].as_str().unwrap_or("").starts_with("FORBIDDEN"), "{expired}");
+
+    let mismatch_host = Arc::new(host());
+    let mismatch = service_header(&key, WORKSPACE, now, "33333333333333333333333333333333", "POST", "/agentmux/service", body);
+    let mismatch = service_response(mismatch_host, Some("test-secret-key"), Some(&mismatch), br#"{"service":"client","method":"Other"}"#).await.1;
+    assert!(mismatch["error"].as_str().unwrap_or("").starts_with("FORBIDDEN"), "{mismatch}");
+
+    let no_key_host = Arc::new(host());
+    let no_key = service_header(&key, WORKSPACE, now, "44444444444444444444444444444444", "POST", "/agentmux/service", body);
+    let (status, no_key) = service_response(no_key_host, None, Some(&no_key), body).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(no_key["error"], "unauthorized");
 }
 
 #[test]
