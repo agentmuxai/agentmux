@@ -9,7 +9,9 @@
 //! open Connectors and bind an account, so an agent started after the login was made (a restart, a
 //! new agent) was refused by the spawn gate although the machine was signed in. When exactly one
 //! login exists, the gate binds the agent to it, once: the link is written like any other, so
-//! Connectors shows it and the person can change it. Two or more accounts are the person's choice and
+//! Connectors shows it and the person can change it. Where the launch's bindings came from its
+//! template, the link is written on the template, whose links the launch inherits; a launch with
+//! links of its own takes it on the launch. Two or more accounts are the person's choice and
 //! the refusal stands. With no account at all, on a computer with no screen only, the login in AgentMux's
 //! own shared folder (never the person's `~/.grok` or `~/.config/muse`) becomes the account, as
 //! `0048_seed_grok_muse_accounts` did for the agents that existed then. The login moves into the account's
@@ -34,18 +36,37 @@ static ADOPTING: Mutex<()> = Mutex::new(());
 
 /// Step 3b of the gate: an agent of `provider` with no account bound takes the machine's only one.
 /// `bindings` gets the new link, as if it had been there. Nothing changes for any other provider, for an
-/// agent that has an account, or when the choice is not clear.
-pub(super) fn adopt_sole_login(id_store: &Store, identity_store: &Store, instance: &AgentInstance, provider: Option<&str>, bindings: &mut Vec<IdentityBinding>) {
+/// agent that has an account, or when the choice is not clear. `parent_template_id` is the launch's
+/// eligible template parent (`""` when it has none): a launch whose bindings came from that template
+/// takes the link on the template, so its next spawn inherits the template's other links with it.
+pub(super) fn adopt_sole_login(id_store: &Store, identity_store: &Store, instance: &AgentInstance, provider: Option<&str>, parent_template_id: &str, bindings: &mut Vec<IdentityBinding>) {
     let Some(provider) = provider.filter(|p| PROVIDERS.contains(p)) else { return };
     if bindings.iter().any(|b| resolve_provider_alias(&b.provider) == provider) {
         return;
     }
     let Some(paths) = agentmux_common::DataPaths::from_env() else { return };
     let may_seed = crate::backend::pane_env::is_headless_server();
-    adopt_in(&paths.providers_dir(), &paths.identities_dir(), may_seed, (id_store, identity_store), instance, provider, bindings);
+    adopt_in(&paths.providers_dir(), &paths.identities_dir(), may_seed, (id_store, identity_store), instance, provider, parent_template_id, bindings);
 }
 
-fn adopt_in(providers_root: &Path, identities_root: &Path, may_seed: bool, (id_store, identity_store): (&Store, &Store), instance: &AgentInstance, provider: &str, bindings: &mut Vec<IdentityBinding>) {
+/// Where the adopted link is written: on the template when the launch has no direct links of its
+/// own (its bindings are the template's, and a direct link would end the template fallback that
+/// supplies them), else on the launch.
+fn link_target(identity_store: &Store, instance: &AgentInstance, parent_template_id: &str) -> String {
+    if parent_template_id.is_empty() {
+        return instance.definition_id.clone();
+    }
+    match identity_store.agent_identity_list_for_agent(&instance.definition_id) {
+        Ok(links) if links.is_empty() => parent_template_id.to_string(),
+        Ok(_) => instance.definition_id.clone(),
+        Err(e) => {
+            tracing::warn!(target: "identity", agent = %instance.definition_id, error = %e, "direct-link lookup failed while adopting the only login; linking the launch");
+            instance.definition_id.clone()
+        }
+    }
+}
+
+fn adopt_in(providers_root: &Path, identities_root: &Path, may_seed: bool, (id_store, identity_store): (&Store, &Store), instance: &AgentInstance, provider: &str, parent_template_id: &str, bindings: &mut Vec<IdentityBinding>) {
     let _one_at_a_time = ADOPTING.lock().unwrap_or_else(|e| e.into_inner());
     let account_id = match sole_account(id_store, provider) {
         Some(Some(id)) => id,
@@ -60,11 +81,12 @@ fn adopt_in(providers_root: &Path, identities_root: &Path, may_seed: bool, (id_s
         },
         None => return,
     };
-    if let Err(e) = identity_store.agent_identity_link(&instance.definition_id, &account_id, provider) {
+    let target = link_target(identity_store, instance, parent_template_id);
+    if let Err(e) = identity_store.agent_identity_link(&target, &account_id, provider) {
         tracing::warn!(target: "identity", provider, agent = %instance.definition_id, error = %e, "could not link the agent to the only {provider} account");
         return;
     }
-    tracing::info!(target: "identity", provider, agent = %instance.definition_id, account = %account_id, "linked an agent with no {provider} account to the machine's only login");
+    tracing::info!(target: "identity", provider, agent = %instance.definition_id, on = %target, account = %account_id, "linked an agent with no {provider} account to the machine's only login");
     bindings.push(IdentityBinding { provider: provider.to_string(), account_id });
 }
 
@@ -165,8 +187,10 @@ mod tests {
             self.id_store.identity_upsert_with_mirror(&self.identity_store, &account).unwrap();
         }
         fn adopt(&self, instance: &AgentInstance, provider: &str) -> Vec<IdentityBinding> {
-            let mut bindings = Vec::new();
-            adopt_in(&self.providers(), &self.identities(), self.may_seed, (&self.id_store, &self.identity_store), instance, provider, &mut bindings);
+            self.adopt_with_parent(instance, provider, "", Vec::new())
+        }
+        fn adopt_with_parent(&self, instance: &AgentInstance, provider: &str, parent_template_id: &str, mut bindings: Vec<IdentityBinding>) -> Vec<IdentityBinding> {
+            adopt_in(&self.providers(), &self.identities(), self.may_seed, (&self.id_store, &self.identity_store), instance, provider, parent_template_id, &mut bindings);
             bindings
         }
         fn linked(&self, agent: &str, provider: &str) -> Option<String> {
@@ -279,14 +303,58 @@ mod tests {
         f.account("claude-one", "claude");
         let claude = f.agent("c", "claude");
         let mut bindings = Vec::new();
-        adopt_sole_login(&f.id_store, &f.identity_store, &claude, Some("claude"), &mut bindings);
+        adopt_sole_login(&f.id_store, &f.identity_store, &claude, Some("claude"), "", &mut bindings);
         assert!(bindings.is_empty(), "claude is not adopted");
 
         f.account("muse-one", "muse");
         let muse = f.agent("m", "muse");
         let mut bound = vec![IdentityBinding { provider: "muse".to_string(), account_id: "mine".to_string() }];
-        adopt_sole_login(&f.id_store, &f.identity_store, &muse, Some("muse"), &mut bound);
+        adopt_sole_login(&f.id_store, &f.identity_store, &muse, Some("muse"), "", &mut bound);
         assert_eq!(bound.len(), 1, "an agent with an account is not given another");
         assert_eq!(f.linked("m", "muse"), None);
+    }
+
+    #[test]
+    fn a_template_launch_keeps_the_templates_other_bindings_when_the_only_muse_account_is_adopted() {
+        let f = Fixture::new();
+        f.account("only", "muse");
+        f.account("gh-one", "github");
+        let _tpl = f.agent("tpl", "muse");
+        f.identity_store.agent_identity_link("tpl", "gh-one", "github").unwrap();
+        let launch = f.agent("m", "muse");
+        // The bindings the gate resolved for this spawn: the template fallback's.
+        let inherited = vec![IdentityBinding { provider: "github".to_string(), account_id: "gh-one".to_string() }];
+
+        let bindings = f.adopt_with_parent(&launch, "muse", "tpl", inherited);
+
+        assert_eq!(bindings.len(), 2);
+        assert!(bindings.iter().any(|b| b.provider == "github" && b.account_id == "gh-one"));
+        assert!(bindings.iter().any(|b| b.provider == "muse" && b.account_id == "only"));
+        assert_eq!(f.linked("tpl", "muse").as_deref(), Some("only"), "the link is written at the template's scope");
+        assert_eq!(f.linked("m", "muse"), None);
+
+        // The next spawn resolves the same set again, GitHub included.
+        let next = super::super::resolve_bindings_for_instance(&f.identity_store, &launch, "tpl", None);
+        assert_eq!(next.len(), 2, "the template's GitHub link survives the adoption");
+        assert!(next.iter().any(|b| b.provider == "github" && b.account_id == "gh-one"));
+        assert!(next.iter().any(|b| b.provider == "muse" && b.account_id == "only"));
+    }
+
+    #[test]
+    fn a_launch_with_its_own_links_takes_the_adopted_link_on_the_launch() {
+        let f = Fixture::new();
+        f.account("only", "muse");
+        f.account("gh-one", "github");
+        let _tpl = f.agent("tpl", "muse");
+        f.identity_store.agent_identity_link("tpl", "gh-one", "github").unwrap();
+        let launch = f.agent("m", "muse");
+        f.identity_store.agent_identity_link("m", "gh-one", "github").unwrap();
+        let direct = vec![IdentityBinding { provider: "github".to_string(), account_id: "gh-one".to_string() }];
+
+        let bindings = f.adopt_with_parent(&launch, "muse", "tpl", direct);
+
+        assert_eq!(bindings.len(), 2);
+        assert_eq!(f.linked("m", "muse").as_deref(), Some("only"));
+        assert_eq!(f.linked("tpl", "muse"), None, "a launch with its own links does not write on the template");
     }
 }
