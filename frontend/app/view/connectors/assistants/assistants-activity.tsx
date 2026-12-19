@@ -3,8 +3,8 @@
 //
 // Activity on one assistant's row (docs/specs/SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md, 2A step 6 and D8). The
 // last calls that connection made, newest first, with no content. A Tasks call that names a task opens it on the Kanban.
-// The list is read when the person opens it, and only then.
-// reactive-coverage: one-shot the calls are read when Activity opens and again the next time it opens; nothing announces a new call
+// The row counts them per tool when it is shown. The full list is read when the person opens Activity.
+// reactive-coverage: one-shot the calls are read when the row is shown and again when Activity opens; nothing announces a new call
 
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 
@@ -24,6 +24,30 @@ const BOARD_SLUG = /^[a-z0-9][a-z0-9-]{0,23}$/;
 /** The address of task `num` on `board`. Copied or opened, it is that board's task, not the default board's. */
 export function taskHref(board: string, num: number): string {
     return BOARD_SLUG.test(board) ? `agentmux://kanban/board/${board}/task/${num}` : `agentmux://task/${num}`;
+}
+
+/** A call that only looks. Anything else changes something. Compared without case. */
+const READ_ACTIONS = new Set(["list", "get", "read", "inbox"]);
+
+/** Reads and changes of one tool, and the time of its newest call. */
+export type ToolTally = { tool: string; reads: number; changes: number; at: number };
+
+/** One line per tool that was called. The tool's first spelling is kept. No object and no content. */
+export function callTallies(calls: readonly AssistantCall[]): ToolTally[] {
+    const by = new Map<string, ToolTally>();
+    for (const call of calls) {
+        const key = call.tool.toLowerCase();
+        let row = by.get(key);
+        if (row == null) {
+            row = { tool: call.tool, reads: 0, changes: 0, at: call.at };
+            by.set(key, row);
+        } else if (call.at > row.at) {
+            row.at = call.at;
+        }
+        if (READ_ACTIONS.has(call.action.toLowerCase())) row.reads += 1;
+        else row.changes += 1;
+    }
+    return [...by.values()].sort((a, b) => b.at - a.at || a.tool.localeCompare(b.tool));
 }
 
 /** The task number a Tasks call named, or none. The other tools name no task. */
@@ -68,7 +92,7 @@ function CallLine(props: { call: AssistantCall; board: string }): JSX.Element {
     );
 }
 
-/** The calls of one connection. Mount it when the person opens Activity, so a closed row reads nothing. */
+/** The calls of one connection, with their objects. Mount it when the person opens Activity. */
 export function AssistantActivity(props: { id: string; board: string }): JSX.Element {
     const [filter, setFilter] = createSignal("");
     const [calls, setCalls] = createSignal<AssistantCall[] | null>(null);
@@ -111,5 +135,38 @@ export function AssistantActivity(props: { id: string; board: string }): JSX.Ele
                 )}
             </Show>
         </div>
+    );
+}
+
+/** Reads and changes per tool, with no object and no content. A failed read shows nothing here. */
+export function AssistantTally(props: { id: string }): JSX.Element {
+    const [lines, setLines] = createSignal<ToolTally[]>([]);
+    onMount(() => {
+        let gone = false;
+        onCleanup(() => {
+            gone = true;
+        });
+        // reactive-coverage: one-shot the tally is read when the row is shown and again the next time the row is shown; nothing announces a new call
+        void RpcApi.AssistantActivityCommand(TabRpcClient, { id: props.id })
+            .then((got) => {
+                if (!gone) setLines(callTallies(got.calls));
+            })
+            .catch(() => {
+                if (!gone) setLines([]);
+            });
+    });
+    return (
+        <For each={lines()}>
+            {(line) => (
+                <p class="assistants-note">
+                    {t("connectors.assistants.tally", {
+                        tool: line.tool,
+                        reads: String(line.reads),
+                        changes: String(line.changes),
+                        when: clockOf(Math.floor(line.at / 1000)),
+                    })}
+                </p>
+            )}
+        </For>
     );
 }

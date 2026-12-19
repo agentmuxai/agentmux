@@ -30,7 +30,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/open-kanban-task", () => ({ openKanbanTask: openTask }));
 
-import { taskHref, taskNum } from "./assistants-activity";
+import { callTallies, taskHref, taskNum } from "./assistants-activity";
 import { ageOf, clockOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
 import { AssistantsSection } from "./assistants-section";
 import { resetUnshownTokens } from "./assistants-unshown";
@@ -90,6 +90,22 @@ describe("the words and the arithmetic", () => {
         expect(clockOf(1_797_000_000)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
     });
 
+    it("counts reads and changes per tool, and keeps the first spelling and the newest call", () => {
+        const lines = callTallies([
+            { at: 1_800_000_000_000, tool: "Tasks", action: "claim", object: "14995", ok: false },
+            { at: 1_797_000_000_000, tool: "tasks", action: "LIST", object: "", ok: true },
+            { at: 1_796_000_000_000, tool: "Tasks", action: "get", object: "12", ok: true },
+            { at: 1_799_000_000_000, tool: "Memory", action: "read", object: "brief.md", ok: true },
+            { at: 1_798_000_000_000, tool: "Message", action: "send", object: "", ok: true },
+            { at: 1_795_000_000_000, tool: "Memory", action: "inbox", object: "", ok: true },
+        ]);
+        expect(lines.map((line) => [line.tool, line.reads, line.changes, line.at])).toEqual([
+            ["Tasks", 2, 1, 1_800_000_000_000],
+            ["Memory", 2, 0, 1_799_000_000_000],
+            ["Message", 0, 1, 1_798_000_000_000],
+        ]);
+    });
+
     it("links a Tasks call that names a task number, and nothing else", () => {
         expect(taskNum({ tool: "Tasks", object: "14995" })).toBe(14995);
         expect(taskNum({ tool: "tasks", object: "12" })).toBe(12);
@@ -130,7 +146,8 @@ describe("the section", () => {
         expect(screen.queryByText("Connected")).toBeNull();
         expect(screen.queryByText("Not used yet")).toBeNull();
         expect(screen.getByText("https://cloud.example.test/api/assistant/mcp")).toBeTruthy();
-        expect(activity).not.toHaveBeenCalled();
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(1));
+        expect(activity).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456" });
     });
 
     it("says what an assistant is when none is connected, and still shows the address", async () => {
@@ -150,6 +167,7 @@ describe("the section", () => {
         render(() => <AssistantsSection visible={() => false} />);
         await Promise.resolve();
         expect(list).not.toHaveBeenCalled();
+        expect(activity).not.toHaveBeenCalled();
     });
 
     it("pauses a connection, and a paused one is resumed", async () => {
@@ -255,19 +273,26 @@ describe("the section", () => {
         expect(await screen.findByText("Paused by AgentMux for repeated refused calls.")).toBeTruthy();
     });
 
-    it("reads Activity only when the person opens it, and a Tasks call opens that task", async () => {
+    it("counts reads and changes on the row, and a Tasks call in Activity opens that task", async () => {
         activity.mockResolvedValue({
             calls: [
                 { at: 1_800_000_000_000, tool: "Tasks", action: "claim", object: "14995", ok: false },
                 { at: 1_799_000_000_000, tool: "Memory", action: "read", object: "brief.md", ok: true },
                 { at: 1_798_000_000_000, tool: "Message", action: "send", object: "", ok: true },
+                { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "", ok: true },
             ],
         });
         render(() => <AssistantsSection visible={() => true} />);
-        const open = await screen.findByRole("button", { name: "Activity" });
-        expect(activity).not.toHaveBeenCalled();
-        fireEvent.click(open);
-        await waitFor(() => expect(activity).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456" }));
+        const tasksWhen = clockOf(Math.floor(1_800_000_000_000 / 1000));
+        expect(await screen.findByText(`Tasks: 1 reads, 1 changes; last ${tasksWhen}`)).toBeTruthy();
+        expect(screen.getByText(`Memory: 1 reads, 0 changes; last ${clockOf(Math.floor(1_799_000_000_000 / 1000))}`)).toBeTruthy();
+        expect(screen.getByText(`Message: 0 reads, 1 changes; last ${clockOf(Math.floor(1_798_000_000_000 / 1000))}`)).toBeTruthy();
+        expect(screen.queryByText("brief.md")).toBeNull();
+        expect(screen.queryByText("14995")).toBeNull();
+        expect(activity).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
+        expect(activity).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456" });
         expect(await screen.findByText("Refused")).toBeTruthy();
         const link = screen.getByRole("link", { name: "Open task 14995" });
         expect(link.getAttribute("href")).toBe("agentmux://kanban/board/assistant-ef123456/task/14995");
@@ -285,12 +310,18 @@ describe("the section", () => {
 
     it("says when a connection has made no calls, and shows the reason a read failed", async () => {
         render(() => <AssistantsSection visible={() => true} />);
-        fireEvent.click(await screen.findByRole("button", { name: "Activity" }));
+        const open = await screen.findByRole("button", { name: "Activity" });
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(1));
+        expect(screen.queryByText("No calls yet")).toBeNull();
+        fireEvent.click(open);
         expect(await screen.findByText("No calls yet")).toBeTruthy();
         cleanup();
         activity.mockRejectedValue(new Error("UNAVAILABLE: sign in to AgentMux Cloud"));
         render(() => <AssistantsSection visible={() => true} />);
-        fireEvent.click(await screen.findByRole("button", { name: "Activity" }));
+        const again = await screen.findByRole("button", { name: "Activity" });
+        await waitFor(() => expect(activity).toHaveBeenCalled());
+        expect(screen.queryByText("sign in to AgentMux Cloud")).toBeNull();
+        fireEvent.click(again);
         expect(await screen.findByText("sign in to AgentMux Cloud")).toBeTruthy();
         expect(screen.queryByText("No calls yet")).toBeNull();
     });

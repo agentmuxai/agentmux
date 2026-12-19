@@ -13,7 +13,7 @@ import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, S
 import { t } from "@/app/i18n/i18n";
 import "@/app/view/identity/identity-view.scss";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
-import { AssistantActivity } from "./assistants-activity";
+import { AssistantActivity, AssistantTally } from "./assistants-activity";
 import { Address, ConnectCard } from "./assistants-connect";
 import { ageOf, ASSISTANT_SCOPES, clockOf, createAssistantsModel, permissionsLine, scopeLabel, scopesWith, waitingForAssistant, type AssistantsModel } from "./assistants-model";
 import { tokenUnshown, unshownTokenIds } from "./assistants-unshown";
@@ -138,6 +138,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
             <Show when={props.row.leader}>
                 <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
             </Show>
+            <AssistantTally id={props.row.id} />
             <Show when={props.row.paused_for === "abuse"}>
                 <CloudPause row={props.row} />
             </Show>
