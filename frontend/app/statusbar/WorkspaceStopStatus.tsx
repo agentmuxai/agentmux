@@ -13,9 +13,10 @@ const POPOVER_WIDTH = 300;
 type WorkspaceStopValue = NonNullable<ReturnType<typeof workspaceStop>>;
 
 const WorkHoldStatus = (props: { stop: () => WorkspaceStopValue }): JSX.Element => (
-    <div class="status-bar-item" data-tip={props.stop().reason} aria-label={props.stop().reason}>
+    <div class="status-bar-item status-work-hold" data-tip={props.stop().reason} aria-label={props.stop().reason}>
         <i class="fa-solid fa-hourglass-half status-icon" />
-        <span>{props.stop().reason}</span>
+        <span class="status-work-hold-long">{props.stop().reason}</span>
+        <span class="status-work-hold-short">Work running</span>
     </div>
 );
 
