@@ -56,6 +56,7 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
     }
     let mut made_folder: Option<PathBuf> = None;
     let mut key_to_keep: Option<(&str, zeroize::Zeroizing<String>)> = None;
+    let mut key_written = false;
     let copied = atomically(dst, || {
         match &secret_ref {
             SecretRef::OAuthConfigDir { dir } => {
@@ -86,7 +87,7 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
             record_import(dst, "account", &id, plan.from, plan.now_ms)?;
             // Last, so a failure above leaves no key in the destination's secret store that no row points at.
             if let Some((key_id, secret)) = &key_to_keep {
-                secrets.dest_put(key_id, secret)?;
+                key_written = secrets.dest_put(key_id, secret)?;
             }
         }
         Ok(())
@@ -98,7 +99,16 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
             if let Some(folder) = made_folder {
                 let _ = std::fs::remove_dir_all(folder);
             }
-            report.connections_unreadable.push(format!("{label} ({e})"));
+            let cleanup = if key_written {
+                key_to_keep.and_then(|(key_id, _)| secrets.dest_delete(key_id).err())
+            } else {
+                None
+            };
+            let message = match cleanup {
+                Some(cleanup) => format!("{e}; removing its copied key also failed: {cleanup}"),
+                None => e,
+            };
+            report.connections_unreadable.push(format!("{label} ({message})"));
         }
     }
 }

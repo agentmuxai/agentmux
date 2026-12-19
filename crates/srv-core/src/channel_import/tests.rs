@@ -50,8 +50,14 @@ impl Secrets for Fake {
     fn source_secret(&self, id: &str) -> Result<Option<Zeroizing<String>>, String> {
         Ok(self.source.get(id).map(|s| Zeroizing::new(s.clone())))
     }
-    fn dest_put(&self, id: &str, secret: &str) -> Result<(), String> {
-        self.put.borrow_mut().insert(id.to_string(), secret.to_string());
+    fn dest_put(&self, id: &str, secret: &str) -> Result<bool, String> {
+        let mut put = self.put.borrow_mut();
+        let new = !put.contains_key(id);
+        put.insert(id.to_string(), secret.to_string());
+        Ok(new)
+    }
+    fn dest_delete(&self, id: &str) -> Result<(), String> {
+        self.put.borrow_mut().remove(id);
         Ok(())
     }
     fn source_vault_key(&self) -> Result<Key, String> {
