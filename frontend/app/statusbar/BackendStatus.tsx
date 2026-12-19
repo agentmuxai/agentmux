@@ -8,7 +8,8 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { getGpuInfo } from "@/util/gpuutil";
 import { Accessor, createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
-import { formatUptime, resolveUptimeSecs } from "./backend-uptime";
+import { tip } from "@/app/element/tip";
+import { formatUptime, formatUptimeCompact, publishUptime, resolveUptimeSecs } from "./backend-uptime";
 import { useBackendPanelWidth } from "./use-backend-panel-width";
 import { Button } from "@/app/element/ui";
 import { healthSignals, startHealthSignals, worstHealthLevel } from "@/app/store/health-signals";
@@ -19,6 +20,12 @@ import { hasOpenIncident } from "@/app/init/incidents";
 import { t } from "@/app/i18n/i18n";
 import { statusDotColor, statusDotTip } from "./backend-dot";
 import { StatusChip } from "./StatusChip";
+
+/** The chip's one tooltip. The uptime text is inside the chip, so it does not carry its own hover tip. */
+function chipTip(labels: string[], status: string | null, secs: number | null): string {
+    const uptime = status === "running" && secs != null ? formatUptime(secs) : null;
+    return statusDotTip(labels, uptime);
+}
 
 function gpuColor(c: ReturnType<typeof getGpuInfo>["classification"]): string {
     switch (c) {
@@ -46,11 +53,20 @@ interface BackendStatusPanelProps {
     anchor: PopoverAnchor;
     onClose: () => void;
     backendInfo: Accessor<BackendInfo | null>;
-    startedAt: Accessor<number | null>;
-    uptimeSecs: Accessor<number>;
+    uptimeSecs: Accessor<number | null>;
     restarting: Accessor<boolean>;
     onRestart: () => void;
     gpu: ReturnType<typeof getGpuInfo>;
+}
+
+/** The uptime row. The precise duration is the tooltip; the row shows the short form. */
+function UptimeRow(props: { secs: number }): JSX.Element {
+    return (
+        <div class="status-bar-popover-row">
+            <span class="status-bar-popover-label">{t("backendStatus.uptime")}</span>
+            <span {...tip(formatUptime(props.secs))}>{formatUptimeCompact(props.secs)}</span>
+        </div>
+    );
 }
 
 /**
@@ -90,11 +106,8 @@ const BackendStatusPanel = (props: BackendStatusPanelProps): JSX.Element => {
                     <span>{backendInfo().pid}</span>
                 </div>
             </Show>
-            <Show when={props.startedAt() != null}>
-                <div class="status-bar-popover-row">
-                    <span class="status-bar-popover-label">{t("backendStatus.uptime")}</span>
-                    <span>{formatUptime(props.uptimeSecs())}</span>
-                </div>
+            <Show when={props.uptimeSecs() != null}>
+                <UptimeRow secs={props.uptimeSecs() ?? 0} />
             </Show>
             <Show when={backendInfo()?.web_endpoint}>
                 <div class="status-bar-popover-row">
@@ -210,7 +223,7 @@ const BackendStatus = (): JSX.Element => {
     };
 
     const [startedAt, setStartedAt] = createSignal<number | null>(null);
-    const [uptimeSecs, setUptimeSecs] = createSignal(0);
+    const [uptimeSecs, setUptimeSecs] = createSignal<number | null>(null);
     const [backendInfo, setBackendInfo] = createSignal<BackendInfo | null>(null);
     let triggerRef: HTMLButtonElement | undefined;
     const gpu = getGpuInfo(); // WebGL/GPU capability — static for the renderer process
@@ -242,10 +255,9 @@ const BackendStatus = (): JSX.Element => {
     // predates the field.
     onMount(() => {
         const unsub = onMuxEvent(WpsEvent.SysInfo, (data) => {
-                const next = resolveUptimeSecs(data?.uptime_secs, data?.ts, startedAt());
-                if (next != null) {
-                    setUptimeSecs(next);
-                }
+                const resolved = resolveUptimeSecs(data?.uptime_secs, data?.ts, startedAt());
+                const next = publishUptime(uptimeSecs(), resolved);
+                if (next != null) setUptimeSecs(next);
             }, "local");
         onCleanup(() => unsub?.());
     });
@@ -285,8 +297,8 @@ const BackendStatus = (): JSX.Element => {
         <Show when={backendStatus() !== null && icon() !== null}>
             <StatusChip
                 ref={(el) => { triggerRef = el; }}
-                data-tip={statusDotTip(tipLabels())}
-                aria-label={statusDotTip(tipLabels())}
+                data-tip={chipTip(tipLabels(), backendStatus(), uptimeSecs())}
+                aria-label={chipTip(tipLabels(), backendStatus(), uptimeSecs())}
                 aria-haspopup="dialog"
                 aria-expanded={popoverOpen()}
                 onClick={handleClick}
@@ -298,11 +310,10 @@ const BackendStatus = (): JSX.Element => {
                 <span class={`status-icon${iconSpin() ? " status-icon-spin" : ""}`} style={{ color: color() }}>
                     {icon()}
                 </span>
-                <Show when={backendStatus() === "running" && startedAt() != null}>
-                    <span
-                        class="stat-mono stat-uptime"
-                        style={{ "min-width": uptimeSecs() < 3600 ? "5ch" : uptimeSecs() < 86400 ? "8ch" : "12ch" }}
-                    >{formatUptime(uptimeSecs())}</span>
+                <Show when={backendStatus() === "running" && uptimeSecs() != null}>
+                    <span class="stat-mono stat-uptime">
+                        {formatUptimeCompact(uptimeSecs() ?? 0)}
+                    </span>
                 </Show>
                 {/* A recovery notice is still open (spec §4.3); the dot keeps its colour. */}
                 <Show when={hasOpenIncident()}>
@@ -320,7 +331,6 @@ const BackendStatus = (): JSX.Element => {
                     anchor={triggerRef}
                     onClose={() => setPopoverOpen(false)}
                     backendInfo={backendInfo}
-                    startedAt={startedAt}
                     uptimeSecs={uptimeSecs}
                     restarting={restarting}
                     onRestart={handleRestart}

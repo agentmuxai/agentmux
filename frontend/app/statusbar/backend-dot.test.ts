@@ -25,4 +25,13 @@ describe("statusDotTip", () => {
             "Backend status: Low RAM, Slow backend 1.8s. Click for details"
         );
     });
+
+    it("names the duration in the same tip", () => {
+        expect(statusDotTip([], "4:00")).toBe("Backend status (up 4:00), click for details");
+        expect(statusDotTip(["Low RAM"], "1:04:00:00")).toBe(
+            "Backend status (up 1:04:00:00): Low RAM. Click for details"
+        );
+        expect(statusDotTip([], null)).toBe("Backend status, click for details");
+        expect(statusDotTip(["Low RAM"], "")).toBe("Backend status: Low RAM. Click for details");
+    });
 });
