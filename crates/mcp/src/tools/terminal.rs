@@ -1128,19 +1128,52 @@ fn secret_env_names(arguments: &Value) -> Vec<String> {
 /// expand, so the placeholder went in literally (or, in `sh`, expanded the
 /// wrong variable): `$NAME`/`$env:NAME` under cmd.exe, `%NAME%`/`$env:NAME`
 /// under `sh`. Only the given names are looked for, and only names — never a
-/// value — come back.
+/// value — come back. A form a child shell the command itself starts would
+/// expand is not flagged: `pwsh -Command "...$env:NAME..."` under cmd.exe
+/// passes the expression through for PowerShell to read from the inherited
+/// environment, and `bash -c '...$NAME...'` likewise under a POSIX shell.
 fn unexpanded_forms(command: &str, names: &[String], shell: JobShell) -> Vec<String> {
+    let child = child_shells(command);
     let mut forms: Vec<String> = Vec::new();
     for name in names {
         let wrong: Vec<String> = match shell {
             JobShell::Cmd => vec![format!("${{{name}}}"), format!("$env:{name}"), format!("${name}")],
             JobShell::Posix | JobShell::Remote => vec![format!("$env:{name}"), format!("%{name}%")],
         };
-        forms.extend(wrong.into_iter().filter(|f| command.contains(f.as_str())));
+        forms.extend(wrong.into_iter().filter(|f| command.contains(f.as_str()) && !child_expands(f, &child)));
     }
     forms.sort();
     forms.dedup();
     forms
+}
+
+/// Which child shells `command` itself starts, by the program tokens in it
+/// (`pwsh`, `powershell`, `bash`, `sh`, `zsh`, `cmd`, with or without `.exe`
+/// or a path): the shells whose expansion the placeholders reach unchanged.
+fn child_shells(command: &str) -> std::collections::HashSet<String> {
+    let known = ["pwsh", "powershell", "bash", "sh", "zsh", "cmd"];
+    command
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '_')
+        .filter_map(|t| {
+            let t = t.to_ascii_lowercase();
+            let t = t.strip_suffix(".exe").unwrap_or(&t);
+            known.contains(&t).then_some(t.to_string())
+        })
+        .collect()
+}
+
+/// Whether a child shell among `child` expands the placeholder form `form`
+/// (a `$NAME`, `${NAME}`, `$env:NAME` or `%NAME%` built by
+/// [`unexpanded_forms`]): PowerShell reads `$env:NAME`, a POSIX shell
+/// `$NAME`/`${NAME}`, and cmd.exe `%NAME%`.
+fn child_expands(form: &str, child: &std::collections::HashSet<String>) -> bool {
+    if form.starts_with("$env:") {
+        child.contains("pwsh") || child.contains("powershell")
+    } else if form.starts_with("%") {
+        child.contains("cmd")
+    } else {
+        child.iter().any(|c| c == "bash" || c == "sh" || c == "zsh")
+    }
 }
 
 /// What a `run` with secrets says about its shell: which shell ran the

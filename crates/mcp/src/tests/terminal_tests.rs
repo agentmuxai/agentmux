@@ -484,6 +484,17 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         unexpanded_forms("deploy $API_KEY %TOKEN% $env:TOKEN", &names, JobShell::Posix),
         ["$env:TOKEN".to_string(), "%TOKEN%".to_string()]
     );
+    // A form a child shell the command starts would expand is not flagged:
+    // PowerShell reads $env:NAME under any outer shell, bash reads $NAME under cmd.exe.
+    assert!(unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
+    assert!(unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Posix).is_empty());
+    assert!(unexpanded_forms("bash -c \"deploy $API_KEY\"", &names, JobShell::Cmd).is_empty());
+    assert!(unexpanded_forms("cmd /c \"deploy %API_KEY%\"", &names, JobShell::Posix).is_empty());
+    // ...but the child only rescues its own forms: pwsh does not read a bare $NAME from the environment.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"deploy $API_KEY\"", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
     // The right form for the shell, and names nobody was given, are not flagged.
     assert!(unexpanded_forms("deploy $API_KEY ${TOKEN}", &names, JobShell::Posix).is_empty());
     assert!(unexpanded_forms("deploy %API_KEY%", &names, JobShell::Cmd).is_empty());
