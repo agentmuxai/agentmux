@@ -580,7 +580,14 @@ fn login_progress_fields() -> (String, Option<String>) {
 }
 
 async fn credential_status(state: &AppState) -> Result<MuxBusStatusResp, String> {
-    if !crate::muxbus::person_account_relay_allowed() {
+    credential_status_when(state, crate::muxbus::person_account_relay_allowed()).await
+}
+
+/// `credential_status`, told whether the person's account may supply the relay credential on this server. When it may
+/// not (a Web workspace), the answer is "not connected" with no look at the stored sign-in, the other-gateway check or
+/// the subscriber.
+async fn credential_status_when(state: &AppState, relay_allowed: bool) -> Result<MuxBusStatusResp, String> {
+    if !relay_allowed {
         return Ok(not_connected("", None));
     }
     let mstore = &state.id_store;
@@ -869,6 +876,24 @@ mod req_shape_tests {
         assert!(status.email.is_empty() && status.cognito_domain.is_empty());
         assert_eq!(status.expires_at, 0);
         assert!(status.delivery.is_some(), "delivery is always present from this srv");
+    }
+
+    // A Web workspace is given its account by its host: the status never reads a stored personal sign-in, never
+    // reports another gateway's state, and carries the delivery state like any other "not connected".
+    #[tokio::test]
+    async fn status_on_a_web_workspace_is_not_connected_without_reading_the_stored_sign_in() {
+        use agentmux_common::server_kind::ServerKind;
+        let state = crate::server::tests::test_state();
+        let allowed = crate::muxbus::person_account_relay_allowed_for(ServerKind::Web);
+        assert!(!allowed, "Web does not take the person's account for the relay");
+        let status = credential_status_when(&state, allowed).await.unwrap();
+        assert!(!status.connected && !status.valid && !status.needs_reauth);
+        assert!(status.email.is_empty() && status.cognito_domain.is_empty());
+        assert_eq!((status.login_state.as_str(), status.login_error.as_deref()), ("", None));
+        assert!(status.delivery.is_some());
+        for kind in [ServerKind::Desktop, ServerKind::Headless] {
+            assert!(crate::muxbus::person_account_relay_allowed_for(kind), "{kind:?} keeps the status read");
+        }
     }
 
     // With no login in flight there is nothing to cancel, and that is not an error.
