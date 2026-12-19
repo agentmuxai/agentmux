@@ -669,6 +669,9 @@ $ok = ($exitCode -eq 0 -and $newHostOk -and $frontendOk -and $rootOk);
 $starting = 'none';
 if ($ok) { $starting = 'new' } elseif ($frontendOk) { $starting = 'old' }
 $resultText = "version=@VERSION@`nparent_pid=@PID@`nscript_pid=$PID`nhash_ok=$hashOk`nstarted=$started`nexit_code=$exitCode`nnew_host=$newHostOk`nfrontend=$frontendOk`nroot_launcher=$rootOk`nroot_launcher_version=$rootVersion`nsetup_log=" + @LOG_QUOTE@ + "`nstarting=$starting";
+$why = '';
+try { $m = Select-String -LiteralPath @LOG_QUOTE@ -Pattern 'AGENTMUX_RUNNING: (.*)$' -ErrorAction SilentlyContinue | Select-Object -Last 1; if ($m) { $why = [string]$m.Matches[0].Groups[1].Value } } catch { }
+if ($why) { $resultText = $resultText + "`nwhy=" + $why }
 try { Set-Content -LiteralPath @RESULT@ -Value $resultText -Force } catch { }
 if (-not $ok) {
   try { Set-Content -LiteralPath @MARKER@ -Value $resultText -Force } catch { try { New-Item -ItemType File -Force -Path @MARKER@ | Out-Null } catch { } }
@@ -679,7 +682,7 @@ if (-not $ok) {
   if ($env:AGENTMUX_UPGRADE_NO_DIALOG -ne '1') {
     try {
       Add-Type -AssemblyName System.Windows.Forms;
-      $body = "AgentMux update to " + @VERSION_QUOTE@ + " failed.`n`nExit code: $exitCode`nSetup log: " + @LOG_QUOTE@ + "`n`n" + $(if ($oldStarted) { "The version you had has been started." } elseif ($frontendOk) { "The version you had could not be started. Start AgentMux again or run the installer again." } else { "The installed files are incomplete, so AgentMux was not started. Run the installer again." });
+      $body = "AgentMux update to " + @VERSION_QUOTE@ + " failed.`n`nExit code: $exitCode`nSetup log: " + @LOG_QUOTE@ + "`n`n" + $(if ($why) { $why + "`n`n" } else { '' }) + $(if ($oldStarted) { "The version you had has been started." } elseif ($frontendOk) { "The version you had could not be started. Start AgentMux again or run the installer again." } else { "The installed files are incomplete, so AgentMux was not started. Run the installer again." });
       [System.Windows.Forms.MessageBox]::Show($body, 'AgentMux update failed', 'OK', 'Error') | Out-Null
     } catch { }
   }
@@ -1211,6 +1214,35 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let args = std::fs::read_to_string(&args_file).expect("fake installer ran");
         assert!(args.contains("/LOG="), "{args}");
         assert!(args.contains("setup.log"), "{args}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_setup_that_stops_for_a_running_agentmux_hands_its_reason_to_the_result() {
+        let root = tempfile::tempdir().unwrap();
+        let own = root.path().join("AgentMux");
+        let frontend = own.join("runtime").join("frontend").join("index.html");
+        std::fs::create_dir_all(frontend.parent().unwrap()).unwrap();
+        std::fs::write(&frontend, "<html>old</html>").unwrap();
+        let handoff = root.path().join("agentmux-updating-running");
+        let log = handoff.join("setup.log");
+        let installer = root.path().join("fake-running-installer.cmd");
+        // What setup's own check leaves in its log when another AgentMux still runs from the folder, then a non-zero exit.
+        let body = format!(
+            "@echo off\r\necho AGENTMUX_RUNNING: AgentMux is running from the folder: agentmux-0.60.85.exe (process 4242) > \"{}\"\r\nexit /b 5\r\n",
+            log.display()
+        );
+        std::fs::write(&installer, body).unwrap();
+        let sha = file_sha256(&installer).unwrap();
+        let script = installer_script(&installer, &sha, &own, "0.60.87", &handoff, u32::MAX);
+        let status = run_handoff_script(&script);
+        assert!(status.success(), "hand-off exited {status}");
+        let result = std::fs::read_to_string(handoff_result_path(&handoff)).expect("result written");
+        assert!(result.contains("exit_code=5"), "{result}");
+        assert!(result.contains("why=AgentMux is running from the folder: agentmux-0.60.85.exe (process 4242)"), "{result}");
+        // The old frontend was never touched, so the version the person had is the one that starts again.
+        assert!(result.contains("frontend=True"), "{result}");
+        assert!(result.contains("starting=old"), "{result}");
     }
 
     #[cfg(windows)]

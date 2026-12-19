@@ -1,0 +1,41 @@
+# owner: platform (AgentY's seat)
+# Windows installer checks: what setup.exe does when something else is in the way. Runs only for a change to the installer or to
+# the check itself. Needs Inno Setup 6, which the windows-latest image carries (Chocolatey tops it up when it does not).
+name: Windows installer checks
+
+on:
+  pull_request:
+    paths:
+      - 'packaging/windows/**'
+      - 'scripts/test-installer-running.ps1'
+      - '.github/workflows/installer-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  running:
+    name: setup stops, naming the program, when AgentMux runs from the folder
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Inno Setup is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v iscc > /dev/null 2>&1 \
+             && ! [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] \
+             && ! [ -x "/c/Program Files/Inno Setup 6/ISCC.exe" ]; then
+            choco install innosetup -y
+          fi
+
+      - name: Run the check
+        shell: pwsh
+        run: pwsh scripts/test-installer-running.ps1

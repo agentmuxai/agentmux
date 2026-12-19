@@ -117,6 +117,7 @@ var
   FrontendSwapFailed: Boolean;
 
 #include "prune-old-versions.iss"
+#include "running-instances.iss"
 
 // True when setup was started with /NOICONS (winget or a script may pass it).
 function NoIconsRequested: Boolean;
@@ -276,6 +277,9 @@ begin
   RuntimeDir := ExpandConstant('{app}\runtime');
   if CurStep = ssInstall then
   begin
+    // Before any file is copied: a program of this folder that still runs (another channel) would make the copy fail with
+    // "access denied"; say which one, and stop with nothing changed (running-instances.iss).
+    StopIfAgentMuxRuns;
     InstallStarted := True;
     // A previous attempt that stopped while copying its frontend leaves frontend.next behind; start this copy clean.
     Next := RuntimeDir + '\frontend.next';
