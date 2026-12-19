@@ -694,7 +694,7 @@ fn a_lease_expired_reclaim_still_waits_for_an_unfinished_dependency() {
         s.work_queue_enqueue(&item(id, 1_000)).unwrap();
         s.work_card_create(id, &NewCard::default(), 1_000).unwrap();
     }
-    let first = s.work_claim_one("dep", &claim_filter("mirin", "uid-m"), 1_000, 1_000).unwrap().unwrap();
+    let (first, _) = s.work_claim_one("dep", &claim_filter("mirin", "uid-m"), 1_000, 1_000).unwrap().unwrap();
     assert_eq!(first.id, "dep");
     assert_eq!(s.work_queue_reap(2_000).unwrap(), (1, 0));
     s.work_deps_set("dep", &["pre".to_string()]).unwrap();
