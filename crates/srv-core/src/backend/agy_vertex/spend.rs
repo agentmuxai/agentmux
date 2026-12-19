@@ -6,10 +6,13 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const MILLION: f64 = 1_000_000.0;
 pub const DEFAULT_MONTHLY_CAP_USD: f64 = 150.0;
+pub const SETTING_MONTHLY_CAP_USD: &str = "agy:vertex:monthly_cap_usd";
+pub const SETTING_OWNER_CONFIRMED: &str = "agy:vertex:owner_confirmed";
+pub const SETTING_CONFIRMED_PROJECT: &str = "agy:vertex:confirmed_project";
 
 /// Source: https://cloud.google.com/model-garden/pricing (read 2026-12-18).
 /// Maintained by the AgentMux model-catalog owner; a price change requires a
@@ -114,6 +117,7 @@ pub struct LedgerEntry {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReserveError {
     UnknownProject,
+    OwnerConfirmationRequired,
     CapExceeded { cap_usd: f64, used_usd: f64, requested_usd: f64 },
 }
 
@@ -121,6 +125,7 @@ impl fmt::Display for ReserveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownProject => write!(f, "Google Cloud project is unavailable"),
+            Self::OwnerConfirmationRequired => write!(f, "billing guardrails require owner confirmation"),
             Self::CapExceeded { cap_usd, used_usd, requested_usd } => write!(
                 f,
                 "the local Vertex estimate would exceed the ${cap_usd:.2} monthly cap (used ${used_usd:.2}, requested ${requested_usd:.2})"
@@ -144,6 +149,7 @@ pub struct Ledger {
 }
 
 static PROCESS_LEDGER: OnceLock<Mutex<Ledger>> = OnceLock::new();
+static CONFIG: OnceLock<Arc<crate::backend::wconfig::ConfigState>> = OnceLock::new();
 
 fn process_ledger() -> &'static Mutex<Ledger> {
     PROCESS_LEDGER.get_or_init(|| Mutex::new(Ledger::default()))
@@ -151,6 +157,10 @@ fn process_ledger() -> &'static Mutex<Ledger> {
 
 fn utc_month() -> String {
     chrono::Utc::now().format("%Y-%m").to_string()
+}
+
+pub fn install_config(config: Arc<crate::backend::wconfig::ConfigState>) {
+    let _ = CONFIG.set(config);
 }
 
 /// Reserve the conservative preflight estimate for one agy Vertex prompt.
@@ -166,6 +176,23 @@ pub fn reserve_prompt(
     context_tokens: Option<u64>,
     first_prompt: bool,
 ) -> Result<u64, String> {
+    let cap_usd = CONFIG.get().map_or(DEFAULT_MONTHLY_CAP_USD, |config| {
+        config
+            .get_settings()
+            .extra
+            .get(SETTING_MONTHLY_CAP_USD)
+            .and_then(serde_json::Value::as_f64)
+            .filter(|cap| cap.is_finite() && *cap >= 0.0)
+            .unwrap_or(DEFAULT_MONTHLY_CAP_USD)
+    });
+    if let Some(config) = CONFIG.get() {
+        let settings = config.get_settings();
+        let confirmed = settings.extra.get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false);
+        let confirmed_project = settings.extra.get(SETTING_CONFIRMED_PROJECT).and_then(serde_json::Value::as_str);
+        if !(confirmed && confirmed_project == Some(project)) {
+            return Err(ReserveError::OwnerConfirmationRequired.to_string());
+        }
+    }
     let table = PriceTable::google_vertex_global();
     let estimate = preflight_estimate(
         &table,
@@ -177,7 +204,7 @@ pub fn reserve_prompt(
     .ok_or_else(|| format!("Vertex spend estimate is unavailable for model {model}"))?;
     let mut ledger = process_ledger().lock().map_err(|_| "Vertex spend ledger is unavailable".to_string())?;
     ledger
-        .reserve(project, &utc_month(), estimate, DEFAULT_MONTHLY_CAP_USD)
+        .reserve(project, &utc_month(), estimate, cap_usd)
         .map(|reservation| reservation.id)
         .map_err(|error| error.to_string())
 }
