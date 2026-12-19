@@ -52,6 +52,10 @@ fn signing_out_on_another_gateway_clears_the_recorded_gateways_sign_in() {
 
     let store = Store::open_in_memory().unwrap();
 
+    // Another test in this process may have left the channel bound: forget that first, so loading the
+    // sign-in below records this test's gateway.
+    crate::muxbus::gateway::clear_binding();
+
     // This channel's sign-in lives on staging, with a per-agent credential under it.
     crate::muxbus::gateway::init(Some("staging"));
     store.muxbus_save(&creds("made-up-access-staging")).unwrap();
