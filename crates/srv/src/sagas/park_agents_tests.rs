@@ -235,7 +235,7 @@ async fn a_deleted_workspace_keeps_its_agents_blocks_with_the_setting_on() {
 }
 
 #[tokio::test]
-async fn deleting_the_agent_deletes_its_parked_block_and_only_that() {
+async fn delete_blocks_of_agent_deletes_its_parked_and_visible_blocks_and_leaves_others() {
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -244,12 +244,14 @@ async fn deleting_the_agent_deletes_its_parked_block_and_only_that() {
     crate::sagas::close_pane::run(&state, vec![parked.clone()]).await.unwrap();
     assert_eq!(in_tab(&state, &parked).await.as_deref(), Some(""));
 
-    assert_eq!(delete_parked_blocks_of(&state, "ag-shown").await, 0, "a block shown in a tab is not parked");
-    assert_eq!(delete_parked_blocks_of(&state, "ag-del").await, 1);
+    assert_eq!(delete_blocks_of_agent(&state, "ag-shown").await.unwrap(), 1, "a block shown in a tab goes too");
+    assert_eq!(in_tab(&state, &shown).await, None);
+    assert!(state.mstore.get::<crate::backend::obj::Block>(&shown).unwrap().is_none());
+    assert_eq!(in_tab(&state, &parked).await.as_deref(), Some(""), "another agent's parked block stays");
 
+    assert_eq!(delete_blocks_of_agent(&state, "ag-del").await.unwrap(), 1);
     assert_eq!(in_tab(&state, &parked).await, None);
     assert!(state.mstore.get::<crate::backend::obj::Block>(&parked).unwrap().is_none());
-    assert_eq!(in_tab(&state, &shown).await.as_deref(), Some(tabs[0].as_str()));
 }
 
 /// Deleting a template must not take the parked blocks of the agents launched from it: they keep the
@@ -280,9 +282,9 @@ async fn deleting_a_template_leaves_the_parked_blocks_of_agents_launched_from_it
     crate::sagas::close_pane::run(&state, vec![block.clone()]).await.unwrap();
     assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "parked");
 
-    assert_eq!(delete_parked_blocks_of(&state, "tmpl-2").await, 0, "the template's id does not name the agent");
+    assert_eq!(delete_blocks_of_agent(&state, "tmpl-2").await.unwrap(), 0, "the template's id does not name the agent");
     assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""));
-    assert_eq!(delete_parked_blocks_of(&state, "inst-2").await, 1);
+    assert_eq!(delete_blocks_of_agent(&state, "inst-2").await.unwrap(), 1);
     assert_eq!(in_tab(&state, &block).await, None);
 }
 
