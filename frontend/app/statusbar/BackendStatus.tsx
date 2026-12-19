@@ -8,6 +8,7 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { getGpuInfo } from "@/util/gpuutil";
 import { Accessor, createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
+import { tip } from "@/app/element/tip";
 import { formatUptime, formatUptimeCompact, publishUptime, resolveUptimeSecs } from "./backend-uptime";
 import { useBackendPanelWidth } from "./use-backend-panel-width";
 import { Button } from "@/app/element/ui";
@@ -57,7 +58,7 @@ function UptimeRow(props: { secs: number }): JSX.Element {
     return (
         <div class="status-bar-popover-row">
             <span class="status-bar-popover-label">{t("backendStatus.uptime")}</span>
-            <span title={formatUptime(props.secs)}>{formatUptimeCompact(props.secs)}</span>
+            <span {...tip(formatUptime(props.secs))}>{formatUptimeCompact(props.secs)}</span>
         </div>
     );
 }
@@ -304,7 +305,7 @@ const BackendStatus = (): JSX.Element => {
                     {icon()}
                 </span>
                 <Show when={backendStatus() === "running" && uptimeSecs() != null}>
-                    <span class="stat-mono stat-uptime" title={formatUptime(uptimeSecs() ?? 0)}>
+                    <span class="stat-mono stat-uptime" {...tip(formatUptime(uptimeSecs() ?? 0))}>
                         {formatUptimeCompact(uptimeSecs() ?? 0)}
                     </span>
                 </Show>
