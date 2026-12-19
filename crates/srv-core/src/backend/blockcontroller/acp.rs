@@ -289,7 +289,7 @@ fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Resu
     let model = reading
         .as_ref()
         .and_then(|r| r.model.as_deref())
-        .or(inner.harness.model.as_deref())
+        .or(inner.harness.model.as_ref().map(|model| model.current.as_str()))
         .unwrap_or(crate::backend::agy_vertex::spend::GEMINI_4_ARGON);
     let context_tokens = reading.as_ref().and_then(|r| r.tokens);
     let first_prompt = reading.as_ref().is_none_or(|r| r.calls_since_compaction == 0);
@@ -814,28 +814,27 @@ impl AcpController {
                 self.health_monitor.set_active_turn(false);
                 self.publish_status();
             }
-            let mut inner = self.inner.lock().unwrap();
-            let queued_after_send_attempt = inner.pending_prompt.take();
-            inner.pending_prompt = Some(match queued_after_send_attempt {
-                Some(queued) => format!("{message}\n\n{queued}"),
-                None => message,
-            });
-            inner.last_prompt = None;
-            drop(inner);
-            self.release_vertex_reservation(prompt_id);
+            let reservation = {
+                let mut inner = self.inner.lock().unwrap();
+                let reservation = inner.vertex_reservations.remove(&prompt_id);
+                if reservation.is_some() {
+                    inner.last_prompt = None;
+                    if !is_compact_command(&message) {
+                        let queued_after_send_attempt = inner.pending_prompt.take();
+                        inner.pending_prompt = Some(match queued_after_send_attempt {
+                            Some(queued) => format!("{message}\n\n{queued}"),
+                            None => message,
+                        });
+                    }
+                }
+                reservation
+            };
+            if let Some(reservation) = reservation {
+                crate::backend::agy_vertex::spend::release_prompt(reservation);
+            }
             return Err(e);
         }
         Ok(())
-    }
-
-    fn release_vertex_reservation(&self, prompt_id: u64) {
-        let reservation = {
-            let mut inner = self.inner.lock().unwrap();
-            inner.vertex_reservations.remove(&prompt_id)
-        };
-        if let Some(reservation) = reservation {
-            crate::backend::agy_vertex::spend::release_prompt(reservation);
-        }
     }
 
     /// Whether `Agents compact` can compact this agent: the harness announced a `compact` command, and `Ok(takes_input)` says

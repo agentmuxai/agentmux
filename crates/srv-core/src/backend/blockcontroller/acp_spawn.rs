@@ -311,9 +311,10 @@ impl AcpController {
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
                     }
+                    let reservations = inner.vertex_reservations.drain().map(|(_, id)| id).collect::<Vec<_>>();
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     drop(inner);
-
+                    settle_vertex_reservations(reservations);
                     health_wait.set_active_turn(false);
                     // resync_controller (mod.rs) can REUSE this exact
                     // AcpController instance across a kill+restart cycle
@@ -356,9 +357,11 @@ impl AcpController {
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
                     }
+                    let reservations = inner.vertex_reservations.drain().map(|(_, id)| id).collect::<Vec<_>>();
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     let in_container = inner.in_container;
                     drop(inner);
+                    settle_vertex_reservations(reservations);
 
                     let turn_was_active = health_wait.is_active_turn();
                     health_wait.set_active_turn(false);
@@ -1088,6 +1091,15 @@ impl AcpStdoutReader {
                 );
             }
         }
+    }
+}
+
+fn settle_vertex_reservations(reservations: Vec<u64>) {
+    for reservation in reservations {
+        crate::backend::agy_vertex::spend::settle_prompt(
+            reservation,
+            crate::backend::agy_vertex::spend::GEMINI_4_ARGON,
+        );
     }
 }
 
