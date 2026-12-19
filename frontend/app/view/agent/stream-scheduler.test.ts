@@ -84,6 +84,18 @@ describe("the tab-switch cover animation gets the frames", () => {
         frame();
         expect(flushed).toBe(1);
     });
+
+    it("keeps the opaque cover to one pane with production rate callbacks", () => {
+        const order: string[] = [];
+        beginTabSwitchCover("tab-2");
+        requestStreamFlush("focused", () => order.push("focused"), () => "full");
+        requestStreamFlush("full-2", () => order.push("full-2"), () => "full");
+        requestStreamFlush("full-3", () => order.push("full-3"), () => "full");
+        frame();
+        expect(order).toHaveLength(1);
+        frame();
+        expect(order).toHaveLength(2);
+    });
 });
 
 describe("the lab's flush counter", () => {

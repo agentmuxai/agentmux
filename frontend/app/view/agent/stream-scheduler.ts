@@ -382,10 +382,19 @@ function runFrame(): void {
     // Class first, then oldest request (Map order, and Array.sort is stable).
     due.sort((a, b) => a.rank - b.rank);
     const oldestWait = due.length > 0 ? t - Math.min(...due.map((d) => d.req.requestedAt)) : 0;
-    const priority = (d: (typeof due)[number]): boolean =>
-        isHoveredPane(d.id) || (d.req.rate !== undefined && d.rate === "full");
-    const priorityDue = due.filter(priority);
-    const backgroundDue = due.filter((d) => !priority(d));
+    const priorityDue: typeof due = [];
+    const backgroundDue: typeof due = [];
+    let fullPriorityTaken = false;
+    for (const d of due) {
+        const hovered = isHoveredPane(d.id);
+        const full = d.req.rate !== undefined && d.rate === "full";
+        if (hovered || (full && !fullPriorityTaken)) {
+            priorityDue.push(d);
+            fullPriorityTaken ||= full && !hovered;
+        } else {
+            backgroundDue.push(d);
+        }
+    }
     // Input the page has not been handed yet goes first: its handlers run in the gap this frame leaves.
     if (priorityDue.length === 0 && due.length > 0 && oldestWait < STARVATION_MS && inputIsPending()) {
         stats.yielded++;
@@ -397,12 +406,14 @@ function runFrame(): void {
     let unscopedRan = false;
     let starvedRan = false;
     for (const d of priorityDue) {
+        if (animating && ran >= 1) break;
         if (d.rate === "hidden" && hiddenRan >= 1) continue;
         runOne(d.id, d.req);
         ran++;
         if (d.rate === "hidden") hiddenRan++;
     }
     for (const d of backgroundDue) {
+        if (animating && ran >= 1) break;
         // Direct scheduler callers without a rate retain the conservative
         // one-pane behavior; production stream queues always provide a rate.
         if (d.req.rate === undefined && unscopedRan) break;
