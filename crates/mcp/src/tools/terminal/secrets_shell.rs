@@ -94,17 +94,11 @@ pub(super) fn unexpanded_forms(command: &str, names: &[String], shell: JobShell)
     forms
 }
 
-/// Whether `command` holds the placeholder `form` as a whole reference. The
-/// bare forms (`$NAME`, `$env:NAME`) need a boundary after the name — the
-/// next character must not continue an identifier — or `$API_KEY_2` would
-/// pass for the secret `API_KEY`. The bracketed forms (`${NAME}`, `%NAME%`)
-/// are delimited by their closing character.
-fn form_present(command: &str, form: &str) -> bool {
-    !occurrences(command, form).is_empty()
-}
-
-/// The byte positions at which `command` holds `form` as a whole reference
-/// (see [`form_present`] for the boundary rule).
+/// The byte positions at which `command` holds `form` as a whole reference.
+/// The bare forms (`$NAME`, `$env:NAME`) need a boundary after the name —
+/// the next character must not continue an identifier — or `$API_KEY_2`
+/// would pass for the secret `API_KEY`. The bracketed forms (`${NAME}`,
+/// `%NAME%`) are delimited by their closing character.
 fn occurrences(command: &str, form: &str) -> Vec<usize> {
     let bare = form.starts_with('$') && !form.starts_with("${");
     command
@@ -118,16 +112,47 @@ fn occurrences(command: &str, form: &str) -> Vec<usize> {
 
 /// The byte ranges of `command` inside single quotes: the text a POSIX outer
 /// shell passes to a child shell untouched, because nothing expands inside
-/// `'...'`. Double-quoted and unquoted text it expands itself first.
+/// `'...'`. Double-quoted and unquoted text it expands itself first. An
+/// apostrophe inside double quotes is literal text there, not a quote open,
+/// and a backslash escapes the next byte outside single quotes, so neither
+/// starts or ends a span.
 fn single_quoted_spans(command: &str) -> Vec<(usize, usize)> {
+    #[derive(PartialEq)]
+    enum Quote {
+        Bare,
+        Single,
+        Double,
+    }
     let mut spans = Vec::new();
+    let mut state = Quote::Bare;
     let mut open: Option<usize> = None;
-    for (at, b) in command.bytes().enumerate() {
-        if b == b'\'' {
-            match open.take() {
-                Some(start) => spans.push((start, at)),
-                None => open = Some(at + 1),
+    let mut bytes = command.bytes().enumerate();
+    while let Some((at, b)) = bytes.next() {
+        match state {
+            Quote::Bare => match b {
+                b'\\' => {
+                    bytes.next();
+                }
+                b'\'' => {
+                    state = Quote::Single;
+                    open = Some(at + 1);
+                }
+                b'"' => state = Quote::Double,
+                _ => {}
+            },
+            Quote::Single => {
+                if b == b'\'' {
+                    state = Quote::Bare;
+                    spans.push((open.take().unwrap_or(at), at));
+                }
             }
+            Quote::Double => match b {
+                b'\\' => {
+                    bytes.next();
+                }
+                b'"' => state = Quote::Bare,
+                _ => {}
+            },
         }
     }
     if let Some(start) = open {

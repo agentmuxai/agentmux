@@ -495,6 +495,14 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         ["$env:API_KEY".to_string()]
     );
     assert!(unexpanded_forms("pwsh -Command 'deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
+    // Single quotes inside a double-quoted argument are literal there, not quoting:
+    // sh still expands $env inside the double quotes, so the reference is flagged.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"Write-Host '$env:API_KEY'\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    // A real single-quoted span after a double-quoted one is still a span.
+    assert!(unexpanded_forms("pwsh -Command \"x\" 'deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
     assert_eq!(
         unexpanded_forms("pwsh -Command deploy $env:API_KEY", &names, JobShell::Posix),
         ["$env:API_KEY".to_string()]
