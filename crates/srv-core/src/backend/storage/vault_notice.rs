@@ -127,3 +127,50 @@ pub(super) fn migrate_notice_fines(conn: &rusqlite::Connection) -> Result<(), St
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::migrate_notice_fines;
+
+    fn fines(conn: &rusqlite::Connection) -> Vec<(String, String, String, String, i64)> {
+        let mut stmt = conn
+            .prepare("SELECT agent, entry_id, kind, host, at FROM db_vault_notice_fine ORDER BY agent, entry_id, kind, host")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn migrate_notice_fines_preserves_legacy_fines_and_is_idempotent() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE db_vault_notice_fine (
+                 agent    TEXT NOT NULL,
+                 entry_id TEXT NOT NULL,
+                 kind     TEXT NOT NULL,
+                 at       INTEGER NOT NULL,
+                 PRIMARY KEY (agent, entry_id, kind)
+             );
+             INSERT INTO db_vault_notice_fine (agent, entry_id, kind, at) VALUES
+                 ('agent-a', 'entry-a', 'first', 10),
+                 ('agent-a', 'entry-a', 'burst', 20),
+                 ('agent-a', 'entry-a', 'host', 30);",
+        )
+        .unwrap();
+
+        migrate_notice_fines(&conn).unwrap();
+        assert_eq!(
+            fines(&conn),
+            vec![
+                ("agent-a".into(), "entry-a".into(), "burst".into(), "".into(), 20),
+                ("agent-a".into(), "entry-a".into(), "first".into(), "".into(), 10),
+            ]
+        );
+
+        let after_first = fines(&conn);
+        migrate_notice_fines(&conn).unwrap();
+        assert_eq!(fines(&conn), after_first);
+    }
+}
