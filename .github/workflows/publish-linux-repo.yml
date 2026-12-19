@@ -57,6 +57,24 @@ jobs:
       ARCH_IMAGE: archlinux@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
 
       # Before any step runs code from the checkout: this job can ask for the identity token the publish role
       # accepts, and so for the signing key. Only main's code, or the gated release commit of a tag run, gets this far.
@@ -375,6 +393,36 @@ jobs:
           # The steps after this run distribution containers and package scripts: keep the job token out of the
           # checkout's git config.
           persist-credentials: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci-docker-pull.sh
+          sparse-checkout-cone-mode: false
+          # The steps after this run distribution containers and package scripts: keep the job token out of the
+          # checkout's git config.
+          persist-credentials: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci-docker-pull.sh
+          sparse-checkout-cone-mode: false
+          # The steps after this run distribution containers and package scripts: keep the job token out of the
+          # checkout's git config.
+          persist-credentials: false
+        if: steps.retry_checkout.outcome == 'failure'
       - name: Pull the image
         env:
           IMAGE: ${{ matrix.image }}

@@ -179,6 +179,44 @@ jobs:
             scripts/ci-classify-changes.mjs
             scripts/lib/is-main.mjs
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          # Only the classifier and what it imports are needed (a test checks
+          # the list: scripts/workflow-sparse-checkout.test.mjs). No history:
+          # the changed-file list comes from the API, not from diffing against
+          # a base, which sidesteps the whole `fetch-depth: 1 has no parent to
+          # diff` class of bug that makes this pattern silently wrong elsewhere.
+          sparse-checkout: |
+            scripts/ci-classify-changes.mjs
+            scripts/lib/is-main.mjs
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          # Only the classifier and what it imports are needed (a test checks
+          # the list: scripts/workflow-sparse-checkout.test.mjs). No history:
+          # the changed-file list comes from the API, not from diffing against
+          # a base, which sidesteps the whole `fetch-depth: 1 has no parent to
+          # diff` class of bug that makes this pattern silently wrong elsewhere.
+          sparse-checkout: |
+            scripts/ci-classify-changes.mjs
+            scripts/lib/is-main.mjs
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
 
       - id: classify
         env:
@@ -219,8 +257,17 @@ jobs:
           if [ "${{ github.event_name }}" = "merge_group" ]; then
             QUEUE_RUST=true
             QUEUE_CEF=true
-            if [ -n "$MG_BASE_SHA" ] && [ -n "$MG_HEAD_SHA" ] \
-               && git fetch --no-tags --depth=1 --quiet origin "$MG_BASE_SHA" "$MG_HEAD_SHA" \
+            FETCHED=false
+            if [ -n "$MG_BASE_SHA" ] && [ -n "$MG_HEAD_SHA" ]; then
+              for attempt in 1 2 3; do
+                if git fetch --no-tags --depth=1 --quiet origin "$MG_BASE_SHA" "$MG_HEAD_SHA"; then
+                  FETCHED=true
+                  break
+                fi
+                if [ "$attempt" != 3 ]; then sleep 10; fi
+              done
+            fi
+            if [ "$FETCHED" = true ] \
                && LIST="$(git diff --name-only --no-renames "$MG_BASE_SHA" "$MG_HEAD_SHA")" \
                && VERDICT="$(printf '%s\n' "$LIST" | node scripts/ci-classify-changes.mjs --queue 2>/tmp/classify.err)"; then
               echo "::notice::$(cat /tmp/classify.err)"
@@ -353,9 +400,28 @@ jobs:
     # 2026-11-15), which adds about 4 minutes; the nextest step's two attempts are limited to 18 + 8, and a stalled leg holds every entry behind it until the limit ends it (and only the
     # limit does: a cancel needs the runner to answer, which a stalled one cannot). 2026-11-13: nine stalls ran to
     # 50 + 5 minutes, the queue 19 deep behind them.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 75) || 35 }}
+    # Windows leg: recent successful PR runs took 6.4-7.6 min (median 7.0), so 15 is about twice 7.0.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 75) || 15 }}
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -673,6 +739,24 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -729,16 +813,35 @@ jobs:
     # when it failed, so the shards test this output, set only after the upload.
     outputs:
       archived: ${{ steps.archived.outputs.archived }}
-    timeout-minutes: 45
+    # Recent successful PR runs took 19.0-27.5 min (median 25.9), so 55 is about twice the normal run.
+    timeout-minutes: 55
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
       # The runner has 4 cores and about 16 GB; four rustc processes compiling the large crates together ran out of
       # memory twice (`rustc-LLVM ERROR: out of memory`), on a main commit and on a pull request. Three at a time
-      # trades some build time (the job has 45 minutes, a cold build about 18) for headroom.
+      # trades some build time (the job has 55 minutes, a cold build about 18) for headroom.
       CARGO_BUILD_JOBS: 3
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -809,13 +912,32 @@ jobs:
     if: ${{ !cancelled() && needs.rust-windows-build.outputs.archived == 'true' }}
     runs-on: windows-latest
     continue-on-error: true
-    timeout-minutes: 35
+    # Recent successful shards took 7.0-11.8 min (median 8.5), so 20 is about twice the normal shard.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -863,12 +985,31 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue != 'true' && needs.docs.result != 'failure' && needs.frontend.result != 'failure' }}
     runs-on: windows-latest
     continue-on-error: true
-    timeout-minutes: 35
+    # Recent successful host runs took 3.9-4.9 min (median 4.35), so 10 is about twice the normal run.
+    timeout-minutes: 10
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -914,6 +1055,24 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -955,7 +1114,9 @@ jobs:
     # `!= 'false'` and `!cancelled()` for the reasons given on `rust`: a failed or skipped `changes` job runs it.
     if: ${{ !cancelled() && needs.changes.outputs.cef != 'false' }}
     runs-on: windows-latest
-    timeout-minutes: 45
+    # Recent successful runs took 5.0-7.2 min (median 7.0 on PRs, 5.0 in the merge queue), so 15 is about twice
+    # the normal run; the retry loop can add two waits on a network failure.
+    timeout-minutes: 15
     env:
       # Match the `rust-windows-build` cache's profile flags so the restored artifacts are reused.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -964,6 +1125,24 @@ jobs:
       CARGO_BUILD_JOBS: 3
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -1018,6 +1197,24 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -1038,6 +1235,32 @@ jobs:
           # The doc gate diffs against the PR base, so it needs history rather
           # than a single-commit shallow clone.
           fetch-depth: 0
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          # The doc gate diffs against the PR base, so it needs history rather
+          # than a single-commit shallow clone.
+          fetch-depth: 0
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          # The doc gate diffs against the PR base, so it needs history rather
+          # than a single-commit shallow clone.
+          fetch-depth: 0
+        if: steps.retry_checkout.outcome == 'failure'
 
       - name: Doc Status vocabulary (changed docs only)
         run: bash scripts/check-doc-status.sh
@@ -1457,11 +1680,37 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.docs_index_os || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
+    # The Windows leg took 1.2 min (and Ubuntu/macOS 0.8 min); 5 leaves room for checkout retries and npm.
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           # --check diffs against the PR base.
           fetch-depth: 0
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          # --check diffs against the PR base.
+          fetch-depth: 0
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          # --check diffs against the PR base.
+          fetch-depth: 0
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -1491,6 +1740,24 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -1524,6 +1791,24 @@ jobs:
         shard: ${{ fromJSON(needs.changes.outputs.frontend_shards || '[1, 2, 3, 4]') }}
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -1708,6 +1993,34 @@ jobs:
             scripts/ci-required-check.mjs
             scripts/lib/is-main.mjs
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/ci-required-check.mjs
+            scripts/lib/is-main.mjs
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/ci-required-check.mjs
+            scripts/lib/is-main.mjs
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
       - env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: node scripts/ci-required-check.mjs
@@ -1754,6 +2067,36 @@ jobs:
             scripts/ci-main-stalled.mjs
             scripts/ci-main-range.mjs
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-main-stalled.mjs
+            scripts/ci-main-range.mjs
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-main-stalled.mjs
+            scripts/ci-main-range.mjs
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
       - name: Report a stalled or cancelled job to the ci-stalled issue
         id: stall
         # A bug here must never silence the main-red report below.

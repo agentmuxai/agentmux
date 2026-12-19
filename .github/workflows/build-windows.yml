@@ -127,6 +127,28 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ steps.in.outputs.ref }}
+        id: checkout_agentmux_source
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source
+        if: steps.checkout_agentmux_source.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+        id: retry_checkout_agentmux_source
+        if: steps.checkout_agentmux_source.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source attempt
+        if: steps.retry_checkout_agentmux_source.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+        if: steps.retry_checkout_agentmux_source.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -292,6 +314,42 @@ jobs:
             scripts/ci-require-tools.sh
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
+        id: fetch_the_ci_helpers_from_the_workflow_revision
+        continue-on-error: true
+      - name: Wait before retrying Fetch the CI helpers from the workflow revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        id: retry_fetch_the_ci_helpers_from_the_workflow_revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Fetch the CI helpers from the workflow revision attempt
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Fetch the CI helpers from the workflow revision attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
@@ -526,7 +584,8 @@ jobs:
     needs: build
     if: ${{ needs.build.outputs.signing == 'true' }}
     runs-on: windows-latest
-    timeout-minutes: 60
+    # The recent successful run took 7.4 min, so 15 is about twice the normal signing job.
+    timeout-minutes: 15
     environment: release-signing
     permissions:
       contents: read

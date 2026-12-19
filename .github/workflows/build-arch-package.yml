@@ -75,6 +75,30 @@ jobs:
         with:
           ref: ${{ steps.in.outputs.ref }}
           persist-credentials: false
+        id: checkout_agentmux_source
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source
+        if: steps.checkout_agentmux_source.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+          persist-credentials: false
+        id: retry_checkout_agentmux_source
+        if: steps.checkout_agentmux_source.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source attempt
+        if: steps.retry_checkout_agentmux_source.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+          persist-credentials: false
+        if: steps.retry_checkout_agentmux_source.outcome == 'failure'
 
       - name: Get the tarball and the .deb from this run's artifacts
         if: steps.in.outputs.source == ''

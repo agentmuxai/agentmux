@@ -108,9 +108,10 @@ jobs:
           LEGS: ${{ inputs.legs }}
           EVENT: ${{ github.event_name }}
         run: |
-          # timeout: the leg's limit in minutes, about three times what it takes cold (a release builds with no cache).
-          # Windows measured cold on PR 7552: 28.5 min from start to the packed zip (cargo build 24.7), so 85; the macOS DMG leg already holds a release longer.
-          release='[{"os":"linux","arch":"x64","runner":"ubuntu-22.04","timeout":50},{"os":"linux","arch":"arm64","runner":"ubuntu-22.04-arm","timeout":50},{"os":"macos","arch":"arm64","runner":"macos-latest","timeout":140},{"os":"windows","arch":"x64","runner":"windows-latest","timeout":85}]'
+          # timeout: the leg's limit in minutes, about twice its normal duration (a release builds with no cache).
+          # Windows took 26.8-41.9 min over 20 recent successful runs (median 33.2), so 70; the macOS DMG leg already
+          # holds a release longer.
+          release='[{"os":"linux","arch":"x64","runner":"ubuntu-22.04","timeout":50},{"os":"linux","arch":"arm64","runner":"ubuntu-22.04-arm","timeout":50},{"os":"macos","arch":"arm64","runner":"macos-latest","timeout":140},{"os":"windows","arch":"x64","runner":"windows-latest","timeout":70}]'
           late='[{"os":"macos","arch":"x64","runner":"macos-15-intel","timeout":160}]'
           # A pull request builds the four legs too: the Intel macOS runner is the scarce one, and the package script is the same on both macOS arches.
           if [ "$LEGS" = release ] || [ "$EVENT" = pull_request ]; then
@@ -186,6 +187,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.plan.outputs.build_ref }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.build_ref }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.build_ref }}
+        if: steps.retry_checkout.outcome == 'failure'
 
       # Node only: the cache is restored after the gate below, so a ref that is not main's reads and writes no cache.
       - uses: actions/setup-node@v4
@@ -1199,6 +1222,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.plan.outputs.build_ref }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.build_ref }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.build_ref }}
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/download-artifact@v4
         with:
@@ -1345,7 +1390,8 @@ jobs:
     needs: [plan, package]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.package.result == 'success' && needs.plan.outputs.sign_windows == 'true' }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    # The recent successful signing run took 3.2 min, so 10 leaves about twice that plus the checkout retry waits.
+    timeout-minutes: 10
     environment: release-signing
     permissions:
       contents: read
