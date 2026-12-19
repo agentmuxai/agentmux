@@ -33,27 +33,22 @@ fn account_sign_in_offered_for(kind: agentmux_common::server_kind::ServerKind) -
     )
 }
 
-/// Whether this server may establish the person's MuxBus relay connection.
-pub fn relay_connect_allowed() -> bool {
-    agentmux_common::server_kind::caps().relay_connect
-}
-
 #[cfg(test)]
 mod capability_tests {
-    use super::{account_sign_in_offered_for, relay_connect_allowed};
+    use super::account_sign_in_offered_for;
     use agentmux_common::server_kind::{caps_for, ServerKind};
 
     #[test]
-    fn web_does_not_offer_person_account_sign_in_or_relay_connect() {
+    fn web_does_not_offer_person_account_sign_in_or_person_account_relay() {
         assert!(!account_sign_in_offered_for(ServerKind::Web));
-        assert!(!caps_for(ServerKind::Web).relay_connect);
+        assert!(caps_for(ServerKind::Web).relay_connect);
     }
 
     #[test]
     fn desktop_and_headless_keep_their_existing_sign_in_capabilities() {
         assert!(account_sign_in_offered_for(ServerKind::Desktop));
         assert!(account_sign_in_offered_for(ServerKind::Headless));
-        assert!(relay_connect_allowed());
+        assert!(caps_for(ServerKind::Desktop).relay_connect);
     }
 }
 pub mod relay;
