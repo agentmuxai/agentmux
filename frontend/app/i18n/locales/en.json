@@ -8498,8 +8498,6 @@
     "sections.memory.dreamsTip": "Turn Dreams on, read the passes and history dream, and see memory metrics",
     "sections.memory.pollinationTip": "Offer knowledge an agent picked up outside its specialty to the specialist who owns it",
     "sections.memory.conversationHistoryTip": "The conversation history on this machine, what it is made of, and how long it is kept",
-    "sections.memory.historyTip": "What the history dream understood of an agent's finished conversations: decisions, outcomes, open questions and facts, each with the words it stands on",
-    "sections.memory.metricsTip": "How much each agent's memory holds, how much of it repeats, and what the Dreams passes cost",
     "toolchainCatalog.node": "JavaScript runtime — required to install & run the npm-based agent CLIs.",
     "toolchainCatalog.npm": "Node package manager — ships with Node.js; installs the agent CLIs.",
     "toolchainCatalog.git": "Version control — used by Claude/OpenClaw for project context.",

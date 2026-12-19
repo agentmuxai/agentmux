@@ -65,7 +65,7 @@ describe("searchableText", () => {
                     file: { kind: "image", size: 42 },
                 },
             })
-        ).toBe("Read {}\ncaption\nimage");
+        ).toBe("Read {}\ncaption\nimage\n42");
         expect(
             text({
                 type: "tool",

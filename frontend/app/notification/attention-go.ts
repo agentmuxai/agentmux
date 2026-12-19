@@ -16,7 +16,7 @@ import { isFailure, type SelectionResult } from "@/app/selection/selection-machi
 import { isParkedMeta } from "@/app/store/agent-parked";
 import { openAgentInActiveTab } from "@/app/store/agent-runtime-live";
 import { MOS, pushNotification } from "@/app/store/global";
-import { revealBlock, tellRevealFailure } from "@/app/util/reveal-block";
+import { revealBlock, selectionEpoch, tellRevealFailure } from "@/app/util/reveal-block";
 import type { AgentRegistration } from "@/types/rpc/AgentRegistration";
 import type { AttentionItem } from "./attention-list";
 import { t } from "@/app/i18n/i18n";
@@ -120,7 +120,10 @@ function sayUnlessMiss(blockId: string, result: SelectionResult | undefined): vo
 
 /** The click's block was not found. Reveal the pane that is shown, or open the agent when none is. */
 async function showShownOrOpen(agentId: string, name: string, clickBlockId: string): Promise<void> {
+    const moved = selectionEpoch();
     const place = await whereAgentIs(agentId);
+    // The person selected something else while the lookup ran: their newer selection wins, not this stale fallback.
+    if (selectionEpoch() !== moved) return;
     const target = blockToFocus(clickBlockId, agentId, place.registry, place.shown);
     if (target.blockId !== clickBlockId) {
         const again = await revealBlock(target.blockId, {
@@ -142,7 +145,9 @@ export async function goToAttention(item: Goer): Promise<void> {
         if (item.agentId) await openOrNotice(item.agentId, item.name);
         return;
     }
+    const moved = selectionEpoch();
     const meta = await blockMeta(item.blockId);
+    if (selectionEpoch() !== moved) return;
     const agentId = item.agentId || agentIdFrom(meta);
     if (agentId && isParkedMeta(meta)) {
         await openOrNotice(agentId, item.name);

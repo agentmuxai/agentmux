@@ -11,7 +11,7 @@ import { createEffect, createMemo, createResource, createSignal, For, Show, type
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { VaultSectionBox } from "./vault-section";
-import { loadReview, vaultChangedMs, vaultEntries, type ReviewGroup, type ReviewItem, type VaultReviewData } from "./vault-store";
+import { loadReview, vaultChangedMs, vaultChanges, vaultEntries, type ReviewGroup, type ReviewItem, type VaultReviewData } from "./vault-store";
 
 type GroupId = "expired" | "refused" | "no_site" | "duplicates" | "unused" | "never_used" | "proposals";
 
@@ -62,7 +62,7 @@ export function VaultReview(props: VaultReviewProps): JSX.Element {
         return d ? reviewRows(d, inVault) : null;
     });
     const total = createMemo(() => ORDER.reduce((n, g) => n + (rows()?.[g].length ?? 0), 0));
-    const changes = () => data()?.agent_changes?.count ?? 0;
+    const changes = createMemo(() => vaultChanges().filter((change) => change.kind !== "proposal" && inVault(change.entry_id)).length);
     // A kind that empties (an entry reviewed, or removed) cannot stay picked.
     createEffect(() => {
         const g = picked();
@@ -71,42 +71,44 @@ export function VaultReview(props: VaultReviewProps): JSX.Element {
     const shown = () => ORDER.filter((g) => (rows()?.[g].length ?? 0) > 0 && (picked() === null || picked() === g));
     return (
         <Show when={!props.narrowing && (total() > 0 || changes() > 0)}>
-            <VaultSectionBox id="review" count={String(total())} open={props.open} onToggle={props.onToggle}>
+            <VaultSectionBox id="review" count={String(total() || changes())} open={props.open} onToggle={props.onToggle}>
                 <p class="warden-manager-summary">{t("vault.review.about")}</p>
-                <div class="vault-review__chips" role="group" aria-label={t("vault.review.groups")}>
-                    <Button density="compact" pressed={picked() === null} onClick={() => setPicked(null)}>
-                        {t("vault.review.all")}
-                    </Button>
-                    <For each={ORDER.filter((g) => (rows()?.[g].length ?? 0) > 0)}>
+                <Show when={total() > 0}>
+                    <div class="vault-review__chips" role="group" aria-label={t("vault.review.groups")}>
+                        <Button density="compact" pressed={picked() === null} onClick={() => setPicked(null)}>
+                            {t("vault.review.all")}
+                        </Button>
+                        <For each={ORDER.filter((g) => (rows()?.[g].length ?? 0) > 0)}>
+                            {(g) => (
+                                <Button density="compact" pressed={picked() === g} onClick={() => setPicked(picked() === g ? null : g)}>
+                                    {LABELS[g]()} {rows()?.[g].length}
+                                </Button>
+                            )}
+                        </For>
+                    </div>
+                    <For each={shown()}>
                         {(g) => (
-                            <Button density="compact" pressed={picked() === g} onClick={() => setPicked(picked() === g ? null : g)}>
-                                {LABELS[g]()} {rows()?.[g].length}
-                            </Button>
+                            <div class="vault-review__group" data-review={g}>
+                                <div class="vault-review__title">{LABELS[g]()}</div>
+                                <ul class="vault-review__rows">
+                                    <For each={rows()?.[g] ?? []}>
+                                        {(row) => (
+                                            <li class="vault-review__row">
+                                                <For each={row}>
+                                                    {(item) => (
+                                                        <Button density="compact" tone="quiet" aria-label={t("vault.review.open", { label: item.label })} onClick={() => props.onShowEntry(item.id)}>
+                                                            {item.label}
+                                                        </Button>
+                                                    )}
+                                                </For>
+                                            </li>
+                                        )}
+                                    </For>
+                                </ul>
+                            </div>
                         )}
                     </For>
-                </div>
-                <For each={shown()}>
-                    {(g) => (
-                        <div class="vault-review__group" data-review={g}>
-                            <div class="vault-review__title">{LABELS[g]()}</div>
-                            <ul class="vault-review__rows">
-                                <For each={rows()?.[g] ?? []}>
-                                    {(row) => (
-                                        <li class="vault-review__row">
-                                            <For each={row}>
-                                                {(item) => (
-                                                    <Button density="compact" tone="quiet" aria-label={t("vault.review.open", { label: item.label })} onClick={() => props.onShowEntry(item.id)}>
-                                                        {item.label}
-                                                    </Button>
-                                                )}
-                                            </For>
-                                        </li>
-                                    )}
-                                </For>
-                            </ul>
-                        </div>
-                    )}
-                </For>
+                </Show>
                 <Show when={changes() > 0 && picked() === null}>
                     <p class="warden-manager-dim vault-review__changes">{t("vault.review.changesNote", { count: changes() })}</p>
                 </Show>

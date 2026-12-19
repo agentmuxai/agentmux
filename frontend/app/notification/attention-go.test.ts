@@ -11,6 +11,8 @@ const push = vi.hoisted(() => vi.fn());
 const localPanes = vi.hoisted(() => new Map<string, string>());
 const registryLocal = vi.hoisted(() => ({ current: null as { agent_id: string; block_id: string; tab_id?: string } | null }));
 const openPaneList = vi.hoisted(() => ({ current: [] as { agent_id: string; block_id: string; tab_id?: string; tab_name?: string; window_ids?: string[] }[] }));
+const epoch = vi.hoisted(() => ({ value: 0 }));
+const gate = vi.hoisted(() => ({ hold: null as null | Promise<void>, reached: null as null | (() => void) }));
 
 vi.mock("@/app/store/global", () => ({
     MOS: {
@@ -23,13 +25,19 @@ vi.mock("@/app/store/global", () => ({
     },
     pushNotification: push,
 }));
-vi.mock("@/app/util/reveal-block", () => ({ revealBlock: reveal, tellRevealFailure: tell }));
+vi.mock("@/app/util/reveal-block", () => ({ revealBlock: reveal, tellRevealFailure: tell, selectionEpoch: () => epoch.value }));
 vi.mock("@/app/store/agent-runtime-live", () => ({ openAgentInActiveTab: openAgent }));
 vi.mock("@/app/store/agent-pane-state-store", () => ({ getOpenDefinitionMap: () => localPanes }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        GetReactiveRegistrationsCommand: async () => ({ local: registryLocal.current, remote: [], recent_mismatch: null }),
+        GetReactiveRegistrationsCommand: async () => {
+            if (gate.hold) {
+                gate.reached?.();
+                await gate.hold;
+            }
+            return { local: registryLocal.current, remote: [], recent_mismatch: null };
+        },
         AgentOpenPanesCommand: async () => ({ panes: openPaneList.current }),
     },
 }));
@@ -42,6 +50,9 @@ beforeEach(() => {
     localPanes.clear();
     registryLocal.current = null;
     openPaneList.current = [];
+    epoch.value = 0;
+    gate.hold = null;
+    gate.reached = null;
     reveal.mockReset();
     tell.mockReset();
     openAgent.mockReset();
@@ -114,6 +125,26 @@ describe("goToAttention", () => {
         expect(openAgent).toHaveBeenCalledWith({ agent_id: "geegee", name: "Geegee" });
         expect(push).not.toHaveBeenCalled();
         expect(tell).not.toHaveBeenCalled();
+    });
+
+    it("does not reveal or open a stale agent when the person selected another pane while the lookup ran", async () => {
+        reveal.mockResolvedValueOnce({ ok: false, reason: "not-found" });
+        openAgent.mockResolvedValue(undefined);
+        let release!: () => void;
+        gate.hold = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const reached = new Promise<void>((resolve) => {
+            gate.reached = resolve;
+        });
+        const pending = goToAttention({ blockId: "gone", name: "Geegee", agentId: "geegee" });
+        await reached;
+        epoch.value += 1;
+        release();
+        await pending;
+        expect(reveal).toHaveBeenCalledTimes(1);
+        expect(reveal).toHaveBeenLastCalledWith("gone", { source: "attention", quiet: true });
+        expect(openAgent).not.toHaveBeenCalled();
     });
 
     it("labels a parked agent from what this window already has, and only when the click would open it", () => {

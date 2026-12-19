@@ -150,10 +150,14 @@ pub enum Outcome {
     Judged(Judgement),
     /// The CLI failed or timed out: worth one more try. Why, in a line.
     Failed(String),
-    /// No verdict: the model answered out of format, or the call never ran. Why, in a line.
+    /// No verdict: the model answered out of format. Why, in a line.
     NoVerdict(String),
-    /// A newer request for this pane took over, or the call never ran.
+    /// The call never ran because the Supervisor was switched off or its pane was gone after admission. Why, in a line.
+    Gated(String),
+    /// A newer request for this pane took over before the call started.
     Superseded,
+    /// A newer request for this pane took over while the call ran or after it answered.
+    SupersededAfterCall,
 }
 
 /// The turn a judgement is about, as the prompt tells it.
@@ -191,11 +195,11 @@ pub async fn judge(mstore: &Store, block_id: &str, generation: u64, turn: &Turn<
     // sees the switch off and settles the pane.
     if !super::settings::enabled() {
         slot.abandon(crate::ambient::outcome::Outcome::Gated);
-        return Outcome::NoVerdict("the Supervisor was switched off while it waited".to_string());
+        return Outcome::Gated("the Supervisor was switched off while it waited".to_string());
     }
     let Some(block) = mstore.get::<Block>(block_id).ok().flatten() else {
         slot.abandon(crate::ambient::outcome::Outcome::Gated);
-        return Outcome::NoVerdict("its pane is gone".to_string());
+        return Outcome::Gated("its pane is gone".to_string());
     };
     let prompt = build_prompt_for(turn);
     let verdict_of = |raw: &str| judge_line(raw, |answer| parse_answer(answer, mode).map(|_| answer.to_string()));
@@ -209,7 +213,7 @@ pub async fn judge(mstore: &Store, block_id: &str, generation: u64, turn: &Turn<
         }
     };
     if slot.is_superseded() {
-        return Outcome::Superseded;
+        return Outcome::SupersededAfterCall;
     }
     if let Some(error) = &reply.error {
         return Outcome::Failed(format!("the judge's call failed: {}", clip(error)));

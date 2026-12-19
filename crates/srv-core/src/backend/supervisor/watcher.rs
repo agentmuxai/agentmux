@@ -399,13 +399,15 @@ impl Supervisor {
 
     /// The judge that may be asked now: one that exists (`supervisor:judge`), inside the daily caps and the hourly budget,
     /// which this call takes a unit of. When not, why not, and the notice group of that stop.
-    pub(super) async fn judge_target(&self, block: &Block, now_ms: u64) -> Result<JudgeTarget, (String, NoticeGroup)> {
+    pub(super) async fn judge_target(&self, block: &Block, now_ms: u64) -> Result<(JudgeTarget, super::caps::Ticket), (String, NoticeGroup)> {
         let Some(target) = super::runner::target_for(&self.mstore, block).await else {
             return Err((super::runner::NO_JUDGE.to_string(), NoticeGroup::Failed));
         };
         let mut current = settings::SupervisorSettings::current();
         current.daily_agent = AgentLimits::from_meta(&block.meta).unwrap_or_default().daily_cap(current.daily_agent);
-        super::caps::admit(&self.mstore, &self.budget, &judge::agent_of(block), now_ms, &current).map(|_| target).map_err(|why| (why, NoticeGroup::Limit))
+        super::caps::admit(&self.mstore, &self.budget, &judge::agent_of(block), now_ms, &current)
+            .map(|ticket| (target, ticket))
+            .map_err(|why| (why, NoticeGroup::Limit))
     }
 
     /// Whether a judge may be asked about this turn now, and which: one that exists (`supervisor:judge`), inside the daily
@@ -418,9 +420,9 @@ impl Supervisor {
         state: &mut SupervisorState,
         facts: &TurnFacts,
         notify: bool,
-    ) -> Option<JudgeTarget> {
+    ) -> Option<(JudgeTarget, super::caps::Ticket)> {
         let (why, group) = match self.judge_target(block, facts.now_ms).await {
-            Ok(target) => return Some(target),
+            Ok(admitted) => return Some(admitted),
             Err(refused) => refused,
         };
         let repeat = state.status == SupervisorStatus::Paused && state.reason == why;
@@ -441,19 +443,22 @@ impl Supervisor {
     /// turn is still the latest and the agent still idle. A pane judged on its own sign-in is tried again on another Claude
     /// agent's: a call that failed there would fail again. The verdict (`None` when it gave none) and the generation it was
     /// reached at; `None` outright when a newer request took the pane over.
-    async fn run_judge(
+    pub(super) async fn run_judge(
         &self,
         block_id: &str,
         generation: u64,
         turn: &judge::Turn<'_>,
         target: &JudgeTarget,
+        ticket: super::caps::Ticket,
     ) -> Option<(Option<Judgement>, String, u64)> {
         let started = std::time::Instant::now();
         let mut generation = generation;
         let mut used = target;
         let retry_target;
         let mut outcome = judge::judge(&self.mstore, block_id, generation, turn, target).await;
+        let mut never_ran = matches!(outcome, judge::Outcome::Superseded | judge::Outcome::Gated(_));
         if matches!(outcome, judge::Outcome::Failed(_)) && settings::enabled() && self.is_current(block_id, generation) && !turn_active(block_id) {
+            never_ran = false;
             generation = self.next_generation(block_id);
             if let Some(block) = self.block(block_id) {
                 if let Some(other) = super::runner::retry_target(&self.mstore, &block, target).await {
@@ -462,6 +467,9 @@ impl Supervisor {
                 }
             }
             outcome = judge::judge(&self.mstore, block_id, generation, turn, used).await;
+        }
+        if never_ran {
+            super::caps::give_back(&self.mstore, &self.budget, ticket);
         }
         let ms = started.elapsed().as_millis() as u64;
         let judged = self.note_judgement(block_id, outcome, used, ms)?;
@@ -476,8 +484,8 @@ impl Supervisor {
     /// the decision log, also when it gave none; `None` outright when a newer request took the pane over.
     fn note_judgement(&self, block_id: &str, outcome: judge::Outcome, target: &JudgeTarget, ms: u64) -> Option<Result<Judgement, String>> {
         let judged = match outcome {
-            judge::Outcome::Superseded => return None,
-            judge::Outcome::Failed(why) | judge::Outcome::NoVerdict(why) => Err(why),
+            judge::Outcome::Superseded | judge::Outcome::SupersededAfterCall => return None,
+            judge::Outcome::Failed(why) | judge::Outcome::NoVerdict(why) | judge::Outcome::Gated(why) => Err(why),
             judge::Outcome::Judged(j) => Ok(j),
         };
         let account = target.account.clone();
@@ -620,7 +628,7 @@ impl Supervisor {
             PreJudge::Judge => {}
         }
 
-        let Some(target) = self.admit_judge(block_id, generation, &block, &mut state, &facts, notify).await else { return };
+        let Some((target, ticket)) = self.admit_judge(block_id, generation, &block, &mut state, &facts, notify).await else { return };
         state.status = SupervisorStatus::Judging;
         state.reason.clear();
         self.save(block_id, generation, &state);
@@ -628,7 +636,7 @@ impl Supervisor {
         let held = task_facts::held_tasks(&block);
         let tasks = task_facts::prompt_text(&held);
         let turn = judge::Turn::new(mode, &activity.text, &state, &facts, &tasks);
-        let Some((mut judged, why_not, judged_generation)) = self.run_judge(block_id, generation, &turn, &target).await else { return };
+        let Some((mut judged, why_not, judged_generation)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
         generation = judged_generation;
         // While the judge ran: a newer turn ended, the mode changed, or the
         // user (or anything else) started the agent again. Any of these takes over.

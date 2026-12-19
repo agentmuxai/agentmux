@@ -31,7 +31,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/open-kanban-task", () => ({ openKanbanTask: openTask }));
 
-import { ACTIVITY_WINDOW, callTallies, taskHref, taskNum } from "./assistants-activity";
+import { ACTIVITY_CACHE_MS, ACTIVITY_WINDOW, callTallies, taskHref, taskNum } from "./assistants-activity";
 import { ageOf, clockOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
 import { AssistantsSection } from "./assistants-section";
 import { resetUnshownTokens } from "./assistants-unshown";
@@ -373,6 +373,53 @@ describe("the section", () => {
         fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         expect(await screen.findByText(`Tasks: 1 read, 1 change; last ${clockOf(1_798_000_000)}`)).toBeTruthy();
         await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
+    });
+
+    it("re-reads activity when the shared read has gone stale before Activity opens", async () => {
+        const oldCall = { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "old.md", ok: true };
+        const newCall = { at: 1_798_000_000_000, tool: "Tasks", action: "list", object: "new.md", ok: true };
+        activity.mockResolvedValueOnce({ calls: [oldCall] }).mockResolvedValue({ calls: [newCall, oldCall] });
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            vi.setSystemTime(1_800_000_000_000);
+            render(() => <AssistantsSection visible={() => true} />);
+            expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+            expect(activity).toHaveBeenCalledTimes(1);
+            vi.setSystemTime(Date.now() + ACTIVITY_CACHE_MS + 1);
+            fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+            expect(await screen.findByText("new.md")).toBeTruthy();
+            expect(activity).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("updates an open Activity panel when Refresh is pressed", async () => {
+        const first = { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "first.md", ok: true };
+        const second = { at: 1_798_000_000_000, tool: "Tasks", action: "list", object: "second.md", ok: true };
+        activity.mockResolvedValueOnce({ calls: [first] }).mockResolvedValue({ calls: [second, first] });
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+        expect(await screen.findByText("first.md")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText("second.md")).toBeTruthy();
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
+    });
+
+    it("clears a failed refresh's warning when a later refresh succeeds", async () => {
+        const first = { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "first.md", ok: true };
+        const second = { at: 1_798_000_000_000, tool: "Tasks", action: "list", object: "second.md", ok: true };
+        activity.mockResolvedValueOnce({ calls: [first] }).mockRejectedValueOnce(new Error("srv unavailable")).mockResolvedValue({ calls: [second, first] });
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+        expect(await screen.findByText("first.md")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText(/srv unavailable/)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText("second.md")).toBeTruthy();
+        await waitFor(() => expect(screen.queryByText(/srv unavailable/)).toBeNull());
     });
 
     it("says when a connection has made no calls, and shows the reason a read failed", async () => {
