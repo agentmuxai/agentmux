@@ -45,6 +45,9 @@ const POLL: Duration = Duration::from_millis(500);
 /// Set when this srv runs without the shared folder (`registry::resolve_state_root` reads it).
 static DEFERRED: AtomicBool = AtomicBool::new(false);
 
+/// The owner and advice captured when this srv gave up the shared folder at boot.
+static DEFERRED_OWNER: Mutex<Option<SharedFolderDeferred>> = Mutex::new(None);
+
 /// Set when this srv asked the Headless that holds the shared folder to update to this srv's version.
 static FOLLOW_ASKED: AtomicBool = AtomicBool::new(false);
 
@@ -442,6 +445,8 @@ pub fn claim_at_boot(version: &str) {
                 tracing::error!(%reason, "shared guard: this srv's data needs preparing and the shared folder is held by another version; not starting");
                 std::process::exit(refuse_beside(&owner, &reason));
             }
+            let deferred_owner = deferred_of(&me, &owner, FOLLOW_ASKED.load(Ordering::Relaxed));
+            *DEFERRED_OWNER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(deferred_owner);
             DEFERRED.store(true, Ordering::Relaxed);
             tracing::warn!(owner_pid = owner.pid, owner_version = %owner.version, "shared guard: another version holds the shared folder; running without it");
         }
@@ -647,7 +652,9 @@ pub fn facts() -> Option<SharedFolderFacts> {
         sys.process(sysinfo::Pid::from_u32(w.pid))
             .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
     };
-    Some(facts_in(&writers_dir(&root), &me, !deferred(), &alive))
+    let boot_owner = DEFERRED_OWNER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let facts = facts_in(&writers_dir(&root), &me, !deferred(), &alive);
+    Some(with_boot_deferred_owner(facts, boot_owner))
 }
 
 fn facts_in(dir: &Path, me: &Writer, shared: bool, alive: &dyn Fn(&Writer) -> bool) -> SharedFolderFacts {
@@ -664,6 +671,14 @@ fn facts_in(dir: &Path, me: &Writer, shared: bool, alive: &dyn Fn(&Writer) -> bo
         entries.first().map(|e| deferred_of(me, &e.writer, FOLLOW_ASKED.load(Ordering::Relaxed)))
     };
     SharedFolderFacts { own, shared, others, desktop_and_headless, deferred }
+}
+
+fn with_boot_deferred_owner(mut facts: SharedFolderFacts, boot_owner: Option<SharedFolderDeferred>) -> SharedFolderFacts {
+    if facts.shared || facts.deferred.is_some() {
+        return facts;
+    }
+    facts.deferred = boot_owner;
+    facts
 }
 
 #[cfg(test)]
