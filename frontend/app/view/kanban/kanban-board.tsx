@@ -237,7 +237,23 @@ const DEFAULT_STAGES = defaultStages();
 const stagesOf = (props: BoardProps): readonly KanbanStage[] => props.stages ?? DEFAULT_STAGES;
 
 function createBoardState(props: BoardProps): BoardState {
-    const groups = (stage: KanbanStage) => backlogGroups(props.tasks, props.agents, stage.takes);
+    // One grouping per stage per board update: the column's list and header call this several times while rendering.
+    let groupCacheTasks: KanbanTask[] | null = null;
+    let groupCacheAgents: KanbanAgent[] | null = null;
+    let groupCache = new Map<string, BacklogGroup[]>();
+    const groups = (stage: KanbanStage) => {
+        if (groupCacheTasks !== props.tasks || groupCacheAgents !== props.agents) {
+            groupCacheTasks = props.tasks;
+            groupCacheAgents = props.agents;
+            groupCache = new Map();
+        }
+        let cached = groupCache.get(stage.id);
+        if (!cached) {
+            cached = backlogGroups(props.tasks, props.agents, stage.takes);
+            groupCache.set(stage.id, cached);
+        }
+        return cached;
+    };
     // In the narrow list every section can fold, and the finished stages (Merged and Released by default) start
     // folded: one header line each. What the person set is kept by stage; a stage with no entry has its default.
     const [folds, setFolds] = createSignal<ReadonlyMap<string, boolean>>(new Map());

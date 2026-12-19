@@ -22,7 +22,7 @@ interface BoardOption {
 
 /** The boards that can be shared: every live one. */
 async function liveBoards(): Promise<BoardOption[]> {
-    const raw = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all" });
+    const raw = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all", boards_only: true });
     return (raw.boards ?? []).filter((b) => !b.archived).map((b) => ({ id: b.id, name: b.name }));
 }
 

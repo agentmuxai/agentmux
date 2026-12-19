@@ -19,7 +19,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { createSignal } from "solid-js";
 
 import { publishBoardTasks } from "./kanban-links";
-import type { KanbanBoard, KanbanTask } from "./kanban-types";
+import type { KanbanAgent, KanbanBoard, KanbanTask } from "./kanban-types";
 
 /** Wait this long for the rest of a burst of changes before reading the board. */
 export const BURST_MS = 300;
@@ -35,6 +35,8 @@ interface BoardFollower {
     onError?: (err: unknown) => void;
     /** Also read this often while following, for changes that raise no event here (another AgentMux's agents). */
     pollMs?: number;
+    /** This follower only reads the small link/palette fields: srv answers `index_only` when every follower does. */
+    index?: boolean;
 }
 
 const followers = new Set<BoardFollower>();
@@ -49,6 +51,11 @@ let lastDone = 0;
 let lastStart = 0;
 let burstStart = 0;
 let latest: KanbanBoard | null = null;
+/** Whether `latest` holds full task rows; an `index_only` answer cannot be handed to a full-board follower. */
+let latestIsIndex = false;
+/** Whether the read in flight is an `index_only` one; a full follower joining it needs a full read after it. */
+let readingIndex = false;
+let forceNext = false;
 let unwatch: (() => void) | null = null;
 /** A change or a poll came while nobody could see the board: it is read once when the window is seen again. */
 let stale = false;
@@ -84,12 +91,30 @@ export function mergeBoard(prev: KanbanBoard, delta: KanbanBoard): KanbanBoard {
         const { v: _v, ...fresh } = out;
         return fresh;
     };
+    // Every answer carries the live agents list, so an agent going out of quota (or working again) refreshes its
+    // holders' tasks even though the claimed rows themselves are unchanged and no longer resent on every delta.
+    const agentKey = (a: KanbanAgent | null | undefined): string =>
+        a
+            ? `${a.block_id}|${a.name}|${a.display ?? ""}|${a.uid ?? ""}|${a.state}|${a.color ?? ""}|${a.quiet_since_ms ?? ""}|${a.unavailable ? JSON.stringify(a.unavailable) : ""}`
+            : "";
+    const agentByBlock = delta.agents ? new Map(delta.agents.map((a) => [a.block_id, a])) : null;
+    const withHolder = (t: KanbanTask): KanbanTask => {
+        if (!agentByBlock || !t.holder) return t;
+        const next = agentByBlock.get(t.holder.block_id) ?? null;
+        const unavailableChanged =
+            JSON.stringify(t.holder_unavailable ?? null) !== JSON.stringify(next?.unavailable ?? null);
+        if (agentKey(t.holder) === agentKey(next) && !unavailableChanged) return t;
+        const { v: _v, ...rest } = t;
+        return { ...rest, holder: next, holder_unavailable: next?.unavailable ?? null };
+    };
     const byId = new Map(prev.tasks.map((t) => [t.id, t]));
     for (const t of delta.tasks ?? []) {
         const old = byId.get(t.id);
         if (!old || !t.v || !old.v || old.v !== t.v) byId.set(t.id, withNames(t));
     }
-    const tasks: KanbanTask[] = [...byId.values()].map(withNames).sort((a, b) => b.updated_at - a.updated_at);
+    const tasks: KanbanTask[] = [...byId.values()]
+        .map((t) => withHolder(withNames(t)))
+        .sort((a, b) => b.updated_at - a.updated_at);
     const { partial: _partial, page: _page, ...rest } = delta;
     return {
         ...rest,
@@ -101,6 +126,40 @@ export function mergeBoard(prev: KanbanBoard, delta: KanbanBoard): KanbanBoard {
     };
 }
 
+/** A reply with this many changed rows (or over a board this large) is applied in pieces across frames. */
+const YIELD_TASKS = 64;
+const yieldToMain = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** First-field order in JSON can differ between Rust map builds; compare with keys sorted. */
+function canonical(v: unknown): string {
+    if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+    if (v && typeof v === "object") {
+        const o = v as Record<string, unknown>;
+        return `{${Object.keys(o)
+            .sort()
+            .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
+            .join(",")}}`;
+    }
+    return JSON.stringify(v);
+}
+
+function sameMeta(prev: KanbanBoard, delta: KanbanBoard): boolean {
+    const keys = ["agents", "boards", "names", "agent_colors", "default_board", "finished_more"] as const;
+    return keys.every((k) => canonical(prev[k] ?? null) === canonical(delta[k] ?? null));
+}
+
+function boardWantsIndex(): boolean {
+    return followers.size > 0 && [...followers].every((f) => f.index === true);
+}
+
+function listRequest(index: boolean, since: number) {
+    return {
+        board: "all",
+        ...(since > 0 ? { since } : {}),
+        ...(index ? { index_only: true } : {}),
+    };
+}
+
 async function read(): Promise<void> {
     if (inflight) {
         again = true;
@@ -108,33 +167,77 @@ async function read(): Promise<void> {
     }
     inflight = true;
     lastStart = Date.now();
+    const index = boardWantsIndex();
+    readingIndex = index;
     try {
-        const since = latest?.stamp ?? 0;
-        let answer = await RpcApi.KanbanListCommand(TabRpcClient, since > 0 ? { board: "all", since } : { board: "all" });
-        let board = latest && answer.partial ? mergeBoard(latest, answer) : answer;
+        const previous = latest;
+        // A full follower cannot be handed an index-only board: it gets one fresh full read instead of a delta.
+        const since = previous && !(index === false && latestIsIndex) ? previous.stamp ?? 0 : 0;
+        let answer = await RpcApi.KanbanListCommand(TabRpcClient, listRequest(index, since));
+        let finalIndex = index;
+        if (previous && answer.partial && answer.page == null && (answer.tasks?.length ?? 0) === 0 && sameMeta(previous, answer)) {
+            // Nothing moved (the server still answers the metadata and the live count): don't rebuild, publish or
+            // rerender any follower for it. A count mismatch still takes the resync path below.
+            if (answer.task_total == null) {
+                latest = { ...previous, stamp: answer.stamp ?? previous.stamp, now: answer.now ?? previous.now };
+                return;
+            }
+            const cutoff = answer.now - FINISHED_WINDOW_MS;
+            const heldInWindow = previous.tasks.filter((t) => !isFinishedState(t.state) || t.updated_at >= cutoff).length;
+            const heldCount = answer.task_limit != null ? Math.min(heldInWindow, answer.task_limit) : heldInWindow;
+            if (heldCount === answer.task_total) {
+                latest = { ...previous, stamp: answer.stamp ?? previous.stamp, now: answer.now ?? previous.now };
+                return;
+            }
+        }
+        let heavy = (answer.tasks?.length ?? 0) > YIELD_TASKS || ((previous?.tasks.length ?? 0) > 500 && answer.partial === true);
+        if (heavy) await yieldToMain();
+        let board = previous && answer.partial ? mergeBoard(previous, answer) : answer;
         // A delta cannot name a purged task: compare only the tasks in the server's live window (open, or finished
         // within the 7-day window), so paged-in older finished rows never look like a deletion.
-        if (latest && answer.partial && answer.page == null && answer.task_total != null) {
+        if (previous && answer.partial && answer.page == null && answer.task_total != null) {
             const cutoff = answer.now - FINISHED_WINDOW_MS;
             const heldInWindow = board.tasks.filter((t) => !isFinishedState(t.state) || t.updated_at >= cutoff).length;
             const heldCount = answer.task_limit != null ? Math.min(heldInWindow, answer.task_limit) : heldInWindow;
             if (heldCount !== answer.task_total) {
-                answer = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all" });
+                answer = await RpcApi.KanbanListCommand(TabRpcClient, listRequest(index, 0));
+                finalIndex = index;
+                heavy = (answer.tasks?.length ?? 0) > YIELD_TASKS;
+                if (heavy) await yieldToMain();
                 board = answer;
             }
         }
-        latest = board;
+        if (heavy) await yieldToMain();
         setFinishedMore(board.finished_more === true);
         publishBoardTasks(board);
-        for (const f of [...followers]) f.onBoard(board);
+        latest = board;
+        latestIsIndex = finalIndex;
+        if (heavy) await yieldToMain();
+        for (const f of [...followers]) {
+            if (!followers.has(f)) continue;
+            // A full follower that joined during an index read waits for the full read below, never the small rows.
+            if (finalIndex && f.index !== true) continue;
+            f.onBoard(board);
+            if (heavy) await yieldToMain();
+        }
     } catch (err) {
-        for (const f of [...followers]) f.onError?.(err);
+        for (const f of [...followers]) {
+            if (readingIndex && f.index !== true) continue;
+            f.onError?.(err);
+        }
     } finally {
         inflight = false;
+        readingIndex = false;
         lastDone = Date.now();
         if (again) {
             again = false;
-            readAfterBurst();
+            if (forceNext) {
+                forceNext = false;
+                if (attentionLevel() === "away") stale = true;
+                else void read();
+            } else {
+                readAfterBurst();
+            }
         }
     }
 }
@@ -253,13 +356,19 @@ export function followBoard(follower: BoardFollower): () => void {
     if (!unsub) unsub = onMuxEvent(WpsEvent.WorkQueueChanged, readAfterBurst);
     if (!unwatch) unwatch = onAttention(onAttentionChange);
     setPoll();
-    if (latest) follower.onBoard(latest);
+    const full = follower.index !== true;
+    const needsFull = full && latestIsIndex;
+    if (latest && !needsFull) follower.onBoard(latest);
     if (latest && attentionLevel() === "away") {
         // Nobody can see it yet: what was read is handed over, and the next look reads again.
         stale = true;
-    } else if (!inflight && (!latest || Date.now() - lastDone >= MIN_GAP_MS)) {
+    } else if (!inflight && (needsFull || !latest || Date.now() - lastDone >= MIN_GAP_MS)) {
         // A read already running reaches this follower too.
         void readBoardNow();
+    } else if (full && inflight && readingIndex) {
+        // The index read in flight will skip this follower; read full right after it.
+        forceNext = true;
+        again = true;
     }
     return () => {
         followers.delete(follower);
@@ -289,6 +398,9 @@ export function resetBoardFollowing(): void {
     inflight = again = stale = false;
     lastDone = lastStart = burstStart = 0;
     latest = null;
+    latestIsIndex = false;
+    readingIndex = false;
+    forceNext = false;
     loadingOlder = false;
     setFinishedMore(false);
 }
