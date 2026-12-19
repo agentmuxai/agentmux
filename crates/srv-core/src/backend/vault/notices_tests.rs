@@ -69,6 +69,20 @@ fn a_burst_of_uses_of_one_entry_is_a_notice_and_the_same_uses_spread_out_are_not
 }
 
 #[test]
+fn a_burst_can_start_before_the_display_window_and_anchor_inside_it() {
+    let s = store();
+    let since = NOW - WINDOW_MS;
+    for i in 0..(BURST_USES - 1) as i64 {
+        used(&s, "old", "e0", since - 7_000 + i * 1_000, "host-a");
+    }
+    used(&s, "old", "e0", since, "host-a");
+
+    let notices = list(&s, NOW).unwrap();
+    let burst = notices.iter().find(|n| n.kind == BURST).unwrap();
+    assert_eq!((burst.at, burst.detail.as_str()), (since, "8"));
+}
+
+#[test]
 fn a_use_from_another_host_than_the_earlier_ones_is_a_notice_naming_it() {
     let s = store();
     used(&s, "old", "e0", NOW - WINDOW_MS - 10, "host-a");

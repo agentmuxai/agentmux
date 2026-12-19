@@ -18,7 +18,7 @@ use crate::backend::storage::store::Store;
 
 /// How far back notices are shown: a week.
 pub const WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// Uses of one entry by one agent that make a burst, and the time they happen in.
+/// Uses of one entry that make a burst, and the time they happen in.
 pub const BURST_USES: usize = 8;
 pub const BURST_MS: i64 = 10 * 60 * 1000;
 
@@ -41,7 +41,9 @@ pub struct Notice {
 /// The notices of the last week that the person has not said are fine, newest first.
 pub fn list(store: &Store, now: i64) -> Result<Vec<Notice>, String> {
     let since = now - WINDOW_MS;
-    let uses = store.vault_agent_use_lines(since).map_err(|e| e.to_string())?;
+    // Keep enough context before the display window for a burst whose anchor is
+    // inside the window to straddle its boundary.
+    let uses = store.vault_agent_use_lines(since - BURST_MS).map_err(|e| e.to_string())?;
     let earlier_hosts = store.vault_agent_use_hosts_before(since).map_err(|e| e.to_string())?;
     let mut out: Vec<Notice> = Vec::new();
     for first in store.vault_first_uses(since).map_err(|e| e.to_string())? {
@@ -60,7 +62,7 @@ pub fn list(store: &Store, now: i64) -> Result<Vec<Notice>, String> {
             let line = lines.iter().find(|line| line.at == at).expect("burst anchor comes from these lines");
             out.push(Notice { kind: BURST, agent: agent_of(&line.actor).to_string(), entry_id: entry_id.clone(), label: line.label.clone(), at, detail: n.to_string() });
         }
-        for (line, host) in new_hosts(lines.iter().copied(), hosts_before.remove(entry_id).unwrap_or_default()) {
+        for (line, host) in new_hosts(lines.iter().copied().filter(|line| line.at >= since), hosts_before.remove(entry_id).unwrap_or_default()) {
             out.push(Notice { kind: HOST, agent: agent_of(&line.actor).to_string(), entry_id: entry_id.clone(), label: line.label.clone(), at: line.at, detail: host });
         }
     }
