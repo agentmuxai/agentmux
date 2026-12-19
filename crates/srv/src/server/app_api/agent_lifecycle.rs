@@ -294,20 +294,15 @@ async fn detach(state: &AppState, req: &LifecycleRequest) -> Result<Value, Refus
     }))
 }
 
-/// `delete`: the agent definition goes, with its container storage. Only for the agent that made it, and only once it
-/// is stopped and shows no pane: a running agent is stopped first (`Agents stop`), which for another agent's
-/// agent is the person's call.
+/// `delete`: the agent definition goes, with its panes (visible or parked) and container storage. Only for the agent
+/// that made it, and only once it is stopped: a running agent is stopped first (`Agents stop`), which for another
+/// agent's agent is the person's call.
 async fn delete(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Result<Value, Refusal> {
     let blocking = state.clone();
     let named = req.agent.clone();
-    let (target, found) = tokio::task::spawn_blocking(move || {
-        let target = target_of(&blocking, &named)?;
-        let found = crate::server::app_api::agent_block::find_agent_block_by_uid(&blocking.mstore, &target.agent_id)
-            .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        Ok::<_, Refusal>((target, found))
-    })
-    .await
-    .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents delete: {e}")))??;
+    let target = tokio::task::spawn_blocking(move || target_of(&blocking, &named))
+        .await
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents delete: {e}")))??;
     if target.agent_id == actor.uid {
         return Err(refuse(StatusCode::CONFLICT, "SELF_DELETE: that is you; an agent cannot delete itself"));
     }
@@ -319,9 +314,6 @@ async fn delete(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Resu
     }
     if may_have_process(&target) {
         return Err(refuse(StatusCode::CONFLICT, format!("RUNNING: {} is not stopped; Agents stop it first, then delete it", target.name)));
-    }
-    if found.as_ref().is_some_and(|f| f.tab_id.is_some()) {
-        return Err(refuse(StatusCode::CONFLICT, format!("PANE_OPEN: {} has a pane open; close it first (Agents detach), then delete it", target.name)));
     }
     // Read before the definition goes: the folder is named by it.
     let kept = state.mstore.agent_def_get(&target.agent_id).ok().flatten().as_ref().and_then(kept_workspace);

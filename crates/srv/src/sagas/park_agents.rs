@@ -227,36 +227,64 @@ pub(crate) async fn reattach_window_agents(state: &AppState, workspace_id: &str,
     back
 }
 
-/// Delete every parked block of the agent `agent_id`, stopping its process first: deleting the agent
-/// is the one thing that deletes its block. A block is the agent's through `agent_of_block`, so
-/// deleting a template leaves the blocks of the agents launched from it. Returns how many went. A block that is shown in a tab is
-/// not touched, as before.
-pub(crate) async fn delete_parked_blocks_of(state: &AppState, agent_id: &str) -> usize {
-    let parked: Vec<String> = match state.mstore.get_all::<Block>() {
-        Ok(blocks) => blocks
-            .into_iter()
-            .filter(|b| {
-                obj::meta_get_bool(&b.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false)
-                    && agent_of_block(state, &b.oid, b).is_some_and(|i| i.id == agent_id)
-            })
-            .map(|b| b.oid)
-            .collect(),
-        Err(e) => {
-            tracing::warn!(agent_id, "delete agent: could not list its parked blocks: {e}");
-            return 0;
-        }
-    };
-    let mut deleted = 0;
-    for block_id in parked {
-        match super::delete_block::run(state, String::new(), block_id.clone()).await {
-            Ok(_) => deleted += 1,
-            Err(e) => tracing::warn!(agent_id, block_id = %block_id, "delete agent: its parked block stays: {e}"),
-        }
+/// Whether `block` belongs to the agent definition `agent_id`: a bound instance decides (a block launched from a
+/// template keeps the template's id in `agentId`), else the block's own `agentId`/`agent:id` matches.
+fn block_belongs_to(state: &AppState, block: &Block, agent_id: &str) -> bool {
+    if let Ok(Some(bound)) = state.mstore.instance_get_by_block_id(&block.oid) {
+        return bound.id == agent_id;
     }
-    deleted
+    ["agentId", "agent:id"].iter().any(|key| obj::meta_get_string(&block.meta, key, "") == agent_id)
 }
 
 /// `block_ids` without the parked ones: what the close still stops and deletes.
 pub(crate) fn not_parked(block_ids: &[String], parked: &[String]) -> Vec<String> {
     block_ids.iter().filter(|b| !parked.contains(b)).cloned().collect()
+}
+
+/// Drop `names` from the local reactive registry, the shared host registry and the cloud relay subscription. A name
+/// another live block still holds is kept (`drop_if_orphaned`). Call after the agent's blocks are gone.
+pub(crate) fn forget_agent_names(state: &AppState, names: &[String]) {
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    let sub = crate::muxbus::cloud_subscriber::get_global_subscriber();
+    for name in names {
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        crate::backend::reactive::registry::remove(&data_dir, name);
+        crate::backend::reactive::registry::remove_shared_from_env(name);
+        if let Some(sub) = sub {
+            sub.drop_if_orphaned(name, |n| state.reactive_handler.has_live_name(n));
+        }
+    }
+}
+
+/// Close and delete every block of the agent, in a tab or parked, and drop its registrations. The definition delete
+/// and instance delete both call this before deleting their row: a deleted agent leaves no card in any tab or window.
+pub(crate) async fn delete_blocks_of_agent(state: &AppState, agent_id: &str) -> Result<usize, String> {
+    let blocks = crate::server::app_api::agent_block::agent_blocks_by_uid(&state.mstore, agent_id)?;
+    let blocks: Vec<_> = blocks.into_iter().filter(|found| block_belongs_to(state, &found.block, agent_id)).collect();
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    let mut names: Vec<String> = Vec::new();
+    let mut deleted = 0;
+    for found in blocks {
+        let block_id = found.block.oid.clone();
+        let tab_id = {
+            let s = state.srv_state.lock().await;
+            s.blocks
+                .get(&block_id)
+                .map(|b| b.tab_id.clone())
+                .unwrap_or_else(|| found.tab_id.clone().unwrap_or_default())
+        };
+        names.extend(state.reactive_handler.names_for_block(&block_id));
+        match super::delete_block::run(state, tab_id, block_id.clone()).await {
+            Ok(_) => deleted += 1,
+            Err(e) => tracing::warn!(agent_id, block_id = %block_id, "delete agent: its block stays: {e}"),
+        }
+        names.extend(state.reactive_handler.unregister_block(&block_id));
+        crate::backend::reactive::registry::remove_for_block(&data_dir, &block_id, None);
+        crate::backend::reactive::registry::remove_shared_for_block_from_env(&block_id, None);
+    }
+    forget_agent_names(state, &names);
+    Ok(deleted)
 }

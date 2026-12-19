@@ -570,11 +570,16 @@ async function closeAgentPanes(row: RecentSessionRow): Promise<string[]> {
             [...sweep].map((blockId) =>
                 ObjectService.DeleteBlock(blockId).then(
                     () => null,
-                    () => blockId
+                    (e) => (blockAlreadyGone(e) ? null : blockId)
                 )
             )
         )
     ).filter((blockId): blockId is string => blockId !== null);
+}
+
+/** A block the delete just removed on the server is already closed, even if this renderer still had its slot. */
+function blockAlreadyGone(e: unknown): boolean {
+    return /block not found/i.test(e instanceof Error ? e.message : String(e));
 }
 
 // Failures are reported, not swallowed: the agent and its
