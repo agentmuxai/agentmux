@@ -46,14 +46,23 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     let attention_block = if request.block_id.is_empty() { attention_block.to_string() } else { request.block_id.clone() };
     let headline = notice(headline, uses::goes_ahead(&request));
     let answer = uses::uses().ask(request, wait);
-    let _waiting = Waiting::new(id, state.clone());
+    let mut waiting = Waiting::new(id, state.clone());
     super::vault_handlers::publish(state);
     let _asking = crate::backend::user_attention::Asking::start(&state.broker, &state.mstore, &attention_block, "vault", &headline);
-    let answer = match tokio::time::timeout(wait + GRACE, answer).await {
+    let mut answer_rx = answer;
+    let answer = match tokio::time::timeout(wait + GRACE, &mut answer_rx).await {
         Ok(Ok(a)) => Some(a),
         // The request was taken down without an answer: as a no.
         Ok(Err(_)) => Some(UseAnswer::of(uses::Decision::Deny)),
-        Err(_) => None,
+        Err(_) => {
+            waiting.keep_until_answer();
+            let state = state.clone();
+            tokio::spawn(async move {
+                let _ = answer_rx.await;
+                super::vault_handlers::publish(&state);
+            });
+            None
+        }
     };
     let mut ended = Ended::of(answer.as_ref());
     // The value was replaced by an agent while the person was being asked: the card did not say so, and silence does not

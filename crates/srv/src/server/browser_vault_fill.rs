@@ -168,16 +168,27 @@ fn record(state: &AppState, block_id: &str, target: &FillTarget, agent: &str, wh
 pub(super) struct Waiting {
     id: String,
     state: AppState,
+    keep_until_answer: bool,
 }
 
 impl Waiting {
     pub(super) fn new(id: String, state: AppState) -> Self {
-        Self { id, state }
+        Self { id, state, keep_until_answer: false }
+    }
+
+    /// Keep the card visible after the HTTP caller's wait ends. A detached
+    /// watcher owns the answer and removes the card when the person answers
+    /// or the request's own deadline resolves it.
+    pub(super) fn keep_until_answer(&mut self) {
+        self.keep_until_answer = true;
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
+        if self.keep_until_answer {
+            return;
+        }
         uses::uses().forget(&self.id);
         super::vault_handlers::publish(&self.state);
     }
