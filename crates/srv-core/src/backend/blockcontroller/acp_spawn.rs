@@ -1153,21 +1153,7 @@ fn flush_held_prompt(
         Ok(reservation) => reservation,
         Err(error) => {
             tracing::warn!(block_id = %block_id, error = %error, "[acp] queued prompt blocked by Vertex spend guardrail");
-            let message = format!("Vertex billing guardrail blocked the queued prompt: {error}");
-            let response = serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": 0,
-                "error": { "code": -32000, "message": message },
-            });
-            let output = format!("{response}\n");
-            super::super::shell::handle_append_block_file(
-                broker,
-                block_id,
-                ACP_OUTPUT_SUBJECT,
-                output.as_bytes(),
-                filestore,
-                global_output_zone,
-            );
+            publish_vertex_guardrail_refusal(block_id, broker, filestore, global_output_zone, &error);
             inner.pending_prompt = Some(prompt);
             return;
         }
@@ -1238,6 +1224,32 @@ fn flush_held_prompt(
             crate::backend::agy_vertex::spend::release_prompt(reservation);
         }
     }
+}
+
+fn publish_vertex_guardrail_refusal(
+    block_id: &str,
+    broker: Option<&Arc<mps::Broker>>,
+    filestore: Option<&Arc<FileStore>>,
+    global_output_zone: Option<&str>,
+    error: &str,
+) {
+    let response = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "error": {
+            "code": -32000,
+            "message": format!("Vertex billing guardrail blocked the queued prompt: {error}"),
+        },
+    });
+    let output = format!("{response}\n");
+    super::super::shell::handle_append_block_file(
+        broker,
+        block_id,
+        ACP_OUTPUT_SUBJECT,
+        output.as_bytes(),
+        filestore,
+        global_output_zone,
+    );
 }
 
 /// Put a held local→hosted model choice on the pane (`MODEL_CHOICE_META_KEY`, for its two-button panel), or clear it.
