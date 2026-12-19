@@ -16,6 +16,10 @@ use crate::backend::vault::uses::{self, Ended, UseAnswer, UseRequest};
 use super::browser_vault_fill::Waiting;
 use super::AppState;
 
+/// How long past its own wait a caller waits, so srv's decision on silence
+/// always reaches it first.
+const GRACE: Duration = Duration::from_secs(5);
+
 /// The Activity action of a use that nobody answered and that went ahead.
 const ASKED: &str = "asked to use it";
 
@@ -58,7 +62,7 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     let mut waiting = Waiting::new(id, state.clone());
     super::vault_handlers::publish(state);
     let _asking = crate::backend::user_attention::Asking::start(&state.broker, &state.mstore, &attention_block, "vault", &headline);
-    let answer = match wait_for_answer(answer, wait).await {
+    let answer = match wait_for_answer(answer, wait + GRACE).await {
         AnswerWait::Answer(Some(a)) => Some(a),
         // The request was taken down without an answer: as a no.
         AnswerWait::Answer(None) => Some(UseAnswer::of(uses::Decision::Deny)),
@@ -68,12 +72,32 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
             let identity_store = state.identity_store.clone();
             let was_unseen = was_unseen;
             let late_entry = entry.clone();
+            let late_label = label.clone();
+            let late_agent = agent.clone();
+            let late_target = target.clone();
             tokio::spawn(async move {
                 if let Ok(answer) = answer_rx.await {
                     let replaced_meanwhile = !was_unseen && agent_set::is_unseen(&identity_store, &late_entry);
                     if matches!(answer.decision, uses::Decision::Once | uses::Decision::Always) && !replaced_meanwhile {
                         agent_set::clear(&identity_store, &late_entry);
                     }
+                    let outcome = match answer.decision {
+                        uses::Decision::Once => "approved after caller timed out; use not performed",
+                        uses::Decision::Always => "always approved after caller timed out; use not performed",
+                        uses::Decision::Deny => "denied after caller timed out",
+                    };
+                    crate::backend::vault::record_line(
+                        &identity_store,
+                        crate::backend::vault::Line {
+                            entry_id: &late_entry,
+                            label: &late_label,
+                            actor: &late_agent,
+                            action: "answered a request after caller timed out",
+                            target: &late_target,
+                            outcome,
+                            reason: "",
+                        },
+                    );
                 }
                 super::vault_handlers::publish(&state);
             });
