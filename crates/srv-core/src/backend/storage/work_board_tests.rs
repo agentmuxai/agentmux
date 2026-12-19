@@ -644,6 +644,50 @@ fn a_task_whose_holder_stopped_with_its_pull_request_open_goes_to_review_with_th
 }
 
 #[test]
+fn a_lease_expired_task_can_be_completed_by_its_last_holder() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("w", 1_000)).unwrap();
+    let c = s.work_queue_claim(&claim_filter("a1", ""), 1_000, 1_000).unwrap().unwrap();
+    assert_eq!(s.work_queue_reap(2_000).unwrap(), (1, 0));
+
+    assert!(s.work_queue_complete("w", "a2", "", c.attempts, "not yours", 3_000).unwrap().is_none());
+    assert!(s.work_queue_complete("w", "a1", "", c.attempts, "done", 3_000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("w").unwrap().unwrap().state, work_state::DONE);
+}
+
+#[test]
+fn a_lease_expired_failed_task_can_be_reclaimed_by_its_last_holder() {
+    let (s, _d) = store();
+    let mut once = item("w", 1_000);
+    once.max_attempts = 1;
+    s.work_queue_enqueue(&once).unwrap();
+    let c = s.work_queue_claim(&claim_filter("a1", ""), 1_000, 1_000).unwrap().unwrap();
+    assert_eq!(s.work_queue_reap(2_000).unwrap(), (0, 1), "the only attempt expired");
+
+    assert!(s.work_claim_one("w", &claim_filter("a2", ""), 3_000, 60_000).unwrap().is_none(), "someone else cannot reclaim it");
+    let (again, from) = s
+        .work_claim_one("w", &claim_filter("a1", ""), 3_000, 60_000)
+        .unwrap()
+        .expect("the last holder re-claims");
+    assert_eq!((from.as_str(), again.state.as_str()), (work_state::FAILED, work_state::CLAIMED));
+    assert_eq!(again.attempts, c.attempts + 1, "a new attempt fences the expired claim");
+    assert_eq!(again.max_attempts, c.attempts + 1, "the claim got the attempt it needed");
+    assert!(s.work_queue_complete("w", "a1", "", again.attempts, "done", 4_000).unwrap().is_some());
+}
+
+#[test]
+fn a_new_claim_after_expiry_ends_the_last_holders_right_to_finish() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("w", 1_000)).unwrap();
+    let first = s.work_queue_claim(&claim_filter("a1", ""), 1_000, 1_000).unwrap().unwrap();
+    assert_eq!(s.work_queue_reap(2_000).unwrap(), (1, 0));
+    let second = s.work_queue_claim(&claim_filter("a2", ""), 3_000, 60_000).unwrap().unwrap();
+
+    assert!(s.work_queue_complete("w", "a1", "", first.attempts, "stale", 4_000).unwrap().is_none());
+    assert!(s.work_queue_complete("w", "a2", "", second.attempts, "done", 4_000).unwrap().is_some());
+}
+
+#[test]
 fn a_lease_expired_review_task_can_be_completed_or_reclaimed_by_its_last_holder() {
     let (s, _d) = store();
     claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/7");

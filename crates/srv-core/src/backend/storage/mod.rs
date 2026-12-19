@@ -131,6 +131,7 @@ pub mod work_waste;
 pub mod work_pr_match;
 pub mod work_prs;
 pub mod work_queue;
+mod work_queue_holder;
 mod work_queue_review;
 pub mod work_schema;
 

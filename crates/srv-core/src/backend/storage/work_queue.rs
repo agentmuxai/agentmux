@@ -34,6 +34,7 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use super::store::Store;
+use super::work_queue_holder::{holder_or_expired_update, holder_update};
 use super::StoreError;
 
 /// The note on a task whose last lease expired after a pull request of it merged: held, not failed.
@@ -184,57 +185,6 @@ pub enum HolderMatch {
     /// The row's `claimed_by` is the request's name: the row or the caller
     /// has no UID, as before M4c-2.
     Name,
-}
-
-/// The holder predicates, tried in order. When the row's `claimed_by_uid`
-/// and the caller's UID (`?6`) are both known, only the UID decides — a name
-/// two agents share no longer lets either drive the other's item. Otherwise
-/// the name (`?2`) decides, as it always has: a tokenless holder keeps
-/// working. Each is its own conditional UPDATE, so each is a complete
-/// authorization on its own; the second runs only when the first matched
-/// nothing.
-pub(super) const HOLDER_BY_UID: &str = "(claimed_by_uid <> '' AND claimed_by_uid = ?6)";
-pub(super) const HOLDER_BY_NAME: &str = "((claimed_by_uid = '' OR ?6 = '') AND claimed_by = ?2)";
-/// The holder a lease expiry left behind: only that agent may finish or re-claim until someone else claims.
-pub(super) const EXPIRED_BY_UID: &str = "(expired_holder_uid <> '' AND expired_holder_uid = ?6)";
-pub(super) const EXPIRED_BY_NAME: &str = "((expired_holder_uid = '' OR ?6 = '') AND expired_holder <> '' AND expired_holder = ?2)";
-
-/// Run a holder-only UPDATE (`sql` renders it around a holder predicate)
-/// with the UID predicate, then the name one. Every holder statement binds
-/// `?1` id, `?2` the request's name, `?3` the fence and `?6` the caller's UID
-/// (`''` when Unattributed).
-pub(super) fn holder_update(
-    conn: &rusqlite::Connection,
-    sql: impl Fn(&str) -> String,
-    params: &[&dyn rusqlite::ToSql],
-) -> Result<Option<HolderMatch>, StoreError> {
-    for (holder, how) in [
-        (HOLDER_BY_UID, HolderMatch::Uid),
-        (HOLDER_BY_NAME, HolderMatch::Name),
-    ] {
-        if conn.execute(&sql(holder), params)? > 0 {
-            return Ok(Some(how));
-        }
-    }
-    Ok(None)
-}
-
-/// Run a holder-or-last-expired-holder UPDATE: the SQL receives `(holder, expired)` predicates.
-/// The expired predicate matches only when its own state list allows a lease-expired task.
-pub(super) fn holder_or_expired_update(
-    conn: &rusqlite::Connection,
-    sql: impl Fn(&str, &str) -> String,
-    params: &[&dyn rusqlite::ToSql],
-) -> Result<Option<HolderMatch>, StoreError> {
-    for (holder, expired, how) in [
-        (HOLDER_BY_UID, EXPIRED_BY_UID, HolderMatch::Uid),
-        (HOLDER_BY_NAME, EXPIRED_BY_NAME, HolderMatch::Name),
-    ] {
-        if conn.execute(&sql(holder, expired), params)? > 0 {
-            return Ok(Some(how));
-        }
-    }
-    Ok(None)
 }
 
 pub(super) const COLS: &str = "id, title, payload, kind, target_agent, target_group, priority, state, \
@@ -1339,52 +1289,6 @@ mod tests {
         assert_eq!(back.claimed_by, "");
         assert_eq!(back.attempts, 1, "the dead attempt is still counted");
         assert!(s.work_queue_claim(&any("someone-else"), 7_000, 60_000).unwrap().is_some());
-    }
-
-    /// A holder whose lease ran out can still complete its own task while nobody else has claimed it since,
-    /// with the attempt number of that expired claim.
-    #[test]
-    fn a_lease_expired_task_can_be_completed_by_its_last_holder() {
-        let (s, _d) = store();
-        s.work_queue_enqueue(&item("w", "expired")).unwrap();
-        let c = s.work_queue_claim(&any("a1"), 1_000, 1_000).unwrap().unwrap();
-        assert_eq!(s.work_queue_reap(2_000).unwrap(), (1, 0));
-
-        assert!(s.work_queue_complete("w", "a2", "", c.attempts, "not yours", 3_000).unwrap().is_none());
-        assert!(s.work_queue_complete("w", "a1", "", c.attempts, "done", 3_000).unwrap().is_some());
-        assert_eq!(s.work_queue_get("w").unwrap().unwrap().state, work_state::DONE);
-    }
-
-    /// A lease-expired task parked failed by its last attempt can still be re-claimed by that same agent,
-    /// with a new attempt number.
-    #[test]
-    fn a_lease_expired_failed_task_can_be_reclaimed_by_its_last_holder() {
-        let (s, _d) = store();
-        let mut once = item("w", "one attempt");
-        once.max_attempts = 1;
-        s.work_queue_enqueue(&once).unwrap();
-        let c = s.work_queue_claim(&any("a1"), 1_000, 1_000).unwrap().unwrap();
-        assert_eq!(s.work_queue_reap(2_000).unwrap(), (0, 1), "the only attempt expired");
-
-        assert!(s.work_claim_expired("w", &any("a2"), 3_000, 60_000).unwrap().is_none(), "someone else cannot reclaim it");
-        let (again, from) = s.work_claim_expired("w", &any("a1"), 3_000, 60_000).unwrap().expect("the last holder re-claims");
-        assert_eq!((from.as_str(), again.state.as_str()), (work_state::FAILED, work_state::CLAIMED));
-        assert_eq!(again.attempts, c.attempts + 1, "a new attempt fences the expired claim");
-        assert_eq!(again.max_attempts, c.attempts + 1, "the claim got the attempt it needed");
-        assert!(s.work_queue_complete("w", "a1", "", again.attempts, "done", 4_000).unwrap().is_some());
-    }
-
-    /// A claim by anyone else after the expiry ends the old holder's right to finish it.
-    #[test]
-    fn a_new_claim_after_expiry_ends_the_last_holders_right_to_finish() {
-        let (s, _d) = store();
-        s.work_queue_enqueue(&item("w", "taken again")).unwrap();
-        let first = s.work_queue_claim(&any("a1"), 1_000, 1_000).unwrap().unwrap();
-        assert_eq!(s.work_queue_reap(2_000).unwrap(), (1, 0));
-        let second = s.work_queue_claim(&any("a2"), 3_000, 60_000).unwrap().unwrap();
-
-        assert!(s.work_queue_complete("w", "a1", "", first.attempts, "stale", 4_000).unwrap().is_none());
-        assert!(s.work_queue_complete("w", "a2", "", second.attempts, "done", 4_000).unwrap().is_some());
     }
 
     /// A poison item that crashes every taker must eventually stop cycling.

@@ -26,7 +26,8 @@ use serde::{Deserialize, Serialize};
 
 use super::store::Store;
 use super::work_deps::{attach_after, AfterTask, WAITS_ON_UNFINISHED};
-use super::work_queue::{holder_or_expired_update, holder_update, row_to_item, work_state, ClaimFilter, HolderMatch, WorkItem, COLS};
+use super::work_queue::{row_to_item, work_state, ClaimFilter, HolderMatch, WorkItem, COLS};
+use super::work_queue_holder::{holder_or_expired_update, holder_update};
 use super::work_boards::{
     alloc_num, attach_boards, default_board_id, now_ms_clock, number_unboarded, parse_ref, resolve, BoardError,
 };
