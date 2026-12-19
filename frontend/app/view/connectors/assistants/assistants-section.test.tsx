@@ -5,6 +5,7 @@
 /** Connectors, Assistants: the rows, the confirm panel, the scope switches and the person's consent to widen. */
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AssistantList } from "@/types/rpc/AssistantList";
@@ -286,15 +287,17 @@ describe("the section", () => {
         });
         render(() => <AssistantsSection visible={() => true} />);
         const tasksWhen = clockOf(Math.floor(1_797_000_000_000 / 1000));
-        expect(await screen.findByText(`Tasks: 1 reads, 0 changes; last ${tasksWhen}`)).toBeTruthy();
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${tasksWhen}`)).toBeTruthy();
         expect(screen.queryByText(/newest 200/)).toBeNull();
-        expect(screen.getByText(`Memory: 1 reads, 0 changes; last ${clockOf(Math.floor(1_799_000_000_000 / 1000))}`)).toBeTruthy();
-        expect(screen.getByText(`Message: 0 reads, 1 changes; last ${clockOf(Math.floor(1_798_000_000_000 / 1000))}`)).toBeTruthy();
+        expect(screen.getByText(`Memory: 1 read, 0 changes; last ${clockOf(Math.floor(1_799_000_000_000 / 1000))}`)).toBeTruthy();
+        expect(screen.getByText(`Message: 0 reads, 1 change; last ${clockOf(Math.floor(1_798_000_000_000 / 1000))}`)).toBeTruthy();
         expect(screen.queryByText("brief.md")).toBeNull();
         expect(screen.queryByText("14995")).toBeNull();
         expect(activity).toHaveBeenCalledTimes(1);
         fireEvent.click(screen.getByRole("button", { name: "Activity" }));
-        await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
+        // Opening Activity shares the tally's read: the same list is not fetched a second time.
+        await waitFor(() => expect(screen.getByText("brief.md")).toBeTruthy());
+        expect(activity).toHaveBeenCalledTimes(1);
         expect(activity).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456" });
         expect(await screen.findByText("Refused")).toBeTruthy();
         const link = screen.getByRole("link", { name: "Open task 14995" });
@@ -325,6 +328,34 @@ describe("the section", () => {
         const when = clockOf(Math.floor(1_800_000_000_000 / 1000));
         expect(await screen.findByText(`Tasks: 100 reads, 100 changes in the newest 200 calls; last ${when}`)).toBeTruthy();
         expect(screen.queryByText("14995")).toBeNull();
+    });
+
+    it("reads the tally again when the section is shown again", async () => {
+        const [shown, setShown] = createSignal(true);
+        const at = (s: number) => ({ at: s * 1000, tool: "Tasks", action: "list", object: "", ok: true });
+        activity
+            .mockResolvedValueOnce({ calls: [at(1_797_000_000)] })
+            .mockResolvedValue({ calls: [at(1_798_000_000), at(1_797_000_000)] });
+        render(() => <AssistantsSection visible={shown} />);
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+        expect(activity).toHaveBeenCalledTimes(1);
+        setShown(false);
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(1));
+        setShown(true);
+        expect(await screen.findByText(`Tasks: 2 reads, 0 changes; last ${clockOf(1_798_000_000)}`)).toBeTruthy();
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
+    });
+
+    it("reads the tally again when Refresh is pressed", async () => {
+        const read = { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "", ok: true };
+        const change = { at: 1_798_000_000_000, tool: "Tasks", action: "claim", object: "", ok: true };
+        activity.mockResolvedValueOnce({ calls: [read] }).mockResolvedValue({ calls: [change, read] });
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+        expect(activity).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText(`Tasks: 1 read, 1 change; last ${clockOf(1_798_000_000)}`)).toBeTruthy();
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
     });
 
     it("says when a connection has made no calls, and shows the reason a read failed", async () => {

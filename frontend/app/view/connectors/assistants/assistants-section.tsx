@@ -125,7 +125,7 @@ function CloudPause(props: { row: AssistantRow }): JSX.Element {
     );
 }
 
-function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
+function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => boolean }): JSX.Element {
     const [scopesOpen, setScopesOpen] = createSignal(false);
     const [activityOpen, setActivityOpen] = createSignal(false);
     const [ending, setEnding] = createSignal(false);
@@ -149,7 +149,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
             <Show when={props.row.leader}>
                 <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
             </Show>
-            <AssistantTally id={props.row.id} />
+            <AssistantTally id={props.row.id} visible={props.visible} epoch={props.m.refreshEpoch} />
             <Show when={props.row.paused_for === "abuse"}>
                 <CloudPause row={props.row} />
             </Show>
@@ -274,7 +274,7 @@ export function AssistantsSection(props: { visible: () => boolean }): JSX.Elemen
                                     fallback={<EmptyState title={t("connectors.assistants.empty.title")}>{t("connectors.assistants.empty.body")}</EmptyState>}
                                 >
                                     <ul class="assistants-list">
-                                        <For each={rows()}>{(row) => <Row row={row} m={m} />}</For>
+                                        <For each={rows()}>{(row) => <Row row={row} m={m} visible={props.visible} />}</For>
                                     </ul>
                                 </Show>
                                 <Show when={connecting() === null}>

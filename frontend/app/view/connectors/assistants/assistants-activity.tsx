@@ -3,10 +3,12 @@
 //
 // Activity on one assistant's row (docs/specs/SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md, 2A step 6 and D8). The
 // last calls that connection made, newest first, with no content. A Tasks call that names a task opens it on the Kanban.
-// The row counts them per tool when it is shown. The full list is read when the person opens Activity.
-// reactive-coverage: one-shot the calls are read when the row is shown and again when Activity opens; nothing announces a new call
+// The row counts them per tool when it is shown, and again when the section is shown again or Refresh is pressed; that
+// one read is also the Activity panel's, so opening Activity does not read the same list a second time.
+// reactive-coverage: one-shot the calls are read when the row is shown, shared with Activity, and again when the section
+// is shown again or Refresh is pressed; nothing announces a new call
 
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 
 import { EmptyState, FilterInput, Notice, Pill } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -31,6 +33,29 @@ const READ_ACTIONS = new Set(["list", "get", "read", "inbox"]);
 
 /** The activity command returns at most this many calls, newest first. A full list can hide older ones. */
 export const ACTIVITY_WINDOW = 200;
+
+/** The read in flight (or just answered) for one connection, shared by its row's tally and its Activity panel:
+ *  opening Activity does not fetch the same list again. A failed read is forgotten at once, so the next ask tries
+ *  again. The tally forgets its entry when its row leaves, so a row shown later reads afresh. */
+const activityReads = new Map<string, Promise<AssistantCall[]>>();
+
+/** The calls of one connection, read once and shared until the tally forgets them or a reload is asked for. */
+export function assistantActivity(id: string): Promise<AssistantCall[]> {
+    let read = activityReads.get(id);
+    if (read == null) {
+        read = RpcApi.AssistantActivityCommand(TabRpcClient, { id }).then((got) => got.calls);
+        activityReads.set(id, read);
+        read.catch(() => {
+            if (activityReads.get(id) === read) activityReads.delete(id);
+        });
+    }
+    return read;
+}
+
+/** Forget a connection's shared read, so the next ask fetches it again. */
+function reloadAssistantActivity(id: string): void {
+    activityReads.delete(id);
+}
 
 /** Reads and changes of one tool, and the time of its newest call that succeeded. */
 export type ToolTally = { tool: string; reads: number; changes: number; at: number };
@@ -107,9 +132,9 @@ export function AssistantActivity(props: { id: string; board: string }): JSX.Ele
         onCleanup(() => {
             gone = true;
         });
-        void RpcApi.AssistantActivityCommand(TabRpcClient, { id: props.id })
-            .then((got) => {
-                if (!gone) setCalls(got.calls);
+        void assistantActivity(props.id)
+            .then((calls) => {
+                if (!gone) setCalls(calls);
             })
             .catch((e: unknown) => {
                 if (!gone) setError(plainError(e));
@@ -142,34 +167,61 @@ export function AssistantActivity(props: { id: string; board: string }): JSX.Ele
     );
 }
 
-/** Reads and changes per tool, with no object and no content. A refused call is left out, and a failed read shows nothing here. */
-export function AssistantTally(props: { id: string }): JSX.Element {
+/**
+ * Reads and changes per tool, with no object and no content. A refused call is left out, and a failed read shows
+ * nothing here. Read when the row is shown, again when the section is shown again or Refresh is pressed (the model's
+ * `epoch`), and shared with the Activity panel; nothing announces a new call.
+ */
+export function AssistantTally(props: { id: string; visible: Accessor<boolean>; epoch: Accessor<number> }): JSX.Element {
     const [lines, setLines] = createSignal<ToolTally[]>([]);
     const [capped, setCapped] = createSignal(false);
-    onMount(() => {
-        let gone = false;
-        onCleanup(() => {
-            gone = true;
-        });
-        // reactive-coverage: one-shot the tally is read when the row is shown and again the next time the row is shown; nothing announces a new call
-        void RpcApi.AssistantActivityCommand(TabRpcClient, { id: props.id })
-            .then((got) => {
-                if (gone) return;
-                setCapped(got.calls.length >= ACTIVITY_WINDOW);
-                setLines(callTallies(got.calls));
+    let gone = false;
+    let readNo = 0;
+    onCleanup(() => {
+        gone = true;
+        // The row is leaving: its shared read goes with it, so a row for this connection shown later reads afresh.
+        reloadAssistantActivity(props.id);
+    });
+    // reactive-coverage: one-shot the tally is read when the row is shown, shared with Activity, and again when the
+    // section is shown again or Refresh is pressed; nothing announces a new call
+    const load = (fresh: boolean) => {
+        if (fresh) reloadAssistantActivity(props.id);
+        const mine = ++readNo;
+        void assistantActivity(props.id)
+            .then((calls) => {
+                if (gone || mine !== readNo) return;
+                setCapped(calls.length >= ACTIVITY_WINDOW);
+                setLines(callTallies(calls));
             })
             .catch(() => {
-                if (!gone) setLines([]);
+                if (!gone && mine === readNo) setLines([]);
             });
-    });
+    };
+    onMount(() => load(false));
+    createEffect(
+        on(
+            () => props.visible(),
+            (shown) => {
+                if (shown) load(true);
+            },
+            { defer: true }
+        )
+    );
+    createEffect(
+        on(
+            () => props.epoch(),
+            () => load(true),
+            { defer: true }
+        )
+    );
     return (
         <For each={lines()}>
             {(line) => (
                 <p class="assistants-note">
                     {t(capped() ? "connectors.assistants.tally.capped" : "connectors.assistants.tally", {
                         tool: line.tool,
-                        reads: String(line.reads),
-                        changes: String(line.changes),
+                        reads: t("connectors.assistants.tallyReads", { count: line.reads }),
+                        changes: t("connectors.assistants.tallyChanges", { count: line.changes }),
                         n: String(ACTIVITY_WINDOW),
                         when: clockOf(Math.floor(line.at / 1000)),
                     })}

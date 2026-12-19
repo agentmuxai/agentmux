@@ -95,6 +95,8 @@ export interface AssistantsModel {
     error: Accessor<string>;
     /** The connection being changed now, or empty. */
     busy: Accessor<string>;
+    /** Bump when the person presses Refresh, so what hangs off a row (the tally) reads again too. Timer and shown-again reads do not bump it. */
+    refreshEpoch: Accessor<number>;
     refresh: () => Promise<void>;
     /** Each change answers whether it was made; when it was not, `error()` says why and stays until the next change. */
     pause: (id: string) => Promise<boolean>;
@@ -116,6 +118,7 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
     const [shown, setShown] = createStore<{ list: AssistantList | null }>({ list: null });
     const [error, setError] = createSignal("");
     const [busy, setBusy] = createSignal("");
+    const [refreshEpoch, setRefreshEpoch] = createSignal(0);
 
     const read = async (wake: boolean) => {
         try {
@@ -156,7 +159,11 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
         list: () => shown.list,
         error,
         busy,
-        refresh: () => read(true),
+        refreshEpoch,
+        refresh: () => {
+            setRefreshEpoch((n) => n + 1);
+            return read(true);
+        },
         pause: act("pause"),
         resume: act("resume"),
         revoke: act("revoke"),
