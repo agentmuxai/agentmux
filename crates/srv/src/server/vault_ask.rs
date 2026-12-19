@@ -192,7 +192,10 @@ mod tests {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let waiting = wait_for_answer(rx, Duration::from_secs(30));
         tokio::pin!(waiting);
-        tokio::task::yield_now().await;
+        tokio::select! {
+            _ = &mut waiting => panic!("the approval wait should not finish before its deadline"),
+            _ = tokio::task::yield_now() => {}
+        }
         tokio::time::advance(Duration::from_secs(30)).await;
         let AnswerWait::StillWaiting(rx) = waiting.await else {
             panic!("the approval should remain answerable after the caller wait");
