@@ -263,3 +263,46 @@ async fn an_offer_the_destination_refuses_leaves_a_refused_row_and_any_other_ans
     refused_row(&state, "operator", "Roamer", "move-trail-3", "lan-b", &RemoteOpResult::failed("no route"));
     assert!(trail(&state, "move-trail-3").is_empty());
 }
+
+#[tokio::test]
+async fn a_dry_run_history_note_counts_the_reserve_and_memory_files_against_the_ceiling() {
+    use crate::backend::agent_archive::build::HISTORY_RESERVE_BYTES;
+    use crate::backend::agent_archive::Limits;
+    use crate::backend::agent_session::OUTPUT_FILE;
+    use crate::backend::storage::filestore::{FileMeta, FileOpts, FileStore};
+
+    let (mut state, _keep) = seated_state();
+    state.global_transcript_store = Some(Arc::new(FileStore::open_in_memory().unwrap()));
+    let gfs = state.global_transcript_store.clone().unwrap();
+    let worker = agent(&state, "History-worker");
+    let zone = format!("agent:{}:current", worker.id);
+    gfs.make_file(&zone, OUTPUT_FILE, FileMeta::default(), FileOpts::default()).unwrap();
+    gfs.write_file(&zone, OUTPUT_FILE, &vec![b'x'; 3 << 20]).unwrap();
+
+    // With a ceiling of the 64 MiB reserve plus 2 MiB, the 3 MiB conversation does not all fit even though it is
+    // well under the nominal ceiling.
+    let limits = Limits { max_total_bytes: HISTORY_RESERVE_BYTES + (2 << 20), ..Limits::default() };
+    let note = history_facts_with_limits(&state, &worker, limits)["note"].as_str().unwrap().to_string();
+    assert!(note.contains("room for about 2 MiB") && note.contains("newest part would be carried"), "{note}");
+    assert!(!note.contains("all of it would be carried"), "{note}");
+
+    // Memory files are written before history and count against the same room: with 4 MiB of ceiling and 2 MiB of
+    // memory, the 3 MiB conversation has only about 2 MiB of room left.
+    let body = "m".repeat(2 << 20);
+    state.id_store.agent_native_memory_upsert(&worker.id, "notes.md", &body, None, "", (2 << 20) as i64, 1).unwrap();
+    let limits = Limits { max_total_bytes: HISTORY_RESERVE_BYTES + (4 << 20), ..Limits::default() };
+    let note = history_facts_with_limits(&state, &worker, limits)["note"].as_str().unwrap().to_string();
+    assert!(note.contains("room for about 2 MiB") && note.contains("newest part would be carried"), "{note}");
+    assert!(!note.contains("all of it would be carried"), "{note}");
+
+    // The builder writes the mirrored content, not the original on-disk size: a large recorded file size does not
+    // shrink the room when the content itself is small.
+    let other = agent(&state, "History-worker-2");
+    let zone = format!("agent:{}:current", other.id);
+    gfs.make_file(&zone, OUTPUT_FILE, FileMeta::default(), FileOpts::default()).unwrap();
+    gfs.write_file(&zone, OUTPUT_FILE, &vec![b'y'; 3 << 20]).unwrap();
+    state.id_store.agent_native_memory_upsert(&other.id, "huge.md", "small", None, "", (2 << 30) as i64, 1).unwrap();
+    let limits = Limits { max_total_bytes: HISTORY_RESERVE_BYTES + (4 << 20), ..Limits::default() };
+    let note = history_facts_with_limits(&state, &other, limits)["note"].as_str().unwrap().to_string();
+    assert!(note.contains("all of it would be carried"), "{note}");
+}
