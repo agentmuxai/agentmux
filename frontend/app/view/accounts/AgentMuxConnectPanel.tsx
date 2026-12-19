@@ -376,28 +376,30 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                                     />
                                 </div>
                             </Show>
-                            <MuxBusSignInChoices
-                                identityProviders={muxbus.identityProviders()}
-                                loading={muxbus.loading()}
-                                label={t("signin.connectWithAgentMux")}
-                                cancelLabel={t("signin.connectingCancel")}
-                                onSignIn={(provider) => void muxbus.connect(provider)}
-                                onCancel={() => void muxbus.cancel()}
-                            />
-                            <Show when={muxbus.signInUrl()}>
-                                {(url) => (
-                                    <div class="oauth-byo-note">
-                                        <a href={url()} target="_blank" rel="noopener noreferrer">
-                                            {t("signin.openPage")}
-                                        </a>
-                                        <CopyButton
-                                            title={t("signin.copyLink")}
-                                            onClick={async () => {
-                                                await getApi().writeClipboardText(url());
-                                            }}
-                                        />
-                                    </div>
-                                )}
+                            <Show when={muxbus.status()?.loginState !== OTHER_GATEWAY_STATE}>
+                                <MuxBusSignInChoices
+                                    identityProviders={muxbus.identityProviders()}
+                                    loading={muxbus.loading()}
+                                    label={t("signin.connectWithAgentMux")}
+                                    cancelLabel={t("signin.connectingCancel")}
+                                    onSignIn={(provider) => void muxbus.connect(provider)}
+                                    onCancel={() => void muxbus.cancel()}
+                                />
+                                <Show when={muxbus.signInUrl()}>
+                                    {(url) => (
+                                        <div class="oauth-byo-note">
+                                            <a href={url()} target="_blank" rel="noopener noreferrer">
+                                                {t("signin.openPage")}
+                                            </a>
+                                            <CopyButton
+                                                title={t("signin.copyLink")}
+                                                onClick={async () => {
+                                                    await getApi().writeClipboardText(url());
+                                                }}
+                                            />
+                                        </div>
+                                    )}
+                                </Show>
                             </Show>
                         </>
                     }
