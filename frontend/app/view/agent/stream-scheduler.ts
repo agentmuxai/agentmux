@@ -22,12 +22,12 @@
  *    about 30 Hz) and "hidden" (a pane whose tab is not shown: due
  *    HIDDEN_DELAY_MS after its request, at most one of them a frame, and always
  *    after the visible ones). A pane that gives no rate is "full", as before.
- *  - A frame never flushes more than MAX_PANES_PER_FRAME_IDLE panes, and stops
- *    adding panes once the flushes it has run took FRAME_BUDGET_MS (it always
- *    runs at least one). Before this, a frame with nobody typing flushed every
- *    pane that had asked, so 4 to 8 streaming panes put 4 to 8 layouts in one
- *    50 to 90 ms frame. Nothing is dropped: a pane that waits accumulates more
- *    tokens into its next flush.
+ *  - A frame flushes at most one pane. This is the shared render budget: a
+ *    stream flush invalidates that pane's transcript and can trigger the
+ *    browser's style/layout pass, so a script-only time budget cannot safely
+ *    admit a second pane. Before this, a frame with nobody typing flushed
+ *    three panes, putting several layouts in one frame. Nothing is dropped: a
+ *    pane that waits accumulates more tokens into its next flush.
  *  - User input within INPUT_WINDOW_MS (a key, pointer, wheel or text input
  *    anywhere in the page): ONE pane flushes per frame, oldest request first,
  *    so each frame's work is one pane's worth and input is handled between
@@ -37,9 +37,7 @@
  *    and the text streams at 30 Hz, which the eye does not tell from 60.
  *  - Input already queued when a frame starts (`navigator.scheduling.isInputPending`, where the browser has it)
  *    is handled first: that frame's flushes wait for the next one, unless the oldest has waited STARVATION_MS.
- *  - Starvation: while the oldest due request has waited STARVATION_MS, the
- *    interacting budget is MAX_PANES_PER_FRAME_WHILE_INTERACTING (2) instead of
- *    one; and a request that has waited MAX_WAIT_MS goes first whatever its
+ *  - Starvation: a request that has waited MAX_WAIT_MS goes first whatever its
  *    rate, so a busy "full" pane cannot starve a background or hidden one.
  *  - A page that is not being drawn (`document.hidden`: a minimized window)
  *    runs no animation frames, so a timer flushes the oldest pane every
@@ -58,14 +56,13 @@ export type FlushRate = "full" | "background" | "hidden";
 
 /** A user input within this long means "the user is interacting now". */
 export const INPUT_WINDOW_MS = 150;
-/** Once the oldest waiting pane has waited this long, the per-frame budget
- *  while interacting rises from one pane to MAX_PANES_PER_FRAME_WHILE_INTERACTING. */
+/** Retained as a named policy limit for callers and lab reporting. */
 export const STARVATION_MS = 100;
 /** Hard cap on panes flushed in one frame while the user is interacting. */
-export const MAX_PANES_PER_FRAME_WHILE_INTERACTING = 2;
+export const MAX_PANES_PER_FRAME_WHILE_INTERACTING = 1;
 /** Hard cap on panes flushed in one frame otherwise. */
-export const MAX_PANES_PER_FRAME_IDLE = 3;
-/** The script time of a frame's flushes after which it adds no more panes. */
+export const MAX_PANES_PER_FRAME_IDLE = 1;
+/** Retained for the per-pane timing guard; the single-pane cap is the render budget. */
 export const FRAME_BUDGET_MS = 8;
 /** A "background" pane is due this long after its request (about 30 Hz). */
 export const BACKGROUND_DELAY_MS = 25;
@@ -366,9 +363,7 @@ function runFrame(): void {
     const cap = animating
         ? 1
         : interacting
-            ? oldestWait >= STARVATION_MS
-                ? MAX_PANES_PER_FRAME_WHILE_INTERACTING
-                : 1
+            ? MAX_PANES_PER_FRAME_WHILE_INTERACTING
             : MAX_PANES_PER_FRAME_IDLE;
     // Input the page has not been handed yet goes first: its handlers run in the gap this frame leaves.
     if (due.length > 0 && oldestWait < STARVATION_MS && inputIsPending()) {

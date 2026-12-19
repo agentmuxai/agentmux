@@ -93,7 +93,7 @@ describe("a pane's stream inbox", () => {
 
         frame();
         expect(handed).toHaveLength(MAX_PANES_PER_FRAME_IDLE * 2);
-        frame();
+        for (let i = 1; i < panes; i++) frame();
         expect(handed).toHaveLength(panes * 2);
         expect(new Set(handed).size).toBe(panes * 2);
     });
