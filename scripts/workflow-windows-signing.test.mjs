@@ -135,8 +135,14 @@ describe("the sign job runs nothing from the built commit", () => {
         expect(identity).toMatch(/environment:release-signing/);
         expect(indexOfStep("sign", /id: identity/)).toBeLessThan(indexOfStep("sign", /name: Fetch the signing scripts/));
         expect(fetch).toMatch(/path: \.ci-helper/);
-        // No other checkout: the built commit is never checked out here.
-        expect(SIGN.match(/actions\/checkout@/g)).toHaveLength(1);
+        // The signed revision is retried twice after transient network failures; the built commit is never checked out here.
+        const checkouts = stepsOf("sign").filter((s) => /actions\/checkout@/.test(s));
+        expect(checkouts).toHaveLength(3);
+        for (const checkout of checkouts) {
+            expect(checkout).toContain("ref: ${{ steps.identity.outputs.sha }}");
+            expect(checkout).toContain("path: .ci-helper");
+        }
+        expect(SIGN.match(/run: sleep 60/g)).toHaveLength(2);
     });
 
     it("runs a script only from that checkout", () => {

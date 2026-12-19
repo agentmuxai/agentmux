@@ -295,12 +295,15 @@ describe("build-server-package.yml: the Windows signing job", () => {
         expect(text).not.toMatch(/\.event_name/);
     });
 
-    it("runs only scripts of the workflow's own revision: the one checkout is of the revision in the token, and nothing of the built ref runs", () => {
+    it("runs only scripts of the workflow's own revision: each retry checkout is of the revision in the token, and nothing of the built ref runs", () => {
         const checkouts = stepsOf("sign-windows").filter((s) => /actions\/checkout/.test(s));
-        expect(checkouts).toHaveLength(1);
-        expect(checkouts[0]).toContain("ref: ${{ steps.identity.outputs.sha }}");
-        expect(checkouts[0]).toContain("path: .ci-helper");
-        expect(checkouts[0]).toMatch(/sparse-checkout: \|\n\s+scripts\/windows-signing\.ps1\n\s+scripts\/zip-deterministic\.mjs\n/);
+        expect(checkouts).toHaveLength(3);
+        for (const checkout of checkouts) {
+            expect(checkout).toContain("ref: ${{ steps.identity.outputs.sha }}");
+            expect(checkout).toContain("path: .ci-helper");
+            expect(checkout).toMatch(/sparse-checkout: \|\n\s+scripts\/windows-signing\.ps1\n\s+scripts\/zip-deterministic\.mjs\n/);
+        }
+        expect(code(jobText("sign-windows")).match(/run: sleep 60/g)).toHaveLength(2);
         const text = code(job);
         expect(text).not.toMatch(/inputs\.ref|build_ref/);
         expect(text).not.toMatch(/\bnpm\b|\bcargo\b|\bbash scripts\/|\bnode scripts\//);

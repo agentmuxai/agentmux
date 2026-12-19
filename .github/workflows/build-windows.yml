@@ -580,6 +580,50 @@ jobs:
 
       # The scripts and the installer's definition come from the revision of this file, not from the built commit.
       - name: Fetch the signing scripts from the workflow revision
+        id: fetch_signing_scripts
+        continue-on-error: true
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.identity.outputs.sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-require-tools.sh
+            scripts/package-installer.ps1
+            scripts/windows-signing.ps1
+            packaging/windows
+            crates/cef/resources/win/agentmux.ico
+          sparse-checkout-cone-mode: false
+
+      - name: Wait before retrying the signing scripts checkout
+        if: steps.fetch_signing_scripts.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+
+      - name: Retry the signing scripts checkout
+        id: retry_fetch_signing_scripts
+        if: steps.fetch_signing_scripts.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.identity.outputs.sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-require-tools.sh
+            scripts/package-installer.ps1
+            scripts/windows-signing.ps1
+            packaging/windows
+            crates/cef/resources/win/agentmux.ico
+          sparse-checkout-cone-mode: false
+
+      - name: Wait before the final signing scripts checkout attempt
+        if: steps.retry_fetch_signing_scripts.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+
+      - name: Final signing scripts checkout attempt
+        if: steps.retry_fetch_signing_scripts.outcome == 'failure'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ steps.identity.outputs.sha }}
