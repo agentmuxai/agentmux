@@ -121,7 +121,8 @@ pub(super) fn migrate_notice_fines(conn: &rusqlite::Connection) -> Result<(), St
              PRIMARY KEY (agent, entry_id, kind, host)
          );
          INSERT INTO db_vault_notice_fine (agent, entry_id, kind, host, at)
-             SELECT agent, entry_id, kind, '', at FROM db_vault_notice_fine_old;
+             SELECT agent, entry_id, kind, '', at FROM db_vault_notice_fine_old
+             WHERE kind != 'host';
          DROP TABLE db_vault_notice_fine_old;",
     )?;
     Ok(())

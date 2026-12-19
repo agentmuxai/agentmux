@@ -33,7 +33,7 @@ export function VaultNotices(): JSX.Element {
             await what();
             await refetch();
         });
-    const list = createMemo(() => notices() ?? []);
+    const list = createMemo(() => (notices.error ? [] : notices() ?? []));
     return (
         <Show when={list().length > 0 || notices.error}>
             <section class="vault-changes" data-tone="info" aria-label={t("vault.notices.label")}>
