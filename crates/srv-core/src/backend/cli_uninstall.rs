@@ -64,7 +64,6 @@ pub fn uninstall(paths: &DataPaths, provider_id: &str, pin: &str, cli_name: &str
 mod tests {
     use super::*;
     use crate::backend::cli_test_fixtures_tests::paths_in;
-    use std::path::Path;
 
     fn install(p: &DataPaths, provider: &str, pin: &str) -> std::path::PathBuf {
         let dir = p.shared_dir.join("cli").join(provider).join(pin);
