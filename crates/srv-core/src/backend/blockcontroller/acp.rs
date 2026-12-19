@@ -425,6 +425,7 @@ impl AcpController {
         mstore: Option<Arc<Store>>,
         filestore: Option<Arc<FileStore>>,
     ) -> Self {
+        crate::backend::agy_vertex::spend::install_store(mstore.clone());
         let health_monitor = Arc::new(TurnActivityTracker::for_block(block_id.clone(), broker.as_ref()));
         Self {
             tab_id,
