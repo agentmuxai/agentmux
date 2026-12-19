@@ -81,6 +81,7 @@ jobs:
   build:
     name: Windows x86_64 — portable + installer + MSIX
     runs-on: windows-latest
+    timeout-minutes: 180
     outputs:
       signing: ${{ steps.mode.outputs.signing }}
       sha: ${{ steps.mode.outputs.sha }}
@@ -407,6 +408,7 @@ jobs:
       # ── Build ─────────────────────────────────────────────────────────────
       - name: Build portable (RELEASE_CHANNEL=stable, STRIP_MAPS=1)
         shell: bash
+        timeout-minutes: 150
         env:
           AGENTMUX_GOOGLE_CLIENT_SECRET: ${{ steps.google.outputs.value }}
           AGENTMUX_GMAIL_EARLY_CLIENT_SECRET: ${{ steps.gmail_early.outputs.value }}
