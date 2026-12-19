@@ -77,7 +77,7 @@ fn secret_var_names(arguments: &Value) -> (Vec<String>, Vec<String>) {
 /// Under a POSIX outer shell a `$env:NAME` reaches PowerShell intact only
 /// inside single quotes, so only those occurrences are exempt there.
 pub(super) fn unexpanded_forms(command: &str, names: &[String], shell: JobShell) -> Vec<String> {
-    let (steps, quoted) = scan_quotes(command);
+    let (steps, quoted) = scan_quotes(command, shell);
     let mut forms: Vec<String> = Vec::new();
     for name in names {
         let wrong: Vec<String> = match shell {
@@ -110,7 +110,6 @@ fn occurrences(command: &str, form: &str) -> Vec<usize> {
         .collect()
 }
 
-
 /// One quote-aware pass over `command`, yielding the two things the warning
 /// scan needs: the steps of the command, and the byte ranges inside single
 /// quotes.
@@ -129,7 +128,13 @@ fn occurrences(command: &str, form: &str) -> Vec<usize> {
 /// inside double quotes is literal text there, not a quote open, and a
 /// backslash escapes the next byte outside single quotes, so neither starts
 /// or ends a span — and neither lets a quoted separator split a step.
-fn scan_quotes(command: &str) -> (Vec<(std::ops::Range<usize>, Option<String>)>, Vec<(usize, usize)>) {
+///
+/// The quoting rules are the outer shell's: under cmd.exe an apostrophe is
+/// ordinary text (it neither opens a span nor swallows the `&&` after it),
+/// a backslash escapes nothing, and only double quotes group. A quote left
+/// unbalanced makes the rest of the line its quoted text — one step, one
+/// span to the end — which is how the shell itself would read the line.
+fn scan_quotes(command: &str, shell: JobShell) -> (Vec<(std::ops::Range<usize>, Option<String>)>, Vec<(usize, usize)>) {
     #[derive(PartialEq)]
     enum Quote {
         Bare,
@@ -145,10 +150,10 @@ fn scan_quotes(command: &str) -> (Vec<(std::ops::Range<usize>, Option<String>)>,
     while let Some((at, c)) = chars.next() {
         match state {
             Quote::Bare => match c {
-                '\\' => {
+                '\\' if shell != JobShell::Cmd => {
                     chars.next();
                 }
-                '\'' => {
+                '\'' if shell != JobShell::Cmd => {
                     state = Quote::Single;
                     open = Some(at + 1);
                 }
@@ -166,7 +171,7 @@ fn scan_quotes(command: &str) -> (Vec<(std::ops::Range<usize>, Option<String>)>,
                 }
             }
             Quote::Double => match c {
-                '\\' => {
+                '\\' if shell != JobShell::Cmd => {
                     chars.next();
                 }
                 '"' => state = Quote::Bare,
