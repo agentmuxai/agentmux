@@ -177,104 +177,7 @@ pub fn install_store(store: Option<Arc<Store>>) {
     }
 }
 
-fn load_persisted(ledger: &mut Ledger) {
-    let Some(store) = STORE.get() else {
-        return;
-    };
-    let Ok(conn) = store.conn().lock() else {
-        return;
-    };
-    load_persisted_from_connection(&conn, ledger);
-}
-
-fn load_persisted_from_connection(conn: &rusqlite::Connection, ledger: &mut Ledger) {
-    if conn
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS db_agy_vertex_spend (
-                project TEXT NOT NULL,
-                month TEXT NOT NULL,
-                estimated_usd REAL NOT NULL,
-                settled_usd REAL NOT NULL,
-                active_usd REAL NOT NULL,
-                price_table_version TEXT NOT NULL,
-                PRIMARY KEY (project, month)
-            );
-            CREATE TABLE IF NOT EXISTS db_agy_vertex_reservations (
-                id INTEGER PRIMARY KEY,
-                project TEXT NOT NULL,
-                month TEXT NOT NULL,
-                estimated_usd REAL NOT NULL,
-                input_tokens INTEGER NOT NULL,
-                output_tokens INTEGER NOT NULL,
-                price_table_version TEXT NOT NULL
-            );",
-        )
-        .is_err()
-    {
-        return;
-    }
-    let Ok(mut entries) = conn.prepare(
-        "SELECT project, month, estimated_usd, settled_usd, active_usd
-         FROM db_agy_vertex_spend",
-    ) else {
-        return;
-    };
-    let Ok(rows) = entries.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            LedgerEntry {
-                estimated_usd: row.get(2)?,
-                settled_usd: row.get(3)?,
-                active_usd: row.get(4)?,
-            },
-        ))
-    }) else {
-        return;
-    };
-    for row in rows.flatten() {
-        ledger.entries.insert((row.0, row.1), row.2);
-    }
-
-    let Ok(mut reservations) = conn.prepare(
-        "SELECT id, project, month, estimated_usd, input_tokens, output_tokens
-         FROM db_agy_vertex_reservations",
-    ) else {
-        return;
-    };
-    let Ok(rows) = reservations.query_map([], |row| {
-        Ok((
-            row.get::<_, u64>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            PreflightEstimate {
-                input_tokens: row.get(4)?,
-                output_tokens: row.get(5)?,
-                estimated_usd: row.get(3)?,
-            },
-        ))
-    }) else {
-        return;
-    };
-    let mut recovered = Vec::new();
-    for row in rows.flatten() {
-        let (id, project, month, estimate) = row;
-        let entry = ledger.entries.entry((project.clone(), month.clone())).or_default();
-        entry.active_usd = (entry.active_usd - estimate.estimated_usd).max(0.0);
-        entry.estimated_usd = (entry.estimated_usd - estimate.estimated_usd).max(0.0);
-        entry.settled_usd += estimate.estimated_usd;
-        recovered.push(id);
-    }
-    for id in recovered {
-        let _ = conn.execute("DELETE FROM db_agy_vertex_reservations WHERE id = ?1", [id]);
-    }
-    let _ = persist_locked(conn, ledger);
-}
-
-fn persist_locked(
-    conn: &rusqlite::Connection,
-    ledger: &Ledger,
-) -> Result<(), rusqlite::Error> {
+fn ensure_schema(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS db_agy_vertex_spend (
             project TEXT NOT NULL,
@@ -293,12 +196,92 @@ fn persist_locked(
             input_tokens INTEGER NOT NULL,
             output_tokens INTEGER NOT NULL,
             price_table_version TEXT NOT NULL
-        );
-        DELETE FROM db_agy_vertex_spend;
-        DELETE FROM db_agy_vertex_reservations;",
-    )?;
+        );",
+    )
+}
+
+fn load_persisted(ledger: &mut Ledger) -> Result<(), rusqlite::Error> {
+    let Some(store) = STORE.get() else {
+        return Err(rusqlite::Error::InvalidQuery);
+    };
+    let mut conn = store.conn().lock().map_err(|_| rusqlite::Error::InvalidQuery)?;
+    load_persisted_from_connection(&mut conn, ledger)
+}
+
+fn load_persisted_from_connection(
+    conn: &mut rusqlite::Connection,
+    ledger: &mut Ledger,
+) -> Result<(), rusqlite::Error> {
+    ensure_schema(conn)?;
+    let entries = {
+        let mut statement = conn.prepare(
+            "SELECT project, month, estimated_usd, settled_usd, active_usd, price_table_version
+             FROM db_agy_vertex_spend",
+        )?;
+        statement
+            .query_map([], |row| {
+                let version = row.get::<_, String>(5)?;
+                if version != PRICE_TABLE_VERSION {
+                    tracing::warn!(stored_version = %version, current_version = PRICE_TABLE_VERSION, "Vertex spend price table changed");
+                }
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    LedgerEntry {
+                        estimated_usd: row.get(2)?,
+                        settled_usd: row.get(3)?,
+                        active_usd: row.get(4)?,
+                    },
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for (project, month, entry) in entries {
+        ledger.entries.insert((project, month), entry);
+    }
+
+    let reservations = {
+        let mut statement = conn.prepare(
+            "SELECT id, project, month, estimated_usd, input_tokens, output_tokens, price_table_version
+             FROM db_agy_vertex_reservations",
+        )?;
+        statement
+            .query_map([], |row| {
+                let version = row.get::<_, String>(6)?;
+                if version != PRICE_TABLE_VERSION {
+                    tracing::warn!(stored_version = %version, current_version = PRICE_TABLE_VERSION, "Vertex reservation price table changed");
+                }
+                Ok((
+                    row.get::<_, u64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    PreflightEstimate {
+                        input_tokens: row.get(4)?,
+                        output_tokens: row.get(5)?,
+                        estimated_usd: row.get(3)?,
+                    },
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for (_id, project, month, estimate) in reservations {
+        let entry = ledger.entries.entry((project.clone(), month.clone())).or_default();
+        entry.active_usd = (entry.active_usd - estimate.estimated_usd).max(0.0);
+        entry.estimated_usd = (entry.estimated_usd - estimate.estimated_usd).max(0.0);
+        entry.settled_usd += estimate.estimated_usd;
+    }
+    persist_locked(conn, ledger)
+}
+
+fn persist_locked(
+    conn: &mut rusqlite::Connection,
+    ledger: &Ledger,
+) -> Result<(), rusqlite::Error> {
+    ensure_schema(conn)?;
+    let tx = conn.transaction()?;
+    tx.execute_batch("DELETE FROM db_agy_vertex_spend; DELETE FROM db_agy_vertex_reservations;")?;
     for ((project, month), entry) in &ledger.entries {
-        conn.execute(
+        tx.execute(
             "INSERT INTO db_agy_vertex_spend
              (project, month, estimated_usd, settled_usd, active_usd, price_table_version)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -313,7 +296,7 @@ fn persist_locked(
         )?;
     }
     for reservation in ledger.reservations.values() {
-        conn.execute(
+        tx.execute(
             "INSERT INTO db_agy_vertex_reservations
              (id, project, month, estimated_usd, input_tokens, output_tokens, price_table_version)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -328,23 +311,32 @@ fn persist_locked(
             ],
         )?;
     }
+    tx.commit()?;
     Ok(())
 }
 
-fn persist(ledger: &Ledger) {
+fn persist(ledger: &Ledger) -> Result<(), rusqlite::Error> {
     let Some(store) = STORE.get() else {
-        return;
+        return Err(rusqlite::Error::InvalidQuery);
     };
-    if let Ok(conn) = store.conn().lock() {
-        let _ = persist_locked(&conn, ledger);
-    }
+    let mut conn = store.conn().lock().map_err(|_| rusqlite::Error::InvalidQuery)?;
+    persist_locked(&mut conn, ledger)
 }
 
-fn ensure_loaded(ledger: &mut Ledger) {
-    if PERSISTENCE_LOADED.get().is_none() {
-        load_persisted(ledger);
-        let _ = PERSISTENCE_LOADED.set(());
+fn ensure_loaded(ledger: &mut Ledger) -> bool {
+    if PERSISTENCE_LOADED.get().is_some() {
+        return true;
     }
+    if PERSISTENCE_LOADED.get().is_none() {
+        match load_persisted(ledger) {
+            Ok(()) => {
+                let _ = PERSISTENCE_LOADED.set(());
+                return true;
+            }
+            Err(error) => tracing::error!(%error, "Vertex spend ledger could not be loaded"),
+        }
+    }
+    false
 }
 
 /// Reserve the conservative preflight estimate for one agy Vertex prompt.
@@ -382,13 +374,20 @@ pub fn reserve_prompt(
     )
     .ok_or_else(|| format!("Vertex spend estimate is unavailable for model {model}"))?;
     let mut ledger = process_ledger().lock().map_err(|_| "Vertex spend ledger is unavailable".to_string())?;
-    ensure_loaded(&mut ledger);
+    if !ensure_loaded(&mut ledger) {
+        return Err("Vertex spend ledger storage is unavailable".to_string());
+    }
     let result = ledger
         .reserve(project, &utc_month(), estimate, cap_usd)
         .map(|reservation| reservation.id)
         .map_err(|error| error.to_string());
-    if result.is_ok() {
-        persist(&ledger);
+    if let Ok(reservation_id) = result {
+        if let Err(error) = persist(&ledger) {
+            let _ = ledger.release(reservation_id);
+            tracing::error!(%error, "Vertex spend reservation could not be persisted");
+            return Err("Vertex spend ledger storage is unavailable".to_string());
+        }
+        return Ok(reservation_id);
     }
     result
 }
@@ -397,18 +396,28 @@ pub fn reserve_prompt(
 /// exposed billable token usage to AgentMux.
 pub fn settle_prompt(reservation_id: u64, model: &str) {
     if let Ok(mut ledger) = process_ledger().lock() {
-        ensure_loaded(&mut ledger);
+        if !ensure_loaded(&mut ledger) {
+            tracing::error!("Vertex spend ledger unavailable while settling reservation");
+            return;
+        }
         let table = PriceTable::google_vertex_global();
         let _ = ledger.settle(reservation_id, None, &table, model);
-        persist(&ledger);
+        if let Err(error) = persist(&ledger) {
+            tracing::error!(%error, "Vertex spend settlement could not be persisted");
+        }
     }
 }
 
 pub fn release_prompt(reservation_id: u64) {
     if let Ok(mut ledger) = process_ledger().lock() {
-        ensure_loaded(&mut ledger);
+        if !ensure_loaded(&mut ledger) {
+            tracing::error!("Vertex spend ledger unavailable while releasing reservation");
+            return;
+        }
         let _ = ledger.release(reservation_id);
-        persist(&ledger);
+        if let Err(error) = persist(&ledger) {
+            tracing::error!(%error, "Vertex spend release could not be persisted");
+        }
     }
 }
 
@@ -591,14 +600,14 @@ mod tests {
 
         {
             let store = crate::backend::storage::store::Store::open(&path).unwrap();
-            let conn = store.conn().lock().unwrap();
-            persist_locked(&conn, &ledger).unwrap();
+            let mut conn = store.conn().lock().unwrap();
+            persist_locked(&mut conn, &ledger).unwrap();
         }
 
         let reopened = crate::backend::storage::store::Store::open(&path).unwrap();
-        let conn = reopened.conn().lock().unwrap();
+        let mut conn = reopened.conn().lock().unwrap();
         let mut restored = Ledger::default();
-        load_persisted_from_connection(&conn, &mut restored);
+        load_persisted_from_connection(&mut conn, &mut restored).unwrap();
         let entry = restored.entry("project-a", "2026-12").unwrap();
         assert_eq!(restored.reservations.len(), 0);
         assert_eq!(entry.active_usd, 0.0);
