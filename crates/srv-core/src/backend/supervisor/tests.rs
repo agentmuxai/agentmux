@@ -12,6 +12,7 @@ fn facts(trigger: Option<TriggerKind>) -> TurnFacts {
         trigger,
         steps: 5,
         ending: TurnEnding::Statement,
+        supervisor_cancelled: false,
         background_running: false,
         reply: "r1".to_string(),
         now_ms: 1_000_000,
@@ -152,6 +153,13 @@ fn an_unanswered_user_message_is_not_judged() {
     let mut state = running(SupervisorMode::Drive);
     let f = TurnFacts { ending: TurnEnding::UserLast, ..facts(Some(TriggerKind::User)) };
     assert_eq!(policy::on_turn_end(&mut state, SupervisorMode::Drive, &f), PreJudge::Ignore);
+}
+
+#[test]
+fn a_supervisor_cancelled_turn_that_ends_user_last_is_recovered() {
+    let mut state = running(SupervisorMode::Drive);
+    let f = TurnFacts { ending: TurnEnding::UserLast, supervisor_cancelled: true, ..facts(Some(TriggerKind::User)) };
+    assert_eq!(policy::on_turn_end(&mut state, SupervisorMode::Drive, &f), PreJudge::Judge);
 }
 
 #[test]
@@ -856,7 +864,7 @@ async fn a_pane_that_lost_its_own_steady_is_released_at_the_next_turn_end() {
     store.insert(&mut block).unwrap();
 
     let sup = watcher::for_test(store.clone());
-    sup.evaluate(&block.oid, None, 1, false).await;
+    sup.evaluate(&block.oid, None, 1, false, false).await;
 
     let after = store.get::<crate::backend::obj::Block>(&block.oid).unwrap().unwrap();
     let state = SupervisorState::from_meta(&after.meta).expect("the state stays");

@@ -48,8 +48,9 @@ impl Monitor {
         locked(&self.running).insert(block_id.to_string(), started_ms);
     }
 
-    /// A turn ended: it no longer runs, and a completed one adds its length to the agent's recent ones.
-    pub(super) fn ended(&self, end: &TurnEnded) {
+    /// A turn ended: it no longer runs, and a completed one adds its length to the agent's recent ones. Returns true when
+    /// the ended turn is one the Supervisor had cancelled as stuck.
+    pub(super) fn ended(&self, end: &TurnEnded) -> bool {
         // A turn that started after this one (its running event is applied before this end is read) keeps its entry and ladder.
         let mut running = locked(&self.running);
         if running.get(&end.block_id).is_none_or(|started| end.started_at_ms == 0 || *started == end.started_at_ms) {
@@ -69,6 +70,7 @@ impl Monitor {
                 kept.pop_front();
             }
         }
+        cancelled
     }
 
     fn forget(&self, block_id: &str) {
@@ -360,9 +362,9 @@ mod tests {
         let m = Monitor::default();
         locked(&m.ladders).insert("b".into(), Ladder { turn: 1, ..Ladder::default() });
         m.cancelled("b", 500, "note".into());
-        m.ended(&ended("b", 1, 90_000, true));
+        assert!(m.ended(&ended("b", 1, 90_000, true)), "the ended turn is the one the Supervisor cancelled");
         assert!(locked(&m.turn_times).get("b").is_none());
-        m.ended(&ended("b", 1, 90_000, true));
+        assert!(!m.ended(&ended("b", 1, 90_000, true)), "a later end is not a cancelled one");
         assert_eq!(locked(&m.turn_times).get("b").map(|t| t.len()), Some(1), "the next turn counts again");
     }
 
