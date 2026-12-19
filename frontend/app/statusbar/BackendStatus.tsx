@@ -9,7 +9,7 @@ import { getGpuInfo } from "@/util/gpuutil";
 import { Accessor, createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { tip } from "@/app/element/tip";
-import { formatUptime, formatUptimeCompact, freshUptimeSecs, publishUptime, resolveUptimeSecs } from "./backend-uptime";
+import { formatUptime, formatUptimeCompact, liveUptimeSecs as liveUptimeAt, publishUptime, resolveUptimeSecs } from "./backend-uptime";
 import { useBackendPanelWidth } from "./use-backend-panel-width";
 import { Button } from "@/app/element/ui";
 import { healthSignals, startHealthSignals, worstHealthLevel } from "@/app/store/health-signals";
@@ -204,17 +204,20 @@ const BackendStatusPanel = (props: BackendStatusPanelProps): JSX.Element => {
 BackendStatusPanel.displayName = "BackendStatusPanel";
 
 /** The backend's uptime, kept out of the chip component: the published sample the bar shows, and the live
- *  value derived from it (sample plus received-at) that a tip reads at hover time. */
+ *  value derived from it (sample plus monotonic time since receipt, frozen while the backend is not
+ *  running) that a tip reads at hover time. */
 function useBackendUptime(
     backendStatus: Accessor<string | null>,
     setBackendInfo: (next: BackendInfo | null) => void,
 ): { uptimeSecs: Accessor<number | null>; liveUptimeSecs: Accessor<number | null> } {
     const [startedAt, setStartedAt] = createSignal<number | null>(null);
-    const [uptimeSample, setUptimeSample] = createSignal<{ secs: number; atMs: number } | null>(null);
+    const [uptimeSample, setUptimeSample] = createSignal<{ secs: number; atMonoMs: number } | null>(null);
     const uptimeSecs = () => uptimeSample()?.secs ?? null;
     const liveUptimeSecs = () => {
         const sample = uptimeSample();
-        return sample ? freshUptimeSecs(sample.secs, sample.atMs, Date.now()) : null;
+        return sample
+            ? liveUptimeAt(sample.secs, sample.atMonoMs, performance.now(), backendStatus() === "running")
+            : null;
     };
 
     // Fetch started_at when backend becomes running
@@ -235,12 +238,13 @@ function useBackendUptime(
     // not from subtracting the event's wall-clock `ts` from the host's `started_at` stamp: two independent
     // wall-clock reads spanning the backend's whole lifetime go negative under any backwards clock step (NTP
     // correction, manual set, VM resume). `ts` is still passed as a clamped fallback for a payload that
-    // predates the field.
+    // predates the field. Receipt is stamped with `performance.now()` too, so the live value derived from the
+    // sample is immune to wall-clock steps as well.
     onMount(() => {
         const unsub = onMuxEvent(WpsEvent.SysInfo, (data) => {
                 const resolved = resolveUptimeSecs(data?.uptime_secs, data?.ts, startedAt());
                 const next = publishUptime(uptimeSecs(), resolved);
-                if (next != null) setUptimeSample({ secs: next, atMs: Date.now() });
+                if (next != null) setUptimeSample({ secs: next, atMonoMs: performance.now() });
             }, "local");
         onCleanup(() => unsub?.());
     });

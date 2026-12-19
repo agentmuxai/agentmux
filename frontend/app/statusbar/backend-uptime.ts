@@ -91,14 +91,26 @@ export function publishUptime(previous: number | null, next: number | null): num
 }
 
 /**
- * The uptime a published sample says now: the sample plus the wall time since
- * it was received. The published value only changes once a minute (above), so
- * a tip derived from it alone can lag the clock by up to a minute; deriving
- * from the sample at read time keeps the hovered duration honest. A clock
- * that stepped backwards counts as no elapsed time.
+ * The uptime a published sample says now: the sample plus the monotonic time
+ * since it was received (`performance.now()` at receipt and at read time, so a
+ * system-clock step cannot stretch it). The published value only changes once
+ * a minute (above), so a tip derived from it alone can lag the clock by up to a
+ * minute; deriving from the sample at read time keeps the hovered duration
+ * honest. A reading that is somehow behind the sample counts as no elapsed
+ * time.
  */
-export function freshUptimeSecs(sampleSecs: number, sampleAtMs: number, nowMs: number): number {
-    return sampleSecs + Math.max(0, Math.floor((nowMs - sampleAtMs) / 1000));
+export function freshUptimeSecs(sampleSecs: number, sampleAtMonoMs: number, nowMonoMs: number): number {
+    return sampleSecs + Math.max(0, Math.floor((nowMonoMs - sampleAtMonoMs) / 1000));
+}
+
+/**
+ * The uptime a published sample shows at read time for a backend in
+ * `running`: only a running backend extends the sample with elapsed monotonic
+ * time; any other status freezes the value at the sample's own seconds so
+ * time spent crashed is not counted.
+ */
+export function liveUptimeSecs(sampleSecs: number, sampleAtMonoMs: number, nowMonoMs: number, running: boolean): number {
+    return running ? freshUptimeSecs(sampleSecs, sampleAtMonoMs, nowMonoMs) : sampleSecs;
 }
 
 /**
