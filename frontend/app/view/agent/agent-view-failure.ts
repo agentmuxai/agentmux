@@ -8,6 +8,7 @@
  * are called in the order they were there.
  */
 
+import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
 import type { AgentViewModel } from "./agent-model";
 import type { PaneFoundation } from "./agent-view-foundation";
@@ -62,6 +63,9 @@ export function useFailureHandling(p: {
     const account = useAgentAccountBinding({
         blockId: model.blockId, providerId: () => provider()?.id, bindExistingAccount: status.bindExistingAccount,
         signedOut: () => loginStatus() === "unauthenticated", onLogin: () => void status.relogin({ retryAfterLogin: paneModel.state.failure?.turnAttempted ?? false }),
+        // "Sign in again" restarts the controller on success: disabled while the pane works. paneBusy
+        // alone goes dark for a turn held only by background work, whose controller is still live.
+        busy: () => p.sending.paneBusy() || workingFromPhase(paneModel.state.turnPhase),
     });
 
     // Declaring auth healthy, and the auto-unblock after a bind from anywhere (failure/useAuthHealth.ts).
