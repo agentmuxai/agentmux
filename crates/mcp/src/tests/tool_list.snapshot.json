@@ -1533,6 +1533,7 @@
             "connectors",
             "memory",
             "kanban",
+            "factory",
             "swarm",
             "audit",
             "atlas",
