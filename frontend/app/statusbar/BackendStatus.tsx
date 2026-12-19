@@ -203,6 +203,51 @@ const BackendStatusPanel = (props: BackendStatusPanelProps): JSX.Element => {
 
 BackendStatusPanel.displayName = "BackendStatusPanel";
 
+/** The backend's uptime, kept out of the chip component: the published sample the bar shows, and the live
+ *  value derived from it (sample plus received-at) that a tip reads at hover time. */
+function useBackendUptime(
+    backendStatus: Accessor<string | null>,
+    setBackendInfo: (next: BackendInfo | null) => void,
+): { uptimeSecs: Accessor<number | null>; liveUptimeSecs: Accessor<number | null> } {
+    const [startedAt, setStartedAt] = createSignal<number | null>(null);
+    const [uptimeSample, setUptimeSample] = createSignal<{ secs: number; atMs: number } | null>(null);
+    const uptimeSecs = () => uptimeSample()?.secs ?? null;
+    const liveUptimeSecs = () => {
+        const sample = uptimeSample();
+        return sample ? freshUptimeSecs(sample.secs, sample.atMs, Date.now()) : null;
+    };
+
+    // Fetch started_at when backend becomes running
+    createEffect(() => {
+        const status = backendStatus();
+        if (status === "running" && startedAt() == null) {
+            getApi().getBackendInfo().then((info) => {
+                setBackendInfo(info);
+                if (info?.started_at) {
+                    setStartedAt(new Date(info.started_at).getTime());
+                }
+            }).catch(() => {});
+        }
+    });
+
+    // Drive uptime from the sysinfo event so all windows update in sync — every window receives the same tick
+    // and shows the same integer, eliminating phase drift. The value comes from srv's MONOTONIC `uptime_secs`,
+    // not from subtracting the event's wall-clock `ts` from the host's `started_at` stamp: two independent
+    // wall-clock reads spanning the backend's whole lifetime go negative under any backwards clock step (NTP
+    // correction, manual set, VM resume). `ts` is still passed as a clamped fallback for a payload that
+    // predates the field.
+    onMount(() => {
+        const unsub = onMuxEvent(WpsEvent.SysInfo, (data) => {
+                const resolved = resolveUptimeSecs(data?.uptime_secs, data?.ts, startedAt());
+                const next = publishUptime(uptimeSecs(), resolved);
+                if (next != null) setUptimeSample({ secs: next, atMs: Date.now() });
+            }, "local");
+        onCleanup(() => unsub?.());
+    });
+
+    return { uptimeSecs, liveUptimeSecs };
+}
+
 const BackendStatus = (): JSX.Element => {
     const backendStatus = atoms.backendStatusAtom;
     const [popoverOpen, setPopoverOpen] = createSignal(false);
@@ -225,52 +270,10 @@ const BackendStatus = (): JSX.Element => {
         });
     };
 
-    const [startedAt, setStartedAt] = createSignal<number | null>(null);
-    // The last published uptime sample and when it was received: the bar shows the sample (updated once a
-    // minute), while a tip derives the live value from it at read time (`liveUptimeSecs` below).
-    const [uptimeSample, setUptimeSample] = createSignal<{ secs: number; atMs: number } | null>(null);
-    const uptimeSecs = () => uptimeSample()?.secs ?? null;
-    const liveUptimeSecs = () => {
-        const sample = uptimeSample();
-        return sample ? freshUptimeSecs(sample.secs, sample.atMs, Date.now()) : null;
-    };
     const [backendInfo, setBackendInfo] = createSignal<BackendInfo | null>(null);
+    const { uptimeSecs, liveUptimeSecs } = useBackendUptime(backendStatus, setBackendInfo);
     let triggerRef: HTMLButtonElement | undefined;
     const gpu = getGpuInfo(); // WebGL/GPU capability — static for the renderer process
-
-    // Fetch started_at when backend becomes running
-    createEffect(() => {
-        const status = backendStatus();
-        if (status === "running" && startedAt() == null) {
-            getApi().getBackendInfo().then((info) => {
-                setBackendInfo(info);
-                if (info?.started_at) {
-                    setStartedAt(new Date(info.started_at).getTime());
-                }
-            }).catch(() => {});
-        }
-    });
-
-    // Drive uptime from the sysinfo event so all windows update in sync — every
-    // window receives the same tick and shows the same integer, eliminating
-    // phase drift.
-    //
-    // The value itself comes from srv's MONOTONIC `uptime_secs`, not from
-    // subtracting the event's wall-clock `ts` from the host's `started_at`
-    // stamp. Those are two independent wall-clock reads spanning the backend's
-    // whole lifetime, so any backwards clock step (NTP correction, manual set,
-    // VM resume) made the difference negative and left it that way until the
-    // next restart. See `backend-uptime.ts` for the live 2081 -> 2026 case this
-    // fixes. `ts` is still passed as a clamped fallback for a payload that
-    // predates the field.
-    onMount(() => {
-        const unsub = onMuxEvent(WpsEvent.SysInfo, (data) => {
-                const resolved = resolveUptimeSecs(data?.uptime_secs, data?.ts, startedAt());
-                const next = publishUptime(uptimeSecs(), resolved);
-                if (next != null) setUptimeSample({ secs: next, atMs: Date.now() });
-            }, "local");
-        onCleanup(() => unsub?.());
-    });
 
     onMount(() => onCleanup(startHealthSignals()));
 
