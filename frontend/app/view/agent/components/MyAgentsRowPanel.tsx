@@ -70,6 +70,8 @@ interface PanelState {
     openWhere: () => string;
     /** What the panel says about the agent before its choices: it is open in a pane, or runs with none. */
     note: () => "active" | "nopane" | undefined;
+    switchBusy: () => boolean;
+    switchError: () => string | null;
     naming: () => NamingState | null;
     toActions: () => void;
     /** Back to the Advanced view, the one the instruction sets are reached from. */
@@ -100,6 +102,8 @@ function createPanelState(props: PanelProps): PanelState {
         withoutPane,
         openWhere,
         note: (): "active" | "nopane" | undefined => (isActive() ? "active" : withoutPane() ? "nopane" : undefined),
+        switchBusy: () => props.panels.switchState?.(id)?.busy ?? false,
+        switchError: () => props.panels.switchState?.(id)?.error ?? null,
         naming: () => {
             const fs = getForkState(id);
             return fs.kind === "naming" ? fs : null;
@@ -183,7 +187,7 @@ function PanelBody({ s }: { s: PanelState }) {
 }
 
 function ActionsView({ s }: { s: PanelState }) {
-    const { name, row, note, isActive, withoutPane, openWhere } = s;
+    const { name, row, note, switchError, isActive, withoutPane, openWhere } = s;
     const { rowActions } = s.props.panels;
     return (
         <div class="agent-row-panel-actions-view" data-testid="agent-row-actions">
@@ -191,6 +195,13 @@ function ActionsView({ s }: { s: PanelState }) {
                 {(kind) => (
                     <p class="agent-row-panel-note">
                         <Rich k={kind() === "active" ? "myAgentsRow.noteActive" : "myAgentsRow.noteNoPane"} params={{ name, where: openWhere() }} />
+                    </p>
+                )}
+            </Show>
+            <Show when={switchError()}>
+                {(message) => (
+                    <p class="agent-row-panel-note agent-row-panel-error" role="alert" data-testid="agent-switch-error">
+                        {message()}
                     </p>
                 )}
             </Show>
@@ -218,7 +229,7 @@ function ActionsView({ s }: { s: PanelState }) {
 function OpenButtons({ s }: { s: PanelState }) {
     const { handleOpen, handleAttachNoPane, handleOpenNewSession, handleSwitchToExisting, handleOpenHere, canOpenHere } =
         s.props.panels;
-    const { row, isActive, withoutPane } = s;
+    const { row, isActive, withoutPane, switchBusy, switchError } = s;
     return (
         <Switch>
             <Match when={isActive()}>
@@ -226,11 +237,12 @@ function OpenButtons({ s }: { s: PanelState }) {
                     tone="accent"
                     icon="right-left"
                     data-testid="agent-fork-switch"
+                    disabled={switchBusy()}
                     onClick={() => handleSwitchToExisting(row)}
                 >
                     {t("myAgentsRow.switchExisting")}
                 </Button>
-                <Show when={canOpenHere(row.definition_id)}>
+                <Show when={canOpenHere(row.definition_id) || switchError() != null}>
                     <Button
                         icon="arrow-right-to-bracket"
                         title={t("agentPicker.openHereTip", { name: s.name })}

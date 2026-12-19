@@ -87,6 +87,7 @@ interface Setup {
     noPane?: boolean;
     locations?: Map<string, { label: string }>;
     busy?: boolean;
+    switchState?: { busy: boolean; error: string | null };
     sub?: { id: string; kind: SubView } | null;
     rename?: RenameState | null;
     fork?: ForkState;
@@ -132,6 +133,7 @@ function mount(opts: Setup = {}) {
         handleAttachNoPane: vi.fn(),
         handleOpenNewSession: vi.fn(() => Promise.resolve()),
         handleSwitchToExisting: vi.fn(() => Promise.resolve()),
+        switchState: vi.fn(() => opts.switchState ?? { busy: false, error: null }),
         handleOpenHere: vi.fn(() => Promise.resolve()),
         canOpenHere: vi.fn(() => false),
         handleForkStart: vi.fn(() => Promise.resolve()),
@@ -309,6 +311,29 @@ describe("MyAgentsRowPanel: the actions", () => {
         expect(document.querySelector(".agent-row-panel-note")).toHaveTextContent(
             "Nickname is already open in another pane."
         );
+    });
+
+    it("says in the panel why Switch did not switch, and offers Open here", () => {
+        const { panels, row } = mount({
+            open: true,
+            switchState: { busy: false, error: "Couldn't switch to its pane: it is no longer open." },
+        });
+        expect(screen.getByTestId("agent-switch-error")).toHaveTextContent(
+            "Couldn't switch to its pane: it is no longer open."
+        );
+        expect(screen.getByRole("alert")).toHaveTextContent("it is no longer open");
+        const openHere = screen.getByTestId("agent-open-here");
+        expect(openHere).toHaveTextContent("Open here");
+        fireEvent.click(openHere);
+        expect(panels.handleOpenHere).toHaveBeenCalledWith(row);
+    });
+
+    it("locks Switch while the switch is in flight", () => {
+        const { panels } = mount({ open: true, switchState: { busy: true, error: null } });
+        const switchTo = screen.getByTestId("agent-fork-switch");
+        expect(switchTo).toBeDisabled();
+        fireEvent.click(switchTo);
+        expect(panels.handleSwitchToExisting).not.toHaveBeenCalled();
     });
 
     it("offers Open it and Fork for an agent running with no pane", () => {
