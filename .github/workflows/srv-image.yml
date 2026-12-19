@@ -39,6 +39,24 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying Checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
 
       # The release build ends in fat LTO in one codegen unit, so the last rustc of agentmux-srv is memory-hungry: on the
       # 16 GB hosted runner the arm64 leg's rustc was killed (signal 9) 22 to 31 minutes in on 11-23, 11-29, 11-30 and

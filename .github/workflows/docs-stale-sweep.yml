@@ -37,6 +37,34 @@ jobs:
           # whole history; a shallow clone would make every path look
           # untouched since the clone.
           fetch-depth: 0
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          # The sweep's recency check is one `git log --name-only` over the
+          # whole history; a shallow clone would make every path look
+          # untouched since the clone.
+          fetch-depth: 0
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          # The sweep's recency check is one `git log --name-only` over the
+          # whole history; a shallow clone would make every path look
+          # untouched since the clone.
+          fetch-depth: 0
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:

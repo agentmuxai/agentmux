@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // A workflow job on windows-latest needs a timeout-minutes so a hung runner ends at about twice the job's normal run
-// instead of GitHub's default hour. A job that runs on windows-latest, or is on the release/publish path, retries its
-// checkout twice after a short wait, and its git fetch/clone the same way; ordinary PR jobs on Linux and macOS do not
-// carry the retry steps.
+// instead of GitHub's default hour; every job that checks out the repository retries the checkout twice after a short
+// wait, so a transient network failure does not fail the job; and a git fetch/clone retries the same way.
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,46 +59,17 @@ const parsed = files.map((file) => {
     return { file, text, jobs: jobsOf(text) };
 });
 
-// Workflows that build, sign, package or publish a release (or publish an image or channel). Their jobs keep the checkout
-// and fetch retries on every OS; ordinary PR jobs on Linux and macOS do not.
-const RELEASE_PUBLISH_WORKFLOWS = new Set([
-    "build-arch-package.yml",
-    "build-linux.yml",
-    "build-macos.yml",
-    "build-server-package.yml",
-    "build-windows.yml",
-    "container-image.yml",
-    "nightly-release.yml",
-    "packaging-preflight.yml",
-    "publish-aur.yml",
-    "publish-linux-repo.yml",
-    "publish-widget-sdk.yml",
-    "release-channels.yml",
-    "release-core.yml",
-    "release-rehearsal.yml",
-    "release-retry.yml",
-    "release-watch.yml",
-]);
-
-function isWindowsJob(job) {
-    const runsOn = /^\s+runs-on:\s*(.+)$/m.exec(job.text)?.[1] ?? "";
-    const windowsRunner = /windows-latest/.test(runsOn);
-    const windowsMatrix = /^\s+runs-on:\s*\$\{\{\s*matrix\.os/m.test(job.text) && /windows-latest/.test(job.text);
-    return windowsRunner || windowsMatrix;
-}
-
-function isCovered(file, job) {
-    return isWindowsJob(job) || RELEASE_PUBLISH_WORKFLOWS.has(file);
-}
-
-const windowsJobs = [];
-for (const { file, jobs } of parsed) {
-    for (const job of jobs) {
-        if (isWindowsJob(job)) windowsJobs.push({ file, id: job.id, text: job.text });
-    }
-}
-
 describe("every workflow job on windows-latest has a timeout-minutes", () => {
+    const windowsJobs = [];
+    for (const { file, jobs } of parsed) {
+        for (const job of jobs) {
+            const runsOn = /^\s+runs-on:\s*(.+)$/m.exec(job.text)?.[1] ?? "";
+            const windowsRunner = /windows-latest/.test(runsOn);
+            const windowsMatrix = /^\s+runs-on:\s*\$\{\{\s*matrix\.os/m.test(job.text) && /windows-latest/.test(job.text);
+            if (windowsRunner || windowsMatrix) windowsJobs.push({ file, id: job.id, text: job.text });
+        }
+    }
+
     it("finds the Windows jobs across the workflows", () => {
         expect(windowsJobs.length).toBeGreaterThanOrEqual(20);
         expect(windowsJobs.map((j) => `${j.file}:${j.id}`)).toEqual(
@@ -127,21 +97,12 @@ describe("every workflow job on windows-latest has a timeout-minutes", () => {
     });
 });
 
-describe("checkout and git fetch/clone retries are scoped to Windows and release/publish jobs", () => {
+describe("every job that checks out the repository retries the checkout", () => {
     it("wraps each checkout in two waits, a retry and a final attempt", () => {
         const failures = [];
         for (const { file, jobs } of parsed) {
             for (const job of jobs) {
                 const steps = stepsOf(job.lines);
-                const covered = isCovered(file, job);
-                if (!covered) {
-                    for (const step of steps) {
-                        if (/^\s+id:\s*retry_/m.test(step) || /^Wait before/.test(/^\s*- name:\s*(.*)$/m.exec(step)?.[1] ?? "")) {
-                            failures.push(`${file}:${job.id}: retry step outside Windows/release-publish scope`);
-                        }
-                    }
-                    continue;
-                }
                 for (let i = 0; i < steps.length; i++) {
                     const step = steps[i];
                     if (!/uses:\s*actions\/checkout@/.test(step)) continue;
@@ -180,19 +141,13 @@ describe("checkout and git fetch/clone retries are scoped to Windows and release
         expect(failures).toEqual([]);
     });
 
-    it("retries git fetch and git clone only in the covered jobs", () => {
+    it("retries git fetch and git clone in the scripts that use them", () => {
         const failures = [];
         for (const { file, jobs } of parsed) {
             for (const job of jobs) {
-                const covered = isCovered(file, job);
                 for (const step of stepsOf(job.lines)) {
                     if (!/\bgit\s+(fetch|clone)\b/.test(step)) continue;
-                    if (covered && !/for attempt in 1 2 3/.test(step)) {
-                        failures.push(`${file}:${job.id}: ${/git\s+(fetch|clone)\b/.exec(step)[0]} without retry`);
-                    }
-                    if (!covered && /for attempt in 1 2 3/.test(step)) {
-                        failures.push(`${file}:${job.id}: git fetch/clone retry outside Windows/release-publish scope`);
-                    }
+                    if (!/for attempt in 1 2 3/.test(step)) failures.push(`${file}:${job.id}: ${/git\s+(fetch|clone)\b/.exec(step)[0]} without retry`);
                 }
             }
         }
