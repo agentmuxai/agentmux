@@ -142,10 +142,15 @@ export function AssistantActivity(props: {
         gone = true;
     });
     const load = () => {
+        if (gone) return;
         const mine = ++readNo;
+        setError("");
         void assistantActivity(props.id)
             .then((calls) => {
-                if (!gone && mine === readNo) setCalls(calls);
+                if (!gone && mine === readNo) {
+                    setError("");
+                    setCalls(calls);
+                }
             })
             .catch((e: unknown) => {
                 if (!gone && mine === readNo) setError(plainError(e));
@@ -153,16 +158,14 @@ export function AssistantActivity(props: {
     };
     onMount(load);
     // The row's tally reloads the shared read when the section is shown again or Refresh is pressed; the open panel
-    // reloads too so it never keeps the list it loaded when it first opened.
-    const refresh = () => {
-        reloadAssistantActivity(props.id);
-        load();
-    };
+    // joins that fresh read (a microtask after the signal update, so the tally's effect has already evicted the old
+    // cache entry) instead of keeping the list it loaded when it first opened or fetching the same list again.
+    const follow = () => queueMicrotask(load);
     createEffect(
         on(
             () => props.visible(),
             (shown) => {
-                if (shown) refresh();
+                if (shown) follow();
             },
             { defer: true }
         )
@@ -170,7 +173,7 @@ export function AssistantActivity(props: {
     createEffect(
         on(
             () => props.epoch(),
-            () => refresh(),
+            () => follow(),
             { defer: true }
         )
     );

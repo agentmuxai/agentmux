@@ -404,7 +404,22 @@ describe("the section", () => {
         expect(await screen.findByText("first.md")).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         expect(await screen.findByText("second.md")).toBeTruthy();
-        await waitFor(() => expect(activity).toHaveBeenCalledTimes(3));
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
+    });
+
+    it("clears a failed refresh's warning when a later refresh succeeds", async () => {
+        const first = { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "first.md", ok: true };
+        const second = { at: 1_798_000_000_000, tool: "Tasks", action: "list", object: "second.md", ok: true };
+        activity.mockResolvedValueOnce({ calls: [first] }).mockRejectedValueOnce(new Error("srv unavailable")).mockResolvedValue({ calls: [second, first] });
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+        expect(await screen.findByText("first.md")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText(/srv unavailable/)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText("second.md")).toBeTruthy();
+        await waitFor(() => expect(screen.queryByText(/srv unavailable/)).toBeNull());
     });
 
     it("says when a connection has made no calls, and shows the reason a read failed", async () => {
