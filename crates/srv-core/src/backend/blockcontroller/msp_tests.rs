@@ -783,7 +783,8 @@ fn a_newer_model_given_while_a_start_is_refused_is_kept_for_the_retry_and_the_re
     let fx = s.on_message(&refused);
     assert!(fx.hide, "recovered: not shown");
     assert!(fx.append.iter().any(|l| l.contains("did not open the session on the model muse-nope-9")), "the refused model is named: {:?}", fx.append);
-    assert!(!fx.append.iter().any(|l| l.contains("muse-spark-1.3")), "the newer model was not refused: {:?}", fx.append);
+    assert!(fx.append.iter().any(|l| l.contains("asks again on the model muse-spark-1.3")), "the notice names the model the retry asks for: {:?}", fx.append);
+    assert!(!fx.append.iter().any(|l| l.contains("runs the model Muse chooses")), "no default fallback is claimed when the choice is honored: {:?}", fx.append);
     assert_eq!(methods(&fx), ["session/start"]);
     let retry = parse(&fx.send[0]);
     assert_eq!(retry["params"]["modelId"], "muse-spark-1.3", "the retry asks for the newer model, not the host's default");
@@ -792,6 +793,7 @@ fn a_newer_model_given_while_a_start_is_refused_is_kept_for_the_retry_and_the_re
     // Refusing the newer model too drops it: the next retry is the host's default, naming it.
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": retry["id"], "error": {"code": -32030, "message": "unknown model", "data": {"kind": "commandRejected"}}}));
     assert!(fx.append.iter().any(|l| l.contains("did not open the session on the model muse-spark-1.3")), "{:?}", fx.append);
+    assert!(fx.append.iter().any(|l| l.contains("runs the model Muse chooses")), "with no choice left the default fallback is claimed: {:?}", fx.append);
     assert!(parse(&fx.send[0])["params"].get("modelId").is_none(), "both models refused: the host's default");
 }
 
