@@ -123,13 +123,29 @@ async fn run(config: Arc<ConfigState>) {
 }
 
 /// Headless releases are given time to be noticed before an unattended restart.
-/// The restart path waits for active agent turns and checks shared-folder
-/// conflicts before handing over.
+/// The restart path waits for active agent turns (an ACP harness turn that is
+/// still running after its grace period is cancelled, `update::restart_acp`) and
+/// checks shared-folder conflicts before handing over.
 const AUTO_APPLY_AFTER: Duration = Duration::from_secs(30 * 60);
+
+/// The release whose skipped apply was last logged, so the five-minute timer says it once.
+static SKIP_LOGGED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 fn maybe_apply(status: &AppUpdateStatus) {
     let Some(download) = status.download.as_ref() else { return };
-    if !auto_apply_due(status, download, agentmux_common::time::now_secs_u64()) {
+    let now = agentmux_common::time::now_secs_u64();
+    // An upgrade to this release that did not finish (the helper rolled back, or failed) is remembered by the
+    // handover record, which is read again at every start: this release is not applied by itself again. A newer
+    // staged release is another version and is applied as usual; a person's click still works.
+    let failed_before = super::handover::note_for(&download.version).is_some();
+    if !auto_apply_due(status, download, now, failed_before) {
+        if failed_before && auto_apply_due(status, download, now, false) {
+            let mut logged = SKIP_LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+            if logged.as_deref() != Some(download.version.as_str()) {
+                tracing::info!(version = %download.version, "update: Headless auto-apply skipped; an upgrade to this release did not finish earlier, a newer release or a click is needed");
+                *logged = Some(download.version.clone());
+            }
+        }
         return;
     }
     if let Err(error) = super::restart::start(false, Vec::new()) {
@@ -140,8 +156,9 @@ fn maybe_apply(status: &AppUpdateStatus) {
     }
 }
 
-fn auto_apply_due(status: &AppUpdateStatus, download: &crate::backend::update::check::DownloadStatus, now: u64) -> bool {
-    status.install == "headless-user"
+fn auto_apply_due(status: &AppUpdateStatus, download: &crate::backend::update::check::DownloadStatus, now: u64, failed_before: bool) -> bool {
+    !failed_before
+        && status.install == "headless-user"
         && status.state == "available"
         && download.state == "ready"
         && status.latest.as_deref() == Some(download.version.as_str())
@@ -340,10 +357,40 @@ mod tests {
         let mut s = offered("0.60.2");
         s.install = "headless-user".into();
         s.download = Some(d.clone());
-        assert!(!auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs() - 1));
-        assert!(auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs()));
+        assert!(!auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs() - 1, false));
+        assert!(auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs(), false));
         d.state = "waiting".into();
-        assert!(!auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs()));
+        assert!(!auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs(), false));
+    }
+
+    #[test]
+    fn a_release_whose_upgrade_did_not_finish_is_not_applied_again_by_itself() {
+        let mut d = download_in("0.60.2", "ready");
+        d.ready_at = Some(1_000);
+        let mut s = offered("0.60.2");
+        s.install = "headless-user".into();
+        s.download = Some(d.clone());
+        let due = 1_000 + AUTO_APPLY_AFTER.as_secs();
+        assert!(auto_apply_due(&s, &d, due, false), "due without a failed upgrade");
+        // The helper rolled back: the same release, long past its delay, stays unapplied however late it is.
+        assert!(!auto_apply_due(&s, &d, due, true));
+        assert!(!auto_apply_due(&s, &d, due + 30 * 24 * 60 * 60, true));
+    }
+
+    #[test]
+    fn a_newer_release_is_applied_after_a_rollback_of_an_older_one() {
+        // `maybe_apply` asks the handover record about the staged version only, so the record of 9.9.1 does not hold 9.9.2.
+        crate::backend::update::handover::set_note_for_test("9.9.1", "9.9.1 did not answer within 300 seconds");
+        assert!(crate::backend::update::handover::note_for("9.9.1").is_some());
+        assert!(crate::backend::update::handover::note_for("9.9.2").is_none());
+        let mut d = download_in("9.9.2", "ready");
+        d.ready_at = Some(1_000);
+        let mut s = offered("9.9.2");
+        s.install = "headless-user".into();
+        s.download = Some(d.clone());
+        let failed_before = crate::backend::update::handover::note_for(&d.version).is_some();
+        assert!(auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs(), failed_before));
+        crate::backend::update::handover::clear_note_for_test();
     }
 
     #[test]
