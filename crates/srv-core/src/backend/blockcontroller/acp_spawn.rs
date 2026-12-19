@@ -914,7 +914,13 @@ impl AcpStdoutReader {
         if let Some(resolved_id) = resolved_id {
             let reservation = self.inner_clone.lock().unwrap().vertex_reservations.remove(&resolved_id);
             if let Some(reservation) = reservation {
-                crate::backend::agy_vertex::spend::settle_prompt(reservation, "");
+                let busy_refusal = json.get("error").is_some_and(super::busy::busy_error)
+                    || super::busy::busy_reply(&self.watch.lock().unwrap().reply);
+                if busy_refusal {
+                    crate::backend::agy_vertex::spend::release_prompt(reservation);
+                } else {
+                    crate::backend::agy_vertex::spend::settle_prompt(reservation, "");
+                }
             }
             // srv's own cancel (the loop guard, a restart) answers `cancelled` too: that is not a
             // harness abort, so it is never recorded as a cancelled turn or resumed.
