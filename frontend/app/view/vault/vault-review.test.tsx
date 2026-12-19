@@ -7,13 +7,16 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { AgentChange } from "@/types/rpc/AgentChange";
 import type { VaultReviewData } from "./vault-store";
 
 const loadReview = vi.fn<() => Promise<VaultReviewData>>();
 let entries: { id: string; vault_id: string }[] = [];
+let changes: AgentChange[] = [];
 vi.mock("./vault-store", () => ({
     loadReview: () => loadReview(),
     vaultChangedMs: () => 0,
+    vaultChanges: () => changes,
     vaultEntries: () => entries,
 }));
 
@@ -45,6 +48,7 @@ describe("To review", () => {
             { id: "id-Old key", vault_id: "personal" },
             { id: "id-Work key", vault_id: "work" },
         ];
+        changes = [];
     });
     afterEach(cleanup);
 
@@ -96,9 +100,26 @@ describe("To review", () => {
     });
 
     it("says how many changes by agents are unseen, pointing to the strip", async () => {
-        loadReview.mockResolvedValue(data({ expired: group("Old key"), agent_changes: { count: 3, seqs: [1, 2, 3] } }));
+        changes = [
+            { entry_id: "id-Old key", kind: "new value" },
+            { entry_id: "id-Old key", kind: "changed details" },
+            { entry_id: "id-Work key", kind: "new value" },
+        ] as AgentChange[];
+        loadReview.mockResolvedValue(data({ expired: group("Old key") }));
         show();
         await waitFor(() => expect(section()).not.toBeNull());
         expect(section()?.textContent).toContain("Agents changed 3 entries");
+    });
+
+    it("counts only changes belonging to the narrowed Vault", async () => {
+        changes = [
+            { entry_id: "id-Old key", kind: "new value" },
+            { entry_id: "id-Work key", kind: "new value" },
+        ] as AgentChange[];
+        loadReview.mockResolvedValue(data());
+        show({ vault: "personal" });
+        await waitFor(() => expect(section()).not.toBeNull());
+        expect(section()?.textContent).toContain("Agents changed 1 entries");
+        expect(section()?.textContent).not.toContain("All");
     });
 });

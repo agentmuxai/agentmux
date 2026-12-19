@@ -63,7 +63,9 @@ export class VaultViewModel {
         this.zoomAtom = createMemo<number>(() => readZoom(meta()));
         this.sectionAsked = createMemo<VaultPaneSection | undefined>(() => {
             const s = meta()?.["vault:section"];
-            return hasSection(VAULT_SECTIONS, s) ? s : undefined;
+            // Review is data-dependent and intentionally absent from static section navigation, but notices may still ask
+            // the Vault to reveal it after its async review load.
+            return hasSection(VAULT_SECTIONS, s) || s === "review" ? (s as VaultPaneSection) : undefined;
         });
         this.vaultAtom = createMemo<string>(() => {
             const v = meta()?.["vault:vault"];

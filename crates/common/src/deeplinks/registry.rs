@@ -60,7 +60,7 @@ const VIEWS: &[View] = &[
             Place {
                 id: "section",
                 label_key: None,
-                segments: &[Segment::Var(Var { name: "section", kind: Kind::Enum, values: &[EnumValue { id: "personal", label_key: "deeplinks.places.vault.personal" }, EnumValue { id: "cards", label_key: "deeplinks.places.vault.cards" }, EnumValue { id: "api-keys", label_key: "deeplinks.places.vault.api-keys" }, EnumValue { id: "logins", label_key: "deeplinks.places.vault.logins" }, EnumValue { id: "notes", label_key: "deeplinks.places.vault.notes" }, EnumValue { id: "kept", label_key: "deeplinks.places.vault.kept" }, EnumValue { id: "activity", label_key: "deeplinks.places.vault.activity" }, EnumValue { id: "review", label_key: "deeplinks.places.vault.review" }], min: None, max: None, agent_own: false })],
+                segments: &[Segment::Var(Var { name: "section", kind: Kind::Enum, values: &[EnumValue { id: "personal", label_key: "deeplinks.places.vault.personal" }, EnumValue { id: "cards", label_key: "deeplinks.places.vault.cards" }, EnumValue { id: "api-keys", label_key: "deeplinks.places.vault.api-keys" }, EnumValue { id: "logins", label_key: "deeplinks.places.vault.logins" }, EnumValue { id: "notes", label_key: "deeplinks.places.vault.notes" }, EnumValue { id: "kept", label_key: "deeplinks.places.vault.kept" }, EnumValue { id: "activity", label_key: "deeplinks.places.vault.activity" }], min: None, max: None, agent_own: false })],
                 sections: true,
                 anchor: None,
                 params: &[],
