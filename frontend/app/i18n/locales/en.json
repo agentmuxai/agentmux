@@ -5438,6 +5438,7 @@
     "maintenanceRows.readyToInstall": "Ready to install",
     "maintenanceRows.downloadFailed": "Download failed: {{error}}",
     "maintenanceRows.updateFailed": "Update failed",
+    "maintenanceRows.updatedByCloud": "Updated by AgentMux Cloud: restart your workspace to get the newest",
     "maintenanceRows.releasePage": "Release page",
     "maintenanceRows.alsoStops": "The restart also stops what agents left running:",
     "maintenanceRows.installFirst": "This version is older than v{{version}} upgrades from: install v{{first}} first, then upgrade.",

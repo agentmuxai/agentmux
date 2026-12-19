@@ -25,6 +25,7 @@ import {
     useStoreOffer,
     viaStore,
 } from "@/store/app-update";
+import { serverCapIs } from "@/app/store/server-caps";
 import { atoms, getApi, openLink } from "@/store/global";
 
 import { createStoreInstall, MS_STORE_PAGE_URL } from "./maintenance-store";
@@ -76,6 +77,8 @@ function createUpdateView() {
         return "Not checked for updates yet";
     };
     const badge = (): string | null => {
+        // The cloud updates this server. The badge is the "update available" nudge, so it stays off.
+        if (serverCapIs("update.who", "cloud")) return null;
         const upd = updaterStatus();
         if (upd === "available") {
             const ver = updaterVersion();

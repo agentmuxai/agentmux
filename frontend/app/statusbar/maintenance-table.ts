@@ -11,6 +11,7 @@ import { appUpdate, releaseNotesUrl, storeProgress, storeProgressLine, storeClos
 import { openLink } from "@/store/global";
 import type { MaintenanceState } from "./maintenance-state";
 import { restartingLine } from "./update-wait";
+import { serverCapIs } from "@/app/store/server-caps";
 import { t } from "@/app/i18n/i18n";
 
 /** What to do with a Store install older than the release's upgrade floor. */
@@ -147,7 +148,17 @@ export const UPDATE_ROWS: RowDef[] = [
     { id: "restarting", rows: restarting },
     { id: "host-ready", rows: hostReady },
     { id: "failed", rows: failed },
-].map((def) => ({ ...def, rows: (m: MaintenanceState) => (updateShown(m) ? def.rows(m) : none) }));
+].map((def) => ({
+    ...def,
+    rows: (m: MaintenanceState) => {
+        // No installer and no upgrade buttons. One sentence, on the first row only, so the others do not repeat it.
+        if (serverCapIs("update.who", "cloud")) {
+            if (def.id !== "available" || !updateShown(m)) return none;
+            return one({ tone: "dim", text: t("maintenanceRows.updatedByCloud"), actions: [] });
+        }
+        return updateShown(m) ? def.rows(m) : none;
+    },
+}));
 
 // ── The lines under the update row ──────────────────────────────────────────────────────────────
 

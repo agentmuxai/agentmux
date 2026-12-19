@@ -11,6 +11,7 @@ import {
     stagedUrgency,
     useStoreOffer,
 } from "@/store/app-update";
+import { serverCapIs } from "@/app/store/server-caps";
 import { atoms, getApi } from "@/store/global";
 import { createSignal, onMount, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
@@ -68,6 +69,7 @@ const tipFor = (staged: boolean, fromSrv: boolean, clickable: boolean, restartin
 // opens a small panel (What's new, Restart now, Later); while it downloads
 // there is nothing to click, so no chip. The host updater's states
 // (downloading, ready, …) are kept for a host that has one.
+// A server the cloud updates has no installer on this page, so the chip stays hidden.
 const UpdateStatus = (): JSX.Element => {
     onMount(() => {
         void loadAppUpdate();
@@ -113,7 +115,7 @@ const UpdateStatus = (): JSX.Element => {
     const label = () => labelFor(updaterStatus(), updaterVersion(), staged()?.state === "restarting");
 
     return (
-        <Show when={!fetching() && updaterStatus() !== "up-to-date" && updaterStatus() !== "checking" && iconFor(updaterStatus()) !== null}>
+        <Show when={!serverCapIs("update.who", "cloud") && !fetching() && updaterStatus() !== "up-to-date" && updaterStatus() !== "checking" && iconFor(updaterStatus()) !== null}>
             {/* A button while there is something to do (a release to get or a restart to make), so Tab reaches it;
                 a plain readout otherwise. */}
             <Dynamic
