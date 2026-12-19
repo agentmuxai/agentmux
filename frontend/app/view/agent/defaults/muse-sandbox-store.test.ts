@@ -45,6 +45,37 @@ describe("Create waits for Muse's Windows sandbox setup", () => {
         expect(museSandboxBlocksCreate()).toBe(false);
     });
 
+    it("a quiet poll whose read failed keeps the last known answer", async () => {
+        read.mockResolvedValueOnce("setup_required");
+        await refreshMuseSandbox();
+        expect(museSandboxBlocksCreate()).toBe(true);
+        read.mockResolvedValueOnce("unknown");
+        expect(await refreshMuseSandbox(true)).toBe("unknown");
+        expect(museSandboxState()).toBe("setup_required");
+        expect(museSandboxBlocksCreate()).toBe(true);
+        // A deliberate read still replaces the known answer, even with an unreadable one.
+        read.mockResolvedValueOnce("unknown");
+        await refreshMuseSandbox();
+        expect(museSandboxState()).toBe("unknown");
+        expect(museSandboxBlocksCreate()).toBe(false);
+    });
+
+    it("a quiet failed poll while a deliberate read is in flight settles unknown, not checking", async () => {
+        let finish: (v: string) => void = () => {};
+        read.mockReturnValueOnce(new Promise((r) => (finish = r)));
+        read.mockResolvedValueOnce("unknown");
+        const deliberate = refreshMuseSandbox();
+        expect(museSandboxState()).toBe("checking");
+        // The quiet poll supersedes the deliberate read; its failed read must not strand the state at "checking".
+        expect(await refreshMuseSandbox(true)).toBe("unknown");
+        expect(museSandboxState()).toBe("unknown");
+        expect(museSandboxBlocksCreate()).toBe(false);
+        // The superseded deliberate read settling late changes nothing.
+        finish("ready");
+        await deliberate;
+        expect(museSandboxState()).toBe("unknown");
+    });
+
     it("blocks nothing off Windows, where there is no setup", async () => {
         platform.windows = false;
         read.mockResolvedValueOnce("setup_required");
