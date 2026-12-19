@@ -93,7 +93,6 @@ export const PROMPT_CARDS = {
     "agent.decision.high-risk": "confirm",
     "confirm.destructive": "confirm",
     "confirm.window": "confirm",
-    "input.countdown": "your-turn",
     "pane.media-permission": "allow",
     "notice.status": "notice",
 } as const satisfies Record<string, PromptClass>;

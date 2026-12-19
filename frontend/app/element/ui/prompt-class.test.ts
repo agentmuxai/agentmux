@@ -42,7 +42,6 @@ const INVENTORY: Record<string, PromptClass> = {
     "agent.decision.high-risk": "confirm",
     "confirm.destructive": "confirm",
     "confirm.window": "confirm",
-    "input.countdown": "your-turn",
     "pane.media-permission": "allow",
     "notice.status": "notice",
     "agent.endpoint-notice": "notice",
