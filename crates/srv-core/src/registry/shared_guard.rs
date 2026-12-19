@@ -674,11 +674,10 @@ fn facts_in(dir: &Path, me: &Writer, shared: bool, alive: &dyn Fn(&Writer) -> bo
 }
 
 fn with_boot_deferred_owner(mut facts: SharedFolderFacts, boot_owner: Option<SharedFolderDeferred>) -> SharedFolderFacts {
-    if !facts.shared {
-        if let Some(owner) = boot_owner {
-            facts.deferred = Some(owner);
-        }
+    if facts.shared || facts.deferred.is_some() {
+        return facts;
     }
+    facts.deferred = boot_owner;
     facts
 }
 
