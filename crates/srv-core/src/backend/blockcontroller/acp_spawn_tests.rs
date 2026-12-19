@@ -504,10 +504,11 @@ async fn a_message_queued_behind_a_turn_that_ends_in_an_error_still_goes() {
 }
 
 /// A Vertex prompt whose send fails (the stdin writer is gone): the reservation is released, the message
-/// waits in the queue for the next flush, and the caller is told it did not go out — never reported sent
-/// while nothing is in flight.
+/// waits in the queue for the next flush, and the outcome is `Deferred` — acknowledged and recorded by
+/// the caller like any queued message, but never reported `Sent` while nothing is in flight. A retry of
+/// the same words then goes as the one queued copy, not two joined together.
 #[tokio::test]
-async fn a_vertex_prompt_that_cannot_be_written_is_queued_and_reported_failed_not_sent() {
+async fn a_vertex_prompt_that_cannot_be_written_is_queued_and_reported_deferred_not_sent() {
     let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
     let (tx, rx) = mpsc::channel(32);
     {
@@ -518,14 +519,19 @@ async fn a_vertex_prompt_that_cannot_be_written_is_queued_and_reported_failed_no
         inner.vertex_reservations.insert(1, 424242);
     }
     drop(rx); // the stdin writer is gone: every write fails
-    let outcome = c.submit_input(BlockInputUnion::data(b"hello vertex".to_vec()));
-    let error = outcome.expect_err("the send failed, so the caller must not be told it went out");
-    assert!(error.contains("queued"), "the error says where the message went: {error}");
-    let inner = c.inner.lock().unwrap();
-    assert_eq!(inner.pending_prompt.as_deref(), Some("hello vertex"), "queued for the next flush, not lost");
-    assert!(inner.vertex_reservations.is_empty(), "the unsent prompt's reservation is released, not held");
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello vertex".to_vec())).unwrap(), SendOutcome::Deferred, "queued, not sent");
+    {
+        let inner = c.inner.lock().unwrap();
+        assert_eq!(inner.pending_prompt.as_deref(), Some("hello vertex"), "queued for the next flush, not lost");
+        assert!(inner.vertex_reservations.is_empty(), "the unsent prompt's reservation is released, not held");
+    }
     assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty(), "nothing is left outstanding");
     assert!(!c.health_monitor.is_active_turn(), "no turn is marked active for a prompt that never went out");
+    // The writer is back and the caller retries the same words: one copy goes, not the queued copy joined to it.
+    let (tx, mut rx) = mpsc::channel(32);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello vertex".to_vec())).unwrap(), SendOutcome::Sent);
+    assert_eq!(prompt_sent(&mut rx).1, "hello vertex");
 }
 
 /// The process is gone when the turn ends: the message stays queued for the next start, which sends it.
