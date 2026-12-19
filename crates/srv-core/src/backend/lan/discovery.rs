@@ -30,7 +30,8 @@ pub mod events;
 pub mod facts;
 pub mod lan_instances;
 pub mod one_per_instance;
-mod probe_version; mod recent_peers;
+mod probe_version;
+mod recent_peers;
 pub mod udp_peers;
 pub mod uid_refetch;
 
