@@ -345,8 +345,8 @@ preview sliding under the pointer during an active gesture forwards at once; a b
 did not move under an event left to it; a log that grows while pinned; a box that grows
 from fitting to overflowing forwards until it is scrolled; a box that shrinks to fit after
 it was scrolled cancels the absorbed notches; leaving for the pane and returning, and a
-second box, forward at once. The hover panel: the same, for a tall panel that was scrolled
-and one that opens at its edge.
+second box, forward at once. The hover panel: the same for a tall panel that was scrolled;
+a panel that opens at its edge forwards immediately, like the existing panel behavior.
 
 **Live:** as §6. A real mouse still needs one pass, because wheels sent through the
 debugging connection skip the browser's own latching, which rule 2 exists for.

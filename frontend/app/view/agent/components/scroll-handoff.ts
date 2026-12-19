@@ -113,7 +113,8 @@ export function nextSkid(prev: WheelSkid, input: SkidInput): { state: WheelSkid;
     const sameBox = prev.box === input.box;
     const newGesture = !prev.gesture || input.timeStamp - prev.lastAt >= SKID_GESTURE_IDLE_MS;
     const scrolled = sameBox && (prev.scrolled || (prev.leftAt !== null && Math.abs(input.scrollTop - prev.leftAt) >= 1));
-    const holds = sameBox ? prev.holds || (prev.leftAt !== null && Math.abs(input.scrollTop - prev.leftAt) >= 1) : newGesture && input.gestureStart && input.atEdge;
+    const moved = prev.leftAt !== null && Math.abs(input.scrollTop - prev.leftAt) >= 1;
+    const holds = (sameBox && (prev.holds || moved)) || (newGesture && input.gestureStart && input.atEdge);
     const base = { box: input.box, dir: input.dir, lastAt: input.timeStamp, gesture: true, scrolled, holds, leftAt: null };
     // A box with room left scrolls itself, whatever the limit: 0 only removes the absorbing at the edge.
     if (!input.atEdge) return { state: { ...base, phase: "armed", absorbed: 0, leftAt: input.scrollTop }, action: { kind: "native" } };
@@ -183,9 +184,9 @@ const boxes = new WeakSet<Element>();
 const watchedPanes = new WeakSet<HTMLElement>();
 
 /** A wheel over the pane but outside every box clears the box hold while
-* retaining the gesture timestamp, so a preview sliding under a resting
-* pointer does not start a skid. A pause starts a new gesture. Passive: it
-* never cancels. */
+ * retaining the gesture timestamp, so a preview sliding under a resting
+ * pointer does not start a skid. A pause starts a new gesture. Passive: it
+ * never cancels. */
 function watchPane(pane: HTMLElement): void {
     if (watchedPanes.has(pane)) return;
     watchedPanes.add(pane);

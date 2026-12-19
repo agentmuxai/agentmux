@@ -251,6 +251,16 @@ describe("attachScrollHandoff", () => {
         expect(s.box.classList.contains("scroll-handoff-skid--bottom")).toBe(false);
     });
 
+    it("a new gesture over the same preview skids after a prior pass-over", () => {
+        const s = setup(atBottom);
+        expect(s.wheel(s.row, 120, { at: 1000 })).toBe(false);
+        expect(s.wheel(s.box, 120)).toBe(true);
+        expect(s.wheel(s.box, 120, { at: 5000 })).toBe(false);
+        expect(s.wheel(s.box, 120)).toBe(false);
+        expect(s.wheel(s.box, 120)).toBe(true);
+        expect(s.pane()).toBe(1240);
+    });
+
     it("a notch left to a box that did not move it is no scroll: the browser kept the gesture for the pane", () => {
         const s = setup(atTop);
         expect(s.wheel(s.box, 120)).toBe(false); // room below, so it is left to the box; the pane took it
