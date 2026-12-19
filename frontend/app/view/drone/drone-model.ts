@@ -827,9 +827,6 @@ function makeId(prefix: string): string {
     return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-// Re-export the slot's per-block result type for view consumers that
-// still import from the view-model module.
-
 /** The same value with its keys in order and nothing undefined, so two copies of one drone compare equal however they were built. */
 function inOrder(v: unknown): unknown {
     if (Array.isArray(v)) return v.map(inOrder);

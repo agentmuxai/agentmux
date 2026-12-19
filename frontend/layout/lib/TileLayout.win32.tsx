@@ -18,7 +18,6 @@ import { debounce, throttle } from "throttle-debounce";
 import { isInResizeHandleZone } from "./layoutGeometry";
 import { createTileLayout, type ResizeHandleComponentProps, type TileLayoutPlatform } from "./TileLayout.core";
 
-
 const ResizeHandle = (props: ResizeHandleComponentProps) => {
     let resizeHandleRef: HTMLDivElement | undefined;
     const [trackingPointer, setTrackingPointer] = createSignal<number | undefined>(undefined);
