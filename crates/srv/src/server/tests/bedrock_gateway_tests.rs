@@ -606,6 +606,7 @@ async fn a_hermes_agent_is_not_sent_to_a_claude_model_on_bedrock() {
     assert_eq!(route.models_for("hermes").map(|m| m.id).collect::<Vec<_>>(), ["amazon.ergo-1.0", "deepseek.v3.2"]);
     assert_eq!(route.models_for("claude").count(), route.models.len(), "a Messages harness reaches every model");
     let refused = catalog::validate("hermes", "bedrock", "anthropic.claude-sonnet-5-5").unwrap_err();
-    assert!(refused.contains("amazon.ergo-1.0") && !refused.contains("anthropic."), "{refused}");
+    let (_, serves) = refused.split_once("it serves ").expect("the refusal lists what it serves");
+    assert_eq!(serves, "amazon.ergo-1.0, deepseek.v3.2", "{refused}");
     assert!(launch::set_choice(&state.mstore, "uid-bd-hermes-claude", "hermes", "bedrock", "anthropic.claude-opus-5-5").is_err());
 }
