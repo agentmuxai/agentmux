@@ -57,7 +57,9 @@ pub(crate) fn switches(config: &ConfigState) -> Switches {
     Switches {
         check: s.update_auto.unwrap_or(true),
         download: s.update_auto_download.unwrap_or(true),
-        apply: s.update_auto_apply.unwrap_or(headless),
+        // `update:auto` is the master switch: disabling background update
+        // checks also disables an unattended apply of a manually staged file.
+        apply: s.update_auto.unwrap_or(true) && s.update_auto_apply.unwrap_or(headless),
     }
 }
 
@@ -342,6 +344,20 @@ mod tests {
         assert!(auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs()));
         d.state = "waiting".into();
         assert!(!auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs()));
+    }
+
+    #[test]
+    fn disabling_background_updates_disables_apply_of_a_staged_headless_release() {
+        let config = ConfigState::new();
+        config.update_settings(
+            serde_json::from_value(serde_json::json!({
+                "update:auto": false,
+                "update:autoapply": true
+            }))
+            .unwrap(),
+        );
+
+        assert!(!switches(&config).apply);
     }
 
     #[test]
