@@ -539,6 +539,21 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
     assert!(unexpanded_forms("bash -c \"cd app && deploy $API_KEY\"", &names, JobShell::Cmd).is_empty());
     assert!(unexpanded_forms("pwsh -Command \"Get-Date; Write-Host $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
     assert!(unexpanded_forms("pwsh -Command 'cd app; deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
+    // The scan follows the outer shell's quoting: under cmd.exe an apostrophe is
+    // ordinary text, so the && after it still separates steps and the bash step
+    // keeps its exemption; a placeholder in the echo step stays flagged.
+    assert!(unexpanded_forms("echo don't && bash -c \"deploy $API_KEY\"", &names, JobShell::Cmd).is_empty());
+    assert_eq!(
+        unexpanded_forms("echo don't && deploy $API_KEY", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    // An unbalanced quote makes the rest of the line one step under that quote:
+    // flagged where the outer shell expands it, exempt where the child still gets it.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"deploy $env:API_KEY", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    assert!(unexpanded_forms("bash -c \"deploy $API_KEY", &names, JobShell::Cmd).is_empty());
     // ...but the child only rescues its own forms: pwsh does not read a bare $NAME from the environment.
     assert_eq!(
         unexpanded_forms("pwsh -Command \"deploy $API_KEY\"", &names, JobShell::Cmd),
