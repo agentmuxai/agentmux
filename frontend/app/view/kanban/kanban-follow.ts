@@ -62,6 +62,9 @@ let stale = false;
 /** Whether older finished tasks remain to page in (from the full list or the last page). */
 const [finishedMore, setFinishedMore] = createSignal(false);
 let loadingOlder = false;
+/** Reads wait for a page in flight, and a page waits for a read in flight, so neither overwrites the other's board. */
+const loadWaiters: (() => void)[] = [];
+const readWaiters: (() => void)[] = [];
 
 const FINISHED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const isFinishedState = (state: string): boolean => state === "done" || state === "cancelled" || state === "failed";
@@ -153,8 +156,19 @@ function canonical(v: unknown): string {
 }
 
 function sameMeta(prev: KanbanBoard, delta: KanbanBoard): boolean {
-    const keys = ["agents", "boards", "names", "agent_colors", "default_board", "finished_more"] as const;
-    return keys.every((k) => canonical(prev[k] ?? null) === canonical(delta[k] ?? null));
+    if (canonical(prev.agents ?? null) !== canonical(delta.agents ?? null)) return false;
+    if (canonical(prev.boards ?? null) !== canonical(delta.boards ?? null)) return false;
+    if (canonical(prev.default_board ?? null) !== canonical(delta.default_board ?? null)) return false;
+    // A delta only carries names/colours for agents it knows and rows it sent; mergeBoard keeps the rest.
+    for (const [uid, name] of Object.entries(delta.names ?? {})) {
+        if ((prev.names?.[uid] ?? null) !== name) return false;
+    }
+    for (const [uid, color] of Object.entries(delta.agent_colors ?? {})) {
+        if ((prev.agent_colors?.[uid] ?? null) !== color) return false;
+    }
+    // mergeBoard keeps the previous value when a delta sends no finished_more.
+    if (delta.finished_more != null && (prev.finished_more ?? null) !== delta.finished_more) return false;
+    return true;
 }
 
 function boardWantsIndex(): boolean {
@@ -179,11 +193,14 @@ async function read(): Promise<void> {
     const index = boardWantsIndex();
     readingIndex = index;
     try {
-        const previous = latest;
+        // A page in flight finishes first, so this read starts from a board that includes it.
+        while (loadingOlder) await new Promise<void>((resolve) => loadWaiters.push(resolve));
+        const requestPrevious = latest;
         // A full follower cannot be handed an index-only board: it gets one fresh full read instead of a delta.
-        const since = previous && !(index === false && latestIsIndex) ? previous.stamp ?? 0 : 0;
+        const since = requestPrevious && !(index === false && latestIsIndex) ? requestPrevious.stamp ?? 0 : 0;
         let answer = await RpcApi.KanbanListCommand(TabRpcClient, listRequest(index, since));
         let finalIndex = index;
+        const previous = latest;
         if (previous && answer.partial && answer.page == null && (answer.tasks?.length ?? 0) === 0 && sameMeta(previous, answer)) {
             // Nothing moved (the server still answers the metadata and the live count): don't rebuild, publish or
             // rerender any follower for it. A count mismatch still takes the resync path below.
@@ -201,10 +218,12 @@ async function read(): Promise<void> {
         }
         let heavy = (answer.tasks?.length ?? 0) > YIELD_TASKS || ((previous?.tasks.length ?? 0) > 500 && answer.partial === true);
         if (heavy) await yieldToMain();
-        let board = previous && answer.partial ? mergeBoard(previous, answer) : answer;
+        // Pages wait for this read, so the current board still includes everything it held when the read began.
+        const base = latest;
+        let board = base && answer.partial ? mergeBoard(base, answer) : answer;
         // A delta cannot name a purged task: compare only the tasks in the server's live window (open, or finished
         // within the 7-day window), so paged-in older finished rows never look like a deletion.
-        if (previous && answer.partial && answer.page == null && answer.task_total != null) {
+        if (base && answer.partial && answer.page == null && answer.task_total != null) {
             const cutoff = answer.now - FINISHED_WINDOW_MS;
             const heldInWindow = board.tasks.filter((t) => !isFinishedState(t.state) || t.updated_at >= cutoff).length;
             const heldCount = answer.task_limit != null ? Math.min(heldInWindow, answer.task_limit) : heldInWindow;
@@ -248,6 +267,7 @@ async function read(): Promise<void> {
                 readAfterBurst();
             }
         }
+        for (const wake of readWaiters.splice(0)) wake();
     }
 }
 
@@ -298,6 +318,10 @@ export const hasOlderFinished = finishedMore;
  *  read still sees changes that happened while the page was on its way. */
 export async function loadOlderFinished(limit = 50): Promise<void> {
     if (!latest || loadingOlder) return;
+    // A read in flight finishes first: the page then merges into a board that already has its delta, and the next
+    // read (waiting for this page) starts from the board the page leaves behind.
+    while (inflight) await new Promise<void>((resolve) => readWaiters.push(resolve));
+    if (!latest || loadingOlder) return;
     const finished = latest.tasks.filter((t) => isFinishedState(t.state));
     // Page order is (updated_at DESC, id DESC): the cursor is the lowest such pair held, so tasks sharing a
     // millisecond are still paged exactly once.
@@ -325,6 +349,7 @@ export async function loadOlderFinished(limit = 50): Promise<void> {
         for (const f of [...followers]) f.onError?.(err);
     } finally {
         loadingOlder = false;
+        for (const wake of loadWaiters.splice(0)) wake();
     }
 }
 
@@ -411,5 +436,6 @@ export function resetBoardFollowing(): void {
     readingIndex = false;
     forceNext = false;
     loadingOlder = false;
+    for (const wake of [...loadWaiters.splice(0), ...readWaiters.splice(0)]) wake();
     setFinishedMore(false);
 }

@@ -529,14 +529,58 @@ describe("the one follower of the board", () => {
         expect(merged.tasks.find((t) => t.id === "c")?.holder?.block_id).toBe("new-c");
     });
 
+    it("waits for a read in flight and keeps an older finished page loaded during it", async () => {
+        const first = {
+            tasks: [
+                { id: "live", title: "Live", state: "open", updated_at: 10, v: "1" },
+                { id: "new", title: "New", state: "done", updated_at: 9, v: "1" },
+            ],
+            agents: [], stamp: 10, now: 100, finished_more: true,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [{ id: "live", title: "Live2", state: "open", updated_at: 20, v: "2" }],
+            agents: [], stamp: 20, now: 200, partial: true, task_total: 2, task_limit: 10,
+        } as unknown as KanbanBoard;
+        const page = {
+            tasks: [{ id: "old", title: "Old", state: "done", updated_at: 1, v: "1" }],
+            agents: [], stamp: 10, now: 200, partial: true, page: "finished", finished_more: false,
+        } as unknown as KanbanBoard;
+        let resolveDelta!: (b: KanbanBoard) => void;
+        const deltaRead = new Promise<KanbanBoard>((resolve) => (resolveDelta = resolve));
+        h.list.mockResolvedValueOnce(first).mockReturnValueOnce(deltaRead).mockResolvedValueOnce(page);
+        const seen: KanbanBoard[] = [];
+        const stop = followBoard({ onBoard: (b) => seen.push(b) });
+        await settle();
+        const readPromise = readBoardNow();
+        expect(h.list).toHaveBeenCalledTimes(2);
+        const pagePromise = loadOlderFinished(25);
+        await settle();
+        // The page waits for the delta read rather than racing ahead and being overwritten by it.
+        expect(h.list).toHaveBeenCalledTimes(2);
+        resolveDelta(delta);
+        await settle();
+        await readPromise;
+        await pagePromise;
+        expect(h.list).toHaveBeenNthCalledWith(3, {}, {
+            board: "all", finished_before: 9, finished_before_id: "new", finished_limit: 25,
+        });
+        const final = seen[seen.length - 1];
+        expect(final.tasks.map((t) => t.id).sort()).toEqual(["live", "new", "old"]);
+        expect(final.tasks.find((t) => t.id === "live")?.title).toBe("Live2");
+        expect(final.finished_more).toBe(false);
+        stop();
+    });
+
     it("does not rebuild or notify for a silent delta, then reads and delivers when something changes", async () => {
         const first = {
             tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }],
             agents: [], boards: [{ id: "main", slug: "main", archived: false }], stamp: 10, now: 100,
+            finished_more: true, names: { u1: "Ada", uExtra: "Other" }, agent_colors: { uExtra: "#fff" },
         } as unknown as KanbanBoard;
         const silent = {
             tasks: [], agents: [], boards: [{ id: "main", slug: "main", archived: false }],
             stamp: 10, now: 110, partial: true, task_total: 1, task_limit: 10,
+            finished_more: null, names: { u1: "Ada" }, agent_colors: {},
         } as unknown as KanbanBoard;
         const changed = {
             tasks: [{ id: "a", title: "A2", state: "open", updated_at: 20, v: "2" }],
