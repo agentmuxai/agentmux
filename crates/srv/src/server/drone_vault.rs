@@ -243,8 +243,8 @@ pub(crate) async fn resolve_for_command(state: &AppState, drone_id: &str, entry:
 }
 
 /// The card that asks the person for a first use. Only Allow once is offered for a key saved for another site.
-fn use_request(who: &str, target: &FillTarget, purpose: &Purpose<'_>, mismatch: Option<&str>) -> UseRequest {
-    UseRequest {
+fn use_request(who: &str, target: &FillTarget, purpose: &Purpose<'_>, mismatch: Option<&str>, key: &str) -> UseRequest {
+    let mut request = UseRequest {
         id: uuid::Uuid::new_v4().to_string(),
         agent: who.to_string(),
         entry_id: target.id.clone(),
@@ -257,7 +257,11 @@ fn use_request(who: &str, target: &FillTarget, purpose: &Purpose<'_>, mismatch: 
         kind: target.kind.to_string(),
         requested_ms: agentmux_common::time::now_ms_u64(),
         ..Default::default()
+    };
+    if request.offer_always {
+        request.standing.push(super::vault_ask::grant(&target.id, &target.label, key, target.created_at));
     }
+    request
 }
 
 async fn resolve_for(state: &AppState, drone_id: &str, entry: &str, purpose: &Purpose<'_>, asking: Asking) -> Result<Resolved, String> {
@@ -296,7 +300,7 @@ async fn resolve_for(state: &AppState, drone_id: &str, entry: &str, purpose: &Pu
         return Err(poll_cannot_ask(mismatch.as_deref(), drone_id, &target.label, origin));
     }
     if !granted {
-        let request = use_request(&who, &target, purpose, mismatch.as_deref());
+        let request = use_request(&who, &target, purpose, mismatch.as_deref(), &key);
         let headline = format!("{}{}", purpose.headline, target.what);
         // No pane of its own to answer in: asked in every window.
         let (ended, _) = super::vault_ask::ask(state, "", request, ANSWER_WAIT, &headline).await;

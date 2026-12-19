@@ -167,7 +167,8 @@ async fn approve_rotation(state: &AppState, c: &Checked, cwd: Option<&str>) -> R
     if granted {
         return Ok(false);
     }
-    let request = rotation_request(&c.agent, &c.row, shown_commands(&c.set, &c.verify), cwd.unwrap_or_default().to_string(), &c.reason);
+    let mut request = rotation_request(&c.agent, &c.row, shown_commands(&c.set, &c.verify), cwd.unwrap_or_default().to_string(), &c.reason);
+    request.standing.push(super::vault_ask::grant(&c.row.id, &c.row.label, &key, c.row.created_at));
     match super::shell_secrets::ask(state, &c.block_id, request, &format!("{} wants to rotate {}", c.agent, c.row.label)).await {
         Ended::Once => Ok(false),
         Ended::WentAhead => Ok(true),

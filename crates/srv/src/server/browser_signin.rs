@@ -324,7 +324,13 @@ fn use_request(agent: &str, agent_pane: String, c: &Chosen, incognito: bool, age
 /// when nobody answered and it went ahead.
 async fn ask(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, key: String, reason: &str) -> Result<bool, Refusal> {
     let headline = format!("{agent} wants to sign in to {}", c.origin);
-    let (ended, _) = super::vault_ask::ask(state, block_id, use_request(agent, agent_pane, c, incognito, reason), ANSWER_WAIT, &headline).await;
+    let mut request = use_request(agent, agent_pane, c, incognito, reason);
+    if request.offer_always {
+        let mut grant = super::vault_ask::grant(&c.entry, &c.label, &key, c.created);
+        grant.updated_at = Some(c.updated);
+        request.standing.push(grant);
+    }
+    let (ended, _) = super::vault_ask::ask(state, block_id, request, ANSWER_WAIT, &headline).await;
     match ended {
         Ended::Once => Ok(false),
         Ended::WentAhead => Ok(true),

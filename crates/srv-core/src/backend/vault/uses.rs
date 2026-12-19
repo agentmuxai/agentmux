@@ -130,6 +130,11 @@ pub struct UseRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub choices: Option<Vec<UseChoice>>,
+    /// Standing grants a late "Always" still saves after the caller has stopped waiting. Not sent to the pane.
+    /// Empty when "Always" saves no grant.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub standing: Vec<StandingGrant>,
 }
 
 /// The HTTP prompt a shared sign-in answers, as the person reads it: the realm the site names (empty when it names
@@ -139,6 +144,30 @@ pub struct UseRequest {
 pub struct UseHttpPrompt {
     pub realm: String,
     pub proxy: bool,
+}
+
+/// One standing grant a late "Always" can still save. `key` is the grants-table key the in-time path writes.
+/// `updated_at` set means the entry must still be as the person was shown it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandingGrant {
+    pub entry_id: String,
+    pub label: String,
+    pub key: String,
+    pub created_at: i64,
+    pub updated_at: Option<i64>,
+    /// Save only when the answer names this entry. A late Always with no chosen card skips it.
+    pub only_if_chosen: bool,
+    /// When set, the grant is this agent's own, and that grant's history line is written with it.
+    pub agent: Option<StandingAgent>,
+}
+
+/// The agent a [`StandingGrant`] is kept for. `what` is `agent_grants::FILL` or `agent_grants::COMMAND`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandingAgent {
+    pub uid: String,
+    pub name: String,
+    pub what: &'static str,
+    pub scope: String,
 }
 
 /// One card of a picker: what the person reads of it, never a number.

@@ -117,8 +117,27 @@ fn card_question(agent: &str, pane: String, q: &Question, agent_reason: &str) ->
         kind: "card".to_string(),
         requested_ms: agentmux_common::time::now_ms_u64(),
         choices: (!q.picker.is_empty()).then(|| q.picker.iter().map(CardTarget::choice).collect()),
+        standing: card_grants(q),
         ..Default::default()
     }
+}
+
+/// The grants an in-time "Always" saves: the named card when the answer names none, and each other current card only when it is chosen.
+fn card_grants(q: &Question) -> Vec<crate::backend::vault::uses::StandingGrant> {
+    if !q.offer_always {
+        return Vec::new();
+    }
+    let key = grant_site(q.origin, q.page);
+    let mut grants = Vec::new();
+    if let Some(card) = q.card.filter(|c| !c.expired) {
+        grants.push(super::super::vault_ask::grant(&card.fill.id, &card.fill.label, &key, card.fill.created_at));
+    }
+    for card in q.picker.iter().filter(|c| !c.expired && !q.card.is_some_and(|named| named.fill.id == c.fill.id)) {
+        let mut grant = super::super::vault_ask::grant(&card.fill.id, &card.fill.label, &key, card.fill.created_at);
+        grant.only_if_chosen = true;
+        grants.push(grant);
+    }
+    grants
 }
 
 /// What fills one field: the host is told the text, or the month or year to choose, and the field it was approved for.
