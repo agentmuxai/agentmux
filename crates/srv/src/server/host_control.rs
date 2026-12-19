@@ -91,8 +91,7 @@ pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
     };
     let turn_counts = |s: &Seen| {
         s.turn_active
-            && (recent(s)
-                || (s.last_output_ms.is_none() && within_ceiling(s.turn_started_ms, None)))
+            && (recent(s) || within_ceiling(s.turn_started_ms, s.last_output_ms))
     };
     let command_counts = |s: &Seen| {
         s.command_started_ms.is_some()

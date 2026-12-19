@@ -95,8 +95,15 @@ fn a_running_command_counts_until_the_four_hour_ceiling_and_output_refreshes_it(
 }
 
 #[test]
-fn a_turn_with_stale_output_keeps_the_existing_ten_minute_stuck_guard() {
-    assert!(!summarize(&[seen(true, Some(11))], NOW).busy);
+fn a_new_turn_is_held_even_when_the_pane_has_stale_output_from_an_earlier_turn() {
+    let new_turn = Seen {
+        turn_active: true,
+        last_output_ms: Some(NOW - 30 * MIN),
+        turn_started_ms: Some(NOW - MIN),
+        command_started_ms: None,
+    };
+    assert!(summarize(&[new_turn], NOW).busy);
+    assert!(!summarize(&[silent_turn(241)], NOW).busy);
 }
 
 fn ms(plus_minutes: i64) -> Option<u64> {
