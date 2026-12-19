@@ -12,6 +12,7 @@ fn facts(trigger: Option<TriggerKind>) -> TurnFacts {
         trigger,
         steps: 5,
         ending: TurnEnding::Statement,
+        supervisor_cancelled: false,
         background_running: false,
         reply: "r1".to_string(),
         now_ms: 1_000_000,
@@ -152,6 +153,13 @@ fn an_unanswered_user_message_is_not_judged() {
     let mut state = running(SupervisorMode::Drive);
     let f = TurnFacts { ending: TurnEnding::UserLast, ..facts(Some(TriggerKind::User)) };
     assert_eq!(policy::on_turn_end(&mut state, SupervisorMode::Drive, &f), PreJudge::Ignore);
+}
+
+#[test]
+fn a_supervisor_cancelled_turn_that_ends_user_last_is_recovered() {
+    let mut state = running(SupervisorMode::Drive);
+    let f = TurnFacts { ending: TurnEnding::UserLast, supervisor_cancelled: true, ..facts(Some(TriggerKind::User)) };
+    assert_eq!(policy::on_turn_end(&mut state, SupervisorMode::Drive, &f), PreJudge::Judge);
 }
 
 #[test]

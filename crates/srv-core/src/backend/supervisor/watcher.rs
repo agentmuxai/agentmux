@@ -232,11 +232,11 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
             if !sup.first_sighting(&end) {
                 continue;
             }
-            sup.stuck.ended(&end);
+            let supervisor_cancelled = sup.stuck.ended(&end);
             sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), end.turn_id);
             let sup = sup.clone();
             tokio::spawn(async move {
-                sup.evaluate(&end.block_id, end.trigger, end.steps, true).await;
+                sup.evaluate_with(&end.block_id, end.trigger, end.steps, true, supervisor_cancelled).await;
             });
         }
     });
@@ -553,6 +553,18 @@ impl Supervisor {
     /// Judge `block_id`'s last turn and act on it. `notify` is false for the
     /// judgement a mode change asks for: the user is looking at the pane.
     pub async fn evaluate(self: &Arc<Self>, block_id: &str, trigger: Option<TriggerKind>, steps: u32, notify: bool) {
+        self.evaluate_with(block_id, trigger, steps, notify, false).await
+    }
+
+    /// Judge `block_id`'s last turn, which the Supervisor cancelled as stuck when `supervisor_cancelled` is true.
+    async fn evaluate_with(
+        self: &Arc<Self>,
+        block_id: &str,
+        trigger: Option<TriggerKind>,
+        steps: u32,
+        notify: bool,
+        supervisor_cancelled: bool,
+    ) {
         let mut generation = self.next_generation(block_id);
         let lock = self.lock_for(block_id);
         let _held = lock.lock().await;
@@ -586,6 +598,7 @@ impl Supervisor {
             trigger,
             steps: observed_steps(steps, &activity),
             ending: activity.ending,
+            supervisor_cancelled,
             background_running: self.background_running(block_id),
             reply: fingerprint(&activity.text),
             now_ms,

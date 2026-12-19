@@ -19,6 +19,8 @@ pub struct TurnFacts {
     pub steps: u32,
     /// How the conversation ends, from the digest.
     pub ending: TurnEnding,
+    /// The Supervisor cancelled this turn as stuck before it answered.
+    pub supervisor_cancelled: bool,
     /// The agent has background tasks still running.
     pub background_running: bool,
     /// A fingerprint of the agent's last final message.
@@ -85,8 +87,9 @@ pub fn on_turn_end(state: &mut SupervisorState, mode: SupervisorMode, facts: &Tu
     }
     match facts.ending {
         TurnEnding::AskedUser => PreJudge::Pause("It asked you a question.".to_string()),
-        // The user's message has no answer yet: nothing of the agent's to judge.
-        TurnEnding::UserLast => PreJudge::Ignore,
+        // The user's message has no answer yet: nothing of the agent's to judge, unless the Supervisor cancelled
+        // the stuck turn before it could answer; then this turn is recovered.
+        TurnEnding::UserLast if !facts.supervisor_cancelled => PreJudge::Ignore,
         _ if facts.background_running => PreJudge::Wait,
         _ => PreJudge::Judge,
     }
