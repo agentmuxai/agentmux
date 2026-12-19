@@ -297,7 +297,7 @@ mod tests {
             announced_v4: std::sync::Arc::new(parking_lot::Mutex::new(std::collections::BTreeSet::new())),
             monitored: true,
             started_at: std::time::Instant::now(),
-            probe_state: std::sync::Arc::new(super::udp_peers::ProbeState::default()),
+            probe_state: std::sync::Arc::new(super::super::udp_peers::ProbeState::default()),
         };
         for (name, peer) in peers {
             discovery.instances.write().insert(name.to_string(), peer);

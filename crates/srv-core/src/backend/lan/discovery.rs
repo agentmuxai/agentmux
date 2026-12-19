@@ -2517,7 +2517,7 @@ mod handle_event_tests {
             announced_v4: Arc::new(Mutex::new(BTreeSet::new())),
             monitored: true,
             started_at: std::time::Instant::now(),
-            probe_state: Arc::new(udp_peers::ProbeState::default()),
+            probe_state: Arc::new(super::udp_peers::ProbeState::default()),
         }
     }
 

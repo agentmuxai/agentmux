@@ -139,7 +139,7 @@ mod tests {
             announced_v4: Arc::new(Mutex::new(BTreeSet::from([ip("192.0.2.20")]))),
             monitored: true,
             started_at: std::time::Instant::now() - mdns_health::GRACE - std::time::Duration::from_secs(1),
-            probe_state: Arc::new(super::udp_peers::ProbeState::default()),
+            probe_state: Arc::new(super::super::udp_peers::ProbeState::default()),
         }
     }
 
