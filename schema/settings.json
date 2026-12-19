@@ -2351,9 +2351,9 @@
           "x-section": "Agents",
           "x-nodefault": "unset until a Vertex account is connected"
         },
-        "agy:vertex:billing_owner": {
+        "agy:vertex:service_account": {
           "type": "string",
-          "description": "The billing owner recorded by the connected Antigravity Vertex account.",
+          "description": "The service account (authentication principal) of the connected Antigravity Vertex account, not the project's billing owner.",
           "x-section": "Agents",
           "x-nodefault": "unset until a Vertex account is connected"
         },

@@ -12,7 +12,7 @@ import { DEV_MODE_KEY, devModeOn, setDevMode } from "@/app/store/dev-mode";
 import { settingsAtom } from "@/app/store/global";
 import { KANBAN_REMINDERS_SETTING, kanbanRemindersOn } from "@/app/view/kanban/kanban-reminders";
 import { resolveSkidNotches, SKID_NOTCHES_MAX, SKID_NOTCHES_SETTING } from "@/app/view/agent/components/scroll-handoff";
-import { KeyValueEditor, NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
+import { KeyValueEditor, NumberControl, SectionHeader, set, setMany, SettingRow, ToggleControl } from "../settings-controls";
 import { trackSave } from "../settings-saved";
 import { ADVANCED_SETTINGS, openHistoryStorage, openMoveIn } from "./advanced-settings-index";
 
@@ -41,7 +41,7 @@ const AGY_VERTEX_CAP = "agy:vertex:monthly_cap_usd";
 const AGY_VERTEX_CONFIRMED = "agy:vertex:owner_confirmed";
 const AGY_VERTEX_CONFIRMED_PROJECT = "agy:vertex:confirmed_project";
 const AGY_VERTEX_PROJECT = "agy:vertex:project";
-const AGY_VERTEX_OWNER = "agy:vertex:billing_owner";
+const AGY_VERTEX_SERVICE_ACCOUNT = "agy:vertex:service_account";
 const DEFAULT_AGY_VERTEX_CAP_USD = 150;
 /** A region as AWS names it: lower-case words and a number (`us-east-1`, `ap-southeast-2`). srv reads anything else as the default. */
 const REGION_NAME = /^[a-z]{2,}(-[a-z]{2,})+-\d{1,2}$/;
@@ -175,8 +175,8 @@ function AgyVertexSpendSettings(): JSX.Element {
         const value = s()[AGY_VERTEX_PROJECT];
         return typeof value === "string" && value.trim() ? value.trim() : undefined;
     };
-    const owner = () => {
-        const value = s()[AGY_VERTEX_OWNER];
+    const serviceAccount = () => {
+        const value = s()[AGY_VERTEX_SERVICE_ACCOUNT];
         return typeof value === "string" && value.trim() ? value.trim() : t("settings.advanced.agyVertexSpend.ownerUnknown");
     };
     const confirmed = () => s()[AGY_VERTEX_CONFIRMED] === true && s()[AGY_VERTEX_CONFIRMED_PROJECT] === project();
@@ -196,7 +196,7 @@ function AgyVertexSpendSettings(): JSX.Element {
                         </div>
                         <div>
                             <strong>{t("settings.advanced.agyVertexSpend.owner")}</strong>
-                            <span>{owner()}</span>
+                            <span>{serviceAccount()}</span>
                         </div>
                         <div>
                             <strong>{t("settings.advanced.agyVertexSpend.cap")}</strong>
@@ -207,8 +207,9 @@ function AgyVertexSpendSettings(): JSX.Element {
                             step={1}
                             value={cap()}
                             onChange={(value) => {
-                                set(AGY_VERTEX_CAP, Math.max(0, value));
-                                set(AGY_VERTEX_CONFIRMED, false);
+                                // The cap and the lost acknowledgement are one write: the new cap cannot take effect
+                                // while the old owner_confirmed=true still stands before reconfirmation.
+                                setMany({ [AGY_VERTEX_CAP]: Math.max(0, value), [AGY_VERTEX_CONFIRMED]: false });
                             }}
                         />
                         <div>{t("settings.advanced.agyVertexSpend.monthReset")}</div>

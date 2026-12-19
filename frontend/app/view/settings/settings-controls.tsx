@@ -7,7 +7,7 @@ import { Button, CloseButton, Field, IconButton, NumberInput, Switch, TextInput,
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { reportSave, saveResult } from "./settings-saved";
+import { saveResult, trackSave } from "./settings-saved";
 import { DESCRIPTION_KEYS } from "./settings-model";
 import { placeText } from "@/app/deeplinks/place-markup";
 import { PlaceText } from "@/app/element/PlaceLink";
@@ -19,18 +19,20 @@ import { hasSettingMarkup, plainSettingText, SettingText } from "./settings-mark
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/** Write one setting. The result goes to settings-saved.ts, which the rows that name their setting show. */
-export function set(key: string, value: unknown): void {
+/** Write several settings in one command; the result goes to settings-saved.ts for each row that names one of them. */
+export function setMany(values: Record<string, unknown>): void {
     let write: Promise<unknown>;
     try {
-        write = Promise.resolve(RpcApi.SetConfigCommand(TabRpcClient, { [key]: value } as any));
+        write = Promise.resolve(RpcApi.SetConfigCommand(TabRpcClient, values as any));
     } catch (err) {
         write = Promise.reject(err);
     }
-    void write.then(
-        () => reportSave(key, true),
-        () => reportSave(key, false)
-    );
+    trackSave(Object.keys(values), write);
+}
+
+/** Write one setting. The result goes to settings-saved.ts, which the rows that name their setting show. */
+export function set(key: string, value: unknown): void {
+    setMany({ [key]: value });
 }
 
 /** "Saved", on a row's label line, for the moment after its setting was written; announced politely, then gone. */

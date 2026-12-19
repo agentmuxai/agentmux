@@ -578,6 +578,13 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         unexpanded_forms("echo $$API_KEY $API_KEY", &names, JobShell::Cmd),
         ["$API_KEY".to_string()]
     );
+    // Parity decides which dollar of a run a pair consumes: in $$$NAME the first $$ is the pair and the
+    // third $ starts the reference; in $$$$NAME the form's $ is the second half of the second pair.
+    assert_eq!(unexpanded_forms("echo $$$API_KEY", &names, JobShell::Cmd), ["$API_KEY".to_string()]);
+    assert_eq!(unexpanded_forms("echo $$$env:API_KEY", &names, JobShell::Cmd), ["$env:API_KEY".to_string()]);
+    assert!(unexpanded_forms("echo $$$$API_KEY", &names, JobShell::Cmd).is_empty());
+    // An escaped first dollar pairs with nothing, so the form at the second dollar is a reference.
+    assert_eq!(unexpanded_forms("echo \\$$API_KEY", &names, JobShell::Cmd), ["$API_KEY".to_string()]);
     // The right form for the shell, and names nobody was given, are not flagged.
     assert!(unexpanded_forms("deploy $API_KEY ${TOKEN}", &names, JobShell::Posix).is_empty());
     assert!(unexpanded_forms("deploy %API_KEY%", &names, JobShell::Cmd).is_empty());

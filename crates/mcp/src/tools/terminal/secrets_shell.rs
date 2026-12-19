@@ -99,21 +99,41 @@ pub(super) fn unexpanded_forms(command: &str, names: &[String], shell: JobShell)
 /// The bare forms (`$NAME`, `$env:NAME`) need a boundary after the name —
 /// the next character must not continue an identifier — or `$API_KEY_2`
 /// would pass for the secret `API_KEY`. The bracketed forms (`${NAME}`,
-/// `%NAME%`) are delimited by their closing character. A `$` form that
-/// starts at the second `$` of `$$` is no placeholder either: `$$` is the
-/// shell's own PID (PowerShell's last-token variable), so what follows it
-/// is literal text, not a reference.
+/// `%NAME%`) are delimited by their closing character. A `$` form whose
+/// dollar is the second half of a `$$` pair is no placeholder either: pairs
+/// are consumed left to right, so in `$$$NAME` the third dollar starts a
+/// reference while the second ends a pair, and an escaped dollar (`\$`)
+/// pairs with nothing. Only the second-of-a-pair case is skipped; what
+/// follows it is literal text for this scan.
 fn occurrences(command: &str, form: &str) -> Vec<usize> {
     let bare = form.starts_with('$') && !form.starts_with("${");
     command
         .match_indices(form)
         .filter(|(at, _)| {
-            let left_ok = !(form.starts_with('$') && *at > 0 && command.as_bytes()[at - 1] == b'$');
+            let left_ok = !(form.starts_with('$') && *at > 0 && second_of_pair(command.as_bytes(), *at));
             let right_ok = !bare || command[at + form.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
             left_ok && right_ok
         })
         .map(|(at, _)| at)
         .collect()
+}
+
+/// Whether the `$` at `at` is consumed as the second half of a `$$` pair:
+/// counting back over the unescaped `$` run before it, an odd run leaves it
+/// paired with the dollar right before it. An escaped dollar (an odd number
+/// of backslashes before it) pairs with nothing and ends the run.
+fn second_of_pair(bytes: &[u8], at: usize) -> bool {
+    let mut run = 0;
+    let mut j = at;
+    while j > 0 && bytes[j - 1] == b'$' {
+        let escaped = bytes[..j - 1].iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 1;
+        if escaped {
+            break;
+        }
+        run += 1;
+        j -= 1;
+    }
+    run % 2 == 1
 }
 
 /// One quote-aware pass over `command`, yielding the two things the warning

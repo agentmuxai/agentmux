@@ -83,6 +83,7 @@ pub mod bundle_scope;
 pub mod bundle_versions;
 pub mod migrations;
 pub mod muxbus;
+pub mod muxbus_clear;
 pub mod muxbus_load;
 pub mod muxbus_lock;
 pub mod muxbus_presence;

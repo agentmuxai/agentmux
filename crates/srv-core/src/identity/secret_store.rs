@@ -1050,7 +1050,7 @@ mod tests {
     #[ignore = "uses the real login keychain"]
     fn needs_consent_live_against_the_login_keychain() {
         let id = format!("test-needs-consent-{}", uuid::Uuid::new_v4().simple());
-        let account = account_key(&id);
+        let account = crate::identity::keychain_names::keychain_account(&id);
         let added = std::process::Command::new("/usr/bin/security")
             .args(["add-generic-password", "-s", SERVICE, "-a", &account, "-w", "old", "-T", ""])
             .status()

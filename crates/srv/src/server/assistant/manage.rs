@@ -418,6 +418,18 @@ fn row_of(e: &Entry, leader: Option<String>) -> AssistantRow {
     }
 }
 
+/// The address the person gives their assistant: the connector's own name, `mcp.<zone>`, beside AgentMux Cloud's relay
+/// (`muxbus.<zone>`), which stays for this computer's own calls. A relay address that is not named `muxbus.` (a local or
+/// custom one) is used as it is.
+fn connector_url(relay_base: &str) -> String {
+    let base = relay_base.trim_end_matches('/');
+    let own = match base.split_once("://") {
+        Some((scheme, rest)) if rest.starts_with("muxbus.") => format!("{scheme}://mcp.{}", &rest["muxbus.".len()..]),
+        _ => base.to_string(),
+    };
+    format!("{own}/api/assistant/mcp")
+}
+
 /// The connections of the signed-in account, as the window shows them. `refresh` also wakes the loop that answers
 /// assistants, so it lists again at once and the gate holds what the person just changed.
 pub(crate) async fn list(state: &AppState, refresh: bool) -> Result<AssistantList, String> {
@@ -426,7 +438,7 @@ pub(crate) async fn list(state: &AppState, refresh: bool) -> Result<AssistantLis
     }
     let assistants = list_entries(state).await?.iter().map(|e| row_of(e, super::leader::leader_of(state, &e.id))).collect();
     let brief = super::memory_read::brief_status(state);
-    Ok(AssistantList { mcp_url: format!("{}/api/assistant/mcp", crate::muxbus::gateway::rest_base_url().trim_end_matches('/')), assistants, brief })
+    Ok(AssistantList { mcp_url: connector_url(&crate::muxbus::gateway::rest_base_url()), assistants, brief })
 }
 
 /// The audit line for a change: who, what, which connection and how it went. No content.
@@ -770,6 +782,16 @@ mod tests {
         for bad in ["", "../x", "conn_ a", "assistant:conn_AbCdEf123456"] {
             assert!(activity_actor(&person(), bad).unwrap_err().starts_with("BAD_REQUEST"), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_address_given_to_an_assistant_is_the_connectors_own_name() {
+        assert_eq!(connector_url("https://muxbus.agentmux.ai"), "https://mcp.agentmux.ai/api/assistant/mcp");
+        assert_eq!(connector_url("https://muxbus.staging.agentmux.ai/"), "https://mcp.staging.agentmux.ai/api/assistant/mcp");
+        // Not a relay name: kept, so a local or custom setup still shows an address that works.
+        assert_eq!(connector_url("http://127.0.0.1:3100"), "http://127.0.0.1:3100/api/assistant/mcp");
+        assert_eq!(connector_url("https://relay.example.test"), "https://relay.example.test/api/assistant/mcp");
+        assert_eq!(connector_url("https://muxbus-next.agentmux.ai"), "https://muxbus-next.agentmux.ai/api/assistant/mcp");
     }
 
     #[test]

@@ -168,7 +168,7 @@
                     "No Vertex project connected"
                 <div>
                   <strong>
-                    "Billing owner"
+                    "Service account"
                   <span>
                     "Not available"
                 <div>
@@ -970,7 +970,7 @@
                     "No Vertex project connected"
                 <div>
                   <strong>
-                    "Billing owner"
+                    "Service account"
                   <span>
                     "Not available"
                 <div>

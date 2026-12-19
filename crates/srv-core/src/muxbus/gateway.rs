@@ -229,6 +229,26 @@ pub fn signed_out_by_binding() -> bool {
     mismatch().is_some()
 }
 
+/// The gateway recorded in `cloud-gateway.json` when it differs from the gateway in use, as its label and the storage
+/// scope its sign-in lives under (`None` scope = production's ordinary names). A sign-out here must clear that
+/// gateway's sign-in as well as the gateway in use: clearing only the latter leaves the recorded gateway's sign-in
+/// to reconnect when the channel next starts on it.
+pub fn bound_mismatch() -> Option<(String, Option<String>)> {
+    let m = mismatch()?;
+    let scope = scope_of_label(&m.bound)?;
+    Some((m.bound, scope))
+}
+
+/// A recorded label's storage scope: production has none, every other label is its own scope. A label that parses
+/// neither way (a hand-edited record) has no scope to clear under: `None` here, so the bound clear is skipped
+/// rather than falling through to production's names.
+fn scope_of_label(label: &str) -> Option<Option<String>> {
+    match Gateway::parse(label) {
+        Ok(g) => Some(g.scope()),
+        Err(_) => Gateway::parse(&format!("https://{label}")).ok().map(|g| g.scope()),
+    }
+}
+
 /// Record the gateway in use as this channel's, when it has none yet (a sign-in was just read or made). Best effort: a channel
 /// that cannot write its folder is simply not bound.
 pub fn bind_if_unbound() {
@@ -326,14 +346,14 @@ pub fn scoped_prefix(prefix: String) -> String {
     scoped_prefix_in(prefix, sign_in_scope().as_deref())
 }
 
-fn scoped_in(name: String, scope: Option<&str>) -> String {
+pub(crate) fn scoped_in(name: String, scope: Option<&str>) -> String {
     match scope {
         Some(gateway) => format!("{name}@gateway:{gateway}"),
         None => name,
     }
 }
 
-fn scoped_prefix_in(prefix: String, scope: Option<&str>) -> String {
+pub(crate) fn scoped_prefix_in(prefix: String, scope: Option<&str>) -> String {
     match scope {
         Some(gateway) => format!("{prefix}gateway:{gateway}/"),
         None => prefix,
@@ -539,5 +559,20 @@ mod tests {
         *STATE.write().unwrap_or_else(|e| e.into_inner()) = State { active: Gateway::Production, from_setting: false, wanted: None, refused: None };
         *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = None;
         BOUND.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_bound_mismatch_names_the_recorded_gateways_scope_and_skips_an_unparsable_record() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let set_bound = |bound: &str| {
+            *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = Some(super::super::gateway_binding::Mismatch { bound: bound.to_string(), active: "staging".to_string() });
+        };
+        set_bound("gateway.example.org");
+        assert_eq!(bound_mismatch(), Some(("gateway.example.org".to_string(), Some("gateway.example.org".to_string()))));
+        set_bound("production");
+        assert_eq!(bound_mismatch(), Some(("production".to_string(), None)), "production's scope is the ordinary names");
+        set_bound("https://user:pw@gateway.example.org");
+        assert_eq!(bound_mismatch(), None, "a hand-edited record with no scope is skipped, never production's names");
+        *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }

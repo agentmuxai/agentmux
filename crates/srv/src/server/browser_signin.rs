@@ -326,9 +326,7 @@ async fn ask(state: &AppState, block_id: &str, agent: &str, agent_pane: String, 
     let headline = format!("{agent} wants to sign in to {}", c.origin);
     let mut request = use_request(agent, agent_pane, c, incognito, reason);
     if request.offer_always {
-        let mut grant = super::vault_ask::grant(&c.entry, &c.label, &key, c.created);
-        grant.updated_at = Some(c.updated);
-        request.standing.push(grant);
+        request.standing.push(super::vault_ask::grant(&c.entry, &c.label, &key, c.created, c.updated));
     }
     let (ended, _) = super::vault_ask::ask(state, block_id, request, ANSWER_WAIT, &headline).await;
     match ended {

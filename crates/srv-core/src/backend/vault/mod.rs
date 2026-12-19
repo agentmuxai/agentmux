@@ -928,6 +928,8 @@ pub struct FillTarget {
     /// new one of the same kind and label, and neither a grant nor a value may
     /// cross from one to the other while the person decides.
     pub created_at: i64,
+    /// The entry's `updated_at` as it was read. A grant is for that revision, so an edit that keeps `created_at` gets none.
+    pub updated_at: i64,
     /// A version a command names instead of the current value: `previous` (the
     /// value the last change replaced) or `pending` (a rotation's new value).
     pub version: Option<&'static str>,
@@ -955,7 +957,7 @@ pub fn fill_target(store: &Store, vault: &str, agent: Option<&str>) -> Result<Fi
     let part = slots::fillable_part(kind, part)?;
     let slot = slots::slot(kind, part);
     let what = slots::what(kind, part);
-    Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot, what, created_at: row.created_at, version: None })
+    Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot, what, created_at: row.created_at, updated_at: row.updated_at, version: None })
 }
 
 /// For a value no entry holds yet: the kind's main part, to be typed by the person.
@@ -966,7 +968,7 @@ pub fn request_target(kind: &str, label: &str) -> Result<FillTarget, String> {
         return Err("request_value needs a label saying what the value is, e.g. \"Alex's SSN\"".into());
     }
     let part = slots::fillable_part(kind, None)?;
-    Ok(FillTarget { id: String::new(), kind: kind.name, typed: true, kind_info: kind, label: label.to_string(), part, slot: slots::slot(kind, part), what: slots::what(kind, part), created_at: 0, version: None })
+    Ok(FillTarget { id: String::new(), kind: kind.name, typed: true, kind_info: kind, label: label.to_string(), part, slot: slots::slot(kind, part), what: slots::what(kind, part), created_at: 0, updated_at: 0, version: None })
 }
 
 /// What a command's `secrets` entry names (`"id"` or `"id.part"`): the entry and
@@ -1006,7 +1008,7 @@ fn command_target_now(store: &Store, vault: &str, agent: Option<&str>) -> Result
         None => kind.parts[0],
         Some(p) => *kind.parts.iter().find(|x| **x == p).ok_or_else(|| format!("{} has no part {p:?}; its parts are {}", row.label, kind.parts.join(", ")))?,
     };
-    Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot: None, what: slots::what(kind, part), created_at: row.created_at, version: None })
+    Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot: None, what: slots::what(kind, part), created_at: row.created_at, updated_at: row.updated_at, version: None })
 }
 
 /// A part's value for the host to type; never returned to an agent. The use is

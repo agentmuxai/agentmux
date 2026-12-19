@@ -580,6 +580,9 @@ fn login_progress_fields() -> (String, Option<String>) {
 }
 
 async fn credential_status(state: &AppState) -> Result<MuxBusStatusResp, String> {
+    if !crate::muxbus::person_account_relay_allowed() {
+        return Ok(not_connected("", None));
+    }
     let mstore = &state.id_store;
     let http = &state.http_client;
     // reagentx P0 on PR #3248, round 2: `frontend/app/statusbar/
@@ -655,8 +658,15 @@ pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconne
     let said_goodbye = crate::muxbus::wan_presence::goodbye_before_sign_out().await;
     // spawn_blocking — reagent P1 on #2260: muxbus_clear does a
     // synchronous OS-keychain delete, same concern as every
-    // other muxbus call site in this module.
-    let cleared = tokio::task::spawn_blocking(move || mstore.muxbus_clear()).await;
+    // other muxbus call site in this module. The recorded gateway's
+    // sign-in goes too, while the binding still names it: clearing
+    // only the gateway in use would leave it to reconnect on a
+    // later start there.
+    let cleared = tokio::task::spawn_blocking(move || {
+        mstore.muxbus_clear()?;
+        mstore.muxbus_clear_bound()
+    })
+    .await;
     crate::muxbus::wan_presence::signed_out(said_goodbye);
     cleared
         .map_err(|e| format!("muxbus.disconnect: task: {e}"))?

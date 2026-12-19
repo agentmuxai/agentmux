@@ -38,7 +38,8 @@
     {
       "cmd": "EnsureProviderAuthDir",
       "data": {
-        "provider_id": "claude"
+        "provider_id": "claude",
+        "agent_id": "agent-1"
       }
     },
     {
@@ -201,7 +202,8 @@
     {
       "cmd": "EnsureProviderAuthDir",
       "data": {
-        "provider_id": "claude"
+        "provider_id": "claude",
+        "agent_id": "agent-1"
       }
     },
     {

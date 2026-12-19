@@ -51,6 +51,7 @@ vi.mock("../settings-controls", async (orig) => {
     return {
         ...actual,
         set: (key: string, value: unknown) => h.log.push(`set ${key} ${JSON.stringify(value)}`),
+        setMany: (values: Record<string, unknown>) => h.log.push(`setMany ${JSON.stringify(values)}`),
         NumberControl: (props: Record<string, any>) => (
             <div data-stand="NumberControl" data-props={describeProps(props, ["onChange"])}>
                 <span data-cb="onChange" onClick={() => props.onChange(h.arg)}>
@@ -223,14 +224,17 @@ describe("AdvancedSection, pinned", () => {
     });
 
     it("writes the Vertex monthly cap and records the owner confirmation", async () => {
-        setSettings({ "agy:vertex:project": "project-1", "agy:vertex:billing_owner": "owner@example.com" });
+        setSettings({ "agy:vertex:project": "project-1", "agy:vertex:service_account": "svc@project-1.iam.gserviceaccount.com" });
         mount();
         await flush();
         trigger("agy_vertex_spend", 275);
         fireEvent.click(screen.getByRole("button", { name: "Confirm billing guardrails" }));
         await flush();
-        expect(T).toContain('set agy:vertex:monthly_cap_usd 275');
-        expect(T).toContain('set agy:vertex:owner_confirmed false');
+        expect(T.filter((line) => line.startsWith("setMany "))).toEqual([
+            'setMany {"agy:vertex:monthly_cap_usd":275,"agy:vertex:owner_confirmed":false}',
+        ]);
+        expect(T).not.toContain('set agy:vertex:monthly_cap_usd 275');
+        expect(T).not.toContain('set agy:vertex:owner_confirmed false');
         expect(T).toContain('set agy:vertex:owner_confirmed true');
         expect(T).toContain('set agy:vertex:confirmed_project "project-1"');
     });
