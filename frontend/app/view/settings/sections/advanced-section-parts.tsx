@@ -185,6 +185,7 @@ function AgyVertexSpendSettings(): JSX.Element {
             <SectionHeader label={t("settings.advanced.agyVertexSpend.group")} />
             <SettingRow
                 id={ADVANCED_SETTINGS.agyVertexSpend.id}
+                settingKey={AGY_VERTEX_CAP}
                 label={ADVANCED_SETTINGS.agyVertexSpend.label}
                 description={ADVANCED_SETTINGS.agyVertexSpend.description}
                 control={
