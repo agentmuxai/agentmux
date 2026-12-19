@@ -313,17 +313,8 @@ impl JudgeSettings {
     }
 
     pub fn current() -> Self {
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(s) = JUDGE_IN_TEST.with(|c| c.borrow().clone()) {
-            return s;
-        }
         CONFIG.get().map(|c| Self::from_config(c)).unwrap_or_default()
     }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static JUDGE_IN_TEST: std::cell::RefCell<Option<JudgeSettings>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
