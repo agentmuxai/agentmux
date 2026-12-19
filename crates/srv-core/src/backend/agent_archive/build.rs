@@ -28,7 +28,13 @@ const MAX_TRANSCRIPT_BYTES: usize = 20 << 20;
 /// The least of a session that is worth carrying as its newest part; a smaller room is left unused.
 const MIN_TAIL_BYTES: i64 = 1 << 20;
 /// What the archive keeps free beyond the conversation: the readable file, the continuity state, the manifest.
-const HISTORY_RESERVE_BYTES: u64 = 64 << 20;
+pub const HISTORY_RESERVE_BYTES: u64 = 64 << 20;
+
+/// The room left for conversation after `already_written` bytes (the definition and memory files) and the
+/// reserve for the readable conversation, continuity state and manifest are set aside.
+pub fn conversation_room(limits: Limits, already_written: u64) -> i64 {
+    limits.max_total_bytes.saturating_sub(already_written).saturating_sub(HISTORY_RESERVE_BYTES) as i64
+}
 
 /// What to put in.
 #[derive(Debug, Clone)]
@@ -153,7 +159,7 @@ fn add_history<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition,
     let found = conversations(store, &def.id).map_err(io)?;
     // What the archive can still take, less what the readable file, the continuity state and the signature need. The whole
     // conversation goes in unless the archive's own ceiling stops it, and then the newest part does, said in the warnings.
-    let mut room = limits.max_total_bytes.saturating_sub(w.total_bytes()).saturating_sub(HISTORY_RESERVE_BYTES) as i64;
+    let mut room = conversation_room(limits, w.total_bytes());
     // One piece of a session is in memory at a time: it is rendered, written to the file and turned into its readable piece
     // (the newest piece only, for a long one), and dropped before the next is read.
     let mut pieces: Vec<String> = Vec::new();

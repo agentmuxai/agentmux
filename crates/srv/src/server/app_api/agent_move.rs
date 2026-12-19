@@ -362,6 +362,10 @@ fn contents_of(body: &Value) -> Vec<String> {
 /// What the history store holds of the agent, said before anything is stopped: how many conversations, how large, and what
 /// a move would leave behind (the file carries the newest part of a very long one) or that there is none to carry.
 fn history_facts(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Value {
+    history_facts_with_limits(state, target, crate::backend::agent_archive::Limits::default())
+}
+
+fn history_facts_with_limits(state: &AppState, target: &crate::backend::storage::AgentDefinition, limits: crate::backend::agent_archive::Limits) -> Value {
     let Some(store) = state.global_transcript_store.as_deref() else {
         return json!({ "conversations": 0, "note": "this computer has no history store, so no conversation would be carried" });
     };
@@ -370,9 +374,32 @@ fn history_facts(state: &AppState, target: &crate::backend::storage::AgentDefini
         Ok(found) if found.is_empty() => json!({ "conversations": 0, "note": "the history store holds no conversation of this agent, so none would be carried" }),
         Ok(found) => {
             let bytes: i64 = found.iter().map(|c| c.size).sum();
-            // The archive's own ceiling is the only thing that leaves any of it behind; a long conversation goes in parts.
-            let cap = crate::backend::agent_archive::Limits::default().max_total_bytes as i64;
-            let note = if bytes > cap { format!("{} MiB of conversation, more than an archive holds ({} GiB); the newest of it would be carried and the rest left here", bytes >> 20, cap >> 30) } else { format!("{} MiB of conversation; all of it would be carried, in parts", bytes >> 20) };
+            // The builder counts the agent's memory files against the ceiling and keeps the history reserve free, so
+            // compare against that same room: near the ceiling the export leaves the oldest part behind, and the
+            // dry-run note must not promise that everything is carried.
+            let memory_bytes = state
+                .id_store
+                .agent_native_memory_list_meta(&target.id)
+                .map(|rows| rows.iter().map(|r| r.size_bytes.max(0) as u64).sum::<u64>())
+                .unwrap_or(limits.max_total_bytes);
+            let room = crate::backend::agent_archive::build::conversation_room(limits, memory_bytes);
+            let cap = limits.max_total_bytes as i64;
+            let note = if bytes > cap {
+                format!(
+                    "{} MiB of conversation, more than an archive holds ({} GiB); the newest of it would be carried and the rest left here",
+                    bytes >> 20,
+                    limits.max_total_bytes >> 30
+                )
+            } else if bytes > room {
+                format!(
+                    "{} MiB of conversation; after its {} MiB history reserve and the agent's memory files the archive has room for about {} MiB, so the newest part would be carried and the rest left here",
+                    bytes >> 20,
+                    crate::backend::agent_archive::build::HISTORY_RESERVE_BYTES >> 20,
+                    room.max(0) >> 20
+                )
+            } else {
+                format!("{} MiB of conversation; all of it would be carried, in parts", bytes >> 20)
+            };
             json!({ "conversations": found.len(), "bytes": bytes, "note": note })
         }
     }
