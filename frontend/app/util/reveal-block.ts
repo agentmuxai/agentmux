@@ -19,7 +19,7 @@
 import { giveBlockFocus } from "@/app/store/focusManager";
 import { createEffect, createRoot } from "solid-js";
 import { createRequestedTabs, createSelectionRunner, type SelectionDeps } from "@/app/selection/selection-effects";
-import { failText, stillWaitingText, WORKSPACE_CLOSED } from "@/app/selection/reveal-failure";
+import { failText, stillWaitingText, WINDOW_NOT_RAISED, WORKSPACE_CLOSED } from "@/app/selection/reveal-failure";
 import { isFailure, type Intent, type RemoteOutcome, type SelectionResult } from "@/app/selection/selection-machine";
 import { createSelectionTrace } from "@/app/selection/selection-trace";
 import { atoms, getApi, MOS, pushNotification, workspace } from "@/app/store/global";
@@ -389,7 +389,14 @@ export async function revealInOtherWindow(blockId: string): Promise<{ outcome: R
         closedWorkspace = r?.workspace_id;
         if (r?.found && r.window_id) {
             const raise = await raiseWindowById(r.window_id);
-            if (r.revealed === true) return { outcome: "revealed", raise };
+            if (r.revealed === true) {
+                const notRaised =
+                    raise &&
+                    typeof raise === "object" &&
+                    (!raise.found || !raise.raised || raise.foreground === false || raise.timed_out === true);
+                if (notRaised) return { outcome: "failed", reason: WINDOW_NOT_RAISED, raise };
+                return { outcome: "revealed", raise };
+            }
             if (r.revealed === false) return { outcome: "failed", reason: r.reason, raise };
             return { outcome: "timeout", raise };
         }

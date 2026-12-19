@@ -230,6 +230,31 @@ describe("MyAgentsList — tile and panels", () => {
         expect(first.dataset.view).toBe("actions");
     });
 
+    it("says a signed-out agent needs a sign-in and Login shows its existing pane", async () => {
+        const onSwitchToExisting = vi.fn().mockResolvedValue({ ok: true });
+        await mount([makeRow({ definition_id: "def-claude" })], {
+            onAttach: vi.fn(),
+            onSwitchToExisting,
+            openDefinitions: () => new Map(),
+            resolveOpenDefinitions: async () => new Map(),
+            runtimeOf: () => ({
+                agent_id: "def-claude",
+                state: "signed_out",
+                desired: "running",
+                name: "Maks",
+                block_id: "blk-signed-out",
+            }),
+        });
+        await userEvent.click(screen.getByTestId("agent-my-agents-entry"));
+        expect(await screen.findByTestId("agent-signed-out-note")).toHaveTextContent(
+            "Maks is signed out and needs you to sign in again."
+        );
+        const login = screen.getByTestId("agent-login");
+        expect(login).toHaveTextContent("Login");
+        await userEvent.click(login);
+        await vi.waitFor(() => expect(onSwitchToExisting).toHaveBeenCalledWith("blk-signed-out"));
+    });
+
     it("says in the panel when Switch could not find the pane, and offers Open here", async () => {
         const onSwitchToExisting = vi.fn().mockResolvedValue({
             ok: false,

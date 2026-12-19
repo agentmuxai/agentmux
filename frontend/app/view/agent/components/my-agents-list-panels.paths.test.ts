@@ -446,6 +446,54 @@ describe("Open, Attach and Switch", () => {
         expect(panels.switchState("a")).toEqual({ busy: false, error: "no pane" });
         expect(panels.isRowExpanded("a")).toBe(true);
     });
+    it("Login shows the signed-out agent's existing pane and closes on success", async () => {
+        const onSwitchToExisting = vi.fn().mockResolvedValue({ ok: true });
+        const { panels } = build({
+            onSwitchToExisting,
+            runtimeOf: () => ({ state: "signed_out", block_id: "blk-signed-out" }) as never,
+        });
+        panels.setOpenMenuId("a");
+        expect(panels.signedOut("a")).toBe(true);
+        await panels.handleLogin(A);
+        expect(onSwitchToExisting).toHaveBeenCalledWith("blk-signed-out");
+        expect(panels.isRowExpanded("a")).toBe(false);
+    });
+
+    it("Login opens the agent through attach/reattach when it has no block, and reports a failed pane", async () => {
+        const onAttach = vi.fn();
+        const noBlock = build({
+            onAttach,
+            runtimeOf: () => ({ state: "signed_out" }) as never,
+        });
+        noBlock.panels.setOpenMenuId("a");
+        await noBlock.panels.handleLogin(A);
+        expect(onAttach).toHaveBeenCalledWith(A);
+        expect(noBlock.panels.isRowExpanded("a")).toBe(false);
+
+        const onReattach = vi.fn();
+        const noAttach = build({
+            onReattach,
+            runtimeOf: () => ({ state: "signed_out" }) as never,
+        });
+        noAttach.panels.setOpenMenuId("a");
+        await noAttach.panels.handleLogin(A);
+        expect(onReattach).toHaveBeenCalledWith(A);
+        expect(noAttach.panels.isRowExpanded("a")).toBe(false);
+
+        const failed = build({
+            runtimeOf: () => ({ state: "signed_out", block_id: "blk-1" }) as never,
+            onSwitchToExisting: vi.fn().mockResolvedValue({
+                ok: false,
+                message: "Couldn't switch to its pane: its window could not be brought to the front.",
+            }),
+        });
+        failed.panels.setOpenMenuId("a");
+        await failed.panels.handleLogin(A);
+        expect(failed.panels.isRowExpanded("a")).toBe(true);
+        expect(failed.panels.switchState("a").error).toBe(
+            "Couldn't switch to its pane: its window could not be brought to the front."
+        );
+    });
 });
 
 describe("forking", () => {

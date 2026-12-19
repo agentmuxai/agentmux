@@ -165,6 +165,9 @@ const canOpenHere = (state: string | undefined): boolean => state === "idle" || 
 const openMap = (s: RowPanelsState): Map<string, string> =>
     s.freshOpen() ?? s.props.openDefinitions?.() ?? new Map<string, string>();
 
+const signedOut = (s: RowPanelsState, definitionId: string): boolean =>
+    s.props.runtimeOf?.(definitionId)?.state === "signed_out";
+
 const runsWithoutPane = (s: RowPanelsState, definitionId: string): boolean => {
     const runtime = s.props.runtimeOf?.(definitionId);
     return !!s.props.onAttach && !!runtime && hasProcess(runtime.state) && !openMap(s).has(definitionId);
@@ -284,6 +287,37 @@ async function handleSwitchToExisting(s: RowPanelsState, row: RecentSessionRow):
         }
         setSwitchState(s, id, { busy: false, error: null });
         closePanels(s);
+    } catch (e) {
+        const reason = e instanceof Error ? e.message : String(e);
+        setSwitchState(s, id, { busy: false, error: t("myAgentsRow.switchFailed", { reason }) });
+    }
+}
+
+async function handleLogin(s: RowPanelsState, row: RecentSessionRow): Promise<void> {
+    const id = row.definition_id;
+    if (switchState(s, id).busy) return;
+    setSwitchState(s, id, { busy: true, error: null });
+    try {
+        const runtime = s.props.runtimeOf?.(id);
+        const fresh = s.props.resolveOpenDefinitions ? await s.props.resolveOpenDefinitions().catch(() => null) : null;
+        const openBlock = fresh?.get(id) ?? openMap(s).get(id);
+        const blockId = openBlock ?? runtime?.block_id;
+        if (blockId && s.props.onSwitchToExisting) {
+            if (fresh?.has(id)) s.setFreshOpen(fresh);
+            const outcome: SwitchToExistingResult | void = await s.props.onSwitchToExisting(blockId);
+            if (outcome && outcome.ok === false) {
+                setSwitchState(s, id, { busy: false, error: outcome.message });
+                return;
+            }
+            setSwitchState(s, id, { busy: false, error: null });
+            closePanels(s);
+            return;
+        }
+        setSwitchState(s, id, { busy: false, error: null });
+        closePanels(s);
+        // No pane to show (or no handler to show it): open the agent here; its sign-in panel is in the pane.
+        if (s.props.onAttach) s.props.onAttach(row);
+        else s.props.onReattach(row);
     } catch (e) {
         const reason = e instanceof Error ? e.message : String(e);
         setSwitchState(s, id, { busy: false, error: t("myAgentsRow.switchFailed", { reason }) });
@@ -712,6 +746,8 @@ export function createRowPanels(
         handleOpenNewSession: (row: RecentSessionRow): Promise<void> => handleOpenNewSession(s, row),
         handleSwitchToExisting: (row: RecentSessionRow): Promise<void> => handleSwitchToExisting(s, row),
         switchState: (definitionId: string): SwitchState => switchState(s, definitionId),
+        signedOut: (definitionId: string): boolean => signedOut(s, definitionId),
+        handleLogin: (row: RecentSessionRow): Promise<void> => handleLogin(s, row),
         handleOpenHere: (row: RecentSessionRow): Promise<void> => handleOpenHere(s, row),
         canOpenHere: (definitionId: string): boolean => canOpenHere(s.props.runtimeOf?.(definitionId)?.state),
         handleForkStart: (row: RecentSessionRow): Promise<void> => handleForkStart(s, row),

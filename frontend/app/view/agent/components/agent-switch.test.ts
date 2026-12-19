@@ -69,6 +69,14 @@ describe("switch to existing agent", () => {
         });
     });
 
+    it("says when the other window could not be brought to the front", async () => {
+        h.revealBlock.mockResolvedValue({ ok: false, reason: "remote-failed", detail: "window-not-raised" });
+        await expect(switchToExistingAgent("blk-other")).resolves.toEqual({
+            ok: false,
+            message: "Couldn't switch to its pane: its window could not be brought to the front.",
+        });
+    });
+
     it("treats a superseded reveal as done, since the newer request shows the pane", async () => {
         h.revealBlock.mockResolvedValue({ ok: false, reason: "superseded" });
         await expect(switchToExistingAgent("blk-1")).resolves.toEqual({ ok: true });
