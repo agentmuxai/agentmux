@@ -116,7 +116,7 @@ function AgentCardState(props: {
             {(u) => (
                 <>
                     <UnavailableChip unavailable={u()} now={props.now} />
-                    <Show when={u().reason === "limited" && !u().routeCredits && props.blockId}>
+                    <Show when={u().reason === "limited" && !u().routeCredits && !u().providerBusy && props.blockId}>
                         {(blockId) => <CheckNowButton blockId={blockId()} />}
                     </Show>
                 </>
