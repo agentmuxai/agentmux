@@ -23,6 +23,19 @@ const GRACE: Duration = Duration::from_secs(5);
 /// The Activity action of a use that nobody answered and that went ahead.
 const ASKED: &str = "asked to use it";
 
+enum AnswerWait {
+    Answer(Option<UseAnswer>),
+    StillWaiting(tokio::sync::oneshot::Receiver<UseAnswer>),
+}
+
+async fn wait_for_answer(mut answer: tokio::sync::oneshot::Receiver<UseAnswer>, wait: Duration) -> AnswerWait {
+    match tokio::time::timeout(wait, &mut answer).await {
+        Ok(Ok(a)) => AnswerWait::Answer(Some(a)),
+        Ok(Err(_)) => AnswerWait::Answer(None),
+        Err(_) => AnswerWait::StillWaiting(answer),
+    }
+}
+
 /// Asks the person to allow `request` and waits at most `wait`: srv decides on
 /// silence then. The tone and badges that say it waits are the asking agent's
 /// pane's, where its card is, else `attention_block`'s. A use that went ahead
@@ -46,14 +59,50 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     let attention_block = if request.block_id.is_empty() { attention_block.to_string() } else { request.block_id.clone() };
     let headline = notice(headline, uses::goes_ahead(&request));
     let answer = uses::uses().ask(request, wait);
-    let _waiting = Waiting::new(id, state.clone());
+    let mut waiting = Waiting::new(id, state.clone());
     super::vault_handlers::publish(state);
     let _asking = crate::backend::user_attention::Asking::start(&state.broker, &state.mstore, &attention_block, "vault", &headline);
-    let answer = match tokio::time::timeout(wait + GRACE, answer).await {
-        Ok(Ok(a)) => Some(a),
+    let answer = match wait_for_answer(answer, wait + GRACE).await {
+        AnswerWait::Answer(Some(a)) => Some(a),
         // The request was taken down without an answer: as a no.
-        Ok(Err(_)) => Some(UseAnswer::of(uses::Decision::Deny)),
-        Err(_) => None,
+        AnswerWait::Answer(None) => Some(UseAnswer::of(uses::Decision::Deny)),
+        AnswerWait::StillWaiting(answer_rx) => {
+            waiting.keep_until_answer();
+            let state = state.clone();
+            let identity_store = state.identity_store.clone();
+            let was_unseen = was_unseen;
+            let late_entry = entry.clone();
+            let late_label = label.clone();
+            let late_agent = agent.clone();
+            let late_target = target.clone();
+            tokio::spawn(async move {
+                if let Ok(answer) = answer_rx.await {
+                    let replaced_meanwhile = !was_unseen && agent_set::is_unseen(&identity_store, &late_entry);
+                    if matches!(answer.decision, uses::Decision::Once | uses::Decision::Always) && !replaced_meanwhile {
+                        agent_set::clear(&identity_store, &late_entry);
+                    }
+                    let outcome = match answer.decision {
+                        uses::Decision::Once => "approved after caller timed out; use not performed",
+                        uses::Decision::Always => "always approved after caller timed out; use not performed",
+                        uses::Decision::Deny => "denied after caller timed out",
+                    };
+                    crate::backend::vault::record_line(
+                        &identity_store,
+                        crate::backend::vault::Line {
+                            entry_id: &late_entry,
+                            label: &late_label,
+                            actor: &late_agent,
+                            action: "answered a request after caller timed out",
+                            target: &late_target,
+                            outcome,
+                            reason: "",
+                        },
+                    );
+                }
+                super::vault_handlers::publish(&state);
+            });
+            None
+        }
     };
     let mut ended = Ended::of(answer.as_ref());
     // The value was replaced by an agent while the person was being asked: the card did not say so, and silence does not
@@ -156,11 +205,30 @@ pub(super) fn agent_pane(state: &AppState, caller: Option<&crate::server::caller
 
 #[cfg(test)]
 mod tests {
-    use super::notice;
+    use super::{notice, wait_for_answer, AnswerWait};
+    use crate::backend::vault::uses::{Decision, UseAnswer};
+    use std::time::Duration;
 
     #[test]
     fn the_notice_says_what_silence_does() {
         assert_eq!(notice("Builder wants to use Stripe", true), "Builder wants to use Stripe: goes ahead in 30 s unless you deny");
         assert_eq!(notice("Builder wants to fill your passport", false), "Builder wants to fill your passport: needs your yes");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_timeout_keeps_the_answer_receiver_for_a_later_person_answer() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let waiting = wait_for_answer(rx, Duration::from_secs(30));
+        tokio::pin!(waiting);
+        tokio::select! {
+            _ = &mut waiting => panic!("the approval wait should not finish before its deadline"),
+            _ = tokio::task::yield_now() => {}
+        }
+        tokio::time::advance(Duration::from_secs(30)).await;
+        let AnswerWait::StillWaiting(rx) = waiting.await else {
+            panic!("the approval should remain answerable after the caller wait");
+        };
+        tx.send(UseAnswer::of(Decision::Once)).unwrap_or_else(|_| panic!("the detached watcher still owns the request"));
+        assert!(rx.await.is_ok());
     }
 }
