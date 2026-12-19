@@ -485,9 +485,33 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         ["$env:TOKEN".to_string(), "%TOKEN%".to_string()]
     );
     // A form a child shell the command starts would expand is not flagged:
-    // PowerShell reads $env:NAME under any outer shell, bash reads $NAME under cmd.exe.
+    // PowerShell reads $env:NAME (quoting permitting, below), bash reads $NAME under cmd.exe.
     assert!(unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
-    assert!(unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Posix).is_empty());
+    // Under a POSIX outer shell, double-quoted $env: is expanded by sh itself ($env
+    // goes empty, PowerShell sees `:API_KEY`), so it is flagged; single-quoted it
+    // reaches PowerShell intact and is exempt.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    assert!(unexpanded_forms("pwsh -Command 'deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
+    // Single quotes inside a double-quoted argument are literal there, not quoting:
+    // sh still expands $env inside the double quotes, so the reference is flagged.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"Write-Host '$env:API_KEY'\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    // A real single-quoted span after a double-quoted one is still a span.
+    assert!(unexpanded_forms("pwsh -Command \"x\" 'deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
+    assert_eq!(
+        unexpanded_forms("pwsh -Command deploy $env:API_KEY", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    // One protected and one unprotected occurrence: still flagged.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command 'deploy $env:API_KEY' \"$env:API_KEY\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
     assert!(unexpanded_forms("bash -c \"deploy $API_KEY\"", &names, JobShell::Cmd).is_empty());
     assert!(unexpanded_forms("cmd /c \"deploy %API_KEY%\"", &names, JobShell::Posix).is_empty());
     // Only a shell in command position counts: a shell name as an argument or path starts nothing.
