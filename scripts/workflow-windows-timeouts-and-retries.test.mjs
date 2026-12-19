@@ -17,15 +17,33 @@ function jobsOf(text) {
     const lines = text.split("\n");
     const jobsIdx = lines.findIndex((l) => /^jobs:\s*$/.test(l));
     if (jobsIdx < 0) return [];
-    const starts = [];
+    // Jobs sit at the indentation of the first key under `jobs:` (2 spaces in most workflows, 4 in some).
+    let indent = null;
     for (let i = jobsIdx + 1; i < lines.length; i++) {
-        if (/^  [A-Za-z0-9_-]+:\s*$/.test(lines[i])) starts.push(i);
-        else if (/^\S/.test(lines[i]) && lines[i].trim() !== "") break;
+        if (/^\s*$/.test(lines[i]) || /^\s*#/.test(lines[i])) continue;
+        const m = /^(\s*)[A-Za-z0-9_-]+:\s*$/.exec(lines[i]);
+        if (m) indent = m[1].length;
+        break;
     }
-    starts.push(lines.length);
-    return starts.slice(0, -1).map((start, i) => {
-        const id = /^  ([A-Za-z0-9_-]+):/.exec(lines[start])[1];
-        const jobLines = lines.slice(start, starts[i + 1]);
+    if (indent === null) return [];
+    const jobKey = new RegExp(`^ {${indent}}([A-Za-z0-9_-]+):\\s*$`);
+    const found = [];
+    let current = null;
+    for (let i = jobsIdx + 1; i < lines.length; i++) {
+        const m = jobKey.exec(lines[i]);
+        if (m) {
+            if (current) current.end = i;
+            current = { id: m[1], start: i, end: lines.length };
+            found.push(current);
+            continue;
+        }
+        if (current && /^\S/.test(lines[i]) && lines[i].trim() !== "") {
+            current.end = i;
+            break;
+        }
+    }
+    return found.map(({ id, start, end }) => {
+        const jobLines = lines.slice(start, end);
         return { id, text: jobLines.join("\n"), lines: jobLines };
     });
 }
@@ -98,6 +116,11 @@ describe("every workflow job on windows-latest has a timeout-minutes", () => {
 });
 
 describe("every job that checks out the repository retries the checkout", () => {
+    it("finds jobs in workflows that indent jobs by four spaces", () => {
+        const contract = parsed.find((p) => p.file === "cli-hook-contract.yml");
+        expect(contract?.jobs.map((j) => j.id)).toContain("contract");
+    });
+
     it("wraps each checkout in two waits, a retry and a final attempt", () => {
         const failures = [];
         for (const { file, jobs } of parsed) {
