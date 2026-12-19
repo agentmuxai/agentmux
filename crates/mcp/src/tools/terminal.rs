@@ -1115,17 +1115,19 @@ fn job_shell_label(connection: Option<&str>) -> &'static str {
     }
 }
 
-/// The environment variable names `run` gives the command as Vault values
-/// (`secrets`) or as paths to files holding them (`secret_files`), sorted so
-/// an answer reads the same however the agent ordered them.
-fn secret_env_names(arguments: &Value) -> Vec<String> {
-    let mut names: Vec<String> = ["secrets", "secret_files"]
-        .iter()
-        .flat_map(|key| arguments.get(*key).and_then(Value::as_object).into_iter().flat_map(|o| o.keys().cloned()))
-        .collect();
-    names.sort();
-    names.dedup();
-    names
+/// The environment variable names `run` gives the command, sorted so an
+/// answer reads the same however the agent ordered them: the names the Vault
+/// values themselves go in under (`secrets`), and the names holding the path
+/// to a file with the value in it (`secret_files`) — the two are told apart,
+/// because a file's variable holds its path, not its value.
+fn secret_var_names(arguments: &Value) -> (Vec<String>, Vec<String>) {
+    let names_of = |key: &str| {
+        let mut names: Vec<String> = arguments.get(key).and_then(Value::as_object).into_iter().flat_map(|o| o.keys().cloned()).collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    (names_of("secrets"), names_of("secret_files"))
 }
 
 /// The forms in `command` that name a given secret but that `shell` does not
@@ -1144,11 +1146,23 @@ fn unexpanded_forms(command: &str, names: &[String], shell: JobShell) -> Vec<Str
             JobShell::Cmd => vec![format!("${{{name}}}"), format!("$env:{name}"), format!("${name}")],
             JobShell::Posix | JobShell::Remote => vec![format!("$env:{name}"), format!("%{name}%")],
         };
-        forms.extend(wrong.into_iter().filter(|f| command.contains(f.as_str()) && !child_expands(f, &child)));
+        forms.extend(wrong.into_iter().filter(|f| form_present(command, f) && !child_expands(f, &child)));
     }
     forms.sort();
     forms.dedup();
     forms
+}
+
+/// Whether `command` holds the placeholder `form` as a whole reference. The
+/// bare forms (`$NAME`, `$env:NAME`) need a boundary after the name — the
+/// next character must not continue an identifier — or `$API_KEY_2` would
+/// pass for the secret `API_KEY`. The bracketed forms (`${NAME}`, `%NAME%`)
+/// are delimited by their closing character.
+fn form_present(command: &str, form: &str) -> bool {
+    let bare = form.starts_with('$') && !form.starts_with("${");
+    command.match_indices(form).any(|(at, _)| {
+        !bare || command[at + form.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+    })
 }
 
 /// Which child shells `command` itself starts: a known shell program
@@ -1193,16 +1207,21 @@ fn secrets_note(arguments: &Value, command: &str) -> String {
     let connection = arg_str(arguments, "connection");
     let shell = job_shell(connection);
     let label = job_shell_label(connection);
-    let names = secret_env_names(arguments);
+    let (values, files) = secret_var_names(arguments);
     let mut note = format!("Ran in {label}.");
-    if !names.is_empty() {
+    if !values.is_empty() {
         let read_as = match shell {
-            JobShell::Cmd => format!("cmd.exe reads them as %NAME% (e.g. %{0}%)", names[0]),
-            JobShell::Posix => format!("sh reads them as $NAME (e.g. ${0})", names[0]),
-            JobShell::Remote => format!("a POSIX login shell (bash, zsh) reads them as $NAME (e.g. ${0})", names[0]),
+            JobShell::Cmd => format!("cmd.exe reads them as %NAME% (e.g. %{0}%)", values[0]),
+            JobShell::Posix => format!("sh reads them as $NAME (e.g. ${0})", values[0]),
+            JobShell::Remote => format!("a POSIX login shell (bash, zsh) reads them as $NAME (e.g. ${0})", values[0]),
         };
-        note.push_str(&format!(" The secrets are environment variables ({}) in its environment: {read_as}.", names.join(", ")));
+        note.push_str(&format!(" The secrets are environment variables ({}) in its environment: {read_as}.", values.join(", ")));
     }
+    if !files.is_empty() {
+        note.push_str(&format!(" secret_files put the path to the file holding each value in environment variable(s) ({}).", files.join(", ")));
+    }
+    let mut names = values;
+    names.extend(files);
     let forms = unexpanded_forms(command, &names, shell);
     if !forms.is_empty() {
         let warning = match shell {

@@ -505,6 +505,12 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         unexpanded_forms("pwsh -Command \"deploy $API_KEY\"", &names, JobShell::Cmd),
         ["$API_KEY".to_string()]
     );
+    // A longer name sharing the secret's prefix is a different variable, not a placeholder for it.
+    assert!(unexpanded_forms("deploy $API_KEY_2 $env:API_KEY_2", &names, JobShell::Cmd).is_empty());
+    assert_eq!(
+        unexpanded_forms("deploy $API_KEY_2 $API_KEY", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
     // The right form for the shell, and names nobody was given, are not flagged.
     assert!(unexpanded_forms("deploy $API_KEY ${TOKEN}", &names, JobShell::Posix).is_empty());
     assert!(unexpanded_forms("deploy %API_KEY%", &names, JobShell::Cmd).is_empty());
@@ -543,6 +549,20 @@ fn a_secrets_note_names_the_shell_the_variables_and_the_unexpanded_forms() {
     // No value (here only the made-up entry id the agent named) ever reaches the note as a value.
     let note = secrets_note(&args, "deploy");
     assert!(!note.contains("made-up-value"), "{note}");
+    // secret_files variables hold paths, not values, and are named as such.
+    if cfg!(windows) {
+        let args = json!({ "secret_files": { "KEY_FILE": "api-key-made-up" } });
+        let note = secrets_note(&args, "deploy --key %KEY_FILE%");
+        assert!(note.contains("secret_files put the path to the file holding each value in environment variable(s) (KEY_FILE)"), "{note}");
+        assert!(!note.contains("The secrets are environment variables"), "{note}");
+        assert!(!note.contains("Warning:"), "{note}");
+        // Both kinds together: values as variables, files as paths, one warning scan over both names.
+        let args = json!({ "secrets": { "API_KEY": "api-key-made-up" }, "secret_files": { "KEY_FILE": "api-key-made-up" } });
+        let note = secrets_note(&args, "deploy $KEY_FILE");
+        assert!(note.contains("The secrets are environment variables (API_KEY)"), "{note}");
+        assert!(note.contains("environment variable(s) (KEY_FILE)"), "{note}");
+        assert!(note.contains("Warning: $KEY_FILE in the command"), "{note}");
+    }
 }
 
 #[tokio::test]
