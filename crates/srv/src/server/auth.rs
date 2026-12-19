@@ -119,6 +119,12 @@ pub(super) async fn auth_middleware(
             if let Some(refusal) = socket_refusal(&req) {
                 return refusal;
             }
+            if req.uri().path() == super::window_credential::SERVICE_ROUTE
+                && super::dispatch_guard::current_mode().external_host
+                && super::external_host::host().is_some()
+            {
+                return admit_external_service_call(req, next).await;
+            }
             // Identity M4a: `caller_middleware` derives a `Caller` only for a
             // request marked as full-key authenticated — never by default.
             req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
@@ -137,6 +143,51 @@ pub(super) async fn auth_middleware(
         },
         None => unauthorized(),
     }
+}
+
+async fn admit_external_service_call(req: Request<Body>, next: Next) -> Response {
+    let Some(header) = req.headers().get(super::external_host::SERVICE_CALL_HEADER) else {
+        let mut req = req;
+        req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
+        req.extensions_mut().insert(super::window_credential::Credential::Instance);
+        return next.run(req).await;
+    };
+    let Ok(header) = header.to_str() else {
+        let mut req = req;
+        req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
+        req.extensions_mut().insert(super::window_credential::Credential::Instance);
+        return next.run(req).await;
+    };
+
+    let (mut parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, super::external_host::SERVICE_BODY_MAX + 1).await {
+        Ok(bytes) if bytes.len() <= super::external_host::SERVICE_BODY_MAX => bytes,
+        _ => {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({ "error": "the service call is too large" })),
+            )
+                .into_response();
+        }
+    };
+    let target = parts.uri.path_and_query().map_or_else(|| parts.uri.path().to_string(), |value| value.as_str().to_string());
+    let valid = super::external_host::host().is_some_and(|host| {
+        host.check_service_call(
+            header,
+            parts.method.as_str(),
+            &target,
+            &bytes,
+            agentmux_common::time::now_secs_u64(),
+        )
+        .is_ok()
+    });
+    parts.extensions.insert(ReactiveAuthVia::FullAuthKey);
+    parts.extensions.insert(if valid {
+        super::window_credential::Credential::Window
+    } else {
+        super::window_credential::Credential::Instance
+    });
+    next.run(Request::from_parts(parts, Body::from(bytes))).await
 }
 
 /// A refusal of the instance key on the app's own socket, or `None` when it is admitted there (`channel_policy`).

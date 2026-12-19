@@ -36,6 +36,12 @@ fn conn_header(key: &SigningKey, workspace: &str, id: &str) -> String {
     format!("{id}.{}", sign(key, &format!("amx-conn/v1|{workspace}|{id}")))
 }
 
+fn service_header(key: &SigningKey, workspace: &str, issued_at: u64, nonce: &str, method: &str, target: &str, body: &[u8]) -> String {
+    let digest = service_call_digest(method, target, body);
+    let text = format!("amx-host/v1|{workspace}|service|{issued_at}|{nonce}:{digest}");
+    format!("{issued_at}.{nonce}.{}", sign(key, &text))
+}
+
 /// A connection the host proxied: it holds the id and has asked for a challenge.
 fn proxied(host: &Host, id: &str) -> (Arc<WshRpcEngine>, String) {
     let (engine, _rx) = WshRpcEngine::new();
@@ -75,6 +81,39 @@ fn the_key_file_is_checked() {
     assert!(good(json!({ "v": 1, "workspace": "ws-1", "public_key": "AAAA" })).is_err(), "a short key");
     assert!(good(json!({ "v": 1, "workspace": "ws-1", "public_key": "!!!" })).is_err(), "not base64url");
     assert!(Host::from_file_text("not json").is_err());
+}
+
+#[test]
+fn a_service_call_proof_binds_the_request_and_can_only_be_used_once() {
+    let key = signer();
+    let host = host();
+    let body = br#"{"service":"client","method":"GetClientData"}"#;
+    let nonce = "0123456789abcdef0123456789abcdef";
+    let header = service_header(&key, WORKSPACE, 1_800_000_000, nonce, "POST", "/agentmux/service", body);
+    assert_eq!(service_call_digest("POST", "/agentmux/service", body), "73f8fd7f8e3e281dca712303c5c5bcea769ed37af918cfb13c9e0dcd1e695749");
+    assert!(host.check_service_call(&header, "POST", "/agentmux/service", body, 1_800_000_000).is_ok());
+    assert_eq!(status(host.check_service_call(&header, "POST", "/agentmux/service", body, 1_800_000_000)), 409);
+}
+
+#[test]
+fn a_service_call_proof_refuses_expiry_and_request_mismatches() {
+    let key = signer();
+    let host = host();
+    let body = br#"{"service":"client","method":"GetClientData"}"#;
+    let expired = service_header(&key, WORKSPACE, 1_799_999_939, "abcdefabcdefabcdefabcdefabcdefab", "POST", "/agentmux/service", body);
+    assert_eq!(status(host.check_service_call(&expired, "POST", "/agentmux/service", body, 1_800_000_000)), 403);
+
+    let mismatch = service_header(&key, WORKSPACE, 1_800_000_000, "abcdefabcdefabcdefabcdefabcdefac", "POST", "/agentmux/service", body);
+    assert_eq!(status(host.check_service_call(&mismatch, "POST", "/agentmux/service", br#"{"service":"client","method":"Other"}"#, 1_800_000_000)), 403);
+}
+
+#[test]
+fn a_service_call_proof_refuses_bodies_over_the_cap() {
+    let host = host();
+    assert_eq!(
+        status(host.check_service_call("1800000000.0123456789abcdef0123456789abcdef.", "POST", "/agentmux/service", &vec![0; SERVICE_BODY_MAX + 1], 1_800_000_000)),
+        413
+    );
 }
 
 #[test]
