@@ -71,7 +71,12 @@ function useNarrow() {
  * pass), so two clicks in a row, or a slow write, don't undo each other. The stored ids may name stages
  * of other boards; they are kept as they are and only the shown board's are read.
  */
-function useCollapsedColumns(props: SectionProps, stages: () => readonly KanbanStage[], focusStage: () => string | null = () => null) {
+function useCollapsedColumns(
+    props: SectionProps,
+    stages: () => readonly KanbanStage[],
+    focusStage: () => string | null = () => null,
+    stagesReady: () => boolean = () => true
+) {
     const [ownCollapsed, setOwnCollapsed] = createSignal<string[]>([]);
     const [pending, setPending] = createSignal<string[] | null>(null);
     const stored = () => pending() ?? props.collapsed ?? ownCollapsed();
@@ -85,6 +90,9 @@ function useCollapsedColumns(props: SectionProps, stages: () => readonly KanbanS
         // Clearing the request re-arms it, so asking for the same stage again narrows to it again.
         if (!source) focusedFor = null;
         if (!source || list.length === 0 || focusedFor === source) return;
+        // Until the shown board's own info has loaded, `stages()` is the default eight: applying now
+        // would collapse by the wrong stage ids and clear a request that should narrow the real board.
+        if (!stagesReady()) return;
         const stage = list.find((s) => s.takes.includes(source as KanbanStage["takes"][number]));
         if (!stage) return;
         focusedFor = source;
@@ -185,6 +193,15 @@ export function createKanbanSection(props: SectionProps) {
         undefined,
         { equals: sameStages }
     );
+    // Whether the shown board's own info has loaded (until then `stages` above is the default eight).
+    // An answer carrying no board list has nothing more to wait for: its stages are the defaults either way.
+    const stagesReady = createMemo(() => {
+        const everything = model.everything();
+        if (!everything) return false;
+        const boards = everything.boards;
+        if (!boards) return true;
+        return infoOf(boards, resolveBoard(boards, wanted(), defaultSlugOf(everything))) !== undefined;
+    });
     // The shared 10 s tick stops while the window is hidden and keeps running while watched (attention's
     // contract); the cards memoize their age text/tooltip so an unchanged card does no DOM work on a tick.
     const tick = useTick(10_000);
@@ -208,7 +225,7 @@ export function createKanbanSection(props: SectionProps) {
     const [ownLanes, setOwnLanes] = createSignal(false);
     const lanes = () => props.lanes ?? ownLanes();
     const setLanes = (on: boolean) => (props.onLanes ? props.onLanes(on) : setOwnLanes(on));
-    const { collapsed, toggleColumn } = useCollapsedColumns(props, stages, () => props.focusStage ?? null);
+    const { collapsed, toggleColumn } = useCollapsedColumns(props, stages, () => props.focusStage ?? null, stagesReady);
     const { folded, fold } = useFoldedLanes();
     const reviewLimit = () => reviewLimitOf(settingsAtom() as unknown as Record<string, unknown>);
 

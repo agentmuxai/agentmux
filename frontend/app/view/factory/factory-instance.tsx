@@ -265,6 +265,22 @@ function useFactoryCounts(
     });
 }
 
+/** Follows `factory:board` in the pane's meta, so a deep link to an already-open pane switches its board. */
+function useFactoryBoardMeta(
+    ctx: PaneTabHostContext,
+    slug: () => string | null,
+    setSlug: (slug: string) => void,
+    setSelected: (selected: Selection | null) => void
+): void {
+    createEffect(() => {
+        const board = ctx.meta()?.["factory:board"];
+        if (typeof board === "string" && board !== slug()) {
+            setSlug(board);
+            setSelected(null);
+        }
+    });
+}
+
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [boards, setBoards] = createSignal<KanbanBoardInfo[]>([]);
     const [slug, setSlug] = createSignal<string | null>(
@@ -277,13 +293,12 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [changed, setChanged] = createSignal(0);
     let container: HTMLDivElement | undefined;
 
-    onMount(() => {
-        const off = onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1));
-        onCleanup(off);
-    });
+    onMount(() => onCleanup(onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1))));
     useFactoryBoards(setBoards, setSlug);
     useFactoryNarrow(() => container, setNarrow);
     useFactoryCounts(ctx, slug, changed, setCounts);
+
+    useFactoryBoardMeta(ctx, slug, setSlug, setSelected);
 
     const stages = createMemo(() => stagesOfBoard(infoOf(boards(), slug())));
     const model = createMemo(() => factoryModel(counts()?.graph ?? DEFAULT_FACTORY_GRAPH, counts(), stages()));
