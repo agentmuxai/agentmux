@@ -446,13 +446,17 @@ async fn fill_frame(cdp: &mut CdpSession, frame: &str, req: &SigninFillReq, type
 }
 
 /// The account addresses this frame's document shows: `data-email` /
-/// `data-identifier` attributes (an account chooser's tiles), `aria-label`s
-/// and titles naming an account, a visible leaf element whose whole text
-/// is an address, and headings. Bounded and best-effort: a page that shows
-/// none answers empty, which the answer says outright rather than guessing.
-/// A mere mention (a footer's support address) is not an account.
+/// `data-identifier` attributes (an account chooser's tiles, which name the
+/// address in the attribute itself), an `aria-label` or title that is exactly
+/// an address on a shown element, a visible leaf element whose whole text is
+/// an address, and a heading that is exactly an address. Bounded and
+/// best-effort: a page that shows none answers empty, which the answer says
+/// outright rather than guessing. A mere mention (a heading's or footer's
+/// support address) is not an account: outside the tiles' own attributes,
+/// only a whole, shown address counts.
 const PAGE_ACCOUNTS: &str = r#"function () {
   const re = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+  const whole = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
   const out = [];
   const add = (v) => {
     if (!v) return;
@@ -461,19 +465,24 @@ const PAGE_ACCOUNTS: &str = r#"function () {
       if (!out.includes(e) && out.length < 4) out.push(e);
     }
   };
+  const shown = (el) => {
+    const s = getComputedStyle(el); const r = el.getBoundingClientRect();
+    return s.display !== "none" && s.visibility !== "hidden" && r.width !== 0 && r.height !== 0;
+  };
+  const addWhole = (el, v) => {
+    const t = String(v || "").trim();
+    if (!whole.test(t) || !shown(el)) return;
+    add(t);
+  };
   document.querySelectorAll("[data-email],[data-identifier]").forEach((el) => {
     add(el.getAttribute("data-email")); add(el.getAttribute("data-identifier")); add(el.textContent);
   });
-  document.querySelectorAll("[aria-label],[title]").forEach((el) => { add(el.getAttribute("aria-label")); add(el.getAttribute("title")); });
+  document.querySelectorAll("[aria-label],[title]").forEach((el) => { addWhole(el, el.getAttribute("aria-label")); addWhole(el, el.getAttribute("title")); });
   document.querySelectorAll("div,span").forEach((el) => {
     if (el.children.length !== 0) return;
-    const t = (el.textContent || "").trim();
-    if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(t)) return;
-    const s = getComputedStyle(el); const r = el.getBoundingClientRect();
-    if (s.display === "none" || s.visibility === "hidden" || r.width === 0 || r.height === 0) return;
-    add(t);
+    addWhole(el, el.textContent);
   });
-  document.querySelectorAll("h1,h2").forEach((el) => add(el.textContent));
+  document.querySelectorAll("h1,h2").forEach((el) => addWhole(el, el.textContent));
   return out;
 }"#;
 
@@ -582,7 +591,12 @@ mod tests {
 
     #[test]
     fn the_account_probe_reads_the_places_a_page_names_its_account() {
-        for needle in ["data-email", "data-identifier", "aria-label", "h1,h2", "out.length < 4", "getComputedStyle", "$/.test(t)"] {
+        for needle in ["data-email", "data-identifier", "aria-label", "h1,h2", "out.length < 4", "getComputedStyle", "getBoundingClientRect", "$/"] {
+            assert!(PAGE_ACCOUNTS.contains(needle), "{needle}");
+        }
+        // Outside an account tile's own attributes, only a whole, shown address counts: a heading or label that
+        // merely mentions an address (a support line) is not the shown account.
+        for needle in ["addWhole(el, el.getAttribute(\"aria-label\"))", "addWhole(el, el.getAttribute(\"title\"))", "addWhole(el, el.textContent)", "whole.test(t)"] {
             assert!(PAGE_ACCOUNTS.contains(needle), "{needle}");
         }
         let none = SigninFillData { filled: true, username_filled: true, typed: true, note: String::new(), page_accounts: Vec::new() };
