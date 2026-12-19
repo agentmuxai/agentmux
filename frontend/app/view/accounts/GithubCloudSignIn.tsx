@@ -8,6 +8,7 @@
 import { onMount, Show, type JSX } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import { useMuxBusStatus } from "./AgentMuxConnectPanel";
 import { GITHUB_CLOUD_SIGN_IN_TEXT } from "./github-cloud-gate";
 import { MuxBusSignInChoices } from "./muxbus-sign-in-choices";
@@ -19,15 +20,20 @@ export function GithubCloudSignIn(): JSX.Element {
         <div class="oauth-cloud-signin" role="status">
             <div class="oauth-cloud-signin-text">{GITHUB_CLOUD_SIGN_IN_TEXT}</div>
             <div class="oauth-cloud-signin-note">{t("signin.github.needsCloud")}</div>
-            <MuxBusSignInChoices
-                identityProviders={muxbus.identityProviders()}
-                loading={muxbus.loading()}
-                disabled={!muxbus.isConfigured()}
-                label={t("signin.signIn")}
-                cancelLabel={t("signin.cancel")}
-                onSignIn={(provider) => void muxbus.connect(provider)}
-                onCancel={() => void muxbus.cancel()}
-            />
+            <Show
+                when={accountSignInOffered()}
+                fallback={<div class="oauth-cloud-signin-note">{t("signin.workspaceProvided")}</div>}
+            >
+                <MuxBusSignInChoices
+                    identityProviders={muxbus.identityProviders()}
+                    loading={muxbus.loading()}
+                    disabled={!muxbus.isConfigured()}
+                    label={t("signin.signIn")}
+                    cancelLabel={t("signin.cancel")}
+                    onSignIn={(provider) => void muxbus.connect(provider)}
+                    onCancel={() => void muxbus.cancel()}
+                />
+            </Show>
             <Show when={muxbus.error()}>
                 {(error) => (
                     <div class="identity-form-error" role="alert">

@@ -580,6 +580,9 @@ fn login_progress_fields() -> (String, Option<String>) {
 }
 
 async fn credential_status(state: &AppState) -> Result<MuxBusStatusResp, String> {
+    if !crate::muxbus::person_account_relay_allowed() {
+        return Ok(not_connected("", None));
+    }
     let mstore = &state.id_store;
     let http = &state.http_client;
     // reagentx P0 on PR #3248, round 2: `frontend/app/statusbar/

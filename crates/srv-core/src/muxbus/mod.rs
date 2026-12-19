@@ -36,7 +36,8 @@ fn account_sign_in_offered_for(kind: agentmux_common::server_kind::ServerKind) -
 /// Whether the person's account may supply the relay credential for this
 /// server. Workspace-scoped relay credentials are a separate path.
 pub fn person_account_relay_allowed() -> bool {
-    account_sign_in_offered()
+    let caps = agentmux_common::server_kind::caps();
+    account_sign_in_offered() && caps.relay_connect
 }
 
 #[cfg(test)]
@@ -47,7 +48,7 @@ mod capability_tests {
     #[test]
     fn web_does_not_offer_person_account_sign_in_or_person_account_relay() {
         assert!(!account_sign_in_offered_for(ServerKind::Web));
-        assert!(caps_for(ServerKind::Web).relay_connect);
+        assert!(!caps_for(ServerKind::Web).relay_connect);
     }
 
     #[test]

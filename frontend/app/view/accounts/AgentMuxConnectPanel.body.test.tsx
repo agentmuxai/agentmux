@@ -14,8 +14,10 @@ const rpc = vi.hoisted(() => ({
     MuxBusLoginCancelCommand: vi.fn(),
     MuxBusDisconnectCommand: vi.fn(),
 }));
+const accountSignInOffered = vi.hoisted(() => vi.fn(() => true));
 
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
+vi.mock("@/app/store/server-caps", () => ({ accountSignInOffered }));
 vi.mock("@/util/app-api", async (original) => ({
     ...(await original<Record<string, unknown>>()),
     getApi: () => ({ openExternalChecked: async () => {}, writeClipboardText: async () => {} }),
@@ -54,6 +56,15 @@ function controller(loginState: string): MuxBusController {
 }
 
 describe("AgentMuxConnectBody while signed out", () => {
+    afterEach(() => accountSignInOffered.mockReturnValue(true));
+
+    it("explains that Web workspaces receive the account from AgentMux Cloud", () => {
+        accountSignInOffered.mockReturnValue(false);
+        render(() => <AgentMuxConnectBody muxbus={controller("idle")} />);
+        expect(screen.getByText(/receives its AgentMux Cloud account from AgentMux Cloud/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /Continue with Google/ })).toBeNull();
+    });
+
     it("hides the sign-in choices on another gateway's channel, keeping the reason and Disconnect", () => {
         acceptMuxbusDelivery({ state: "connected", since_ms: Date.now() });
         render(() => <AgentMuxConnectBody muxbus={controller(OTHER_GATEWAY_STATE)} />);

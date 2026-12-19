@@ -37,6 +37,7 @@ import { MuxBusSignOutButton } from "./muxbus-sign-out";
 import { signInThroughThePage, signsInThroughTheAddress, signsInThroughThePage } from "./muxbus-page-sign-in";
 import { CopyButton } from "@/app/element/copybutton";
 import { getApi } from "@/util/app-api";
+import { accountSignInOffered } from "@/app/store/server-caps";
 
 // The build's fallback sign-in pair (.env.production), used together or not at all: a build without a client id has
 // no domain of its own either, and signs in with what AgentMux Cloud publishes.
@@ -349,9 +350,10 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
     const { muxbus } = props;
     return (
         <div class="accounts-chooser-modes">
-            <Show when={muxbus.error()}>
-                <CopyableErrorMessage class="identity-form-error" message={muxbus.error()!} />
-            </Show>
+            <Show when={accountSignInOffered()} fallback={<div class="oauth-byo-note">{t("signin.workspaceProvided")}</div>}>
+                <Show when={muxbus.error()}>
+                    <CopyableErrorMessage class="identity-form-error" message={muxbus.error()!} />
+                </Show>
 
             <Show
                 when={muxbus.isConfigured()}
@@ -435,6 +437,7 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                         />
                     </div>
                 </Show>
+            </Show>
             </Show>
         </div>
     );
