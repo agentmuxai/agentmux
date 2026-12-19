@@ -102,9 +102,11 @@ describe("the workflows", () => {
         expect(yml).toMatch(/node scripts\/actions-cache-cleanup\.mjs/);
     });
 
-    it("a pull request's agentmux-cef job saves no cache (it would be readable by that pull request alone)", () => {
+    it("a pull request's agentmux-cef jobs save no cache (a PR cache would be readable by that pull request alone)", () => {
         const yml = read(".github/workflows/ci-pr.yml");
-        const job = yml.slice(yml.indexOf("\n  cef-crate:"), yml.indexOf("\n  docs:"));
-        expect(job).toMatch(/^ {10}save-if: false$/m);
+        const linux = yml.slice(yml.indexOf("\n  cef-crate:"), yml.indexOf("\n  cef-windows:"));
+        expect(linux).toMatch(/^ {10}save-if: false$/m);
+        const windows = yml.slice(yml.indexOf("\n  cef-windows:"), yml.indexOf("\n  vault-pam:"));
+        expect(windows).toMatch(/^ {10}save-if: false$/m);
     });
 });
