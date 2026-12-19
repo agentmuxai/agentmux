@@ -15,7 +15,18 @@ import "@/app/view/identity/identity-view.scss";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
 import { AssistantActivity, AssistantTally } from "./assistants-activity";
 import { Address, ConnectCard } from "./assistants-connect";
-import { ageOf, ASSISTANT_SCOPES, clockOf, createAssistantsModel, permissionsLine, scopeLabel, scopesWith, waitingForAssistant, type AssistantsModel } from "./assistants-model";
+import {
+    ageOf,
+    ASSISTANT_SCOPES,
+    briefStatus,
+    clockOf,
+    createAssistantsModel,
+    permissionsLine,
+    scopeLabel,
+    scopesWith,
+    waitingForAssistant,
+    type AssistantsModel,
+} from "./assistants-model";
 import { tokenUnshown, unshownTokenIds } from "./assistants-unshown";
 import { vendorName } from "./assistants-vendors";
 import "./assistants.scss";
@@ -252,6 +263,9 @@ export function AssistantsSection(props: { visible: () => boolean }): JSX.Elemen
                     <Show when={m.list()} fallback={<Show when={!m.error()}><EmptyState loading /></Show>}>
                         {(list) => (
                             <>
+                                <Show when={briefStatus(list().brief)}>
+                                    {(line) => <p class="assistants-note">{line()}</p>}
+                                </Show>
                                 <Show when={connecting() !== null}>
                                     <ConnectCard url={list().mcp_url} onClose={closeCard} alive={props.visible} onMintedId={noteMint} onTokenShown={setTokenShown} />
                                 </Show>

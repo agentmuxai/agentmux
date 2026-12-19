@@ -53,7 +53,7 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     public: false,
     ...over,
 });
-const answer = (rows: AssistantRow[]): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows, brief: { changed_at: null, served: true, why_not: null } });
+const answer = (rows: AssistantRow[], brief: AssistantList["brief"] = { changed_at: null, served: true, why_not: null }): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows, brief });
 
 beforeEach(() => {
     resetUnshownTokens();
@@ -518,5 +518,35 @@ describe("a change that fails", () => {
         fireEvent.click(Array.from(panel.querySelectorAll("button")).find((b) => b.textContent === "End connection")!);
         expect(await screen.findByText("AgentMux Cloud refused the change; nothing was changed")).toBeTruthy();
         expect(screen.getByRole("group", { name: "End the connection to Claude?" })).toBeTruthy();
+    });
+});
+
+describe("the assistant brief", () => {
+    const at = 1_797_000_000_000;
+    const when = () => clockOf(Math.floor(at / 1000));
+
+    it("says when the brief changed, and the reason it was not served, and nothing otherwise", async () => {
+        list.mockResolvedValue(answer([row()], { changed_at: at, served: true, why_not: "The brief body stays hidden." }));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`The brief changed ${when()}.`)).toBeTruthy();
+        expect(screen.queryByText("The brief body stays hidden.")).toBeNull();
+        cleanup();
+
+        list.mockResolvedValue(answer([row()], { changed_at: null, served: false, why_not: "The workspace was offline." }));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("The workspace was offline.")).toBeTruthy();
+        expect(screen.queryByText(/The brief changed/)).toBeNull();
+        cleanup();
+
+        list.mockResolvedValue(answer([row()], { changed_at: at, served: false, why_not: "The workspace was offline." }));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`The brief changed ${when()}. The workspace was offline.`)).toBeTruthy();
+        cleanup();
+
+        list.mockResolvedValue(answer([row()]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
+        expect(screen.queryByText(/The brief changed/)).toBeNull();
+        expect(screen.queryByText("The workspace was offline.")).toBeNull();
     });
 });
