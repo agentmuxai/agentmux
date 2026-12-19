@@ -1050,6 +1050,13 @@
     // working folder.
     // "provider:privacy:agy": "limited",
 
+    // Local monthly estimate cap for billed Antigravity Vertex prompts, applied per Google
+    // Cloud project and UTC month.
+    // "agy:vertex:monthly_cap_usd": 150,
+
+    // Whether the person confirmed the connected Vertex project for local billing guardrails.
+    // "agy:vertex:owner_confirmed": false,
+
     // How far the Grok harness is trusted with your material: private keeps the material on an
     // account or machine you own; trusted is a vendor you chose to give your work to; limited
     // is a provider you trust less, and its agents get only the Global Memory entries marked
@@ -1578,6 +1585,8 @@
     // agent:livefeedturns: Optional cap on how many finished turns an agent pane keeps before
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
+    // agy:vertex:confirmed_project: The Google Cloud project ID the person confirmed for local
+    // billing guardrails.
     // supervisor:judge:route: The model route the judge asks when supervisor:judge is route (or
     // auto with no Claude account): a route id from the model catalog, such as openrouter. Its
     // key is the one in the Vault; the call counts to the supervised agent's spend and daily
