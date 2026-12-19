@@ -158,6 +158,7 @@
                 <span class="ui-field-label-tail">
                   "cap"
                   <button type="button" class="ui-field-info" aria-hidden="true">
+                <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div>
                 <div>
@@ -178,7 +179,7 @@
                     "change"
                 <div>
                   "Resets at the start of each UTC month. The owner must confirm before the first billed request, a new project, or a cap change."
-                <button type="button" class="ui-button ui-tone-neutral">
+                <button type="button" class="ui-button ui-tone-neutral" disabled="">
                   "Confirm billing guardrails"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Local estimate for the Google Cloud project used by Antigravity Vertex. A request is stopped before it is sent when the UTC-month cap would be exceeded. The estimate cannot see usage from outside AgentMux."
