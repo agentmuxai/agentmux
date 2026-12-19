@@ -257,6 +257,20 @@ async fn list_narrows_by_query_since_and_limit() {
     assert_eq!(ids(&GlobalListFilter { since: Some(1_750_000_000_000), ..Default::default() }), ["filter-billing"], "only what changed after");
     assert_eq!(ids(&GlobalListFilter { since: Some(0), ..Default::default() }).len(), 2, "since nothing narrows");
     assert_eq!(ids(&GlobalListFilter { limit: Some(1), ..Default::default() }).len(), 1, "at most the limit");
+    // System rows stay listed and do not spend the limit: one real entry still fits under limit 1.
+    let mut sys = ordinary_bundle("filter-system", true);
+    sys.is_system = true;
+    state.id_store.bundle_upsert_system(&sys).unwrap();
+    assert_eq!(
+        ids(&GlobalListFilter { limit: Some(1), ..Default::default() }),
+        ["filter-system", "filter-billing"],
+        "the system row is listed first and the limit caps the ordinary entries"
+    );
+    assert_eq!(
+        ids(&GlobalListFilter { query: Some("system"), limit: Some(1), ..Default::default() }),
+        ["filter-system"],
+        "a query that matches only the system row still returns it"
+    );
 }
 
 #[tokio::test]
