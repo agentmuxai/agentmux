@@ -2451,6 +2451,7 @@
     "accountBinding.newAccount": "the new account",
     "accountBinding.signInAnother": "Sign in with another account…",
     "accountBinding.signInAgain": "Sign in again",
+    "accountBinding.signInAgainBusy": "when this turn ends",
     "accountBinding.routeVertex": "Running via Google Cloud (Vertex)",
     "accountBinding.routeKey": "Running via a Gemini API key",
     "accountBinding.routeKept": "Doesn't change the route",
