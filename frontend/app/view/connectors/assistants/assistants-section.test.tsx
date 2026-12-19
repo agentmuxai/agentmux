@@ -573,17 +573,22 @@ describe("the assistant brief", () => {
     const at = 1_797_000_000_000;
     const when = () => clockOf(Math.floor(at / 1000));
 
-    it("says when the brief changed, and the reason it was not served, and nothing otherwise", async () => {
-        list.mockResolvedValue(answer([row()], { changed_at: at, served: true, why_not: "The brief body stays hidden." }));
+    it("says when the brief changed, and the reason it was not served, sentence-cased with a period, and nothing otherwise", async () => {
+        list.mockResolvedValue(answer([row()], { changed_at: at, served: true, why_not: "the brief body stays hidden" }));
         render(() => <AssistantsSection visible={() => true} />);
         expect(await screen.findByText(`The brief changed ${when()}.`)).toBeTruthy();
-        expect(screen.queryByText("The brief body stays hidden.")).toBeNull();
+        expect(screen.queryByText(/brief body/)).toBeNull();
         cleanup();
 
-        list.mockResolvedValue(answer([row()], { changed_at: null, served: false, why_not: "The workspace was offline." }));
+        list.mockResolvedValue(answer([row()], { changed_at: null, served: false, why_not: "the brief for outside assistants is not set up on this computer yet" }));
         render(() => <AssistantsSection visible={() => true} />);
-        expect(await screen.findByText("The workspace was offline.")).toBeTruthy();
+        expect(await screen.findByText("The brief for outside assistants is not set up on this computer yet.")).toBeTruthy();
         expect(screen.queryByText(/The brief changed/)).toBeNull();
+        cleanup();
+
+        list.mockResolvedValue(answer([row()], { changed_at: at, served: false, why_not: "the workspace was offline" }));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`The brief changed ${when()}. The workspace was offline.`)).toBeTruthy();
         cleanup();
 
         list.mockResolvedValue(answer([row()], { changed_at: at, served: false, why_not: "The workspace was offline." }));
