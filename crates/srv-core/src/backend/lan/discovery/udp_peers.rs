@@ -356,7 +356,9 @@ pub(super) fn probe_datagram() -> Vec<u8> {
 /// The stale entry for `hostname` worth a directed probe: the best address of
 /// the host's entries past their staleness window. Entries stay in the table
 /// after they go stale (`get_all_instances` only filters at read time), so a
-/// peer whose announcements stopped still has its last address here.
+/// peer whose announcements stopped still has its last address here — until
+/// the periodic sweep moves it to the quiet-peer cache, where
+/// `probe_stale_for_host` looks next.
 fn stale_target_for_host<'a>(
     instances: &'a HashMap<String, LanInstance>,
     hostname: &str,
@@ -364,17 +366,36 @@ fn stale_target_for_host<'a>(
 ) -> Option<(&'a String, &'a LanInstance)> {
     instances
         .iter()
-        .filter(|(_, i)| {
-            !i.address.is_empty()
-                && i.hostname.trim().eq_ignore_ascii_case(hostname.trim())
-                && now.saturating_sub(i.last_seen) > peer_staleness_window_secs(i.other_ttl_secs)
-        })
-        .min_by_key(|(_, i)| {
-            (
-                super::one_per_instance::address_rank(&i.address),
-                std::cmp::Reverse(i.last_seen),
-            )
-        })
+        .filter(|(_, i)| is_stale_probe_target(i, hostname, now))
+        .min_by_key(|(_, i)| probe_target_rank(i))
+}
+
+/// Whether `entry` is a stale entry of `hostname` worth a directed probe.
+fn is_stale_probe_target(entry: &LanInstance, hostname: &str, now: u64) -> bool {
+    !entry.address.is_empty()
+        && entry.hostname.trim().eq_ignore_ascii_case(hostname.trim())
+        && now.saturating_sub(entry.last_seen) > peer_staleness_window_secs(entry.other_ttl_secs)
+}
+
+/// How good `entry`'s address is as a probe target: best address first, then
+/// the most recently heard from.
+fn probe_target_rank(entry: &LanInstance) -> (u8, std::cmp::Reverse<u64>) {
+    (
+        super::one_per_instance::address_rank(&entry.address),
+        std::cmp::Reverse(entry.last_seen),
+    )
+}
+
+/// The best stale entry for `hostname` among `entries` (the quiet-peer cache,
+/// once the sweep has taken the entry out of the live table).
+fn best_stale_entry<'a>(
+    entries: impl Iterator<Item = &'a LanInstance>,
+    hostname: &str,
+    now: u64,
+) -> Option<&'a LanInstance> {
+    entries
+        .filter(|i| is_stale_probe_target(i, hostname, now))
+        .min_by_key(|i| probe_target_rank(i))
 }
 
 impl LanDiscovery {
@@ -408,14 +429,27 @@ impl LanDiscovery {
 
     /// Probe the last-known address of `hostname`'s stale entry and wait
     /// briefly for its reply to refresh the entry. Whether it was refreshed.
+    ///
+    /// The entry may already have been swept into the quiet-peer cache
+    /// (`recent_peers::sweep` runs on the agent-names refresh), so both places
+    /// are consulted. Either way the reply is merged by address and port —
+    /// refreshing the entry in place, or inserting it afresh if it was swept —
+    /// so the wait watches for an entry at that address heard from since.
     pub(super) async fn probe_stale_for_host(&self, hostname: &str) -> bool {
         let now = agentmux_common::time::now_secs_u64();
-        let (key, address, before) = {
+        let target = {
             let instances = self.instances.read();
-            let Some((key, entry)) = stale_target_for_host(&instances, hostname, now) else {
-                return false;
-            };
-            (key.clone(), entry.address.clone(), entry.last_seen)
+            match stale_target_for_host(&instances, hostname, now) {
+                Some((_, entry)) => Some((entry.address.clone(), entry.port, entry.last_seen)),
+                None => {
+                    let quiet = super::recent_peers::kept_peers();
+                    best_stale_entry(quiet.iter(), hostname, now)
+                        .map(|entry| (entry.address.clone(), entry.port, entry.last_seen))
+                }
+            }
+        };
+        let Some((address, port, before)) = target else {
+            return false;
         };
         if !self.directed_probe(&address, DESKTOP_DISCOVERY_PORT).await {
             return false;
@@ -424,10 +458,11 @@ impl LanDiscovery {
         loop {
             {
                 let instances = self.instances.read();
-                match instances.get(&key) {
-                    Some(entry) if entry.last_seen > before => return true,
-                    Some(_) => {}
-                    None => return false,
+                if instances
+                    .values()
+                    .any(|i| i.address == address && i.port == port && i.last_seen > before)
+                {
+                    return true;
                 }
             }
             if std::time::Instant::now() >= deadline {
@@ -1148,6 +1183,23 @@ mod tests {
         assert_eq!(key, "v4", "routable IPv4 beats link-local, and a fresh entry is not probed");
         assert_eq!(entry.address, "10.0.0.26");
         assert!(stale_target_for_host(&table, "nosuchhost", now).is_none());
+    }
+
+    /// Once the periodic sweep has taken a stale entry out of the live table
+    /// into the quiet-peer cache, its last address is still found there.
+    #[test]
+    fn a_swept_peers_last_address_is_still_a_probe_target_from_the_quiet_cache() {
+        let now = agentmux_common::time::now_secs_u64();
+        let mut swept = mdns_entry("b", "10.0.0.26", 29700);
+        swept.hostname = "hostb".into();
+        swept.last_seen = now - 9000;
+        let mut fresh = mdns_entry("b", "10.0.0.27", 29700);
+        fresh.hostname = "hostb".into();
+        fresh.last_seen = now;
+        let quiet = vec![swept, fresh];
+        let found = best_stale_entry(quiet.iter(), "hostb", now).unwrap();
+        assert_eq!(found.address, "10.0.0.26");
+        assert!(best_stale_entry(quiet.iter(), "otherhost", now).is_none());
     }
 
     const LINK_LOCAL_V6_FOR_TEST: &str = "fe80::1";
