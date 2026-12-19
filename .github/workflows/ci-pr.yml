@@ -955,13 +955,14 @@ jobs:
     # `!= 'false'` and `!cancelled()` for the reasons given on `rust`: a failed or skipped `changes` job runs it.
     if: ${{ !cancelled() && needs.changes.outputs.cef != 'false' }}
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       # Match the `rust-windows-build` cache's profile flags so the restored artifacts are reused.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
       # Same headroom as `rust-windows-build`: the runner has 4 cores and about 16 GB.
       CARGO_BUILD_JOBS: 3
+      CARGO_TARGET_DIR: target-cold-probe-10562
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
@@ -988,7 +989,7 @@ jobs:
         with:
           # The key `rust-windows-build` saves on a push to main, so this job restores main's warm Windows
           # cache instead of compiling the CEF-free dependencies cold (the default key would add this job's own id).
-          shared-key: all-rust-windows-cold-probe-10562
+          shared-key: all-rust-windows
           # A PR/queue run restores only; this job does not run on a push to main (the classifier keeps cef=false
           # there), so it adds no cache of its own to the repository's 10 GB cap.
           save-if: false
