@@ -33,6 +33,8 @@ pub const CATALOG_URL: &str = "https://agentmuxai.github.io/skills/index.json";
 pub const PACK_CATALOG_KEYS: &[&str] = &[
     // 2026-11-06, the first skills catalog key.
     "VBSn+oh9qB6bnv+BoGifqfwqDXTh3BPIsQb/8RMg+Do=",
+    // 2026-12-19, the rotated skills catalog key. Trusted beside the first one until the first is dropped.
+    "/Yt/UUaEMMSPVhrlwpUICcL2/zcg+nGXSfqP0dZfQkU=",
 ];
 
 const MAX_INDEX_BYTES: usize = 5 * 1024 * 1024;
