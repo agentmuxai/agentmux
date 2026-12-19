@@ -621,6 +621,13 @@ describe("nextSkid", () => {
         expect(step({ timeStamp: again + 16 * N })).toEqual({ kind: "forward", deltaY: 100 });
     });
 
+    it("a pause while the notched skid is still skidding does not reset the absorbed count", () => {
+        scrollToEdge({ timeStamp: 0 });
+        expect(step({ timeStamp: 16 })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 16 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 32 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
     it("an edge the wheel found the box at: forward at once, and keep forwarding", () => {
         for (let i = 0; i <= N; i++) expect(step()).toEqual({ kind: "forward", deltaY: 100 });
         expect(step({ dir: -1, deltaY: -100, scrollTop: 0 })).toEqual({ kind: "forward", deltaY: -100 });

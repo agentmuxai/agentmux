@@ -112,10 +112,11 @@ export function nextSkid(prev: WheelSkid, input: SkidInput): { state: WheelSkid;
     if (input.limit <= 0 || !scrolled) return { state: { ...base, phase: "armed", absorbed: 0 }, action: { kind: "forward", deltaY: input.deltaY } };
 
     if (input.notches !== null) {
-        // A notched gesture that starts after a pause (or the other way) re-arms the skid, so every
-        // spin over the same preview feels its edge. Within one gesture a spent skid keeps forwarding.
-        const continuing = sameBox && prev.dir === input.dir && input.timeStamp - prev.lastAt < SKID_GESTURE_IDLE_MS;
-        const phase = continuing ? prev.phase : "armed";
+        // A spent notched skid that starts again after a pause (or the other way) re-arms, so every
+        // spin over the same preview feels its edge. A skidding count survives pauses until the limit.
+        const sameDir = prev.dir === input.dir;
+        const continuing = sameBox && sameDir && input.timeStamp - prev.lastAt < SKID_GESTURE_IDLE_MS;
+        const phase = prev.phase === "spent" && !continuing ? "armed" : sameDir ? prev.phase : "armed";
         const already = phase === "skidding" ? prev.absorbed : 0;
         if (phase === "spent") return { state: { ...base, phase, absorbed: already }, action: { kind: "forward", deltaY: input.deltaY } };
         // Absorb up to `limit` notches in all, and pass on any further
