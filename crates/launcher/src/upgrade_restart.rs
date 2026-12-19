@@ -674,11 +674,12 @@ if (-not $ok) {
   try { Set-Content -LiteralPath @MARKER@ -Value $resultText -Force } catch { try { New-Item -ItemType File -Force -Path @MARKER@ | Out-Null } catch { } }
   # Start the usable app before the blocking dialog below: unattended, nobody clicks OK, and the
   # agents must not stay offline behind a modal error.
-  if ($frontendOk) { try { Start-Process -FilePath @RESTART@ } catch { } }
+  $oldStarted = $false;
+  if ($frontendOk) { try { Start-Process -FilePath @RESTART@ -ErrorAction Stop; $oldStarted = $true } catch { } }
   if ($env:AGENTMUX_UPGRADE_NO_DIALOG -ne '1') {
     try {
       Add-Type -AssemblyName System.Windows.Forms;
-      $body = "AgentMux update to " + @VERSION_QUOTE@ + " failed.`n`nExit code: $exitCode`nSetup log: " + @LOG_QUOTE@ + "`n`n" + $(if ($frontendOk) { "Opening the version you had." } else { "The installed files are incomplete, so AgentMux was not started. Run the installer again." });
+      $body = "AgentMux update to " + @VERSION_QUOTE@ + " failed.`n`nExit code: $exitCode`nSetup log: " + @LOG_QUOTE@ + "`n`n" + $(if ($oldStarted) { "The version you had has been started." } elseif ($frontendOk) { "The version you had could not be started. Start AgentMux again or run the installer again." } else { "The installed files are incomplete, so AgentMux was not started. Run the installer again." });
       [System.Windows.Forms.MessageBox]::Show($body, 'AgentMux update failed', 'OK', 'Error') | Out-Null
     } catch { }
   }
@@ -1076,16 +1077,21 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let leave = script
             .find(&format!("Set-Content -LiteralPath {marker_quote} -Value $resultText -Force"))
             .expect(&script);
+        let old_started_init = script.find("$oldStarted = $false;").expect(&script);
         let failure_start = script
-            .find(&format!("if ($frontendOk) {{ try {{ Start-Process -FilePath {restart} }} catch {{ }} }}"))
+            .find(&format!("if ($frontendOk) {{ try {{ Start-Process -FilePath {restart} -ErrorAction Stop; $oldStarted = $true }} catch {{ }} }}"))
             .expect(&script);
         let dialog = script.find("Add-Type -AssemblyName System.Windows.Forms").expect(&script);
+        let started_text = script.find("if ($oldStarted) { \"The version you had has been started.\" }").expect(&script);
+        let failed_text = script.find("The version you had could not be started.").expect(&script);
+        let incomplete_text = script.find("The installed files are incomplete, so AgentMux was not started.").expect(&script);
         let final_start = script
             .find(&format!("if ($ok) {{ Start-Process -FilePath {restart} }}"))
             .expect(&script);
         assert!(release < new_host_check && new_host_check < frontend_check, "{script}");
         assert!(frontend_check < root_check && root_check < root_ok && root_ok < verify, "{script}");
-        assert!(verify < result_write && result_write < leave && leave < failure_start && failure_start < dialog && dialog < final_start, "{script}");
+        assert!(verify < result_write && result_write < leave && leave < old_started_init && old_started_init < failure_start && failure_start < dialog, "{script}");
+        assert!(dialog < started_text && started_text < failed_text && failed_text < incomplete_text && incomplete_text < final_start, "{script}");
         // The structured result records PIDs, checks, log path and start outcome.
         for key in [
             "version=0.59.27",
