@@ -638,8 +638,8 @@ pub(super) async fn click_element(
             if click_delivery::delivered(cdp, object_id, watching).await {
                 return Ok(());
             }
+            return Err(click_delivery::frame_not_delivered(&f.origin));
         }
-        return Err(click_delivery::frame_not_delivered(&f.origin));
     }
     Err(click_delivery::NOT_DELIVERED.to_string())
 }
