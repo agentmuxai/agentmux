@@ -15,6 +15,7 @@ describe("toolResultText", () => {
         expect(toolResultText({ stdout: "out", stderr: "err", exitCode: 1 }, 1000)).toBe("out\nerr");
         expect(toolResultText([{ count: 4821, ok: true }], 1000)).toBe("4821\ntrue");
         expect(toolResultText({ count: 4821, ok: true, note: null }, 1000)).toBe("4821\ntrue");
+        expect(toolResultText([{ line: "unique diagnostic message" }], 1000)).toBe("unique diagnostic message");
         expect(toolResultText({ output: "from output" }, 1000)).toBe("from output");
         expect(toolResultText({ content: "from content" }, 1000)).toBe("from content");
     });

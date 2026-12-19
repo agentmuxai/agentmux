@@ -28,10 +28,11 @@ const SKIP_KEYS = new Set([
     "type",
     "mediaType",
     "media_type",
-    "exitCode", // terminal status, not part of the drawn body
-    "interrupted",
-    "line", // match position, not the line's text
 ]);
+
+/** Scalars that are metadata only when numeric/boolean (match positions, terminal status); a string under one of these
+ *  names is still visible text, for example `{line: "error: foo"}` in a record table. */
+const METADATA_SCALAR_KEYS = new Set(["exitCode", "interrupted", "line"]);
 
 /** The longest JSON nesting searched inside a result (real results are two or three levels deep). */
 const MAX_DEPTH = 6;
@@ -97,6 +98,7 @@ export function toolResultText(result: unknown, limit: number, terminal: boolean
         if (typeof value !== "object") return;
         for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
             if (SKIP_KEYS.has(key)) continue;
+            if (METADATA_SCALAR_KEYS.has(key) && (typeof item === "number" || typeof item === "boolean")) continue;
             walk(item, depth + 1);
             if (used >= limit) break;
         }
