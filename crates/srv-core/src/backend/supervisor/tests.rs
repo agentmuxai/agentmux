@@ -917,7 +917,7 @@ async fn an_agent_at_its_daily_judge_cap_is_paused_and_another_is_not() {
     let (first, second) = (judging_claude_pane(&store, "agent-capped"), judging_claude_pane(&store, "agent-free"));
     let mut state = running(SupervisorMode::Steady);
     let f = facts(Some(TriggerKind::User));
-    let target = sup.admit_judge(&first.oid, 1, &first, &mut state, &f, false).await.expect("its first call of the day");
+    let (target, _ticket) = sup.admit_judge(&first.oid, 1, &first, &mut state, &f, false).await.expect("its first call of the day");
     assert_eq!((target.runner, target.model.as_str()), (runner::CLAUDE_HAIKU, crate::ambient::cli::AMBIENT_MODEL));
     assert_eq!(state.status, SupervisorStatus::Watching, "a call that may go leaves the pane as it was");
     assert!(sup.admit_judge(&first.oid, 1, &first, &mut state, &f, false).await.is_none(), "its second");
@@ -940,6 +940,28 @@ async fn the_hourly_budget_stops_judging_at_its_cap() {
     assert!(sup.admit_judge(&a.oid, 1, &a, &mut state, &f, false).await.is_some());
     assert!(sup.admit_judge(&b.oid, 1, &b, &mut state, &f, false).await.is_none());
     assert!(state.reason.starts_with("Fleet budget reached: 1 judge call or continuation in the last hour"), "{}", state.reason);
+}
+
+/// A judgement admitted just before the Supervisor is switched off never starts a call, so its cap and budget come back.
+#[tokio::test]
+async fn a_judge_admission_is_given_back_when_the_supervisor_is_switched_off_before_the_call() {
+    settings::set_enabled_for_test(true);
+    settings::set_settings_for_test(SupervisorSettings { hourly: 1, daily: 1, daily_agent: 1, ..SupervisorSettings::default() });
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = judging_claude_pane(&store, "agent-switched-off");
+    let block = store.get::<crate::backend::obj::Block>(&pane.oid).unwrap().unwrap();
+    let mut state = running(SupervisorMode::Steady);
+    let f = facts(Some(TriggerKind::User));
+    let (target, ticket) = sup.admit_judge(&pane.oid, 1, &block, &mut state, &f, false).await.expect("admission");
+    settings::set_enabled_for_test(false);
+    let turn = judge::Turn::new(SupervisorMode::Steady, "", &state, &f, "");
+    let outcome = sup.run_judge(&pane.oid, 1, &turn, &target, ticket).await;
+    let (verdict, why, _) = outcome.expect("a gated judgement is still reported");
+    assert!(verdict.is_none());
+    assert!(why.contains("switched off"), "{why}");
+    settings::set_enabled_for_test(true);
+    assert!(sup.admit_judge(&pane.oid, 2, &block, &mut state, &f, false).await.is_some(), "the admission came back");
 }
 
 #[test]
