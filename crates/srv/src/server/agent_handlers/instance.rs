@@ -212,19 +212,20 @@ pub(crate) async fn delete_agent_instance(
     state: &AppState,
     cmd: CommandDeleteAgentInstanceData,
 ) -> Result<DeleteAgentInstanceResult, String> {
-    // An agent's delete closes every block of it (a visible pane or a parked block) and drops its registrations.
-    crate::sagas::park_agents::delete_blocks_of_agent(state, &cmd.id).await?;
-    // Read the row first so we can emit a scoped event after.
-    let definition_id = state
-        .mstore
-        .instance_get(&cmd.id)
-        .map_err(|e| format!("deleteagentinstance: {e}"))?
-        .map(|i| i.definition_id);
+    // Read the row first so a missing instance changes nothing, and so we can emit a scoped event after.
+    let instance = state.mstore.instance_get(&cmd.id).map_err(|e| format!("deleteagentinstance: {e}"))?;
+    let definition_id = instance.as_ref().map(|i| i.definition_id.clone());
     let slug = state.mstore.agent_def_get(&cmd.id).ok().flatten().map(|d| d.slug).unwrap_or_default();
-    let deleted = state
-        .mstore
-        .instance_delete(&cmd.id)
-        .map_err(|e| format!("deleteagentinstance: {e}"))?;
+    let deleted = if instance.is_some() {
+        // Close every block of it (a visible pane or a parked block) and drop its registrations.
+        crate::sagas::park_agents::delete_blocks_of_agent(state, &cmd.id).await?;
+        state
+            .mstore
+            .instance_delete(&cmd.id)
+            .map_err(|e| format!("deleteagentinstance: {e}"))?
+    } else {
+        false
+    };
     // The same delete as `deleteagent`, so the same follow-up: an agent that is gone leaves no job running.
     if deleted {
         crate::server::cron_authority::pause_jobs_of(state, &cmd.id, &slug);
