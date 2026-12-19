@@ -16,7 +16,6 @@ import { PreviewBody } from "./files-preview-parts";
 import { createFilesPreview, type FilesPreviewProps } from "./files-preview-state";
 import { t } from "@/app/i18n/i18n";
 
-
 export function FilesPreview(props: FilesPreviewProps): JSX.Element {
     const preview = createFilesPreview(props);
     return (
