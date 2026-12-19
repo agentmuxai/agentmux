@@ -1081,7 +1081,11 @@ const NEVER_STARTED: Duration = Duration::from_secs(15);
 /// elsewhere locally (`shell_node.rs`), through the distro's `sh -c` in WSL
 /// (`remote::wsl::launch`), and through the remote host's login shell over
 /// SSH (`remote::ssh::launch_exec`). Which of those ran is decided here, from
-/// the connection the agent asked for, the same way srv decides it.
+/// the connection the agent asked for, the same way srv decides it. One
+/// reach limit: srv refuses to deliver Vault values over WSL or SSH
+/// (`shell_secrets.rs`), so a run given environment secrets only ever runs
+/// locally; the WSL and remote labels serve capture-only runs there, whose
+/// answers name the shell without listing variables.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum JobShell {
     /// Local on Windows: cmd.exe, which expands `%NAME%` only.
