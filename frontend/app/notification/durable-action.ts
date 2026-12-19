@@ -120,7 +120,20 @@ export async function runDurableAction(action: DurableAction): Promise<void> {
             return;
         case "go-to-agent": {
             const { openAgentInActiveTab } = await import("@/app/store/agent-runtime-live");
-            await openAgentInActiveTab({ agent_id: action.agentId, name: action.name ?? action.agentId });
+            const name = action.name ?? action.agentId;
+            // The opener answers with the reason when srv refuses; say it, as the toasts' own go-to-agent button does.
+            const why = await openAgentInActiveTab({ agent_id: action.agentId, name });
+            if (why) {
+                const [{ pushNotification }, { t }] = await Promise.all([import("@/app/store/flash-notifications"), import("@/app/i18n/i18n")]);
+                pushNotification({
+                    icon: "triangle-exclamation",
+                    type: "error",
+                    title: t("openFailed.named", { name }),
+                    message: why,
+                    timestamp: new Date().toISOString(),
+                    expiration: Date.now() + 8000,
+                });
+            }
             return;
         }
         case "open-connectors": {
