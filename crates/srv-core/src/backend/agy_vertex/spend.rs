@@ -218,7 +218,7 @@ fn load_persisted_from_connection(
             "SELECT project, month, estimated_usd, settled_usd, active_usd, price_table_version
              FROM db_agy_vertex_spend",
         )?;
-        statement
+        let rows = statement
             .query_map([], |row| {
                 let version = row.get::<_, String>(5)?;
                 if version != PRICE_TABLE_VERSION {
@@ -234,7 +234,8 @@ fn load_persisted_from_connection(
                     },
                 ))
             })?
-            .collect::<Result<Vec<_>, _>>()?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
     };
     for (project, month, entry) in entries {
         ledger.entries.insert((project, month), entry);
@@ -245,7 +246,7 @@ fn load_persisted_from_connection(
             "SELECT id, project, month, estimated_usd, input_tokens, output_tokens, price_table_version
              FROM db_agy_vertex_reservations",
         )?;
-        statement
+        let rows = statement
             .query_map([], |row| {
                 let version = row.get::<_, String>(6)?;
                 if version != PRICE_TABLE_VERSION {
@@ -264,7 +265,8 @@ fn load_persisted_from_connection(
                     },
                 ))
             })?
-            .collect::<Result<Vec<_>, _>>()?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
     };
     for (_id, project, month, estimate) in reservations {
         let entry = ledger.entries.entry((project.clone(), month.clone())).or_default();
