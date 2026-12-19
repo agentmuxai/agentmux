@@ -455,6 +455,56 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             max: 999999999
                         }
                     ]
+                },
+                {
+                    id: "stage",
+                    labelKey: "deeplinks.places.kanban.stage",
+                    segments: [
+                        "board",
+                        {
+                            var: "board",
+                            kind: "slug"
+                        },
+                        "stage",
+                        {
+                            var: "stage",
+                            kind: "slug"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            id: "factory",
+            labelKey: "deeplinks.views.factory",
+            icon: "industry",
+            build: 1,
+            effect: "none",
+            sensitivity: "public",
+            agent: "yes",
+            surfaces: [
+                "desktop",
+                "web"
+            ],
+            command: "open:factory",
+            keywords: [
+                "factory",
+                "flow",
+                "stages",
+                "gates"
+            ],
+            group: "views",
+            places: [
+                {
+                    id: "board",
+                    labelKey: "deeplinks.places.kanban.board",
+                    segments: [
+                        "board",
+                        {
+                            var: "board",
+                            kind: "slug"
+                        }
+                    ]
                 }
             ]
         },

@@ -156,6 +156,64 @@ fn aggregate(tasks: &[BoardTask], holders: &[Option<&str>]) -> Vec<(&'static str
     out
 }
 
+/// The tracked gates a task can be waiting at, counted over `tasks`: a spec or research task in
+/// Review waits on the operator's word; a task whose blocking pull request waits on CI, a reviewer
+/// or the merge queue waits at that gate (any open pull request, as the board's waits-on filter).
+/// The look-check and operator-word gates are rules with no record today, so they carry no count.
+fn gate_counts(tasks: &[BoardTask]) -> Vec<(&'static str, i64)> {
+    let mut out: Vec<(&str, i64)> = [("spec-approval", 0), ("checks", 0), ("review", 0), ("merge-queue", 0)]
+        .into_iter()
+        .collect();
+    let bump = |out: &mut Vec<(&'static str, i64)>, id: &'static str| {
+        if let Some((_, n)) = out.iter_mut().find(|(g, _)| *g == id) {
+            *n += 1;
+        }
+    };
+    for t in tasks {
+        if t.item.state == work_state::REVIEW && is_research_kind(&t.item.kind) {
+            bump(&mut out, "spec-approval");
+        }
+        for gate in ["checks", "review", "merge-queue"] {
+            let waits = match gate {
+                "checks" => "ci",
+                "review" => "reviewer",
+                _ => "queue",
+            };
+            if t.card.prs.iter().any(|p| p.state == "open" && p.waits_on == waits) {
+                bump(&mut out, gate);
+            }
+        }
+    }
+    out
+}
+
+/// The factory's stage graph as data (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §3): the nodes are
+/// the stage sources in flow order, the edges the flow between them (the spec-to-build edge is the
+/// spec-fed build starting), and the gates work waits at, each after the node it follows. A
+/// fleet-as-code blueprint replaces this definition when one exists; until then this is the graph.
+fn graph_json() -> Value {
+    let nodes: Vec<Value> = SOURCES.iter().map(|s| json!({ "id": s, "stage": s })).collect();
+    let flow = |from: &'static str, to: &'static str| json!({ "from": from, "to": to, "kind": "flow" });
+    let edges = vec![
+        flow("backlog", "research"),
+        flow("research", "specd"),
+        json!({ "from": "specd", "to": "progress", "kind": "spec-to-build" }),
+        flow("progress", "review"),
+        flow("review", "merged"),
+        flow("merged", "released"),
+    ];
+    let gate = |id: &'static str, after: &'static str, tracked: bool| json!({ "id": id, "after": after, "tracked": tracked });
+    let gates = vec![
+        gate("spec-approval", "specd", true),
+        gate("checks", "progress", true),
+        gate("review", "progress", true),
+        gate("merge-queue", "review", true),
+        gate("look-check", "merged", false),
+        gate("operator-word", "merged", false),
+    ];
+    json!({ "nodes": nodes, "edges": edges, "gates": gates })
+}
+
 /// The holder state `agent_json` would carry for `item`: its registration's live state, or gone.
 fn holder_state(regs: &[crate::backend::reactive::types::AgentRegistration], mstore: &crate::backend::storage::store::Store, item: &WorkItem) -> Option<&'static str> {
     let reg = holder_of(regs, item)?;
@@ -192,10 +250,13 @@ async fn stage_counts(state: &AppState, data: &Value) -> Result<Value, String> {
                 })
             })
             .collect();
+        let gates: Vec<Value> = gate_counts(&tasks).iter().map(|(id, count)| json!({ "id": id, "count": count })).collect();
         Ok(json!({
             "board": board.map_or("all".to_string(), |b| b.slug),
             "now": now,
             "stages": stages,
+            "gates": gates,
+            "graph": graph_json(),
         }))
     })
     .await
@@ -303,6 +364,41 @@ mod tests {
         assert_eq!(backlog.oldest_updated_at, Some(100));
         assert_eq!(backlog.median_tokens(), Some(20));
         assert_eq!(by_stage["released"].median_tokens(), None);
+    }
+
+    #[test]
+    fn gates_count_what_waits_on_them() {
+        use crate::backend::storage::work_card_prs::WorkCardPr;
+        let mut spec = task("review");
+        spec.item.kind = "spec".into();
+        let mut build = task("claimed");
+        build.card.prs = vec![WorkCardPr { state: "open".into(), waits_on: "ci".into(), ..Default::default() }];
+        let mut queued = task("claimed");
+        queued.card.prs = vec![
+            WorkCardPr { state: "merged".into(), waits_on: "queue".into(), ..Default::default() },
+            WorkCardPr { state: "open".into(), waits_on: "reviewer".into(), ..Default::default() },
+        ];
+        let counts = gate_counts(&[spec, build, queued]);
+        let by_gate: std::collections::HashMap<&str, i64> = counts.iter().copied().collect();
+        assert_eq!(by_gate["spec-approval"], 1);
+        assert_eq!(by_gate["checks"], 1);
+        assert_eq!(by_gate["review"], 1);
+        // The merged pull request's queue wait is history, not a current gate.
+        assert_eq!(by_gate["merge-queue"], 0);
+    }
+
+    #[test]
+    fn graph_is_the_default_flow() {
+        let graph = graph_json();
+        let nodes = graph["nodes"].as_array().expect("nodes");
+        assert_eq!(nodes.len(), 8);
+        assert_eq!(nodes[0]["stage"], "backlog");
+        let gates = graph["gates"].as_array().expect("gates");
+        assert_eq!(gates.len(), 6);
+        // The look-check and operator-word gates are rules only: untracked, with no count anywhere.
+        assert_eq!(gates[4]["id"], "look-check");
+        assert_eq!(gates[4]["tracked"], false);
+        assert_eq!(gates[5]["tracked"], false);
     }
 
     #[test]

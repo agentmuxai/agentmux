@@ -23,6 +23,7 @@ export const OPEN_COMMAND_FOR_VIEW: Readonly<Record<string, string>> = {
     sysinfo: "open:sysinfo",
     tower: "open:tower",
     kanban: "open:kanban",
+    factory: "open:factory",
     people: "open:people",
     vault: "open:vault",
     audit: "open:audit",

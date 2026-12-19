@@ -615,6 +615,22 @@
       }
     },
     {
+      "command": "open:factory",
+      "source": "meta+shift+o o",
+      "ctrl": false,
+      "shift": true,
+      "alt": false,
+      "meta": true,
+      "vk": 79,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 79
+      }
+    },
+    {
       "command": "open:vault",
       "source": "meta+shift+o v",
       "ctrl": false,
@@ -1281,6 +1297,22 @@
         "alt": false,
         "meta": false,
         "vk": 75
+      }
+    },
+    {
+      "command": "open:factory",
+      "source": "ctrl+shift+o o",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 79,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 79
       }
     },
     {
@@ -1968,6 +2000,22 @@
         "alt": false,
         "meta": false,
         "vk": 75
+      }
+    },
+    {
+      "command": "open:factory",
+      "source": "ctrl+shift+o o",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 79,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 79
       }
     },
     {

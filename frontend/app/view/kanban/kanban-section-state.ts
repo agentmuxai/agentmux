@@ -71,11 +71,27 @@ function useNarrow() {
  * pass), so two clicks in a row, or a slow write, don't undo each other. The stored ids may name stages
  * of other boards; they are kept as they are and only the shown board's are read.
  */
-function useCollapsedColumns(props: SectionProps, stages: () => readonly KanbanStage[]) {
+function useCollapsedColumns(props: SectionProps, stages: () => readonly KanbanStage[], focusStage: () => string | null = () => null) {
     const [ownCollapsed, setOwnCollapsed] = createSignal<string[]>([]);
     const [pending, setPending] = createSignal<string[] | null>(null);
     const stored = () => pending() ?? props.collapsed ?? ownCollapsed();
     const collapsed = () => parseCollapsedStages(stored(), stages());
+    // A focus-stage request (the Factory pane's stage click): show that stage alone, once. Applied
+    // through the same pending + pane-meta path as a toggle, then the request is cleared.
+    let focusedFor: string | null = null;
+    createEffect(() => {
+        const source = focusStage();
+        const list = stages();
+        if (!source || list.length === 0 || focusedFor === source) return;
+        const stage = list.find((s) => s.takes.includes(source as KanbanStage["takes"][number]));
+        if (!stage) return;
+        focusedFor = source;
+        const only = list.map((s) => s.id).filter((id) => id !== stage.id);
+        setPending(only);
+        if (props.onCollapsed) props.onCollapsed(only);
+        else setOwnCollapsed(only);
+        props.onFocusStageApplied?.();
+    });
     createEffect(() => {
         const mine = pending();
         if (mine && props.collapsed?.join() === mine.join()) setPending(null);
@@ -190,7 +206,7 @@ export function createKanbanSection(props: SectionProps) {
     const [ownLanes, setOwnLanes] = createSignal(false);
     const lanes = () => props.lanes ?? ownLanes();
     const setLanes = (on: boolean) => (props.onLanes ? props.onLanes(on) : setOwnLanes(on));
-    const { collapsed, toggleColumn } = useCollapsedColumns(props, stages);
+    const { collapsed, toggleColumn } = useCollapsedColumns(props, stages, () => props.focusStage ?? null);
     const { folded, fold } = useFoldedLanes();
     const reviewLimit = () => reviewLimitOf(settingsAtom() as unknown as Record<string, unknown>);
 

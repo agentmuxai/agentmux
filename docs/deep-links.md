@@ -67,6 +67,16 @@ Agents: yes. Surfaces: desktop, web.
 | `agentmux://kanban/board/<board: slug>` | Board |
 | `agentmux://kanban/pulls` | Open pull requests |
 | `agentmux://kanban/board/<board: slug>/task/<task: int>` | Task |
+| `agentmux://kanban/board/<board: slug>/stage/<stage: slug>` | Stage |
+
+## Factory (`factory`)
+
+Agents: yes. Surfaces: desktop, web.
+
+| Link | Opens |
+|---|---|
+| `agentmux://factory` | Factory |
+| `agentmux://factory/board/<board: slug>` | Board |
 
 ## Swarm (`swarm`)
 
