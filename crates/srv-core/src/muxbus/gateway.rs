@@ -565,7 +565,7 @@ mod tests {
     fn the_bound_mismatch_names_the_recorded_gateways_scope_and_skips_an_unparsable_record() {
         let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let set_bound = |bound: &str| {
-            *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = Some(super::gateway_binding::Mismatch { bound: bound.to_string(), active: "staging".to_string() });
+            *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = Some(super::super::gateway_binding::Mismatch { bound: bound.to_string(), active: "staging".to_string() });
         };
         set_bound("gateway.example.org");
         assert_eq!(bound_mismatch(), Some(("gateway.example.org".to_string(), Some("gateway.example.org".to_string()))));
