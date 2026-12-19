@@ -99,7 +99,7 @@ pub(super) async fn handle_reactive_history_search(
         )
             .into_response();
     };
-    let row = match history_search_subject(&state, uid, &params.agent) {
+    let row = match history_search_subject(&state, uid, &params.agent, &params.query) {
         Ok(row) => row,
         Err(resp) => return resp,
     };
@@ -209,6 +209,7 @@ fn history_search_subject(
     state: &AppState,
     uid: &str,
     requested: &str,
+    query: &str,
 ) -> Result<crate::backend::storage::AgentDefinition, Response> {
     let caller = match super::app_api::SelfOwner::caller_row(uid, &state.mstore) {
         Ok(row) => row,
@@ -225,7 +226,9 @@ fn history_search_subject(
     if target_id == caller.id {
         return Ok(caller);
     }
-    if !history_search_allowed(state, uid, &target_id) {
+    let allowed = history_search_allowed(state, uid, &target_id);
+    history_search_audit(&caller.id, &target_id, query, allowed);
+    if !allowed {
         return Err((
             StatusCode::FORBIDDEN,
             Json(json!({"error": HISTORY_SEARCH_OTHER_AGENT})),
@@ -237,6 +240,25 @@ fn history_search_subject(
         Ok(None) => Err(history_search_unknown(name)),
         Err(e) => Err(history_search_row_error(&format!("store: {e}"))),
     }
+}
+
+/// Writes a search of another agent's history to the Audit trail, where that agent's owner and the operator read it:
+/// who searched, whose history, and the query (cut, on one line). A record, not an approval: a refused search is
+/// recorded too.
+fn history_search_audit(searcher: &str, target: &str, query: &str, allowed: bool) {
+    let one_line = query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let shown: String = one_line.chars().take(200).collect();
+    let reason = format!("searched for {shown:?}");
+    crate::backend::reactive::get_global_handler().log_fleet_action_audit(
+        Some(searcher),
+        target,
+        "",
+        "history.search",
+        allowed,
+        (!allowed).then_some(HISTORY_SEARCH_OTHER_AGENT),
+        &uuid::Uuid::new_v4().to_string(),
+        Some(&reason),
+    );
 }
 
 /// The caller's own id or slug. Those are not resolved: a slug has no unique constraint, so

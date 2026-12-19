@@ -218,6 +218,14 @@ only by working directory or account are left out, even when the record is
 empty and even when `include_inferred` is set. A general cross-agent search
 is still not this route.
 
+**This reach overrides `conversation_visibility`.** A seat lead oversees its
+workers, and `Agents transcript` already gives a lead the live tail, so the
+target's visibility setting does not close its recorded history to its lead or
+to the super seat. It does not apply to anyone else. The reach is not silent:
+every search of another agent is written to the Audit trail (who searched,
+whose history, when, and the query, cut to one line), and so is a refused one.
+It is a record, not an approval: nothing waits for an answer.
+
 **Enforcement (revised 2026-09-24).** When this was written the route was
 gated only by the instance-wide `auth_key` every local agent shares, so "own
 history only" was a client-side convention. Identity M1a gave every agent
