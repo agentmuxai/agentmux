@@ -331,9 +331,10 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
             account_sign_in: SignIn::GivenByHost,
             account_source: AccountSource::Cloud,
             account_sign_out: SignOut::EndsCloudSession,
-            // Web does not accept a person's account token, but a future
-            // workspace-scoped relay credential must not be excluded by kind.
-            relay_connect: true,
+            // Web workspaces do not accept a person's account token or
+            // connect to the relay. A future workspace-scoped credential
+            // gets its own explicitly enabled path.
+            relay_connect: false,
             lan_discovery: Lan::Never,
             listen_shape: ListenShape::GatewayOnly,
             page_access: PageAccess::CloudGateway,
@@ -430,9 +431,7 @@ mod tests {
         // The decision that started this: sign-in is offered on Desktop, optional and off on Headless, given on Web.
         assert_eq!((d.account_sign_in, h.account_sign_in, w.account_sign_in), (SignIn::Offered, SignIn::OptionalOffByDefault, SignIn::GivenByHost));
         assert_eq!((d.account_source, h.account_source, w.account_source), (AccountSource::Person, AccountSource::Person, AccountSource::Cloud));
-        // Web does not accept the person's account token; relay capability
-        // remains available for a future workspace-scoped credential.
-        assert!(d.relay_connect && h.relay_connect && w.relay_connect);
+        assert!(d.relay_connect && h.relay_connect && !w.relay_connect);
         assert_eq!(w.lan_discovery, Lan::Never);
         assert_eq!(h.lan_discovery, Lan::AskedAtSetup);
         assert!(!w.update_self_apply && w.update_who == UpdateWho::Cloud);

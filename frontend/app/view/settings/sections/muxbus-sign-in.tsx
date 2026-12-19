@@ -35,6 +35,9 @@ export function MuxBusSignIn(): JSX.Element {
                 <span class="setting-presence-line" role="status">
                     {muxbusDeliveryLine(muxbusDelivery())}
                 </span>
+                <Show when={!accountSignInOffered()}>
+                    <div class="setting-presence-note">{t("settings.devices.muxbus.workspaceProvided")}</div>
+                </Show>
                 <Show when={accountSignInOffered() && !offersSignIn()}>
                     <MuxBusSignOutButton muxbus={muxbus} />
                 </Show>
