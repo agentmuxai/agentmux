@@ -1,0 +1,228 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which shell a job runs in, for telling an agent how its Vault secrets are
+//! read: the shell it ran in, the variable names they went in under, that
+//! shell's syntax for reading them, and the placeholder forms in the command
+//! that shell does not expand. Split out of `terminal.rs` when it grew past
+//! the file-size gate.
+
+use super::super::args::arg_str;
+use serde_json::{json, Value};
+
+/// The shell a job runs in, for telling the agent how its secrets are read.
+/// A `run` with secrets (and every background `run`) is a pipe job, not the
+/// terminal drawer: srv runs it through cmd.exe on Windows and `sh -c`
+/// elsewhere locally (`shell_node.rs`), through the distro's `sh -c` in WSL
+/// (`remote::wsl::launch`), and through the remote host's login shell over
+/// SSH (`remote::ssh::launch_exec`). Which of those ran is decided here, from
+/// the connection the agent asked for, the same way srv decides it. One
+/// reach limit: srv refuses to deliver Vault values over WSL or SSH
+/// (`shell_secrets.rs`), so a run given environment secrets only ever runs
+/// locally; the WSL and remote labels serve capture-only runs there, whose
+/// answers name the shell without listing variables.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum JobShell {
+    /// Local on Windows: cmd.exe, which expands `%NAME%` only.
+    Cmd,
+    /// Local elsewhere or in WSL: `sh -c`, which expands `$NAME` and `${NAME}`.
+    Posix,
+    /// Over SSH: the remote login shell (bash, zsh, fish, …), not known here.
+    Remote,
+}
+
+pub(super) fn job_shell(connection: Option<&str>) -> JobShell {
+    match connection.filter(|c| *c != "local") {
+        None if cfg!(windows) => JobShell::Cmd,
+        None => JobShell::Posix,
+        Some(c) if c.starts_with("wsl://") => JobShell::Posix,
+        Some(_) => JobShell::Remote,
+    }
+}
+
+/// What to call the job's shell in an answer: the shell itself, and where.
+pub(super) fn job_shell_label(connection: Option<&str>) -> &'static str {
+    match job_shell(connection) {
+        JobShell::Cmd => "cmd.exe",
+        JobShell::Posix if connection.is_some_and(|c| c.starts_with("wsl://")) => "sh in the distro",
+        JobShell::Posix => "sh",
+        JobShell::Remote => "the remote host's login shell",
+    }
+}
+
+/// The environment variable names `run` gives the command, sorted so an
+/// answer reads the same however the agent ordered them: the names the Vault
+/// values themselves go in under (`secrets`), and the names holding the path
+/// to a file with the value in it (`secret_files`) — the two are told apart,
+/// because a file's variable holds its path, not its value.
+fn secret_var_names(arguments: &Value) -> (Vec<String>, Vec<String>) {
+    let names_of = |key: &str| {
+        let mut names: Vec<String> = arguments.get(key).and_then(Value::as_object).into_iter().flat_map(|o| o.keys().cloned()).collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    (names_of("secrets"), names_of("secret_files"))
+}
+
+/// The forms in `command` that name a given secret but that `shell` does not
+/// expand, so the placeholder went in literally (or, in `sh`, expanded the
+/// wrong variable): `$NAME`/`$env:NAME` under cmd.exe, `%NAME%`/`$env:NAME`
+/// under `sh`. Only the given names are looked for, and only names — never a
+/// value — come back. A form a child shell the command itself starts would
+/// expand is not flagged: `pwsh -Command "...$env:NAME..."` under cmd.exe
+/// passes the expression through for PowerShell to read from the inherited
+/// environment, and `bash -c '...$NAME...'` likewise under a POSIX shell.
+/// Under a POSIX outer shell a `$env:NAME` reaches PowerShell intact only
+/// inside single quotes, so only those occurrences are exempt there.
+pub(super) fn unexpanded_forms(command: &str, names: &[String], shell: JobShell) -> Vec<String> {
+    let child = child_shells(command);
+    let quoted = single_quoted_spans(command);
+    let mut forms: Vec<String> = Vec::new();
+    for name in names {
+        let wrong: Vec<String> = match shell {
+            JobShell::Cmd => vec![format!("${{{name}}}"), format!("$env:{name}"), format!("${name}")],
+            JobShell::Posix | JobShell::Remote => vec![format!("$env:{name}"), format!("%{name}%")],
+        };
+        forms.extend(wrong.into_iter().filter(|f| {
+            let at = occurrences(command, f);
+            !at.is_empty() && !at.iter().all(|&pos| child_expands_at(pos, f, shell, &child, &quoted))
+        }));
+    }
+    forms.sort();
+    forms.dedup();
+    forms
+}
+
+/// Whether `command` holds the placeholder `form` as a whole reference. The
+/// bare forms (`$NAME`, `$env:NAME`) need a boundary after the name — the
+/// next character must not continue an identifier — or `$API_KEY_2` would
+/// pass for the secret `API_KEY`. The bracketed forms (`${NAME}`, `%NAME%`)
+/// are delimited by their closing character.
+fn form_present(command: &str, form: &str) -> bool {
+    !occurrences(command, form).is_empty()
+}
+
+/// The byte positions at which `command` holds `form` as a whole reference
+/// (see [`form_present`] for the boundary rule).
+fn occurrences(command: &str, form: &str) -> Vec<usize> {
+    let bare = form.starts_with('$') && !form.starts_with("${");
+    command
+        .match_indices(form)
+        .filter(|(at, _)| {
+            !bare || command[at + form.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// The byte ranges of `command` inside single quotes: the text a POSIX outer
+/// shell passes to a child shell untouched, because nothing expands inside
+/// `'...'`. Double-quoted and unquoted text it expands itself first.
+fn single_quoted_spans(command: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut open: Option<usize> = None;
+    for (at, b) in command.bytes().enumerate() {
+        if b == b'\'' {
+            match open.take() {
+                Some(start) => spans.push((start, at)),
+                None => open = Some(at + 1),
+            }
+        }
+    }
+    if let Some(start) = open {
+        spans.push((start, command.len()));
+    }
+    spans
+}
+
+/// Which child shells `command` itself starts: a known shell program
+/// (`pwsh`, `powershell`, `bash`, `sh`, `zsh`, `cmd`, with or without `.exe`
+/// or a path) in command position — the first word of the command or of a
+/// step after `;`, `&&`, `||`, `|` or a bracket. A shell name appearing as an
+/// ordinary argument or path (`./cmd/config.json`) starts nothing, so it
+/// exempts nothing.
+fn child_shells(command: &str) -> std::collections::HashSet<String> {
+    let known = ["pwsh", "powershell", "bash", "sh", "zsh", "cmd"];
+    command
+        .split(|c: char| matches!(c, ';' | '&' | '|' | '(' | ')' | '\n'))
+        .filter_map(|segment| {
+            let word = segment.split_whitespace().next()?;
+            let word = word.trim_matches(|c| c == '"' || c == '\'');
+            let base = word.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+            let base = base.strip_suffix(".exe").unwrap_or(&base);
+            known.contains(&base).then(|| base.to_string())
+        })
+        .collect()
+}
+
+/// Whether a child shell among `child` expands the placeholder form `form`
+/// (a `$NAME`, `${NAME}`, `$env:NAME` or `%NAME%` built by
+/// [`unexpanded_forms`]): PowerShell reads `$env:NAME`, a POSIX shell
+/// `$NAME`/`${NAME}`, and cmd.exe `%NAME%`.
+fn child_expands(form: &str, child: &std::collections::HashSet<String>) -> bool {
+    if form.starts_with("$env:") {
+        child.contains("pwsh") || child.contains("powershell")
+    } else if form.starts_with("%") {
+        child.contains("cmd")
+    } else {
+        child.iter().any(|c| c == "bash" || c == "sh" || c == "zsh")
+    }
+}
+
+/// Whether the occurrence of `form` at byte `at` reaches a child shell of
+/// `child` still intact for it to expand. A `$env:NAME` under a POSIX outer
+/// shell reaches PowerShell intact only inside single quotes: unquoted or
+/// double-quoted, the outer shell expands `$env` first (to empty, typically)
+/// and PowerShell sees `:NAME`. Under cmd.exe nothing expands `$...`, so the
+/// outer shell's quoting does not matter there.
+fn child_expands_at(at: usize, form: &str, shell: JobShell, child: &std::collections::HashSet<String>, quoted: &[(usize, usize)]) -> bool {
+    child_expands(form, child)
+        && !(form.starts_with("$env:") && shell != JobShell::Cmd && !quoted.iter().any(|&(lo, hi)| lo <= at && at < hi))
+}
+
+/// What a `run` with secrets says about its shell: which shell ran the
+/// command, the variable names the secrets went in under, that shell's syntax
+/// for reading them, and a warning for any placeholder in the command that
+/// shell does not expand. Names only, never a value.
+pub(super) fn secrets_note(arguments: &Value, command: &str) -> String {
+    let connection = arg_str(arguments, "connection");
+    let shell = job_shell(connection);
+    let label = job_shell_label(connection);
+    let (values, files) = secret_var_names(arguments);
+    let mut note = format!("Ran in {label}.");
+    if !values.is_empty() {
+        let read_as = match shell {
+            JobShell::Cmd => format!("cmd.exe reads them as %NAME% (e.g. %{0}%)", values[0]),
+            JobShell::Posix => format!("sh reads them as $NAME (e.g. ${0})", values[0]),
+            JobShell::Remote => format!("a POSIX login shell (bash, zsh) reads them as $NAME (e.g. ${0})", values[0]),
+        };
+        note.push_str(&format!(" The secrets are environment variables ({}) in its environment: {read_as}.", values.join(", ")));
+    }
+    if !files.is_empty() {
+        note.push_str(&format!(" secret_files put the path to the file holding each value in environment variable(s) ({}).", files.join(", ")));
+    }
+    let mut names = values;
+    names.extend(files);
+    let forms = unexpanded_forms(command, &names, shell);
+    if !forms.is_empty() {
+        let warning = match shell {
+            JobShell::Cmd => "cmd.exe does not expand that form, so it went in literally; use %NAME%".to_string(),
+            JobShell::Posix => "sh does not expand that form, so the secret did not reach the command that way; use $NAME".to_string(),
+            JobShell::Remote => "a POSIX login shell does not expand that form, so the secret may not have reached the command that way; use $NAME".to_string(),
+        };
+        note.push_str(&format!(" Warning: {} in the command names a secret in a form {warning}.", forms.join(", ")));
+    }
+    note
+}
+
+/// Adds the shell a secrets run ran in to its answer: a `shell` field naming
+/// it, and [`secrets_note`] appended to the answer's note.
+pub(super) fn say_which_shell(out: &mut Value, arguments: &Value, command: &str) {
+    out["shell"] = json!(job_shell_label(arg_str(arguments, "connection")));
+    let note = secrets_note(arguments, command);
+    match out.get_mut("note") {
+        Some(Value::String(existing)) => *existing = format!("{existing} {note}"),
+        _ => out["note"] = json!(note),
+    }
+}
