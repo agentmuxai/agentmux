@@ -16,8 +16,9 @@ pub(super) const SCHEMA: &str = "
         agent    TEXT NOT NULL,
         entry_id TEXT NOT NULL,
         kind     TEXT NOT NULL,
+        host     TEXT NOT NULL DEFAULT '',
         at       INTEGER NOT NULL,
-        PRIMARY KEY (agent, entry_id, kind)
+        PRIMARY KEY (agent, entry_id, kind, host)
     );
 ";
 
@@ -51,6 +52,22 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The distinct hosts that used each entry before `since_ms`, for establishing a bounded
+    /// baseline when the recent notice window is read.
+    pub fn vault_agent_use_hosts_before(&self, since_ms: i64) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!(
+            "SELECT DISTINCT entry_id, host FROM db_vault_activity WHERE actor_kind = 'agent' AND entry_id != '' \
+             AND host != '' AND at < ? AND outcome NOT LIKE 'refused%' AND action IN ({}) ORDER BY entry_id, host",
+            marks()
+        );
+        let mut args: Vec<rusqlite::types::Value> = vec![since_ms.into()];
+        args.extend(VALUE_USES.iter().map(|a| rusqlite::types::Value::from(a.to_string())));
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The first time each agent used each entry, as `(actor, entry id)` to when, for the pairs whose first use is at or after `since_ms`.
     pub fn vault_first_uses(&self, since_ms: i64) -> Result<Vec<UseLine>, StoreError> {
         let conn = self.conn.lock().unwrap();
@@ -67,17 +84,46 @@ impl Store {
     }
 
     /// The person's "This is fine" for a kind of notice about `agent` and `entry_id`, as of `at_ms`.
-    pub fn vault_notice_fine_set(&self, agent: &str, entry_id: &str, kind: &str, at_ms: i64) -> Result<(), StoreError> {
+    pub fn vault_notice_fine_set(&self, agent: &str, entry_id: &str, kind: &str, host: &str, at_ms: i64) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("INSERT OR REPLACE INTO db_vault_notice_fine (agent, entry_id, kind, at) VALUES (?1, ?2, ?3, ?4)", params![agent, entry_id, kind, at_ms])?;
+        conn.execute("INSERT OR REPLACE INTO db_vault_notice_fine (agent, entry_id, kind, host, at) VALUES (?1, ?2, ?3, ?4, ?5)", params![agent, entry_id, kind, host, at_ms])?;
         Ok(())
     }
 
-    /// Every "This is fine", as `(agent, entry id, kind, at)`.
-    pub fn vault_notice_fines(&self) -> Result<Vec<(String, String, String, i64)>, StoreError> {
+    /// Every "This is fine", as `(agent, entry id, kind, host, at)`.
+    pub fn vault_notice_fines(&self) -> Result<Vec<(String, String, String, String, i64)>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT agent, entry_id, kind, at FROM db_vault_notice_fine")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let mut stmt = conn.prepare("SELECT agent, entry_id, kind, host, at FROM db_vault_notice_fine")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+}
+
+/// Rebuild the fine table once for stores created before host-specific dismissals existed.
+pub(super) fn migrate_notice_fines(conn: &rusqlite::Connection) -> Result<(), StoreError> {
+    let has_host = conn
+        .prepare("PRAGMA table_info(db_vault_notice_fine)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .any(|name| name == "host");
+    if has_host {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "ALTER TABLE db_vault_notice_fine RENAME TO db_vault_notice_fine_old;
+         CREATE TABLE db_vault_notice_fine (
+             agent    TEXT NOT NULL,
+             entry_id TEXT NOT NULL,
+             kind     TEXT NOT NULL,
+             host     TEXT NOT NULL DEFAULT '',
+             at       INTEGER NOT NULL,
+             PRIMARY KEY (agent, entry_id, kind, host)
+         );
+         INSERT INTO db_vault_notice_fine (agent, entry_id, kind, host, at)
+             SELECT agent, entry_id, kind, '', at FROM db_vault_notice_fine_old
+             WHERE kind != 'host';
+         DROP TABLE db_vault_notice_fine_old;",
+    )?;
+    Ok(())
 }

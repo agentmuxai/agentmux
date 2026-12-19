@@ -457,7 +457,7 @@ export interface UseNotice {
 /** The notices of the last week the person has not said are fine, newest first. */
 export const loadUseNotices = () => call<{ notices: UseNotice[] }>("notice_list").then((r) => r.notices);
 /** "This is fine": hides one kind of notice about an agent and an entry until something newer stands out. */
-export const noticeIsFine = (n: Pick<UseNotice, "agent" | "entry_id" | "kind">) => call<unknown>("notice_fine", { agent: n.agent, entry_id: n.entry_id, kind: n.kind });
+export const noticeIsFine = (n: Pick<UseNotice, "agent" | "entry_id" | "kind" | "detail">) => call<unknown>("notice_fine", { agent: n.agent, entry_id: n.entry_id, kind: n.kind, detail: n.detail });
 /** The person's pick of the entry a setting reads its key from: the grant that lets srv read it for that setting. */
 export const allowSetting = (entryId: string, setting: string) => call<unknown>("allow_setting", { entry_id: entryId, setting });
 

@@ -24,7 +24,7 @@ export function noticeSentence(n: UseNotice): string {
 
 /** The strip: hidden while nothing stands out. */
 export function VaultNotices(): JSX.Element {
-    const [notices, { refetch }] = createResource(() => loadUseNotices().catch((): UseNotice[] => []));
+    const [notices, { refetch }] = createResource(loadUseNotices);
     const [open, setOpen] = createSignal(false);
     const action = createAsyncAction();
     const { busy, error } = action;
@@ -33,9 +33,9 @@ export function VaultNotices(): JSX.Element {
             await what();
             await refetch();
         });
-    const list = createMemo(() => notices() ?? []);
+    const list = createMemo(() => (notices.error ? [] : notices() ?? []));
     return (
-        <Show when={list().length > 0}>
+        <Show when={list().length > 0 || notices.error}>
             <section class="vault-changes" data-tone="info" aria-label={t("vault.notices.label")}>
                 <div class="vault-changes__bar" role="status">
                     <span class="vault-changes__group" data-tone="needs">
@@ -49,6 +49,13 @@ export function VaultNotices(): JSX.Element {
                     {(message) => (
                         <div class="warden-manager-error" role="alert">
                             ⚠ {message()}
+                        </div>
+                    )}
+                </Show>
+                <Show when={notices.error}>
+                    {(message) => (
+                        <div class="warden-manager-error" role="alert">
+                            ⚠ {message()?.message ?? String(message())}
                         </div>
                     )}
                 </Show>
