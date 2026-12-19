@@ -8,6 +8,7 @@ import {
     isRecorded,
     markNotificationRead,
     MAX_QUEUED_ROWS,
+    MAX_RECORD_ATTEMPTS,
     queuedRows,
     recordNotification,
     resetNotificationHistory,
@@ -138,6 +139,30 @@ describe("sending", () => {
             api.failing = false;
             await vi.advanceTimersByTimeAsync(RETRY_MS);
             expect(api.recorded.map((r) => r.id)).toEqual(["a", "b"]);
+            expect(queuedRows()).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("drops a row srv keeps refusing after a bounded number of attempts, and sends the rest", async () => {
+        vi.useFakeTimers();
+        try {
+            const refused = new Set<string>();
+            api.record = async (row) => {
+                if (row.id === "bad") {
+                    refused.add(row.id);
+                    throw new Error("srv keeps refusing this row");
+                }
+                api.recorded.push(row);
+            };
+            startNotificationHistory();
+            recordNotification(toast({ id: "bad" }), 1);
+            recordNotification(toast({ id: "b" }), 2);
+            // One refusal per retry round: the bad row is dropped at the bound, then "b" goes in the same flush.
+            for (let i = 0; i < MAX_RECORD_ATTEMPTS + 2; i++) await vi.advanceTimersByTimeAsync(RETRY_MS);
+            expect(refused.size).toBe(1);
+            expect(api.recorded.map((r) => r.id)).toEqual(["b"]);
             expect(queuedRows()).toEqual([]);
         } finally {
             vi.useRealTimers();

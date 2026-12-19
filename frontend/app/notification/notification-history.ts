@@ -21,6 +21,9 @@ export const MAX_QUEUED_ROWS = 50;
 /** How long to wait before sending the queue again after srv could not be reached. */
 export const RETRY_MS = 15_000;
 
+/** How many times srv may refuse one row before it is dropped, so a row srv keeps rejecting cannot block the queue. */
+export const MAX_RECORD_ATTEMPTS = 10;
+
 /** What the history asks of srv; the default is the generated RPC client. */
 export type HistoryApi = {
     record: (row: NotificationRow) => Promise<unknown>;
@@ -42,6 +45,8 @@ let api: HistoryApi = liveApi;
 let queue: NotificationRow[] = [];
 /** The ids read before srv had their row (the one being sent, or one still waiting): they are marked read once it has. */
 const readEarly = new Set<string>();
+/** How many times srv has refused each waiting row's id. */
+const attempts = new Map<string, number>();
 let sending = false;
 let started = false;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -76,7 +81,8 @@ function scheduleRetry(): void {
     }, RETRY_MS);
 }
 
-/** Send what waits, in order, one row at a time; stops at the first that srv does not take and tries again later. */
+/** Send what waits, in order, one row at a time; stops at the first that srv does not take and tries again later.
+ *  A row srv refuses `MAX_RECORD_ATTEMPTS` times is dropped instead, so one bad row cannot block the rest forever. */
 export async function flush(): Promise<void> {
     if (sending || !started) return;
     sending = true;
@@ -86,9 +92,18 @@ export async function flush(): Promise<void> {
             try {
                 await api.record(row);
             } catch {
-                scheduleRetry();
-                return;
+                const refused = (attempts.get(row.id) ?? 0) + 1;
+                if (refused < MAX_RECORD_ATTEMPTS) {
+                    attempts.set(row.id, refused);
+                    scheduleRetry();
+                    return;
+                }
+                attempts.delete(row.id);
+                readEarly.delete(row.id);
+                queue = queue.filter((q) => q !== row);
+                continue;
             }
+            attempts.delete(row.id);
             queue = queue.filter((q) => q !== row);
             if (readEarly.delete(row.id)) {
                 void api.markRead([row.id]).catch(() => undefined);
@@ -113,10 +128,12 @@ export function recordNotification(n: NotificationType, nowMs: number = Date.now
     // The row being sent is not replaced (it may already be on its way); the newer one waits behind it and replaces it in srv.
     const waiting = queue.findIndex((q, i) => q.id === row.id && !(i === 0 && sending));
     if (waiting >= 0) queue.splice(waiting, 1);
+    attempts.delete(row.id);
     queue.push(row);
     while (queue.length > MAX_QUEUED_ROWS) {
         const dropped = queue.findIndex((_, i) => !(i === 0 && sending));
         readEarly.delete(queue[dropped].id);
+        attempts.delete(queue[dropped].id);
         queue.splice(dropped, 1);
     }
     void flush();
@@ -153,6 +170,7 @@ export function resetNotificationHistory(replacement?: HistoryApi): void {
     queue = [];
     recording = () => true;
     readEarly.clear();
+    attempts.clear();
     sending = false;
     started = false;
     if (retryTimer !== undefined) clearTimeout(retryTimer);
