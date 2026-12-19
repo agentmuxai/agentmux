@@ -282,6 +282,19 @@ fn deferred_facts_name_the_owner_with_its_advice_and_line() {
 }
 
 #[test]
+fn boot_deferred_owner_is_preserved_when_the_owner_is_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = Writer { headless: true, channel: "headless".into(), ..writer(10, 100, "0.60.10") };
+    let me = writer(20, 200, "0.60.12");
+    let boot_owner = deferred_of(&me, &owner, false);
+    let facts = facts_in(tmp.path(), &me, false, &|_| false);
+    let facts = with_boot_deferred_owner(facts, Some(boot_owner));
+    let deferred = facts.deferred.expect("boot owner remains visible after it exits");
+    assert_eq!(deferred.label, "AgentMux 0.60.10 (headless)");
+    assert!(deferred.advice.contains("agentmux update"), "{}", deferred.advice);
+}
+
+#[test]
 fn facts_name_the_other_srvs_in_the_order_they_registered_and_say_when_a_desktop_and_a_headless_server_share() {
     let tmp = tempfile::tempdir().unwrap();
     register_at(tmp.path(), 2, &writer(30, 100, "0.60.12"));
