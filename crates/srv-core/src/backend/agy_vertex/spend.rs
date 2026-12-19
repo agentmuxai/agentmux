@@ -193,7 +193,6 @@ pub fn reserve_prompt(
         return Err(ReserveError::OwnerConfirmationRequired.to_string());
     }
     let table = PriceTable::google_vertex_global();
-    let model = table.get(model).map_or(GEMINI_4_ARGON, |_| model);
     let estimate = preflight_estimate(
         &table,
         model,
