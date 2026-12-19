@@ -44,6 +44,7 @@ describe("MuxBusSignOutButton", () => {
         fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
         expect(muxbus.disconnect).not.toHaveBeenCalled();
         expect(screen.getByRole("alert").textContent).toContain("can't sign in again until MuxBus is reachable");
+        expect(screen.getByRole("alert").textContent).toContain("ends the sign-in of any other window of this channel");
         fireEvent.click(screen.getByRole("button", { name: "Keep my sign-in" }));
         expect(muxbus.disconnect).not.toHaveBeenCalled();
         expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
