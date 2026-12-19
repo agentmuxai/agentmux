@@ -147,12 +147,12 @@ describe("build-server-package.yml: the hand-offs are bound", () => {
 describe("build-server-package.yml: what a signing run builds", () => {
     it("the plan names the commit of the run for a run that signs, and the checkouts take it from the plan", () => {
         const plan = stepsOf("plan").find((s) => /id: sign/.test(s));
-        expect(plan).toMatch(/if \[ "\$allowed" = true \]; then build_ref="\$RUN_SHA"; else build_ref="\$\{BUILD_REF:-\$RUN_SHA\}"; fi/);
-        expect(plan).toMatch(/echo "build_ref=\$build_ref" >> "\$GITHUB_OUTPUT"/);
-        expect(jobText("plan")).toMatch(/build_ref: \$\{\{ steps\.sign\.outputs\.build_ref \}\}/);
+        expect(plan).toMatch(/if \[ "\$allowed" = true \]; then build_target="\$RUN_SHA"; else build_target="\$\{BUILD_REF:-\$RUN_SHA\}"; fi/);
+        expect(plan).toMatch(/echo "build_target=\$build_target" >> "\$GITHUB_OUTPUT"/);
+        expect(jobText("plan")).toMatch(/build_target: \$\{\{ steps\.sign\.outputs\.build_target \}\}/);
         for (const job of ["package", "pack-macos"]) {
             const checkout = stepsOf(job).find((s) => /actions\/checkout/.test(s));
-            expect(checkout, job).toMatch(/ref: \$\{\{ needs\.plan\.outputs\.build_ref \}\}/);
+            expect(checkout, job).toMatch(/ref: \$\{\{ needs\.plan\.outputs\.build_target \}\}/);
         }
         expect(code(source)).not.toMatch(/ref: \$\{\{ inputs\.ref/);
     });
@@ -305,7 +305,7 @@ describe("build-server-package.yml: the Windows signing job", () => {
         }
         expect(code(jobText("sign-windows")).match(/run: sleep 60/g)).toHaveLength(2);
         const text = code(job);
-        expect(text).not.toMatch(/inputs\.ref|build_ref/);
+        expect(text).not.toMatch(/inputs\.ref|build_target/);
         expect(text).not.toMatch(/\bnpm\b|\bcargo\b|\bbash scripts\/|\bnode scripts\//);
         for (const s of stepsOf("sign-windows")) {
             for (const m of code(s).matchAll(/\bnode "[^"]*"|& "[^"]*"/g)) expect(m[0], m[0]).toContain(".ci-helper");
