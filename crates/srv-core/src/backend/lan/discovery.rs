@@ -710,29 +710,6 @@ impl LanDiscovery {
                 }
             }
 
-            // Garbage-collect entries `get_instances()` would already hide as
-            // stale. This is the only place `self.instances` actually shrinks
-            // now that `ServiceRemoved` no longer deletes (see
-            // `peer_staleness_window_secs`) — without it a genuinely departed
-            // peer would sit in the map forever and this very loop would keep
-            // polling it every cycle.
-            let any_pruned = {
-                let now = agentmux_common::time::now_secs_u64();
-                let mut instances = self.instances.write();
-                let before = instances.len();
-                recent_peers::sweep(&mut instances, now);
-                one_per_instance::drop_superseded(&mut instances);
-                instances.len() != before
-            };
-            // A connected frontend only updates `lanInstancesAtom` on a
-            // `laninstances` WS event — without this, a peer pruned here
-            // would keep showing in an already-open client until some
-            // unrelated ServiceResolved happened to fire a broadcast
-            // [Codex P1 on PR #3245].
-            if any_pruned {
-                self.broadcast_instances();
-            }
-
             // Snapshot (key, url, lan_key) so the lock is not held across any
             // await — the map is read by every inject/discovery call.
             let targets: Vec<(String, String, String)> = {
@@ -788,6 +765,26 @@ impl LanDiscovery {
                         changed |= agent_names::apply_agent_names_poll(entry, peer, now);
                     }
                 }
+            }
+            // Garbage-collect entries `get_instances()` would already hide as
+            // stale — after the polls above, not before. A successful poll
+            // advances `last_seen` (see `apply_agent_names_poll`), and mdns-sd
+            // emits no event for a plain re-announce of an unchanged record,
+            // so sweeping first would drop peers that are still answering
+            // polls every cycle. This is the only place `self.instances`
+            // actually shrinks now that `ServiceRemoved` no longer deletes
+            // (see `peer_staleness_window_secs`): a peer that fails its poll
+            // here is swept this cycle, so a departed peer is not polled
+            // forever. A connected frontend only updates `lanInstancesAtom`
+            // on a `laninstances` WS event, so a pruned peer counts as a
+            // change to broadcast [Codex P1 on PR #3245].
+            {
+                let now = agentmux_common::time::now_secs_u64();
+                let mut instances = self.instances.write();
+                let before = instances.len();
+                recent_peers::sweep(&mut instances, now);
+                one_per_instance::drop_superseded(&mut instances);
+                changed |= instances.len() != before;
             }
             if changed {
                 self.broadcast_instances();
