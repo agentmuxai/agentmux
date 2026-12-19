@@ -26,16 +26,20 @@ export function taskHref(board: string, num: number): string {
     return BOARD_SLUG.test(board) ? `agentmux://kanban/board/${board}/task/${num}` : `agentmux://task/${num}`;
 }
 
-/** A call that only looks. Anything else changes something. Compared without case. */
+/** A call that only looks. Anything else that succeeded changes something. Compared without case. */
 const READ_ACTIONS = new Set(["list", "get", "read", "inbox"]);
 
-/** Reads and changes of one tool, and the time of its newest call. */
+/** The activity command returns at most this many calls, newest first. A full list can hide older ones. */
+export const ACTIVITY_WINDOW = 200;
+
+/** Reads and changes of one tool, and the time of its newest call that succeeded. */
 export type ToolTally = { tool: string; reads: number; changes: number; at: number };
 
-/** One line per tool that was called. The tool's first spelling is kept. No object and no content. */
+/** One line per tool that succeeded. A refused call is left out. The tool's first spelling is kept. */
 export function callTallies(calls: readonly AssistantCall[]): ToolTally[] {
     const by = new Map<string, ToolTally>();
     for (const call of calls) {
+        if (!call.ok) continue;
         const key = call.tool.toLowerCase();
         let row = by.get(key);
         if (row == null) {
@@ -138,9 +142,10 @@ export function AssistantActivity(props: { id: string; board: string }): JSX.Ele
     );
 }
 
-/** Reads and changes per tool, with no object and no content. A failed read shows nothing here. */
+/** Reads and changes per tool, with no object and no content. A refused call is left out, and a failed read shows nothing here. */
 export function AssistantTally(props: { id: string }): JSX.Element {
     const [lines, setLines] = createSignal<ToolTally[]>([]);
+    const [capped, setCapped] = createSignal(false);
     onMount(() => {
         let gone = false;
         onCleanup(() => {
@@ -149,7 +154,9 @@ export function AssistantTally(props: { id: string }): JSX.Element {
         // reactive-coverage: one-shot the tally is read when the row is shown and again the next time the row is shown; nothing announces a new call
         void RpcApi.AssistantActivityCommand(TabRpcClient, { id: props.id })
             .then((got) => {
-                if (!gone) setLines(callTallies(got.calls));
+                if (gone) return;
+                setCapped(got.calls.length >= ACTIVITY_WINDOW);
+                setLines(callTallies(got.calls));
             })
             .catch(() => {
                 if (!gone) setLines([]);
@@ -159,10 +166,11 @@ export function AssistantTally(props: { id: string }): JSX.Element {
         <For each={lines()}>
             {(line) => (
                 <p class="assistants-note">
-                    {t("connectors.assistants.tally", {
+                    {t(capped() ? "connectors.assistants.tally.capped" : "connectors.assistants.tally", {
                         tool: line.tool,
                         reads: String(line.reads),
                         changes: String(line.changes),
+                        n: String(ACTIVITY_WINDOW),
                         when: clockOf(Math.floor(line.at / 1000)),
                     })}
                 </p>

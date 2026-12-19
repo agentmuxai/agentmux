@@ -5007,6 +5007,7 @@
     "connectors.assistants.activity.none": "Nothing matches",
     "connectors.assistants.activity.task": "Open task {{n}}",
     "connectors.assistants.tally": "{{tool}}: {{reads}} reads, {{changes}} changes; last {{when}}",
+    "connectors.assistants.tally.capped": "{{tool}}: {{reads}} reads, {{changes}} changes in the newest {{n}} calls; last {{when}}",
     "connectors.assistants.leader": "Leader: {{name}}",
     "connectors.assistants.pausedAbuse": "Paused by AgentMux for repeated refused calls, until {{when}}.",
     "connectors.assistants.pausedAbuse.none": "Paused by AgentMux for repeated refused calls.",

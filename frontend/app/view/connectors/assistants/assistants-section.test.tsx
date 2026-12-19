@@ -30,7 +30,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/open-kanban-task", () => ({ openKanbanTask: openTask }));
 
-import { callTallies, taskHref, taskNum } from "./assistants-activity";
+import { ACTIVITY_WINDOW, callTallies, taskHref, taskNum } from "./assistants-activity";
 import { ageOf, clockOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
 import { AssistantsSection } from "./assistants-section";
 import { resetUnshownTokens } from "./assistants-unshown";
@@ -90,19 +90,21 @@ describe("the words and the arithmetic", () => {
         expect(clockOf(1_797_000_000)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
     });
 
-    it("counts reads and changes per tool, and keeps the first spelling and the newest call", () => {
+    it("counts reads and changes per tool, and keeps the first spelling and the newest call that succeeded", () => {
         const lines = callTallies([
             { at: 1_800_000_000_000, tool: "Tasks", action: "claim", object: "14995", ok: false },
+            { at: 1_797_500_000_000, tool: "Tasks", action: "update", object: "", ok: true },
             { at: 1_797_000_000_000, tool: "tasks", action: "LIST", object: "", ok: true },
             { at: 1_796_000_000_000, tool: "Tasks", action: "get", object: "12", ok: true },
             { at: 1_799_000_000_000, tool: "Memory", action: "read", object: "brief.md", ok: true },
             { at: 1_798_000_000_000, tool: "Message", action: "send", object: "", ok: true },
             { at: 1_795_000_000_000, tool: "Memory", action: "inbox", object: "", ok: true },
+            { at: 1_794_000_000_000, tool: "Presence", action: "get", object: "", ok: false },
         ]);
         expect(lines.map((line) => [line.tool, line.reads, line.changes, line.at])).toEqual([
-            ["Tasks", 2, 1, 1_800_000_000_000],
             ["Memory", 2, 0, 1_799_000_000_000],
             ["Message", 0, 1, 1_798_000_000_000],
+            ["Tasks", 2, 1, 1_797_500_000_000],
         ]);
     });
 
@@ -283,8 +285,9 @@ describe("the section", () => {
             ],
         });
         render(() => <AssistantsSection visible={() => true} />);
-        const tasksWhen = clockOf(Math.floor(1_800_000_000_000 / 1000));
-        expect(await screen.findByText(`Tasks: 1 reads, 1 changes; last ${tasksWhen}`)).toBeTruthy();
+        const tasksWhen = clockOf(Math.floor(1_797_000_000_000 / 1000));
+        expect(await screen.findByText(`Tasks: 1 reads, 0 changes; last ${tasksWhen}`)).toBeTruthy();
+        expect(screen.queryByText(/newest 200/)).toBeNull();
         expect(screen.getByText(`Memory: 1 reads, 0 changes; last ${clockOf(Math.floor(1_799_000_000_000 / 1000))}`)).toBeTruthy();
         expect(screen.getByText(`Message: 0 reads, 1 changes; last ${clockOf(Math.floor(1_798_000_000_000 / 1000))}`)).toBeTruthy();
         expect(screen.queryByText("brief.md")).toBeNull();
@@ -306,6 +309,22 @@ describe("the section", () => {
         expect(screen.getByText("brief.md")).toBeTruthy();
         fireEvent.input(screen.getByRole("textbox", { name: "Filter" }), { target: { value: "no-such-call" } });
         expect(screen.getByText("Nothing matches")).toBeTruthy();
+    });
+
+    it("says the counts are the newest calls when the list is full, and leaves a refused call out", async () => {
+        const calls = Array.from({ length: ACTIVITY_WINDOW }, (_, i) => ({
+            at: 1_800_000_000_000 - i * 1000,
+            tool: "Tasks",
+            action: i % 2 === 0 ? "list" : "claim",
+            object: "",
+            ok: true,
+        }));
+        calls.push({ at: 1_800_000_001_000, tool: "Tasks", action: "claim", object: "14995", ok: false });
+        activity.mockResolvedValue({ calls });
+        render(() => <AssistantsSection visible={() => true} />);
+        const when = clockOf(Math.floor(1_800_000_000_000 / 1000));
+        expect(await screen.findByText(`Tasks: 100 reads, 100 changes in the newest 200 calls; last ${when}`)).toBeTruthy();
+        expect(screen.queryByText("14995")).toBeNull();
     });
 
     it("says when a connection has made no calls, and shows the reason a read failed", async () => {
