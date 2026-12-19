@@ -4,7 +4,8 @@
 // Activity on one assistant's row (docs/specs/SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md, 2A step 6 and D8). The
 // last calls that connection made, newest first, with no content. A Tasks call that names a task opens it on the Kanban.
 // The row counts them per tool when it is shown, and again when the section is shown again or Refresh is pressed; that
-// one read is also the Activity panel's, so opening Activity does not read the same list a second time.
+// one read is shared with the Activity panel while it is fresh (30 s), and an open panel reloads with the row on shown
+// or Refresh.
 // reactive-coverage: one-shot the calls are read when the row is shown, shared with Activity, and again when the section
 // is shown again or Refresh is pressed; nothing announces a new call
 
@@ -35,20 +36,23 @@ const READ_ACTIONS = new Set(["list", "get", "read", "inbox"]);
 export const ACTIVITY_WINDOW = 200;
 
 /** The read in flight (or just answered) for one connection, shared by its row's tally and its Activity panel:
- *  opening Activity does not fetch the same list again. A failed read is forgotten at once, so the next ask tries
- *  again. The tally forgets its entry when its row leaves, so a row shown later reads afresh. */
-const activityReads = new Map<string, Promise<AssistantCall[]>>();
+ *  opening Activity shortly after the row read does not fetch the same list again. A failed read is forgotten at
+ *  once, so the next ask tries again, and an entry older than `ACTIVITY_CACHE_MS` is read afresh so a panel opened
+ *  later shows calls made since. The tally forgets its entry when its row leaves, so a row shown later reads afresh. */
+const activityReads = new Map<string, { at: number; read: Promise<AssistantCall[]> }>();
+/** How long one shared read may be reused before the next ask fetches a fresh list. */
+export const ACTIVITY_CACHE_MS = 30_000;
 
-/** The calls of one connection, read once and shared until the tally forgets them or a reload is asked for. */
+/** The calls of one connection, read once and shared until the tally forgets them, a reload is asked for, or the read is stale. */
 export function assistantActivity(id: string): Promise<AssistantCall[]> {
-    let read = activityReads.get(id);
-    if (read == null) {
-        read = RpcApi.AssistantActivityCommand(TabRpcClient, { id }).then((got) => got.calls);
-        activityReads.set(id, read);
-        read.catch(() => {
-            if (activityReads.get(id) === read) activityReads.delete(id);
-        });
-    }
+    const hit = activityReads.get(id);
+    if (hit && Date.now() - hit.at < ACTIVITY_CACHE_MS) return hit.read;
+    const read = RpcApi.AssistantActivityCommand(TabRpcClient, { id }).then((got) => got.calls);
+    const entry = { at: Date.now(), read };
+    activityReads.set(id, entry);
+    read.catch(() => {
+        if (activityReads.get(id) === entry) activityReads.delete(id);
+    });
     return read;
 }
 
@@ -122,24 +126,54 @@ function CallLine(props: { call: AssistantCall; board: string }): JSX.Element {
 }
 
 /** The calls of one connection, with their objects. Mount it when the person opens Activity. */
-export function AssistantActivity(props: { id: string; board: string }): JSX.Element {
+export function AssistantActivity(props: {
+    id: string;
+    board: string;
+    visible: Accessor<boolean>;
+    epoch: Accessor<number>;
+}): JSX.Element {
     const [filter, setFilter] = createSignal("");
     const [calls, setCalls] = createSignal<AssistantCall[] | null>(null);
     const [error, setError] = createSignal("");
     const shown = () => (calls() ?? []).filter((c) => matchesEveryWord(filter(), c.tool, c.action, c.object));
-    onMount(() => {
-        let gone = false;
-        onCleanup(() => {
-            gone = true;
-        });
+    let gone = false;
+    let readNo = 0;
+    onCleanup(() => {
+        gone = true;
+    });
+    const load = () => {
+        const mine = ++readNo;
         void assistantActivity(props.id)
             .then((calls) => {
-                if (!gone) setCalls(calls);
+                if (!gone && mine === readNo) setCalls(calls);
             })
             .catch((e: unknown) => {
-                if (!gone) setError(plainError(e));
+                if (!gone && mine === readNo) setError(plainError(e));
             });
-    });
+    };
+    onMount(load);
+    // The row's tally reloads the shared read when the section is shown again or Refresh is pressed; the open panel
+    // reloads too so it never keeps the list it loaded when it first opened.
+    const refresh = () => {
+        reloadAssistantActivity(props.id);
+        load();
+    };
+    createEffect(
+        on(
+            () => props.visible(),
+            (shown) => {
+                if (shown) refresh();
+            },
+            { defer: true }
+        )
+    );
+    createEffect(
+        on(
+            () => props.epoch(),
+            () => refresh(),
+            { defer: true }
+        )
+    );
     return (
         <div class="assistants-activity" role="region" aria-label={t("connectors.assistants.activity")}>
             <FilterInput

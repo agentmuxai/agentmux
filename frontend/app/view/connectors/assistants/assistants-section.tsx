@@ -189,7 +189,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
                 </Button>
             </div>
             <Show when={activityOpen()}>
-                <AssistantActivity id={props.row.id} board={props.row.board} />
+                <AssistantActivity id={props.row.id} board={props.row.board} visible={props.visible} epoch={props.m.refreshEpoch} />
             </Show>
             <Show when={scopesOpen()}>
                 <ScopeSwitches row={props.row} m={props.m} />
