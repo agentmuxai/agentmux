@@ -1,5 +1,22 @@
 # AgentMux Version History
 
+## 0.60.87 — 2026-12-18
+
+- Show when AgentMux runs without the shared folder and name its holder
+- Muse Code's Windows sandbox setup block now skips watched remote agents' panes
+- Jekt 2.2: a LAN copy without the chain feature is a candidate refusal, so the other copies are tried
+- Memory list (global): query, since and limit narrow it, and a long list says so
+- Terminal run with secrets names its job shell and warns on unexpanded placeholders
+- fix(ci): bound the Windows portable artifact build
+- Honor Web workspace capabilities for account sign-in and relay access
+- Fix the Windows release build: wrap the OpenClipboard call in the clipboard retry helper in unsafe
+- CI: compile agentmux-cef on Windows on PRs and in the merge queue when crates/cef or what it is built from changes
+- Terminal secrets warning only exempts PowerShell references the outer shell leaves intact
+- Preserve the shared-folder deferral warning after the holding srv exits
+- Retry release signing workflow checkouts after transient GitHub network failures
+- Clarify agy mode copy with current setup
+- Terminal secrets warning scopes child-shell exemptions to the step that starts the child
+
 ## 0.60.86 — 2026-12-18
 
 - Delete retired sandbox tool installer and host setup launcher
