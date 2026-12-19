@@ -334,10 +334,14 @@ mod tests {
             }
         }
         // A fourth connection, with nothing sent, meets the account's limit, and so does a busy one under its own.
-        assert_eq!(check_in(&mut sent, "conn_AllD4", t0 + 100), Some(SendLimit::All));
-        assert_eq!(check_in(&mut sent, "conn_AllA1", t0 + 100), Some(SendLimit::All));
-        // Refused sends are not counted: an hour after the first twenty, the oldest sends are gone and room is made.
-        assert_eq!(check_in(&mut sent, "conn_AllD4", t0 + HOUR_MS + 1_000), None, "an hour later it may again");
+        // Refused sends are not counted: if they were, these sixty refusals at t0+1_000 would still be inside the
+        // hour when the first sixty age out at t0+HOUR_MS+100, and the next send would stay refused.
+        for _ in 0..ALL_SENDS_PER_HOUR {
+            assert_eq!(check_in(&mut sent, "conn_AllD4", t0 + 1_000), Some(SendLimit::All));
+        }
+        assert_eq!(check_in(&mut sent, "conn_AllA1", t0 + 1_000), Some(SendLimit::All));
+        // An hour and a bit after the first sends, they are gone and room is made, while t0+1_000 is still inside the hour.
+        assert_eq!(check_in(&mut sent, "conn_AllD4", t0 + HOUR_MS + 100), None, "an hour later it may again");
         // The connection's own limit is reported as its own when it is the one that is full.
         let (mut alone, t1) = (Vec::new(), 8_000_000_000_000);
         for i in 0..SENDS_PER_HOUR {
