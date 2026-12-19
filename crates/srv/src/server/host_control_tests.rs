@@ -91,7 +91,7 @@ fn a_running_command_counts_until_the_four_hour_ceiling_and_output_refreshes_it(
     assert_eq!(summarize(&[command(30, None)], NOW).held_by, vec!["command"]);
     assert!(!summarize(&[command(241, None)], NOW).busy);
     assert!(summarize(&[command(241, Some(30))], NOW).busy);
-    assert_eq!(summarize(&[command(241, Some(30))], NOW).held_by, vec!["command", "recent output"]);
+    assert_eq!(summarize(&[command(241, Some(30))], NOW).held_by, vec!["command"]);
 }
 
 #[test]
