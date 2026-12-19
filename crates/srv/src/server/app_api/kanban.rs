@@ -29,7 +29,9 @@ use crate::backend::reactive::sanitize::{neutralize_markers, quote_in_system_not
 use crate::backend::reactive::types::AgentRegistration;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::*;
+use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::{requested, BoardTask, NewCard};
+use crate::backend::storage::work_boards::Board;
 use crate::backend::storage::work_queue::{work_state, WorkItem};
 use crate::server::agent_handlers::AgentTurnDeps;
 use crate::server::work_tasks::{clean, record, resolve_after, resolve_id};
@@ -367,6 +369,150 @@ fn list_tasks(
     Ok((rows, stamp, false, false, Some(more), None))
 }
 
+/// The board list only: what Tower's tokens and the share panel read.
+fn boards_only_answer(work: &Store, boards: &[Board], default_board: Option<String>) -> Value {
+    json!({
+        "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(work, b)).collect::<Vec<_>>(),
+        "default_board": default_board,
+    })
+}
+
+/// The Needs-you counts only: regular needs by board plus the unavailable-holder groups an episode can cover.
+fn counts_only_answer(
+    work: &Store,
+    regs: &[AgentRegistration],
+    states: &[Option<AgentState>],
+    boards: &[Board],
+    limit: usize,
+    cutoff: i64,
+    now: i64,
+) -> Result<Value, String> {
+    let rows = work.work_board_need_rows(cutoff, limit, now).map_err(|e| e.to_string())?;
+    let live_boards: std::collections::HashMap<&str, &str> =
+        boards.iter().filter(|b| !b.archived).map(|b| (b.id.as_str(), b.slug.as_str())).collect();
+    let mut regular: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let mut groups: std::collections::BTreeMap<(String, String, String), std::collections::BTreeMap<String, i64>> =
+        std::collections::BTreeMap::new();
+    for row in rows {
+        let Some(slug) = live_boards.get(row.board_id.as_str()).copied() else { continue };
+        match row.state.as_str() {
+            work_state::BLOCKED | work_state::FAILED => *regular.entry(slug.to_string()).or_default() += 1,
+            work_state::CLAIMED => match holder_of_claim(regs, &row.claimed_by, &row.claimed_by_uid).map(|r| {
+                let i = regs.iter().position(|x| x.block_id == r.block_id).unwrap_or(0);
+                (r, states.get(i).copied().flatten())
+            }) {
+                None => *regular.entry(slug.to_string()).or_default() += 1,
+                Some((r, Some(AgentState::Limited | AgentState::SignedOut))) => {
+                    let key = (r.block_id.clone(), r.uid.clone().unwrap_or_default(), row.claimed_by_uid.clone());
+                    *groups.entry(key).or_default().entry(slug.to_string()).or_default() += 1;
+                }
+                Some((_, None | Some(AgentState::Waiting | AgentState::Stopped | AgentState::Error))) => {
+                    *regular.entry(slug.to_string()).or_default() += 1;
+                }
+                Some((_, _)) => {}
+            },
+            _ => {}
+        }
+    }
+    let unavailable: Vec<Value> = groups
+        .into_iter()
+        .map(|((block_id, uid, claimed_by_uid), by_board)| {
+            let count: i64 = by_board.values().sum();
+            json!({
+                "block_id": block_id, "uid": uid, "claimed_by_uid": claimed_by_uid,
+                "counts": by_board, "count": count,
+            })
+        })
+        .collect();
+    Ok(json!({ "counts": { "needs_by_board": regular, "unavailable": unavailable }, "now": now }))
+}
+
+/// The unavailable reason for each live agent that is out of quota or signed out.
+fn list_unavailable(
+    mstore: &Store,
+    identity: Option<&Store>,
+    regs: &[AgentRegistration],
+    states: &[Option<AgentState>],
+) -> Vec<Option<Value>> {
+    regs.iter()
+        .zip(states.iter())
+        .map(|(r, s)| match s {
+            Some(AgentState::Limited | AgentState::SignedOut) => {
+                agent_state::unavailable_of_block(mstore, identity, &r.block_id, agentmux_common::time::now_ms_u64())
+                    .and_then(|u| serde_json::to_value(&u).ok())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// One task row as the list sends it: the small index projection or the summarized full row.
+fn list_tasks_json(
+    tasks: &[BoardTask],
+    index_only: bool,
+    regs: &[AgentRegistration],
+    states: &[Option<AgentState>],
+    colors: &[Option<String>],
+    unavailable: &[Option<Value>],
+    names: &Names,
+    accepts: &DelegateAccepts,
+) -> Vec<Value> {
+    tasks
+        .iter()
+        .map(|t| {
+            let held = holder_of(regs, &t.item).and_then(|r| regs.iter().position(|x| x.block_id == r.block_id));
+            let holder = held.map(|i| agent_json(&regs[i], states[i], colors[i].clone(), names, unavailable[i].clone()));
+            if index_only {
+                versioned(json!({
+                    "id": t.item.id, "title": t.item.title, "state": t.item.state,
+                    "updated_at": t.item.updated_at,
+                    "claimed_by": t.item.claimed_by, "claimed_by_uid": t.item.claimed_by_uid,
+                    "target_agent": t.item.target_agent, "target_agent_uid": t.item.target_agent_uid,
+                    "claimed_by_name": names.get(&t.item.claimed_by_uid),
+                    "target_agent_name": names.get(&t.item.target_agent_uid),
+                    "holder": holder.unwrap_or(Value::Null),
+                    "card": {
+                        "num": t.card.num, "board": t.card.board, "board_id": t.card.board_id,
+                        "task_ref": t.card.task_ref,
+                    },
+                }))
+            } else {
+                versioned(summarized(task_json(t, holder, held.and_then(|i| unavailable[i].clone()), accepts, names)))
+            }
+        })
+        .collect()
+}
+
+fn list_agents_json(
+    regs: &[AgentRegistration],
+    states: &[Option<AgentState>],
+    colors: &[Option<String>],
+    unavailable: &[Option<Value>],
+    names: &Names,
+) -> Vec<Value> {
+    regs.iter()
+        .zip(states.iter())
+        .zip(colors.iter())
+        .zip(unavailable.iter())
+        .map(|(((r, s), c), u)| agent_json(r, *s, c.clone(), names, u.clone()))
+        .collect()
+}
+
+/// The colours of agents tasks name that aren't running here (closed, or in another channel), by uid.
+fn list_agent_colors(mstore: &Store, tasks: &[BoardTask], regs: &[AgentRegistration]) -> serde_json::Map<String, Value> {
+    let live: std::collections::HashSet<&str> = regs.iter().filter_map(|r| r.uid.as_deref()).collect();
+    let mut agent_colors = serde_json::Map::new();
+    for uid in tasks.iter().flat_map(|t| [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()]) {
+        if uid.is_empty() || live.contains(uid) || agent_colors.contains_key(uid) {
+            continue;
+        }
+        if let Some(c) = color_of(mstore, uid) {
+            agent_colors.insert(uid.to_string(), Value::String(c));
+        }
+    }
+    agent_colors
+}
+
 async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     let regs = state.reactive_handler.list_agents();
     // One board's tasks: the one named, else the default board's. `all` is every board.
@@ -390,62 +536,13 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         let boards = work.work_boards_list(true, now).map_err(|e| e.to_string())?;
         let default_board = boards.iter().find(|b| b.is_default).map(|b| b.slug.clone());
         if boards_only {
-            return Ok(json!({
-                "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(&work, b)).collect::<Vec<_>>(),
-                "default_board": default_board.clone(),
-            }));
+            return Ok(boards_only_answer(&work, &boards, default_board));
         }
         let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::current_state(&mstore, &r.block_id)).collect();
         if counts_only {
             let limit = LIST_LIMIT * boards.len().clamp(1, 8);
             let cutoff = now - FINISHED_WINDOW_MS;
-            let rows = work.work_board_need_rows(cutoff, limit, now).map_err(|e| e.to_string())?;
-            let live_boards: std::collections::HashMap<&str, &str> =
-                boards.iter().filter(|b| !b.archived).map(|b| (b.id.as_str(), b.slug.as_str())).collect();
-            let mut regular: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
-            // Unavailable holders are grouped by the identifiers an account episode can cover (block id, agent uid,
-            // and the task's claimed_by_uid), with per-board counts so a caller can subtract them exactly.
-            let mut groups: std::collections::BTreeMap<(String, String, String), std::collections::BTreeMap<String, i64>> =
-                std::collections::BTreeMap::new();
-            for row in rows {
-                let Some(slug) = live_boards.get(row.board_id.as_str()).copied() else { continue };
-                match row.state.as_str() {
-                    work_state::BLOCKED | work_state::FAILED => *regular.entry(slug.to_string()).or_default() += 1,
-                    work_state::CLAIMED => match holder_of_claim(&regs, &row.claimed_by, &row.claimed_by_uid).map(|r| {
-                        let i = regs.iter().position(|x| x.block_id == r.block_id).unwrap_or(0);
-                        (r, states.get(i).copied().flatten())
-                    }) {
-                        None => *regular.entry(slug.to_string()).or_default() += 1,
-                        Some((r, Some(AgentState::Limited | AgentState::SignedOut))) => {
-                            let key = (
-                                r.block_id.clone(),
-                                r.uid.clone().unwrap_or_default(),
-                                row.claimed_by_uid.clone(),
-                            );
-                            *groups.entry(key).or_default().entry(slug.to_string()).or_default() += 1;
-                        }
-                        Some((_, None | Some(AgentState::Waiting | AgentState::Stopped | AgentState::Error))) => {
-                            *regular.entry(slug.to_string()).or_default() += 1;
-                        }
-                        Some((_, _)) => {}
-                    },
-                    _ => {}
-                }
-            }
-            let unavailable: Vec<Value> = groups
-                .into_iter()
-                .map(|((block_id, uid, claimed_by_uid), by_board)| {
-                    let count: i64 = by_board.values().sum();
-                    json!({
-                        "block_id": block_id, "uid": uid, "claimed_by_uid": claimed_by_uid,
-                        "counts": by_board, "count": count,
-                    })
-                })
-                .collect();
-            return Ok(json!({
-                "counts": { "needs_by_board": regular, "unavailable": unavailable },
-                "now": now,
-            }));
+            return counts_only_answer(&work, &regs, &states, &boards, limit, cutoff, now);
         }
         let scope = match board_key.as_deref() {
             Some(k) if k.eq_ignore_ascii_case("all") => None,
@@ -478,18 +575,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         } else {
             work.work_delegate_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default()
         };
-        // Only a holder's matters, and only when it is limited or signed out.
-        let unavailable: Vec<Option<Value>> = regs
-            .iter()
-            .zip(states.iter())
-            .map(|(r, s)| match s {
-                Some(AgentState::Limited | AgentState::SignedOut) => {
-                    agent_state::unavailable_of_block(&mstore, Some(&identity), &r.block_id, agentmux_common::time::now_ms_u64())
-                        .and_then(|u| serde_json::to_value(&u).ok())
-                }
-                _ => None,
-            })
-            .collect();
+        let unavailable = list_unavailable(&mstore, Some(&identity), &regs, &states);
         let names = names_of(
             &mstore,
             regs.iter()
@@ -497,60 +583,9 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
                 .chain(tasks.iter().flat_map(|t| [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()])),
         );
         let colors: Vec<Option<String>> = regs.iter().map(|r| r.uid.as_deref().and_then(|u| color_of(&mstore, u))).collect();
-        let tasks_json: Vec<Value> = if index_only {
-            tasks
-                .iter()
-                .map(|t| {
-                    let held = holder_of(&regs, &t.item).and_then(|r| regs.iter().position(|x| x.block_id == r.block_id));
-                    let holder = held.map(|i| {
-                        agent_json(&regs[i], states[i], colors[i].clone(), &names, unavailable[i].clone())
-                    });
-                    versioned(json!({
-                        "id": t.item.id, "title": t.item.title, "state": t.item.state,
-                        "updated_at": t.item.updated_at,
-                        "claimed_by": t.item.claimed_by, "claimed_by_uid": t.item.claimed_by_uid,
-                        "target_agent": t.item.target_agent, "target_agent_uid": t.item.target_agent_uid,
-                        "claimed_by_name": names.get(&t.item.claimed_by_uid),
-                        "target_agent_name": names.get(&t.item.target_agent_uid),
-                        "holder": holder.unwrap_or(Value::Null),
-                        "card": {
-                            "num": t.card.num, "board": t.card.board, "board_id": t.card.board_id,
-                            "task_ref": t.card.task_ref,
-                        },
-                    }))
-                })
-                .collect()
-        } else {
-            tasks
-                .iter()
-                .map(|t| {
-                    let held = holder_of(&regs, &t.item).and_then(|r| regs.iter().position(|x| x.block_id == r.block_id));
-                    let holder = held.map(|i| {
-                        agent_json(&regs[i], states[i], colors[i].clone(), &names, unavailable[i].clone())
-                    });
-                    versioned(summarized(task_json(t, holder, held.and_then(|i| unavailable[i].clone()), &accepts, &names)))
-                })
-                .collect()
-        };
-        let agents: Vec<Value> = regs
-            .iter()
-            .zip(states.iter())
-            .zip(colors.iter())
-            .zip(unavailable.iter())
-            .map(|(((r, s), c), u)| agent_json(r, *s, c.clone(), &names, u.clone()))
-            .collect();
-        // The colours of agents tasks name that aren't running here (closed,
-        // or in another channel), by uid.
-        let live: std::collections::HashSet<&str> = regs.iter().filter_map(|r| r.uid.as_deref()).collect();
-        let mut agent_colors = serde_json::Map::new();
-        for uid in tasks.iter().flat_map(|t| [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()]) {
-            if uid.is_empty() || live.contains(uid) || agent_colors.contains_key(uid) {
-                continue;
-            }
-            if let Some(c) = color_of(&mstore, uid) {
-                agent_colors.insert(uid.to_string(), Value::String(c));
-            }
-        }
+        let tasks_json = list_tasks_json(&tasks, index_only, &regs, &states, &colors, &unavailable, &names, &accepts);
+        let agents = list_agents_json(&regs, &states, &colors, &unavailable, &names);
+        let agent_colors = list_agent_colors(&mstore, &tasks, &regs);
         Ok(super::kanban_audit::logged(json!({
             "tasks": tasks_json, "agents": agents, "agent_colors": agent_colors, "names": names, "stamp": stamp, "now": now,
             "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(&work, b)).collect::<Vec<_>>(), "board": scope.as_ref().map(|b| b.slug.clone()).unwrap_or_else(|| "all".into()),
