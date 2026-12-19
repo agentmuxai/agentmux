@@ -68,7 +68,13 @@ export function briefStatus(brief: { changed_at: number | null; served: boolean;
     if (brief.changed_at != null) {
         parts.push(t("connectors.assistants.briefChanged", { when: clockOf(Math.floor(brief.changed_at / 1000)) }));
     }
-    if (!brief.served && brief.why_not) parts.push(brief.why_not);
+    if (!brief.served && brief.why_not) {
+        const text = brief.why_not.trim();
+        if (text) {
+            const sentence = text.charAt(0).toLocaleUpperCase() + text.slice(1);
+            parts.push(/[.!?]["')\]]?$/.test(sentence) ? sentence : `${sentence}.`);
+        }
+    }
     return parts.length ? parts.join(" ") : null;
 }
 
