@@ -428,13 +428,21 @@ impl MspSession {
     /// asked-for (refused) model; a request that carried no model has nothing to name.
     fn retry_after_model_refusal(&mut self, msg: &Value, fx: &mut Effects) {
         let refused = self.asked_model.clone().unwrap_or_default();
-        if self.asked_model == self.chosen_model {
+        // The model the retry asks for: none (the host's default) when the refused model is still the choice,
+        // the newer choice when one superseded it while the refused request was in flight.
+        let retry_model = if self.asked_model == self.chosen_model {
             self.chosen_model = None;
-        }
-        tracing::warn!(error = %msg, model = %refused, retry_model = ?self.chosen_model, "[msp] session/start refused with the asked-for model; asking again");
+            None
+        } else {
+            self.chosen_model.clone()
+        };
+        tracing::warn!(error = %msg, model = %refused, retry_model = ?retry_model, "[msp] session/start refused with the asked-for model; asking again");
         fx.hide = true;
         if !refused.is_empty() {
-            fx.append.push(proto::model_refused_notice(&refused));
+            fx.append.push(match &retry_model {
+                Some(retry) => proto::model_refused_retry_notice(&refused, retry),
+                None => proto::model_refused_notice(&refused),
+            });
         }
         let line = self.session_request(false);
         fx.send.push(line);
