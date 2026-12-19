@@ -1006,8 +1006,19 @@ impl AcpStdoutReader {
             return false;
         }
         let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+        let reservation = match super::reserve_vertex_prompt(&inner, &self.block_id_stdout, "/compact") {
+            Ok(reservation) => reservation,
+            Err(error) => {
+                tracing::warn!(block_id = %self.block_id_stdout, error = %error, "[acp] automatic compact blocked by Vertex spend guardrail");
+                crate::backend::context_reading::cancel_acp_compaction(&self.block_id_stdout);
+                return false;
+            }
+        };
         // `/compact` is not a turn to send again: the last prompt is the one before it.
         inner.last_prompt = None;
+        if let Some(reservation) = reservation {
+            inner.vertex_reservations.insert(id, reservation);
+        }
         self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
         self.health_clone.mark_turn_active_returning_was_active();
         crate::backend::context_reading::begin_acp_compaction(&self.block_id_stdout);
@@ -1030,6 +1041,9 @@ impl AcpStdoutReader {
                     let status = agent_runtime_status(&self.block_id_stdout, inner.status_version, &inner.proc_status, inner.proc_exit_code, false);
                     super::super::publish_controller_status(broker, &status);
                 }
+            }
+            if let Some(reservation) = inner.vertex_reservations.remove(&id) {
+                crate::backend::agy_vertex::spend::release_prompt(reservation);
             }
             crate::backend::context_reading::cancel_acp_compaction(&self.block_id_stdout);
             return false;
@@ -1119,8 +1133,19 @@ fn flush_held_prompt(
     sid: &str,
 ) {
     let Some(prompt) = inner.pending_prompt.take() else { return };
+    let reservation = match super::reserve_vertex_prompt(inner, block_id, &prompt) {
+        Ok(reservation) => reservation,
+        Err(error) => {
+            tracing::warn!(block_id = %block_id, error = %error, "[acp] queued prompt blocked by Vertex spend guardrail");
+            inner.pending_prompt = Some(prompt);
+            return;
+        }
+    };
     inner.last_prompt = Some(prompt.clone());
     let id = next_id.fetch_add(1, Ordering::Relaxed);
+    if let Some(reservation) = reservation {
+        inner.vertex_reservations.insert(id, reservation);
+    }
     outstanding_ids.lock().unwrap().insert(id);
     // Mark the turn active and publish, as send_input does: without it, a prompt flushed here before the controller
     // finished starting is invisible to is_active_turn()/wasTurnActive, so a deferred /login refresh could read the
@@ -1160,6 +1185,15 @@ fn flush_held_prompt(
                     super::super::publish_controller_status(broker, &status);
                 }
             }
+            if let Some(reservation) = inner.vertex_reservations.remove(&id) {
+                crate::backend::agy_vertex::spend::release_prompt(reservation);
+            }
+        }
+    } else {
+        inner.pending_prompt = Some(prompt);
+        outstanding_ids.lock().unwrap().remove(&id);
+        if let Some(reservation) = inner.vertex_reservations.remove(&id) {
+            crate::backend::agy_vertex::spend::release_prompt(reservation);
         }
     }
 }
