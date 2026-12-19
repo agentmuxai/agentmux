@@ -53,6 +53,30 @@ pub(super) const PROBE_INTERVAL: std::time::Duration = std::time::Duration::from
 /// still far shorter than an mDNS peer's TTL.
 const UDP_PEER_TTL_SECS: u32 = LAN_PEER_STALE_TIMEOUT_FLOOR_SECS as u32;
 
+/// How often a directed probe may be sent to the same last-known address after
+/// a lookup miss: a peer that is really gone must not be probed on every message.
+pub(super) const PROBE_ON_MISS_RATE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long to wait for a directed probe's reply to refresh the stale entry
+/// before the lookup gives up and answers as it would have without the probe.
+const PROBE_REFRESH_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// State for probing a stale peer's last-known address on a lookup miss, and
+/// for logging a peer once when it crosses into staleness.
+#[derive(Default)]
+pub(super) struct ProbeState {
+    /// The discovery socket, once `udp_peer_loop` has bound it: a directed
+    /// probe goes out on it, so the reply lands in the same `handle_datagram`
+    /// merge path as a broadcast reply.
+    pub(super) socket: Mutex<Option<Arc<UdpSocket>>>,
+    /// When a directed probe was last sent to each (address, port): the
+    /// per-host rate limit (`directed_probe`).
+    pub(super) sent_at: Mutex<HashMap<(String, u16), std::time::Instant>>,
+    /// Keys of entries already logged as stale, so the crossing is logged
+    /// once; an entry leaves the set when it is heard from again.
+    pub(super) stale_logged: Mutex<std::collections::HashSet<String>>,
+}
+
 /// Key prefix of a peer learned over UDP in `LanDiscovery::instances` (mDNS
 /// peers are keyed by their service name).
 const UDP_KEY_PREFIX: &str = "udp:";
@@ -329,6 +353,107 @@ pub(super) fn probe_datagram() -> Vec<u8> {
         .unwrap_or_default()
 }
 
+/// The stale entry for `hostname` worth a directed probe: the best address of
+/// the host's entries past their staleness window. Entries stay in the table
+/// after they go stale (`get_all_instances` only filters at read time), so a
+/// peer whose announcements stopped still has its last address here.
+fn stale_target_for_host<'a>(
+    instances: &'a HashMap<String, LanInstance>,
+    hostname: &str,
+    now: u64,
+) -> Option<(&'a String, &'a LanInstance)> {
+    instances
+        .iter()
+        .filter(|(_, i)| {
+            !i.address.is_empty()
+                && i.hostname.trim().eq_ignore_ascii_case(hostname.trim())
+                && now.saturating_sub(i.last_seen) > peer_staleness_window_secs(i.other_ttl_secs)
+        })
+        .min_by_key(|(_, i)| {
+            (
+                super::one_per_instance::address_rank(&i.address),
+                std::cmp::Reverse(i.last_seen),
+            )
+        })
+}
+
+impl LanDiscovery {
+    /// Send one directed probe to `address`:`port` on the discovery socket,
+    /// rate-limited per address. The reply comes back to the same socket and is
+    /// merged by `handle_datagram` like any broadcast reply, refreshing the
+    /// stale entry in place. Whether a probe was actually sent.
+    pub(super) async fn directed_probe(&self, address: &str, port: u16) -> bool {
+        let Some(socket) = (*self.probe_state.socket.lock()).clone() else {
+            return false;
+        };
+        let Ok(ip) = address.parse::<IpAddr>() else { return false };
+        let target = std::net::SocketAddr::new(ip, port);
+        let key = (address.to_string(), port);
+        {
+            let now = std::time::Instant::now();
+            let mut sent = self.probe_state.sent_at.lock();
+            if sent.get(&key).is_some_and(|t| now.duration_since(*t) < PROBE_ON_MISS_RATE_LIMIT) {
+                return false;
+            }
+            sent.insert(key, now);
+        }
+        match socket.send_to(&probe_datagram(), target).await {
+            Ok(_) => true,
+            Err(e) => {
+                tracing::debug!(%target, error = %e, "directed LAN peer probe send failed");
+                false
+            }
+        }
+    }
+
+    /// Probe the last-known address of `hostname`'s stale entry and wait
+    /// briefly for its reply to refresh the entry. Whether it was refreshed.
+    pub(super) async fn probe_stale_for_host(&self, hostname: &str) -> bool {
+        let now = agentmux_common::time::now_secs_u64();
+        let (key, address, before) = {
+            let instances = self.instances.read();
+            let Some((key, entry)) = stale_target_for_host(&instances, hostname, now) else {
+                return false;
+            };
+            (key.clone(), entry.address.clone(), entry.last_seen)
+        };
+        if !self.directed_probe(&address, DESKTOP_DISCOVERY_PORT).await {
+            return false;
+        }
+        let deadline = std::time::Instant::now() + PROBE_REFRESH_WAIT;
+        loop {
+            {
+                let instances = self.instances.read();
+                match instances.get(&key) {
+                    Some(entry) if entry.last_seen > before => return true,
+                    Some(_) => {}
+                    None => return false,
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+}
+
+impl LanDiscoveryController {
+    /// On a lookup miss for `agent_id`, probe the last-known address of the
+    /// host that last listed it: a peer that stopped announcing may still be
+    /// running and answering directed probes, and its reply refreshes its
+    /// entry through the usual UDP merge path. Whether an entry was refreshed.
+    pub(super) async fn probe_last_known_for_agent(&self, agent_id: &str) -> bool {
+        let Some(seen) = crate::backend::lan::seen_agents::lookup(agent_id) else {
+            return false;
+        };
+        let Some(discovery) = self.slot.read().as_ref().cloned() else {
+            return false;
+        };
+        discovery.probe_stale_for_host(&seen.hostname).await
+    }
+}
+
 impl LanDiscovery {
     /// Bind the discovery socket and run [`Self::udp_peer_loop_on`] over it. A
     /// failed bind (most likely another local instance holds the port) is
@@ -349,6 +474,8 @@ impl LanDiscovery {
             tracing::warn!(error = %e, "UDP peer discovery: cannot enable broadcast, not starting");
             return;
         }
+        let socket = Arc::new(socket);
+        *self.probe_state.socket.lock() = Some(socket.clone());
         tracing::debug!(
             port = DESKTOP_DISCOVERY_PORT,
             "UDP peer discovery listening"
@@ -362,12 +489,13 @@ impl LanDiscovery {
     /// test can drive two instances on loopback without the production port.
     pub(super) async fn udp_peer_loop_on(
         self: Arc<Self>,
-        socket: UdpSocket,
+        socket: Arc<UdpSocket>,
         targets: impl Fn() -> Vec<std::net::SocketAddr>,
         every: std::time::Duration,
         mut cancel: oneshot::Receiver<()>,
     ) {
         let own_port = socket.local_addr().map(|a| a.port()).unwrap_or(0);
+        *self.probe_state.socket.lock() = Some(socket.clone());
         let probe = probe_datagram();
         let mut ticker = tokio::time::interval(every);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -854,6 +982,7 @@ mod tests {
             announced_v4: Arc::new(Mutex::new(BTreeSet::new())),
             monitored: true,
             started_at: std::time::Instant::now(),
+            probe_state: Arc::new(ProbeState::default()),
         })
     }
 
@@ -874,11 +1003,11 @@ mod tests {
         // sender's own socket.
         tokio::spawn(
             a.clone()
-                .udp_peer_loop_on(sa, move || vec![addr_b, addr_a], every, rx_a),
+                .udp_peer_loop_on(Arc::new(sa), move || vec![addr_b, addr_a], every, rx_a),
         );
         tokio::spawn(
             b.clone()
-                .udp_peer_loop_on(sb, move || vec![addr_a, addr_b], every, rx_b),
+                .udp_peer_loop_on(Arc::new(sb), move || vec![addr_a, addr_b], every, rx_b),
         );
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -989,5 +1118,74 @@ mod tests {
             (e.instance_id.as_str(), e.first_seen, e.last_seen),
             ("v0.59.5", 100, 200)
         );
+    }
+
+    #[test]
+    fn a_probe_on_a_miss_targets_the_best_stale_address_of_the_host_that_last_listed_the_agent() {
+        let now = agentmux_common::time::now_secs_u64();
+        let mut stale_v6 = mdns_entry("b", LINK_LOCAL_V6_FOR_TEST, 29700);
+        stale_v6.hostname = "HostB".into();
+        stale_v6.last_seen = now - 5000;
+        let mut stale_v4 = mdns_entry("b", "10.0.0.26", 29700);
+        stale_v4.hostname = "hostb".into();
+        stale_v4.last_seen = now - 9000;
+        let mut fresh = mdns_entry("b", "10.0.0.27", 29700);
+        fresh.hostname = "hostb".into();
+        fresh.last_seen = now;
+        let mut elsewhere = mdns_entry("c", "10.0.0.28", 29700);
+        elsewhere.hostname = "otherhost".into();
+        elsewhere.last_seen = now - 9000;
+        let mut table = HashMap::new();
+        table.insert("v6".to_string(), stale_v6);
+        table.insert("v4".to_string(), stale_v4);
+        table.insert("fresh".to_string(), fresh);
+        table.insert("elsewhere".to_string(), elsewhere);
+        let (key, entry) = stale_target_for_host(&table, "HOSTB", now).unwrap();
+        assert_eq!(key, "v4", "routable IPv4 beats link-local, and a fresh entry is not probed");
+        assert_eq!(entry.address, "10.0.0.26");
+        assert!(stale_target_for_host(&table, "nosuchhost", now).is_none());
+    }
+
+    const LINK_LOCAL_V6_FOR_TEST: &str = "fe80::1";
+
+    /// A stale entry whose peer is still running: a directed probe to its last
+    /// address gets the usual identity reply, the merge path refreshes the
+    /// entry, and a second probe inside the rate limit sends nothing.
+    #[tokio::test]
+    async fn a_directed_probe_refreshes_a_stale_entry_and_is_rate_limited() {
+        let a = instance("id-a", "host-a", 55001, "key-a");
+        let b = instance("id-b", "host-b", 55002, "key-b");
+        let sa = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let sb = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr_b = sb.local_addr().unwrap();
+        let (cancel_a, rx_a) = oneshot::channel();
+        let (cancel_b, rx_b) = oneshot::channel();
+        let never = std::time::Duration::from_secs(3600);
+        tokio::spawn(a.clone().udp_peer_loop_on(Arc::new(sa), || Vec::new(), never, rx_a));
+        tokio::spawn(b.clone().udp_peer_loop_on(Arc::new(sb), || Vec::new(), never, rx_b));
+
+        let now = agentmux_common::time::now_secs_u64();
+        let mut stale = mdns_entry("id-b", "127.0.0.1", 55002);
+        stale.hostname = "host-b".into();
+        stale.last_seen = now - 5000;
+        a.instances
+            .write()
+            .insert("agentmux-host-b-55002._agentmux._tcp.local.".to_string(), stale);
+        assert!(a.get_all_instances().is_empty(), "stale: not listed");
+
+        assert!(a.directed_probe("127.0.0.1", addr_b.port()).await, "first probe sent");
+        assert!(!a.directed_probe("127.0.0.1", addr_b.port()).await, "rate-limited");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if !a.get_all_instances().is_empty() || std::time::Instant::now() > deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let _ = (cancel_a.send(()), cancel_b.send(()));
+        let listed = a.get_all_instances();
+        assert_eq!(listed.len(), 1, "the reply refreshed the stale entry: {listed:?}");
+        assert_eq!(listed[0].hostname, "host-b");
     }
 }

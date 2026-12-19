@@ -413,6 +413,8 @@ pub struct LanDiscovery {
     monitored: bool,
     /// When this daemon was built, for the start-up grace in `health()`.
     started_at: std::time::Instant,
+    /// Directed-probe-on-miss and stale-crossing state (`udp_peers::ProbeState`).
+    probe_state: Arc<udp_peers::ProbeState>,
 }
 
 /// The mDNS *host record* (the A/AAAA name) this instance announces its addresses under: the instance label plus
@@ -606,6 +608,7 @@ impl LanDiscovery {
             announced_v4: announced_v4.clone(),
             monitored: monitor.is_some(),
             started_at: std::time::Instant::now(),
+            probe_state: Arc::new(udp_peers::ProbeState::default()),
         });
 
         if let Some(rx) = monitor {
@@ -1674,7 +1677,7 @@ impl LanDiscoveryController {
         // rule differs: a 2xx whose body has no `lan_public_key` means that
         // peer hosts the agent but hasn't minted a key, so we must keep
         // consuming the stream rather than stopping at the first 2xx.
-        self.pubkey_from_listed_or_quiet(&self.get_all_instances(), agent_id, http).await
+        self.pubkey_from_listed_or_quiet_with_probe_retry(agent_id, http).await
     }
 
     /// [`Self::find_agent_lan_pubkey`]'s fan-out over `peers`. A key is only
@@ -2523,6 +2526,7 @@ mod handle_event_tests {
             announced_v4: Arc::new(Mutex::new(BTreeSet::new())),
             monitored: true,
             started_at: std::time::Instant::now(),
+            probe_state: Arc::new(udp_peers::ProbeState::default()),
         }
     }
 

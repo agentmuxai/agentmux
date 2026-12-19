@@ -160,7 +160,7 @@
 115 crates/srv-core/src/backend/history/index.rs::search_candidates
 112 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::agent_names_refresh_loop
 201 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::handle_event
-176 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::start
+177 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::start
 141 crates/srv-core/src/backend/layout/mod.rs::validate_layout_invariants
 188 crates/srv-core/src/backend/layout_file.rs::PlanBuilder::view_meta
 127 crates/srv-core/src/backend/layout_file.rs::view_from_block
