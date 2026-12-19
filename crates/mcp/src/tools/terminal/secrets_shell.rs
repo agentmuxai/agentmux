@@ -75,7 +75,8 @@ fn secret_var_names(arguments: &Value) -> (Vec<String>, Vec<String>) {
 /// passes the expression through for PowerShell to read from the inherited
 /// environment, and `bash -c '...$NAME...'` likewise under a POSIX shell.
 /// Under a POSIX outer shell a `$env:NAME` reaches PowerShell intact only
-/// inside single quotes, so only those occurrences are exempt there.
+/// inside single quotes or when its dollar sign is escaped with an odd number
+/// of backslashes, so only those occurrences are exempt there.
 pub(super) fn unexpanded_forms(command: &str, names: &[String], shell: JobShell) -> Vec<String> {
     let (steps, quoted) = scan_quotes(command, shell);
     let mut forms: Vec<String> = Vec::new();
@@ -86,7 +87,7 @@ pub(super) fn unexpanded_forms(command: &str, names: &[String], shell: JobShell)
         };
         forms.extend(wrong.into_iter().filter(|f| {
             let at = occurrences(command, f);
-            !at.is_empty() && !at.iter().all(|&pos| child_expands_at(pos, f, shell, &steps, &quoted))
+            !at.is_empty() && !at.iter().all(|&pos| child_expands_at(pos, f, shell, &steps, &quoted, command))
         }));
     }
     forms.sort();
@@ -207,16 +208,39 @@ fn child_expands(form: &str, child: Option<&str>) -> bool {
     }
 }
 
+/// Whether the dollar sign at `at` is escaped for a POSIX outer shell by an
+/// odd number of immediately preceding backslashes.
+fn posix_escaped_dollar(command: &str, at: usize) -> bool {
+    let mut backslashes = 0;
+    let mut pos = at;
+    while pos > 0 && command.as_bytes()[pos - 1] == b'\\' {
+        backslashes += 1;
+        pos -= 1;
+    }
+    backslashes % 2 == 1
+}
+
 /// Whether the occurrence of `form` at byte `at` reaches the child shell of
-/// its own step still intact for it to expand. A `$env:NAME` under a POSIX
-/// outer shell reaches PowerShell intact only inside single quotes:
-/// unquoted or double-quoted, the outer shell expands `$env` first (to
-/// empty, typically) and PowerShell sees `:NAME`. Under cmd.exe nothing
-/// expands `$...`, so the outer shell's quoting does not matter there.
-fn child_expands_at(at: usize, form: &str, shell: JobShell, steps: &[(std::ops::Range<usize>, Option<String>)], quoted: &[(usize, usize)]) -> bool {
+/// its own step still intact for it to expand. A `$env:NAME` under a POSIX outer
+/// shell reaches PowerShell intact inside single quotes or when its dollar
+/// sign is escaped with an odd number of backslashes. Otherwise the outer
+/// shell expands `$env` first (to empty, typically) and PowerShell sees
+/// `:NAME`. Under cmd.exe nothing expands `$...`, so the outer shell's quoting
+/// does not matter there.
+fn child_expands_at(
+    at: usize,
+    form: &str,
+    shell: JobShell,
+    steps: &[(std::ops::Range<usize>, Option<String>)],
+    quoted: &[(usize, usize)],
+    command: &str,
+) -> bool {
     let child = steps.iter().find(|(range, _)| range.contains(&at)).and_then(|(_, child)| child.as_deref());
     child_expands(form, child)
-        && !(form.starts_with("$env:") && shell != JobShell::Cmd && !quoted.iter().any(|&(lo, hi)| lo <= at && at < hi))
+        && !(form.starts_with("$env:")
+            && shell != JobShell::Cmd
+            && !quoted.iter().any(|&(lo, hi)| lo <= at && at < hi)
+            && !posix_escaped_dollar(command, at))
 }
 
 /// What a `run` with secrets says about its shell: which shell ran the
