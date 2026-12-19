@@ -13,14 +13,22 @@ const registryLocal = vi.hoisted(() => ({ current: null as { agent_id: string; b
 const openPaneList = vi.hoisted(() => ({ current: [] as { agent_id: string; block_id: string; tab_id?: string; tab_name?: string; window_ids?: string[] }[] }));
 const epoch = vi.hoisted(() => ({ value: 0 }));
 const gate = vi.hoisted(() => ({ hold: null as null | Promise<void>, reached: null as null | (() => void) }));
+const metaGates = vi.hoisted(() => new Map<string, Promise<void>>());
+const metaReached = vi.hoisted(() => new Map<string, () => void>());
 
 vi.mock("@/app/store/global", () => ({
     MOS: {
         makeORef: (t: string, id: string) => `${t}:${id}`,
         getObjectValue: (oref: string) => blocks.get(oref.split(":")[1]),
         reloadMuxObject: async (oref: string) => {
-            if (failing.has(oref.split(":")[1])) throw new Error("no such block");
-            return blocks.get(oref.split(":")[1]);
+            const id = oref.split(":")[1];
+            if (failing.has(id)) throw new Error("no such block");
+            const hold = metaGates.get(id);
+            if (hold) {
+                metaReached.get(id)?.();
+                await hold;
+            }
+            return blocks.get(id);
         },
     },
     pushNotification: push,
@@ -53,6 +61,8 @@ beforeEach(() => {
     epoch.value = 0;
     gate.hold = null;
     gate.reached = null;
+    metaGates.clear();
+    metaReached.clear();
     reveal.mockReset();
     tell.mockReset();
     openAgent.mockReset();
@@ -145,6 +155,30 @@ describe("goToAttention", () => {
         expect(reveal).toHaveBeenCalledTimes(1);
         expect(reveal).toHaveBeenLastCalledWith("gone", { source: "attention", quiet: true });
         expect(openAgent).not.toHaveBeenCalled();
+    });
+
+    it("lets the newer attention click win when two metadata loads finish out of order", async () => {
+        reveal.mockResolvedValue({ ok: true });
+        let releaseA!: () => void;
+        let releaseB!: () => void;
+        let reachedA!: () => void;
+        let reachedB!: () => void;
+        metaGates.set("a", new Promise<void>((resolve) => (releaseA = resolve)));
+        metaGates.set("b", new Promise<void>((resolve) => (releaseB = resolve)));
+        const reachedAPromise = new Promise<void>((resolve) => (reachedA = resolve));
+        const reachedBPromise = new Promise<void>((resolve) => (reachedB = resolve));
+        metaReached.set("a", reachedA);
+        metaReached.set("b", reachedB);
+        const clickA = goToAttention({ blockId: "a", name: "A", agentId: "agent-a" });
+        const clickB = goToAttention({ blockId: "b", name: "B", agentId: "agent-b" });
+        await Promise.all([reachedAPromise, reachedBPromise]);
+        releaseA();
+        await Promise.resolve();
+        expect(reveal).not.toHaveBeenCalled();
+        releaseB();
+        await Promise.all([clickA, clickB]);
+        expect(reveal).toHaveBeenCalledTimes(1);
+        expect(reveal).toHaveBeenCalledWith("b", { source: "attention", quiet: true });
     });
 
     it("labels a parked agent from what this window already has, and only when the click would open it", () => {
