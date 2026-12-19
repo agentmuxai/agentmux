@@ -173,7 +173,7 @@ mod tests {
     fn preflight_uses_startup_context_for_the_first_prompt() {
         let estimate = preflight_estimate(&table(), "vertex-test", 25, 100, None).unwrap();
         assert_eq!((estimate.input_tokens, estimate.output_tokens), (125, 100));
-        assert_eq!(estimate.estimated_usd, 0.000325);
+        assert!((estimate.estimated_usd - 0.000325).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -193,11 +193,11 @@ mod tests {
         let estimate = preflight_estimate(&table(), "vertex-test", 25, 100, None).unwrap();
         let reservation = ledger.reserve("project-a", "2026-12", estimate, 0.001).unwrap();
         assert!(ledger.reserve("project-a", "2026-12", estimate, 0.001).is_err());
-        assert_eq!(ledger.entry("project-a", "2026-12").unwrap().active_usd, 0.000325);
+        assert!((ledger.entry("project-a", "2026-12").unwrap().active_usd - 0.000325).abs() < f64::EPSILON);
         assert!(ledger.settle(reservation.id, Some((125, 50)), &table(), "vertex-test"));
         let entry = ledger.entry("project-a", "2026-12").unwrap();
         assert_eq!(entry.active_usd, 0.0);
-        assert_eq!(entry.settled_usd, 0.000225);
+        assert!((entry.settled_usd - 0.000225).abs() < f64::EPSILON);
     }
 
     #[test]
