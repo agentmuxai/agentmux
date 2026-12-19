@@ -295,7 +295,7 @@ fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Resu
     let first_prompt = reading.as_ref().is_none_or(|r| r.calls_since_compaction == 0);
     let prompt_tokens = prompt.len().saturating_add(3) as u64 / 4;
     crate::backend::agy_vertex::spend::reserve_prompt(
-        &vertex.account().project_id,
+        vertex.billing_project(),
         model,
         prompt_tokens,
         context_tokens,
