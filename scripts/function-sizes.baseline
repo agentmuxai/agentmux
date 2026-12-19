@@ -331,7 +331,7 @@
 103 frontend/app/view/warden-jobs/job-dry-run.tsx::JobDryRun
 129 frontend/app/view/warden-jobs/warden-jobs-manager.tsx::WardenJobsManager
 107 frontend/app/window/pane-media-capture-indicator.tsx::PaneMediaCaptureIndicator
-102 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
+101 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive
 117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
 461 frontend/app/workspace/workspace.tsx::WorkspaceElem
