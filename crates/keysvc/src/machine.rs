@@ -128,6 +128,20 @@ pub fn folder_is_locked_down(dir: &Path) -> bool {
     dacl_text(dir).is_some_and(|sddl| crate::acl::is_locked_down(&sddl))
 }
 
+/// Whether an image is below a per-machine AgentMux install root whose ACL prevents standard-user writes.
+pub fn image_is_in_machine_install(image: &str) -> bool {
+    let folder = crate::paths::folder_of(image).map(Path::new);
+    let Some(folder) = folder else { return false };
+    let roots = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"];
+    roots.iter().any(|name| {
+        let Some(root) = std::env::var_os(name) else { return false };
+        let install = PathBuf::from(root).join("AgentMux");
+        let Some(install) = install.to_str() else { return false };
+        crate::paths::is_under(image, install)
+            && dacl_text(folder).is_some_and(|sddl| crate::acl::standard_users_cannot_write(&sddl))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +161,12 @@ mod tests {
         assert_ne!(wrapped, b"the key");
         assert_eq!(ServiceDpapi.unwrap(a, &wrapped).unwrap(), b"the key");
         assert!(ServiceDpapi.unwrap(b, &wrapped).is_err());
+    }
+
+    #[test]
+    fn a_user_writable_folder_is_not_a_machine_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("AgentMux").join("agentmux.exe");
+        assert!(!image_is_in_machine_install(image.to_str().unwrap()));
     }
 }
