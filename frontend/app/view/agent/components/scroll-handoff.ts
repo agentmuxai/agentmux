@@ -123,8 +123,8 @@ export function nextSkid(prev: WheelSkid, input: SkidInput): { state: WheelSkid;
     if (input.limit <= 0 || !holds) return { state: { ...base, phase: "armed", absorbed: 0 }, action: { kind: "forward", deltaY: input.deltaY } };
 
     // Turning the wheel round starts the hold over.
-    const phase = prev.dir === input.dir ? prev.phase : "armed";
-    const already = phase === "skidding" ? prev.absorbed : 0;
+    const phase = sameBox && prev.dir === input.dir ? prev.phase : "armed";
+    const already = sameBox && phase === "skidding" ? prev.absorbed : 0;
     if (phase === "spent") return { state: { ...base, phase, absorbed: already }, action: { kind: "forward", deltaY: input.deltaY } };
 
     if (input.notches !== null) {

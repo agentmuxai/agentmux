@@ -680,6 +680,15 @@ describe("nextSkid", () => {
         expect(s.scrolled).toBe(false);
     });
 
+    it("a new gesture over another box starts a fresh skid phase", () => {
+        scrollToEdge();
+        for (let i = 0; i <= N; i++) step();
+        expect(s.phase).toBe("spent");
+        expect(step({ box: other, timeStamp: 5000 })).toEqual({ kind: "absorb" });
+        for (let i = 1; i < N; i++) expect(step({ box: other })).toEqual({ kind: "absorb" });
+        expect(step({ box: other })).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
     it("turning the wheel round in a box it scrolled skids again at the other edge", () => {
         scrollToEdge();
         for (let i = 0; i <= N; i++) step();
