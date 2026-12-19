@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! One approval for one test payment. A checkout is two clicks: the site's own "Pay" button, then Pay in Stripe's card
-//! frame (or on Stripe's page). Both ask, because a payment always asks, and the person answered the same question twice.
+//! frame on that same page. Both ask, because a payment always asks, and the person answered the same question twice.
 //!
 //! When the person approves a click that pays, the pane keeps that, bound to that page, for a few minutes. The next click that pays *inside
-//! Stripe's own page or frame in test mode* (the host judged it from the address the browser reports, `common::stripe_test_mode`)
-//! on that page goes through on that approval, once: no real money moves there, and the person has just said yes to this payment. A click
+//! Stripe's own frame in test mode* (the host judged it from the address the browser reports, `common::stripe_test_mode`)
+//! on that same page goes through on that approval, once: no real money moves there, and the person has just said yes to this payment.
+//! A click on a different page, including Stripe's own hosted checkout page, asks again, and that attempt uses the approval up. A click
 //! that pays anywhere else, on a live Stripe page, or with no approval before it, asks as ever; one in test mode with no approval
 //! before it asks once and its card says "Test payment, no real money" (the banner reads `test_payment`).
 
