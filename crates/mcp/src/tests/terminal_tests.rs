@@ -524,6 +524,21 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         ["$API_KEY".to_string()]
     );
     assert!(unexpanded_forms("make && pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
+    // A child shell exempts only its own step: placeholders in other steps run
+    // under the outer shell, which never hands them to that child.
+    assert_eq!(
+        unexpanded_forms("bash -c \"echo ready\" && deploy $API_KEY", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    assert_eq!(
+        unexpanded_forms("deploy $API_KEY && bash -c \"echo $API_KEY\"", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    assert!(unexpanded_forms("deploy stamped && bash -c \"echo $API_KEY\"", &names, JobShell::Cmd).is_empty());
+    // A separator inside the child shell's own quoted script does not end its step.
+    assert!(unexpanded_forms("bash -c \"cd app && deploy $API_KEY\"", &names, JobShell::Cmd).is_empty());
+    assert!(unexpanded_forms("pwsh -Command \"Get-Date; Write-Host $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
+    assert!(unexpanded_forms("pwsh -Command 'cd app; deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
     // ...but the child only rescues its own forms: pwsh does not read a bare $NAME from the environment.
     assert_eq!(
         unexpanded_forms("pwsh -Command \"deploy $API_KEY\"", &names, JobShell::Cmd),
