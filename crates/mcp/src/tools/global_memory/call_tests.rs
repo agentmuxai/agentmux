@@ -33,6 +33,22 @@ fn cases() -> Vec<Case> {
         ),
         c(
             "GlobalMemoryList",
+            json!({ "limit": 5.0 }),
+            json!({ "entries": [{ "id": "e1" }] }),
+            "/api/v1/agent/globalmemory/list?limit=5",
+            json!({}),
+            &["\"id\": \"e1\""],
+        ),
+        c(
+            "GlobalMemoryList",
+            json!({ "limit": -1.0 }),
+            json!({ "entries": [{ "id": "e1" }] }),
+            "/api/v1/agent/globalmemory/list",
+            json!({}),
+            &["\"id\": \"e1\""],
+        ),
+        c(
+            "GlobalMemoryList",
             json!({}),
             json!({ "entries": many }),
             "/api/v1/agent/globalmemory/list",
