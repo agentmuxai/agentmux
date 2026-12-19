@@ -93,7 +93,8 @@ fn read_image(process: &Owned, path: &str, caller: &mut Caller) {
     let Some(mapped) = image_path(process) else { return };
     let mapped_file = open_image(&mapped);
     let Some(mapped_file) = Owned::valid(mapped_file) else { return };
-    if !same_file(&file, &mapped_file) {
+    let Some(mapped_again) = image_path(process) else { return };
+    if !image_binding_matches(same_file(&file, &mapped_file), mapped == mapped_again) {
         return;
     }
     if let Some(signer) = authenticode::signer(path, file.0) {
@@ -135,6 +136,10 @@ fn same_file(left: &Owned, right: &Owned) -> bool {
     }
 }
 
+fn image_binding_matches(file_ids_match: bool, mapped_paths_match: bool) -> bool {
+    file_ids_match && mapped_paths_match
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,4 +160,11 @@ mod tests {
         assert!(nobody.image_name.is_empty() && nobody.debugger_attached && !nobody.signature_valid);
     }
 
+    #[test]
+    fn an_image_binding_requires_matching_file_and_path() {
+        assert!(image_binding_matches(true, true));
+        assert!(!image_binding_matches(true, false));
+        assert!(!image_binding_matches(false, true));
+        assert!(!image_binding_matches(false, false));
+    }
 }
