@@ -33,11 +33,6 @@ pub struct Inspected {
     pub process: Option<Owned>,
 }
 
-/// The facts about process `pid`, which asked on behalf of a user whose interactive session is `user_session`.
-pub fn facts(pid: u32, user_session: u32) -> Caller {
-    inspect(pid, user_session).caller
-}
-
 pub fn inspect(pid: u32, user_session: u32) -> Inspected {
     let mut caller = Caller {
         image_name: String::new(),
@@ -106,7 +101,7 @@ mod tests {
 
     #[test]
     fn this_process_is_read_and_still_refused() {
-        let me = facts(std::process::id(), 0);
+        let me = inspect(std::process::id(), 0).caller;
         assert!(me.image_name.to_ascii_lowercase().ends_with(".exe"), "{}", me.image_name);
         assert!(!me.same_session, "no session is the user's session 0");
         let rules = Rules { publisher: "AgentMux Corp".into(), product: "AgentMux".into(), floor: Version([0, 0, 0, 0]) };
@@ -115,7 +110,7 @@ mod tests {
 
     #[test]
     fn a_process_that_cannot_be_opened_is_refused() {
-        let nobody = facts(u32::MAX - 3, 1);
+        let nobody = inspect(u32::MAX - 3, 1).caller;
         assert!(nobody.image_name.is_empty() && nobody.debugger_attached && !nobody.signature_valid);
     }
 }

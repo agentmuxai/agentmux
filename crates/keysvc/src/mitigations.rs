@@ -7,7 +7,7 @@ use crate::handle::Owned;
 use agentmux_common::keysvc::policy::Protections;
 use windows_sys::Win32::System::Threading::{GetProcessMitigationPolicy, IsWow64Process};
 
-// The policy kinds (PROCESS_MITIGATION_POLICY) and the size in bytes of each one's record.
+// The policy kinds (PROCESS_MITIGATION_POLICY) used by the service.
 const DEP: i32 = 0;
 const ASLR: i32 = 1;
 const DYNAMIC_CODE: i32 = 2;
