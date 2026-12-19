@@ -688,6 +688,27 @@ fn a_new_claim_after_expiry_ends_the_last_holders_right_to_finish() {
 }
 
 #[test]
+fn a_lease_expired_task_submitted_by_its_last_holder_keeps_that_holder_for_review() {
+    let (s, _d) = store();
+    let mut once = item("w", 1_000);
+    once.max_attempts = 1;
+    s.work_queue_enqueue(&once).unwrap();
+    let first = s.work_queue_claim(&claim_filter("mirin", "uid-m"), 1_000, 1_000).unwrap().unwrap();
+    s.work_queue_reap(2_000).unwrap();
+    assert_eq!(s.work_queue_get("w").unwrap().unwrap().state, work_state::FAILED);
+
+    assert!(s.work_submit("w", "mirin", "uid-m", first.attempts, "PR #1", 3_000).unwrap().is_some());
+    let review = s.work_queue_get("w").unwrap().unwrap();
+    assert_eq!(
+        (review.state.as_str(), review.claimed_by.as_str(), review.claimed_by_uid.as_str()),
+        (work_state::REVIEW, "mirin", "uid-m"),
+        "a review task keeps the submitting holder for a send-back"
+    );
+    assert!(s.work_send_back("w", 4_000, 60_000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("w").unwrap().unwrap().claimed_by, "mirin");
+}
+
+#[test]
 fn a_lease_expired_review_task_can_be_completed_or_reclaimed_by_its_last_holder() {
     let (s, _d) = store();
     claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/7");

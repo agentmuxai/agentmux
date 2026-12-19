@@ -1148,6 +1148,8 @@ impl Store {
                 format!(
                     "UPDATE db_work_queue
                         SET state = '{r}', result = ?4, claim_expires = NULL,
+                            claimed_by = CASE WHEN claimed_by = '' THEN ?2 ELSE claimed_by END,
+                            claimed_by_uid = CASE WHEN claimed_by_uid = '' THEN ?6 ELSE claimed_by_uid END,
                             expired_holder = '', expired_holder_uid = '', updated_at = ?5
                       WHERE id = ?1 AND attempts = ?3
                         AND (({holder} AND state IN ('{c}', '{b}'))
