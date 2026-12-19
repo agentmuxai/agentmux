@@ -178,13 +178,12 @@ fn request_mode(req: &Request<Body>) -> super::dispatch_guard::Mode {
 }
 
 async fn admit_external_service_call(req: Request<Body>, next: Next, host: AuthHost) -> Response {
-    let Some(header) = req.headers().get(super::external_host::SERVICE_CALL_HEADER) else {
-        let mut req = req;
-        req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
-        req.extensions_mut().insert(super::window_credential::Credential::Instance);
-        return next.run(req).await;
-    };
-    let Ok(header) = header.to_str() else {
+    let Some(header) = req
+        .headers()
+        .get(super::external_host::SERVICE_CALL_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+    else {
         let mut req = req;
         req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
         req.extensions_mut().insert(super::window_credential::Credential::Instance);
@@ -203,7 +202,7 @@ async fn admit_external_service_call(req: Request<Body>, next: Next, host: AuthH
         }
     };
     let target = parts.uri.path_and_query().map_or_else(|| parts.uri.path().to_string(), |value| value.as_str().to_string());
-    let valid = host.as_ref().check_service_call(header, parts.method.as_str(), &target, &bytes, agentmux_common::time::now_secs_u64()).is_ok();
+    let valid = host.as_ref().check_service_call(&header, parts.method.as_str(), &target, &bytes, agentmux_common::time::now_secs_u64()).is_ok();
     parts.extensions.insert(ReactiveAuthVia::FullAuthKey);
     parts.extensions.insert(if valid {
         super::window_credential::Credential::Window

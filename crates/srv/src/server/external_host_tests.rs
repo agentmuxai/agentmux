@@ -155,16 +155,16 @@ async fn the_external_service_router_requires_and_validates_a_host_proof() {
     let body = br#"{"service":"client","method":"GetClientData"}"#;
     let now = agentmux_common::time::now_secs_u64();
 
-    let host = Arc::new(host());
-    let (_, refused) = service_response(host.clone(), Some("test-secret-key"), None, body).await;
+    let registered_host = Arc::new(host());
+    let (_, refused) = service_response(registered_host.clone(), Some("test-secret-key"), None, body).await;
     assert!(refused["error"].as_str().unwrap_or("").starts_with("FORBIDDEN"), "{refused}");
 
     let valid = service_header(&key, WORKSPACE, now, "11111111111111111111111111111111", "POST", "/agentmux/service", body);
-    let (status, accepted) = service_response(host.clone(), Some("test-secret-key"), Some(&valid), body).await;
+    let (status, accepted) = service_response(registered_host.clone(), Some("test-secret-key"), Some(&valid), body).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(accepted["success"], true, "{accepted}");
 
-    let replay = service_response(host.clone(), Some("test-secret-key"), Some(&valid), body).await.1;
+    let replay = service_response(registered_host.clone(), Some("test-secret-key"), Some(&valid), body).await.1;
     assert!(replay["error"].as_str().unwrap_or("").starts_with("FORBIDDEN"), "{replay}");
 
     let expired_host = Arc::new(host());
