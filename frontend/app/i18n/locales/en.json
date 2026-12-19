@@ -165,7 +165,7 @@
     "agentCreate.agyRoutes.google.name": "Sign in with a Google account",
     "agentCreate.agyRoutes.google.text": "starts agy's login flow and uses that account's provider quota or plan. When agy is already signed in, AgentMux uses that account first; choose Sign in with terminal only when you explicitly want a terminal flow.",
     "agentCreate.agyRoutes.key.name": "Use a Gemini API key",
-    "agentCreate.agyRoutes.key.text": "uses the AI Studio account's prepaid balance and limits. Configure it with GEMINI_API_KEY=vault:<...> in the agent's environment; it is separate from account sign-in and is never shown to the agent.",
+    "agentCreate.agyRoutes.key.text": "uses the AI Studio account's prepaid balance and limits. Configure it with a Vault-backed GEMINI_API_KEY in the agent's environment; it is separate from account sign-in and is never shown to the agent.",
     "agentCreate.agyRoutes.label": "Ways agy gets model access",
     "agentCreate.agyRoutes.note": "agy can use a Google account, a Vertex AI project, or a Gemini API key. Choose the mode whose quota and billing owner you understand. When its allowance runs out, requests stop until you change the mode, add allowance, or wait for the provider reset.",
     "agentCreate.duplicateName": "You already have an agent named {{name}}. Choose another name.",
