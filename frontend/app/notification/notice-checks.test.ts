@@ -112,10 +112,10 @@ describe("the Vault review", () => {
         expect(reviewSubjects(r).sort()).toEqual(["change:7", "change:8", "e1", "e2", "e3", "e4", "e5", "proposal:p1"]);
     });
 
-    it("is one notice that opens the review section, with the breakdown as its words", () => {
+    it("is one notice that opens the Vault, with the breakdown as its words", () => {
         const f = vaultReviewFinding(review({ expired: group(["e1", "e2"]), refused: group(["e3"]) }));
         expect(f?.key).toBe("vault-review");
-        expect(f?.action).toEqual({ kind: "open-vault", section: "review" });
+        expect(f?.action).toEqual({ kind: "open-vault" });
         expect(f?.subjects).toEqual(["e1", "e2", "e3"]);
         expect(f?.breakdown?.find((p) => p.key.endsWith("expired"))?.subjects).toEqual(["e1", "e2"]);
         expect(f?.snooze).toEqual(["1d", "1w", "version"]);

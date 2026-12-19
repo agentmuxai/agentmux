@@ -130,7 +130,7 @@ export function vaultReviewFinding(r: VaultReview): Finding | null {
         messageKey: "notices.vaultReview.message",
         params: {},
         breakdown: reviewParts(r),
-        action: { kind: "open-vault", section: "review" },
+        action: { kind: "open-vault" },
         snooze: ["1d", "1w", "version"],
     };
 }

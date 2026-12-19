@@ -198,10 +198,6 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                 {
                                     id: "activity",
                                     labelKey: "deeplinks.places.vault.activity"
-                                },
-                                {
-                                    id: "review",
-                                    labelKey: "deeplinks.places.vault.review"
                                 }
                             ]
                         }
