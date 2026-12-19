@@ -666,21 +666,9 @@ impl AcpController {
                         // Atomic read-and-write (as persistent/input.rs's guard), and before the stdin enqueue: a fast
                         // agent can have the reader publish its `stopReason` before this thread would reach the mark (#2338).
                         self.health_monitor.mark_turn_active_returning_was_active();
-                        if inner.agy_vertex.is_some() {
-                            let prompt = inner.peek_joined_with_queue(&message);
-                            let reservation = match reserve_vertex_prompt(&inner, &self.block_id, &prompt) {
-                                Ok(Some(reservation)) => reservation,
-                                Ok(None) => unreachable!("Vertex state disappeared while reserving prompt"),
-                                Err(error) => {
-                                    inner.queue(message);
-                                    drop(inner);
-                                    self.outstanding_prompt_ids.lock().unwrap().remove(&prompt_id);
-                                    self.health_monitor.set_active_turn(false);
-                                    self.publish_status();
-                                    return Err(error);
-                                }
-                            };
-                            inner.vertex_reservations.insert(prompt_id, reservation);
+                        let prompt = inner.peek_joined_with_queue(&message);
+                        if let Err(error) = self.reserve_prompt(&mut inner, prompt_id, &prompt) {
+                            return self.reject_prompt(inner, prompt_id, message, error);
                         }
                         // What waited for a turn that has since ended goes ahead of this message in one prompt.
                         // `/compact` goes alone, as a command.
@@ -704,27 +692,7 @@ impl AcpController {
                     }
                 }
             };
-            let req = serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": prompt_id,
-                "method": "session/prompt",
-                "params": prompt_params(&session_id, &message),
-            }).to_string();
-            // Publish the turn_active flip, mirroring persistent/queue.rs's
-            // send_message and persistent/input.rs's send_user_message
-            // (which both call self.publish_status() right after the same
-            // atomic turn-active mark). Without this,
-            // wasTurnActive === false left over from an EARLIER turn's
-            // end-of-turn publish (or the initial spawn publish) is
-            // indistinguishable from genuine current idleness — a `/login`
-            // that defers a controller refresh during THIS turn, followed
-            // by a premature frontend Done transition, would see
-            // isBackendTurnConfirmedIdle() read true from that stale
-            // signal and force-restart the controller, killing the
-            // actually-active turn (#2338).
-            self.publish_status();
-
-            self.write_prompt(prompt_id, req, message)?;
+            self.send_prompt(&session_id, prompt_id, message)?;
         }
 
         if let Some(sig) = input.sig_name {
@@ -760,6 +728,40 @@ impl AcpController {
         outstanding.clear();
         tracker.restart_pass_clock();
         true
+    }
+
+    fn reserve_prompt(&self, inner: &mut AcpInner, prompt_id: u64, prompt: &str) -> Result<(), String> {
+        let Some(reservation) = reserve_vertex_prompt(inner, &self.block_id, prompt)? else {
+            return Ok(());
+        };
+        inner.vertex_reservations.insert(prompt_id, reservation);
+        Ok(())
+    }
+
+    fn reject_prompt(
+        &self,
+        mut inner: std::sync::MutexGuard<'_, AcpInner>,
+        prompt_id: u64,
+        message: String,
+        error: String,
+    ) -> Result<SendOutcome, String> {
+        inner.queue(message);
+        drop(inner);
+        self.outstanding_prompt_ids.lock().unwrap().remove(&prompt_id);
+        self.health_monitor.set_active_turn(false);
+        self.publish_status();
+        Err(error)
+    }
+
+    fn send_prompt(&self, session_id: &str, prompt_id: u64, message: String) -> Result<(), String> {
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": prompt_id,
+            "method": "session/prompt",
+            "params": prompt_params(session_id, &message),
+        }).to_string();
+        self.publish_status();
+        self.write_prompt(prompt_id, req, message)
     }
 
     /// The `/compact` written as prompt `prompt_id` is the one a compaction in progress waits for.
