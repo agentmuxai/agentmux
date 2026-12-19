@@ -132,4 +132,12 @@ fn a_full_outbox_still_takes_a_message_that_already_has_its_entry() {
     assert!(!room_for(Some(&store), "msg-new-0001"), "full, and no entry yet: refused");
     assert!(room_for(Some(&store), "msg-fill-0"), "tried on another candidate: the entry it already has is reused");
     assert!(room_for(None, "msg-new-0001"), "no store attached: nothing is kept, so nothing refuses");
+    // The same row ended (kept for asking, no longer live): it no longer counts as an entry the message already has, and
+    // ending it frees its slot, which a new message takes. With the outbox full again, the ended row's message is refused
+    // while a still-live row's message keeps its entry.
+    store.jekt_outbox_put("msg-fill-0", None, Some(T0 + 1), "{}", T0 + 1).unwrap();
+    assert!(room_for(Some(&store), "msg-new-0001"), "the ended row's slot is free again");
+    store.jekt_outbox_put("msg-new-0001", Some(T0), None, "{}", T0 + 2).unwrap();
+    assert!(!room_for(Some(&store), "msg-fill-0"), "an ended row is not a live entry to reuse");
+    assert!(room_for(Some(&store), "msg-new-0001"), "the new live entry is reused");
 }

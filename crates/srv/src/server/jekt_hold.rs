@@ -312,6 +312,13 @@ pub(super) fn local_time_label(ms: u64) -> Option<String> {
     Some(t.with_timezone(&chrono::Local).format("%a %-I:%M %p").to_string())
 }
 
+/// The held message is kept: its replay pass is done, the sender is told it was accepted, and the hold is counted.
+fn accept_held(replay: &mut replay::Reservation, req: &InjectionRequest, kept_held: bool) {
+    replay.delivered();
+    tell_sender_accepted(req, kept_held);
+    crate::backend::agent_resolve::record_uid_fallback("jekt.held");
+}
+
 /// [`hold_for_absent_target`], with the reset time of a usage limit for the
 /// answer (`held_until_ms`).
 async fn hold_with_reason(
@@ -363,8 +370,7 @@ async fn hold_with_reason(
     let target = &req.target_agent;
     match outcome {
         Ok(kept @ (HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => {
-            replay.delivered(); tell_sender_accepted(req, kept == HoldOutcome::Held);
-            crate::backend::agent_resolve::record_uid_fallback("jekt.held");
+            accept_held(replay, req, kept == HoldOutcome::Held);
             let start = match reason { HoldReason::NotRunning => super::jekt_start::start_for_held(state, req, &target_uid), HoldReason::Starting => super::jekt_start::HeldStart::Starting, _ => super::jekt_start::HeldStart::No };
             let error = match reason {
                 HoldReason::NotRunning | HoldReason::Starting => start.not_running_text(target),

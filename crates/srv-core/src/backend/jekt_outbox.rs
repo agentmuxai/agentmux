@@ -88,20 +88,16 @@ pub fn end_at(entry: &SenderEntry) -> i64 {
     }
 }
 
-/// Whether there is room for one more live entry.
-pub fn has_room() -> bool {
-    STORE.get().is_none_or(|store| store.jekt_outbox_live().is_ok_and(|n| n < MAX_LIVE))
-}
-
-/// Whether `msg` may be sent now: the outbox has room, or `msg` already has its entry there. A message tried on a second
+/// Whether `msg` may be sent now: the outbox has room, or `msg` already has its live entry there. A message tried on a second
 /// candidate (the first answered stale, silent, or inconclusive) reuses the entry the first candidate registered, even when
 /// that entry took the last slot: refusing it `outbox_full` there would end its resends for want of room it already occupies.
+/// An ended row still kept for asking does not count: reusing it would register the message live again past the limit.
 pub fn may_send(msg: &str) -> bool {
     room_for(STORE.get().map(|store| &**store), msg)
 }
 
 fn room_for(store: Option<&Store>, msg: &str) -> bool {
-    store.is_none_or(|s| s.jekt_outbox_live().is_ok_and(|n| n < MAX_LIVE) || s.jekt_outbox_get(msg).is_ok_and(|r| r.is_some()))
+    store.is_none_or(|s| s.jekt_outbox_live().is_ok_and(|n| n < MAX_LIVE) || s.jekt_outbox_has_live(msg).is_ok_and(|live| live))
 }
 
 /// A message was sent (its first attempt is `wire_text`, the envelope text) and is kept: it will be sent again by the schedule when
