@@ -85,7 +85,6 @@ const TitleBarContextMenu = (props: TitleBarContextMenuProps): JSX.Element => {
             },
         });
 
-
         // A grouped child not currently individually pinned (e.g.
         // Messengers' Discord/Slack/etc.) is excluded here the same way
         // it's excluded from the bar's own pinned/More lists — only
