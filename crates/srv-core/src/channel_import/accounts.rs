@@ -104,7 +104,10 @@ fn copy_one(plan: &Plan, secrets: &dyn Secrets, keys: &mut Keys, opts: &Options,
             } else {
                 None
             };
-            let message = cleanup.map_or(e, |cleanup| format!("{e}; removing its copied key also failed: {cleanup}"));
+            let message = match cleanup {
+                Some(cleanup) => format!("{e}; removing its copied key also failed: {cleanup}"),
+                None => e,
+            };
             report.connections_unreadable.push(format!("{label} ({message})"));
         }
     }
