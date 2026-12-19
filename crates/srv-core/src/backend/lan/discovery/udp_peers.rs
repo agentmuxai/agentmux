@@ -1176,6 +1176,13 @@ mod tests {
             .write()
             .insert("agentmux-host-b-55002._agentmux._tcp.local.".to_string(), stale);
         assert!(a.get_all_instances().is_empty(), "stale: not listed");
+        // The spawned loop stores its socket when it first runs; wait for that
+        // before probing, or the probe finds no socket yet.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while a.probe_state.socket.lock().is_none() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(a.probe_state.socket.lock().is_some());
 
         assert!(a.directed_probe("127.0.0.1", addr_b.port()).await, "first probe sent");
         assert!(!a.directed_probe("127.0.0.1", addr_b.port()).await, "rate-limited");
