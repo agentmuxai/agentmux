@@ -72,7 +72,8 @@ export function briefStatus(brief: { changed_at: number | null; served: boolean;
         const text = brief.why_not.trim();
         if (text) {
             const sentence = text.charAt(0).toLocaleUpperCase() + text.slice(1);
-            parts.push(/[.!?]["')\]]?$/.test(sentence) ? sentence : `${sentence}.`);
+            const ended = sentence.endsWith(".") || sentence.endsWith("!") || sentence.endsWith("?");
+            parts.push(ended ? sentence : `${sentence}.`);
         }
     }
     return parts.length ? parts.join(" ") : null;
