@@ -108,7 +108,7 @@ fn occurrences(command: &str, form: &str) -> Vec<usize> {
     command
         .match_indices(form)
         .filter(|(at, _)| {
-            let left_ok = !(form.starts_with('$') && at > 0 && command.as_bytes()[at - 1] == b'$');
+            let left_ok = !(form.starts_with('$') && *at > 0 && command.as_bytes()[at - 1] == b'$');
             let right_ok = !bare || command[at + form.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
             left_ok && right_ok
         })
