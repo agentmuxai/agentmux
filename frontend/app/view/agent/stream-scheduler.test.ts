@@ -235,8 +235,23 @@ describe("stream scheduler", () => {
             clock += 33; // ~30 fps under load
         }
         expect(maxPerFrame).toBeLessThanOrEqual(MAX_PANES_PER_FRAME_WHILE_INTERACTING);
-        expect(maxGap).toBeGreaterThan(0);
+        expect(maxGap).toBeLessThanOrEqual(Math.ceil(STARVATION_MS / 33) + Math.ceil(panes.length / 2));
         expect(new Set(lastServed.keys()).size).toBe(panes.length);
+    });
+
+    it("serves a starved background pane after an over-budget priority flush", () => {
+        const order: string[] = [];
+        requestStreamFlush("focused", () => {
+            order.push("focused");
+            clock += FRAME_BUDGET_MS + 1;
+            requestStreamFlush("focused", () => order.push("focused"), () => "full");
+        }, () => "full");
+        requestStreamFlush("background", () => order.push("background"), () => "background");
+        frame();
+        expect(order).toEqual(["focused"]);
+        clock += MAX_WAIT_MS;
+        frame();
+        expect(order).toEqual(["focused", "focused", "background"]);
     });
 
     it("interaction mode ends INPUT_WINDOW_MS after the last input", () => {

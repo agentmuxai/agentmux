@@ -54,7 +54,7 @@ export type FlushRate = "full" | "background" | "hidden";
 
 /** A user input within this long means "the user is interacting now". */
 export const INPUT_WINDOW_MS = 150;
-/** Retained as a named policy limit for callers and lab reporting. */
+/** Maximum time input may defer a pending flush before it is allowed through. */
 export const STARVATION_MS = 100;
 /** Legacy diagnostic cap: the focused pane is still guaranteed one slot per frame. */
 export const MAX_PANES_PER_FRAME_WHILE_INTERACTING = 1;
@@ -395,6 +395,7 @@ function runFrame(): void {
     let ran = 0;
     let hiddenRan = 0;
     let unscopedRan = false;
+    let starvedRan = false;
     for (const d of priorityDue) {
         if (d.rate === "hidden" && hiddenRan >= 1) continue;
         runOne(d.id, d.req);
@@ -406,11 +407,13 @@ function runFrame(): void {
         // one-pane behavior; production stream queues always provide a rate.
         if (d.req.rate === undefined && unscopedRan) break;
         const starved = t - d.req.requestedAt >= STARVATION_MS;
-        if ((inputIsPending() && !(ran === 0 && starved)) || now() - t >= FRAME_BUDGET_MS) break;
+        if (inputIsPending() && !starved) break;
+        if (now() - t >= FRAME_BUDGET_MS && (!starved || starvedRan)) break;
         if (d.rate === "hidden" && hiddenRan >= 1) continue;
         runOne(d.id, d.req);
         ran++;
         unscopedRan ||= d.req.rate === undefined;
+        starvedRan ||= starved;
         if (d.rate === "hidden") hiddenRan++;
     }
     if (ran > 0) {
