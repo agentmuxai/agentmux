@@ -69,6 +69,7 @@ pub fn at_launch(
     let (folder, file) = write_credentials_file(&running, block_id).map_err(|why| not_started(&why))?;
     running.remove_on_drop(folder);
     point_env(env, &project, &file);
+    running.set_billing_project(effective_project(env, &project));
     tracing::info!(block_id, account = %email, "agy: Vertex tokens are served to this agent from a Vault service account key");
     Ok(Some(running))
 }
@@ -191,6 +192,16 @@ fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
 
 /// Points the launch at the agent's credentials file, and at Vertex in the account's project (the lines of a hand-chosen route are
 /// kept as the person wrote them).
+/// The project a launch's Vertex spend is billed to, read from the env `point_env` left: the quota
+/// project when the person set one (where Google bills), else the cloud project, else the service
+/// account's own. A blank value names nothing and falls through. Read after `point_env`, which fills
+/// both names from the account's project when the person set neither — so the account's project is
+/// the answer then, exactly as before.
+fn effective_project(env: &HashMap<String, String>, account_project: &str) -> String {
+    let named = |name: &str| env.get(name).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
+    named("GOOGLE_CLOUD_QUOTA_PROJECT").or_else(|| named("GOOGLE_CLOUD_PROJECT")).unwrap_or_else(|| account_project.to_string())
+}
+
 fn point_env(env: &mut HashMap<String, String>, project: &str, credentials: &std::path::Path) {
     // The file ahead of the person's own: Google's libraries read `GOOGLE_APPLICATION_CREDENTIALS` first, then the file `gcloud auth
     // application-default login` left in the person's own folder, then a metadata server. Naming the agent's file here is what
@@ -273,6 +284,25 @@ mod tests {
         running.remove_on_drop(folder.clone());
         drop(running);
         assert!(!path.exists() && !folder.exists(), "the launch's folder goes with it");
+    }
+
+    #[test]
+    fn spend_is_billed_to_the_project_the_launch_env_names() {
+        let file = std::path::Path::new("/agy/credentials.json");
+        // No override: point_env fills both names from the account's project, and that is the billing project.
+        let mut bare = HashMap::new();
+        point_env(&mut bare, "acct-proj", file);
+        assert_eq!(effective_project(&bare, "acct-proj"), "acct-proj");
+        // The person's lines are kept by point_env, and spend follows them: quota project first, then cloud project.
+        let mut quota = env_of(&[("GOOGLE_CLOUD_PROJECT", "proj-x"), ("GOOGLE_CLOUD_QUOTA_PROJECT", "quota-proj")]);
+        point_env(&mut quota, "acct-proj", file);
+        assert_eq!(effective_project(&quota, "acct-proj"), "quota-proj", "where Google bills");
+        let mut cloud = env_of(&[("GOOGLE_CLOUD_PROJECT", "proj-x")]);
+        point_env(&mut cloud, "acct-proj", file);
+        assert_eq!(effective_project(&cloud, "acct-proj"), "proj-x");
+        // A blank override names nothing and falls through.
+        let blank = env_of(&[("GOOGLE_CLOUD_QUOTA_PROJECT", " "), ("GOOGLE_CLOUD_PROJECT", "proj-x")]);
+        assert_eq!(effective_project(&blank, "acct-proj"), "proj-x");
     }
 
     #[test]

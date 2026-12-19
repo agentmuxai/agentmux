@@ -170,6 +170,10 @@ pub struct Running {
     /// Which launch this is, among all of this process's: the exit of an earlier harness ends only its own.
     id: u64,
     folders: Vec<std::path::PathBuf>,
+    /// The project this launch's spend is billed to, when the launch's environment overrode the service
+    /// account's own (`GOOGLE_CLOUD_QUOTA_PROJECT`, else `GOOGLE_CLOUD_PROJECT`): spend is counted there,
+    /// where Google bills it, not under the account's project. Set at launch, once the env is pointed.
+    billing_project: Option<String>,
 }
 
 /// The launches this process has made.
@@ -198,6 +202,17 @@ impl Running {
     /// Removes `folder`, and what is in it, when this ends.
     pub fn remove_on_drop(&mut self, folder: std::path::PathBuf) {
         self.folders.push(folder);
+    }
+
+    /// The project this launch's spend is billed to: the override the launch's environment carried, or
+    /// the service account's own project when it carried none.
+    pub fn billing_project(&self) -> &str {
+        self.billing_project.as_deref().filter(|p| !p.is_empty()).unwrap_or(&self.minter.account().project_id)
+    }
+
+    /// Sets the project this launch's spend is billed to (see [`Running::billing_project`]).
+    pub fn set_billing_project(&mut self, project: String) {
+        self.billing_project = Some(project);
     }
 }
 
@@ -230,7 +245,7 @@ pub fn start(minter: Arc<Minter>) -> Result<Running, String> {
             tracing::debug!(error = %e, "the Vertex token endpoint ended");
         }
     });
-    Ok(Running { minter, stop: Some(stop), addr, id: LAUNCHES.fetch_add(1, Ordering::SeqCst), folders: Vec::new() })
+    Ok(Running { minter, stop: Some(stop), addr, id: LAUNCHES.fetch_add(1, Ordering::SeqCst), folders: Vec::new(), billing_project: None })
 }
 
 fn reply(status: StatusCode, content_type: &'static str, body: impl Into<String>) -> Response {
