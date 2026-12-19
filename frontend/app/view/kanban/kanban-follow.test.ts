@@ -493,6 +493,42 @@ describe("the one follower of the board", () => {
         expect(keepUnchanged(prev, merged).tasks[0]).toBe(merged.tasks[0]);
     });
 
+    it("re-links a claimed task's holder by uid or name when the agent returns or gets a new block id", () => {
+        const prev = {
+            tasks: [
+                {
+                    id: "a", title: "Returned", state: "claimed", updated_at: 10, v: "v1",
+                    claimed_by: "a", claimed_by_uid: "u1", holder: null, holder_unavailable: null, card: { num: 1 },
+                },
+                {
+                    id: "b", title: "Restarted", state: "claimed", updated_at: 9, v: "v1",
+                    claimed_by: "b", claimed_by_uid: "u2",
+                    holder: { name: "b", uid: "u2", block_id: "old-b", state: "working" },
+                    holder_unavailable: null, card: { num: 2 },
+                },
+                {
+                    id: "c", title: "ByName", state: "claimed", updated_at: 8, v: "v1",
+                    claimed_by: "c", claimed_by_uid: "", holder: null, holder_unavailable: null, card: { num: 3 },
+                },
+            ],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [],
+            agents: [
+                { name: "a", uid: "u1", block_id: "new-a", state: "working" },
+                { name: "b", uid: "u2", block_id: "new-b", state: "idle" },
+                { name: "c", uid: "u3", block_id: "new-c", state: "waiting" },
+            ],
+            stamp: 11, now: 110, partial: true, task_total: 3, task_limit: 10,
+        } as unknown as KanbanBoard;
+        const merged = mergeBoard(prev, delta);
+        expect(merged.tasks.find((t) => t.id === "a")?.holder?.block_id).toBe("new-a");
+        expect(merged.tasks.find((t) => t.id === "b")?.holder?.block_id).toBe("new-b");
+        expect(merged.tasks.find((t) => t.id === "b")?.holder?.state).toBe("idle");
+        expect(merged.tasks.find((t) => t.id === "c")?.holder?.block_id).toBe("new-c");
+    });
+
     it("does not rebuild or notify for a silent delta, then reads and delivers when something changes", async () => {
         const first = {
             tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }],

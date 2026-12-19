@@ -97,10 +97,19 @@ export function mergeBoard(prev: KanbanBoard, delta: KanbanBoard): KanbanBoard {
         a
             ? `${a.block_id}|${a.name}|${a.display ?? ""}|${a.uid ?? ""}|${a.state}|${a.color ?? ""}|${a.quiet_since_ms ?? ""}|${a.unavailable ? JSON.stringify(a.unavailable) : ""}`
             : "";
-    const agentByBlock = delta.agents ? new Map(delta.agents.map((a) => [a.block_id, a])) : null;
+    const agentByUid = delta.agents ? new Map(delta.agents.filter((a) => !!a.uid).map((a) => [a.uid as string, a])) : null;
+    const agentByName = delta.agents ? new Map(delta.agents.map((a) => [a.name, a])) : null;
+    // Resolve the holder the way srv's holder_of does (uid when the task has one, else agent id), so a returned
+    // agent or a new block id for the same agent is picked up even when the claimed row itself is not resent.
+    const findHolder = (t: KanbanTask): KanbanAgent | null => {
+        if (!agentByUid || !agentByName) return t.holder ?? null;
+        if (t.claimed_by_uid) return agentByUid.get(t.claimed_by_uid) ?? null;
+        if (t.claimed_by) return agentByName.get(t.claimed_by) ?? null;
+        return null;
+    };
     const withHolder = (t: KanbanTask): KanbanTask => {
-        if (!agentByBlock || !t.holder) return t;
-        const next = agentByBlock.get(t.holder.block_id) ?? null;
+        if (!agentByUid || !agentByName || (!t.claimed_by && !t.claimed_by_uid)) return t;
+        const next = findHolder(t);
         const unavailableChanged =
             JSON.stringify(t.holder_unavailable ?? null) !== JSON.stringify(next?.unavailable ?? null);
         if (agentKey(t.holder) === agentKey(next) && !unavailableChanged) return t;
