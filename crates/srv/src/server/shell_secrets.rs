@@ -223,11 +223,11 @@ async fn ask_all<'a>(state: &AppState, agent_block_id: &str, agent: &str, questi
                 for (_, t) in &waiting_on {
                     match vault_agent_grant::uid_for(state, agent, t.kind) {
                         // The agent's own standing grant, for this part: it needs the agent's uid.
-                        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &t.id, label: &t.label, created_at: t.created_at }, (&uid, agent), vault::agent_grants::COMMAND, t.part).await,
+                        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &t.id, label: &t.label, created_at: t.created_at, updated_at: t.updated_at }, (&uid, agent), vault::agent_grants::COMMAND, t.part).await,
                         // An ID or a card keeps the grant it had.
                         None => {
-                            let (store, id, key, created) = (state.identity_store.clone(), t.id.clone(), grant_key(agent, t.part), t.created_at);
-                            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&id, &key, agentmux_common::time::now_ms(), created)).await;
+                            let (store, id, key, created, updated) = (state.identity_store.clone(), t.id.clone(), grant_key(agent, t.part), t.created_at, t.updated_at);
+                            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&id, &key, agentmux_common::time::now_ms(), created, updated)).await;
                         }
                     }
                 }
@@ -249,7 +249,7 @@ pub(super) struct Preapproved {
 /// The grants an in-time "Always" saves, one per part still waiting: the agent's own when it has a uid, else the name key.
 fn command_grants(agent: &str, uid: Option<&str>, waiting_on: &[(&Delivery, &FillTarget)]) -> Vec<crate::backend::vault::uses::StandingGrant> {
     waiting_on.iter().map(|(_, t)| {
-        let mut grant = super::vault_ask::grant(&t.id, &t.label, &grant_key(agent, t.part), t.created_at);
+        let mut grant = super::vault_ask::grant(&t.id, &t.label, &grant_key(agent, t.part), t.created_at, t.updated_at);
         if let Some(uid) = uid {
             let scope = t.part.to_string();
             grant.key = vault::agent_grants::key(uid, vault::agent_grants::COMMAND, &scope);

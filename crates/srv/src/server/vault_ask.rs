@@ -111,8 +111,9 @@ struct LateAsk {
 }
 
 /// A grant the caller would save on an in-time "Always", so a late one can save the same grant.
-pub(super) fn grant(entry_id: &str, label: &str, key: &str, created_at: i64) -> uses::StandingGrant {
-    uses::StandingGrant { entry_id: entry_id.to_string(), label: label.to_string(), key: key.to_string(), created_at, updated_at: None, only_if_chosen: false, agent: None }
+/// `updated_at` is the entry's revision as the person is shown it.
+pub(super) fn grant(entry_id: &str, label: &str, key: &str, created_at: i64, updated_at: i64) -> uses::StandingGrant {
+    uses::StandingGrant { entry_id: entry_id.to_string(), label: label.to_string(), key: key.to_string(), created_at, updated_at: Some(updated_at), only_if_chosen: false, agent: None }
 }
 
 /// The grants a late answer still saves: a person's "Always", and not a silence or a crowd.
@@ -141,7 +142,9 @@ fn write_grant(store: &crate::backend::storage::store::Store, grant: &uses::Stan
 async fn save_late_grants(state: &AppState, grants: &[uses::StandingGrant]) {
     for grant in grants {
         if let Some(agent) = &grant.agent {
-            super::vault_agent_grant::give(state, &super::vault_agent_grant::Entry { id: &grant.entry_id, label: &grant.label, created_at: grant.created_at }, (&agent.uid, &agent.name), agent.what, &agent.scope).await;
+            if let Some(updated) = grant.updated_at {
+                super::vault_agent_grant::give(state, &super::vault_agent_grant::Entry { id: &grant.entry_id, label: &grant.label, created_at: grant.created_at, updated_at: updated }, (&agent.uid, &agent.name), agent.what, &agent.scope).await;
+            }
         } else {
             let (store, grant) = (state.identity_store.clone(), grant.clone());
             let _ = tokio::task::spawn_blocking(move || write_grant(&store, &grant)).await;
@@ -354,7 +357,7 @@ mod tests {
     }
 
     fn one_grant(entry_id: &str, key: &str, only_if_chosen: bool) -> uses::StandingGrant {
-        let mut grant = super::grant(entry_id, entry_id, key, 10);
+        let mut grant = super::grant(entry_id, entry_id, key, 10, 0);
         grant.only_if_chosen = only_if_chosen;
         grant
     }
@@ -417,5 +420,34 @@ mod tests {
 
         write_grant(&store, &one_grant("gone", "signin:gone", false));
         assert!(!store.vault_grant_check("gone", "signin:gone").unwrap(), "an entry deleted while the question was open");
+    }
+
+    #[test]
+    fn a_late_always_stores_the_revision_and_skips_an_edited_entry() {
+        let store = store();
+        store.vault_insert(&entry("login", 10, 20)).unwrap();
+        let same = super::grant("login", "Example", "site", 10, 20);
+        assert_eq!(same.updated_at, Some(20));
+        write_grant(&store, &same);
+        assert!(store.vault_grant_check("login", "site").unwrap(), "an unchanged entry");
+
+        let edited = super::grant("login", "Example", "site-edited", 10, 21);
+        write_grant(&store, &edited);
+        assert!(!store.vault_grant_check("login", "site-edited").unwrap(), "an entry edited since the question");
+    }
+
+    #[tokio::test]
+    async fn an_agent_grant_is_saved_only_when_the_entry_is_still_as_shown() {
+        let state = super::super::tests::test_state();
+        state.identity_store.vault_insert(&entry("login", 10, 20)).unwrap();
+        let shown = super::super::vault_agent_grant::Entry { id: "login", label: "Example", created_at: 10, updated_at: 20 };
+        super::super::vault_agent_grant::give(&state, &shown, ("uid-1", "Builder"), crate::backend::vault::agent_grants::FILL, "https://ex").await;
+        let key = crate::backend::vault::agent_grants::key("uid-1", crate::backend::vault::agent_grants::FILL, "https://ex");
+        assert!(state.identity_store.vault_grant_check("login", &key).unwrap(), "an unchanged entry");
+
+        let stale = super::super::vault_agent_grant::Entry { updated_at: 99, ..shown };
+        super::super::vault_agent_grant::give(&state, &stale, ("uid-1", "Builder"), crate::backend::vault::agent_grants::FILL, "https://other").await;
+        let other = crate::backend::vault::agent_grants::key("uid-1", crate::backend::vault::agent_grants::FILL, "https://other");
+        assert!(!state.identity_store.vault_grant_check("login", &other).unwrap(), "an entry edited since the question");
     }
 }

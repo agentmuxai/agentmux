@@ -259,7 +259,7 @@ fn use_request(who: &str, target: &FillTarget, purpose: &Purpose<'_>, mismatch: 
         ..Default::default()
     };
     if request.offer_always {
-        request.standing.push(super::vault_ask::grant(&target.id, &target.label, key, target.created_at));
+        request.standing.push(super::vault_ask::grant(&target.id, &target.label, key, target.created_at, target.updated_at));
     }
     request
 }
@@ -314,8 +314,8 @@ async fn resolve_for(state: &AppState, drone_id: &str, entry: &str, purpose: &Pu
             return Err(ended.refusal(purpose.not_done));
         }
         if ended == Ended::Always && mismatch.is_none() {
-            let (store, id, k, created) = (state.identity_store.clone(), target.id.clone(), key, target.created_at);
-            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&id, &k, agentmux_common::time::now_ms(), created)).await;
+            let (store, id, k, created, updated) = (state.identity_store.clone(), target.id.clone(), key, target.created_at, target.updated_at);
+            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&id, &k, agentmux_common::time::now_ms(), created, updated)).await;
         }
     }
 

@@ -357,7 +357,7 @@ fn remember_fill(request: &mut UseRequest, fill: &Fill<'_>, uid: Option<&str>) {
         return;
     }
     let site = fill.field.grant_key();
-    let mut grant = super::vault_ask::grant(&fill.target.id, &fill.target.label, &site, fill.target.created_at);
+    let mut grant = super::vault_ask::grant(&fill.target.id, &fill.target.label, &site, fill.target.created_at, fill.target.updated_at);
     if let Some(uid) = uid {
         grant.key = vault::agent_grants::key(uid, vault::agent_grants::FILL, &site);
         grant.agent = Some(uses::StandingAgent { uid: uid.to_string(), name: fill.agent.to_string(), what: vault::agent_grants::FILL, scope: site });
@@ -369,10 +369,10 @@ fn remember_fill(request: &mut UseRequest, fill: &Fill<'_>, uid: Option<&str>) {
 async fn keep_always(fill: &Fill<'_>, agent_uid: Option<&str>) {
     let (state, target, site) = (fill.state, fill.target, fill.field.grant_key());
     match agent_uid {
-        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &target.id, label: &target.label, created_at: target.created_at }, (uid, fill.agent), vault::agent_grants::FILL, &site).await,
+        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &target.id, label: &target.label, created_at: target.created_at, updated_at: target.updated_at }, (uid, fill.agent), vault::agent_grants::FILL, &site).await,
         None => {
-            let (store, entry, created) = (state.identity_store.clone(), target.id.clone(), target.created_at);
-            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&entry, &site, agentmux_common::time::now_ms(), created)).await;
+            let (store, entry, created, updated) = (state.identity_store.clone(), target.id.clone(), target.created_at, target.updated_at);
+            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&entry, &site, agentmux_common::time::now_ms(), created, updated)).await;
         }
     }
 }
