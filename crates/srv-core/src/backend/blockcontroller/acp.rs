@@ -740,12 +740,11 @@ impl AcpController {
 
     fn reject_prompt(
         &self,
-        mut inner: std::sync::MutexGuard<'_, AcpInner>,
+        inner: std::sync::MutexGuard<'_, AcpInner>,
         prompt_id: u64,
-        message: String,
+        _message: String,
         error: String,
     ) -> Result<SendOutcome, String> {
-        inner.queue(message);
         drop(inner);
         self.outstanding_prompt_ids.lock().unwrap().remove(&prompt_id);
         self.health_monitor.set_active_turn(false);
@@ -814,6 +813,7 @@ impl AcpController {
                 self.health_monitor.set_active_turn(false);
                 self.publish_status();
             }
+            let mut requeued = false;
             let reservation = {
                 let mut inner = self.inner.lock().unwrap();
                 let reservation = inner.vertex_reservations.remove(&prompt_id);
@@ -825,12 +825,18 @@ impl AcpController {
                             Some(queued) => format!("{message}\n\n{queued}"),
                             None => message,
                         });
+                        requeued = true;
                     }
                 }
                 reservation
             };
             if let Some(reservation) = reservation {
                 crate::backend::agy_vertex::spend::release_prompt(reservation);
+            }
+            if requeued {
+                // The Vertex prompt is safely queued for a later flush; report
+                // success so a caller retry cannot send it twice.
+                return Ok(());
             }
             return Err(e);
         }

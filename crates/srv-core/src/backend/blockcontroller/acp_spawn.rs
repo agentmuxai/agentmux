@@ -1203,7 +1203,18 @@ fn flush_held_prompt(
         }
     } else {
         inner.pending_prompt = Some(prompt);
-        outstanding_ids.lock().unwrap().remove(&id);
+        let now_empty = {
+            let mut outstanding = outstanding_ids.lock().unwrap();
+            outstanding.remove(&id);
+            outstanding.is_empty()
+        };
+        if now_empty {
+            health.set_active_turn(false);
+            if let Some(broker) = broker {
+                let status = agent_runtime_status(block_id, inner.status_version, &inner.proc_status, inner.proc_exit_code, false);
+                super::super::publish_controller_status(broker, &status);
+            }
+        }
         if let Some(reservation) = inner.vertex_reservations.remove(&id) {
             crate::backend::agy_vertex::spend::release_prompt(reservation);
         }
