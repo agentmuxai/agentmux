@@ -220,6 +220,11 @@ pub struct DownloadStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub not_confirmed: Option<String>,
+    /// When the staged release became ready, in Unix seconds. Used by
+    /// Headless auto-apply and absent for older status producers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub ready_at: Option<u64>,
 }
 
 impl AppUpdateStatus {
@@ -853,6 +858,7 @@ fn publish_check(event_bus: &crate::backend::eventbus::EventBus, next: AppUpdate
                     stopping: Vec::new(),
                     not_confirmed_at: None,
                     not_confirmed: None,
+                    ready_at: None,
                 }
             })
         }
@@ -1232,6 +1238,7 @@ mod tests {
             stopping: Vec::new(),
             not_confirmed_at: None,
             not_confirmed: None,
+            ready_at: None,
         };
         assert_eq!(with_download(&cur, Some(step)).unwrap().behind, ["work runs 0.59.25"]);
     }
@@ -1260,6 +1267,7 @@ mod tests {
             stopping: Vec::new(),
             not_confirmed_at: None,
             not_confirmed: None,
+            ready_at: None,
         };
         let newer = status_for("0.59.26", "stable", &release("v0.59.28"), 9, &InstallKind::Unknown);
         let same = status_for("0.59.26", "stable", &release("v0.59.27"), 9, &InstallKind::Unknown);

@@ -92,6 +92,7 @@ fn with_wait(d: &DownloadStatus, state: &str, waiting_on: Vec<WaitingOn>, error:
         stopping,
         not_confirmed_at: None,
         not_confirmed: None,
+        ready_at: d.ready_at,
         ..d.clone()
     }
 }
@@ -784,6 +785,7 @@ mod tests {
             stopping: Vec::new(),
             not_confirmed_at: None,
             not_confirmed: None,
+            ready_at: None,
         }
     }
 

@@ -112,6 +112,7 @@ fn set(version: &str, state: &str, received: u64, total: u64, error: Option<Stri
         stopping: Vec::new(),
         not_confirmed_at: None,
         not_confirmed: None,
+        ready_at: (state == "ready").then(agentmux_common::time::now_secs_u64),
     }))
 }
 

@@ -9,7 +9,7 @@
 | D1 | One apply path: srv stages and verifies, then a small helper process switches versions and restarts (Headless's counterpart of the desktop launcher), for both the web page and the command. | Yes (section 3). |
 | D2 | A browser that was opened the confirmed way (cookie plus tab token) counts as the person for the upgrade click; an agent (instance key alone) never does and goes through the sensitive request. | Yes (section 7). This is the one new security piece. |
 | D3 | `agentmux update` upgrades after one question (`y/N`), `--yes` for scripts, `--check` to only say; with no terminal and no `--yes` it refuses. | Yes (section 5). |
-| D4 | Headless checks for a release and downloads it in the background like the desktop does (same `update:auto` and `update:autodownload` settings, same timer, same off switch), and never applies it by itself. | Yes (section 4.1). |
+| D4 | Headless checks for a release and downloads it in the background like the desktop does (same `update:auto` and `update:autodownload` settings, same timer, same off switch), then applies a staged release after 30 minutes unless `update:autoapply` is false. | Yes (section 4.1). |
 | D5 | A Windows service install is not upgraded from the browser: the page says the exact command; `agentmux update` hands the last step to `agentmux service update`, which asks for administrator rights. | Yes (section 6.3). |
 | D6 | Keep two version folders (the running one and the one before it) and remove older ones after an upgrade has held; today the install script keeps every one. | Yes (section 6.5). |
 
@@ -37,7 +37,7 @@ The helper is the old, trusted version: it never runs code that has not been ver
 
 ### 4.1 The notice and the buttons
 
-- srv's check, the status and the event work for Headless exactly as for the desktop. `update/auto.rs` runs for a headless srv with the same first check a minute after start, the same six-hour timer, the same back-off, and the same two settings (`update:auto`, `update:autodownload`) and `AGENTMUX_NO_AUTO_UPDATE`. The background path only checks and downloads; it applies nothing.
+- srv's check, the status and the event work for Headless exactly as for the desktop. `update/auto.rs` runs for a headless srv with the same first check a minute after start, the same six-hour timer, the same back-off, and the same two settings (`update:auto`, `update:autodownload`) and `AGENTMUX_NO_AUTO_UPDATE`. A Headless staged release is applied after 30 minutes by default; `update:autoapply` disables that apply step.
 - A new `InstallKind` for Headless (section 6.1) makes `can_download` true where an upgrade is possible, and carries `download_blocked` text where it is not (a container, a package manager, a folder srv cannot write, a Windows service), so the panel says why instead of showing a dead button.
 - The page shows the same status-bar chip and version-panel section as the desktop. In a browser the page's `updater` capability is off today, so the chip is hidden; it is turned on for a Headless page, and the buttons call srv directly (4.2) instead of going through the host.
 - The version-panel text names Headless by what it does ("will restart the server; agents finish their turns first"), not the desktop's wording about windows.

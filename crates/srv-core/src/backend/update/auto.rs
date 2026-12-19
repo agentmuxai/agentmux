@@ -7,9 +7,9 @@
 //!
 //! It only calls what a click calls: [`check::check_now`] and
 //! [`download::start`], so what is checked, downloaded, signed and staged is
-//! the same either way. Nothing is installed here: a staged release waits for
-//! the user's restart (the status bar's **Restart to update**, the tray, or
-//! the version panel).
+//! the same either way. Nothing is installed here for desktop installs: a
+//! staged release waits for the user's restart. Headless installs may apply a
+//! staged release after the configured delay.
 //!
 //! The first check is a minute after start (never during startup), then every
 //! six hours give or take a fifth, so a fleet doesn't ask GitHub together. A
@@ -47,11 +47,17 @@ const MAX_DOWNLOAD_TRIES: u32 = 3;
 pub(crate) struct Switches {
     pub check: bool,
     pub download: bool,
+    pub apply: bool,
 }
 
 pub(crate) fn switches(config: &ConfigState) -> Switches {
     let s = config.get_settings();
-    Switches { check: s.update_auto.unwrap_or(true), download: s.update_auto_download.unwrap_or(true) }
+    let headless = check::current_status().install == "headless-user";
+    Switches {
+        check: s.update_auto.unwrap_or(true),
+        download: s.update_auto_download.unwrap_or(true),
+        apply: s.update_auto_apply.unwrap_or(headless),
+    }
 }
 
 /// Start the timer. Call once, after [`check::init`].
@@ -88,7 +94,15 @@ async fn run(config: Arc<ConfigState>) {
                 if on.download {
                     maybe_download(&status, &mut tries);
                 }
-                wait_after_good_check(after_good_check(fraction()), check::limited_for())
+                if on.apply {
+                    maybe_apply(&status);
+                }
+                let wait = wait_after_good_check(after_good_check(fraction()), check::limited_for());
+                if on.apply && status.install == "headless-user" {
+                    wait.min(OFF_RECHECK)
+                } else {
+                    wait
+                }
             }
             Err(e) => {
                 failures = failures.saturating_add(1);
@@ -98,6 +112,31 @@ async fn run(config: Arc<ConfigState>) {
         };
         tokio::time::sleep(wait).await;
     }
+}
+
+/// Headless releases are given time to be noticed before an unattended restart.
+/// The restart path waits for active agent turns and checks shared-folder
+/// conflicts before handing over.
+const AUTO_APPLY_AFTER: Duration = Duration::from_secs(30 * 60);
+
+fn maybe_apply(status: &AppUpdateStatus) {
+    let Some(download) = status.download.as_ref() else { return };
+    if !auto_apply_due(status, download, agentmux_common::time::now_secs_u64()) {
+        return;
+    }
+    if let Err(error) = super::restart::start(false, Vec::new()) {
+        tracing::info!(%error, version = %download.version, "update: Headless auto-apply not started");
+    } else {
+        tracing::info!(version = %download.version, "update: applying staged Headless update");
+    }
+}
+
+fn auto_apply_due(status: &AppUpdateStatus, download: &crate::backend::update::check::DownloadStatus, now: u64) -> bool {
+    status.install == "headless-user"
+        && status.state == "available"
+        && download.state == "ready"
+        && status.latest.as_deref() == Some(download.version.as_str())
+        && download.ready_at.is_some_and(|ready_at| now.saturating_sub(ready_at) >= AUTO_APPLY_AFTER.as_secs())
 }
 
 /// Start the download of the release on offer when it is wanted and not tried
@@ -224,7 +263,9 @@ mod tests {
             stopping: Vec::new(),
             not_confirmed_at: None,
             not_confirmed: None,
+            ready_at: None,
         }
+
     }
 
     #[test]
@@ -281,6 +322,19 @@ mod tests {
             let s = offered(latest);
             assert!(!wants_download(&s, &mut tries), "{latest} vs {}", s.current);
         }
+    }
+
+    #[test]
+    fn auto_apply_waits_for_a_headless_release_to_be_ready_long_enough() {
+        let mut d = download_in("0.60.2", "ready");
+        d.ready_at = Some(1_000);
+        let mut s = offered("0.60.2");
+        s.install = "headless-user".into();
+        s.download = Some(d.clone());
+        assert!(!auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs() - 1));
+        assert!(auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs()));
+        d.state = "waiting".into();
+        assert!(!auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs()));
     }
 
     #[test]
