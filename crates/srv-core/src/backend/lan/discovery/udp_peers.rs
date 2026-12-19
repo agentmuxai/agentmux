@@ -410,7 +410,7 @@ fn best_stale_entry<'a>(
 /// serve one instance. An entry for a different host at the same address (the
 /// address was handed to another machine) never counts.
 fn probe_reply_seen<'a>(
-    entries: impl Iterator<Item = &'a LanInstance>,
+    mut entries: impl Iterator<Item = &'a LanInstance>,
     hostname: &str,
     address: &str,
     port: u16,
