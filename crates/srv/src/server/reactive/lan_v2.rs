@@ -297,15 +297,17 @@ async fn wrap_for_peer_inner(
     // Kept in the outbox, a message lives as long as its sender said, or a day (Jekt 2.1, section 4.1).
     terms.expires_in = terms.expires_in.or(Some(crate::backend::jekt_outbox::LIFETIME_SECS));
     // A peer that orders gets each message numbered in its conversation (Jekt 2.1, section 5.1); one that does not is sent no number.
-    // A number is taken here, before the envelope is made: if making it then fails, the number goes back
-    // (`give_back`), or the receiver would wait out its ordering timeout for a number that never arrives.
+    // A number is taken here, before the envelope is made: if making it then fails, a number this call took
+    // fresh goes back (`give_back`), or the receiver would wait out its ordering timeout for a number that
+    // never arrives. A number an earlier candidate already gave this message is not fresh, and never goes
+    // back: it stays on the message that was made with it.
     let mut taken: Option<(String, String, u64)> = None;
     if peer.as_ref().is_some_and(|p| p.features.iter().any(|f| f == jekt_v2::SEQ_FEATURE)) {
         let conversation = format!("{signer}\n{}\n{}\n{}", instance.instance_id, req.target_agent, terms.thread.unwrap_or(""));
         match state.mstore.jekt_seq_take(&conversation, &msgid, ts) {
-            Ok(seq) => {
-                terms.seq = seq;
-                taken = seq.map(|n| (conversation, msgid.clone(), n));
+            Ok(took) => {
+                terms.seq = took.map(|(n, _)| n);
+                taken = took.filter(|(_, fresh)| *fresh).map(|(n, _)| (conversation, msgid.clone(), n));
             }
             Err(e) => tracing::warn!(msg = %msgid, error = %e, "[lan_v2] could not take the conversation number: the message goes to this peer without one"),
         }

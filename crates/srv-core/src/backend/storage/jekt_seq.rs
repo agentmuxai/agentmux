@@ -38,8 +38,10 @@ const MAX_SEQ: u64 = (1 << 53) - 1;
 
 impl Store {
     /// The number of message `msg` in `conversation` at `now`: the next one, or the one `msg` already has (it is asked for again by each
-    /// candidate for the agent, and other messages may have been numbered in between). `None` when the counter is spent.
-    pub fn jekt_seq_take(&self, conversation: &str, msg: &str, now: i64) -> Result<Option<u64>, StoreError> {
+    /// candidate for the agent, and other messages may have been numbered in between). `None` when the counter is spent. The flag says
+    /// whether this call took the number fresh: only a fresh number may be given back ([`jekt_seq_give_back`]) when the message
+    /// carrying it was never made — one an earlier candidate already put on a made message must stay with `msg`.
+    pub fn jekt_seq_take(&self, conversation: &str, msg: &str, now: i64) -> Result<Option<(u64, bool)>, StoreError> {
         let mut conn = self.conn.lock().unwrap();
         conn.execute_batch(SCHEMA)?;
         let tx = conn.transaction()?;
@@ -62,7 +64,7 @@ impl Store {
             Err(e) => return Err(e.into()),
         };
         if let Some(seq) = given {
-            return Ok(u64::try_from(seq).ok().filter(|n| *n >= 1));
+            return Ok(u64::try_from(seq).ok().filter(|n| *n >= 1).map(|n| (n, false)));
         }
         // The per-message table starts empty on an upgraded store (`db_jekt_seq` predates it): the
         // conversation's last message is still named there, so a retry of it keeps its number.
@@ -70,7 +72,7 @@ impl Store {
             if last_msg == msg {
                 tx.execute("INSERT OR REPLACE INTO db_jekt_seq_msg (msg_id, conversation, seq, given_at) VALUES (?1, ?2, ?3, ?4)", params![msg, conversation, last_seq, now])?;
                 tx.commit()?;
-                return Ok(u64::try_from(*last_seq).ok().filter(|n| *n >= 1));
+                return Ok(u64::try_from(*last_seq).ok().filter(|n| *n >= 1).map(|n| (n, false)));
             }
         }
         let seq = kept.as_ref().map_or(1, |(next, ..)| u64::try_from(*next).unwrap_or(0));
@@ -86,7 +88,7 @@ impl Store {
         tx.execute("DELETE FROM db_jekt_seq_msg WHERE given_at < ?1", params![now - REMEMBER_MSG_SECS])?;
         tx.execute("DELETE FROM db_jekt_seq WHERE updated_at < ?1", params![now - FORGET_AFTER_SECS])?;
         tx.commit()?;
-        Ok(Some(seq))
+        Ok(Some((seq, true)))
     }
 
     /// Give back the number `seq` taken for `msg` in `conversation`, because the message carrying it was never made
@@ -121,15 +123,15 @@ mod tests {
     fn numbers_count_from_one_in_each_conversation_and_a_message_asked_for_again_keeps_its_number() {
         let store = Store::open_in_memory().unwrap();
         let t = 1_790_000_000;
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t).unwrap(), Some(1));
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 1).unwrap(), Some(1), "the same message, a second candidate");
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 2).unwrap(), Some(2));
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 3).unwrap(), Some(3));
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 4).unwrap(), Some(3));
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 4).unwrap(), Some(1), "a message keeps its number whatever was numbered after it");
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 4).unwrap(), Some(2));
-        assert_eq!(store.jekt_seq_take("a>c#", "msg-4", t + 5).unwrap(), Some(1), "another conversation counts by itself");
-        assert_eq!(store.jekt_seq_take("a>b#t1", "msg-5", t + 6).unwrap(), Some(1), "so does another thread");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t).unwrap(), Some((1, true)), "taken fresh");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 1).unwrap(), Some((1, false)), "the same message, a second candidate: not fresh, so its number may not be given back");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 2).unwrap(), Some((2, true)));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 3).unwrap(), Some((3, true)));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 4).unwrap(), Some((3, false)));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 4).unwrap(), Some((1, false)), "a message keeps its number whatever was numbered after it");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 4).unwrap(), Some((2, false)));
+        assert_eq!(store.jekt_seq_take("a>c#", "msg-4", t + 5).unwrap(), Some((1, true)), "another conversation counts by itself");
+        assert_eq!(store.jekt_seq_take("a>b#t1", "msg-5", t + 6).unwrap(), Some((1, true)), "so does another thread");
     }
 
     #[test]
@@ -142,37 +144,37 @@ mod tests {
             conn.execute_batch(SCHEMA).unwrap();
             conn.execute("INSERT INTO db_jekt_seq (conversation, next, last_msg, last_seq, updated_at) VALUES ('a>b#', 2, 'msg-1', 1, ?1)", params![t]).unwrap();
         }
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 1).unwrap(), Some(1), "the pre-upgrade last message keeps its number, not the stored next");
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 2).unwrap(), Some(2), "the next new message takes the stored next");
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 3).unwrap(), Some(1));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 1).unwrap(), Some((1, false)), "the pre-upgrade last message keeps its number, not the stored next");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 2).unwrap(), Some((2, true)), "the next new message takes the stored next");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 3).unwrap(), Some((1, false)));
     }
 
     #[test]
     fn a_number_given_back_before_another_was_taken_is_taken_again_and_a_later_give_back_leaves_no_gap_in_what_was_made() {
         let store = Store::open_in_memory().unwrap();
         let t = 1_790_000_000;
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t).unwrap(), Some(1));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t).unwrap(), Some((1, true)));
         store.jekt_seq_give_back("a>b#", "msg-1", 1).unwrap();
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 1).unwrap(), Some(1), "the given-back number is taken again, not burned");
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 2).unwrap(), Some(2));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 1).unwrap(), Some((1, true)), "the given-back number is taken again, not burned");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 2).unwrap(), Some((2, true)));
         // msg-2's number already went out on a made message: giving it back now cannot step the counter over msg-3,
         // and msg-3 keeps its number; only msg-2's own record goes, so its retry is numbered afresh.
         store.jekt_seq_give_back("a>b#", "msg-2", 1).unwrap();
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 3).unwrap(), Some(2), "a made message keeps its number");
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-4", t + 4).unwrap(), Some(3), "the counter never goes back over a taken number");
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 5).unwrap(), Some(4), "the given-back message is numbered afresh on its retry");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-3", t + 3).unwrap(), Some((2, false)), "a made message keeps its number");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-4", t + 4).unwrap(), Some((3, true)), "the counter never goes back over a taken number");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 5).unwrap(), Some((4, true)), "the given-back message is numbered afresh on its retry");
         // A give-back naming the wrong number changes nothing.
         store.jekt_seq_give_back("a>b#", "msg-4", 99).unwrap();
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-4", t + 6).unwrap(), Some(3));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-4", t + 6).unwrap(), Some((3, false)));
     }
 
     #[test]
     fn a_conversation_idle_for_a_week_starts_again() {
         let store = Store::open_in_memory().unwrap();
         let t = 1_790_000_000;
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t).unwrap(), Some(1));
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 10).unwrap(), Some(2));
-        assert_eq!(store.jekt_seq_take("x>y#", "msg-3", t + FORGET_AFTER_SECS + 100).unwrap(), Some(1), "any put clears the idle ones");
-        assert_eq!(store.jekt_seq_take("a>b#", "msg-4", t + FORGET_AFTER_SECS + 101).unwrap(), Some(1));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t).unwrap(), Some((1, true)));
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 10).unwrap(), Some((2, true)));
+        assert_eq!(store.jekt_seq_take("x>y#", "msg-3", t + FORGET_AFTER_SECS + 100).unwrap(), Some((1, true)), "any put clears the idle ones");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-4", t + FORGET_AFTER_SECS + 101).unwrap(), Some((1, true)));
     }
 }
