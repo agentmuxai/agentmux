@@ -162,6 +162,8 @@ impl AcpStdoutReader {
         let rpc_id = self.rpc_id_clone.clone();
         let outstanding = self.outstanding_prompt_ids_clone.clone();
         let health = self.health_clone.clone();
+        let filestore = self.filestore_clone.clone();
+        let global_output_zone = self.global_output_zone.clone();
         tokio::spawn(async move {
             tokio::time::sleep(wait).await;
             crate::backend::agent_api_retry::clear_srv_retry(broker.as_deref(), &block_id);
@@ -176,7 +178,17 @@ impl AcpStdoutReader {
             }
             let Some(sid) = inner.session_id.clone() else { return };
             inner.pending_prompt = Some(prompt);
-            flush_held_prompt(&block_id, &rpc_id, &outstanding, &health, broker.as_ref(), &mut inner, &sid);
+            flush_held_prompt(
+                &block_id,
+                &rpc_id,
+                &outstanding,
+                &health,
+                broker.as_ref(),
+                filestore.as_ref(),
+                global_output_zone.as_deref(),
+                &mut inner,
+                &sid,
+            );
         });
         Busy::Retrying
     }

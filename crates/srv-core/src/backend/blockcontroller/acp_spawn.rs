@@ -880,6 +880,8 @@ impl AcpStdoutReader {
             &self.outstanding_prompt_ids_clone,
             &self.health_clone,
             self.broker_clone.as_ref(),
+            self.filestore_clone.as_ref(),
+            self.global_output_zone.as_deref(),
             inner,
             sid,
         );
@@ -1012,7 +1014,7 @@ impl AcpStdoutReader {
         let reservation = match super::reserve_vertex_prompt(&inner, &self.block_id_stdout, "/compact") {
             Ok(reservation) => reservation,
             Err(error) => {
-                tracing::warn!(block_id = %self.block_id_stdout, error = %error, "[acp] automatic compact blocked by Vertex spend guardrail");
+                tracing::debug!(block_id = %self.block_id_stdout, error = %error, "[acp] automatic compact blocked by Vertex spend guardrail");
                 crate::backend::context_reading::cancel_acp_compaction(&self.block_id_stdout);
                 return false;
             }
@@ -1141,6 +1143,8 @@ fn flush_held_prompt(
     outstanding_ids: &Mutex<HashSet<u64>>,
     health: &TurnActivityTracker,
     broker: Option<&Arc<mps::Broker>>,
+    filestore: Option<&Arc<FileStore>>,
+    global_output_zone: Option<&str>,
     inner: &mut AcpInner,
     sid: &str,
 ) {
@@ -1149,6 +1153,21 @@ fn flush_held_prompt(
         Ok(reservation) => reservation,
         Err(error) => {
             tracing::warn!(block_id = %block_id, error = %error, "[acp] queued prompt blocked by Vertex spend guardrail");
+            let message = format!("Vertex billing guardrail blocked the queued prompt: {error}");
+            let response = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 0,
+                "error": { "code": -32000, "message": message },
+            });
+            let output = format!("{response}\n");
+            super::super::shell::handle_append_block_file(
+                broker,
+                block_id,
+                ACP_OUTPUT_SUBJECT,
+                output.as_bytes(),
+                filestore,
+                global_output_zone,
+            );
             inner.pending_prompt = Some(prompt);
             return;
         }
@@ -1260,6 +1279,8 @@ impl AcpController {
         }
         self.write_model_choice(None);
         let Some(sid) = session_id else { return Ok(false) };
+        let global_output_zone =
+            crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
         let mut inner = self.inner.lock().unwrap();
         flush_held_prompt(
             &self.block_id,
@@ -1267,6 +1288,8 @@ impl AcpController {
             &self.outstanding_prompt_ids,
             &self.health_monitor,
             self.broker.as_ref(),
+            self.filestore.as_ref(),
+            global_output_zone.as_deref(),
             &mut inner,
             &sid,
         );
