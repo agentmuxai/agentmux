@@ -398,6 +398,26 @@ fn best_stale_entry<'a>(
         .min_by_key(|i| probe_target_rank(i))
 }
 
+/// Whether a directed probe to `address` has been answered, seen in `entries`
+/// as an entry at that address heard from after `before`: the probed endpoint
+/// itself (`port`), or — the peer restarted on another port, so its reply
+/// inserted a fresh entry — an entry for `hostname` at that address on a
+/// different port. An entry for a different host at the same address (the
+/// address was handed to another machine) does not count.
+fn probe_reply_seen<'a>(
+    entries: impl Iterator<Item = &'a LanInstance>,
+    hostname: &str,
+    address: &str,
+    port: u16,
+    before: u64,
+) -> bool {
+    entries.any(|i| {
+        i.address == address
+            && i.last_seen > before
+            && (i.port == port || i.hostname.trim().eq_ignore_ascii_case(hostname.trim()))
+    })
+}
+
 impl LanDiscovery {
     /// Send one directed probe to `address`:`port` on the discovery socket,
     /// rate-limited per address. The reply comes back to the same socket and is
@@ -433,8 +453,11 @@ impl LanDiscovery {
     /// The entry may already have been swept into the quiet-peer cache
     /// (`recent_peers::sweep` runs on the agent-names refresh), so both places
     /// are consulted. Either way the reply is merged by address and port —
-    /// refreshing the entry in place, or inserting it afresh if it was swept —
-    /// so the wait watches for an entry at that address heard from since.
+    /// refreshing the entry in place, or inserting it afresh if it was swept.
+    /// A peer that restarted on a different port replies from the same address
+    /// advertising the new port, which inserts a fresh entry rather than
+    /// refreshing the old endpoint; `probe_reply_seen` recognises that too, by
+    /// the probed host's name at the probed address.
     pub(super) async fn probe_stale_for_host(&self, hostname: &str) -> bool {
         let now = agentmux_common::time::now_secs_u64();
         let target = {
@@ -458,10 +481,7 @@ impl LanDiscovery {
         loop {
             {
                 let instances = self.instances.read();
-                if instances
-                    .values()
-                    .any(|i| i.address == address && i.port == port && i.last_seen > before)
-                {
+                if probe_reply_seen(instances.values(), hostname, &address, port, before) {
                     return true;
                 }
             }
@@ -1200,6 +1220,31 @@ mod tests {
         let found = best_stale_entry(quiet.iter(), "hostb", now).unwrap();
         assert_eq!(found.address, "10.0.0.26");
         assert!(best_stale_entry(quiet.iter(), "otherhost", now).is_none());
+    }
+
+    /// A probe reply counts when it refreshes the probed endpoint, and also
+    /// when the peer restarted on a new port so the reply inserted a fresh
+    /// entry for the same host at the probed address — but not when the
+    /// address now answers as a different host.
+    #[test]
+    fn a_probe_reply_is_recognised_at_the_probed_endpoint_and_at_a_changed_port() {
+        let mut entry = |hostname: &str, address: &str, port: u16, last_seen: u64| {
+            let mut e = mdns_entry("id", address, port);
+            e.hostname = hostname.into();
+            e.last_seen = last_seen;
+            e
+        };
+        let before = 100;
+        let refreshed = vec![entry("hostb", "10.0.0.26", 29700, 101)];
+        assert!(probe_reply_seen(refreshed.iter(), "hostb", "10.0.0.26", 29700, before));
+        let changed_port = vec![entry("HostB", "10.0.0.26", 29701, 101)];
+        assert!(probe_reply_seen(changed_port.iter(), "hostb", "10.0.0.26", 29700, before));
+        let handed_over = vec![entry("otherhost", "10.0.0.26", 29701, 101)];
+        assert!(!probe_reply_seen(handed_over.iter(), "hostb", "10.0.0.26", 29700, before));
+        let still_stale = vec![entry("hostb", "10.0.0.26", 29701, before)];
+        assert!(!probe_reply_seen(still_stale.iter(), "hostb", "10.0.0.26", 29700, before));
+        let elsewhere = vec![entry("hostb", "10.0.0.27", 29701, 101)];
+        assert!(!probe_reply_seen(elsewhere.iter(), "hostb", "10.0.0.26", 29700, before));
     }
 
     const LINK_LOCAL_V6_FOR_TEST: &str = "fe80::1";
