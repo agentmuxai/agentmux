@@ -57,6 +57,40 @@ export function formatUptime(secs: number): string {
 }
 
 /**
+ * A short form for the status bar: `45s`, `12m`, `3h 4m`, `3d 4h`.
+ * The precise `formatUptime` value stays in the tooltip.
+ * Zero units are left off, except under a minute, which says `0s`.
+ */
+export function formatUptimeCompact(secs: number): string {
+    const safe = Number.isFinite(secs) && secs > 0 ? Math.floor(secs) : 0;
+    const m = Math.floor(safe / 60) % 60;
+    const h = Math.floor(safe / 3600) % 24;
+    const d = Math.floor(safe / 86400);
+    if (d > 0) return h > 0 ? `${d}d ${h}h` : `${d}d`;
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    if (safe >= 60) return `${m}m`;
+    return `${safe}s`;
+}
+
+/**
+ * Whether a new sample should replace the one on screen.
+ *
+ * The first sample is shown. A later sample in the same minute is dropped,
+ * so the bar does not re-render on every sysinfo tick. The next minute
+ * publishes again. `null` means "keep what is already shown".
+ *
+ * The panel used to wait for the host's `started_at`. The desktop host sends
+ * that. The browser host, which a headless install and a Web workspace use,
+ * has returned only a version since it was added, so the row stayed hidden
+ * even though this sample already carries srv's monotonic uptime.
+ */
+export function publishUptime(previous: number | null, next: number | null): number | null {
+    if (next == null) return null;
+    if (previous != null && Math.floor(previous / 60) === Math.floor(next / 60)) return null;
+    return next;
+}
+
+/**
  * Decide the uptime to display from one sysinfo tick.
  *
  * Prefers `reported` — srv's monotonic `uptime_secs`. Falls back to the
