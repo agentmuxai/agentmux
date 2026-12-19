@@ -23,6 +23,19 @@ const GRACE: Duration = Duration::from_secs(5);
 /// The Activity action of a use that nobody answered and that went ahead.
 const ASKED: &str = "asked to use it";
 
+enum AnswerWait {
+    Answer(Option<UseAnswer>),
+    StillWaiting(tokio::sync::oneshot::Receiver<UseAnswer>),
+}
+
+async fn wait_for_answer(mut answer: tokio::sync::oneshot::Receiver<UseAnswer>, wait: Duration) -> AnswerWait {
+    match tokio::time::timeout(wait, &mut answer).await {
+        Ok(Ok(a)) => AnswerWait::Answer(Some(a)),
+        Ok(Err(_)) => AnswerWait::Answer(None),
+        Err(_) => AnswerWait::StillWaiting(answer),
+    }
+}
+
 /// Asks the person to allow `request` and waits at most `wait`: srv decides on
 /// silence then. The tone and badges that say it waits are the asking agent's
 /// pane's, where its card is, else `attention_block`'s. A use that went ahead
@@ -49,12 +62,11 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     let mut waiting = Waiting::new(id, state.clone());
     super::vault_handlers::publish(state);
     let _asking = crate::backend::user_attention::Asking::start(&state.broker, &state.mstore, &attention_block, "vault", &headline);
-    let mut answer_rx = answer;
-    let answer = match tokio::time::timeout(wait + GRACE, &mut answer_rx).await {
-        Ok(Ok(a)) => Some(a),
+    let answer = match wait_for_answer(answer, wait + GRACE).await {
+        AnswerWait::Answer(Some(a)) => Some(a),
         // The request was taken down without an answer: as a no.
-        Ok(Err(_)) => Some(UseAnswer::of(uses::Decision::Deny)),
-        Err(_) => {
+        AnswerWait::Answer(None) => Some(UseAnswer::of(uses::Decision::Deny)),
+        AnswerWait::StillWaiting(answer_rx) => {
             waiting.keep_until_answer();
             let state = state.clone();
             tokio::spawn(async move {
@@ -165,11 +177,27 @@ pub(super) fn agent_pane(state: &AppState, caller: Option<&crate::server::caller
 
 #[cfg(test)]
 mod tests {
-    use super::notice;
+    use super::{notice, wait_for_answer, AnswerWait};
+    use crate::backend::vault::uses::{Decision, UseAnswer};
+    use std::time::Duration;
 
     #[test]
     fn the_notice_says_what_silence_does() {
         assert_eq!(notice("Builder wants to use Stripe", true), "Builder wants to use Stripe: goes ahead in 30 s unless you deny");
         assert_eq!(notice("Builder wants to fill your passport", false), "Builder wants to fill your passport: needs your yes");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_timeout_keeps_the_answer_receiver_for_a_later_person_answer() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let waiting = wait_for_answer(rx, Duration::from_secs(30));
+        tokio::pin!(waiting);
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(30)).await;
+        let AnswerWait::StillWaiting(rx) = waiting.await else {
+            panic!("the approval should remain answerable after the caller wait");
+        };
+        tx.send(UseAnswer::of(Decision::Once)).expect("the detached watcher still owns the request");
+        assert!(rx.await.is_ok());
     }
 }
