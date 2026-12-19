@@ -460,3 +460,116 @@ async fn a_background_run_with_capture_rules_is_remembered_as_a_capture_job() {
     // The capture rules go on to srv with the job.
     assert_eq!(srv.seen.lock().unwrap()[0].1["capture"], capture);
 }
+
+#[test]
+fn a_job_shell_is_named_for_where_it_runs() {
+    // Local: cmd.exe on Windows, sh elsewhere (the pipe job's shell, not the PTY's).
+    assert_eq!(job_shell_label(None), if cfg!(windows) { "cmd.exe" } else { "sh" });
+    assert_eq!(job_shell_label(Some("local")), if cfg!(windows) { "cmd.exe" } else { "sh" });
+    // WSL: the distro's sh. SSH: the remote login shell, whatever it is.
+    assert_eq!((job_shell(Some("wsl://Ubuntu")), job_shell_label(Some("wsl://Ubuntu"))), (JobShell::Posix, "sh in the distro"));
+    assert_eq!((job_shell(Some("me@box")), job_shell_label(Some("me@box"))), (JobShell::Remote, "the remote host's login shell"));
+}
+
+#[test]
+fn only_the_forms_a_shell_does_not_expand_are_flagged() {
+    let names = vec!["API_KEY".to_string(), "TOKEN".to_string()];
+    // cmd.exe expands %NAME% only: $NAME, ${NAME} and $env:NAME go in literally.
+    assert_eq!(
+        unexpanded_forms("deploy %API_KEY% $TOKEN ${TOKEN} $env:API_KEY", &names, JobShell::Cmd),
+        ["$TOKEN".to_string(), "$env:API_KEY".to_string(), "${TOKEN}".to_string()]
+    );
+    // sh expands $NAME and ${NAME}: $env:NAME (PowerShell) and %NAME% (cmd.exe) do not reach the command.
+    assert_eq!(
+        unexpanded_forms("deploy $API_KEY %TOKEN% $env:TOKEN", &names, JobShell::Posix),
+        ["$env:TOKEN".to_string(), "%TOKEN%".to_string()]
+    );
+    // The right form for the shell, and names nobody was given, are not flagged.
+    assert!(unexpanded_forms("deploy $API_KEY ${TOKEN}", &names, JobShell::Posix).is_empty());
+    assert!(unexpanded_forms("deploy %API_KEY%", &names, JobShell::Cmd).is_empty());
+    assert!(unexpanded_forms("deploy $OTHER %OTHER%", &names, JobShell::Cmd).is_empty());
+}
+
+#[test]
+fn a_secrets_note_names_the_shell_the_variables_and_the_unexpanded_forms() {
+    // Over SSH the shell is the remote login shell, whatever this machine is.
+    let args = json!({ "secrets": { "API_KEY": "api-key-made-up" }, "connection": "me@box" });
+    let note = secrets_note(&args, "deploy %API_KEY%");
+    assert!(note.contains("Ran in the remote host's login shell."), "{note}");
+    assert!(note.contains("environment variables (API_KEY)"), "{note}");
+    assert!(note.contains("$NAME (e.g. $API_KEY)"), "{note}");
+    assert!(note.contains("Warning: %API_KEY% in the command"), "{note}");
+    assert!(note.contains("use $NAME"), "{note}");
+    // A value (here only the made-up entry id the agent named) never reaches the note as a value.
+    assert!(!note.contains("made-up-value"), "{note}");
+    // In WSL the shell is the distro's sh, and $env:NAME is the form it does not expand.
+    let args = json!({ "secrets": { "API_KEY": "api-key-made-up" }, "connection": "wsl://Ubuntu" });
+    let note = secrets_note(&args, "deploy $env:API_KEY");
+    assert!(note.contains("Ran in sh in the distro."), "{note}");
+    assert!(note.contains("sh reads them as $NAME (e.g. $API_KEY)"), "{note}");
+    assert!(note.contains("Warning: $env:API_KEY in the command"), "{note}");
+    // No secrets given (a capture-only run): the shell is still named, with no variable list.
+    let note = secrets_note(&json!({ "capture": [] }), "echo hi");
+    assert!(note.starts_with("Ran in "), "{note}");
+    assert!(!note.contains("environment variables"), "{note}");
+}
+
+#[tokio::test]
+async fn a_run_with_secrets_says_which_shell_ran_it() {
+    use super::super::test_stub::{stub_srv, Fixture};
+    // One body serves both calls: the create answer's shell_id and the output poll's ended job.
+    let srv = stub_srv("200 OK", json!({ "shell_id": "sh-sec-1", "running": false, "exit_code": 7, "output": "deployed\n", "truncated": false }));
+    let fx = Fixture::new(&srv);
+    let said: Value = serde_json::from_str(
+        &call_terminal(
+            &json!({ "action": "run", "command": "deploy --token $API_KEY", "secrets": { "API_KEY": "api-key-made-up" } }),
+            &fx.cx(),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    let label = if cfg!(windows) { "cmd.exe" } else { "sh" };
+    assert_eq!(said["shell"].as_str(), Some(label), "{said}");
+    assert_eq!(said["exit_code"].as_i64(), Some(7), "{said}");
+    let note = said["note"].as_str().unwrap();
+    assert!(note.contains(&format!("Ran in {label}.")), "{note}");
+    assert!(note.contains("environment variables (API_KEY)"), "{note}");
+    if cfg!(windows) {
+        // cmd.exe does not expand $API_KEY: the answer says so.
+        assert!(note.contains("Warning: $API_KEY in the command"), "{note}");
+        assert!(note.contains("use %NAME%"), "{note}");
+    } else {
+        assert!(!note.contains("Warning:"), "{note}");
+    }
+    // The names went to srv; no value was ever in this process to print.
+    let seen = srv.seen.lock().unwrap().clone();
+    assert_eq!(seen[0].0, "/api/v1/shell/create");
+    assert_eq!(seen[0].1["secrets"], json!({ "API_KEY": "api-key-made-up" }));
+    assert!(!said.to_string().contains("made-up-value"), "{said}");
+}
+
+#[tokio::test]
+async fn a_background_run_with_secrets_names_its_shell_and_the_unexpanded_forms() {
+    use super::super::test_stub::{stub_srv, Fixture};
+    let srv = stub_srv("200 OK", json!({ "shell_id": "sh-sec-2" }));
+    let fx = Fixture::new(&srv);
+    let said: Value = serde_json::from_str(
+        &call_terminal(
+            &json!({
+                "action": "run", "command": "deploy %API_KEY% $env:API_KEY",
+                "background": true, "connection": "me@box",
+                "secrets": { "API_KEY": "api-key-made-up" },
+            }),
+            &fx.cx(),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(said["shell"].as_str(), Some("the remote host's login shell"), "{said}");
+    let note = said["note"].as_str().unwrap();
+    assert!(note.contains("Ran in the remote host's login shell."), "{note}");
+    assert!(note.contains("Warning: $env:API_KEY, %API_KEY% in the command"), "{note}");
+    assert_eq!(srv.seen.lock().unwrap()[0].1["secrets"], json!({ "API_KEY": "api-key-made-up" }));
+}

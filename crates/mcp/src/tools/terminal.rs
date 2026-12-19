@@ -1075,6 +1075,115 @@ fn gives_secrets(arguments: &Value) -> bool {
 /// How long `run` with `secrets` waits for srv to know the job before saying it may not have started.
 const NEVER_STARTED: Duration = Duration::from_secs(15);
 
+/// The shell a job runs in, for telling the agent how its secrets are read.
+/// A `run` with secrets (and every background `run`) is a pipe job, not the
+/// terminal drawer: srv runs it through cmd.exe on Windows and `sh -c`
+/// elsewhere locally (`shell_node.rs`), through the distro's `sh -c` in WSL
+/// (`remote::wsl::launch`), and through the remote host's login shell over
+/// SSH (`remote::ssh::launch_exec`). Which of those ran is decided here, from
+/// the connection the agent asked for, the same way srv decides it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum JobShell {
+    /// Local on Windows: cmd.exe, which expands `%NAME%` only.
+    Cmd,
+    /// Local elsewhere or in WSL: `sh -c`, which expands `$NAME` and `${NAME}`.
+    Posix,
+    /// Over SSH: the remote login shell (bash, zsh, fish, …), not known here.
+    Remote,
+}
+
+fn job_shell(connection: Option<&str>) -> JobShell {
+    match connection.filter(|c| *c != "local") {
+        None if cfg!(windows) => JobShell::Cmd,
+        None => JobShell::Posix,
+        Some(c) if c.starts_with("wsl://") => JobShell::Posix,
+        Some(_) => JobShell::Remote,
+    }
+}
+
+/// What to call the job's shell in an answer: the shell itself, and where.
+fn job_shell_label(connection: Option<&str>) -> &'static str {
+    match job_shell(connection) {
+        JobShell::Cmd => "cmd.exe",
+        JobShell::Posix if connection.is_some_and(|c| c.starts_with("wsl://")) => "sh in the distro",
+        JobShell::Posix => "sh",
+        JobShell::Remote => "the remote host's login shell",
+    }
+}
+
+/// The environment variable names `run` gives the command as Vault values
+/// (`secrets`) or as paths to files holding them (`secret_files`), sorted so
+/// an answer reads the same however the agent ordered them.
+fn secret_env_names(arguments: &Value) -> Vec<String> {
+    let mut names: Vec<String> = ["secrets", "secret_files"]
+        .iter()
+        .flat_map(|key| arguments.get(*key).and_then(Value::as_object).into_iter().flat_map(|o| o.keys().cloned()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The forms in `command` that name a given secret but that `shell` does not
+/// expand, so the placeholder went in literally (or, in `sh`, expanded the
+/// wrong variable): `$NAME`/`$env:NAME` under cmd.exe, `%NAME%`/`$env:NAME`
+/// under `sh`. Only the given names are looked for, and only names — never a
+/// value — come back.
+fn unexpanded_forms(command: &str, names: &[String], shell: JobShell) -> Vec<String> {
+    let mut forms: Vec<String> = Vec::new();
+    for name in names {
+        let wrong: Vec<String> = match shell {
+            JobShell::Cmd => vec![format!("${{{name}}}"), format!("$env:{name}"), format!("${name}")],
+            JobShell::Posix | JobShell::Remote => vec![format!("$env:{name}"), format!("%{name}%")],
+        };
+        forms.extend(wrong.into_iter().filter(|f| command.contains(f.as_str())));
+    }
+    forms.sort();
+    forms.dedup();
+    forms
+}
+
+/// What a `run` with secrets says about its shell: which shell ran the
+/// command, the variable names the secrets went in under, that shell's syntax
+/// for reading them, and a warning for any placeholder in the command that
+/// shell does not expand. Names only, never a value.
+fn secrets_note(arguments: &Value, command: &str) -> String {
+    let connection = arg_str(arguments, "connection");
+    let shell = job_shell(connection);
+    let label = job_shell_label(connection);
+    let names = secret_env_names(arguments);
+    let mut note = format!("Ran in {label}.");
+    if !names.is_empty() {
+        let read_as = match shell {
+            JobShell::Cmd => format!("cmd.exe reads them as %NAME% (e.g. %{0}%)", names[0]),
+            JobShell::Posix => format!("sh reads them as $NAME (e.g. ${0})", names[0]),
+            JobShell::Remote => format!("a POSIX login shell (bash, zsh) reads them as $NAME (e.g. ${0})", names[0]),
+        };
+        note.push_str(&format!(" The secrets are environment variables ({}) in its environment: {read_as}.", names.join(", ")));
+    }
+    let forms = unexpanded_forms(command, &names, shell);
+    if !forms.is_empty() {
+        let warning = match shell {
+            JobShell::Cmd => "cmd.exe does not expand that form, so it went in literally; use %NAME%".to_string(),
+            JobShell::Posix => "sh does not expand that form, so the secret did not reach the command that way; use $NAME".to_string(),
+            JobShell::Remote => "a POSIX login shell does not expand that form, so the secret may not have reached the command that way; use $NAME".to_string(),
+        };
+        note.push_str(&format!(" Warning: {} in the command names a secret in a form {warning}.", forms.join(", ")));
+    }
+    note
+}
+
+/// Adds the shell a secrets run ran in to its answer: a `shell` field naming
+/// it, and [`secrets_note`] appended to the answer's note.
+fn say_which_shell(out: &mut Value, arguments: &Value, command: &str) {
+    out["shell"] = json!(job_shell_label(arg_str(arguments, "connection")));
+    let note = secrets_note(arguments, command);
+    match out.get_mut("note") {
+        Some(Value::String(existing)) => *existing = format!("{existing} {note}"),
+        _ => out["note"] = json!(note),
+    }
+}
+
 /// `run` with `secrets`, not in the background: starts the job (srv asks the person
 /// first), waits for it to end, and returns its output as srv cleaned it of the
 /// Vault values, with its exit code. A job that outlasts `timeout_ms` keeps running
@@ -1096,6 +1205,7 @@ async fn run_with_secrets(
     if let Some(a) = created.approval {
         out["approval"] = json!(a);
     }
+    say_which_shell(&mut out, arguments, command);
     Ok(out)
 }
 
@@ -1230,6 +1340,11 @@ async fn run_background(arguments: &Value, command: &str, cx: &ToolCtx<'_>) -> R
     });
     if let Some(a) = created.approval {
         out["approval"] = json!(a);
+    }
+    // A background job given Vault values runs in the same job shell as a
+    // foreground one, so its answer names that shell the same way.
+    if gives_secrets(arguments) {
+        say_which_shell(&mut out, arguments, command);
     }
     Ok(out)
 }
