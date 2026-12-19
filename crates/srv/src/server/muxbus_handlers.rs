@@ -373,6 +373,9 @@ async fn finish_login(
     state: &AppState,
     result: crate::muxbus::pkce::PkceResult,
 ) -> Result<MuxBusLoginResp, String> {
+    if !crate::muxbus::account_sign_in_offered() {
+        return Ok(login_failed("signing in to an AgentMux account is not offered here".to_string()));
+    }
     let mstore = &state.id_store;
     // reagent P1: previously this only logged a warning on a
     // save failure and still reported success — now that
@@ -457,6 +460,9 @@ fn login_failed(error: String) -> MuxBusLoginResp {
 
 /// `muxbus.login` — PKCE browser flow, returns when browser login completes.
 pub(crate) async fn muxbus_login(state: &AppState, req: MuxBusLoginReq) -> Result<MuxBusLoginResp, String> {
+    if !crate::muxbus::account_sign_in_offered() {
+        return Ok(login_failed("signing in to an AgentMux account is not offered here".to_string()));
+    }
     if let Some(reason) = crate::muxbus::gateway::signed_out_reason() {
         return Ok(login_failed(reason));
     }

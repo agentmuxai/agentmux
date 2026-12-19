@@ -148,7 +148,11 @@ macro_rules! cap_enum {
 
 cap_enum!(
     /// `account.sign_in`: does this server offer an AgentMux account sign-in.
-    SignIn { Offered => "offered", OptionalOffByDefault => "optional-off-by-default", GivenByHost => "given-by-host" }
+    SignIn {
+        Offered => "offered",
+        OptionalOffByDefault => "optional-off-by-default",
+        GivenByHost => "given-by-host"
+    }
 );
 cap_enum!(
     /// `account.source`: where the account comes from.

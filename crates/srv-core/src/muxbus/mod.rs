@@ -19,10 +19,42 @@ pub mod pkce;
 pub mod push_notify;
 pub mod push_seal;
 
-/// Whether this server offers signing in to an AgentMux account. Every kind of server does today; it is the one place that is asked,
-/// so a server that does not offer it changes this and nothing else.
+/// Whether this server offers a person-driven AgentMux account sign-in.
+/// Web workspaces receive the account from their host and must not offer a
+/// second sign-in flow.
 pub fn account_sign_in_offered() -> bool {
-    true
+    account_sign_in_offered_for(agentmux_common::server_kind::server_kind())
+}
+
+fn account_sign_in_offered_for(kind: agentmux_common::server_kind::ServerKind) -> bool {
+    matches!(
+        agentmux_common::server_kind::caps_for(kind).account_sign_in,
+        agentmux_common::server_kind::SignIn::Offered | agentmux_common::server_kind::SignIn::OptionalOffByDefault
+    )
+}
+
+/// Whether this server may establish the person's MuxBus relay connection.
+pub fn relay_connect_allowed() -> bool {
+    agentmux_common::server_kind::caps().relay_connect
+}
+
+#[cfg(test)]
+mod capability_tests {
+    use super::{account_sign_in_offered_for, relay_connect_allowed};
+    use agentmux_common::server_kind::{caps_for, ServerKind};
+
+    #[test]
+    fn web_does_not_offer_person_account_sign_in_or_relay_connect() {
+        assert!(!account_sign_in_offered_for(ServerKind::Web));
+        assert!(!caps_for(ServerKind::Web).relay_connect);
+    }
+
+    #[test]
+    fn desktop_and_headless_keep_their_existing_sign_in_capabilities() {
+        assert!(account_sign_in_offered_for(ServerKind::Desktop));
+        assert!(account_sign_in_offered_for(ServerKind::Headless));
+        assert!(relay_connect_allowed());
+    }
 }
 pub mod relay;
 pub mod relay_watch;

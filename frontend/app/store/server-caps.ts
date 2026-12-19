@@ -31,3 +31,9 @@ export function serverCapOn(id: string): boolean {
 export function serverCapIs(id: string, value: string): boolean {
     return serverCap(id) === value;
 }
+
+/** Whether this server offers a person-driven account sign-in. Unknown keeps the legacy UI behavior. */
+export function accountSignInOffered(): boolean {
+    const value = serverCap("account.sign_in");
+    return value === undefined || value === "offered" || value === "optional-off-by-default";
+}

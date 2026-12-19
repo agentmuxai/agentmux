@@ -505,7 +505,9 @@ fn start_cloud_services(
     let muxbus_reason = agentmux_common::isolated_muxbus_reconnect_reason();
     // A SQL read of this channel's own row: it never touches the keychain.
     let own_sign_in = id_store.muxbus_has_own_sign_in();
-    if cloud_subscriber_disabled_from_env() {
+    if !crate::muxbus::relay_connect_allowed() {
+        tracing::info!("cloud_subscriber: init_global skipped (server kind does not allow relay connections)");
+    } else if cloud_subscriber_disabled_from_env() {
         tracing::info!("cloud_subscriber: init_global skipped (AGENTMUX_DISABLE_CLOUD_SUBSCRIBER)");
     } else if skip_cloud_subscriber(muxbus_reason, own_sign_in) {
         tracing::info!(
@@ -521,7 +523,9 @@ fn start_cloud_services(
     // W3-S D1b: publish each agent's instance-certified WAN key to the
     // account's cloud directory. Not gated on the subscriber: a logged-out
     // or isolated channel simply finds no token and publishes nothing.
-    crate::muxbus::wan_publish::spawn(mstore.clone(), id_store.clone());
+    if crate::muxbus::relay_connect_allowed() {
+        crate::muxbus::wan_publish::spawn(mstore.clone(), id_store.clone());
+    }
     // Whether a newer release exists: checked and staged in the background, and when asked
     // (SPEC_BACKGROUND_UPDATES_ONE_CLICK_RESTART).
     crate::backend::update::init(event_bus.clone(), config_watcher.clone());
