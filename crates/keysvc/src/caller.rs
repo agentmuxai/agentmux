@@ -13,8 +13,10 @@ use agentmux_common::keysvc::policy::{Caller, Protections};
 use agentmux_common::keysvc::registry::Identity;
 use agentmux_common::keysvc::version::Version;
 use std::os::windows::ffi::OsStrExt;
-use windows_sys::Win32::Foundation::FALSE;
-use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, OPEN_EXISTING};
+use windows_sys::Win32::Foundation::{FALSE, HANDLE};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, OPEN_EXISTING,
+};
 use windows_sys::Win32::System::Diagnostics::Debug::CheckRemoteDebuggerPresent;
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
@@ -57,7 +59,7 @@ pub fn inspect(pid: u32, user_session: u32) -> Inspected {
     let path = image_path(&process);
     if let Some(path) = &path {
         caller.image_name = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
-        read_image(path, &mut caller);
+        read_image(&process, path, &mut caller);
     }
     caller.protections = mitigations::read(&process);
     let mut session = 0u32;
@@ -81,14 +83,20 @@ fn image_path(process: &Owned) -> Option<String> {
     ok.then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
 
-/// Opens the image so nobody can write to, rename or delete it while it is read (so the name keeps meaning this file
-/// for the version and product lookups, which go by name), then takes the signature, the signer, the product name
-/// and the file version from that file. A file that cannot be opened that way leaves the caller refused.
-fn read_image(path: &str, caller: &mut Caller) {
-    let wide: Vec<u16> = std::ffi::OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect();
-    // SAFETY: `wide` is NUL-terminated and lives through the call; the handle is closed by `Owned`.
-    let file = unsafe { CreateFileW(wide.as_ptr(), 0x8000_0000, FILE_SHARE_READ, std::ptr::null(), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut()) };
+/// Opens the image, then checks that the process's current image path resolves to the same file before reading metadata.
+/// The handle denies writes, renames and deletes while the path-based version lookups use it.
+fn read_image(process: &Owned, path: &str, caller: &mut Caller) {
+    let file = open_image(path);
     let Some(file) = Owned::valid(file) else { return };
+    // Query the process path only after opening P. The handle excludes rename/delete sharing, so comparing file
+    // identities through the fresh path also handles aliases such as 8.3 names, subst drives and UNC prefixes.
+    let Some(mapped) = image_path(process) else { return };
+    let mapped_file = open_image(&mapped);
+    let Some(mapped_file) = Owned::valid(mapped_file) else { return };
+    let Some(mapped_again) = image_path(process) else { return };
+    if !image_binding_matches(same_file(&file, &mapped_file), mapped == mapped_again) {
+        return;
+    }
     if let Some(signer) = authenticode::signer(path, file.0) {
         caller.signature_valid = true;
         caller.signer = signer;
@@ -97,6 +105,39 @@ fn read_image(path: &str, caller: &mut Caller) {
         caller.product = info.product;
         caller.version = info.version;
     }
+}
+
+fn open_image(path: &str) -> HANDLE {
+    let wide: Vec<u16> = std::ffi::OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide` is NUL-terminated and lives through the call; the handle is closed by `Owned`.
+    unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            0x8000_0000,
+            FILE_SHARE_READ,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        )
+    }
+}
+
+fn same_file(left: &Owned, right: &Owned) -> bool {
+    let mut left_info = unsafe { std::mem::zeroed::<BY_HANDLE_FILE_INFORMATION>() };
+    let mut right_info = unsafe { std::mem::zeroed::<BY_HANDLE_FILE_INFORMATION>() };
+    // SAFETY: both handles are open and the output structures are live for the calls.
+    unsafe {
+        GetFileInformationByHandle(left.0, &mut left_info) != 0
+            && GetFileInformationByHandle(right.0, &mut right_info) != 0
+            && left_info.dwVolumeSerialNumber == right_info.dwVolumeSerialNumber
+            && left_info.nFileIndexHigh == right_info.nFileIndexHigh
+            && left_info.nFileIndexLow == right_info.nFileIndexLow
+    }
+}
+
+fn image_binding_matches(file_ids_match: bool, mapped_paths_match: bool) -> bool {
+    file_ids_match && mapped_paths_match
 }
 
 #[cfg(test)]
@@ -117,5 +158,13 @@ mod tests {
     fn a_process_that_cannot_be_opened_is_refused() {
         let nobody = facts(u32::MAX - 3, 1);
         assert!(nobody.image_name.is_empty() && nobody.debugger_attached && !nobody.signature_valid);
+    }
+
+    #[test]
+    fn an_image_binding_requires_matching_file_and_path() {
+        assert!(image_binding_matches(true, true));
+        assert!(!image_binding_matches(true, false));
+        assert!(!image_binding_matches(false, true));
+        assert!(!image_binding_matches(false, false));
     }
 }
