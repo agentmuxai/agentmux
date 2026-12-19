@@ -12,7 +12,7 @@ import { DEV_MODE_KEY, devModeOn, setDevMode } from "@/app/store/dev-mode";
 import { settingsAtom } from "@/app/store/global";
 import { KANBAN_REMINDERS_SETTING, kanbanRemindersOn } from "@/app/view/kanban/kanban-reminders";
 import { resolveSkidNotches, SKID_NOTCHES_MAX, SKID_NOTCHES_SETTING } from "@/app/view/agent/components/scroll-handoff";
-import { KeyValueEditor, NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
+import { KeyValueEditor, NumberControl, SectionHeader, set, setMany, SettingRow, ToggleControl } from "../settings-controls";
 import { trackSave } from "../settings-saved";
 import { ADVANCED_SETTINGS, openHistoryStorage, openMoveIn } from "./advanced-settings-index";
 
@@ -207,8 +207,9 @@ function AgyVertexSpendSettings(): JSX.Element {
                             step={1}
                             value={cap()}
                             onChange={(value) => {
-                                set(AGY_VERTEX_CAP, Math.max(0, value));
-                                set(AGY_VERTEX_CONFIRMED, false);
+                                // The cap and the lost acknowledgement are one write: the new cap cannot take effect
+                                // while the old owner_confirmed=true still stands before reconfirmation.
+                                setMany({ [AGY_VERTEX_CAP]: Math.max(0, value), [AGY_VERTEX_CONFIRMED]: false });
                             }}
                         />
                         <div>{t("settings.advanced.agyVertexSpend.monthReset")}</div>
