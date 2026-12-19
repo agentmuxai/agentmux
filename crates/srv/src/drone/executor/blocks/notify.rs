@@ -10,8 +10,9 @@
 //!   * `body`    optional, the text. The graph's words stay as written; every `{{...}}` value is
 //!               put in as quoted data (one line, markers neutralised, in curly quotes).
 //!
-//! Output: `{ "notified": bool }`. `false` when the router dropped it (notifications are off,
-//! paused or in quiet hours); that is not an error, since the person asked not to be told.
+//! Output: `{ "requested": true }`. The request is handed to the router, which decides whether to
+//! show a notification (notifications may be off, paused, in quiet hours, the pane may be focused,
+//! or a limit may fold or drop it); this does not claim the person saw a toast.
 
 use serde_json::{json, Value};
 
@@ -36,7 +37,7 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     let key = format!("drone:{}", uuid::Uuid::new_v4());
     // The router's step takes a lock and may write, so it stays off the async threads.
     tokio::task::spawn_blocking(move || router.drone_note(&key, &spec.title, spec.body)).await.map_err(|e| format!("notify block: {e}"))?;
-    Ok(json!({ "notified": true }))
+    Ok(json!({ "requested": true }))
 }
 
 /// The title and body the block shows. Pure, so the quoting is testable without a server.
