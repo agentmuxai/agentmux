@@ -281,6 +281,29 @@ struct AcpInner {
     vertex_reservations: HashMap<u64, u64>,
 }
 
+fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
+    let Some(vertex) = inner.agy_vertex.as_ref() else {
+        return Ok(None);
+    };
+    let reading = crate::backend::context_reading::get(block_id);
+    let model = reading
+        .as_ref()
+        .and_then(|r| r.model.as_deref())
+        .or(inner.harness.model.as_deref())
+        .unwrap_or(crate::backend::agy_vertex::spend::GEMINI_4_ARGON);
+    let context_tokens = reading.as_ref().and_then(|r| r.tokens);
+    let first_prompt = reading.as_ref().is_none_or(|r| r.calls_since_compaction == 0);
+    let prompt_tokens = prompt.len().saturating_add(3) as u64 / 4;
+    crate::backend::agy_vertex::spend::reserve_prompt(
+        &vertex.account().project_id,
+        model,
+        prompt_tokens,
+        context_tokens,
+        first_prompt,
+    )
+    .map(Some)
+}
+
 /// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
 /// between turns, and queued behind other text it would no longer be a command. The caller waits for the turn's end.
 pub const TURN_RUNNING: &str = "a turn is running";
@@ -643,25 +666,11 @@ impl AcpController {
                         // Atomic read-and-write (as persistent/input.rs's guard), and before the stdin enqueue: a fast
                         // agent can have the reader publish its `stopReason` before this thread would reach the mark (#2338).
                         self.health_monitor.mark_turn_active_returning_was_active();
-                        if let Some(vertex) = inner.agy_vertex.as_ref() {
-                            let reading = crate::backend::context_reading::get(&self.block_id);
-                            let model = reading
-                                .as_ref()
-                                .and_then(|r| r.model.as_deref())
-                                .or(inner.harness.model.as_deref())
-                                .unwrap_or(crate::backend::agy_vertex::spend::GEMINI_4_ARGON);
-                            let context_tokens = reading.as_ref().and_then(|r| r.tokens);
-                            let first_prompt = reading.as_ref().is_none_or(|r| r.calls_since_compaction == 0);
+                        if inner.agy_vertex.is_some() {
                             let prompt = inner.peek_joined_with_queue(&message);
-                            let prompt_tokens = prompt.len().saturating_add(3) as u64 / 4;
-                            let reservation = match crate::backend::agy_vertex::spend::reserve_prompt(
-                                &vertex.account().project_id,
-                                model,
-                                prompt_tokens,
-                                context_tokens,
-                                first_prompt,
-                            ) {
-                                Ok(reservation) => reservation,
+                            let reservation = match reserve_vertex_prompt(&inner, &self.block_id, &prompt) {
+                                Ok(Some(reservation)) => reservation,
+                                Ok(None) => unreachable!("Vertex state disappeared while reserving prompt"),
                                 Err(error) => {
                                     inner.queue(message);
                                     drop(inner);
@@ -1067,7 +1076,7 @@ impl Controller for AcpController {
             (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>())
         };
         for reservation in vertex_reservations {
-            crate::backend::agy_vertex::spend::release_prompt(reservation);
+            crate::backend::agy_vertex::spend::settle_prompt(reservation, "");
         }
         self.write_model_choice(None);
         if let Some(tx) = kill_tx {
