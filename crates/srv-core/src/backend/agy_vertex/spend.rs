@@ -5,14 +5,23 @@
 //! usage reported after the turn.
 
 use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::backend::storage::store::Store;
 
 const MILLION: f64 = 1_000_000.0;
+pub const DEFAULT_MONTHLY_CAP_USD: f64 = 150.0;
+pub const SETTING_MONTHLY_CAP_USD: &str = "agy:vertex:monthly_cap_usd";
+pub const SETTING_OWNER_CONFIRMED: &str = "agy:vertex:owner_confirmed";
+pub const SETTING_CONFIRMED_PROJECT: &str = "agy:vertex:confirmed_project";
 
 /// Source: https://cloud.google.com/model-garden/pricing (read 2026-12-18).
 /// Maintained by the AgentMux model-catalog owner; a price change requires a
 /// new source date and review before a model is added or updated.
 pub const GOOGLE_VERTEX_PRICING_SOURCE: &str = "https://cloud.google.com/model-garden/pricing";
 pub const GOOGLE_VERTEX_PRICING_READ_DATE: &str = "2026-12-18";
+const PRICE_TABLE_VERSION: &str = "google-vertex-global-2026-12-18";
 
 pub const GEMINI_4_NEON: &str = "gemini-4-neon";
 pub const GEMINI_4_HYDROGEN: &str = "gemini-4-hydrogen";
@@ -101,7 +110,7 @@ pub struct Reservation {
     pub estimate: PreflightEstimate,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LedgerEntry {
     pub estimated_usd: f64,
     pub settled_usd: f64,
@@ -111,7 +120,24 @@ pub struct LedgerEntry {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReserveError {
     UnknownProject,
+    OwnerConfirmationRequired,
     CapExceeded { cap_usd: f64, used_usd: f64, requested_usd: f64 },
+}
+
+impl fmt::Display for ReserveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownProject => write!(f, "Google Cloud project is unavailable"),
+            Self::OwnerConfirmationRequired => write!(
+                f,
+                "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+            ),
+            Self::CapExceeded { cap_usd, used_usd, requested_usd } => write!(
+                f,
+                "the local Vertex estimate would exceed the ${cap_usd:.2} monthly cap (used ${used_usd:.2}, requested ${requested_usd:.2})"
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +154,282 @@ pub struct Ledger {
     next_id: u64,
 }
 
+static PROCESS_LEDGER: OnceLock<Mutex<Ledger>> = OnceLock::new();
+static CONFIG: OnceLock<Arc<crate::backend::wconfig::ConfigState>> = OnceLock::new();
+static STORE: OnceLock<Arc<Store>> = OnceLock::new();
+static PERSISTENCE_LOADED: OnceLock<()> = OnceLock::new();
+
+fn process_ledger() -> &'static Mutex<Ledger> {
+    PROCESS_LEDGER.get_or_init(|| Mutex::new(Ledger::default()))
+}
+
+fn utc_month() -> String {
+    chrono::Utc::now().format("%Y-%m").to_string()
+}
+
+pub fn install_config(config: Arc<crate::backend::wconfig::ConfigState>) {
+    let _ = CONFIG.set(config);
+}
+
+pub fn install_store(store: Option<Arc<Store>>) {
+    if let Some(store) = store {
+        let _ = STORE.set(store);
+    }
+}
+
+fn ensure_schema(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS db_agy_vertex_spend (
+            project TEXT NOT NULL,
+            month TEXT NOT NULL,
+            estimated_usd REAL NOT NULL,
+            settled_usd REAL NOT NULL,
+            active_usd REAL NOT NULL,
+            price_table_version TEXT NOT NULL,
+            PRIMARY KEY (project, month)
+        );
+        CREATE TABLE IF NOT EXISTS db_agy_vertex_reservations (
+            id INTEGER PRIMARY KEY,
+            project TEXT NOT NULL,
+            month TEXT NOT NULL,
+            estimated_usd REAL NOT NULL,
+            input_tokens INTEGER NOT NULL,
+            output_tokens INTEGER NOT NULL,
+            price_table_version TEXT NOT NULL
+        );",
+    )
+}
+
+fn load_persisted(ledger: &mut Ledger) -> Result<(), rusqlite::Error> {
+    let Some(store) = STORE.get() else {
+        return Err(rusqlite::Error::InvalidQuery);
+    };
+    let mut conn = store.conn().lock().map_err(|_| rusqlite::Error::InvalidQuery)?;
+    load_persisted_from_connection(&mut conn, ledger)
+}
+
+fn load_persisted_from_connection(
+    conn: &mut rusqlite::Connection,
+    ledger: &mut Ledger,
+) -> Result<(), rusqlite::Error> {
+    ensure_schema(conn)?;
+    let entries = {
+        let mut statement = conn.prepare(
+            "SELECT project, month, estimated_usd, settled_usd, active_usd, price_table_version
+             FROM db_agy_vertex_spend",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                let version = row.get::<_, String>(5)?;
+                if version != PRICE_TABLE_VERSION {
+                    tracing::warn!(stored_version = %version, current_version = PRICE_TABLE_VERSION, "Vertex spend price table changed");
+                }
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    LedgerEntry {
+                        estimated_usd: row.get(2)?,
+                        settled_usd: row.get(3)?,
+                        active_usd: row.get(4)?,
+                    },
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    for (project, month, entry) in entries {
+        ledger.entries.insert((project, month), entry);
+    }
+
+    let reservations = {
+        let mut statement = conn.prepare(
+            "SELECT id, project, month, estimated_usd, input_tokens, output_tokens, price_table_version
+             FROM db_agy_vertex_reservations",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                let version = row.get::<_, String>(6)?;
+                if version != PRICE_TABLE_VERSION {
+                    tracing::warn!(stored_version = %version, current_version = PRICE_TABLE_VERSION, "Vertex reservation price table changed");
+                }
+                Ok((
+                    u64::try_from(row.get::<_, i64>(0)?).map_err(|_| rusqlite::Error::InvalidQuery)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    PreflightEstimate {
+                        input_tokens: u64::try_from(row.get::<_, i64>(4)?)
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                        output_tokens: u64::try_from(row.get::<_, i64>(5)?)
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                        estimated_usd: row.get(3)?,
+                    },
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    for (_id, project, month, estimate) in reservations {
+        let entry = ledger.entries.entry((project.clone(), month.clone())).or_default();
+        entry.active_usd = (entry.active_usd - estimate.estimated_usd).max(0.0);
+        entry.estimated_usd = (entry.estimated_usd - estimate.estimated_usd).max(0.0);
+        entry.settled_usd += estimate.estimated_usd;
+    }
+    persist_locked(conn, ledger)
+}
+
+fn persist_locked(
+    conn: &mut rusqlite::Connection,
+    ledger: &Ledger,
+) -> Result<(), rusqlite::Error> {
+    ensure_schema(conn)?;
+    let tx = conn.transaction()?;
+    tx.execute_batch("DELETE FROM db_agy_vertex_spend; DELETE FROM db_agy_vertex_reservations;")?;
+    for ((project, month), entry) in &ledger.entries {
+        tx.execute(
+            "INSERT INTO db_agy_vertex_spend
+             (project, month, estimated_usd, settled_usd, active_usd, price_table_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                project,
+                month,
+                entry.estimated_usd,
+                entry.settled_usd,
+                entry.active_usd,
+                PRICE_TABLE_VERSION
+            ],
+        )?;
+    }
+    for reservation in ledger.reservations.values() {
+        let id = i64::try_from(reservation.id).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let input_tokens =
+            i64::try_from(reservation.estimate.input_tokens).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let output_tokens =
+            i64::try_from(reservation.estimate.output_tokens).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        tx.execute(
+            "INSERT INTO db_agy_vertex_reservations
+             (id, project, month, estimated_usd, input_tokens, output_tokens, price_table_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![
+                id,
+                reservation.project,
+                reservation.month,
+                reservation.estimate.estimated_usd,
+                input_tokens,
+                output_tokens,
+                PRICE_TABLE_VERSION
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn persist(ledger: &Ledger) -> Result<(), rusqlite::Error> {
+    let Some(store) = STORE.get() else {
+        return Err(rusqlite::Error::InvalidQuery);
+    };
+    let mut conn = store.conn().lock().map_err(|_| rusqlite::Error::InvalidQuery)?;
+    persist_locked(&mut conn, ledger)
+}
+
+fn ensure_loaded(ledger: &mut Ledger) -> bool {
+    if PERSISTENCE_LOADED.get().is_some() {
+        return true;
+    }
+    if PERSISTENCE_LOADED.get().is_none() {
+        match load_persisted(ledger) {
+            Ok(()) => {
+                let _ = PERSISTENCE_LOADED.set(());
+                return true;
+            }
+            Err(error) => tracing::error!(%error, "Vertex spend ledger could not be loaded"),
+        }
+    }
+    false
+}
+
+/// Reserve the conservative preflight estimate for one agy Vertex prompt.
+///
+/// The ledger is persisted in srv's SQLite store. Settings must still disclose
+/// that use of the same Google Cloud project outside this installation is not
+/// visible here.
+pub fn reserve_prompt(
+    project: &str,
+    model: &str,
+    prompt_tokens: u64,
+    context_tokens: Option<u64>,
+    first_prompt: bool,
+) -> Result<u64, String> {
+    let config = CONFIG.get().ok_or_else(|| ReserveError::OwnerConfirmationRequired.to_string())?;
+    let settings = config.get_settings();
+    let cap_usd = settings
+        .extra
+        .get(SETTING_MONTHLY_CAP_USD)
+        .and_then(serde_json::Value::as_f64)
+        .filter(|cap| cap.is_finite() && *cap >= 0.0)
+        .unwrap_or(DEFAULT_MONTHLY_CAP_USD);
+    let confirmed = settings.extra.get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let confirmed_project = settings.extra.get(SETTING_CONFIRMED_PROJECT).and_then(serde_json::Value::as_str);
+    if !(confirmed && confirmed_project == Some(project)) {
+        return Err(ReserveError::OwnerConfirmationRequired.to_string());
+    }
+    let table = PriceTable::google_vertex_global();
+    let estimate = preflight_estimate(
+        &table,
+        model,
+        prompt_tokens,
+        context_tokens.unwrap_or_default(),
+        (!first_prompt).then_some(context_tokens.unwrap_or_default()),
+    )
+    .ok_or_else(|| format!("Vertex spend estimate is unavailable for model {model}"))?;
+    let mut ledger = process_ledger().lock().map_err(|_| "Vertex spend ledger is unavailable".to_string())?;
+    if !ensure_loaded(&mut ledger) {
+        return Err("Vertex spend ledger storage is unavailable".to_string());
+    }
+    let result = ledger
+        .reserve(project, &utc_month(), estimate, cap_usd)
+        .map(|reservation| reservation.id)
+        .map_err(|error| error.to_string());
+    if let Ok(reservation_id) = result {
+        if let Err(error) = persist(&ledger) {
+            let _ = ledger.release(reservation_id);
+            tracing::error!(%error, "Vertex spend reservation could not be persisted");
+            return Err("Vertex spend ledger storage is unavailable".to_string());
+        }
+        return Ok(reservation_id);
+    }
+    result
+}
+
+/// Settle a reservation conservatively when ACP has ended a prompt but has not
+/// exposed billable token usage to AgentMux.
+pub fn settle_prompt(reservation_id: u64, model: &str) {
+    if let Ok(mut ledger) = process_ledger().lock() {
+        if !ensure_loaded(&mut ledger) {
+            tracing::error!("Vertex spend ledger unavailable while settling reservation");
+            return;
+        }
+        let table = PriceTable::google_vertex_global();
+        let _ = ledger.settle(reservation_id, None, &table, model);
+        if let Err(error) = persist(&ledger) {
+            tracing::error!(%error, "Vertex spend settlement could not be persisted");
+        }
+    }
+}
+
+pub fn release_prompt(reservation_id: u64) {
+    if let Ok(mut ledger) = process_ledger().lock() {
+        if !ensure_loaded(&mut ledger) {
+            tracing::error!("Vertex spend ledger unavailable while releasing reservation");
+            return;
+        }
+        let _ = ledger.release(reservation_id);
+        if let Err(error) = persist(&ledger) {
+            tracing::error!(%error, "Vertex spend release could not be persisted");
+        }
+    }
+}
+
 impl Ledger {
     pub fn reserve(
         &mut self,
@@ -139,6 +441,7 @@ impl Ledger {
         if project.trim().is_empty() || month.trim().is_empty() {
             return Err(ReserveError::UnknownProject);
         }
+
         let key = (project.to_string(), month.to_string());
         let entry = self.entries.entry(key).or_insert(LedgerEntry {
             estimated_usd: 0.0,
@@ -186,6 +489,15 @@ impl Ledger {
             Settlement::Actual { usd } | Settlement::Estimated { usd } | Settlement::UnknownModel { usd } => usd,
         };
         Some(settlement)
+    }
+
+    pub fn release(&mut self, reservation_id: u64) -> Option<Reservation> {
+        let reservation = self.reservations.remove(&reservation_id)?;
+        let key = (reservation.project.clone(), reservation.month.clone());
+        let entry = self.entries.get_mut(&key)?;
+        entry.active_usd -= reservation.estimate.estimated_usd;
+        entry.estimated_usd -= reservation.estimate.estimated_usd;
+        Some(reservation)
     }
 
     pub fn entry(&self, project: &str, month: &str) -> Option<&LedgerEntry> {
@@ -273,5 +585,54 @@ mod tests {
         let estimate = preflight_estimate(&table(), "vertex-test", 1, 1, None).unwrap();
         assert_eq!(ledger.reserve("", "2026-12", estimate, 1.0), Err(ReserveError::UnknownProject));
         assert_eq!(ledger.reserve("project-a", "", estimate, 1.0), Err(ReserveError::UnknownProject));
+    }
+
+    #[test]
+    fn release_returns_a_failed_send_reservation_without_charging_it() {
+        let mut ledger = Ledger::default();
+        let estimate = preflight_estimate(&table(), "vertex-test", 25, 100, None).unwrap();
+        let reservation = ledger.reserve("project-a", "2026-12", estimate, 0.001).unwrap();
+        assert!(ledger.release(reservation.id).is_some());
+        let entry = ledger.entry("project-a", "2026-12").unwrap();
+        assert_eq!(entry.active_usd, 0.0);
+        assert_eq!(entry.estimated_usd, 0.0);
+        assert_eq!(entry.settled_usd, 0.0);
+    }
+
+    #[test]
+    fn persisted_reservation_is_conservatively_settled_after_store_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vertex-ledger.db");
+        let estimate = preflight_estimate(&table(), "vertex-test", 25, 100, None).unwrap();
+        let mut ledger = Ledger::default();
+        let reservation = ledger.reserve("project-a", "2026-12", estimate, 1.0).unwrap();
+
+        {
+            let store = crate::backend::storage::store::Store::open(&path).unwrap();
+            let mut conn = store.conn().lock().unwrap();
+            persist_locked(&mut conn, &ledger).unwrap();
+        }
+
+        let reopened = crate::backend::storage::store::Store::open(&path).unwrap();
+        let mut conn = reopened.conn().lock().unwrap();
+        let mut restored = Ledger::default();
+        load_persisted_from_connection(&mut conn, &mut restored).unwrap();
+        let entry = restored.entry("project-a", "2026-12").unwrap();
+        assert_eq!(restored.reservations.len(), 0);
+        assert_eq!(entry.active_usd, 0.0);
+        assert_eq!(entry.estimated_usd, 0.0);
+        assert_eq!(entry.settled_usd, reservation.estimate.estimated_usd);
+    }
+
+    #[test]
+    fn reservation_errors_explain_confirmation_and_cap_failures() {
+        assert_eq!(
+            ReserveError::OwnerConfirmationRequired.to_string(),
+            "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+        );
+        assert_eq!(
+            ReserveError::CapExceeded { cap_usd: 1.0, used_usd: 0.5, requested_usd: 0.75 }.to_string(),
+            "the local Vertex estimate would exceed the $1.00 monthly cap (used $0.50, requested $0.75)"
+        );
     }
 }

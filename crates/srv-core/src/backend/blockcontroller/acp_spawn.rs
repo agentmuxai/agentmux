@@ -311,9 +311,10 @@ impl AcpController {
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
                     }
+                    let reservations = inner.vertex_reservations.drain().map(|(_, id)| id).collect::<Vec<_>>();
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     drop(inner);
-
+                    settle_vertex_reservations(reservations);
                     health_wait.set_active_turn(false);
                     // resync_controller (mod.rs) can REUSE this exact
                     // AcpController instance across a kill+restart cycle
@@ -356,9 +357,11 @@ impl AcpController {
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
                     }
+                    let reservations = inner.vertex_reservations.drain().map(|(_, id)| id).collect::<Vec<_>>();
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     let in_container = inner.in_container;
                     drop(inner);
+                    settle_vertex_reservations(reservations);
 
                     let turn_was_active = health_wait.is_active_turn();
                     health_wait.set_active_turn(false);
@@ -877,6 +880,8 @@ impl AcpStdoutReader {
             &self.outstanding_prompt_ids_clone,
             &self.health_clone,
             self.broker_clone.as_ref(),
+            self.filestore_clone.as_ref(),
+            self.global_output_zone.as_deref(),
             inner,
             sid,
         );
@@ -907,6 +912,16 @@ impl AcpStdoutReader {
             None
         };
         if let Some(resolved_id) = resolved_id {
+            let reservation = self.inner_clone.lock().unwrap().vertex_reservations.remove(&resolved_id);
+            if let Some(reservation) = reservation {
+                let busy_refusal = json.get("error").is_some_and(busy::busy_error)
+                    || busy::busy_reply(&self.watch.lock().unwrap().reply);
+                if busy_refusal {
+                    crate::backend::agy_vertex::spend::release_prompt(reservation);
+                } else {
+                    crate::backend::agy_vertex::spend::settle_prompt(reservation, "");
+                }
+            }
             // srv's own cancel (the loop guard, a restart) answers `cancelled` too: that is not a
             // harness abort, so it is never recorded as a cancelled turn or resumed.
             let srv_cancelled = self.srv_cancelled_prompts_clone.lock().unwrap().remove(&resolved_id);
@@ -1002,8 +1017,19 @@ impl AcpStdoutReader {
             return false;
         }
         let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+        let reservation = match super::reserve_vertex_prompt(&inner, &self.block_id_stdout, "/compact") {
+            Ok(reservation) => reservation,
+            Err(error) => {
+                tracing::debug!(block_id = %self.block_id_stdout, error = %error, "[acp] automatic compact blocked by Vertex spend guardrail");
+                crate::backend::context_reading::cancel_acp_compaction(&self.block_id_stdout);
+                return false;
+            }
+        };
         // `/compact` is not a turn to send again: the last prompt is the one before it.
         inner.last_prompt = None;
+        if let Some(reservation) = reservation {
+            inner.vertex_reservations.insert(id, reservation);
+        }
         self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
         self.health_clone.mark_turn_active_returning_was_active();
         crate::backend::context_reading::begin_acp_compaction(&self.block_id_stdout);
@@ -1026,6 +1052,9 @@ impl AcpStdoutReader {
                     let status = agent_runtime_status(&self.block_id_stdout, inner.status_version, &inner.proc_status, inner.proc_exit_code, false);
                     super::super::publish_controller_status(broker, &status);
                 }
+            }
+            if let Some(reservation) = inner.vertex_reservations.remove(&id) {
+                crate::backend::agy_vertex::spend::release_prompt(reservation);
             }
             crate::backend::context_reading::cancel_acp_compaction(&self.block_id_stdout);
             return false;
@@ -1073,6 +1102,15 @@ impl AcpStdoutReader {
     }
 }
 
+fn settle_vertex_reservations(reservations: Vec<u64>) {
+    for reservation in reservations {
+        crate::backend::agy_vertex::spend::settle_prompt(
+            reservation,
+            crate::backend::agy_vertex::spend::GEMINI_4_ARGON,
+        );
+    }
+}
+
 /// The pane's block meta key carrying a first prompt held for the person's local→hosted model choice
 /// (`{"asked": ..., "hosted": ...}`), or null when none is held (#49491).
 pub(super) const MODEL_CHOICE_META_KEY: &str = "agent:model-choice";
@@ -1111,12 +1149,26 @@ fn flush_held_prompt(
     outstanding_ids: &Mutex<HashSet<u64>>,
     health: &TurnActivityTracker,
     broker: Option<&Arc<mps::Broker>>,
+    filestore: Option<&Arc<FileStore>>,
+    global_output_zone: Option<&str>,
     inner: &mut AcpInner,
     sid: &str,
 ) {
     let Some(prompt) = inner.pending_prompt.take() else { return };
+    let reservation = match super::reserve_vertex_prompt(inner, block_id, &prompt) {
+        Ok(reservation) => reservation,
+        Err(error) => {
+            tracing::warn!(block_id = %block_id, error = %error, "[acp] queued prompt blocked by Vertex spend guardrail");
+            publish_vertex_guardrail_refusal(block_id, broker, filestore, global_output_zone, &error);
+            inner.pending_prompt = Some(prompt);
+            return;
+        }
+    };
     inner.last_prompt = Some(prompt.clone());
     let id = next_id.fetch_add(1, Ordering::Relaxed);
+    if let Some(reservation) = reservation {
+        inner.vertex_reservations.insert(id, reservation);
+    }
     outstanding_ids.lock().unwrap().insert(id);
     // Mark the turn active and publish, as send_input does: without it, a prompt flushed here before the controller
     // finished starting is invisible to is_active_turn()/wasTurnActive, so a deferred /login refresh could read the
@@ -1156,7 +1208,55 @@ fn flush_held_prompt(
                     super::super::publish_controller_status(broker, &status);
                 }
             }
+            if let Some(reservation) = inner.vertex_reservations.remove(&id) {
+                crate::backend::agy_vertex::spend::release_prompt(reservation);
+            }
         }
+    } else {
+        inner.pending_prompt = Some(prompt);
+        let now_empty = {
+            let mut outstanding = outstanding_ids.lock().unwrap();
+            outstanding.remove(&id);
+            outstanding.is_empty()
+        };
+        if now_empty {
+            health.set_active_turn(false);
+            if let Some(broker) = broker {
+                let status = agent_runtime_status(block_id, inner.status_version, &inner.proc_status, inner.proc_exit_code, false);
+                super::super::publish_controller_status(broker, &status);
+            }
+        }
+        if let Some(reservation) = inner.vertex_reservations.remove(&id) {
+            crate::backend::agy_vertex::spend::release_prompt(reservation);
+        }
+    }
+}
+
+fn publish_vertex_guardrail_refusal(
+    block_id: &str,
+    broker: Option<&Arc<mps::Broker>>,
+    filestore: Option<&Arc<FileStore>>,
+    global_output_zone: Option<&str>,
+    error: &str,
+) {
+    let response = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "error": {
+            "code": -32000,
+            "message": format!("Vertex billing guardrail blocked the queued prompt: {error}"),
+        },
+    });
+    let output = format!("{response}\n");
+    if let Some(broker) = broker {
+        super::super::shell::handle_append_block_file(
+            broker,
+            block_id,
+            ACP_OUTPUT_SUBJECT,
+            output.as_bytes(),
+            filestore,
+            global_output_zone,
+        );
     }
 }
 
@@ -1199,6 +1299,8 @@ impl AcpController {
         }
         self.write_model_choice(None);
         let Some(sid) = session_id else { return Ok(false) };
+        let global_output_zone =
+            crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
         let mut inner = self.inner.lock().unwrap();
         flush_held_prompt(
             &self.block_id,
@@ -1206,6 +1308,8 @@ impl AcpController {
             &self.outstanding_prompt_ids,
             &self.health_monitor,
             self.broker.as_ref(),
+            self.filestore.as_ref(),
+            global_output_zone.as_deref(),
             &mut inner,
             &sid,
         );

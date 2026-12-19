@@ -277,6 +277,31 @@ struct AcpInner {
     harness: crate::backend::harness_options::Options,
     /// Switches of a setting sent to the harness and not yet answered, by request id: the answer ends the wait.
     option_switches: HashMap<u64, (tokio::sync::oneshot::Sender<Result<(), String>>, Option<String>)>,
+    /// Conservative local Vertex reservations, keyed by ACP prompt id.
+    vertex_reservations: HashMap<u64, u64>,
+}
+
+fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
+    let Some(vertex) = inner.agy_vertex.as_ref() else {
+        return Ok(None);
+    };
+    let reading = crate::backend::context_reading::get(block_id);
+    let model = reading
+        .as_ref()
+        .and_then(|r| r.model.as_deref())
+        .or(inner.harness.model.as_ref().map(|model| model.current.as_str()))
+        .unwrap_or(crate::backend::agy_vertex::spend::GEMINI_4_ARGON);
+    let context_tokens = reading.as_ref().and_then(|r| r.tokens);
+    let first_prompt = reading.as_ref().is_none_or(|r| r.calls_since_compaction == 0);
+    let prompt_tokens = prompt.len().saturating_add(3) as u64 / 4;
+    crate::backend::agy_vertex::spend::reserve_prompt(
+        &vertex.account().project_id,
+        model,
+        prompt_tokens,
+        context_tokens,
+        first_prompt,
+    )
+    .map(Some)
 }
 
 /// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
@@ -320,6 +345,13 @@ impl AcpInner {
         let text = self.joined_with_queue(message);
         self.last_prompt = Some(text.clone());
         text
+    }
+
+    fn peek_joined_with_queue(&self, message: &str) -> String {
+        match self.pending_prompt.as_deref() {
+            Some(earlier) => format!("{earlier}\n\n{message}"),
+            None => message.to_string(),
+        }
     }
 
     /// The queue, if any, followed by `message`, taken as one text.
@@ -393,6 +425,7 @@ impl AcpController {
         mstore: Option<Arc<Store>>,
         filestore: Option<Arc<FileStore>>,
     ) -> Self {
+        crate::backend::agy_vertex::spend::install_store(mstore.clone());
         let health_monitor = Arc::new(TurnActivityTracker::for_block(block_id.clone(), broker.as_ref()));
         Self {
             tab_id,
@@ -425,6 +458,7 @@ impl AcpController {
                 in_container: false,
                 harness: Default::default(),
                 option_switches: HashMap::new(),
+                vertex_reservations: HashMap::new(),
             })),
             broker,
             event_bus,
@@ -633,9 +667,12 @@ impl AcpController {
                         // Atomic read-and-write (as persistent/input.rs's guard), and before the stdin enqueue: a fast
                         // agent can have the reader publish its `stopReason` before this thread would reach the mark (#2338).
                         self.health_monitor.mark_turn_active_returning_was_active();
-                        // What waited for a turn that has since ended goes ahead of this message, in the one prompt:
-                        // sent apart, the queued text would be a second prompt while this one is in flight.
-                        // `/compact` goes alone, as a command: what waited goes after it, at the turn's end.
+                        let prompt = inner.peek_joined_with_queue(&message);
+                        if let Err(error) = self.reserve_prompt(&mut inner, prompt_id, &prompt) {
+                            return self.reject_prompt(inner, prompt_id, message, error);
+                        }
+                        // What waited for a turn that has since ended goes ahead of this message in one prompt.
+                        // `/compact` goes alone, as a command.
                         let message = if is_compact_command(&message) { inner.last_prompt = None; self.carries_compaction(prompt_id); message } else { inner.joined_to_send(message) };
                         (sid, prompt_id, message)
                     }
@@ -656,27 +693,7 @@ impl AcpController {
                     }
                 }
             };
-            let req = serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": prompt_id,
-                "method": "session/prompt",
-                "params": prompt_params(&session_id, &message),
-            }).to_string();
-            // Publish the turn_active flip, mirroring persistent/queue.rs's
-            // send_message and persistent/input.rs's send_user_message
-            // (which both call self.publish_status() right after the same
-            // atomic turn-active mark). Without this,
-            // wasTurnActive === false left over from an EARLIER turn's
-            // end-of-turn publish (or the initial spawn publish) is
-            // indistinguishable from genuine current idleness — a `/login`
-            // that defers a controller refresh during THIS turn, followed
-            // by a premature frontend Done transition, would see
-            // isBackendTurnConfirmedIdle() read true from that stale
-            // signal and force-restart the controller, killing the
-            // actually-active turn (#2338).
-            self.publish_status();
-
-            self.write_prompt(prompt_id, req)?;
+            self.send_prompt(&session_id, prompt_id, message)?;
         }
 
         if let Some(sig) = input.sig_name {
@@ -714,6 +731,39 @@ impl AcpController {
         true
     }
 
+    fn reserve_prompt(&self, inner: &mut AcpInner, prompt_id: u64, prompt: &str) -> Result<(), String> {
+        let Some(reservation) = reserve_vertex_prompt(inner, &self.block_id, prompt)? else {
+            return Ok(());
+        };
+        inner.vertex_reservations.insert(prompt_id, reservation);
+        Ok(())
+    }
+
+    fn reject_prompt(
+        &self,
+        inner: std::sync::MutexGuard<'_, AcpInner>,
+        prompt_id: u64,
+        _message: String,
+        error: String,
+    ) -> Result<SendOutcome, String> {
+        drop(inner);
+        self.outstanding_prompt_ids.lock().unwrap().remove(&prompt_id);
+        self.health_monitor.set_active_turn(false);
+        self.publish_status();
+        Err(error)
+    }
+
+    fn send_prompt(&self, session_id: &str, prompt_id: u64, message: String) -> Result<(), String> {
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": prompt_id,
+            "method": "session/prompt",
+            "params": prompt_params(session_id, &message),
+        }).to_string();
+        self.publish_status();
+        self.write_prompt(prompt_id, req, message)
+    }
+
     /// The `/compact` written as prompt `prompt_id` is the one a compaction in progress waits for.
     fn carries_compaction(&self, prompt_id: u64) {
         crate::backend::context_reading::acp_compaction_carried_by(&self.block_id, prompt_id);
@@ -721,7 +771,7 @@ impl AcpController {
 
     /// Write the prompt `prompt_id` to the agent's stdin. When that fails, the prompt is taken out of the
     /// outstanding set again and the turn is over unless another prompt is still in flight.
-    fn write_prompt(&self, prompt_id: u64, req: String) -> Result<(), String> {
+    fn write_prompt(&self, prompt_id: u64, req: String, message: String) -> Result<(), String> {
         let send_result = {
             let inner = self.inner.lock().unwrap();
             if let Some(ref tx) = inner.stdin_tx {
@@ -763,6 +813,31 @@ impl AcpController {
             if now_empty {
                 self.health_monitor.set_active_turn(false);
                 self.publish_status();
+            }
+            let mut requeued = false;
+            let reservation = {
+                let mut inner = self.inner.lock().unwrap();
+                let reservation = inner.vertex_reservations.remove(&prompt_id);
+                if reservation.is_some() {
+                    inner.last_prompt = None;
+                    if !is_compact_command(&message) {
+                        let queued_after_send_attempt = inner.pending_prompt.take();
+                        inner.pending_prompt = Some(match queued_after_send_attempt {
+                            Some(queued) => format!("{message}\n\n{queued}"),
+                            None => message,
+                        });
+                        requeued = true;
+                    }
+                }
+                reservation
+            };
+            if let Some(reservation) = reservation {
+                crate::backend::agy_vertex::spend::release_prompt(reservation);
+            }
+            if requeued {
+                // The Vertex prompt is safely queued for a later flush; report
+                // success so a caller retry cannot send it twice.
+                return Ok(());
             }
             return Err(e);
         }
@@ -1001,13 +1076,16 @@ impl Controller for AcpController {
         }
 
         // Kill the process
-        let kill_tx = {
+        let (kill_tx, vertex_reservations) = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             inner.pending_model_choice = None;
             inner.agy_vertex = None;
-            inner.kill_tx.take()
+            (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>())
         };
+        for reservation in vertex_reservations {
+            crate::backend::agy_vertex::spend::settle_prompt(reservation, "");
+        }
         self.write_model_choice(None);
         if let Some(tx) = kill_tx {
             let _ = tx.send(true);
