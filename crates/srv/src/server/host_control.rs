@@ -370,9 +370,14 @@ pub(crate) struct Held {
 
 impl Held {
     /// Take a notice in. `None` when there was nothing to do (the same stop again, or a cancel with none held). The
-    /// final flag identifies a work hold being cleared so it does not create an agent note.
-    fn take(&mut self, notice: Notice) -> Option<(Plan, u64, bool)> {
+    /// flags identify a work hold being cleared, or a real stop being replaced by a work hold.
+    fn take(&mut self, notice: Notice) -> Option<(Plan, u64, bool, bool)> {
         let cancelled_work = matches!((self.stop, notice), (Some(Stop { reason: Reason::Work { .. }, .. }), Notice::Clear));
+        let replaced_stop_with_work = matches!(
+            (self.stop, notice),
+            (Some(Stop { reason, .. }), Notice::Set(Stop { reason: Reason::Work { .. }, .. }))
+                if !matches!(reason, Reason::Work { .. })
+        );
         let what = plan(self.stop, notice);
         match what {
             Plan::Nothing => return None,
@@ -381,7 +386,7 @@ impl Held {
         }
         self.keep = None;
         self.generation += 1;
-        Some((what, self.generation, cancelled_work))
+        Some((what, self.generation, cancelled_work, replaced_stop_with_work))
     }
 
     /// An agent asks for the stop to be pushed back: only while one is pending, and by 1 to 240 minutes. srv records
@@ -465,7 +470,7 @@ pub(crate) async fn handle_notice(State(state): State<AppState>, Json(req): Json
 
 /// Hold the notice, show it, tell the agents, and remind them a minute before; or take it back.
 fn apply(state: &AppState, notice: Notice) {
-    let Some((what, generation, cancelled_work)) = held().take(notice) else { return };
+    let Some((what, generation, cancelled_work, replaced_stop_with_work)) = held().take(notice) else { return };
     match what {
         Plan::Announce(stop) => {
             tracing::info!(reason = stop.reason.id(), stop_at_ms = stop.at_ms, "the external host set a workspace stop");
@@ -479,6 +484,8 @@ fn apply(state: &AppState, notice: Notice) {
             if !matches!(stop.reason, Reason::Work { .. }) {
                 tell_agents(state, &stop_note(stop));
                 remind_later(state.clone(), stop, generation);
+            } else if replaced_stop_with_work {
+                tell_agents(state, CANCEL_NOTE);
             }
         }
         Plan::Cancel => {
