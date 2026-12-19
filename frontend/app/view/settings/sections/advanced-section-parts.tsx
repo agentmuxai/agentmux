@@ -41,7 +41,7 @@ const AGY_VERTEX_CAP = "agy:vertex:monthly_cap_usd";
 const AGY_VERTEX_CONFIRMED = "agy:vertex:owner_confirmed";
 const AGY_VERTEX_CONFIRMED_PROJECT = "agy:vertex:confirmed_project";
 const AGY_VERTEX_PROJECT = "agy:vertex:project";
-const AGY_VERTEX_OWNER = "agy:vertex:billing_owner";
+const AGY_VERTEX_SERVICE_ACCOUNT = "agy:vertex:service_account";
 const DEFAULT_AGY_VERTEX_CAP_USD = 150;
 /** A region as AWS names it: lower-case words and a number (`us-east-1`, `ap-southeast-2`). srv reads anything else as the default. */
 const REGION_NAME = /^[a-z]{2,}(-[a-z]{2,})+-\d{1,2}$/;
@@ -175,8 +175,8 @@ function AgyVertexSpendSettings(): JSX.Element {
         const value = s()[AGY_VERTEX_PROJECT];
         return typeof value === "string" && value.trim() ? value.trim() : undefined;
     };
-    const owner = () => {
-        const value = s()[AGY_VERTEX_OWNER];
+    const serviceAccount = () => {
+        const value = s()[AGY_VERTEX_SERVICE_ACCOUNT];
         return typeof value === "string" && value.trim() ? value.trim() : t("settings.advanced.agyVertexSpend.ownerUnknown");
     };
     const confirmed = () => s()[AGY_VERTEX_CONFIRMED] === true && s()[AGY_VERTEX_CONFIRMED_PROJECT] === project();
@@ -196,7 +196,7 @@ function AgyVertexSpendSettings(): JSX.Element {
                         </div>
                         <div>
                             <strong>{t("settings.advanced.agyVertexSpend.owner")}</strong>
-                            <span>{owner()}</span>
+                            <span>{serviceAccount()}</span>
                         </div>
                         <div>
                             <strong>{t("settings.advanced.agyVertexSpend.cap")}</strong>
