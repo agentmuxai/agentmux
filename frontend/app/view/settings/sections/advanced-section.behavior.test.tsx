@@ -224,7 +224,7 @@ describe("AdvancedSection, pinned", () => {
     });
 
     it("writes the Vertex monthly cap and records the owner confirmation", async () => {
-        setSettings({ "agy:vertex:project": "project-1", "agy:vertex:billing_owner": "owner@example.com" });
+        setSettings({ "agy:vertex:project": "project-1", "agy:vertex:service_account": "svc@project-1.iam.gserviceaccount.com" });
         mount();
         await flush();
         trigger("agy_vertex_spend", 275);
