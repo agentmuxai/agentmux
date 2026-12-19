@@ -336,12 +336,13 @@ declared_routes! {
     POST "/agentmux/reactive/poller/config", Always => reactive::handle_reactive_poller_config;
     GET "/agentmux/reactive/poller/status" => reactive::handle_reactive_poller_status;
     GET "/agentmux/reactive/transcript" => reactive::handle_reactive_transcript;
-    // SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md — search an agent's own past
-    // conversations on disk. Distinct from `/transcript`, which is the LIVE
-    // session's tail only. Full-auth route (not in the LAN-scoped set):
-    // this reads conversation content, which is exactly what the LAN key
+    // SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md — search recorded conversations
+    // on disk. The caller reads its own. A seat lead, or the super seat, may
+    // name another agent on this machine. Distinct from `/transcript`, which
+    // is the live session's tail only. Full-auth route (not in the LAN-scoped
+    // set): this reads conversation content, which is exactly what the LAN key
     // must not reach.
-    GET "/agentmux/reactive/history/search" => reactive::handle_reactive_history_search;
+    GET "/agentmux/reactive/history/search" => history_search::handle_reactive_history_search;
 }
 
 declared_routes! {

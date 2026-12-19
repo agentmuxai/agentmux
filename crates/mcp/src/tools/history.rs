@@ -17,12 +17,14 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 
 async fn run_search_history(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, client, .. } = *cx;
-    // Whose history this is, srv takes from this process's
-    // `X-Agent-Token` (sent on every request, see `main`), never from a
-    // name; Agents' search_history refuses an `agent` on purpose — see
-    // AGENTS_TOOL's note. The name is sent only for srv's
-    // actor counters, so a process without one still searches.
-    let slug = std::env::var("AGENTMUX_AGENT_ID").unwrap_or_default();
+    // Whose history to read. An `agent` argument names another agent (the
+    // server allows it for that agent's seat lead or the super seat). With
+    // none, the server reads the caller's own row. The caller's slug is not
+    // sent as `agent`: a slug is not unique, so resolving it can miss the
+    // caller or name someone else. It goes out as `actor`, which the server
+    // counts and does not search by. A process without one omits both.
+    let requested = arguments.get("agent").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+    let actor = std::env::var("AGENTMUX_AGENT_ID").unwrap_or_default();
     let query = arguments
         .get("query")
         .and_then(|v| v.as_str())
@@ -48,8 +50,11 @@ async fn run_search_history(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Strin
         local_url.trim_end_matches('/')
     );
     let mut query_params: Vec<(&str, String)> = vec![("query", query)];
-    if !slug.trim().is_empty() {
-        query_params.push(("agent", slug));
+    if let Some(name) = requested {
+        query_params.push(("agent", name.to_string()));
+    }
+    if !actor.trim().is_empty() {
+        query_params.push(("actor", actor.trim().to_string()));
     }
     if let Some(t) = tool {
         query_params.push(("tool", t.to_string()));
