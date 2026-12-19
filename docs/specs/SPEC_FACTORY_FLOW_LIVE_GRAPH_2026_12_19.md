@@ -1,6 +1,6 @@
 # Spec: Factory flow — the whole workflow as a live, read-only graph
 
-**Status:** approved 2026-12-19 with a feature-freeze exception (before the beta); every recommendation in §6 taken, including the Factory pane (§4) and the strip on both surfaces (§4.3). Step 1 (counts endpoint and strip) is the PR that carries this spec; steps 2–3 follow as their own PRs.
+**Status:** active — step 1 (counts endpoint and strip) is in PR #10706; approved 2026-12-19 with a feature-freeze exception (before the beta), every recommendation in §6 taken, including the Factory pane (§4) and the strip on both surfaces (§4.3). Steps 2–3 follow as their own PRs.
 **Date:** 2026-12-19. Repository: agentmux.
 
 ## 0. Requirement, in own words
