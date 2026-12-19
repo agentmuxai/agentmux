@@ -125,7 +125,10 @@ impl fmt::Display for ReserveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownProject => write!(f, "Google Cloud project is unavailable"),
-            Self::OwnerConfirmationRequired => write!(f, "billing guardrails require owner confirmation"),
+            Self::OwnerConfirmationRequired => write!(
+                f,
+                "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+            ),
             Self::CapExceeded { cap_usd, used_usd, requested_usd } => write!(
                 f,
                 "the local Vertex estimate would exceed the ${cap_usd:.2} monthly cap (used ${used_usd:.2}, requested ${requested_usd:.2})"
@@ -392,7 +395,10 @@ mod tests {
 
     #[test]
     fn reservation_errors_explain_confirmation_and_cap_failures() {
-        assert_eq!(ReserveError::OwnerConfirmationRequired.to_string(), "billing guardrails require owner confirmation");
+        assert_eq!(
+            ReserveError::OwnerConfirmationRequired.to_string(),
+            "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+        );
         assert_eq!(
             ReserveError::CapExceeded { cap_usd: 1.0, used_usd: 0.5, requested_usd: 0.75 }.to_string(),
             "the local Vertex estimate would exceed the $1.00 monthly cap (used $0.50, requested $0.75)"
