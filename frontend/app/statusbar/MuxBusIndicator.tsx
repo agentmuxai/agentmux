@@ -14,6 +14,7 @@
 import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 
 import { settingsAtom } from "@/app/store/global";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { gatewayNotice, isOffProduction, OTHER_GATEWAY_STATE } from "@/app/view/accounts/muxbus-gateway";
 import { connectivity, connectivityCoversMuxbus } from "@/store/connectivity";
@@ -51,7 +52,8 @@ export function MuxBusIndicator(): JSX.Element {
             { defer: true }
         )
     );
-    const indicator = () => muxbusIndicator(muxbusDelivery(), now(), connectivityCoversMuxbus(connectivity(), now()));
+    const indicator = () =>
+        accountSignInOffered() ? muxbusIndicator(muxbusDelivery(), now(), connectivityCoversMuxbus(connectivity(), now())) : null;
     // What the item says: the delivery state's words when it has some, and always the gateway when it is not production.
     const item = () => {
         const ind = indicator();

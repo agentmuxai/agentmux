@@ -9,6 +9,7 @@
 
 import { t as tr } from "@/app/i18n/i18n";
 import { getHostName } from "@/store/global";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import { devModeOn } from "@/app/store/dev-mode";
 import { Show, type JSX } from "solid-js";
 import { firewallMessage } from "./lan-indicator";
@@ -250,7 +251,7 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
     const { t } = props;
     const muxbus = t.muxbus;
     return (
-        <Show when={t.showMuxbusCloud() && muxbus.isConfigured()}>
+        <Show when={t.showMuxbusCloud() && muxbus.isConfigured() && accountSignInOffered()}>
             <div class="status-bar-popover-divider" />
             <MuxBusRow {...props} />
             <Show when={isMacOS() && !t.muxbusOk()}>
