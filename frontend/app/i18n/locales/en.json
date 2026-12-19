@@ -1017,7 +1017,7 @@
     "settings.advanced.agyVertexSpend.label": "Antigravity Vertex monthly cap",
     "settings.advanced.agyVertexSpend.description": "Local estimate for the Google Cloud project used by Antigravity Vertex. A request is stopped before it is sent when the UTC-month cap would be exceeded. The estimate cannot see usage from outside AgentMux.",
     "settings.advanced.agyVertexSpend.project": "Project",
-    "settings.advanced.agyVertexSpend.owner": "Billing owner",
+    "settings.advanced.agyVertexSpend.owner": "Service account",
     "settings.advanced.agyVertexSpend.cap": "Monthly cap (USD)",
     "settings.advanced.agyVertexSpend.notConnected": "No Vertex project connected",
     "settings.advanced.agyVertexSpend.ownerUnknown": "Not available",
