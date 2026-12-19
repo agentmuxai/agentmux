@@ -26,15 +26,11 @@ export const TOKEN_USAGE_ID = "agentmux:token-usage";
 export function slotDropAt(
     id: string,
     base: DropAt | undefined,
-    waiting: boolean,
     failing = false,
     busy = false,
     counting = false,
     unread = false
 ): DropAt | undefined {
-    // The flag stays in this position so the notifications bell can add its own flag after `counting`.
-    // A wait item is missing at count zero and has no drop tier, so the flag no longer changes one.
-    void waiting;
     if (id === TOKEN_USAGE_ID && failing) return undefined;
     if (id === GPU_ID && busy) return undefined;
     if (id === DREAMS_ID && counting) return undefined;
