@@ -68,8 +68,11 @@ pub fn at_launch(
     let mut running = server::start(minter).map_err(|why| not_started(&why))?;
     let (folder, file) = write_credentials_file(&running, block_id).map_err(|why| not_started(&why))?;
     running.remove_on_drop(folder);
-    point_env(env, &project, &file);
-    running.set_billing_project(effective_project(env, &project));
+    // Resolved from the person's own lines, before point_env fills the defaults: a defaulted quota
+    // project must not shadow a cloud project the person set (see effective_project).
+    let billing = effective_project(env, &project);
+    running.set_billing_project(billing.clone());
+    point_env(env, &project, &billing, &file);
     tracing::info!(block_id, account = %email, "agy: Vertex tokens are served to this agent from a Vault service account key");
     Ok(Some(running))
 }
@@ -192,22 +195,24 @@ fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
 
 /// Points the launch at the agent's credentials file, and at Vertex in the account's project (the lines of a hand-chosen route are
 /// kept as the person wrote them).
-/// The project a launch's Vertex spend is billed to, read from the env `point_env` left: the quota
-/// project when the person set one (where Google bills), else the cloud project, else the service
-/// account's own. A blank value names nothing and falls through. Read after `point_env`, which fills
-/// both names from the account's project when the person set neither — so the account's project is
-/// the answer then, exactly as before.
+/// The project a launch's Vertex spend is billed to, from the person's own env lines: the quota
+/// project when they set one (where Google bills), else the cloud project, else the service account's
+/// own. A blank value names nothing and falls through. Read before `point_env` fills its defaults, so
+/// a defaulted quota project (the account's) never shadows a cloud project the person set.
 fn effective_project(env: &HashMap<String, String>, account_project: &str) -> String {
     let named = |name: &str| env.get(name).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
     named("GOOGLE_CLOUD_QUOTA_PROJECT").or_else(|| named("GOOGLE_CLOUD_PROJECT")).unwrap_or_else(|| account_project.to_string())
 }
 
-fn point_env(env: &mut HashMap<String, String>, project: &str, credentials: &std::path::Path) {
+fn point_env(env: &mut HashMap<String, String>, project: &str, quota_project: &str, credentials: &std::path::Path) {
     // The file ahead of the person's own: Google's libraries read `GOOGLE_APPLICATION_CREDENTIALS` first, then the file `gcloud auth
     // application-default login` left in the person's own folder, then a metadata server. Naming the agent's file here is what
     // keeps the agent from quietly running as someone else (whatever srv's own environment holds is replaced).
     env.insert("GOOGLE_APPLICATION_CREDENTIALS".to_string(), credentials.to_string_lossy().into_owned());
-    for (name, value) in [("AGY_ADC_AUTH", "true"), ("GOOGLE_CLOUD_PROJECT", project), ("GOOGLE_CLOUD_QUOTA_PROJECT", project), ("GOOGLE_CLOUD_LOCATION", "global")] {
+    // The quota project's default is the resolved billing project (see effective_project), so the env the
+    // child runs with names the same project spend is counted against; the cloud project's default stays
+    // the account's own. A line the person set is never overwritten.
+    for (name, value) in [("AGY_ADC_AUTH", "true"), ("GOOGLE_CLOUD_PROJECT", project), ("GOOGLE_CLOUD_QUOTA_PROJECT", quota_project), ("GOOGLE_CLOUD_LOCATION", "global")] {
         env.entry(name.to_string()).or_insert_with(|| value.to_string());
     }
 }
@@ -289,17 +294,26 @@ mod tests {
     #[test]
     fn spend_is_billed_to_the_project_the_launch_env_names() {
         let file = std::path::Path::new("/agy/credentials.json");
-        // No override: point_env fills both names from the account's project, and that is the billing project.
-        let mut bare = HashMap::new();
-        point_env(&mut bare, "acct-proj", file);
-        assert_eq!(effective_project(&bare, "acct-proj"), "acct-proj");
-        // The person's lines are kept by point_env, and spend follows them: quota project first, then cloud project.
-        let mut quota = env_of(&[("GOOGLE_CLOUD_PROJECT", "proj-x"), ("GOOGLE_CLOUD_QUOTA_PROJECT", "quota-proj")]);
-        point_env(&mut quota, "acct-proj", file);
-        assert_eq!(effective_project(&quota, "acct-proj"), "quota-proj", "where Google bills");
-        let mut cloud = env_of(&[("GOOGLE_CLOUD_PROJECT", "proj-x")]);
-        point_env(&mut cloud, "acct-proj", file);
-        assert_eq!(effective_project(&cloud, "acct-proj"), "proj-x");
+        // As at launch: resolve from the person's lines first, then point the env, defaulting the quota
+        // project from the resolved billing project.
+        let pointed = |mut env: HashMap<String, String>| {
+            let billing = effective_project(&env, "acct-proj");
+            point_env(&mut env, "acct-proj", &billing, file);
+            (billing, env)
+        };
+        // No override: the account's project, as before.
+        let (billing, env) = pointed(HashMap::new());
+        assert_eq!(billing, "acct-proj");
+        assert_eq!(env["GOOGLE_CLOUD_QUOTA_PROJECT"], "acct-proj");
+        // Both lines the person's: kept, and spend follows the quota project (where Google bills).
+        let (billing, env) = pointed(env_of(&[("GOOGLE_CLOUD_PROJECT", "proj-x"), ("GOOGLE_CLOUD_QUOTA_PROJECT", "quota-proj")]));
+        assert_eq!(billing, "quota-proj");
+        assert_eq!((env["GOOGLE_CLOUD_PROJECT"].as_str(), env["GOOGLE_CLOUD_QUOTA_PROJECT"].as_str()), ("proj-x", "quota-proj"));
+        // Only a cloud project: it is the billing project, and the defaulted quota project agrees with it
+        // instead of shadowing it with the account's.
+        let (billing, env) = pointed(env_of(&[("GOOGLE_CLOUD_PROJECT", "proj-x")]));
+        assert_eq!(billing, "proj-x");
+        assert_eq!(env["GOOGLE_CLOUD_QUOTA_PROJECT"], "proj-x", "the child's env names the billed project");
         // A blank override names nothing and falls through.
         let blank = env_of(&[("GOOGLE_CLOUD_QUOTA_PROJECT", " "), ("GOOGLE_CLOUD_PROJECT", "proj-x")]);
         assert_eq!(effective_project(&blank, "acct-proj"), "proj-x");
@@ -309,11 +323,11 @@ mod tests {
     fn the_launch_is_pointed_at_the_agents_own_credentials_file() {
         let mut env = env_of(&[("GOOGLE_APPLICATION_CREDENTIALS", "/some/file.json"), ("GOOGLE_CLOUD_LOCATION", "us-central1")]);
         let file = std::path::Path::new("/agy/credentials.json");
-        point_env(&mut env, "proj-1", file);
+        point_env(&mut env, "proj-1", "proj-1", file);
         assert_eq!(env["GOOGLE_APPLICATION_CREDENTIALS"], file.to_string_lossy(), "the agent's own file, ahead of the person's gcloud one and of srv's");
         assert!(!env.keys().any(|k| k.starts_with("GCE_METADATA")), "no metadata server is named: nothing but the credentials file answers");
         let mut bare = HashMap::new();
-        point_env(&mut bare, "proj-1", file);
+        point_env(&mut bare, "proj-1", "proj-1", file);
         assert_eq!(bare.get("GOOGLE_APPLICATION_CREDENTIALS").map(String::as_str), file.to_str(), "also when the agent had none");
         assert_eq!((env["AGY_ADC_AUTH"].as_str(), env["GOOGLE_CLOUD_PROJECT"].as_str(), env["GOOGLE_CLOUD_QUOTA_PROJECT"].as_str()), ("true", "proj-1", "proj-1"));
         assert_eq!(env["GOOGLE_CLOUD_LOCATION"], "us-central1", "a region the person chose is kept");
