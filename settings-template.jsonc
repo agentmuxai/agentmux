@@ -1589,8 +1589,8 @@
     // billing guardrails.
     // agy:vertex:project: The Google Cloud project ID connected to the running Antigravity
     // Vertex account.
-    // agy:vertex:service_account: The service account (authentication principal) of the connected
-    // Antigravity Vertex account, not the project's billing owner.
+    // agy:vertex:service_account: The service account (authentication principal) of the
+    // connected Antigravity Vertex account, not the project's billing owner.
     // supervisor:judge:route: The model route the judge asks when supervisor:judge is route (or
     // auto with no Claude account): a route id from the model catalog, such as openrouter. Its
     // key is the one in the Vault; the call counts to the supervised agent's spend and daily
