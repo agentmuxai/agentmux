@@ -9,7 +9,6 @@ import { classifyAsk, PROMPT_CARDS, PROMPT_CLASS_LOOK, PROMPT_CLASSES, promptCla
 const INVENTORY: Record<string, PromptClass> = {
     "browser.handoff": "your-turn",
     "browser.take": "allow",
-    "browser.navigation": "allow",
     "browser.notice": "notice",
     "browser.notice.blocked": "blocked",
     "browser.notice.chooser": "blocked",

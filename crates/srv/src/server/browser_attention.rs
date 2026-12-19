@@ -15,9 +15,8 @@
 //!
 //! A pane's slot has two levels (REPORT_BROWSER_PANE_BLANK_AFTER_BLOCKED_SIGN_IN_REDIRECT_RCA_2026_10_16.md
 //! §6.1): below, one hand-off, approval, auto-approve question or page
-//! dialog; above it, one question or notice about a navigation the pane
-//! stopped. A sign-in redirect during a hand-off is asked about over the
-//! hand-off, whose banner returns when it's answered.
+//! dialog; above it, one notice about a navigation the pane stopped. The
+//! notice's banner returns to the request under it when it goes.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,10 +35,6 @@ pub(crate) const ATTENTION_META_KEY: &str = "browser:attention";
 pub(crate) enum Kind {
     Handoff,
     Approval,
-    /// The page tried to leave the sites the pane is limited to
-    /// (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §4). No longer raised: such a page now goes
-    /// ahead and the agent is told (`browser_allowlist::went_ahead`).
-    Navigation,
     /// The agent asks to act without asking for a while
     /// (SPEC_BROWSER_PANE_BYPASS_2026_10_16.md §6).
     Bypass,
@@ -62,7 +57,6 @@ impl Kind {
         match self {
             Kind::Handoff => "handoff",
             Kind::Approval => "approval",
-            Kind::Navigation => "navigation",
             Kind::Bypass => "bypass",
             Kind::Dialog => "dialog",
             Kind::Line => "line",
@@ -71,10 +65,10 @@ impl Kind {
         }
     }
 
-    /// The slot's upper level: about a navigation the pane stopped, shown
-    /// over whatever the pane already waits on.
+    /// The slot's upper level: a notice about a navigation the pane
+    /// stopped, shown over whatever the pane already waits on.
     fn on_top(self) -> bool {
-        matches!(self, Kind::Navigation | Kind::Notice)
+        matches!(self, Kind::Notice)
     }
 
     /// Why the agent's tools on `pane` are refused while a request of this
@@ -83,9 +77,6 @@ impl Kind {
         let why = match self {
             Kind::Handoff => format!("the user is working in pane {pane:?} (your Browser handoff)"),
             Kind::Approval => format!("pane {pane:?} is waiting for the user to approve your click"),
-            Kind::Navigation => format!(
-                "the page in pane {pane:?} tried to leave its allowed_origins and the user is being asked whether to allow it"
-            ),
             Kind::Bypass => format!("pane {pane:?} is asking the user whether to auto-approve your clicks"),
             Kind::Dialog => format!(
                 "the page in pane {pane:?} is showing its own question (a confirm or \"Leave site?\" box) and the user is being asked to answer it"
@@ -352,13 +343,12 @@ pub(crate) fn clear_stale(state: &AppState, block_id: &str, id: &str) {
 /// Whether a new request of `kind` on `block_id` must wait, and on which
 /// kind. Each level holds one request at a time, except that a page dialog
 /// may follow one already answered (the approved click opened it). A notice
-/// holds nothing and is replaced by anything new, but doesn't cover a
-/// navigation question still unanswered.
+/// holds nothing and is replaced by anything new.
 fn slot_taken(map: &HashMap<String, Pending>, block_id: &str, kind: Kind) -> Option<Kind> {
     map.values()
         .filter(|p| p.block_id == block_id && p.kind != Kind::Notice)
         .find(|p| match kind {
-            Kind::Notice => p.kind == Kind::Navigation && p.tx.is_some(),
+            Kind::Notice => false,
             Kind::Dialog => !p.kind.on_top() && p.tx.is_some(),
             _ => p.kind.on_top() == kind.on_top(),
         })
@@ -525,27 +515,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_navigation_question_may_come_over_a_handoff_but_not_over_another() {
-        let _h = park("attn-test-10", "pane-k", Kind::Handoff);
-        let taken = |kind: Kind| slot_taken(&pending().lock().unwrap(), "pane-k", kind);
-        assert_eq!(taken(Kind::Navigation), None, "the upper level is free");
-        assert_eq!(taken(Kind::Approval), Some(Kind::Handoff), "the lower one isn't");
-        let _n = park("attn-test-11", "pane-k", Kind::Navigation);
-        assert_eq!(taken(Kind::Navigation), Some(Kind::Navigation), "one question about a navigation at a time");
-        assert_eq!(taken(Kind::Notice), Some(Kind::Navigation), "a notice doesn't cover an unanswered question");
-        // The hand-off is what the pane is locked for.
-        assert_eq!(waiting_on_user("pane-k"), Some(Kind::Handoff));
-        pending().lock().unwrap().remove("attn-test-10");
-        assert_eq!(waiting_on_user("pane-k"), Some(Kind::Navigation));
-        pending().lock().unwrap().remove("attn-test-11");
-    }
-
-    #[test]
     fn a_notice_locks_nothing_and_holds_no_slot() {
         let _rx = park("attn-test-12", "pane-l", Kind::Notice);
         assert_eq!(waiting_on_user("pane-l"), None, "the agent's tools aren't paused");
         let taken = |kind: Kind| slot_taken(&pending().lock().unwrap(), "pane-l", kind);
-        for kind in [Kind::Handoff, Kind::Approval, Kind::Navigation, Kind::Dialog, Kind::Notice] {
+        for kind in [Kind::Handoff, Kind::Approval, Kind::Bypass, Kind::Line, Kind::Take, Kind::Dialog, Kind::Notice] {
             assert_eq!(taken(kind), None, "{kind:?}");
         }
         pending().lock().unwrap().remove("attn-test-12");
@@ -557,26 +531,24 @@ pub(crate) mod tests {
         assert!(e.to_string().contains("already waiting") && e.to_string().contains("handoff"), "{e}");
     }
 
-    // The RCA's headline (§6.4), at this level: a question over a hand-off
-    // shows, and when it's answered the hand-off's banner returns while the
-    // hand-off itself still waits.
+    // A notice over a hand-off shows, and when it goes the hand-off's banner
+    // returns while the hand-off itself still waits.
     #[tokio::test]
-    async fn the_handoff_banner_returns_after_a_question_over_it() {
+    async fn the_handoff_banner_returns_after_a_notice_over_it() {
         let state = crate::server::tests::test_state();
         let pane = uuid::Uuid::new_v4().to_string();
         browser_block(&state, &pane);
         let handoff = raise(&state, &pane, "agent-m", Kind::Handoff, json!({ "reason": "sign in" })).unwrap();
         let h_id = banner(&state, &pane)["id"].as_str().unwrap().to_string();
         let handoff_wait = tokio::spawn(handoff.answer(Some(Duration::from_secs(30))));
-        let question = raise(&state, &pane, "agent-m", Kind::Navigation, json!({ "origin": "https://b.example" })).unwrap();
+        let notice = raise(&state, &pane, "", Kind::Notice, json!({ "why": "It isn't a web address." })).unwrap();
+        let n_id = banner(&state, &pane)["id"].as_str().unwrap().to_string();
         let shown = banner(&state, &pane);
-        assert_eq!(shown["kind"], "navigation");
-        assert!(matches!(
-            raise(&state, &pane, "agent-m", Kind::Navigation, json!({})),
-            Err(AskError::Busy { kind: Kind::Navigation })
-        ));
-        resolve(shown["id"].as_str().unwrap(), &pane, Answer::Yes).unwrap();
-        let (answer, waiting) = question.answer(Some(Duration::from_secs(5))).await;
+        assert_eq!(shown["kind"], "notice");
+        assert!(!handoff_wait.is_finished(), "the hand-off still waits under the notice");
+        assert_eq!(waiting_on_user(&pane), Some(Kind::Handoff), "the hand-off holds the pane's lock");
+        resolve(&n_id, &pane, Answer::Yes).unwrap();
+        let (answer, waiting) = notice.answer(Some(Duration::from_secs(5))).await;
         assert_eq!(answer, Answer::Yes);
         drop(waiting);
         let back = banner(&state, &pane);
@@ -599,7 +571,7 @@ pub(crate) mod tests {
         let state = crate::server::tests::test_state();
         let pane = uuid::Uuid::new_v4().to_string();
         browser_block(&state, &pane);
-        let question = raise(&state, &pane, "", Kind::Navigation, json!({ "origin": "https://b.example" })).unwrap();
+        let question = raise(&state, &pane, "", Kind::Handoff, json!({ "reason": "sign in" })).unwrap();
         let id = banner(&state, &pane)["id"].as_str().unwrap().to_string();
         let (answer, waiting) = question.answer(Some(Duration::from_millis(50))).await;
         assert_eq!(answer, Answer::TimedOut);
