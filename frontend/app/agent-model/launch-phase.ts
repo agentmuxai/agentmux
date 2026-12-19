@@ -26,8 +26,8 @@ export type LaunchPhase =
      *  very first login, not a lapsed one. `blockData?.meta?.["cmd"]` was an
      *  earlier, broken attempt at this signal: launch code set it
      *  unconditionally at agent-creation time, before any login ever
-     *  happens, so it was true on every genuine first-ever login too (reagent
-     *  P1 on PR #2304). Kept distinct from `auth-expired` so the conversation
+     *  happens, so it was true on every genuine first-ever login too (#2304).
+     *  Kept distinct from `auth-expired` so the conversation
      *  notification never wrongly implies something broke.
      *
      *  Terminal, not transient: launch-flow.ts posts the notification and
