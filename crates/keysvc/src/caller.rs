@@ -90,6 +90,8 @@ fn read_image(process: &Owned, path: &str, caller: &mut Caller) {
     // SAFETY: `wide` is NUL-terminated and lives through the call; the handle is closed by `Owned`.
     let file = unsafe { CreateFileW(wide.as_ptr(), 0x8000_0000, FILE_SHARE_READ, std::ptr::null(), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut()) };
     let Some(file) = Owned::valid(file) else { return };
+    // Query the mapped path only after opening P. The handle excludes rename/delete sharing, so if its final path
+    // still matches the process path, the file whose metadata is read is the file at the process's image path.
     let Some(mapped) = image_path(process) else { return };
     let Some(opened) = final_path(&file) else { return };
     if !same_image_path(&opened, &mapped) {
