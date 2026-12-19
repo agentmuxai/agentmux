@@ -13,8 +13,10 @@ use crate::backend::vault::seal::Key;
 pub trait Secrets {
     /// The secret kept for account id `account_id` in the source channel; `Ok(None)` when it keeps none.
     fn source_secret(&self, account_id: &str) -> Result<Option<Zeroizing<String>>, String>;
-    /// Keep `secret` for `account_id` in the destination channel.
-    fn dest_put(&self, account_id: &str, secret: &str) -> Result<(), String>;
+    /// Keep `secret` for `account_id` in the destination channel. Returns whether this call created the entry.
+    fn dest_put(&self, account_id: &str, secret: &str) -> Result<bool, String>;
+    /// Remove a destination entry created by this import.
+    fn dest_delete(&self, account_id: &str) -> Result<(), String>;
     /// The source channel's Vault key (to open its entries).
     fn source_vault_key(&self) -> Result<Key, String>;
     /// The destination channel's Vault key (to seal copies).
@@ -34,8 +36,14 @@ impl Secrets for ProcessSecrets {
         crate::identity::secret_store::read_in_channel(account_id, &self.source_channel, self.source_secrets_dir.as_deref())
     }
 
-    fn dest_put(&self, account_id: &str, secret: &str) -> Result<(), String> {
-        crate::identity::secret_store::put(account_id, secret)
+    fn dest_put(&self, account_id: &str, secret: &str) -> Result<bool, String> {
+        let new = crate::identity::secret_store::get_optional(account_id)?.is_none();
+        crate::identity::secret_store::put(account_id, secret)?;
+        Ok(new)
+    }
+
+    fn dest_delete(&self, account_id: &str) -> Result<(), String> {
+        crate::identity::secret_store::delete(account_id)
     }
 
     fn source_vault_key(&self) -> Result<Key, String> {
