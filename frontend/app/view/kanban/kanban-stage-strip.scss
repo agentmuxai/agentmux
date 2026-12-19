@@ -1,0 +1,54 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The counted stage strip (kanban-stage-strip.tsx): one connected pipeline above the board, spanning
+// every column. It wraps in a narrow pane instead of scrolling sideways, so every count stays visible
+// at any width or zoom.
+
+.kanban-stage-strip {
+    // Ahead of the section bar (order: -2) and the Needs you section (order: -1) in the narrow
+    // list, so the overview stays at the top of the board at any width.
+    order: -3;
+    align-self: start;
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+    padding: var(--space-1) 0;
+}
+
+.kanban-stage-strip__arrow {
+    color: var(--secondary-text-color);
+    flex: 0 0 auto;
+}
+
+.kanban-stage-strip__stage {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+}
+
+.kanban-stage-strip__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.kanban-stage-strip__count {
+    font-weight: 600;
+}
+
+.kanban-stage-strip__oldest {
+    color: var(--secondary-text-color);
+    white-space: nowrap;
+}

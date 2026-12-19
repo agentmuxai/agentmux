@@ -180,6 +180,7 @@ function SectionBoard(props: Part & { tasks: KanbanTask[]; untracked: KanbanAgen
             sectionBar={props.sectionBar}
             collapsed={s.collapsed()}
             onToggleCollapsed={s.toggleColumn}
+            stageCounts={props.sectionBar ? s.stageCounts() : undefined}
         />
     );
 }

@@ -515,6 +515,9 @@ pub const COMMAND_KANBAN_LIST: &str = "kanban.list";
 pub const COMMAND_KANBAN_TASK: &str = "kanban.task";
 /// The board's token roll-up (docs/specs/SPEC_TOKEN_ANALYSIS_PER_KANBAN_TASK_2026_11_22.md §5.3).
 pub const COMMAND_KANBAN_TOKENS: &str = "kanban.tokens";
+/// Per-stage task counts for the Factory flow views, without reading the whole board
+/// (docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §2.2).
+pub const COMMAND_KANBAN_STAGE_COUNTS: &str = "kanban.stage-counts";
 pub const COMMAND_KANBAN_ACT: &str = "kanban.act";
 /// The Warden Jobs tab (docs/specs/SPEC_JOBS_AND_TEMPLATES_2026_10_24.md
 /// §3.3): every job, one job's runs, and Run now / Pause / Resume / Delete /

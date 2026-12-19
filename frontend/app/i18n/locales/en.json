@@ -9008,6 +9008,7 @@
     "kanbanBoard.toolbar.refresh": "Refresh",
     "kanbanBoard.strip.chipTip": "{{name}}: {{state}}. Drop a waiting task here to start it on {{name}}; click to open it.",
     "kanbanBoard.strip.agents": "Agents",
+    "kanban.strip.label": "Stages",
     "kanbanBoard.lane.counts": "{{open}} open · {{needs}} need you",
     "kanbanBoard.lane.untrackedLabel": "Agents working without a task",
     "kanbanBoard.lane.untracked": "Working without a task",

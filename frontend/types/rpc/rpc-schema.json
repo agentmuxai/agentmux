@@ -6219,6 +6219,25 @@
     }
   },
   {
+    "command": "kanban.stage-counts",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
     "command": "kanban.task",
     "request": "serde_json::value::Value",
     "requestName": "Value",
