@@ -988,7 +988,7 @@ jobs:
         with:
           # The key `rust-windows-build` saves on a push to main, so this job restores main's warm Windows
           # cache instead of compiling the CEF-free dependencies cold (the default key would add this job's own id).
-          shared-key: all-rust-windows
+          shared-key: all-rust-windows-cold-probe-10562
           # A PR/queue run restores only; this job does not run on a push to main (the classifier keeps cef=false
           # there), so it adds no cache of its own to the repository's 10 GB cap.
           save-if: false
