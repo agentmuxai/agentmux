@@ -46,7 +46,9 @@ const REFUSAL_NOTE_SECONDS: i64 = 900;
 /// The variable a person writes the entry in.
 pub const ENTRY_VAR: &str = "AGY_VERTEX_CREDENTIALS_ENTRY";
 pub const SETTING_PROJECT: &str = "agy:vertex:project";
-pub const SETTING_BILLING_OWNER: &str = "agy:vertex:billing_owner";
+/// The service account the connected Vertex account authenticates as (its credential's `client_email`):
+/// the authentication principal, not the project's billing owner, which this machine does not know.
+pub const SETTING_SERVICE_ACCOUNT: &str = "agy:vertex:service_account";
 pub const SETTING_OWNER_CONFIRMED: &str = "agy:vertex:owner_confirmed";
 pub const SETTING_CONFIRMED_PROJECT: &str = "agy:vertex:confirmed_project";
 
@@ -76,8 +78,8 @@ pub fn at_launch(
 ) -> Result<Option<Running>, String> {
     let Some(entry) = wanted(provider, env)? else { return Ok(None) };
     let (account, who) = account_of(&entry, block_id, env, mstore, identity_store.as_deref()).map_err(|why| not_started(&why))?;
-    let (project, email) = (account.project_id.clone(), account.client_email.clone());
-    publish_account_details(&project, &email);
+    let (project, service_account) = (account.project_id.clone(), account.client_email.clone());
+    publish_account_details(&project, &service_account);
     let store = identity_store.ok_or_else(|| not_started("there is no Vault to read it from"))?;
     let (audit, gate) = (recorder(store.clone(), entry.clone(), who.slug), grant_gate(store, entry, who.id));
     let minter = server::Minter::new(account, TOKEN_URI, audit, gate, &format!("agy-vertex:{block_id}"));
@@ -89,15 +91,15 @@ pub fn at_launch(
     let billing = effective_project(env, &project);
     running.set_billing_project(billing.clone());
     point_env(env, &project, &billing, &file);
-    tracing::info!(block_id, account = %email, "agy: Vertex tokens are served to this agent from a Vault service account key");
+    tracing::info!(block_id, account = %service_account, "agy: Vertex tokens are served to this agent from a Vault service account key");
     Ok(Some(running))
 }
 
-fn publish_account_details(project: &str, owner: &str) {
+fn publish_account_details(project: &str, service_account: &str) {
     let Some(config) = CONFIG.get() else { return };
     let mut keys = serde_json::Map::new();
     keys.insert(SETTING_PROJECT.to_string(), serde_json::json!(project));
-    keys.insert(SETTING_BILLING_OWNER.to_string(), serde_json::json!(owner));
+    keys.insert(SETTING_SERVICE_ACCOUNT.to_string(), serde_json::json!(service_account));
     let settings = config.get_settings();
     let project_changed = settings.extra.get(SETTING_PROJECT).and_then(serde_json::Value::as_str) != Some(project);
     if project_changed {
