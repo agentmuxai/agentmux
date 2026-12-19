@@ -228,7 +228,7 @@ mod tests {
         let AnswerWait::StillWaiting(rx) = waiting.await else {
             panic!("the approval should remain answerable after the caller wait");
         };
-        tx.send(UseAnswer::of(Decision::Once)).expect("the detached watcher still owns the request");
+        tx.send(UseAnswer::of(Decision::Once)).unwrap_or_else(|_| panic!("the detached watcher still owns the request"));
         assert!(rx.await.is_ok());
     }
 }
