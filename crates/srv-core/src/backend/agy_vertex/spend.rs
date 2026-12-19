@@ -176,24 +176,21 @@ pub fn reserve_prompt(
     context_tokens: Option<u64>,
     first_prompt: bool,
 ) -> Result<u64, String> {
-    let cap_usd = CONFIG.get().map_or(DEFAULT_MONTHLY_CAP_USD, |config| {
-        config
-            .get_settings()
-            .extra
-            .get(SETTING_MONTHLY_CAP_USD)
-            .and_then(serde_json::Value::as_f64)
-            .filter(|cap| cap.is_finite() && *cap >= 0.0)
-            .unwrap_or(DEFAULT_MONTHLY_CAP_USD)
-    });
-    if let Some(config) = CONFIG.get() {
-        let settings = config.get_settings();
-        let confirmed = settings.extra.get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false);
-        let confirmed_project = settings.extra.get(SETTING_CONFIRMED_PROJECT).and_then(serde_json::Value::as_str);
-        if !(confirmed && confirmed_project == Some(project)) {
-            return Err(ReserveError::OwnerConfirmationRequired.to_string());
-        }
+    let config = CONFIG.get().ok_or_else(|| ReserveError::OwnerConfirmationRequired.to_string())?;
+    let settings = config.get_settings();
+    let cap_usd = settings
+        .extra
+        .get(SETTING_MONTHLY_CAP_USD)
+        .and_then(serde_json::Value::as_f64)
+        .filter(|cap| cap.is_finite() && *cap >= 0.0)
+        .unwrap_or(DEFAULT_MONTHLY_CAP_USD);
+    let confirmed = settings.extra.get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let confirmed_project = settings.extra.get(SETTING_CONFIRMED_PROJECT).and_then(serde_json::Value::as_str);
+    if !(confirmed && confirmed_project == Some(project)) {
+        return Err(ReserveError::OwnerConfirmationRequired.to_string());
     }
     let table = PriceTable::google_vertex_global();
+    let model = table.get(model).map_or(GEMINI_4_ARGON, |_| model);
     let estimate = preflight_estimate(
         &table,
         model,
@@ -215,6 +212,12 @@ pub fn settle_prompt(reservation_id: u64, model: &str) {
     if let Ok(mut ledger) = process_ledger().lock() {
         let table = PriceTable::google_vertex_global();
         let _ = ledger.settle(reservation_id, None, &table, model);
+    }
+}
+
+pub fn release_prompt(reservation_id: u64) {
+    if let Ok(mut ledger) = process_ledger().lock() {
+        let _ = ledger.release(reservation_id);
     }
 }
 
@@ -277,6 +280,15 @@ impl Ledger {
             Settlement::Actual { usd } | Settlement::Estimated { usd } | Settlement::UnknownModel { usd } => usd,
         };
         Some(settlement)
+    }
+
+    pub fn release(&mut self, reservation_id: u64) -> Option<Reservation> {
+        let reservation = self.reservations.remove(&reservation_id)?;
+        let key = (reservation.project.clone(), reservation.month.clone());
+        let entry = self.entries.get_mut(&key)?;
+        entry.active_usd -= reservation.estimate.estimated_usd;
+        entry.estimated_usd -= reservation.estimate.estimated_usd;
+        Some(reservation)
     }
 
     pub fn entry(&self, project: &str, month: &str) -> Option<&LedgerEntry> {
@@ -364,5 +376,26 @@ mod tests {
         let estimate = preflight_estimate(&table(), "vertex-test", 1, 1, None).unwrap();
         assert_eq!(ledger.reserve("", "2026-12", estimate, 1.0), Err(ReserveError::UnknownProject));
         assert_eq!(ledger.reserve("project-a", "", estimate, 1.0), Err(ReserveError::UnknownProject));
+    }
+
+    #[test]
+    fn release_returns_a_failed_send_reservation_without_charging_it() {
+        let mut ledger = Ledger::default();
+        let estimate = preflight_estimate(&table(), "vertex-test", 25, 100, None).unwrap();
+        let reservation = ledger.reserve("project-a", "2026-12", estimate, 0.001).unwrap();
+        assert!(ledger.release(reservation.id).is_some());
+        let entry = ledger.entry("project-a", "2026-12").unwrap();
+        assert_eq!(entry.active_usd, 0.0);
+        assert_eq!(entry.estimated_usd, 0.0);
+        assert_eq!(entry.settled_usd, 0.0);
+    }
+
+    #[test]
+    fn reservation_errors_explain_confirmation_and_cap_failures() {
+        assert_eq!(ReserveError::OwnerConfirmationRequired.to_string(), "billing guardrails require owner confirmation");
+        assert_eq!(
+            ReserveError::CapExceeded { cap_usd: 1.0, used_usd: 0.5, requested_usd: 0.75 }.to_string(),
+            "the local Vertex estimate would exceed the $1.00 monthly cap (used $0.50, requested $0.75)"
+        );
     }
 }
