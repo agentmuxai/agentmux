@@ -1,6 +1,6 @@
 # Spec: agy authentication modes
 
-**Status:** active — mode copy is shipped; connector and spend-gate work remains
+**Status:** active — mode copy is shipped in PR #10565; connector and spend-gate work remains
 **Task:** #50556  
 **Scope:** Public product behavior and documentation only
 
