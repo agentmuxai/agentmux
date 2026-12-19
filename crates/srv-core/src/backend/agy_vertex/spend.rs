@@ -143,6 +143,54 @@ pub struct Ledger {
     next_id: u64,
 }
 
+static PROCESS_LEDGER: OnceLock<Mutex<Ledger>> = OnceLock::new();
+
+fn process_ledger() -> &'static Mutex<Ledger> {
+    PROCESS_LEDGER.get_or_init(|| Mutex::new(Ledger::default()))
+}
+
+fn utc_month() -> String {
+    chrono::Utc::now().format("%Y-%m").to_string()
+}
+
+/// Reserve the conservative preflight estimate for one agy Vertex prompt.
+///
+/// The process-local ledger is intentionally conservative: it prevents concurrent
+/// panes in this AgentMux process from passing the cap together. Settings must
+/// disclose that use of the same Google Cloud project outside this process is
+/// not visible here.
+pub fn reserve_prompt(
+    project: &str,
+    model: &str,
+    prompt_tokens: u64,
+    context_tokens: Option<u64>,
+    first_prompt: bool,
+) -> Result<u64, String> {
+    let table = PriceTable::google_vertex_global();
+    let estimate = preflight_estimate(
+        &table,
+        model,
+        prompt_tokens,
+        context_tokens.unwrap_or_default(),
+        (!first_prompt).then_some(context_tokens.unwrap_or_default()),
+    )
+    .ok_or_else(|| format!("Vertex spend estimate is unavailable for model {model}"))?;
+    let mut ledger = process_ledger().lock().map_err(|_| "Vertex spend ledger is unavailable".to_string())?;
+    ledger
+        .reserve(project, &utc_month(), estimate, DEFAULT_MONTHLY_CAP_USD)
+        .map(|reservation| reservation.id)
+        .map_err(|error| error.to_string())
+}
+
+/// Settle a reservation conservatively when ACP has ended a prompt but has not
+/// exposed billable token usage to AgentMux.
+pub fn settle_prompt(reservation_id: u64, model: &str) {
+    if let Ok(mut ledger) = process_ledger().lock() {
+        let table = PriceTable::google_vertex_global();
+        let _ = ledger.settle(reservation_id, None, &table, model);
+    }
+}
+
 impl Ledger {
     pub fn reserve(
         &mut self,
@@ -155,53 +203,6 @@ impl Ledger {
             return Err(ReserveError::UnknownProject);
         }
 
-        static PROCESS_LEDGER: OnceLock<Mutex<Ledger>> = OnceLock::new();
-
-        fn process_ledger() -> &'static Mutex<Ledger> {
-            PROCESS_LEDGER.get_or_init(|| Mutex::new(Ledger::default()))
-        }
-
-        fn utc_month() -> String {
-            chrono::Utc::now().format("%Y-%m").to_string()
-        }
-
-        /// Reserve the conservative preflight estimate for one agy Vertex prompt.
-        ///
-        /// The process-local ledger is intentionally conservative: it prevents concurrent
-        /// panes in this AgentMux process from passing the cap together. Settings must
-        /// disclose that use of the same Google Cloud project outside this process is
-        /// not visible here.
-        pub fn reserve_prompt(
-            project: &str,
-            model: &str,
-            prompt_tokens: u64,
-            context_tokens: Option<u64>,
-            first_prompt: bool,
-        ) -> Result<u64, String> {
-            let table = PriceTable::google_vertex_global();
-            let estimate = preflight_estimate(
-                &table,
-                model,
-                prompt_tokens,
-                context_tokens.unwrap_or_default(),
-                (!first_prompt).then_some(context_tokens.unwrap_or_default()),
-            )
-            .ok_or_else(|| format!("Vertex spend estimate is unavailable for model {model}"))?;
-            let mut ledger = process_ledger().lock().map_err(|_| "Vertex spend ledger is unavailable".to_string())?;
-            ledger
-                .reserve(project, &utc_month(), estimate, DEFAULT_MONTHLY_CAP_USD)
-                .map(|reservation| reservation.id)
-                .map_err(|error| error.to_string())
-        }
-
-        /// Settle a reservation conservatively when ACP has ended a prompt but has not
-        /// exposed billable token usage to AgentMux.
-        pub fn settle_prompt(reservation_id: u64, model: &str) {
-            if let Ok(mut ledger) = process_ledger().lock() {
-                let table = PriceTable::google_vertex_global();
-                let _ = ledger.settle(reservation_id, None, &table, model);
-            }
-        }
         let key = (project.to_string(), month.to_string());
         let entry = self.entries.entry(key).or_insert(LedgerEntry {
             estimated_usd: 0.0,
