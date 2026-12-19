@@ -490,6 +490,16 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
     assert!(unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Posix).is_empty());
     assert!(unexpanded_forms("bash -c \"deploy $API_KEY\"", &names, JobShell::Cmd).is_empty());
     assert!(unexpanded_forms("cmd /c \"deploy %API_KEY%\"", &names, JobShell::Posix).is_empty());
+    // Only a shell in command position counts: a shell name as an argument or path starts nothing.
+    assert_eq!(
+        unexpanded_forms("deploy ./cmd/config.json %API_KEY%", &names, JobShell::Posix),
+        ["%API_KEY%".to_string()]
+    );
+    assert_eq!(
+        unexpanded_forms("echo bash $API_KEY", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    assert!(unexpanded_forms("make && pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
     // ...but the child only rescues its own forms: pwsh does not read a bare $NAME from the environment.
     assert_eq!(
         unexpanded_forms("pwsh -Command \"deploy $API_KEY\"", &names, JobShell::Cmd),

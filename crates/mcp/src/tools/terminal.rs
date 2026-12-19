@@ -1147,17 +1147,22 @@ fn unexpanded_forms(command: &str, names: &[String], shell: JobShell) -> Vec<Str
     forms
 }
 
-/// Which child shells `command` itself starts, by the program tokens in it
+/// Which child shells `command` itself starts: a known shell program
 /// (`pwsh`, `powershell`, `bash`, `sh`, `zsh`, `cmd`, with or without `.exe`
-/// or a path): the shells whose expansion the placeholders reach unchanged.
+/// or a path) in command position — the first word of the command or of a
+/// step after `;`, `&&`, `||`, `|` or a bracket. A shell name appearing as an
+/// ordinary argument or path (`./cmd/config.json`) starts nothing, so it
+/// exempts nothing.
 fn child_shells(command: &str) -> std::collections::HashSet<String> {
     let known = ["pwsh", "powershell", "bash", "sh", "zsh", "cmd"];
     command
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '_')
-        .filter_map(|t| {
-            let t = t.to_ascii_lowercase();
-            let t = t.strip_suffix(".exe").unwrap_or(&t);
-            known.contains(&t).then_some(t.to_string())
+        .split(|c: char| matches!(c, ';' | '&' | '|' | '(' | ')' | '\n'))
+        .filter_map(|segment| {
+            let word = segment.split_whitespace().next()?;
+            let word = word.trim_matches(|c| c == '"' || c == '\'');
+            let base = word.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+            let base = base.strip_suffix(".exe").unwrap_or(&base);
+            known.contains(&base).then(|| base.to_string())
         })
         .collect()
 }
