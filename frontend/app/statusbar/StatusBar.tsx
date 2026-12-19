@@ -21,7 +21,6 @@ import { SummaryPartStatus, type BarPart } from "./SummaryStatus";
 import { LastSoundStatus } from "./LastSoundStatus";
 import { WaitingLedStatus } from "./WaitingLedStatus";
 import { WorkspaceStopStatus } from "./WorkspaceStopStatus";
-import { useSummary } from "./use-summary";
 import { sharedUiBusyAlert } from "./ui-busy";
 import { ambientFailingCount } from "@/app/store/ambient-health";
 import { barOverrun, FIT_TIERS, NOTIFICATIONS_ID, slotDropAt, type DropAt } from "./status-bar-fit";
@@ -149,7 +148,7 @@ function registerBuiltinStatusBarItems(): void {
         ["last-sound", "right", () => <LastSoundStatus />],
         // The LED of the waiting chime: no drop tier, so a narrow bar keeps it while it shows (it shows only while something waits).
         ["waiting-led", "right", () => <WaitingLedStatus />],
-        // One item per part, registered below at orders 300–380. Chat stays at 400. Order 290 is free for the notifications bell.
+        // One item per part, registered below at orders 300–380. Chat stays at 400.
         ["summary", "right", () => null as unknown as JSX.Element],
         ["chat", "right", () => <ChatStatus />],
         ["dreams", "right", () => <DreamsStatus />],
@@ -206,8 +205,6 @@ function registerBuiltinStatusBarItems(): void {
 
 const StatusBar = (): JSX.Element => {
     registerBuiltinStatusBarItems();
-    // Whether something waits is passed on. A wait item is missing at count zero, so the flag no longer keeps one slot.
-    const summary = useSummary({});
     // The Graphics item is kept while this window's page is busy: its red colour is the only place that says so.
     const busyAlert = sharedUiBusyAlert();
     let barRef: HTMLDivElement | undefined;
@@ -223,7 +220,6 @@ const StatusBar = (): JSX.Element => {
             data-drop-at={slotDropAt(
                 item.id,
                 item.dropAt ?? (item.id.startsWith("agentmux:") ? undefined : WIDGET_DROP_AT),
-                summary().waiting > 0,
                 ambientFailingCount() > 0,
                 busyAlert(),
                 dreamsPulse().retiring > 0,
