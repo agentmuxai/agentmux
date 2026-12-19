@@ -147,7 +147,7 @@ fn found(body: &Value, phrase: &str) -> bool {
 async fn a_lead_finds_a_stopped_agents_history_by_its_slug() {
     let _counters = M4_ACTOR_COUNTERS.lock().await;
     let world = world();
-    // Naming itself still reads its own row: the caller always sends its own slug.
+    // Naming its own slug still reads its own row. The slug is not resolved.
     let (status, body) = search(
         &world.state,
         &world.owner_token,
@@ -222,6 +222,51 @@ async fn a_handed_over_agent_stays_searchable_by_its_lead() {
             .is_some(),
         "the search does not clear the mark"
     );
+}
+
+#[tokio::test]
+async fn a_search_that_names_nobody_reads_the_callers_own_history() {
+    let _counters = M4_ACTOR_COUNTERS.lock().await;
+    let world = world();
+    let (status, body) = search(
+        &world.state,
+        &world.owner_token,
+        &format!("query={}", world.phrase),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(found(&body, &world.phrase), "{body}");
+}
+
+#[tokio::test]
+async fn a_shared_slug_still_reads_the_callers_own_history() {
+    let _counters = M4_ACTOR_COUNTERS.lock().await;
+    let world = world();
+    let other_id = uuid::Uuid::new_v4().simple().to_string();
+    let mut other = test_agent_def(&other_id, "other", "claude", "agent", 1, "");
+    other.slug = world.slug.clone();
+    world.state.mstore.agent_def_insert(&mut other).unwrap();
+
+    let (status, body) = search(
+        &world.state,
+        &world.owner_token,
+        &format!("agent={}&query={}", world.slug, world.phrase),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        found(&body, &world.phrase),
+        "a slug another row also has still reads the caller: {body}"
+    );
+
+    let (by_id, id_body) = search(
+        &world.state,
+        &world.lead_token,
+        &format!("agent={}&query={}", world.id, world.phrase),
+    )
+    .await;
+    assert_eq!(by_id, StatusCode::OK, "{id_body}");
+    assert!(found(&id_body, &world.phrase), "{id_body}");
 }
 
 #[tokio::test]
