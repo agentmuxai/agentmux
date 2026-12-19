@@ -14,7 +14,7 @@ use crate::server::tests::test_state;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::Router;
 use tower::ServiceExt;
 
 const WORKSPACE: &str = "ws-test-1";
