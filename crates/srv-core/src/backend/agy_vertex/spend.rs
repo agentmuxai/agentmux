@@ -252,12 +252,14 @@ fn load_persisted_from_connection(
                     tracing::warn!(stored_version = %version, current_version = PRICE_TABLE_VERSION, "Vertex reservation price table changed");
                 }
                 Ok((
-                    row.get::<_, u64>(0)?,
+                    u64::try_from(row.get::<_, i64>(0)?).map_err(|_| rusqlite::Error::InvalidQuery)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     PreflightEstimate {
-                        input_tokens: row.get(4)?,
-                        output_tokens: row.get(5)?,
+                        input_tokens: u64::try_from(row.get::<_, i64>(4)?)
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                        output_tokens: u64::try_from(row.get::<_, i64>(5)?)
+                            .map_err(|_| rusqlite::Error::InvalidQuery)?,
                         estimated_usd: row.get(3)?,
                     },
                 ))
@@ -296,17 +298,22 @@ fn persist_locked(
         )?;
     }
     for reservation in ledger.reservations.values() {
+        let id = i64::try_from(reservation.id).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let input_tokens =
+            i64::try_from(reservation.estimate.input_tokens).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let output_tokens =
+            i64::try_from(reservation.estimate.output_tokens).map_err(|_| rusqlite::Error::InvalidQuery)?;
         tx.execute(
             "INSERT INTO db_agy_vertex_reservations
              (id, project, month, estimated_usd, input_tokens, output_tokens, price_table_version)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
-                reservation.id,
+                id,
                 reservation.project,
                 reservation.month,
                 reservation.estimate.estimated_usd,
-                reservation.estimate.input_tokens,
-                reservation.estimate.output_tokens,
+                input_tokens,
+                output_tokens,
                 PRICE_TABLE_VERSION
             ],
         )?;
