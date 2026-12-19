@@ -61,6 +61,40 @@ fn a_file_cannot_close_its_own_block() {
 }
 
 #[test]
+fn targets_that_do_not_fit_are_not_announced_in_the_prompt() {
+    let files = [file("MEMORY.md", "h0", "- [Cache](cache.md)\n"), file("cache.md", "h1", "Clean the build cache weekly.\n")];
+    let receiver = crate::backend::memory::pollination_match::Receiver {
+        id: "agent-b".into(),
+        name: "Builder".into(),
+        area: "build cache".into(),
+        qualifier: String::new(),
+    };
+    let targets = [crate::backend::memory::pollination_give::Target {
+        file: "cache.md".into(),
+        version: "h1".into(),
+        kind: Kind::Fact,
+        candidates: vec![receiver],
+    }];
+    let input = Input {
+        dream_id: "d1",
+        memory_kind: "personal",
+        files: &files,
+        sessions: &[],
+        protected: &[],
+        lessons: false,
+        offers: &[],
+        targets: &targets,
+        routing: false,
+    };
+    let head = tokens(&instructions(&input, &Caps::default(), "=====DREAM-d1-0"));
+    let caps = Caps { max_input_tokens: head + 10, ..Caps::default() };
+    let b = build(&input, &caps).unwrap();
+    assert!(b.targets.is_empty());
+    assert!(b.caps_hit.iter().any(|l| l == "receivers omitted: no room"), "{:?}", b.caps_hit);
+    assert!(!b.prompt.contains("TARGETS") && !b.prompt.contains("may give it to one agent listed under it"));
+}
+
+#[test]
 fn the_index_is_read_first_then_the_newest_files() {
     let files = [file("new.md", "h1", "n\n"), file("old.md", "h2", "o\n"), file("MEMORY.md", "h0", "i\n")];
     let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();

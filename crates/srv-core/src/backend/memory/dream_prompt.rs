@@ -185,6 +185,10 @@ const GLOBAL_NOTE: &str = "This pass is over Global Memory, which every agent on
 ";
 
 fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
+    instructions_for(input, caps, mark, !input.targets.is_empty())
+}
+
+fn instructions_for(input: &Input, caps: &Caps, mark: &str, show_gives: bool) -> String {
     let protected = if input.protected.is_empty() { "none".to_string() } else { input.protected.join(", ") };
     format!(
         "You tidy an AI agent's {kind} memory: a folder of Markdown notes the agent reads at the start of every session.\n\
@@ -234,7 +238,7 @@ fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
         },
         route = if input.lessons && input.routing { ROUTE_NOTE.replace("{min_quote}", &super::dream_proposal::MIN_QUOTE_CHARS.to_string()) } else { String::new() },
         offers = if input.offers.is_empty() { "" } else { OFFERS_NOTE },
-        gives = if input.targets.is_empty() { "" } else { GIVES_NOTE },
+        gives = if show_gives { GIVES_NOTE } else { "" },
         min_quote = super::dream_proposal::MIN_QUOTE_CHARS,
         mark = mark,
     )
@@ -367,7 +371,7 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
         .chain(offered.iter().map(String::as_str))
         .collect();
     let mark = marker(input.dream_id, &texts);
-    let head = instructions(input, caps, &mark);
+    let mut head = instructions_for(input, caps, &mark, !input.targets.is_empty());
     let tk = |text: &str| tokens_at(text, caps.bytes_per_token_tenths);
 
     let head_tokens = tk(&head);
@@ -381,6 +385,11 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     // one is the reason the pass runs. An offer that does not fit is named and stays open for a later pass.
     let carried_offers = carry_offers(input.offers, &mark, &mut budget, &tk, &mut caps_hit);
     let (targets, targets_text) = carry_targets(input.targets, &mark, &mut budget, &tk, &mut caps_hit);
+    if targets.is_empty() && !input.targets.is_empty() {
+        // No TARGETS block was carried, so the model must not be told to look for one or to give notes to it. Build the head
+        // without that note; it is smaller, so everything already carried still fits.
+        head = instructions_for(input, caps, &mark, false);
+    }
 
     // The files, pinned ones first: the index, then every other index and conflict copy. What a merge is about is never
     // left out for being old (the first real test lost the one file the index said to merge to the cap). The rest follow

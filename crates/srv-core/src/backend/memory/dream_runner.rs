@@ -414,6 +414,9 @@ fn record_settled(store: &Store, dream_id: &str, settled: &[Settled], now_ms: i6
 
 /// Place the offers a pass will make. The store holds the caps and the no-echo rule: an offer it refuses is noted on the pass and
 /// the others still go.
+/// Places the notes this pass gives to other agents. Per the pollination spec (§4, P1d) the offer is made when the pass is
+/// recorded, before the second-provider check or a person's review of the pass's own operations: it changes nothing in the
+/// source's memory, and the receiver's own pass holds it to the same checks; the second check here is over the operations.
 fn record_gives(store: &Store, pass: &Pass<'_>, planned: &[Planned], now_ms: i64) -> Result<(), String> {
     for p in planned {
         let n = NewOffer {
