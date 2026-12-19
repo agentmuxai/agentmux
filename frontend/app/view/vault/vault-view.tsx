@@ -129,8 +129,11 @@ function revealLinkedEntry(model: VaultViewModel, setSection: (id: VaultPaneSect
             at.row = row;
             markPlace(row, { focus: at.focus && lost });
         });
+    // Re-mark when what the list shows changes under the row: a refresh re-creates it, and making
+    // room for it (its Vault, its section) reaches this pane as meta that lands a round-trip after
+    // the ask — a mark attempted before it lands finds no row, so the landing itself re-marks.
     createEffect(
-        on(vaultEntries, () => {
+        on([vaultEntries, model.vaultAtom, model.sectionAsked], () => {
             if (shown && Date.now() < shown.until) mark(shown);
         })
     );
@@ -149,6 +152,8 @@ function revealLinkedEntry(model: VaultViewModel, setSection: (id: VaultPaneSect
             // A link to an entry no longer here: the pane's default focus is as before (link-focus.ts F5).
             if (!entry) return releasePaneFocus(model.blockId);
             setSection(entry.section as VaultPaneSection);
+            // The list makes room for the row (its Vault, and no narrowing filter), or it is not there to mark.
+            model.askReveal(entry.id);
             shown = { id: entry.id, focus, row: null, until: Date.now() + LINK_FOCUS_HOLD_MS };
             mark(shown);
         })
