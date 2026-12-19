@@ -47,4 +47,9 @@ not_confirmed_at?: number,
  * Why, with `not_confirmed_at`: `no`, `timed_out`, `too_late`, or `unanswered` (nothing came back in time, so
  * the dialog may never have been shown). A word, not a sentence: it leaves the machine in a remote answer.
  */
-not_confirmed?: string, ready_at?: number, };
+not_confirmed?: string, 
+/**
+ * When the staged release became ready, in Unix seconds. Used by
+ * Headless auto-apply and absent for older status producers.
+ */
+ready_at?: number, };
