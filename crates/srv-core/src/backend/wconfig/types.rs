@@ -104,6 +104,11 @@ pub struct SettingsType {
     #[serde(rename = "update:autodownload", default, skip_serializing_if = "Option::is_none")]
     pub update_auto_download: Option<bool>,
 
+    /// Apply a staged release automatically on Headless installs (absent =
+    /// on for Headless and off for desktop).
+    #[serde(rename = "update:autoapply", default, skip_serializing_if = "Option::is_none")]
+    pub update_auto_apply: Option<bool>,
+
     // -- Terminal settings --
     #[serde(rename = "term:*", default, skip_serializing_if = "is_false")]
     pub term_clear: bool,
