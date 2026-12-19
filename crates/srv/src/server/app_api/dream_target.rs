@@ -155,6 +155,12 @@ impl Target for GlobalTarget<'_> {
 
     fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
         let Some(mut entry) = self.entry(file)? else { return self.create(file, content, source, detail) };
+        // An entry that exists but is not in Global Memory is never put there by an apply: an `add` whose title matches a
+        // personal entry (or one a person removed) naming it would otherwise silently promote it. Only bringing back an
+        // entry a dream itself removed writes one, and those writes carry the `revert`/`restore` source.
+        if !entry.is_global && !matches!(source, "revert" | "restore") {
+            return Err(format!("{file} is an entry that exists but is not in Global Memory; a dream does not put an existing entry there"));
+        }
         // The store checks the write against the entry as it is read here: an edit made in between stops it. An entry the
         // pass removed comes back as it was written, and has nothing to be checked against.
         let base = entry.is_global.then(|| bundle_content_hash(&entry.name, &entry.instructions));
