@@ -138,6 +138,10 @@ async function showShownOrOpen(agentId: string, name: string, clickBlockId: stri
 
 /** Take the person to `item`; resolves once the pane is shown or the agent is opened. */
 export async function goToAttention(item: Goer): Promise<void> {
+    if (!item.blockId) {
+        if (item.agentId) await openOrNotice(item.agentId, item.name);
+        return;
+    }
     const meta = await blockMeta(item.blockId);
     const agentId = item.agentId || agentIdFrom(meta);
     if (agentId && isParkedMeta(meta)) {
