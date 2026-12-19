@@ -9,6 +9,7 @@
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { Button } from "@/app/element/ui";
 import { attentionTint } from "@/app/notification/attention-list";
+import { isParkedItem } from "@/app/notification/attention-go";
 import { MOS } from "@/app/store/global";
 import { readPaneSummary } from "@/app/store/swarm-line";
 import { AgentRuntimeChip } from "@/app/view/agent/components/AgentRuntimeChip";
@@ -26,15 +27,15 @@ function paneLine(blockId: string | undefined): string | null {
 }
 
 function clickOf(row: AgentRosterRow): SummaryClick {
-    return row.blockId
-        ? { to: "pane", item: { blockId: row.blockId, name: row.name, agentId: row.agentId, color: row.color, what: "", since: 0, local: true } }
-        : { to: "swarm" };
+    // With a pane it is revealed; with none (never given one, or parked) the click opens the agent itself.
+    return { to: "pane", item: { blockId: row.blockId ?? "", name: row.name, agentId: row.agentId, color: row.color, what: "", since: 0, local: true } };
 }
 
 function AgentRosterLine(props: { row: AgentRosterRow; go: (row: AgentRosterRow) => void }): JSX.Element {
     const row = () => props.row;
     const line = () => paneLine(row().blockId);
     const click = () => clickOf(row());
+    const opensAgent = () => !row().blockId || isParkedItem({ blockId: row().blockId!, agentId: row().agentId });
     return (
         <li class="attention-list-row" data-agent={row().agentId} data-waiting={row().waiting ? "" : undefined}>
             <div class="attention-list-text">
@@ -45,8 +46,8 @@ function AgentRosterLine(props: { row: AgentRosterRow; go: (row: AgentRosterRow)
                 <Show when={line()}>{(text) => <span class="attention-list-what">{text()}</span>}</Show>
                 <Show when={row().blockId}>{(blockId) => <HeldTaskChip blockId={blockId()} />}</Show>
             </div>
-            <Button density="compact" aria-label={rowButtonLabel(click(), row().name, false)} onClick={() => props.go(row())}>
-                {rowButton(click(), false)}
+            <Button density="compact" aria-label={rowButtonLabel(click(), row().name, opensAgent())} onClick={() => props.go(row())}>
+                {rowButton(click(), opensAgent())}
             </Button>
         </li>
     );

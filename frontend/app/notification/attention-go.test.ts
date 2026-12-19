@@ -66,6 +66,14 @@ describe("goToAttention", () => {
         expect(push).not.toHaveBeenCalled();
     });
 
+    it("opens an agent that has never had a pane and has no block to reveal", async () => {
+        openAgent.mockResolvedValue(undefined);
+        await goToAttention({ blockId: "", name: "Korp", agentId: "korp" });
+        expect(openAgent).toHaveBeenCalledWith({ agent_id: "korp", name: "Korp" });
+        expect(reveal).not.toHaveBeenCalled();
+        expect(push).not.toHaveBeenCalled();
+    });
+
     it("says why when opening is refused", async () => {
         blocks.set("b1", { meta: { "agent:parked": true } });
         openAgent.mockResolvedValue("Korp is open in another window");

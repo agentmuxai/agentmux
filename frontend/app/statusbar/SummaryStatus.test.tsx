@@ -53,7 +53,7 @@ const item = (blockId: string, over: Partial<AttentionItem> = {}): AttentionItem
     ...over,
 });
 
-const agent = (id: string, state: AgentRuntime["state"]): AgentRuntime => ({
+const agent = (id: string, state: AgentRuntime["state"], over: Partial<AgentRuntime> = {}): AgentRuntime => ({
     agent_id: id,
     state,
     desired: "running",
@@ -62,6 +62,7 @@ const agent = (id: string, state: AgentRuntime["state"]): AgentRuntime => ({
     icon: "",
     runtime: "host",
     block_id: id,
+    ...over,
 });
 
 const use = (id: string, over: Partial<UseRequest> = {}): UseRequest =>
@@ -207,6 +208,21 @@ describe("SummaryStatus", () => {
         expect(ids).toEqual(["hot", "quiet"]);
         expect(screen.getByRole("dialog").querySelector("[data-agent='hot']")?.hasAttribute("data-waiting")).toBe(true);
         expect(screen.getByRole("dialog").querySelector("[data-agent='quiet']")?.hasAttribute("data-waiting")).toBe(false);
+    });
+
+    it("labels Go for a pane, Open for a parked or no-pane agent, and opens the agent with no pane", () => {
+        const noPane = agent("nopane", "idle");
+        delete noPane.block_id;
+        const { container } = render(() => (
+            <SummaryStatus {...base} rows={() => [agent("shown", "working"), agent("parked", "idle", { block_id: "parked" }), noPane]} />
+        ));
+        fireEvent.click(part(container, "agents")!);
+        const list = screen.getByRole("dialog", { name: "Agents" });
+        expect(within(list).getByRole("button", { name: "Go to shown" })).toBeTruthy();
+        expect(within(list).getByRole("button", { name: "Open parked" })).toBeTruthy();
+        fireEvent.click(within(list).getByRole("button", { name: "Open nopane" }));
+        expect(goTo).toHaveBeenCalledWith(expect.objectContaining({ blockId: "", agentId: "nopane" }));
+        expect(screen.queryByRole("dialog")).toBeNull();
     });
 
     it("stays while only a Vault request or a task waits, with no agent running", () => {
