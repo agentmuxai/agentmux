@@ -22,16 +22,14 @@
  *    about 30 Hz) and "hidden" (a pane whose tab is not shown: due
  *    HIDDEN_DELAY_MS after its request, at most one of them a frame, and always
  *    after the visible ones). A pane that gives no rate is "full", as before.
- *  - A frame flushes at most one pane. This is the shared render budget: a
- *    stream flush invalidates that pane's transcript and can trigger the
- *    browser's style/layout pass, so a script-only time budget cannot safely
- *    admit a second pane. Before this, a frame with nobody typing flushed
- *    three panes, putting several layouts in one frame. Nothing is dropped: a
- *    pane that waits accumulates more tokens into its next flush.
+ *  - The focused pane and the pane under the pointer are priority panes: each
+ *    may flush every frame. Other visible panes share the remaining
+ *    FRAME_BUDGET_MS script budget, while hidden panes keep their slow,
+ *    one-at-a-time slot. Nothing is dropped: a pane that waits accumulates
+ *    more tokens into its next flush.
  *  - User input within INPUT_WINDOW_MS (a key, pointer, wheel or text input
- *    anywhere in the page): ONE pane flushes per frame, oldest request first,
- *    so each frame's work is one pane's worth and input is handled between
- *    them.
+ *    anywhere in the page): the focused pane keeps its frame, and background
+ *    work yields around it so input is handled between flushes.
  *  - While the user is interacting, a pane that flushed less than INTERACTING_MIN_GAP_MS ago waits (about every
  *    other frame): its tokens pile into the next flush, so the frames that overlap a keystroke are half as many
  *    and the text streams at 30 Hz, which the eye does not tell from 60.
@@ -58,11 +56,11 @@ export type FlushRate = "full" | "background" | "hidden";
 export const INPUT_WINDOW_MS = 150;
 /** Retained as a named policy limit for callers and lab reporting. */
 export const STARVATION_MS = 100;
-/** Hard cap on panes flushed in one frame while the user is interacting. */
+/** Legacy diagnostic cap: the focused pane is still guaranteed one slot per frame. */
 export const MAX_PANES_PER_FRAME_WHILE_INTERACTING = 1;
-/** Hard cap on panes flushed in one frame otherwise. */
+/** Legacy diagnostic cap: visible background panes now use FRAME_BUDGET_MS. */
 export const MAX_PANES_PER_FRAME_IDLE = 1;
-/** Retained for the per-pane timing guard; the single-pane cap is the render budget. */
+/** Script time reserved for visible background panes after priority panes run. */
 export const FRAME_BUDGET_MS = 8;
 /** A "background" pane is due this long after its request (about 30 Hz). */
 export const BACKGROUND_DELAY_MS = 25;
@@ -94,9 +92,14 @@ let timerId: ReturnType<typeof setTimeout> | null = null;
 let timerDueAt = 0;
 let drainId: ReturnType<typeof setTimeout> | null = null;
 let lastInputAt = Number.NEGATIVE_INFINITY;
+let hoveredBlockId: string | null = null;
 let inputListening = false;
 let awaitingCover = false;
 let cancelCoverWait: (() => void) | null = null;
+
+function isHoveredPane(id: string): boolean {
+    return hoveredBlockId !== null && (id === hoveredBlockId || id.startsWith(`${hoveredBlockId}#`));
+}
 
 /**
  * The reveal animation owns the frames: no stream flush runs while the cover fades, and every pending pane
@@ -121,10 +124,28 @@ function listenForInput(): void {
     const mark = (): void => {
         lastInputAt = now();
     };
+    const blockIdAt = (target: EventTarget | null): string | null => {
+        if (!(target instanceof Element)) return null;
+        return target.closest<HTMLElement>("[data-blockid]")?.dataset.blockid ?? null;
+    };
+    const markPointer = (event: PointerEvent): void => {
+        hoveredBlockId = blockIdAt(event.target);
+        arm();
+    };
+    const clearPointer = (event: PointerEvent): void => {
+        const next = blockIdAt(event.relatedTarget);
+        if (next !== hoveredBlockId) {
+            hoveredBlockId = next;
+            arm();
+        }
+    };
     const opts: AddEventListenerOptions = { capture: true, passive: true };
     for (const type of ["keydown", "pointerdown", "wheel", "input", "compositionstart", "compositionupdate"]) {
         document.addEventListener(type, mark, opts);
     }
+    document.addEventListener("pointerover", markPointer, opts);
+    document.addEventListener("pointermove", markPointer, opts);
+    document.addEventListener("pointerout", clearPointer, opts);
     document.addEventListener("visibilitychange", onVisibilityChange);
 }
 
@@ -164,8 +185,8 @@ function inputIsPending(): boolean {
 }
 
 /** How long from `t` until a pane may flush: its rate's delay, and the gap since its last flush while interacting. */
-function dueIn(id: string, req: Request, t: number, interacting: boolean): number {
-    const rate = rateOf(req);
+function dueIn(id: string, req: Request, t: number, interacting: boolean, overrideRate?: FlushRate): number {
+    const rate = overrideRate ?? rateOf(req);
     let at = req.requestedAt + delayOf(rate);
     if (interacting && rate === "full") {
         at = Math.max(at, (lastFlushAt.get(id) ?? Number.NEGATIVE_INFINITY) + INTERACTING_MIN_GAP_MS);
@@ -205,7 +226,8 @@ function arm(): void {
     let byRate = Number.POSITIVE_INFINITY;
     for (const [id, req] of pending) {
         soonest = Math.min(soonest, dueIn(id, req, t, interacting));
-        byRate = Math.min(byRate, req.requestedAt + delayOf(rateOf(req)) - t);
+        const rate = isHoveredPane(id) ? "full" : rateOf(req);
+        byRate = Math.min(byRate, req.requestedAt + delayOf(rate) - t);
     }
     if (byRate <= FRAME_MS) {
         clearTimer();
@@ -350,37 +372,45 @@ function runFrame(): void {
     const interacting = animating || t - lastInputAt < INPUT_WINDOW_MS;
     const due: { id: string; req: Request; rate: FlushRate; rank: number }[] = [];
     for (const [id, req] of pending) {
-        const rate = rateOf(req);
+        const rate = isHoveredPane(id) ? "full" : rateOf(req);
         const waited = t - req.requestedAt;
         if (waited < delayOf(rate)) continue;
-        if (dueIn(id, req, t, interacting) > 0) continue;
+        if (dueIn(id, req, t, interacting, rate) > 0) continue;
         // A request that has waited MAX_WAIT_MS goes first, so busy "full" panes cannot starve it.
         due.push({ id, req, rate, rank: waited >= MAX_WAIT_MS ? -1 : RANK[rate] });
     }
     // Class first, then oldest request (Map order, and Array.sort is stable).
     due.sort((a, b) => a.rank - b.rank);
     const oldestWait = due.length > 0 ? t - Math.min(...due.map((d) => d.req.requestedAt)) : 0;
-    const cap = animating
-        ? 1
-        : interacting
-            ? MAX_PANES_PER_FRAME_WHILE_INTERACTING
-            : MAX_PANES_PER_FRAME_IDLE;
+    const priority = (d: (typeof due)[number]): boolean =>
+        isHoveredPane(d.id) || (d.req.rate !== undefined && d.rate === "full");
+    const priorityDue = due.filter(priority);
+    const backgroundDue = due.filter((d) => !priority(d));
     // Input the page has not been handed yet goes first: its handlers run in the gap this frame leaves.
-    if (due.length > 0 && oldestWait < STARVATION_MS && inputIsPending()) {
+    if (priorityDue.length === 0 && due.length > 0 && oldestWait < STARVATION_MS && inputIsPending()) {
         stats.yielded++;
         arm();
         return;
     }
     let ran = 0;
     let hiddenRan = 0;
-    for (const d of due) {
-        if (ran >= cap) break;
-        if (ran > 0 && inputIsPending()) break;
-        // The budget is checked before each pane after the first, so a slow flush cannot be followed by more.
-        if (ran > 0 && now() - t >= FRAME_BUDGET_MS) break;
+    let unscopedRan = false;
+    for (const d of priorityDue) {
         if (d.rate === "hidden" && hiddenRan >= 1) continue;
         runOne(d.id, d.req);
         ran++;
+        if (d.rate === "hidden") hiddenRan++;
+    }
+    for (const d of backgroundDue) {
+        // Direct scheduler callers without a rate retain the conservative
+        // one-pane behavior; production stream queues always provide a rate.
+        if (d.req.rate === undefined && unscopedRan) break;
+        const starved = t - d.req.requestedAt >= STARVATION_MS;
+        if ((inputIsPending() && !(ran === 0 && starved)) || now() - t >= FRAME_BUDGET_MS) break;
+        if (d.rate === "hidden" && hiddenRan >= 1) continue;
+        runOne(d.id, d.req);
+        ran++;
+        unscopedRan ||= d.req.rate === undefined;
         if (d.rate === "hidden") hiddenRan++;
     }
     if (ran > 0) {
@@ -446,6 +476,7 @@ export function __resetStreamSchedulerForTests(): void {
     clearTimer();
     clearDrain();
     lastInputAt = Number.NEGATIVE_INFINITY;
+    hoveredBlockId = null;
     cancelCoverWait?.();
     cancelCoverWait = null;
     awaitingCover = false;
@@ -458,4 +489,9 @@ export function __resetStreamSchedulerForTests(): void {
 /** Tests only: record an input at the current time without dispatching an event. */
 export function __markInputForTests(): void {
     lastInputAt = now();
+}
+
+/** Tests only: mark a block as the pane under the pointer. */
+export function __markHoveredPaneForTests(blockId: string | null): void {
+    hoveredBlockId = blockId;
 }

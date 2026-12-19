@@ -16,6 +16,7 @@ import {
     SLOW_FLUSH_MS,
     STARVATION_MS,
     type FlushRate,
+    __markHoveredPaneForTests,
     __markInputForTests,
     __resetStreamSchedulerForTests,
     cancelStreamFlush,
@@ -260,6 +261,19 @@ describe("stream scheduler", () => {
         expect(frames).toHaveLength(1); // exactly one frame armed
     });
 
+    it("keeps the pane under the pointer at the full rate", () => {
+        const calls: string[] = [];
+        __markHoveredPaneForTests("hovered");
+        requestStreamFlush("hovered#1", () => {
+            calls.push("hovered");
+            requestStreamFlush("hovered#1", () => calls.push("hovered"), () => "background");
+        }, () => "background");
+        frame();
+        expect(calls).toEqual(["hovered"]);
+        frame();
+        expect(calls).toEqual(["hovered", "hovered"]);
+    });
+
     it("cancel withdraws a request; with nothing left, the frame is not armed", () => {
         const calls: string[] = [];
         requestStreamFlush("a", () => calls.push("a"));
@@ -452,7 +466,7 @@ describe("flush rates", () => {
         for (const id of ["f1", "f2", "f3"]) requestStreamFlush(id, () => order.push(id));
         vi.advanceTimersByTime(MAX_WAIT_MS);
         frame();
-        expect(order).toEqual(["old"]); // the starved request still goes first
+        expect(order).toEqual(["old", "f1"]); // the starved request still goes first
     });
 
     it("a page that draws no frames flushes the oldest pane every HIDDEN_DRAIN_MS", () => {
