@@ -132,7 +132,7 @@ export function nextSkid(prev: WheelSkid, input: SkidInput): { state: WheelSkid;
         const take = Math.max(0, Math.min(input.notches, input.limit - already));
         const absorbed = already + take;
         const rest = (input.deltaY * (input.notches - take)) / input.notches;
-        const state: WheelSkid = { ...base, phase: absorbed >= input.limit ? "spent" : "skidding", absorbed, forwarded: rest > 0 };
+        const state: WheelSkid = { ...base, phase: absorbed >= input.limit ? "spent" : "skidding", absorbed, forwarded: rest !== 0 };
         if (rest === 0) return { state, action: { kind: "absorb" } };
         return { state, action: take > 0 ? { kind: "forward", deltaY: rest, absorbed: true } : { kind: "forward", deltaY: rest } };
     }

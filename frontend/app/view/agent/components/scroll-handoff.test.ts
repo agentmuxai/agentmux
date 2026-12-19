@@ -641,6 +641,18 @@ describe("nextSkid", () => {
         expect(step({ timeStamp: again + 32 })).toEqual({ kind: "forward", deltaY: 100 });
     });
 
+    it("counts a forwarded upward coalesced notch as forwarded too", () => {
+        s = SKID_IDLE;
+        expect(step({ dir: -1, deltaY: -100, scrollTop: 100, atEdge: false, timeStamp: 0 })).toEqual({ kind: "native" });
+        expect(step({ dir: -1, deltaY: -300, notches: 3, scrollTop: 0, timeStamp: 16 })).toEqual({
+            kind: "forward",
+            deltaY: -100,
+            absorbed: true,
+        });
+        expect(s.forwarded).toBe(true);
+        expect(step({ dir: -1, deltaY: -100, scrollTop: 0, timeStamp: 16 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "absorb" });
+    });
+
     it("an edge the wheel found the box at: forward at once, and keep forwarding", () => {
         for (let i = 0; i <= N; i++) expect(step()).toEqual({ kind: "forward", deltaY: 100 });
         expect(step({ dir: -1, deltaY: -100, scrollTop: 0 })).toEqual({ kind: "forward", deltaY: -100 });
