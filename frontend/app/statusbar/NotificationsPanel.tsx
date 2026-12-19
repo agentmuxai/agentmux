@@ -77,16 +77,18 @@ function RowView(props: { row: NotificationRow; fresh: boolean; now: number; onC
     const act = (a: DurableAction) => {
         markHistoryRead([row().id]);
         props.onClose();
-        runDurableAction(a).catch((e: unknown) => {
-            pushNotification({
-                icon: "triangle-exclamation",
-                type: "error",
-                title: t("openFailed.named", { name: row().title }),
-                message: e instanceof Error ? e.message : String(e),
-                timestamp: new Date().toISOString(),
-                expiration: Date.now() + 8000,
+        void Promise.resolve()
+            .then(() => runDurableAction(a))
+            .catch((e: unknown) => {
+                pushNotification({
+                    icon: "triangle-exclamation",
+                    type: "error",
+                    title: t("openFailed.named", { name: row().title }),
+                    message: e instanceof Error ? e.message : String(e),
+                    timestamp: new Date().toISOString(),
+                    expiration: Date.now() + 8000,
+                });
             });
-        });
     };
     return (
         <li class="notif-row" data-type={row().type} data-fresh={props.fresh ? "" : undefined} data-testid="notif-row">
