@@ -55,14 +55,12 @@ import {
     switchNodeFocusByBlockNum as switchNodeFocusByBlockNumImpl,
     focusNode as focusNodeImpl,
     focusFirstNode as focusFirstNodeImpl,
-    getFirstBlockId as getFirstBlockIdImpl,
 } from "./layoutFocus";
 import {
     getNodeModel as getNodeModelImpl,
     cleanupNodeModels as cleanupNodeModelsImpl,
     getNodeByBlockId as getNodeByBlockIdImpl,
     getNodeAdditionalPropertiesById as getNodeAdditionalPropertiesByIdImpl,
-    getNodeTransformById as getNodeTransformByIdImpl,
     getNodeRectById as getNodeRectByIdImpl,
     disposeNodeModel as disposeNodeModelImpl,
 } from "./layoutNodeModels";
@@ -79,7 +77,6 @@ import {
     minimizeNodeToggle as minimizeNodeToggleImpl,
     collapseMaximizedNode as collapseMaximizedNodeImpl,
     restoreMaximizedNode as restoreMaximizedNodeImpl,
-    rebuildMinimizedSet as rebuildMinimizedSetImpl,
 } from "./layoutMinimize";
 import {
     initializeFromMuxObject as initializeFromMuxObjectImpl,
