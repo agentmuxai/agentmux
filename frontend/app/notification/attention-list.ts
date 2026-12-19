@@ -160,12 +160,13 @@ export function attentionRows(rows: AgentRuntime[], browserWaits: boolean): Agen
 /** srv's runtime rows for the list and the status bar's counts; reactive. */
 export const sharedAttentionRows = (): AgentRuntime[] => attentionRows(sharedAgentRuntime().rows(), browserWaitsShown());
 
-/** Who owns pane `blockId`, by name and colour: its agent, or the pane's own name; for a request that names no pane, "AgentMux". */
-export function attentionWho(blockId: string): { name: string; color?: string } {
+/** Who owns pane `blockId`, by name and colour: its agent, or the pane's own name; for a request that names no pane, "AgentMux".
+ *  `agentId` is set when a runtime row owns the pane, so a click can find that agent when the block itself is stale. */
+export function attentionWho(blockId: string): { name: string; color?: string; agentId?: string } {
     const row = sharedAgentRuntime()
         .rows()
         .find((r) => r.block_id === blockId);
-    return { name: row?.name || ownPaneName(blockId) || UNKNOWN_NAME, color: row?.color };
+    return { name: row?.name || ownPaneName(blockId) || UNKNOWN_NAME, color: row?.color, ...(row?.agent_id ? { agentId: row.agent_id } : {}) };
 }
 
 /** The panes that wait on the person, anywhere on this machine; reactive. */
