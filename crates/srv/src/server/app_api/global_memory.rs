@@ -241,9 +241,13 @@ pub(crate) struct GlobalListFilter<'a> {
     pub since: Option<i64>,
     /// At most this many non-system entries; system rows are always listed and do not spend the limit.
     pub limit: Option<usize>,
+    /// Also return `removed` (entries taken out of Global Memory and not restored).
+    pub include_removed: bool,
+    /// Also return `sync` (what fleet sync did with each peer).
+    pub include_sync: bool,
 }
 
-/// Every Global Memory entry Memory → Global shows — id/name/updated_at/system,
+/// Every Global Memory entry Memory → Global shows — id/name/size_bytes/updated_at/system,
 /// no content (mirrors `memory_list_impl`'s summary shape), system rows first
 /// as `bundle_list_global` orders them. System-tier rows are listed so an empty
 /// result means "nothing" and not "nothing you may touch" (the pane lists them
@@ -251,7 +255,9 @@ pub(crate) struct GlobalListFilter<'a> {
 /// stays structural is that read, write and remove refuse a system id. `removed`
 /// lists the entries taken out of Global Memory and not restored, most recent
 /// first, with when and by whom: each one's id works with `history`, `diff` and
-/// `revert`. The `filter` narrows `entries` only (the removed list is kept whole), and `limit` caps the non-system entries
+/// `revert`; it is returned only when `include_removed` is asked for. `sync` is
+/// returned only when `include_sync` is asked for. The `filter` narrows `entries`
+/// only (the removed list is kept whole), and `limit` caps the non-system entries
 /// so a small limit is never spent on system rows the caller already has in context. Backs the `GlobalMemoryList` MCP tool.
 /// docs/specs/SPEC_GLOBAL_MEMORY_LIST_SYSTEM_ROWS_2026_10_02.md
 pub(crate) fn global_memory_list_impl(state: &AppState, filter: &GlobalListFilter<'_>) -> Result<serde_json::Value, ApiError> {
@@ -278,16 +284,22 @@ pub(crate) fn global_memory_list_impl(state: &AppState, filter: &GlobalListFilte
     }
     let entries: Vec<_> = bundles
         .into_iter()
-        .map(|b| json!({ "id": b.id, "name": b.name, "updated_at": b.updated_at, "system": b.is_system, "reach": reach_of(&b, &machine_only) }))
+        .map(|b| json!({ "id": b.id, "name": b.name, "size_bytes": b.instructions.len() as u64, "updated_at": b.updated_at, "system": b.is_system, "reach": reach_of(&b, &machine_only) }))
         .collect();
-    let removed: Vec<_> = removed_global_entries(&state.id_store)
-        .map_err(|e| format!("globalmemory.list: {e}"))?
-        .into_iter()
-        .map(|r| json!({ "id": r.id, "name": r.name, "removed_at": r.removed_at, "removed_by": r.removed_by }))
-        .collect();
-    // What the fleet sync did with each peer, and what a newer write from the fleet replaced here.
-    let sync = crate::server::remote_ops::fleet_sync::status::global().snapshot();
-    Ok(json!({ "entries": entries, "removed": removed, "sync": sync }))
+    let mut out = json!({ "entries": entries });
+    if filter.include_removed {
+        let removed: Vec<_> = removed_global_entries(&state.id_store)
+            .map_err(|e| format!("globalmemory.list: {e}"))?
+            .into_iter()
+            .map(|r| json!({ "id": r.id, "name": r.name, "removed_at": r.removed_at, "removed_by": r.removed_by }))
+            .collect();
+        out["removed"] = json!(removed);
+    }
+    if filter.include_sync {
+        // What the fleet sync did with each peer, and what a newer write from the fleet replaced here.
+        out["sync"] = crate::server::remote_ops::fleet_sync::status::global().snapshot();
+    }
+    Ok(out)
 }
 
 /// Every Global Memory entry's reach, for the Memory pane. Backs `globalmemory:reach_list`.

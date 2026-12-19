@@ -429,3 +429,42 @@ async fn an_attributed_memory_owner_is_the_callers_row_not_the_slug() {
         assert!(err.contains("not found"), "{err}");
     }
 }
+
+#[tokio::test]
+async fn list_filters_personal_files_and_returns_metadata_without_content() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agent("agent-app-list", tmp.path());
+    memory_write_impl(&state, "agent-app-list", "alpha-note.md", "alpha secret body", None).unwrap();
+    memory_write_impl(&state, "agent-app-list", "beta-note.md", "beta secret body", None).unwrap();
+
+    let all = memory_list_impl(&state, "agent-app-list").unwrap();
+    assert_eq!(all.files.len(), 2);
+    let serialized = serde_json::to_string(&all).unwrap();
+    assert!(!serialized.contains("secret body"), "list returns metadata, not content: {serialized}");
+    assert_eq!(all.files[0].filename, "alpha-note.md");
+    assert!(all.files[0].size_bytes > 0);
+    assert!(all.files[0].modified_at > 0);
+
+    let by_query = memory_list_filtered_impl(
+        &state,
+        "agent-app-list",
+        &MemoryListFilter { query: Some("ALPHA"), ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(by_query.files.iter().map(|f| f.filename.as_str()).collect::<Vec<_>>(), ["alpha-note.md"]);
+
+    let after = memory_list_filtered_impl(
+        &state,
+        "agent-app-list",
+        &MemoryListFilter { changed_since: Some(i64::MAX), ..Default::default() },
+    )
+    .unwrap();
+    assert!(after.files.is_empty(), "nothing changed after a future time");
+    let before = memory_list_filtered_impl(
+        &state,
+        "agent-app-list",
+        &MemoryListFilter { changed_since: Some(0), ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(before.files.len(), 2, "all files changed after 0");
+}

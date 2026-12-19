@@ -27,10 +27,15 @@ pub(super) fn app_api_response<T: serde::Serialize>(result: Result<T, impl Into<
 #[derive(serde::Deserialize)]
 pub(super) struct AgentMemoryListQuery {
     pub(super) agent_id: String,
+    /// Case-insensitive substring of a file's filename.
+    pub(super) query: Option<String>,
+    /// Only files modified after this unix time in milliseconds (the unit `modified_at` uses).
+    pub(super) changed_since: Option<i64>,
 }
 
 /// `GET /api/v1/agent/memory/list?agent_id=<slug>` — list the agent's own
-/// native-memory markdown files. Backs the `MemoryList` MCP tool.
+/// native-memory markdown files (metadata only, no content), narrowed by
+/// `query`/`changed_since` when given. Backs the `MemoryList` MCP tool.
 pub(super) async fn handle_agent_memory_list(
     State(state): State<AppState>,
     caller: Option<Extension<caller::Caller>>,
@@ -39,7 +44,12 @@ pub(super) async fn handle_agent_memory_list(
     if let Err(e) = actor::require_token(&state, caller.as_deref(), actor::ActorSite::MemoryList, &q.agent_id) {
         return app_api_response::<()>(Err(e));
     }
-    app_api_response(app_api::memory_list_impl(&state, app_api::SelfOwner::of(caller.as_deref(), &q.agent_id, "m4c.memory_owner_by_name")))
+    let filter = app_api::MemoryListFilter { query: q.query.as_deref().filter(|s| !s.is_empty()), changed_since: q.changed_since };
+    app_api_response(app_api::memory_list_filtered_impl(
+        &state,
+        app_api::SelfOwner::of(caller.as_deref(), &q.agent_id, "m4c.memory_owner_by_name"),
+        &filter,
+    ))
 }
 
 #[derive(serde::Deserialize)]
@@ -552,19 +562,31 @@ pub(super) struct AgentGlobalMemoryListQuery {
     /// Case-insensitive substring of an entry's name or description.
     pub(super) query: Option<String>,
     /// Only entries changed after this unix time in milliseconds (the unit `updated_at` uses).
+    pub(super) changed_since: Option<i64>,
+    /// Alias of `changed_since` kept for compatibility.
     pub(super) since: Option<i64>,
     /// At most this many non-system entries (system rows are always listed and do not spend the limit).
     pub(super) limit: Option<usize>,
+    /// Extra sections to include, comma-separated: `removed`, `sync`.
+    pub(super) include: Option<String>,
 }
 
 /// `GET /api/v1/agent/globalmemory/list` — every Global Memory entry, system
-/// rows first and flagged `system`, summary only (id/name/updated_at/system, no
-/// content), narrowed by `query`/`since`/`limit` when given (`limit` caps the
-/// non-system entries). Read, write and remove still refuse a system id. Backs the
+/// rows first and flagged `system`, summary only (id/name/size_bytes/updated_at/system,
+/// no content), narrowed by `query`/`changed_since`/`limit` when given (`limit` caps the
+/// non-system entries). `removed` and `sync` are returned only when `include` asks
+/// for them. Read, write and remove still refuse a system id. Backs the
 /// `GlobalMemoryList` MCP tool. See
 /// `docs/specs/SPEC_GLOBAL_MEMORY_LIST_SYSTEM_ROWS_2026_10_02.md`.
 pub(super) async fn handle_agent_globalmemory_list(State(state): State<AppState>, Query(q): Query<AgentGlobalMemoryListQuery>) -> impl IntoResponse {
-    let filter = app_api::GlobalListFilter { query: q.query.as_deref().filter(|s| !s.is_empty()), since: q.since, limit: q.limit };
+    let include = q.include.as_deref().unwrap_or("");
+    let filter = app_api::GlobalListFilter {
+        query: q.query.as_deref().filter(|s| !s.is_empty()),
+        since: q.changed_since.or(q.since),
+        limit: q.limit,
+        include_removed: include.split(',').any(|s| s.trim() == "removed"),
+        include_sync: include.split(',').any(|s| s.trim() == "sync"),
+    };
     app_api_response(app_api::global_memory_list_impl(&state, &filter))
 }
 

@@ -23,6 +23,22 @@ fn cases() -> Vec<Case> {
     vec![
         c("MemoryList", json!({}), json!({ "files": ["a.md"] }), "/api/v1/agent/memory/list?agent_id=tester", json!({}), &["\"files\"", "\"a.md\""]),
         c(
+            "MemoryList",
+            json!({ "query": "notes", "changed_since": 1_797_000_000_000_i64 }),
+            json!({ "files": [] }),
+            "/api/v1/agent/memory/list?agent_id=tester&query=notes&changed_since=1797000000000",
+            json!({}),
+            &["\"files\""],
+        ),
+        c(
+            "MemoryList",
+            json!({ "since": 1_797_000_000_000_i64 }),
+            json!({ "files": [] }),
+            "/api/v1/agent/memory/list?agent_id=tester&changed_since=1797000000000",
+            json!({}),
+            &["\"files\""],
+        ),
+        c(
             "MemoryRead",
             json!({ "filename": "a.md" }),
             json!({ "content": "hello" }),

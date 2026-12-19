@@ -64,9 +64,26 @@ fn register_memory_write(engine: &Arc<WshRpcEngine>, state: &AppState) {
     });
 }
 
+/// How [`memory_list_filtered_impl`] narrows the personal files it returns; `None` everywhere keeps every file.
+#[derive(Debug, Default)]
+pub(crate) struct MemoryListFilter<'a> {
+    /// Case-insensitive substring of a file's filename.
+    pub query: Option<&'a str>,
+    /// Only files modified after this unix time in milliseconds (the unit `modified_at` uses).
+    pub changed_since: Option<i64>,
+}
+
 pub(crate) fn memory_list_impl<'o>(
     state: &AppState,
     owner: impl Into<SelfOwner<'o>>,
+) -> Result<NativeMemoryListResult, ApiError> {
+    memory_list_filtered_impl(state, owner, &MemoryListFilter::default())
+}
+
+pub(crate) fn memory_list_filtered_impl<'o>(
+    state: &AppState,
+    owner: impl Into<SelfOwner<'o>>,
+    filter: &MemoryListFilter<'_>,
 ) -> Result<NativeMemoryListResult, ApiError> {
     let owner = owner.into();
     let memory_dir = owner.dir(&state.mstore).map_err(|e| e.under("memory.list"))?;
@@ -79,10 +96,14 @@ pub(crate) fn memory_list_impl<'o>(
         }
         Err(e) => return Err(format!("memory.list: read_dir: {e}").into()),
     };
+    let needle = filter.query.map(str::to_lowercase);
     for entry in entries {
         let entry = entry.map_err(|e| format!("memory.list: {e}"))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if !name.ends_with(".md") { continue; }
+        if let Some(needle) = &needle {
+            if !name.to_lowercase().contains(needle) { continue; }
+        }
         let file_type = entry.file_type()
             .map_err(|e| format!("memory.list: file_type {name}: {e}"))?;
         if !file_type.is_file() { continue; }
@@ -91,6 +112,13 @@ pub(crate) fn memory_list_impl<'o>(
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(format!("memory.list: metadata {name}: {e}").into()),
         };
+        let modified_at = meta.modified().ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        if let Some(since) = filter.changed_since {
+            if modified_at <= since { continue; }
+        }
         let preview_content = {
             use std::io::Read;
             std::fs::File::open(entry.path())
@@ -122,10 +150,7 @@ pub(crate) fn memory_list_impl<'o>(
             size_bytes: meta.len(),
             tokens_est,
             lines,
-            modified_at: meta.modified().ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0),
+            modified_at,
             filename: name,
         });
     }
