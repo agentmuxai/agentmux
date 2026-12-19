@@ -15,8 +15,10 @@ import type { WorkspaceStopView } from "@/types/rpc/WorkspaceStopView";
 /** A stop that is held: when, why as a person reads it, and the id behind it. */
 interface WorkspaceStop {
     stopAtMs: number;
+    idleMinutes: number;
     reasonId: string;
     reason: string;
+    work: boolean;
 }
 
 /** A stop this long past its time is not shown: the workspace is gone or the notice is stale. */
@@ -25,8 +27,14 @@ const STALE_AFTER_MS = 5 * 60_000;
 /** The held stop from an event, or null when it is cleared, malformed, or long past. The reason is srv's fixed phrase, never free text. */
 export function parseWorkspaceStop(view: WorkspaceStopView | null | undefined, now: number): WorkspaceStop | null {
     if (!view || view.status !== "pending") return null;
+    const work = String(view.reason_id ?? "") === "work";
+    const idleMinutes = Number(view.idle_minutes ?? 0);
+    if (work) {
+        if (!Number.isInteger(idleMinutes) || idleMinutes < 1 || idleMinutes > 1440) return null;
+        return { stopAtMs: 0, idleMinutes, reasonId: "work", reason: String(view.reason ?? ""), work: true };
+    }
     if (!Number.isFinite(view.stop_at_ms) || view.stop_at_ms <= 0 || view.stop_at_ms + STALE_AFTER_MS < now) return null;
-    return { stopAtMs: view.stop_at_ms, reasonId: String(view.reason_id ?? ""), reason: String(view.reason ?? "") };
+    return { stopAtMs: view.stop_at_ms, idleMinutes, reasonId: String(view.reason_id ?? ""), reason: String(view.reason ?? ""), work: false };
 }
 
 /** `m:ss` to the stop, or `0:00` once it has come. */

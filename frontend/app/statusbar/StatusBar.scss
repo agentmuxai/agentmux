@@ -254,7 +254,6 @@
         }
     }
 
-
     .status-bar-item {
         display: flex;
         flex-direction: row;
@@ -290,6 +289,35 @@
             // Reduced treatment (status), dormant under the motion policy.
             @include mixins.when-motion-reduced(status) {
                 animation: none;
+            }
+        }
+    }
+
+    // The work hold carries the full server phrase in its tooltip, but its status-bar label gets a short form on
+    // narrow windows so it never pushes the bar wider than the viewport.
+    .status-work-hold {
+        min-width: 0;
+        max-width: 100%;
+        overflow: hidden;
+
+        .status-work-hold-long {
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .status-work-hold-short {
+            display: none;
+        }
+    }
+
+    @media (max-width: 800px) {
+        .status-work-hold {
+            .status-work-hold-long {
+                display: none;
+            }
+
+            .status-work-hold-short {
+                display: inline;
             }
         }
     }

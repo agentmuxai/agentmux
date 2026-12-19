@@ -23,11 +23,12 @@ use crate::server::AppState;
 
 /// The workspace's stop as an agent reads it.
 pub(crate) fn workspace_view(stop: Option<Stop>, keep: Option<KeepRunning>) -> Value {
+    let is_stop = stop.is_some_and(|s| !matches!(s.reason, host_control::Reason::Work { .. }));
     json!({
-        "stopping": stop.is_some(),
-        "stop_at_ms": stop.map(|s| s.at_ms),
-        "reason_id": stop.map(|s| s.reason.id()),
-        "reason": stop.map(|s| s.reason.phrase()),
+        "stopping": is_stop,
+        "stop_at_ms": stop.filter(|s| !matches!(s.reason, host_control::Reason::Work { .. })).map(|s| s.at_ms),
+        "reason_id": stop.filter(|s| !matches!(s.reason, host_control::Reason::Work { .. })).map(|s| s.reason.id()),
+        "reason": stop.filter(|s| !matches!(s.reason, host_control::Reason::Work { .. })).map(|s| s.reason.phrase()),
         "keep_running": keep.map(|k| json!({ "minutes": k.minutes, "by": k.by, "at_ms": k.at_ms })),
     })
 }
