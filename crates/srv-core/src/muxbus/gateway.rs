@@ -229,6 +229,23 @@ pub fn signed_out_by_binding() -> bool {
     mismatch().is_some()
 }
 
+/// The gateway recorded in `cloud-gateway.json` when it differs from the gateway in use, as its label and the storage
+/// scope its sign-in lives under (`None` scope = production's ordinary names). A sign-out here must clear that
+/// gateway's sign-in as well as the gateway in use: clearing only the latter leaves the recorded gateway's sign-in
+/// to reconnect when the channel next starts on it.
+pub fn bound_mismatch() -> Option<(String, Option<String>)> {
+    let m = MISMATCH.read().unwrap_or_else(|e| e.into_inner()).clone()?;
+    Some((m.bound.clone(), scope_of_label(&m.bound)))
+}
+
+/// A recorded label's storage scope: production has none, every other label is its own scope.
+fn scope_of_label(label: &str) -> Option<String> {
+    match Gateway::parse(label) {
+        Ok(g) => g.scope(),
+        Err(_) => Gateway::parse(&format!("https://{label}")).ok().and_then(|g| g.scope()),
+    }
+}
+
 /// Record the gateway in use as this channel's, when it has none yet (a sign-in was just read or made). Best effort: a channel
 /// that cannot write its folder is simply not bound.
 pub fn bind_if_unbound() {
@@ -326,14 +343,14 @@ pub fn scoped_prefix(prefix: String) -> String {
     scoped_prefix_in(prefix, sign_in_scope().as_deref())
 }
 
-fn scoped_in(name: String, scope: Option<&str>) -> String {
+pub(crate) fn scoped_in(name: String, scope: Option<&str>) -> String {
     match scope {
         Some(gateway) => format!("{name}@gateway:{gateway}"),
         None => name,
     }
 }
 
-fn scoped_prefix_in(prefix: String, scope: Option<&str>) -> String {
+pub(crate) fn scoped_prefix_in(prefix: String, scope: Option<&str>) -> String {
     match scope {
         Some(gateway) => format!("{prefix}gateway:{gateway}/"),
         None => prefix,

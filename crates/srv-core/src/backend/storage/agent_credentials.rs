@@ -233,7 +233,7 @@ impl Store {
 
     /// The rows behind `prefix` (a channel's `<channel>/`), or, with an empty
     /// prefix, the unprefixed ones.
-    fn agent_credentials_clear_prefix(&self, prefix: &str) -> Result<(), StoreError> {
+    pub(super) fn agent_credentials_clear_prefix(&self, prefix: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         if prefix.is_empty() {
             // The host-wide set (and a channel's own store): rows with no
