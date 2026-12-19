@@ -37,7 +37,7 @@ function fakeApi(): Fake {
         read: [],
         failing: false,
         record: async (row) => {
-            if (fake.failing) throw new Error("srv is away");
+            if (fake.failing) throw new Error("EC-TIME: timeout waiting for response");
             fake.recorded.push(row);
         },
         markRead: async (ids) => {
@@ -163,6 +163,31 @@ describe("sending", () => {
             for (let i = 0; i < MAX_RECORD_ATTEMPTS + 2; i++) await vi.advanceTimersByTimeAsync(RETRY_MS);
             expect(refused.size).toBe(1);
             expect(api.recorded.map((r) => r.id)).toEqual(["b"]);
+            expect(queuedRows()).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("never drops a row for calls that did not get through, however long srv is away", async () => {
+        vi.useFakeTimers();
+        try {
+            let away = true;
+            let calls = 0;
+            api.record = async (row) => {
+                calls++;
+                if (away) throw new Error("EC-TIME: timeout waiting for response");
+                api.recorded.push(row);
+            };
+            startNotificationHistory();
+            recordNotification(toast({ id: "a" }), 1);
+            recordNotification(toast({ id: "b" }), 2);
+            await vi.advanceTimersByTimeAsync((MAX_RECORD_ATTEMPTS + 3) * RETRY_MS);
+            expect(calls).toBeGreaterThan(MAX_RECORD_ATTEMPTS);
+            expect(queuedRows().map((r) => r.id)).toEqual(["a", "b"]);
+            away = false;
+            await vi.advanceTimersByTimeAsync(RETRY_MS);
+            expect(api.recorded.map((r) => r.id)).toEqual(["a", "b"]);
             expect(queuedRows()).toEqual([]);
         } finally {
             vi.useRealTimers();

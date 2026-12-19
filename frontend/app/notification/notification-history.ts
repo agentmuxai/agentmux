@@ -73,6 +73,12 @@ export function isRecorded(n: Pick<NotificationType, "id" | "history">): boolean
     return !!n.id && n.history !== false;
 }
 
+/** Whether srv itself refused this row, as opposed to the call not getting through (an `EC-` engine error, as chat-client-rpc reads it). */
+function srvRefused(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    return !message.startsWith("EC-");
+}
+
 function scheduleRetry(): void {
     if (retryTimer !== undefined) return;
     retryTimer = setTimeout(() => {
@@ -91,7 +97,13 @@ export async function flush(): Promise<void> {
             const row = queue[0];
             try {
                 await api.record(row);
-            } catch {
+            } catch (e) {
+                // Only srv's own refusals count toward the bound: a call that did not get through (srv away, an
+                // engine timeout) is retried without limit, so a long outage cannot spend a row's attempts.
+                if (!srvRefused(e)) {
+                    scheduleRetry();
+                    return;
+                }
                 const refused = (attempts.get(row.id) ?? 0) + 1;
                 if (refused < MAX_RECORD_ATTEMPTS) {
                     attempts.set(row.id, refused);
