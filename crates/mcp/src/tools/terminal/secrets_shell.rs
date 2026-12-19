@@ -99,13 +99,18 @@ pub(super) fn unexpanded_forms(command: &str, names: &[String], shell: JobShell)
 /// The bare forms (`$NAME`, `$env:NAME`) need a boundary after the name —
 /// the next character must not continue an identifier — or `$API_KEY_2`
 /// would pass for the secret `API_KEY`. The bracketed forms (`${NAME}`,
-/// `%NAME%`) are delimited by their closing character.
+/// `%NAME%`) are delimited by their closing character. A `$` form that
+/// starts at the second `$` of `$$` is no placeholder either: `$$` is the
+/// shell's own PID (PowerShell's last-token variable), so what follows it
+/// is literal text, not a reference.
 fn occurrences(command: &str, form: &str) -> Vec<usize> {
     let bare = form.starts_with('$') && !form.starts_with("${");
     command
         .match_indices(form)
         .filter(|(at, _)| {
-            !bare || command[at + form.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+            let left_ok = !(form.starts_with('$') && *at > 0 && command.as_bytes()[at - 1] == b'$');
+            let right_ok = !bare || command[at + form.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
+            left_ok && right_ok
         })
         .map(|(at, _)| at)
         .collect()

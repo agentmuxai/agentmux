@@ -572,6 +572,12 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         unexpanded_forms("deploy $API_KEY_2 $API_KEY", &names, JobShell::Cmd),
         ["$API_KEY".to_string()]
     );
+    // A form starting at the second $ of $$ is no placeholder: $$ is the shell's own PID, so the name after it is literal.
+    assert!(unexpanded_forms("echo $$API_KEY $${TOKEN}", &names, JobShell::Cmd).is_empty());
+    assert_eq!(
+        unexpanded_forms("echo $$API_KEY $API_KEY", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
     // The right form for the shell, and names nobody was given, are not flagged.
     assert!(unexpanded_forms("deploy $API_KEY ${TOKEN}", &names, JobShell::Posix).is_empty());
     assert!(unexpanded_forms("deploy %API_KEY%", &names, JobShell::Cmd).is_empty());
