@@ -390,6 +390,30 @@ describe("collapsed columns", () => {
         await expect(out()).toMatchFileSnapshot(snap("collapsed-pane"));
     });
 
+    it("narrows to a focused stage once, and again when asked for the same stage a second time", async () => {
+        const [focus, setFocus] = createSignal<string | null>(null);
+        const [collapsed, setCollapsed] = createSignal<string[]>([]);
+        const onFocusStageApplied = vi.fn(() => {
+            h.log.push("focus applied");
+            setFocus(null);
+        });
+        const view = render(() => (
+            <KanbanSection visible collapsed={collapsed()} onCollapsed={(ids) => setCollapsed(ids)} focusStage={focus()} onFocusStageApplied={onFocusStageApplied} />
+        ));
+        await settle();
+        const board = () => boards(view.container)[0]!.match(/"collapsed":\[[^\]]*\]/)![0];
+        setFocus("review");
+        await settle();
+        h.log.push(`focused: ${board()}`);
+        setCollapsed([]);
+        await settle();
+        h.log.push(`widened: ${board()}`);
+        setFocus("review");
+        await settle();
+        h.log.push(`focused again: ${board()}`);
+        await expect(out()).toMatchFileSnapshot(snap("collapsed-focus-stage"));
+    });
+
     it("drop a pending choice after three seconds if the pane never says the same", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {

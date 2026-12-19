@@ -9017,6 +9017,7 @@
     "factory.medianTokens": "median {{n}} tokens",
     "factory.ruleOnly": "Rule only, not tracked",
     "factory.graphLabel": "Workflow graph",
+    "factory.detailLabel": "Stage and gate details",
     "factory.zoomIn": "Zoom in",
     "factory.zoomOut": "Zoom out",
     "factory.zoomFit": "Fit",

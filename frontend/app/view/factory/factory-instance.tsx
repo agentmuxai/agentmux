@@ -165,7 +165,7 @@ function FactoryGraph(props: {
 /** The detail panel for the selected stage or gate, with its way into the Kanban (§4.2). */
 function FactoryDetail(props: { node: FactoryNode | null; gate: FactoryGate | null; afterNode: FactoryNode | undefined; now: number; onOpenStage: (source: string) => void }) {
     return (
-        <aside class="factory-detail" aria-label={t("factory.graphLabel")}>
+        <aside class="factory-detail" aria-label={t("factory.detailLabel")}>
             <Show when={props.node}>
                 {(node) => (
                     <>

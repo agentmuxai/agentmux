@@ -82,6 +82,8 @@ function useCollapsedColumns(props: SectionProps, stages: () => readonly KanbanS
     createEffect(() => {
         const source = focusStage();
         const list = stages();
+        // Clearing the request re-arms it, so asking for the same stage again narrows to it again.
+        if (!source) focusedFor = null;
         if (!source || list.length === 0 || focusedFor === source) return;
         const stage = list.find((s) => s.takes.includes(source as KanbanStage["takes"][number]));
         if (!stage) return;
