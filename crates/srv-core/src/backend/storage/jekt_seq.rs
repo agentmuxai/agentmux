@@ -64,6 +64,15 @@ impl Store {
         if let Some(seq) = given {
             return Ok(u64::try_from(seq).ok().filter(|n| *n >= 1));
         }
+        // The per-message table starts empty on an upgraded store (`db_jekt_seq` predates it): the
+        // conversation's last message is still named there, so a retry of it keeps its number.
+        if let Some((_, last_msg, last_seq)) = &kept {
+            if last_msg == msg {
+                tx.execute("INSERT OR REPLACE INTO db_jekt_seq_msg (msg_id, conversation, seq, given_at) VALUES (?1, ?2, ?3, ?4)", params![msg, conversation, last_seq, now])?;
+                tx.commit()?;
+                return Ok(u64::try_from(*last_seq).ok().filter(|n| *n >= 1));
+            }
+        }
         let seq = kept.as_ref().map_or(1, |(next, ..)| u64::try_from(*next).unwrap_or(0));
         if seq == 0 || seq > MAX_SEQ {
             return Ok(None);
@@ -98,6 +107,21 @@ mod tests {
         assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 4).unwrap(), Some(2));
         assert_eq!(store.jekt_seq_take("a>c#", "msg-4", t + 5).unwrap(), Some(1), "another conversation counts by itself");
         assert_eq!(store.jekt_seq_take("a>b#t1", "msg-5", t + 6).unwrap(), Some(1), "so does another thread");
+    }
+
+    #[test]
+    fn a_message_numbered_before_the_per_message_table_keeps_its_number() {
+        let store = Store::open_in_memory().unwrap();
+        let t = 1_790_000_000;
+        // A pre-upgrade store: `db_jekt_seq` holds msg-1 at 1 with next=2; the per-message table is empty.
+        {
+            let mut conn = store.conn.lock().unwrap();
+            conn.execute_batch(SCHEMA).unwrap();
+            conn.execute("INSERT INTO db_jekt_seq (conversation, next, last_msg, last_seq, updated_at) VALUES ('a>b#', 2, 'msg-1', 1, ?1)", params![t]).unwrap();
+        }
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 1).unwrap(), Some(1), "the pre-upgrade last message keeps its number, not the stored next");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-2", t + 2).unwrap(), Some(2), "the next new message takes the stored next");
+        assert_eq!(store.jekt_seq_take("a>b#", "msg-1", t + 3).unwrap(), Some(1));
     }
 
     #[test]
