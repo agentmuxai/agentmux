@@ -135,6 +135,10 @@ pub struct UseRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub standing: Vec<StandingGrant>,
+    /// The silence task is not started, so the caller's own wait can end first. A request the person is shown leaves it false.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub no_silence: bool,
 }
 
 /// The HTTP prompt a shared sign-in answers, as the person reads it: the realm the site names (empty when it names
@@ -399,7 +403,12 @@ impl Uses {
     /// Asks the person; `wait` is how long the caller waits at most. Sets the
     /// request's deadline, and decides it on silence when that passes.
     pub fn ask(&'static self, req: UseRequest, wait: Duration) -> oneshot::Receiver<UseAnswer> {
+        let no_silence = req.no_silence;
         let (rx, id) = self.enqueue(req, wait, agentmux_common::time::now_ms_u64());
+        // A test that has to see the caller's own timeout: silence would answer inside the grace.
+        if no_silence {
+            return rx;
+        }
         if let (Some(id), Ok(rt)) = (id, tokio::runtime::Handle::try_current()) {
             rt.spawn(async move {
                 while let Some(at) = self.deadline(&id) {

@@ -299,6 +299,45 @@ mod tests {
         assert!(rx.await.is_ok());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_timed_out_ask_leaves_the_card_until_the_person_answers() {
+        let id = format!("late-card-{}", uuid::Uuid::new_v4().simple());
+        let state = super::super::tests::test_state();
+        let request = uses::UseRequest {
+            id: id.clone(),
+            agent: format!("late-agent-{}", uuid::Uuid::new_v4().simple()),
+            kind: "card".into(),
+            entry_id: "entry-late".into(),
+            entry_label: "Card".into(),
+            no_silence: true,
+            ..Default::default()
+        };
+        let state2 = state.clone();
+        let asked = tokio::spawn(async move { super::ask(&state2, "", request, Duration::from_millis(1), "use a card").await });
+        let listed = |id: &str| uses::uses().list().iter().any(|u| u.id == id);
+        for _ in 0..30 {
+            if listed(&id) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(listed(&id), "the card is listed while the caller is still waiting");
+        tokio::time::advance(Duration::from_millis(1) + super::GRACE + Duration::from_millis(1)).await;
+        for _ in 0..30 {
+            if asked.is_finished() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(asked.is_finished(), "the caller wait ended");
+        let (ended, answer) = asked.await.expect("the ask finished");
+        assert_eq!(ended, uses::Ended::NoAnswer);
+        assert!(answer.is_none());
+        assert!(listed(&id), "the card stays listed after the caller stopped waiting");
+        assert!(uses::uses().answer(&id, UseAnswer::of(Decision::Once)));
+        assert!(!listed(&id), "answering removes the card");
+    }
+
     #[test]
     fn only_a_person_answer_clears_unseen_trust() {
         assert!(clears_unseen(&UseAnswer::of(Decision::Once)));
