@@ -49,6 +49,10 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     request.block_id = shown_pane(state, &request.block_id);
     // A value an agent had the Vault read, and the person has not seen, is never used on silence.
     agent_set::apply(&state.identity_store, &mut request);
+    // "Always" is no longer offered, so a late answer cannot save a grant for it.
+    if !request.offer_always {
+        request.standing.clear();
+    }
     if let Some(ended) = without_card(state, &request) {
         return (ended, None);
     }
@@ -58,6 +62,7 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     let target = target_of(&request);
     let attention_block = if request.block_id.is_empty() { attention_block.to_string() } else { request.block_id.clone() };
     let headline = notice(headline, uses::goes_ahead(&request));
+    let standing = request.standing.clone();
     let answer = uses::uses().ask(request, wait);
     let mut waiting = Waiting::new(id, state.clone());
     super::vault_handlers::publish(state);
@@ -68,34 +73,9 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
         AnswerWait::Answer(None) => Some(UseAnswer::of(uses::Decision::Deny)),
         AnswerWait::StillWaiting(answer_rx) => {
             waiting.keep_until_answer();
+            let late = LateAsk { was_unseen, entry: entry.clone(), label: label.clone(), agent: agent.clone(), target: target.clone(), standing };
             let state = state.clone();
-            let identity_store = state.identity_store.clone();
-            let was_unseen = was_unseen;
-            let late_entry = entry.clone();
-            let late_label = label.clone();
-            let late_agent = agent.clone();
-            let late_target = target.clone();
-            tokio::spawn(async move {
-                if let Ok(answer) = answer_rx.await {
-                    let replaced_meanwhile = !was_unseen && agent_set::is_unseen(&identity_store, &late_entry);
-                    if clears_unseen(&answer) && !replaced_meanwhile {
-                        agent_set::clear(&identity_store, &late_entry);
-                    }
-                    crate::backend::vault::record_line(
-                        &identity_store,
-                        crate::backend::vault::Line {
-                            entry_id: &late_entry,
-                            label: &late_label,
-                            actor: &late_agent,
-                            action: "answered a request after caller timed out",
-                            target: &late_target,
-                            outcome: late_answer_outcome(&answer),
-                            reason: "",
-                        },
-                    );
-                }
-                super::vault_handlers::publish(&state);
-            });
+            tokio::spawn(async move { watch_late_answer(state, late, answer_rx).await });
             None
         }
     };
@@ -119,6 +99,80 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
         crate::backend::vault::record_line(&state.identity_store, line);
     }
     (ended, answer)
+}
+
+struct LateAsk {
+    was_unseen: bool,
+    entry: String,
+    label: String,
+    agent: String,
+    target: String,
+    standing: Vec<uses::StandingGrant>,
+}
+
+/// A grant the caller would save on an in-time "Always", so a late one can save the same grant.
+pub(super) fn grant(entry_id: &str, label: &str, key: &str, created_at: i64) -> uses::StandingGrant {
+    uses::StandingGrant { entry_id: entry_id.to_string(), label: label.to_string(), key: key.to_string(), created_at, updated_at: None, only_if_chosen: false, agent: None }
+}
+
+/// The grants a late answer still saves: a person's "Always", and not a silence or a crowd.
+/// A chosen card saves only its own grant. An answer with no card saves every grant that is not waiting on a choice.
+pub(super) fn grants_to_save(answer: &UseAnswer, grants: &[uses::StandingGrant]) -> Vec<uses::StandingGrant> {
+    if !matches!((answer.by, answer.decision), (uses::By::Person, uses::Decision::Always)) {
+        return Vec::new();
+    }
+    let choice = answer.choice.as_deref();
+    grants.iter().filter(|g| match choice {
+        Some(id) => g.entry_id == id,
+        None => !g.only_if_chosen,
+    }).cloned().collect()
+}
+
+fn write_grant(store: &crate::backend::storage::store::Store, grant: &uses::StandingGrant) {
+    let at = agentmux_common::time::now_ms();
+    let _ = match grant.updated_at {
+        Some(updated) => store.vault_grant_add_unchanged(&grant.entry_id, &grant.key, at, grant.created_at, updated),
+        None => store.vault_grant_add(&grant.entry_id, &grant.key, at, grant.created_at),
+    };
+}
+
+/// Saves the standing grants and, for an agent's own grant, the history line the in-time path writes.
+/// The use the caller timed out on is not performed.
+async fn save_late_grants(state: &AppState, grants: &[uses::StandingGrant]) {
+    for grant in grants {
+        if let Some(agent) = &grant.agent {
+            super::vault_agent_grant::give(state, &super::vault_agent_grant::Entry { id: &grant.entry_id, label: &grant.label, created_at: grant.created_at }, (&agent.uid, &agent.name), agent.what, &agent.scope).await;
+        } else {
+            let (store, grant) = (state.identity_store.clone(), grant.clone());
+            let _ = tokio::task::spawn_blocking(move || write_grant(&store, &grant)).await;
+        }
+    }
+}
+
+async fn watch_late_answer(state: AppState, late: LateAsk, answer_rx: tokio::sync::oneshot::Receiver<UseAnswer>) {
+    if let Ok(answer) = answer_rx.await {
+        let replaced_meanwhile = !late.was_unseen && agent_set::is_unseen(&state.identity_store, &late.entry);
+        if clears_unseen(&answer) && !replaced_meanwhile {
+            agent_set::clear(&state.identity_store, &late.entry);
+        }
+        // The entry was replaced while the card was up: an in-time Always is kept as once and saves no grant.
+        if !replaced_meanwhile {
+            save_late_grants(&state, &grants_to_save(&answer, &late.standing)).await;
+        }
+        crate::backend::vault::record_line(
+            &state.identity_store,
+            crate::backend::vault::Line {
+                entry_id: &late.entry,
+                label: &late.label,
+                actor: &late.agent,
+                action: "answered a request after caller timed out",
+                target: &late.target,
+                outcome: late_answer_outcome(&answer),
+                reason: "",
+            },
+        );
+    }
+    super::vault_handlers::publish(&state);
 }
 
 fn clears_unseen(answer: &UseAnswer) -> bool {
@@ -216,8 +270,10 @@ pub(super) fn agent_pane(state: &AppState, caller: Option<&crate::server::caller
 
 #[cfg(test)]
 mod tests {
-    use super::{clears_unseen, late_answer_outcome, notice, wait_for_answer, AnswerWait};
-    use crate::backend::vault::uses::{By, Decision, UseAnswer};
+    use super::{clears_unseen, grants_to_save, late_answer_outcome, notice, wait_for_answer, write_grant, AnswerWait};
+    use crate::backend::storage::store::Store;
+    use crate::backend::storage::vault::VaultRow;
+    use crate::backend::vault::uses::{self, By, Decision, UseAnswer};
     use std::time::Duration;
 
     #[test]
@@ -256,5 +312,71 @@ mod tests {
         assert_eq!(late_answer_outcome(&UseAnswer::of(Decision::Once)), "approved after caller timed out; use not performed");
         assert_eq!(late_answer_outcome(&UseAnswer { by: By::Silence, ..UseAnswer::of(Decision::Once) }), "approved by silence after caller timed out; use not performed");
         assert_eq!(late_answer_outcome(&UseAnswer { by: By::Crowded, ..UseAnswer::of(Decision::Deny) }), "dropped by crowding after caller timed out");
+    }
+
+    fn one_grant(entry_id: &str, key: &str, only_if_chosen: bool) -> uses::StandingGrant {
+        let mut grant = super::grant(entry_id, entry_id, key, 10);
+        grant.only_if_chosen = only_if_chosen;
+        grant
+    }
+
+    fn ids(grants: &[uses::StandingGrant]) -> Vec<&str> {
+        grants.iter().map(|g| g.entry_id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_late_answer_saves_a_grant_only_for_a_persons_always() {
+        let grant = one_grant("login", "signin:a|p|https://ex", false);
+        assert_eq!(ids(&grants_to_save(&UseAnswer::of(Decision::Always), &[grant.clone()])), ["login"]);
+        assert!(grants_to_save(&UseAnswer::of(Decision::Once), &[grant.clone()]).is_empty());
+        assert!(grants_to_save(&UseAnswer::of(Decision::Deny), &[grant.clone()]).is_empty());
+        assert!(grants_to_save(&UseAnswer { by: By::Silence, ..UseAnswer::of(Decision::Always) }, &[grant.clone()]).is_empty());
+        assert!(grants_to_save(&UseAnswer { by: By::Crowded, ..UseAnswer::of(Decision::Always) }, &[grant]).is_empty());
+    }
+
+    #[test]
+    fn a_late_always_saves_the_chosen_card_and_the_unnamed_fallback() {
+        let grants = [one_grant("named", "site", false), one_grant("other", "site", true)];
+        let chosen = UseAnswer { choice: Some("other".into()), ..UseAnswer::of(Decision::Always) };
+        assert_eq!(ids(&grants_to_save(&chosen, &grants)), ["other"]);
+        assert_eq!(ids(&grants_to_save(&UseAnswer::of(Decision::Always), &grants)), ["named"]);
+        let missed = UseAnswer { choice: Some("missing".into()), ..UseAnswer::of(Decision::Always) };
+        assert!(grants_to_save(&missed, &grants).is_empty());
+    }
+
+    fn store() -> Store {
+        let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
+        store
+    }
+
+    fn entry(id: &str, created: i64, updated: i64) -> VaultRow {
+        VaultRow { id: id.into(), kind: "login".into(), label: "Example".into(), fields: "{}".into(), tags: "[]".into(), sealed: vec![1], created_at: created, updated_at: updated, last_used_at: 0, vault_id: "personal".into() }
+    }
+
+    #[test]
+    fn a_late_person_always_writes_the_grant_for_the_entry_as_shown() {
+        let store = store();
+        store.vault_insert(&entry("login", 10, 20)).unwrap();
+        let mut grant = one_grant("login", "signin:a|p|https://ex", false);
+        grant.created_at = 10;
+        grant.updated_at = Some(20);
+        let saved = grants_to_save(&UseAnswer::of(Decision::Always), &[grant]);
+        write_grant(&store, &saved[0]);
+        assert!(store.vault_grant_check("login", "signin:a|p|https://ex").unwrap());
+
+        let mut changed = one_grant("login", "signin:other", false);
+        changed.created_at = 10;
+        changed.updated_at = Some(99);
+        write_grant(&store, &changed);
+        assert!(!store.vault_grant_check("login", "signin:other").unwrap(), "an entry edited since the question");
+
+        let mut recreated = one_grant("login", "signin:new", false);
+        recreated.created_at = 11;
+        write_grant(&store, &recreated);
+        assert!(!store.vault_grant_check("login", "signin:new").unwrap(), "the same id made again");
+
+        write_grant(&store, &one_grant("gone", "signin:gone", false));
+        assert!(!store.vault_grant_check("gone", "signin:gone").unwrap(), "an entry deleted while the question was open");
     }
 }

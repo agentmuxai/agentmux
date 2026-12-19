@@ -246,6 +246,19 @@ pub(super) struct Preapproved {
     pub env: std::collections::HashMap<String, String>,
 }
 
+/// The grants an in-time "Always" saves, one per part still waiting: the agent's own when it has a uid, else the name key.
+fn command_grants(agent: &str, uid: Option<&str>, waiting_on: &[(&Delivery, &FillTarget)]) -> Vec<crate::backend::vault::uses::StandingGrant> {
+    waiting_on.iter().map(|(_, t)| {
+        let mut grant = super::vault_ask::grant(&t.id, &t.label, &grant_key(agent, t.part), t.created_at);
+        if let Some(uid) = uid {
+            let scope = t.part.to_string();
+            grant.key = vault::agent_grants::key(uid, vault::agent_grants::COMMAND, &scope);
+            grant.agent = Some(crate::backend::vault::uses::StandingAgent { uid: uid.to_string(), name: agent.to_string(), what: vault::agent_grants::COMMAND, scope });
+        }
+        grant
+    }).collect()
+}
+
 /// The question for the person about running `command` (cmd, cwd) with the parts of `first`'s entry that
 /// `waiting_on` names, and what the agent says it is for.
 fn command_request(agent: &str, first: &FillTarget, waiting_on: &[(&Delivery, &FillTarget)], command: (&str, &str), agent_reason: &str) -> UseRequest {
@@ -437,6 +450,9 @@ async fn questions_for<'a>(
             request.agent_grant = false;
             let (store, id) = (state.identity_store.clone(), first.id.clone());
             request.silence_is_no = tokio::task::spawn_blocking(move || vault::no_card::holds_back(&store, &id)).await.unwrap_or(true);
+        }
+        if request.offer_always {
+            request.standing = command_grants(agent, uid.as_deref(), &waiting_on);
         }
         questions.push((first, waiting_on, request, format!("{agent} wants to run a command with your {what}")));
     }

@@ -351,6 +351,20 @@ async fn login_user_name_fits(state: &AppState, target: &FillTarget, field: &Fie
     }
 }
 
+/// The grant an in-time "Always" saves, attached so a late one saves it too.
+fn remember_fill(request: &mut UseRequest, fill: &Fill<'_>, uid: Option<&str>) {
+    if !request.offer_always {
+        return;
+    }
+    let site = fill.field.grant_key();
+    let mut grant = super::vault_ask::grant(&fill.target.id, &fill.target.label, &site, fill.target.created_at);
+    if let Some(uid) = uid {
+        grant.key = vault::agent_grants::key(uid, vault::agent_grants::FILL, &site);
+        grant.agent = Some(uses::StandingAgent { uid: uid.to_string(), name: fill.agent.to_string(), what: vault::agent_grants::FILL, scope: site });
+    }
+    request.standing.push(grant);
+}
+
 /// The person's "Always": the agent's own standing grant for this site when it may have one, else the site's, as before.
 async fn keep_always(fill: &Fill<'_>, agent_uid: Option<&str>) {
     let (state, target, site) = (fill.state, fill.target, fill.field.grant_key());
@@ -428,6 +442,7 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
             let offer_always = offer_always && (agent_uid.is_some() || !vault::agent_grants::allowed_kind(target.kind));
             let mut request = fill_request(fill.agent, super::vault_ask::agent_pane(state, caller, auth), target, field, (offer_always, reason), fill.reason_given);
             request.agent_grant = offer_always && agent_uid.is_some();
+            remember_fill(&mut request, fill, agent_uid.as_deref());
             let headline = format!("{} wants to fill your {} on {}", fill.agent, target.what, field.origin);
             let (ended, answer) = super::vault_ask::ask(state, fill.block_id, request, ANSWER_WAIT, &headline).await;
             if !ended.allowed() {
