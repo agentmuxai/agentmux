@@ -6,7 +6,7 @@
 // gates, and a detail panel for the selected stage or gate. Counts come from `kanban.stage-counts`;
 // clicking a stage opens the Kanban on that board showing only it.
 
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 
 import { tip } from "@/app/element/tip";
 import { Button, IconButton, Select } from "@/app/element/ui";
@@ -272,9 +272,11 @@ function useFactoryBoardMeta(
     setSlug: (slug: string) => void,
     setSelected: (selected: Selection | null) => void
 ): void {
+    // The slug is read untracked: the effect follows the meta alone, so the picker's own setSlug
+    // (which lands before the async meta write) cannot bounce the pane back to the previous board.
     createEffect(() => {
         const board = ctx.meta()?.["factory:board"];
-        if (typeof board === "string" && board !== slug()) {
+        if (typeof board === "string" && board !== untrack(slug)) {
             setSlug(board);
             setSelected(null);
         }
