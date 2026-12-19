@@ -83,7 +83,7 @@ fn image_path(process: &Owned) -> Option<String> {
     ok.then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
 
-/// Opens the image, then checks the opened file's final path against the process's mapped image path before reading
+/// Opens the image, then checks the opened file's final path against the process's image path before reading
 /// metadata. The handle denies writes, renames and deletes while the path-based version lookups use it.
 fn read_image(process: &Owned, path: &str, caller: &mut Caller) {
     let wide: Vec<u16> = std::ffi::OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect();
