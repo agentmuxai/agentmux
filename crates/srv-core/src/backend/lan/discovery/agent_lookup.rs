@@ -56,6 +56,13 @@ impl LanDiscoveryController {
         if asked == (Asked::Unheard { timed_out: false }) {
             asked = ask_peers(&peers, agent_id, http).await;
         }
+        // The host that last listed this agent may have stopped announcing
+        // while still running: its entry went stale and dropped out of `peers`.
+        // Probe its last-known address once; a reply refreshes the entry, and
+        // the peers are asked again with it back among them.
+        if !matches!(asked, Asked::Found(_)) && self.probe_last_known_for_agent(agent_id).await {
+            asked = ask_peers(&self.peers_to_ask(), agent_id, http).await;
+        }
         let streak_before = self.agent_cache.read().ok().and_then(|c| c.get(agent_id).map(|e| e.unheard_streak)).unwrap_or(0);
         let (found, remember_secs, unheard_streak) = match asked {
             Asked::Found(all) => (all, LAN_AGENT_CACHE_TTL_SECS, 0),

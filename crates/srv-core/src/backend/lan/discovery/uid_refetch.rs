@@ -73,6 +73,29 @@ impl LanDiscoveryController {
         }
     }
 
+    /// [`Self::pubkey_from_listed_or_quiet`] over the listed peers, and on a
+    /// miss, once more after probing the last-known address of the host that
+    /// last listed `agent_id` (`probe_last_known_for_agent`): a sender whose
+    /// host stopped announcing while still running is back among the peers
+    /// once its entry is refreshed, and its key is then found like any other.
+    pub(super) async fn pubkey_from_listed_or_quiet_with_probe_retry(
+        &self,
+        agent_id: &str,
+        http: &reqwest::Client,
+    ) -> LanPubkeyLookup {
+        let lookup = self
+            .pubkey_from_listed_or_quiet(&self.get_all_instances(), agent_id, http)
+            .await;
+        if matches!(lookup, LanPubkeyLookup::NotFound)
+            && self.probe_last_known_for_agent(agent_id).await
+        {
+            return self
+                .pubkey_from_listed_or_quiet(&self.get_all_instances(), agent_id, http)
+                .await;
+        }
+        lookup
+    }
+
     /// [`Self::pubkey_from_peers`] over `listed`, and when none of them has the key, over the peers that went quiet lately
     /// (`recent_peers`): a peer that announces itself rarely drops out of the list while it runs, and a signed message from it
     /// must not read as from an unknown sender for that. Only the question is widened; the key still goes through the pin check.
