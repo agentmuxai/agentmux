@@ -17,11 +17,24 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     }
 }
 
-async fn run_memory_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+async fn run_memory_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let result = cx.get_json("/api/v1/agent/memory/list", &[("agent_id", agent_id.as_str())], "memory/list").await?;
+    let query = arguments.get("query").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let changed_since = arguments
+        .get("changed_since")
+        .or_else(|| arguments.get("since"))
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().filter(|f| f.is_finite()).map(|f| f as i64)))
+        .map(|n| n.to_string());
+    let mut params: Vec<(&str, &str)> = vec![("agent_id", agent_id.as_str())];
+    if let Some(q) = query {
+        params.push(("query", q));
+    }
+    if let Some(s) = &changed_since {
+        params.push(("changed_since", s.as_str()));
+    }
+    let result = cx.get_json("/api/v1/agent/memory/list", &params, "memory/list").await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 

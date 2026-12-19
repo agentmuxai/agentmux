@@ -235,6 +235,21 @@ async fn list_includes_system_entries_flagged_and_first() {
 }
 
 #[tokio::test]
+async fn list_reports_size_and_sync_is_only_included_when_asked() {
+    let state = crate::server::tests::test_state();
+    state.id_store.bundle_upsert(&ordinary_bundle("sized-1", true)).unwrap();
+
+    let bare = global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap();
+    assert!(bare.get("removed").is_none(), "removed is omitted unless asked: {bare}");
+    assert!(bare.get("sync").is_none(), "sync is omitted unless asked: {bare}");
+    assert_eq!(bare["entries"][0]["size_bytes"].as_u64(), Some("original content".len() as u64));
+
+    let full = global_memory_list_impl(&state, &GlobalListFilter { include_removed: true, include_sync: true, ..Default::default() }).unwrap();
+    assert!(full.get("removed").is_some(), "removed when asked: {full}");
+    assert!(full.get("sync").is_some(), "sync when asked: {full}");
+}
+
+#[tokio::test]
 async fn list_narrows_by_query_since_and_limit() {
     let state = crate::server::tests::test_state();
     let mut billing = ordinary_bundle("filter-billing", true);
@@ -330,7 +345,10 @@ async fn a_removed_entry_can_be_inspected_and_restored() {
     let first = state.id_store.bundle_version_list(&id).unwrap()[0].id.clone();
     global_memory_remove_impl(&state, "agent-2", "uid-agent-2", &id).unwrap();
 
-    let list = global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap();
+    let bare = global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap();
+    assert!(bare.get("removed").is_none(), "removed is omitted unless asked: {bare}");
+    assert!(bare.get("sync").is_none(), "sync is omitted unless asked: {bare}");
+    let list = global_memory_list_impl(&state, &GlobalListFilter { include_removed: true, ..Default::default() }).unwrap();
     let entry_ids: Vec<&str> = list["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
     assert_eq!(entry_ids, [other.as_str()], "a removed entry is no longer Global Memory");
     assert_eq!(list["removed"][0]["id"], id.as_str());
@@ -347,7 +365,7 @@ async fn a_removed_entry_can_be_inspected_and_restored() {
     let row = state.id_store.bundle_get(&id).unwrap().unwrap();
     assert!(row.is_global);
     assert_eq!(row.instructions, "the rules");
-    let after = global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap();
+    let after = global_memory_list_impl(&state, &GlobalListFilter { include_removed: true, ..Default::default() }).unwrap();
     let order: Vec<&str> = after["entries"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
     assert_eq!(order, [other.as_str(), id.as_str()], "restored last");
     assert_eq!(after["removed"], serde_json::json!([]));
@@ -361,7 +379,10 @@ async fn a_bundle_that_was_never_global_memory_stays_unreachable() {
     let state = crate::server::tests::test_state();
     state.id_store.bundle_upsert(&ordinary_bundle("private-preset", false)).unwrap();
 
-    assert_eq!(global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap()["removed"], serde_json::json!([]));
+    assert_eq!(
+        global_memory_list_impl(&state, &GlobalListFilter { include_removed: true, ..Default::default() }).unwrap()["removed"],
+        serde_json::json!([])
+    );
     let err = global_memory_history_impl(&state, "private-preset").unwrap_err().to_string();
     assert!(err.contains("not a Global Memory entry"), "{err}");
     let err = global_memory_revert_impl(&state, "agent-1", "", "private-preset", "any").unwrap_err().to_string();
@@ -373,7 +394,10 @@ async fn a_bundle_that_was_never_global_memory_stays_unreachable() {
     let v1 = state.id_store.bundle_version_list(&id).unwrap()[0].id.clone();
     global_memory_remove_impl(&state, "agent-1", "", &id).unwrap();
     global_memory_revert_impl(&state, "agent-1", "", &id, &v1).unwrap();
-    assert_eq!(global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap()["removed"], serde_json::json!([]));
+    assert_eq!(
+        global_memory_list_impl(&state, &GlobalListFilter { include_removed: true, ..Default::default() }).unwrap()["removed"],
+        serde_json::json!([])
+    );
 }
 
 /// The Memory pane's Remove demotes through the versioned upsert; that is a
@@ -388,7 +412,7 @@ async fn a_pane_removal_leaves_a_tombstone_too() {
 
     let newest = state.id_store.bundle_version_latest(&id).unwrap().unwrap();
     assert_eq!((newest.source.as_str(), newest.written_by.as_str()), ("remove", "armory-ui"));
-    assert_eq!(global_memory_list_impl(&state, &GlobalListFilter::default()).unwrap()["removed"][0]["id"], id.as_str());
+    assert_eq!(global_memory_list_impl(&state, &GlobalListFilter { include_removed: true, ..Default::default() }).unwrap()["removed"][0]["id"], id.as_str());
     // Saving a private bundle that was never global records nothing.
     state.id_store.bundle_upsert_with_version(&ordinary_bundle("plain", false), "armory-ui", "", "human", "{}").unwrap();
     assert!(state.id_store.bundle_version_latest("plain").unwrap().is_none());
