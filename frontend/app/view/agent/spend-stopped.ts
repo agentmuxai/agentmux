@@ -13,7 +13,6 @@
  *   today and Dismiss.
  */
 
-import * as MOS from "@/app/store/mos";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { createSignal, onCleanup, type Accessor } from "solid-js";
@@ -164,13 +163,6 @@ export function spendStoppedText(card: SpendCard): string {
         : `Stopped: this agent used ${usd(card.spent)} of its ${usd(card.cap)} today.`;
 }
 
-/** The card's second line. */
-function spendStoppedHint(card: SpendCard): string {
-    return card.scope === "route"
-        ? "Every agent on the route is stopped until the route's cap is raised in Settings (Advanced) or the UTC day ends."
-        : "Its requests are refused until you raise the cap, or the UTC day ends.";
-}
-
 /** The 80% line. */
 export function spendWarningText(card: SpendCard): string {
     if (card.context != null) return `Context is ${Math.round(card.context / 1000)}K; compaction did not run.`;
@@ -190,13 +182,4 @@ export async function setSpendCap(blockId: string, cap: number | null): Promise<
 /** Zeroes today's figure. Rejects with srv's reason. */
 export async function resetSpendToday(blockId: string): Promise<void> {
     await RpcApi.AgentSpendCommand(TabRpcClient, { blockid: blockId, agent: null, action: "reset", cap_usd: null });
-}
-
-/** Takes the card off the pane; the stop stays. Best effort. */
-async function dismissSpendStopped(blockId: string, card: SpendCard): Promise<void> {
-    try {
-        await RpcApi.SetMetaCommand(TabRpcClient, { oref: MOS.makeORef("block", blockId), meta: { [SPEND_DISMISSED_META_KEY]: card.at } });
-    } catch {
-        // Best effort.
-    }
 }

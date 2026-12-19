@@ -462,8 +462,3 @@ export function scrollMessagesTo(scroller: HTMLElement, top: number, behavior: "
     if (behavior === "smooth") scroller.scrollTo({ top, behavior });
     else scroller.scrollTop = top;
 }
-
-/** Move the Messages panel's list by `delta` unzoomed CSS px. */
-function scrollMessagesBy(scroller: HTMLElement, delta: number): void {
-    scroller.scrollTop += delta; // perf:allow-layout-read — the caller's own move, never in a frame loop
-}
