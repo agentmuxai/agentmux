@@ -463,10 +463,21 @@ fn name_the_machine_that_holds_more(store: &Store, target: &Target) {
 /// A round that found this machine restored from a backup and left its writes free again: the pane says how many of its own earlier
 /// changes it took back and from which machine. While they are still missing, the held notice says that instead.
 fn note_restore(store: &Store, target: &Target, r: &Round) {
+    if r.taken_back == 0 {
+        return;
+    }
     let Ok(conn) = store.conn().lock() else { return };
-    if matches!(r.ended, Ended::Synced) && !log::is_held(&conn, &target.collection).unwrap_or(true) {
+    if restore_worthy(r, log::is_held(&conn, &target.collection).unwrap_or(true)) {
         status::note_restored(&target.collection, r.taken_back, &target.machine, agentmux_common::time::now_ms());
     }
+}
+
+/// Whether a round's restore is noted: it took its own records back and its writes are free again. The round's
+/// ending does not matter: `taken_back` is counted after the pull and the hold's release, while reissue, push
+/// and sweep still run after it — a failure there ends the round short of `Synced`, but the restore already
+/// happened, and the next round sees nothing rewound to count it by.
+fn restore_worthy(r: &Round, held: bool) -> bool {
+    r.taken_back > 0 && !held
 }
 
 fn report(target: &Target, r: &Round) {
