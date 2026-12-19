@@ -6,6 +6,8 @@
 //!
 //! - `kanban.list`: every task the board shows, with its card and its holder's
 //!   live state, and this instance's agents.
+//! - `kanban.stage-counts`: per-stage counts for one board, without the board
+//!   (`kanban_counts.rs`).
 //! - `kanban.task`: one task and its history.
 //! - `kanban.act`: one of the operator's moves (`create`, `edit`, `move`,
 //!   `start`, `answer`, `accept`, `send_back`, `cancel`, `retry`, `track`,
@@ -53,6 +55,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let s = s.clone();
         async move { task(&s, &data).await }
     });
+    super::kanban_counts::register(engine, state);
     let s = state.clone();
     engine.register_typed(COMMAND_KANBAN_TOKENS, move |data: Value, _ctx| {
         let s = s.clone();
@@ -250,7 +253,7 @@ Fix that before anything else, then submit it again (id {}, attempt {}).",
 }
 
 /// The registration holding a task, by UID when the task has one.
-fn holder_of<'a>(regs: &'a [AgentRegistration], item: &WorkItem) -> Option<&'a AgentRegistration> {
+pub(super) fn holder_of<'a>(regs: &'a [AgentRegistration], item: &WorkItem) -> Option<&'a AgentRegistration> {
     if item.claimed_by.is_empty() && item.claimed_by_uid.is_empty() {
         return None;
     }

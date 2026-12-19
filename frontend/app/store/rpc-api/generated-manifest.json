@@ -1053,6 +1053,12 @@
             "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanBoard"
         },
         {
+            "command": "kanban.stage-counts",
+            "method": "KanbanStageCountsCommand",
+            "dataType": "{ board?: string }",
+            "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanStageCounts"
+        },
+        {
             "command": "kanban.task",
             "method": "KanbanTaskCommand",
             "dataType": "{ id: string }",

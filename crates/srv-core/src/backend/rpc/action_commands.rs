@@ -520,6 +520,7 @@ pub const READ_ONLY: &[&str] = &[
     "jobs.templates.list",
     "jobs.templates.update_diff",
     "kanban.list",
+    "kanban.stage-counts",
     "kanban.task",
     "kanban.tokens",
     "layout.otherBuilds",

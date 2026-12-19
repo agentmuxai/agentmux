@@ -31,7 +31,8 @@ import {
     stageTasks,
     type KanbanStage,
 } from "./kanban-stages";
-import type { KanbanAgent, KanbanTask } from "./kanban-types";
+import { KanbanStageStrip } from "./kanban-stage-strip";
+import type { KanbanAgent, KanbanStageCounts, KanbanTask } from "./kanban-types";
 import { WindowedList } from "./kanban-window";
 
 import "./kanban-stage-colours.scss";
@@ -208,6 +209,8 @@ interface BoardProps {
     collapsed?: readonly string[];
     /** Collapse or expand a stage; without it the board has no collapse control. */
     onToggleCollapsed?: (id: string) => void;
+    /** Per-stage counts (`kanban.stage-counts`) for the counted strip above the board; absent: no strip. */
+    stageCounts?: KanbanStageCounts | null;
 }
 
 /** What the board's stages share: the props, which stages are folded or collapsed, Review's load, and
@@ -305,12 +308,39 @@ export function KanbanBoard(props: BoardProps): JSX.Element {
             bar.pin(id);
         });
     };
+    // The stage the counted strip shows alone: every other stage collapsed to its strip.
+    const focusedStage = createMemo(() => {
+        const stages = stagesOf(props);
+        if (props.narrow || stages.length < 2) return null;
+        const open = stages.filter((st) => !s.stripped(st.id));
+        return open.length === 1 && stages.every((st) => st.id === open[0].id || s.stripped(st.id)) ? open[0].id : null;
+    });
+    /** A click on the counted strip: go to the stage (narrow), show only it (wide), or undo that. */
+    const pickStage = (id: string) => {
+        if (props.narrow) {
+            go(id);
+            return;
+        }
+        if (!props.onToggleCollapsed) return;
+        if (focusedStage() === id) {
+            for (const st of stagesOf(props)) {
+                if (s.stripped(st.id)) props.onToggleCollapsed(st.id);
+            }
+            return;
+        }
+        for (const st of stagesOf(props)) {
+            if ((st.id !== id) !== s.stripped(st.id)) props.onToggleCollapsed(st.id);
+        }
+    };
     return (
         <div ref={board} class="kanban-board" style={{
                 "grid-template-columns": s.gridColumns(),
                 "--kanban-heading-size": `${headingSizeOf((settingsAtom() ?? {}) as Record<string, unknown>)}px`,
             }}
         >
+            <Show when={props.stageCounts}>
+                <KanbanStageStrip stages={stagesOf(props)} counts={props.stageCounts ?? null} now={props.now} focusedId={focusedStage()} onPick={pickStage} />
+            </Show>
             <Show when={props.narrow && props.sectionBar}>
                 <KanbanSectionBar
                     entries={entries()}

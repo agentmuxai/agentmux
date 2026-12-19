@@ -6,9 +6,11 @@
 // hooks run in the order the section always ran them: the order they subscribe and register effects in
 // is part of what the section does.
 
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
 
 import { useTick } from "@/app/hook/useTick";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
 import { useAccountEpisodes } from "@/app/store/account-availability";
 import { settingsAtom } from "@/app/store/config-signals";
 import { revealBlock } from "@/app/util/reveal-block";
@@ -29,7 +31,7 @@ import { boardSlugOf, defaultSlugOf, infoOf, needsByBoard, resolveBoard, taskFor
 import { KanbanModel } from "./kanban-model";
 import type { KanbanSectionProps } from "./kanban-props";
 import { reportsTo, seatOf, taskReportsTo, useSeatIndex } from "./kanban-seats";
-import type { KanbanTask } from "./kanban-types";
+import type { KanbanStageCounts, KanbanTask } from "./kanban-types";
 
 /** What the Kanban pane passes (kanban-props.ts); all but `visible` are optional, so the board also mounts alone. */
 export type SectionProps = Pick<KanbanSectionProps, "visible"> & Partial<Omit<KanbanSectionProps, "visible">>;
@@ -199,6 +201,7 @@ export function createKanbanSection(props: SectionProps) {
     const defaultSlug = () => defaultSlugOf(model.everything());
     const selectedSlug = () => resolveBoard(boards(), wanted(), defaultSlug());
     const selectedInfo = () => infoOf(boards(), selectedSlug());
+    const stageCounts = useStageCounts(model, selectedSlug);
     const episodes = useAccountEpisodes();
     const needsOn = createMemo(() => needsByBoard(model.everything(), episodes()));
     // An archived board is read-only: no new tasks.
@@ -236,10 +239,33 @@ export function createKanbanSection(props: SectionProps) {
         model, bindContainer, narrow, now,
         query, setQuery, repo, setRepo, waits, setWaits, lead, setLead, showUntracked, setShowUntracked,
         boards, defaultSlug, selectedSlug, selectedInfo, selectBoard: select, needsOn, readOnly, managing, setManaging,
-        stages, adding, setAdding, setOpenId, lanes, setLanes, collapsed, toggleColumn, folded, fold, reviewLimit,
+        stages, adding, setAdding, setOpenId, lanes, setLanes, collapsed, toggleColumn, folded, fold, reviewLimit, stageCounts,
         board, agents, repos, tasks, openTask, holding, untracked, laneList, reviewTotal, open, openAgent,
         linked, setLinked,
     };
+}
+
+/** The counted strip's numbers, from srv's short counts answer: refetched when the board changes
+ *  (its stamp moves) or the board shown changes. A failed read leaves the last counts (or none:
+ *  the strip stays hidden until one lands). */
+function useStageCounts(model: KanbanModel, slug: () => string): Accessor<KanbanStageCounts | null> {
+    const [counts, setCounts] = createSignal<KanbanStageCounts | null>(null);
+    createEffect(() => {
+        const board = slug();
+        model.everything()?.stamp;
+        if (!board) return;
+        let live = true;
+        void Promise.resolve()
+            .then(() => RpcApi.KanbanStageCountsCommand(TabRpcClient, { board }))
+            .then((res) => {
+                if (live) setCounts(res);
+            })
+            .catch(() => undefined);
+        onCleanup(() => {
+            live = false;
+        });
+    });
+    return counts;
 }
 
 /** What the section's markup reads. */

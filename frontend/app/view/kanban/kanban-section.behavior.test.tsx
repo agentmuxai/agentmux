@@ -36,6 +36,7 @@ vi.mock("@/app/store/rpc-api", () => ({
             if (h.listFails) throw new Error("srv is down");
             return h.board;
         },
+        KanbanStageCountsCommand: async () => ({ board: "main", now: 0, stages: [] }),
         KanbanActCommand: async (_c: unknown, req: unknown) => {
             h.log.push(`rpc KanbanAct ${JSON.stringify(req)}`);
             return {};

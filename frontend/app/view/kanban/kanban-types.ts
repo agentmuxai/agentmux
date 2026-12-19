@@ -422,6 +422,28 @@ export interface KanbanTokensRollup {
     top: Array<{ ref: string; title: string; total: number }>;
 }
 
+/** One stage source's counts (`kanban.stage-counts`): a source is a column id's work, before a board's
+ *  stage set groups sources into stages. */
+export interface KanbanStageCount {
+    /** The source: `backlog`, `research`, `specd`, `progress`, `needs`, `review`, `merged` or `released`. */
+    stage: string;
+    count: number;
+    /** Of `count`, the tasks on hold. */
+    held: number;
+    /** When the longest-unchanged task there last changed (ms), or null when empty. */
+    oldest_updated_at: number | null;
+    /** The median task tally there, or null when no task there has counted spend. */
+    median_tokens: number | null;
+}
+
+/** `kanban.stage-counts`: per source counts for one board (or `all`), without reading the whole board. */
+export interface KanbanStageCounts {
+    /** The board's slug, or `all`. */
+    board: string;
+    now: number;
+    stages: KanbanStageCount[];
+}
+
 /** `kanban.act`'s request: one of the operator's moves. */
 export interface KanbanActRequest {
     action:

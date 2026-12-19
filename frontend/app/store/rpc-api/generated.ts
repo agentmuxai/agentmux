@@ -2232,6 +2232,14 @@ export const GeneratedApi = {
   ): Promise<import("@/app/view/kanban/kanban-types").KanbanBoard> {
     return client.rpcCall("kanban.list", data, opts);
   },
+  // command "kanban.stage-counts"
+  KanbanStageCountsCommand(
+    client: RpcClient,
+    data: { board?: string },
+    opts?: RpcOpts
+  ): Promise<import("@/app/view/kanban/kanban-types").KanbanStageCounts> {
+    return client.rpcCall("kanban.stage-counts", data, opts);
+  },
   // command "kanban.task"
   KanbanTaskCommand(
     client: RpcClient,
