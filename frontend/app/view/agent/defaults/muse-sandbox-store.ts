@@ -30,7 +30,9 @@ export async function refreshMuseSandbox(quiet = false): Promise<MuseSandboxStat
     const mine = ++latest;
     if (!quiet) setState("checking");
     const found = await readMuseSandboxState();
-    if (mine === latest) setState(found);
+    // A quiet poll whose read failed (`unknown`) keeps the last known answer: one failed read mid-setup must not
+    // erase a known `setup_required` and let Create stop waiting. The caller still gets what the read found.
+    if (mine === latest && !(quiet && found === "unknown" && state() !== "unknown")) setState(found);
     return found;
 }
 

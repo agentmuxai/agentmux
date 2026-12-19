@@ -45,6 +45,21 @@ describe("Create waits for Muse's Windows sandbox setup", () => {
         expect(museSandboxBlocksCreate()).toBe(false);
     });
 
+    it("a quiet poll whose read failed keeps the last known answer", async () => {
+        read.mockResolvedValueOnce("setup_required");
+        await refreshMuseSandbox();
+        expect(museSandboxBlocksCreate()).toBe(true);
+        read.mockResolvedValueOnce("unknown");
+        expect(await refreshMuseSandbox(true)).toBe("unknown");
+        expect(museSandboxState()).toBe("setup_required");
+        expect(museSandboxBlocksCreate()).toBe(true);
+        // A deliberate read still replaces the known answer, even with an unreadable one.
+        read.mockResolvedValueOnce("unknown");
+        await refreshMuseSandbox();
+        expect(museSandboxState()).toBe("unknown");
+        expect(museSandboxBlocksCreate()).toBe(false);
+    });
+
     it("blocks nothing off Windows, where there is no setup", async () => {
         platform.windows = false;
         read.mockResolvedValueOnce("setup_required");
