@@ -541,7 +541,7 @@ pub fn inject_identity_env_for_spawn(
     //
     // NOTE: an empty set falls through to the definition-provider gate (step 5; spec §2.2: no binding at all is blocked).
     let mut bindings = resolve_bindings_for_instance(&identity_store, &instance, &parent_template_id, broker.as_ref());
-    sole_login::adopt_sole_login(&id_store, &identity_store, &instance, def_provider.as_deref().filter(|_| !on_route), &parent_template_id, &mut bindings);
+    sole_login::adopt_sole_login(&id_store, &identity_store, &instance, def_provider.as_deref().filter(|_| !on_route), &parent_template_id, broker.as_deref(), &mut bindings);
 
     // Diagnostic only (#30077): an empty legacy identity_id is normal; say what resolves creds (debug).
     steps::note_blank_identity(&instance, block_id, &bindings, on_route);
