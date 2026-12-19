@@ -295,6 +295,8 @@ fn history_search_unknown(name: &str) -> Response {
 /// The caller leads `target_id` (its effective seat's lead), or holds the super seat.
 /// A spawned worker's lead is the seat it is shown with. A qualifier of steward is not enough,
 /// and a lead named on another computer is not a caller on this one.
+/// This is the check `agent_export`, `agent_handover`, `agent_retire` and `jekt_exchange` already make; the search is
+/// written to the Audit trail (`history_search_audit`).
 fn history_search_allowed(state: &AppState, caller_uid: &str, target_id: &str) -> bool {
     if history_search_super(state, caller_uid) {
         return true;
