@@ -29,16 +29,16 @@ interface LedWait {
 const APP_NAME = "AgentMux";
 
 /** The panes and the requests of no pane that wait, as one list, the one waiting longest first. */
-export function ledWaits(panes: WaitingPane[], apps: WaitingApp[], who: (blockId: string) => { name: string; color?: string }): LedWait[] {
+export function ledWaits(panes: WaitingPane[], apps: WaitingApp[], who: (blockId: string) => { name: string; color?: string; agentId?: string }): LedWait[] {
     const waits: LedWait[] = [
         ...panes.map((p): LedWait => {
-            const { name, color } = who(p.blockId);
+            const { name, color, agentId } = who(p.blockId);
             return {
                 key: `pane:${p.blockId}`,
                 name,
                 what: p.what,
                 since: p.since,
-                click: { to: "pane", item: { blockId: p.blockId, name, color, what: p.what, since: p.since, kinds: p.kinds, local: true } },
+                click: { to: "pane", item: { blockId: p.blockId, name, color, ...(agentId ? { agentId } : {}), what: p.what, since: p.since, kinds: p.kinds, local: true } },
             };
         }),
         ...apps.map(

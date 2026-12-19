@@ -7,7 +7,7 @@ import { ledTip, ledWaits, nextWait } from "./waiting-led";
 
 const pane = (blockId: string, since: number, what = "asks you a question"): WaitingPane => ({ blockId, what, since, kinds: ["own"] });
 const app = (key: string, since: number): WaitingApp => ({ key, kind: "consent", what: "asks for your consent", since });
-const who = (blockId: string) => ({ name: blockId === "b1" ? "Korp" : "Loap", color: "#fff" });
+const who = (blockId: string) => ({ name: blockId === "b1" ? "Korp" : "Loap", color: "#fff", ...(blockId === "b1" ? { agentId: "korp" } : {}) });
 
 describe("what the waiting LED lists", () => {
     it("puts the panes and the requests with no pane in one list, the one waiting longest first", () => {
@@ -21,7 +21,7 @@ describe("what the waiting LED lists", () => {
 
     it("sends a pane's click to its pane and a request with no pane to where its kind is answered", () => {
         const [first, second] = ledWaits([pane("b1", 10)], [app("k1", 20)], who);
-        expect(first.click).toMatchObject({ to: "pane", item: { blockId: "b1", name: "Korp" } });
+        expect(first.click).toMatchObject({ to: "pane", item: { blockId: "b1", name: "Korp", agentId: "korp" } });
         expect(second.click).toEqual({ to: "app", kind: "consent", key: "k1" });
     });
 });
