@@ -864,7 +864,7 @@ async fn a_pane_that_lost_its_own_steady_is_released_at_the_next_turn_end() {
     store.insert(&mut block).unwrap();
 
     let sup = watcher::for_test(store.clone());
-    sup.evaluate(&block.oid, None, 1, false).await;
+    sup.evaluate(&block.oid, None, 1, false, false).await;
 
     let after = store.get::<crate::backend::obj::Block>(&block.oid).unwrap().unwrap();
     let state = SupervisorState::from_meta(&after.meta).expect("the state stays");

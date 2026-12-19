@@ -236,7 +236,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
             sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), end.turn_id);
             let sup = sup.clone();
             tokio::spawn(async move {
-                sup.evaluate_with(&end.block_id, end.trigger, end.steps, true, supervisor_cancelled).await;
+                sup.evaluate(&end.block_id, end.trigger, end.steps, true, supervisor_cancelled).await;
             });
         }
     });
@@ -552,19 +552,8 @@ impl Supervisor {
 
     /// Judge `block_id`'s last turn and act on it. `notify` is false for the
     /// judgement a mode change asks for: the user is looking at the pane.
-    pub async fn evaluate(self: &Arc<Self>, block_id: &str, trigger: Option<TriggerKind>, steps: u32, notify: bool) {
-        self.evaluate_with(block_id, trigger, steps, notify, false).await
-    }
-
-    /// Judge `block_id`'s last turn, which the Supervisor cancelled as stuck when `supervisor_cancelled` is true.
-    async fn evaluate_with(
-        self: &Arc<Self>,
-        block_id: &str,
-        trigger: Option<TriggerKind>,
-        steps: u32,
-        notify: bool,
-        supervisor_cancelled: bool,
-    ) {
+    /// `supervisor_cancelled` is true when the ended turn was cancelled as stuck before it answered.
+    pub async fn evaluate(self: &Arc<Self>, block_id: &str, trigger: Option<TriggerKind>, steps: u32, notify: bool, supervisor_cancelled: bool) {
         let mut generation = self.next_generation(block_id);
         let lock = self.lock_for(block_id);
         let _held = lock.lock().await;
@@ -643,8 +632,7 @@ impl Supervisor {
         let turn = judge::Turn::new(mode, &activity.text, &state, &facts, &tasks);
         let Some((mut judged, why_not, judged_generation)) = self.run_judge(block_id, generation, &turn, &target).await else { return };
         generation = judged_generation;
-        // While the judge ran: a newer turn ended, the mode changed, or the
-        // user (or anything else) started the agent again. Any of these takes over.
+        // While the judge ran: a newer turn ended, the mode changed, or anything else started the agent again.
         if !self.is_current(block_id, generation) {
             return;
         }
@@ -908,7 +896,7 @@ impl Supervisor {
         let at_pause = SupervisorState::from_meta(&block.meta)
             .is_some_and(|s| s.status == SupervisorStatus::Paused && s.reason.starts_with(pacing::BUDGET_REACHED));
         if at_pause {
-            self.evaluate(block_id, None, 0, true).await;
+            self.evaluate(block_id, None, 0, true, false).await;
         }
     }
 
@@ -995,7 +983,7 @@ impl Supervisor {
         if mode != SupervisorMode::Off && !turn_active(block_id) {
             let sup = self.clone();
             let block_id = block_id.to_string();
-            tokio::spawn(async move { sup.evaluate(&block_id, None, 0, false).await });
+            tokio::spawn(async move { sup.evaluate(&block_id, None, 0, false, false).await });
         }
         Ok(())
     }
