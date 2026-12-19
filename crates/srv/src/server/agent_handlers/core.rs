@@ -821,8 +821,8 @@ async fn export_agents(
     Ok(result)
 }
 
-/// Deletes the agent definition `id` with everything that belongs to it: its parked block (which stops it), its
-/// identity rows, and a container agent's container and volumes. The `deleteagent` RPC and `Agents delete` both
+/// Deletes the agent definition `id` with everything that belongs to it: its panes and parked block (which stop it),
+/// its identity rows, and a container agent's container and volumes. The `deleteagent` RPC and `Agents delete` both
 /// come here; `via` names the caller in the log.
 pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'static str) -> Result<(), String> {
     let def = state.mstore.agent_def_get(id).ok().flatten();
@@ -833,7 +833,7 @@ pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'s
     state.mstore.agent_def_delete(id).map_err(|e| format!("{via}: {e}"))?;
     crate::sagas::park_agents::forget_agent_names(
         state,
-        &[slug, name]
+        &[slug.clone(), name]
             .into_iter()
             .filter(|n| !n.trim().is_empty())
             .collect::<Vec<_>>(),
