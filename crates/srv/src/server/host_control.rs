@@ -369,8 +369,8 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    /// Take a notice in. `None` when there was nothing to do (the same stop again, or a cancel with none held). A
-    /// changed or cancelled stop ends what an agent asked of the one before: its answer is the timer's to give again.
+    /// Take a notice in. `None` when there was nothing to do (the same stop again, or a cancel with none held). The
+    /// final flag identifies a work hold being cleared so it does not create an agent note.
     fn take(&mut self, notice: Notice) -> Option<(Plan, u64, bool)> {
         let cancelled_work = matches!((self.stop, notice), (Some(Stop { reason: Reason::Work { .. }, .. }), Notice::Clear));
         let what = plan(self.stop, notice);
