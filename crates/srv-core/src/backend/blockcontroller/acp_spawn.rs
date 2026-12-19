@@ -566,6 +566,15 @@ impl AcpStdoutReader {
         }
     }
 
+    /// A handshake step was refused (`initialize`, `session/new`, `authenticate`): no session will open,
+    /// so the queued prompt can't run, and the refusal is the turn's end.
+    fn refuse_handshake(inner: &mut AcpInner, state: &mut LineState) {
+        inner.pending_prompt = None;
+        inner.pending_failed_write = false;
+        inner.session_failed = true;
+        state.turn_ended_by_error = true;
+    }
+
     /// Handshake: `initialize` answered → open or load the session; a failed `session/load` → open
     /// a new one. Returns the session a successful `session/load` loaded.
     fn advance_handshake(&self, json: &serde_json::Value, state: &mut LineState) -> Option<String> {
@@ -623,9 +632,7 @@ impl AcpStdoutReader {
                     held
                 } else {
                     // Refused (no credentials found): no session will open, as when `session/new` is refused.
-                    inner.pending_prompt = None;
-                    inner.session_failed = true;
-                    state.turn_ended_by_error = true;
+                    Self::refuse_handshake(&mut inner, state);
                     None
                 }
             } else if is(inner.session_request_id) && json.get("error").is_some() && inner.loading_session.is_some() {
@@ -639,19 +646,13 @@ impl AcpStdoutReader {
                 loaded = inner.loading_session.take();
             }
             if next.is_none() && is(inner.init_request_id) && json.get("error").is_some() {
-                // initialize refused (an unsupported protocol
-                // version): no session will ever open.
+                // initialize refused (an unsupported protocol version): no session will ever open.
                 inner.init_request_id = None;
-                inner.pending_prompt = None;
-                inner.session_failed = true;
-                state.turn_ended_by_error = true;
+                Self::refuse_handshake(&mut inner, state);
             }
             if next.is_none() && is(inner.session_request_id) && json.get("error").is_some() {
-                // session/new refused (pi: "Authentication
-                // required"): the queued prompt can't run.
-                inner.pending_prompt = None;
-                inner.session_failed = true;
-                state.turn_ended_by_error = true;
+                // session/new refused (pi: "Authentication required"): the queued prompt can't run.
+                Self::refuse_handshake(&mut inner, state);
             }
             if let Some(((method, params), loading)) = next {
                 let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
@@ -914,8 +915,7 @@ impl AcpStdoutReader {
         if let Some(resolved_id) = resolved_id {
             let reservation = self.inner_clone.lock().unwrap().vertex_reservations.remove(&resolved_id);
             if let Some(reservation) = reservation {
-                let busy_refusal = json.get("error").is_some_and(busy::busy_error)
-                    || busy::busy_reply(&self.watch.lock().unwrap().reply);
+                let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
                 if busy_refusal {
                     crate::backend::agy_vertex::spend::release_prompt(reservation);
                 } else {
@@ -1155,6 +1155,7 @@ fn flush_held_prompt(
     sid: &str,
 ) {
     let Some(prompt) = inner.pending_prompt.take() else { return };
+    inner.pending_failed_write = false;
     let reservation = match super::reserve_vertex_prompt(inner, block_id, &prompt) {
         Ok(reservation) => reservation,
         Err(error) => {

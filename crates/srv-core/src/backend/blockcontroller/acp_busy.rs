@@ -88,6 +88,13 @@ pub(super) fn busy_reply(reply: &str) -> bool {
     reply.starts_with('\u{26a0}') && reply.len() <= BUSY_REPLY_MAX && classify(None, None, reply, None).code == FailureClass::RateLimited
 }
 
+/// Whether a resolved prompt was refused as busy, in either form: a JSON-RPC `error` that is the
+/// provider being busy, or a reply that is the harness's busy warning and nothing else. A reservation
+/// for such a prompt is released, not settled: the provider never took the prompt, so nothing was spent.
+pub(super) fn busy_refusal(json: &Value, reply: &str) -> bool {
+    json.get("error").is_some_and(busy_error) || busy_reply(reply)
+}
+
 /// Whether a turn's JSON-RPC `error` is the provider being busy: a 429, or words that say so.
 pub(super) fn busy_error(error: &Value) -> bool {
     let status = ["/data/http_status", "/data/status"].iter().find_map(|p| error.pointer(p).and_then(Value::as_u64));
@@ -178,6 +185,7 @@ impl AcpStdoutReader {
             }
             let Some(sid) = inner.session_id.clone() else { return };
             inner.pending_prompt = Some(prompt);
+            inner.pending_failed_write = false;
             flush_held_prompt(
                 &block_id,
                 &rpc_id,
@@ -255,6 +263,17 @@ mod tests {
         assert!(!busy_reply("\u{26a0} The file is read-only."));
         let long = format!("\u{26a0} Resource exhausted. {}", "x".repeat(BUSY_REPLY_MAX));
         assert!(!busy_reply(&long));
+    }
+
+    #[test]
+    fn a_busy_refusal_is_either_form_and_an_ordinary_resolution_is_not() {
+        let busy_error = json!({ "id": 7, "error": { "code": -32603, "message": "request failed", "data": { "http_status": 429 } } });
+        assert!(busy_refusal(&busy_error, ""), "a 429 error: the reservation is released");
+        let busy_reply_json = json!({ "id": 7, "result": { "stopReason": "end_turn" } });
+        assert!(busy_refusal(&busy_reply_json, "\u{26a0} Resource exhausted. Please try again later"), "a busy-warning reply: released too");
+        let other_error = json!({ "id": 7, "error": { "code": -32603, "message": "invalid params" } });
+        assert!(!busy_refusal(&other_error, "some answered text"), "another error settles as spent");
+        assert!(!busy_refusal(&busy_reply_json, "here is the answer"), "an ordinary answer settles as spent");
     }
 
     #[test]

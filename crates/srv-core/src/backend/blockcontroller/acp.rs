@@ -229,6 +229,11 @@ struct AcpInner {
     kill_tx: Option<tokio::sync::oneshot::Sender<bool>>,
     /// First user prompt, deferred until session/create completes.
     pending_prompt: Option<String>,
+    /// Whether `pending_prompt` holds a message whose send failed after a reservation was taken for it
+    /// (`write_prompt`): a resubmission of the same words is a retry of that message, and the queued copy
+    /// is dropped at the join instead of sent twice. Any other queued prompt is the person's own message,
+    /// and an identical later message is a second message, not a retry.
+    pending_failed_write: bool,
     /// The text of the last prompt sent (not `/compact`): what srv sends again when the provider says it is busy (`acp_busy`).
     last_prompt: Option<String>,
     /// A first prompt held for the person to accept the hosted model the harness runs instead of the local one asked
@@ -342,6 +347,12 @@ impl AcpInner {
     /// [`Self::joined_with_queue`] for a prompt about to be sent: the text is kept as the last prompt, for the turn to be sent
     /// again when the provider says it is busy (`acp_busy`).
     fn joined_to_send(&mut self, message: String) -> String {
+        // A retry of a message whose send failed and was queued (reported deferred, not sent) takes the
+        // queued copy as the text: joining would send the same words twice in one prompt. A prompt queued
+        // any other way is the person's own message; identical words then are a second message.
+        if self.pending_failed_write && self.pending_prompt.as_deref() == Some(message.as_str()) {
+            self.pending_prompt = None;
+        }
         let text = self.joined_with_queue(message);
         self.last_prompt = Some(text.clone());
         text
@@ -349,6 +360,8 @@ impl AcpInner {
 
     fn peek_joined_with_queue(&self, message: &str) -> String {
         match self.pending_prompt.as_deref() {
+            // A retry of a failed-send message already queued goes as the one copy, not two.
+            Some(earlier) if self.pending_failed_write && earlier == message => earlier.to_string(),
             Some(earlier) => format!("{earlier}\n\n{message}"),
             None => message.to_string(),
         }
@@ -356,6 +369,9 @@ impl AcpInner {
 
     /// The queue, if any, followed by `message`, taken as one text.
     fn joined_with_queue(&mut self, message: String) -> String {
+        // Whatever was queued is being taken into a send or a new queueing now: it is no longer the
+        // untouched failed-send copy a retry may dedup against.
+        self.pending_failed_write = false;
         match self.pending_prompt.take() {
             Some(earlier) => format!("{earlier}\n\n{message}"),
             None => message,
@@ -439,6 +455,7 @@ impl AcpController {
                 stdin_tx: None,
                 kill_tx: None,
                 pending_prompt: None,
+                pending_failed_write: false,
                 last_prompt: None,
                 pending_model_choice: None,
                 announced_commands: None,
@@ -622,6 +639,7 @@ impl AcpController {
     /// [`Controller::send_input`], saying whether the agent has the message or it waits: for the pane to
     /// start (`Deferred`: no session yet) or for the turn in flight to end.
     fn submit_input(&self, input: BlockInputUnion) -> Result<SendOutcome, String> {
+        let mut outcome = SendOutcome::Sent;
         if let Some(data) = input.input_data {
             // Raw input from the frontend — treat as a user message.
             // The frontend sends the user prompt as UTF-8 bytes.
@@ -693,7 +711,7 @@ impl AcpController {
                     }
                 }
             };
-            self.send_prompt(&session_id, prompt_id, message)?;
+            outcome = self.send_prompt(&session_id, prompt_id, message)?;
         }
 
         if let Some(sig) = input.sig_name {
@@ -702,7 +720,7 @@ impl AcpController {
             }
         }
 
-        Ok(SendOutcome::Sent)
+        Ok(outcome)
     }
 
     /// Whether the prompts in flight are ones the harness has not answered at all for [`first_answer_watch::SILENT_AFTER_MS`]
@@ -753,7 +771,7 @@ impl AcpController {
         Err(error)
     }
 
-    fn send_prompt(&self, session_id: &str, prompt_id: u64, message: String) -> Result<(), String> {
+    fn send_prompt(&self, session_id: &str, prompt_id: u64, message: String) -> Result<SendOutcome, String> {
         let req = serde_json::json!({
             "jsonrpc": "2.0",
             "id": prompt_id,
@@ -771,7 +789,7 @@ impl AcpController {
 
     /// Write the prompt `prompt_id` to the agent's stdin. When that fails, the prompt is taken out of the
     /// outstanding set again and the turn is over unless another prompt is still in flight.
-    fn write_prompt(&self, prompt_id: u64, req: String, message: String) -> Result<(), String> {
+    fn write_prompt(&self, prompt_id: u64, req: String, message: String) -> Result<SendOutcome, String> {
         let send_result = {
             let inner = self.inner.lock().unwrap();
             if let Some(ref tx) = inner.stdin_tx {
@@ -826,6 +844,7 @@ impl AcpController {
                             Some(queued) => format!("{message}\n\n{queued}"),
                             None => message,
                         });
+                        inner.pending_failed_write = true;
                         requeued = true;
                     }
                 }
@@ -835,13 +854,16 @@ impl AcpController {
                 crate::backend::agy_vertex::spend::release_prompt(reservation);
             }
             if requeued {
-                // The Vertex prompt is safely queued for a later flush; report
-                // success so a caller retry cannot send it twice.
-                return Ok(());
+                // The Vertex prompt is queued for a later flush, and the outcome says so (`Deferred`,
+                // not `Sent`): the caller still acknowledges and records the message (`send_message_from`
+                // does both on an `Ok`), the pane/MCP caller sees it waits rather than went, and the
+                // flush sends it once. A retry of the same words drops the queued copy at the join
+                // (`joined_to_send`), so it still goes once.
+                return Ok(SendOutcome::Deferred);
             }
             return Err(e);
         }
-        Ok(())
+        Ok(SendOutcome::Sent)
     }
 
     /// Whether `Agents compact` can compact this agent: the harness announced a `compact` command, and `Ok(takes_input)` says

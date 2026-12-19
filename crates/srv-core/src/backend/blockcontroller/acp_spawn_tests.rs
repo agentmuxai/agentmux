@@ -503,6 +503,53 @@ async fn a_message_queued_behind_a_turn_that_ends_in_an_error_still_goes() {
     assert_eq!(prompt_sent(&mut rx).1, "second");
 }
 
+/// A Vertex prompt whose send fails (the stdin writer is gone): the reservation is released, the message
+/// waits in the queue for the next flush, and the outcome is `Deferred` — acknowledged and recorded by
+/// the caller like any queued message, but never reported `Sent` while nothing is in flight. A retry of
+/// the same words then goes as the one queued copy, not two joined together.
+#[tokio::test]
+async fn a_vertex_prompt_that_cannot_be_written_is_queued_and_reported_deferred_not_sent() {
+    let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+    let (tx, rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+        // The reservation this prompt's send carries (a fresh controller's first prompt id is 1).
+        inner.vertex_reservations.insert(1, 424242);
+    }
+    drop(rx); // the stdin writer is gone: every write fails
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello vertex".to_vec())).unwrap(), SendOutcome::Deferred, "queued, not sent");
+    {
+        let inner = c.inner.lock().unwrap();
+        assert_eq!(inner.pending_prompt.as_deref(), Some("hello vertex"), "queued for the next flush, not lost");
+        assert!(inner.vertex_reservations.is_empty(), "the unsent prompt's reservation is released, not held");
+    }
+    assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty(), "nothing is left outstanding");
+    assert!(!c.health_monitor.is_active_turn(), "no turn is marked active for a prompt that never went out");
+    // The writer is back and the caller retries the same words: one copy goes, not the queued copy joined to it.
+    let (tx, mut rx) = mpsc::channel(32);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello vertex".to_vec())).unwrap(), SendOutcome::Sent);
+    assert_eq!(prompt_sent(&mut rx).1, "hello vertex");
+}
+
+/// The dedup above is only for a failed-send copy: a message queued the ordinary way (behind a turn)
+/// and a second, identical message sent after are two messages the person sent, and both go.
+#[tokio::test]
+async fn an_ordinary_queued_message_and_an_identical_later_one_both_go() {
+    let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+        inner.pending_prompt = Some("hi".into());
+    }
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hi".to_vec())).unwrap(), SendOutcome::Sent);
+    assert_eq!(prompt_sent(&mut rx).1, "hi\n\nhi", "neither copy is dropped as a retry");
+}
+
 /// The process is gone when the turn ends: the message stays queued for the next start, which sends it.
 #[tokio::test]
 async fn a_queued_message_stays_queued_when_the_process_is_gone_at_the_turns_end() {
