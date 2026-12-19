@@ -115,12 +115,15 @@ function usedLabel(row: AssistantRow): string {
 
 /** AgentMux Cloud paused the connection itself. It resumes on its own; the person's Pause and Resume stay. */
 function CloudPause(props: { row: AssistantRow }): JSX.Element {
-    const until = props.row.paused_until;
+    const text = () => {
+        const until = props.row.paused_until;
+        return until == null
+            ? t("connectors.assistants.pausedAbuse.none")
+            : t("connectors.assistants.pausedAbuse", { when: clockOf(until) });
+    };
     return (
         <p class="assistants-note" data-pause="abuse">
-            {until == null
-                ? t("connectors.assistants.pausedAbuse.none")
-                : t("connectors.assistants.pausedAbuse", { when: clockOf(until) })}
+            {text()}
         </p>
     );
 }
@@ -150,7 +153,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
                 <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
             </Show>
             <AssistantTally id={props.row.id} visible={props.visible} epoch={props.m.refreshEpoch} />
-            <Show when={props.row.paused_for === "abuse"}>
+            <Show when={props.row.status === "paused" && props.row.paused_for === "abuse"}>
                 <CloudPause row={props.row} />
             </Show>
             <Show when={tokenUnshown(props.row.id)}>

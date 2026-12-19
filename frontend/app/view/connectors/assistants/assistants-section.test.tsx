@@ -276,6 +276,23 @@ describe("the section", () => {
         expect(await screen.findByText("Paused by AgentMux for repeated refused calls.")).toBeTruthy();
     });
 
+    it("reads the pause note from a refreshed row and shows it only while the row is paused", async () => {
+        const until = Math.floor(Date.now() / 1000) + 600;
+        const later = until + 300;
+        list.mockResolvedValue(answer([row({ status: "paused", paused_for: "abuse", paused_until: until, last_used_at: until })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Paused by AgentMux for repeated refused calls, until ${clockOf(until)}.`)).toBeTruthy();
+        list.mockResolvedValue(answer([row({ status: "paused", paused_for: "abuse", paused_until: later, last_used_at: later })]));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText(`Paused by AgentMux for repeated refused calls, until ${clockOf(later)}.`)).toBeTruthy();
+        cleanup();
+
+        list.mockResolvedValue(answer([row({ status: "active", paused_for: "abuse", paused_until: until })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
+        expect(screen.queryByText(/Paused by AgentMux/)).toBeNull();
+    });
+
     it("counts reads and changes on the row, and a Tasks call in Activity opens that task", async () => {
         activity.mockResolvedValue({
             calls: [
