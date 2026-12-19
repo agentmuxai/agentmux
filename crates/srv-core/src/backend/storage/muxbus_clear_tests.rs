@@ -154,3 +154,109 @@ fn a_production_bound_clear_on_a_shared_channel_keeps_the_active_gateways_agent_
     crate::muxbus::gateway::clear_binding();
     restore_env(saved);
 }
+
+/// The whole sign-out, in the order `muxbus_disconnect` runs it: clear the gateway in use, clear the recorded
+/// gateway, then forget the record. The handler itself reaches the network and the presence publisher, so the
+/// sequence is run here at the storage layer it delegates to.
+fn run_disconnect_sequence(store: &Store) {
+    store.muxbus_clear().unwrap();
+    store.muxbus_clear_bound().unwrap();
+    crate::muxbus::gateway::clear_binding();
+}
+
+#[test]
+fn the_whole_disconnect_sequence_on_another_gateway_leaves_nothing_of_either_gateway_behind() {
+    let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    file_store();
+    let dir = tempfile::tempdir().unwrap();
+    let saved = set_env(dir.path(), None);
+
+    let store = Store::open_in_memory().unwrap();
+    crate::muxbus::gateway::clear_binding();
+
+    // This channel's sign-in lives on a custom gateway, with a per-agent credential under it.
+    crate::muxbus::gateway::init(Some("https://gateway.example.org"));
+    store.muxbus_save(&creds("made-up-access-custom")).unwrap();
+    store.agent_credential_save("agentx", "made-up-client", "made-up-secret", "made-up-endpoint").unwrap();
+    assert!(store.muxbus_load().unwrap().is_some());
+
+    // The channel now starts on staging, signed out by the binding; it gets a sign-in of its own here, and
+    // production (a third gateway, neither recorded nor in use) holds one too.
+    crate::muxbus::gateway::init(Some("staging"));
+    assert!(crate::muxbus::gateway::signed_out_by_binding());
+    store.muxbus_save(&creds("made-up-access-staging")).unwrap();
+    store.agent_credential_save("agenty", "made-up-client", "made-up-secret", "made-up-endpoint").unwrap();
+    crate::muxbus::gateway::init(Some("production"));
+    store.muxbus_save(&creds("made-up-access-production")).unwrap();
+    crate::muxbus::gateway::init(Some("staging"));
+
+    run_disconnect_sequence(&store);
+
+    // Neither gateway's sign-in is left in any store, and the record is forgotten.
+    for scope in ["gateway.example.org", "staging"] {
+        let ns = crate::muxbus::gateway::scoped_in(GLOBAL_KEYCHAIN_NS.to_string(), Some(scope));
+        assert!(secret_store::get_optional(&blob_key(&ns)).unwrap().is_none(), "no keychain blob for {scope}");
+        assert!(read_split_tokens(&ns).unwrap().is_none(), "no split tokens for {scope}");
+        assert_eq!(cred_rows(&store, &format!("%@gateway:{scope}")), 0, "no credentials row for {scope}");
+        assert_eq!(agent_rows(&store, &format!("gateway:{scope}/")), 0, "no per-agent credentials for {scope}");
+    }
+    assert!(!crate::muxbus::gateway::signed_out_by_binding(), "the record is forgotten");
+    assert_eq!(crate::muxbus::gateway::bound_mismatch(), None);
+
+    // A gateway the sequence did not name keeps its sign-in…
+    crate::muxbus::gateway::init(Some("production"));
+    assert!(store.muxbus_load().unwrap().is_some(), "production's sign-in survives");
+
+    // …and starting again on the recorded gateway reconnects to nothing.
+    crate::muxbus::gateway::clear_binding();
+    crate::muxbus::gateway::init(Some("https://gateway.example.org"));
+    assert!(store.muxbus_load().unwrap().is_none(), "nothing of the recorded gateway is left to reconnect with");
+
+    crate::muxbus::gateway::init(Some("production"));
+    crate::muxbus::gateway::clear_binding();
+    restore_env(saved);
+}
+
+#[test]
+fn the_whole_disconnect_sequence_with_production_recorded_on_a_named_channel_leaves_nothing_behind() {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    file_store();
+    let dir = tempfile::tempdir().unwrap();
+    let channel = format!("wholedisc-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let saved = set_env(dir.path(), Some(&channel));
+
+    let store = Store::open_in_memory().unwrap();
+    crate::muxbus::gateway::clear_binding();
+
+    // This named channel's sign-in lives on production, with a per-agent credential under it.
+    crate::muxbus::gateway::init(Some("production"));
+    store.muxbus_save(&creds("made-up-access-production")).unwrap();
+    store.agent_credential_save("agentx", "made-up-client", "made-up-secret", "made-up-endpoint").unwrap();
+    assert!(store.muxbus_load().unwrap().is_some());
+
+    // The channel now starts on staging, which gets a sign-in of its own here.
+    crate::muxbus::gateway::init(Some("staging"));
+    assert!(crate::muxbus::gateway::signed_out_by_binding());
+    store.muxbus_save(&creds("made-up-access-staging")).unwrap();
+    store.agent_credential_save("agenty", "made-up-client", "made-up-secret", "made-up-endpoint").unwrap();
+
+    run_disconnect_sequence(&store);
+
+    // Production's ordinary names and staging's scoped names are both gone, and the record is forgotten.
+    let prod_row = row_id_for(Some(&channel), store_is_channel_local());
+    assert_eq!(cred_rows(&store, &prod_row), 0, "production row gone");
+    let prod_ns = crate::muxbus::gateway::scoped_in(namespace_for(Some(&channel)), None);
+    assert!(secret_store::get_optional(&blob_key(&prod_ns)).unwrap().is_none(), "no production keychain blob");
+    assert!(read_split_tokens(&prod_ns).unwrap().is_none(), "no production split tokens");
+    assert_eq!(cred_rows(&store, "%@gateway:staging"), 0, "staging row gone");
+    assert_eq!(agent_rows(&store, &format!("{channel}/")), 0, "no per-agent credentials left under either gateway");
+    assert!(!crate::muxbus::gateway::signed_out_by_binding(), "the record is forgotten");
+
+    // Starting again on production reconnects to nothing.
+    crate::muxbus::gateway::init(Some("production"));
+    assert!(store.muxbus_load().unwrap().is_none(), "nothing of the recorded gateway is left to reconnect with");
+
+    crate::muxbus::gateway::clear_binding();
+    restore_env(saved);
+}

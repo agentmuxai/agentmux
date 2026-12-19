@@ -1515,6 +1515,7 @@
     "muxbusSignOut.signOut": "Sign out",
     "muxbusSignOut.keep": "Keep my sign-in",
     "muxbusSignOut.signOutAnyway": "Sign out anyway",
+    "muxbusSignOut.alsoEndsOtherWindows": "Signing out also ends the sign-in of any other window of this channel.",
     "oauthConnect.blocked": "Blocked by your organization",
     "oauthConnect.cancel": "Cancel",
     "oauthConnect.enterCode": "Enter this code at the verification page:",

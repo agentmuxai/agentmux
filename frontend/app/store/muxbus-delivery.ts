@@ -138,14 +138,17 @@ export function muxbusDeliveryLine(s: MuxBusDeliveryStatus | null | undefined): 
  * What Sign out should say before it deletes the sign-in, or null to go
  * ahead. While MuxBus, or only its sign-in server, can't be reached the
  * stored sign-in is fine and recovers by itself; signing out deletes it, and
- * signing in again needs both to be reachable.
+ * signing in again needs both to be reachable. It also says signing out ends
+ * every other window's sign-in on this channel: the stored sign-in is the
+ * channel's, shared by all its processes.
  */
 export function muxbusSignOutWarning(s: MuxBusDeliveryStatus | null | undefined): string | null {
+    const alsoEndsOtherWindows = ` ${t("muxbusSignOut.alsoEndsOtherWindows")}`;
     if (s?.state === "reconnecting") {
-        return t("muxbusDelivery.signOutWhileDown", { time: clockTime(s.since_ms) });
+        return `${t("muxbusDelivery.signOutWhileDown", { time: clockTime(s.since_ms) })}${alsoEndsOtherWindows}`;
     }
     if (s?.state === "connected" && s.sign_in_unreachable) {
-        return t("muxbusDelivery.signOutWhileServerDown");
+        return `${t("muxbusDelivery.signOutWhileServerDown")}${alsoEndsOtherWindows}`;
     }
     return null;
 }

@@ -27,7 +27,7 @@ impl Mismatch {
     /// What the person is told, in one sentence they can act on.
     pub fn message(&self) -> String {
         format!(
-            "This channel's cloud sign-in belongs to {bound}, and cloud:gateway now names {active}, so it is signed out of the cloud. Use a channel of its own for {active} (AGENTMUX_CHANNEL=<name>), set cloud:gateway back to {bound}, or sign out here to start fresh on {active}. Local data is untouched.",
+            "This channel's cloud sign-in belongs to {bound}, and cloud:gateway now names {active}, so it is signed out of the cloud. Use a channel of its own for {active} (AGENTMUX_CHANNEL=<name>), set cloud:gateway back to {bound}, or sign out here to start fresh on {active}. Signing out here also ends the sign-in of any other window of this channel still running on {bound}. Local data is untouched.",
             bound = self.bound,
             active = self.active
         )
@@ -88,6 +88,7 @@ mod tests {
         assert_eq!((m.bound.as_str(), m.active.as_str()), ("production", "staging"));
         let said = m.message();
         assert!(said.contains("production") && said.contains("staging") && said.contains("AGENTMUX_CHANNEL") && said.contains("Local data is untouched"), "{said}");
+        assert!(said.contains("any other window of this channel still running on production"), "signing out here ends the other process's sign-in too: {said}");
     }
 
     #[test]
