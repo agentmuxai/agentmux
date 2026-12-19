@@ -527,12 +527,13 @@ describe("AgentCreateForm", () => {
         expect(screen.getByTestId("create-agy-routes")).toBeTruthy();
         expect(screen.getByTestId("create-agy-routes").textContent).toContain("Choose the mode whose quota and billing owner you understand");
         expect(screen.getByTestId("create-agy-route-google").textContent).toContain("Sign in with a Google account");
-        expect(screen.getByTestId("create-agy-route-google").textContent).toContain("browser sign-in");
+        expect(screen.getByTestId("create-agy-route-google").textContent).toContain("starts agy's login flow");
         expect(screen.getByTestId("create-agy-route-key").textContent).toContain("Use a Gemini API key");
         expect(screen.getByTestId("create-agy-route-key").textContent).toContain("AI Studio");
+        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("GEMINI_API_KEY");
         const cloud = screen.getByTestId("create-agy-route-cloud").textContent ?? "";
         expect(cloud).toContain("Use a Vertex AI project");
-        expect(cloud).toContain("connector-based project selection is not available");
+        expect(cloud).toContain("Connector-based project selection is planned");
         unmount();
         renderForm({ tpl: { ...template, provider: "codex" } as AgentDefinition });
         await settle();

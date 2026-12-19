@@ -1,6 +1,6 @@
 # Spec: agy authentication modes
 
-**Status:** active — mode copy is shipped in PR #10565; connector and spend-gate work remains
+**Status:** proposed — approved public design; implementation is staged separately
 **Task:** #50556  
 **Scope:** Public product behavior and documentation only
 
