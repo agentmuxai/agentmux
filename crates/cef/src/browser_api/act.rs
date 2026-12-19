@@ -632,12 +632,14 @@ pub(super) async fn click_element(
             Ok(p) => p.get("x").and_then(Value::as_f64).zip(p.get("y").and_then(Value::as_f64)),
             Err(_) => None,
         };
-        if let Some((rx, ry)) = retry {
-            let watching = click_delivery::begin(cdp, object_id).await?;
-            click_at(cdp, rx, ry).await?;
-            if click_delivery::delivered(cdp, object_id, watching).await {
-                return Ok(());
-            }
+        let Some((rx, ry)) = retry else {
+            // No second click was sent, so do not claim the frame retry missed.
+            return Err(click_delivery::NOT_DELIVERED.to_string());
+        };
+        let watching = click_delivery::begin(cdp, object_id).await?;
+        click_at(cdp, rx, ry).await?;
+        if click_delivery::delivered(cdp, object_id, watching).await {
+            return Ok(());
         }
         return Err(click_delivery::frame_not_delivered(&f.origin));
     }
