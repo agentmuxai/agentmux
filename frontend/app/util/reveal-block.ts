@@ -313,10 +313,11 @@ export function tellRevealFailure(blockId: string, failure: { reason: string; de
 
 const selectionTrace = createSelectionTrace();
 const selection = createSelectionRunner(liveDeps, selectionTrace);
-/** A counter that advances with every selection transition in this window; a delayed follow-up compares it to see
- *  whether a newer selection has started since it began. */
+let selectionEpochValue = 0;
+/** A counter that advances when a newer selection starts in this window (a reveal request, or the user moving), not
+ *  when an older request makes progress; a delayed follow-up compares it to see whether it was replaced since it began. */
 export function selectionEpoch(): number {
-    return selection.state().step;
+    return selectionEpochValue;
 }
 (globalThis as { __selectionTrace?: () => string[] }).__selectionTrace = () =>
     selectionTrace.entries().map((e) => `${new Date(e.at).toISOString()} ${e.line}`);
@@ -333,7 +334,10 @@ function watchUserMoves(): void {
             const active = atoms.activeTabId();
             const state = selection.state();
             // A tab this runner asked for (an earlier request's, committed late) is not the user moving.
-            if ("tabId" in state && state.tabId !== active && !requestedTabs.isOurs(active)) selection.userMoved();
+            if ("tabId" in state && state.tabId !== active && !requestedTabs.isOurs(active)) {
+                selectionEpochValue += 1;
+                selection.userMoved();
+            }
         });
     });
 }
@@ -360,6 +364,7 @@ const NOT_THE_PERSON: ReadonlySet<string> = new Set(["api", "remote-window", "op
 async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<SelectionResult> {
     watchUserMoves();
     const done = selectTrace.revealStarted(opts.source ?? "unknown", blockId);
+    selectionEpochValue += 1;
     const result = await selection.select({
         blockId,
         source: opts.source,
