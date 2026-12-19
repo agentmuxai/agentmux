@@ -1135,22 +1135,33 @@ mod tests {
 
     /// After `kill_tree` the job stays usable: a respawned process is still
     /// assigned and listed.
+    ///
+    /// Children start suspended, as `spawn_tracked` starts them in production:
+    /// `AssignProcessToJobObject` needs a live process, and an already-running
+    /// child can exit before the assignment runs (rarely, e.g. under CI load),
+    /// which makes it fail with ERROR_ACCESS_DENIED (os error 5). Assigning
+    /// while suspended closes that race, and the child is resumed once it is in
+    /// the job.
     #[test]
     #[cfg(windows)]
     fn a_job_still_tracks_after_kill_tree() {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
         let spawn = || {
-            std::process::Command::new("cmd")
-                .args(["/C", "ping -n 30 127.0.0.1 > nul"])
-                .spawn()
-                .expect("failed to spawn a disposable test child")
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.args(["/C", "ping -n 30 127.0.0.1 > nul"])
+                .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+            cmd.spawn().expect("failed to spawn a disposable test child")
         };
         let tracker = super::super::windows::JobObjectTracker::new("test-kill-keeps-job").unwrap();
         let mut first = spawn();
         tracker.assign_process(first.id()).unwrap();
+        agentmux_common::win32::resume_main_thread(first.id()).expect("resume first child");
         tracker.kill_tree();
         let _ = first.wait();
         let mut second = spawn();
         tracker.assign_process(second.id()).expect("the job still accepts processes");
+        agentmux_common::win32::resume_main_thread(second.id()).expect("resume second child");
         assert!(tracker.list_members().iter().any(|p| p.pid == second.id()));
         tracker.kill_tree();
         let _ = second.wait();
