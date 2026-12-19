@@ -119,11 +119,11 @@ function sayUnlessMiss(blockId: string, result: SelectionResult | undefined): vo
 }
 
 /** The click's block was not found. Reveal the pane that is shown, or open the agent when none is. */
-async function showShownOrOpen(agentId: string, name: string, clickBlockId: string): Promise<void> {
+async function showShownOrOpen(agentId: string, name: string, clickBlockId: string, generation: number): Promise<void> {
     const moved = selectionEpoch();
     const place = await whereAgentIs(agentId);
-    // The person selected something else while the lookup ran: their newer selection wins, not this stale fallback.
-    if (selectionEpoch() !== moved) return;
+    // A newer attention click, or the person selecting something else, wins over this delayed fallback.
+    if (generation !== attentionGeneration || selectionEpoch() !== moved) return;
     const target = blockToFocus(clickBlockId, agentId, place.registry, place.shown);
     if (target.blockId !== clickBlockId) {
         const again = await revealBlock(target.blockId, {
@@ -139,15 +139,19 @@ async function showShownOrOpen(agentId: string, name: string, clickBlockId: stri
     await openOrNotice(agentId, name);
 }
 
+/** The newest attention click; a delayed earlier click sees it changed and stops before acting. */
+let attentionGeneration = 0;
+
 /** Take the person to `item`; resolves once the pane is shown or the agent is opened. */
 export async function goToAttention(item: Goer): Promise<void> {
+    const generation = ++attentionGeneration;
     if (!item.blockId) {
         if (item.agentId) await openOrNotice(item.agentId, item.name);
         return;
     }
     const moved = selectionEpoch();
     const meta = await blockMeta(item.blockId);
-    if (selectionEpoch() !== moved) return;
+    if (generation !== attentionGeneration || selectionEpoch() !== moved) return;
     const agentId = item.agentId || agentIdFrom(meta);
     if (agentId && isParkedMeta(meta)) {
         await openOrNotice(agentId, item.name);
@@ -156,7 +160,7 @@ export async function goToAttention(item: Goer): Promise<void> {
     // Quiet when we can still open the agent: a miss is not yet a notice.
     const result = await revealBlock(item.blockId, { source: "attention", ...(agentId ? { quiet: true } : {}) });
     if (revealMissed(result) && agentId) {
-        await showShownOrOpen(agentId, item.name, item.blockId);
+        await showShownOrOpen(agentId, item.name, item.blockId, generation);
         return;
     }
     if (agentId) sayUnlessMiss(item.blockId, result);
