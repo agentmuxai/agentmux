@@ -697,7 +697,7 @@ pub(crate) const AGENTS_TOOL: &str = r#"{
       "memory_mb":        { "type": ["integer", "string"], "description": "set_container_limits, and spawn or create with runtime container: the memory limit in MB, \"auto\" (the app-wide setting, then half of what Docker has), or 0 for no limit; leave it out to keep what is set" },
       "cpus":             { "type": ["number", "string"], "description": "set_container_limits, and spawn or create with runtime container: the CPU limit in CPUs (fractions allowed), \"auto\", or 0 for no limit; leave it out to keep what is set" },
       "clear":            { "type": "boolean", "description": "container_caches: remove the caches (and the container, which starts again at the agent's next message) instead of only reading their sizes; not for a container agent" },
-      "include_inferred": { "type": "boolean", "description": "search_history: also search sessions found only by that agent's working directory or account that its own record doesn't name (default false: they may be another agent's)" }
+      "include_inferred": { "type": "boolean", "description": "search_history: also search sessions found only by that agent's working directory or account that its own record doesn't name (default false: they may be another agent's). Ignored when the caller names another agent: that search reads only the named agent's own record" }
     },
     "required": ["action"]
   }

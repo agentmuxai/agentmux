@@ -3,6 +3,7 @@
 
 //! A seat lead, and the super seat, can search another agent's recorded history while that agent
 //! is stopped, including after it is handed over. Anyone else is refused before a session is read.
+//! These plant a folder session only, which is not that record, so a lead does not receive it.
 
 use std::sync::Arc;
 
@@ -144,10 +145,10 @@ fn found(body: &Value, phrase: &str) -> bool {
 }
 
 #[tokio::test]
-async fn a_lead_finds_a_stopped_agents_history_by_its_slug() {
+async fn a_lead_searches_a_stopped_agent_and_a_shared_folder_stays_out() {
     let _counters = M4_ACTOR_COUNTERS.lock().await;
     let world = world();
-    // Naming its own slug still reads its own row. The slug is not resolved.
+    // Naming its own slug still reads its own row, including a folder session. The slug is not resolved.
     let (status, body) = search(
         &world.state,
         &world.owner_token,
@@ -160,14 +161,18 @@ async fn a_lead_finds_a_stopped_agents_history_by_its_slug() {
     let (status, body) = search(
         &world.state,
         &world.lead_token,
-        &format!("agent={}&query={}", world.slug, world.phrase),
+        &format!(
+            "agent={}&query={}&include_inferred=true",
+            world.slug, world.phrase
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
-        found(&body, &world.phrase),
-        "the lead reads the stopped agent's record: {body}"
+        !body.to_string().contains(&world.phrase),
+        "a shared folder is not the stopped agent's record: {body}"
     );
+    assert_eq!(body["inferred_sessions_excluded"], json!(1), "{body}");
 }
 
 #[tokio::test]
@@ -204,14 +209,17 @@ async fn a_handed_over_agent_stays_searchable_by_its_lead() {
     let (status, body) = search(
         &world.state,
         &world.lead_token,
-        &format!("agent={}&query={}", world.id, world.phrase),
+        &format!(
+            "agent={}&query={}&include_inferred=true",
+            world.id, world.phrase
+        ),
     )
     .await;
 
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
-        found(&body, &world.phrase),
-        "a handed-over agent's record stays readable: {body}"
+        !body.to_string().contains(&world.phrase),
+        "a handed-over agent stays searchable, and a shared folder stays out: {body}"
     );
     assert!(
         world
@@ -266,19 +274,29 @@ async fn a_shared_slug_still_reads_the_callers_own_history() {
     )
     .await;
     assert_eq!(by_id, StatusCode::OK, "{id_body}");
-    assert!(found(&id_body, &world.phrase), "{id_body}");
+    assert!(
+        !id_body.to_string().contains(&world.phrase),
+        "the lead's search by id still leaves the shared folder out: {id_body}"
+    );
 }
 
 #[tokio::test]
-async fn the_super_seat_finds_a_stopped_agents_history() {
+async fn the_super_seat_searches_a_stopped_agent_and_a_shared_folder_stays_out() {
     let _counters = M4_ACTOR_COUNTERS.lock().await;
     let world = world();
     let (status, body) = search(
         &world.state,
         &world.super_token,
-        &format!("agent={}&query={}", world.slug, world.phrase),
+        &format!(
+            "agent={}&query={}&include_inferred=true",
+            world.slug, world.phrase
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(found(&body, &world.phrase), "{body}");
+    assert!(
+        !body.to_string().contains(&world.phrase),
+        "the super seat does not read a shared folder: {body}"
+    );
+    assert_eq!(body["inferred_sessions_excluded"], json!(1), "{body}");
 }

@@ -4,7 +4,8 @@
 //! `GET /agentmux/reactive/history/search`. Split out of `reactive.rs` so that file stays under
 //! the file-size limit. The caller searches its own row. A seat lead, or the holder of the super
 //! seat, may name another agent on this machine. The search is read-only and does not start the
-//! agent, so a stopped or handed-over agent stays searchable.
+//! agent, so a stopped or handed-over agent stays searchable. A search of another agent reads only
+//! that agent's own record: a session found only by working directory or account stays out.
 
 use axum::extract::{Extension, Query, State};
 use axum::http::StatusCode;
@@ -66,7 +67,8 @@ struct HistorySearchQuery {
     #[serde(default = "default_history_limit")]
     limit: usize,
     /// Also search sessions found only by working directory or account,
-    /// which the agent's own record doesn't name.
+    /// which the agent's own record doesn't name. Ignored when the caller
+    /// names another agent: that search reads only the named record.
     #[serde(default)]
     include_inferred: bool,
 }
@@ -103,7 +105,9 @@ pub(super) async fn handle_reactive_history_search(
     };
 
     let started = std::time::Instant::now();
-    let opts = history_search_options(&params, started);
+    // Another agent's search never follows a shared folder, even when the caller asks.
+    let record_only = row.id != uid;
+    let opts = history_search_options(&params, started, record_only);
     // Parsing sessions is blocking filesystem work: keep it off the async workers.
     let history = state.history_service.clone();
     let store = state.identity_store.clone();
@@ -175,6 +179,7 @@ fn history_search_query_rejected(params: &HistorySearchQuery) -> Option<Response
 fn history_search_options(
     params: &HistorySearchQuery,
     started: std::time::Instant,
+    record_only: bool,
 ) -> crate::backend::history::index::HistorySearchOptions {
     crate::backend::history::index::HistorySearchOptions {
         query: params.query.clone(),
@@ -188,7 +193,8 @@ fn history_search_options(
                 .max_sessions
                 .clamp(1, HISTORY_SEARCH_MAX_SESSIONS_CAP),
         ),
-        include_inferred: params.include_inferred,
+        include_inferred: params.include_inferred && !record_only,
+        record_only,
         deadline: Some(started + HISTORY_SEARCH_BUDGET),
     }
 }

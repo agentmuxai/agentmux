@@ -2461,7 +2461,7 @@
           "type": "array"
         },
         "include_inferred": {
-          "description": "search_history: also search sessions found only by that agent's working directory or account that its own record doesn't name (default false: they may be another agent's)",
+          "description": "search_history: also search sessions found only by that agent's working directory or account that its own record doesn't name (default false: they may be another agent's). Ignored when the caller names another agent: that search reads only the named agent's own record",
           "type": "boolean"
         },
         "keep": {

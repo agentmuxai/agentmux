@@ -213,7 +213,10 @@ is that agent's seat lead, or holds the super seat. Anyone else is refused
 still reads only the caller's row. A request with no token is still refused.
 The search is read-only and does not start the agent, so a stopped agent and
 an agent marked handed over stay searchable from the record on this machine.
-A general cross-agent search is still not this route.
+A search of another agent reads only that agent's own record. Sessions found
+only by working directory or account are left out, even when the record is
+empty and even when `include_inferred` is set. A general cross-agent search
+is still not this route.
 
 **Enforcement (revised 2026-09-24).** When this was written the route was
 gated only by the instance-wide `auth_key` every local agent shares, so "own
@@ -320,7 +323,8 @@ far it was read; a zone that shrank is read again), dates lines from
 - Sessions found only by working directory or account are left out when the
   agent has a record, and counted (`inferred_sessions_excluded`);
   `include_inferred: true` searches them, labelled `attribution: "inferred"`.
-  An agent with no record keeps them — it has nothing better.
+  An agent with no record keeps them — it has nothing better. A search of
+  another agent never includes them, even then, and even with the flag set.
 - A session the segment log names that neither a transcript nor the record
   holds is reported unreadable, so the answer isn't `complete`.
 - New fields: `ledger_sessions`, `record_only_sessions`,
