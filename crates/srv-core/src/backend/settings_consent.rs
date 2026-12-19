@@ -40,6 +40,9 @@ pub const PERSON_ONLY: &[&str] = &[
     "messaging:slack:app_token",
     "messaging:whatsapp:access_token",
     "messaging:whatsapp:webhook_verify_token",
+    "agy:vertex:monthly_cap_usd",
+    "agy:vertex:owner_confirmed",
+    "agy:vertex:confirmed_project",
 ];
 
 /// Is `key` one only the person changes.

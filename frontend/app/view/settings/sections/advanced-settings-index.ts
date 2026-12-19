@@ -91,6 +91,14 @@ export const ADVANCED_SETTINGS = {
         groupKey: "settings.advanced.group.agentPanes",
         keywords: ["spend", "cap", "budget", "dollars", "anthropic", "api key", "key account", "stopped", "402", "model:spend_cap_usd:anthropic"],
     }),
+    agyVertexSpend: settingEntry({
+        id: "advanced.agy_vertex_spend",
+        labelKey: "settings.advanced.agyVertexSpend.label",
+        descriptionKey: "settings.advanced.agyVertexSpend.description",
+        section: "advanced",
+        groupKey: "settings.advanced.group.agentPanes",
+        keywords: ["agy", "antigravity", "vertex", "google cloud", "billing", "project", "owner", "spend", "cap", "budget"],
+    }),
     previewSkidNotches: settingEntry({
         id: "advanced.preview_skid_notches",
         labelKey: "settings.advanced.previewSkidNotches.label",

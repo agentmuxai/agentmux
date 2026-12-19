@@ -1587,6 +1587,10 @@
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
     // agy:vertex:confirmed_project: The Google Cloud project ID the person confirmed for local
     // billing guardrails.
+    // agy:vertex:project: The Google Cloud project ID connected to the running Antigravity
+    // Vertex account.
+    // agy:vertex:billing_owner: The billing owner recorded by the connected Antigravity Vertex
+    // account.
     // supervisor:judge:route: The model route the judge asks when supervisor:judge is route (or
     // auto with no Claude account): a route id from the model catalog, such as openrouter. Its
     // key is the one in the Vault; the call counts to the supervised agent's spend and daily

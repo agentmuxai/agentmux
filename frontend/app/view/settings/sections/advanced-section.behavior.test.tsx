@@ -9,7 +9,7 @@
  * byte for byte. (This pins the markup and the writes; the controls' own behaviour is tested with the controls.)
  */
 
-import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -220,6 +220,19 @@ describe("AdvancedSection, pinned", () => {
         trigger("sysinfo_history_length", 64);
         await flush();
         await snapshot("numbers");
+    });
+
+    it("writes the Vertex monthly cap and records the owner confirmation", async () => {
+        setSettings({ "agy:vertex:project": "project-1", "agy:vertex:billing_owner": "owner@example.com" });
+        mount();
+        await flush();
+        trigger("agy_vertex_spend", 275);
+        fireEvent.click(screen.getByRole("button", { name: "Confirm billing guardrails" }));
+        await flush();
+        expect(T).toContain('set agy:vertex:monthly_cap_usd 275');
+        expect(T).toContain('set agy:vertex:owner_confirmed false');
+        expect(T).toContain('set agy:vertex:owner_confirmed true');
+        expect(T).toContain('set agy:vertex:confirmed_project "project-1"');
     });
 
     it("writes the model settings on blur, and clears one that is left empty", async () => {

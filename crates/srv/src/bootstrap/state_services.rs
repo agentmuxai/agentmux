@@ -373,6 +373,7 @@ pub fn spawn_state_services(state: &AppState) {
     // Claude config dirs get the auto-compact window `agent:compactat` asks for.
     backend::providers::install_config(Arc::clone(&state.config_watcher));
     backend::context_reading::install_config(Arc::clone(&state.config_watcher));
+    backend::agy_vertex::install_event_bus(Arc::clone(&state.event_bus));
     backend::global_recipient::install_config(Arc::clone(&state.config_watcher));
     // A container agent's turn that ended well is when srv's compaction backstop looks at its context.
     let backstop_state = state.clone();

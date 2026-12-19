@@ -2339,6 +2339,18 @@
           "x-section": "Agents",
           "x-nodefault": "unset until the person confirms a connected project"
         },
+        "agy:vertex:project": {
+          "type": "string",
+          "description": "The Google Cloud project ID connected to the running Antigravity Vertex account.",
+          "x-section": "Agents",
+          "x-nodefault": "unset until a Vertex account is connected"
+        },
+        "agy:vertex:billing_owner": {
+          "type": "string",
+          "description": "The billing owner recorded by the connected Antigravity Vertex account.",
+          "x-section": "Agents",
+          "x-nodefault": "unset until a Vertex account is connected"
+        },
         "provider:privacy:grok": {
           "type": "string",
           "enum": [
