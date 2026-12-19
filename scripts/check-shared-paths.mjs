@@ -12,9 +12,11 @@
 // Two AgentMux installs on one machine share `shared/` on purpose (agents, history, accounts), so
 // a new path there is a decision: what is it, why is it shared, how is it versioned, what keeps two
 // writers apart. The gate fails when a non-test source file mentions a shared-folder resolver
-// (`resolve_global_shared_root`, `resolve_shared_*`, `resolve_identity_store_path`, a `shared_dir`
-// field, `.join("shared")`, the `AGENTMUX_SHARED_DIR` variable or a `DataPaths` accessor that resolves under it:
-// `identities_dir`, `identity_dir`, `identity_history_dir`, `provider_auth_dir`) and no entry in the manifest names it, when an entry is missing a
+// (`resolve_state_root`, `resolve_host_root`, `resolve_agentmux_home`, `resolve_shared_*`,
+// `resolve_identity_store_path`, a `shared_dir` or `state_dir` field, `shared_guard::host_dir` /
+// `state_dir`, `.join("shared")`, the `AGENTMUX_SHARED_DIR` / `AGENTMUX_STATE_DIR` variables or a
+// `DataPaths` accessor that resolves under it: `identities_dir`, `identity_dir`,
+// `identity_history_dir`, `provider_auth_dir`, `providers_dir`) and no entry in the manifest names it, when an entry is missing a
 // field, and when an entry names a file that no longer does that (so the list does not rot).
 // A line in a comment is not a use. Test files and inline `#[cfg(test)]` modules are not scanned.
 
