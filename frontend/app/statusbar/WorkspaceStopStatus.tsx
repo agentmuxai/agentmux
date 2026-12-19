@@ -16,7 +16,7 @@ const WorkHoldStatus = (props: { stop: () => WorkspaceStopValue }): JSX.Element 
     <div class="status-bar-item status-work-hold" data-tip={props.stop().reason} aria-label={props.stop().reason}>
         <i class="fa-solid fa-hourglass-half status-icon" />
         <span class="status-work-hold-long">{props.stop().reason}</span>
-        <span class="status-work-hold-short">Work running</span>
+        <span class="status-work-hold-short">{t("workspaceStop.shortWork")}</span>
     </div>
 );
 
