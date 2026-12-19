@@ -27,7 +27,7 @@ async fn run_global_memory_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<S
     require_agent_env(local_url, auth_key, block_id)?;
     let query = arguments.get("query").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
     let since = arguments.get("since").and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))).map(|n| n.to_string());
-    let limit = arguments.get("limit").and_then(|v| v.as_u64()).map(|n| n.to_string());
+    let limit = arguments.get("limit").and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f as u64))).map(|n| n.to_string());
     let mut params: Vec<(&str, &str)> = Vec::new();
     if let Some(q) = query {
         params.push(("query", q));
