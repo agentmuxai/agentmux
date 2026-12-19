@@ -614,6 +614,7 @@ jobs:
           cat doc-link-report/report.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: doc-link-report
           path: doc-link-report/

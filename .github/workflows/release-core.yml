@@ -255,6 +255,7 @@ jobs:
       - name: Upload the resource trace
         if: ${{ always() && (failure() || cancelled()) && matrix.os == 'ubuntu-latest' }}
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: suite-resource-trace-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/resource-trace.log
@@ -869,7 +870,21 @@ jobs:
         run: node scripts/release-manifest.mjs verify --dir release-manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json --files dist-flat
 
       - uses: actions/upload-artifact@v4
+        id: upload_release_manifest
+        continue-on-error: true
         with:
+          name: release-manifest
+          path: release-manifest/
+          if-no-files-found: error
+      - name: Wait before retrying uploading release-manifest
+        if: steps.upload_release_manifest.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading release-manifest
+        uses: actions/upload-artifact@v4
+        if: steps.upload_release_manifest.outcome == 'failure'
+        with:
+          overwrite: true
           name: release-manifest
           path: release-manifest/
           if-no-files-found: error

@@ -481,28 +481,84 @@ jobs:
       # ── Upload to GitHub Actions artifacts (always) ────────────────────────
       - name: Upload AppImage as workflow artifact
         uses: actions/upload-artifact@v4
+        id: upload_linux_appimage
+        continue-on-error: true
         with:
+          name: linux-appimage
+          path: ${{ steps.pkgs.outputs.appimage_path }}
+          if-no-files-found: error
+      - name: Wait before retrying uploading AppImage as workflow artifact
+        if: steps.upload_linux_appimage.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading AppImage as workflow artifact
+        uses: actions/upload-artifact@v4
+        if: steps.upload_linux_appimage.outcome == 'failure'
+        with:
+          overwrite: true
           name: linux-appimage
           path: ${{ steps.pkgs.outputs.appimage_path }}
           if-no-files-found: error
 
       - name: Upload deb as workflow artifact
         uses: actions/upload-artifact@v4
+        id: upload_linux_deb
+        continue-on-error: true
         with:
+          name: linux-deb
+          path: ${{ steps.pkgs.outputs.deb_path }}
+          if-no-files-found: error
+      - name: Wait before retrying uploading deb as workflow artifact
+        if: steps.upload_linux_deb.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading deb as workflow artifact
+        uses: actions/upload-artifact@v4
+        if: steps.upload_linux_deb.outcome == 'failure'
+        with:
+          overwrite: true
           name: linux-deb
           path: ${{ steps.pkgs.outputs.deb_path }}
           if-no-files-found: error
 
       - name: Upload rpm as workflow artifact
         uses: actions/upload-artifact@v4
+        id: upload_linux_rpm
+        continue-on-error: true
         with:
+          name: linux-rpm
+          path: ${{ steps.pkgs.outputs.rpm_path }}
+          if-no-files-found: error
+      - name: Wait before retrying uploading rpm as workflow artifact
+        if: steps.upload_linux_rpm.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading rpm as workflow artifact
+        uses: actions/upload-artifact@v4
+        if: steps.upload_linux_rpm.outcome == 'failure'
+        with:
+          overwrite: true
           name: linux-rpm
           path: ${{ steps.pkgs.outputs.rpm_path }}
           if-no-files-found: error
 
       - name: Upload tarball as workflow artifact
         uses: actions/upload-artifact@v4
+        id: upload_linux_tarball
+        continue-on-error: true
         with:
+          name: linux-tarball
+          path: ${{ steps.pkgs.outputs.tarball_path }}
+          if-no-files-found: error
+      - name: Wait before retrying uploading tarball as workflow artifact
+        if: steps.upload_linux_tarball.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading tarball as workflow artifact
+        uses: actions/upload-artifact@v4
+        if: steps.upload_linux_tarball.outcome == 'failure'
+        with:
+          overwrite: true
           name: linux-tarball
           path: ${{ steps.pkgs.outputs.tarball_path }}
           if-no-files-found: error

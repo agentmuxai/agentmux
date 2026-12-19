@@ -519,8 +519,23 @@ jobs:
 
       # ── Upload to GitHub Actions artifacts (always) ────────────────────────
       - uses: actions/upload-artifact@v4
+        id: upload_windows_portable
+        continue-on-error: true
         if: steps.mode.outputs.signing != 'true'
         with:
+          name: windows-portable
+          path: ${{ env.OUT }}/agentmux-*-x64-portable.7z
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading windows-portable
+        if: steps.upload_windows_portable.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-portable
+        uses: actions/upload-artifact@v4
+        if: steps.upload_windows_portable.outcome == 'failure'
+        with:
+          overwrite: true
           name: windows-portable
           path: ${{ env.OUT }}/agentmux-*-x64-portable.7z
           if-no-files-found: error
@@ -528,6 +543,8 @@ jobs:
 
       # The unsigned portable of a signed run: for the `sign` job, which makes `windows-portable` and `windows-installer`.
       - uses: actions/upload-artifact@v4
+        id: upload_windows_portable_unsigned
+        continue-on-error: true
         if: steps.mode.outputs.signing == 'true'
         with:
           name: windows-portable-unsigned
@@ -535,17 +552,61 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+      - name: Wait before retrying uploading windows-portable-unsigned
+        if: steps.upload_windows_portable_unsigned.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-portable-unsigned
+        uses: actions/upload-artifact@v4
+        if: steps.upload_windows_portable_unsigned.outcome == 'failure'
+        with:
+          overwrite: true
+          name: windows-portable-unsigned
+          path: ${{ runner.temp }}/unsigned/agentmux-*-x64-portable.7z.unsigned
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
       - uses: actions/upload-artifact@v4
+        id: upload_windows_installer
+        continue-on-error: true
         if: steps.mode.outputs.signing != 'true'
         with:
           name: windows-installer
           path: ${{ env.OUT }}/AgentMux-*-x64-setup.exe
           if-no-files-found: error
           retention-days: 7
+      - name: Wait before retrying uploading windows-installer
+        if: steps.upload_windows_installer.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-installer
+        uses: actions/upload-artifact@v4
+        if: steps.upload_windows_installer.outcome == 'failure'
+        with:
+          overwrite: true
+          name: windows-installer
+          path: ${{ env.OUT }}/AgentMux-*-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7
 
       - uses: actions/upload-artifact@v4
+        id: upload_windows_msix
+        continue-on-error: true
         with:
+          name: windows-msix
+          path: ${{ env.OUT }}/msix/AgentMux_*_x64.msix
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading windows-msix
+        if: steps.upload_windows_msix.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-msix
+        uses: actions/upload-artifact@v4
+        if: steps.upload_windows_msix.outcome == 'failure'
+        with:
+          overwrite: true
           name: windows-msix
           path: ${{ env.OUT }}/msix/AgentMux_*_x64.msix
           if-no-files-found: error
@@ -554,7 +615,22 @@ jobs:
       # The frontend's source maps, packed by package.sh before it strips them from the portable. The release job
       # collects every *.tar.xz, so the signed manifest lists this archive like the other files.
       - uses: actions/upload-artifact@v4
+        id: upload_windows_frontend_maps
+        continue-on-error: true
         with:
+          name: windows-frontend-maps
+          path: ${{ env.OUT }}/AgentMux_*_windows-frontend-maps.tar.xz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading windows-frontend-maps
+        if: steps.upload_windows_frontend_maps.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-frontend-maps
+        uses: actions/upload-artifact@v4
+        if: steps.upload_windows_frontend_maps.outcome == 'failure'
+        with:
+          overwrite: true
           name: windows-frontend-maps
           path: ${{ env.OUT }}/AgentMux_*_windows-frontend-maps.tar.xz
           if-no-files-found: error
@@ -814,14 +890,44 @@ jobs:
           & "$env:GITHUB_WORKSPACE\.ci-helper\scripts\windows-signing.ps1" -Action verify -Dir (Join-Path $env:WORK "out") -ListFile $one -Subject $env:SIGNER
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_windows_portable
+        continue-on-error: true
         with:
+          name: windows-portable
+          path: ${{ env.WORK }}/out/agentmux-*-x64-portable.7z
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading windows-portable
+        if: steps.upload_windows_portable.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-portable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_windows_portable.outcome == 'failure'
+        with:
+          overwrite: true
           name: windows-portable
           path: ${{ env.WORK }}/out/agentmux-*-x64-portable.7z
           if-no-files-found: error
           retention-days: 7
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_windows_installer
+        continue-on-error: true
         with:
+          name: windows-installer
+          path: ${{ env.WORK }}/out/AgentMux-*-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading windows-installer
+        if: steps.upload_windows_installer.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_windows_installer.outcome == 'failure'
+        with:
+          overwrite: true
           name: windows-installer
           path: ${{ env.WORK }}/out/AgentMux-*-x64-setup.exe
           if-no-files-found: error

@@ -331,6 +331,7 @@ jobs:
       - name: Keep the numbers
         if: always()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: perf-regression-${{ github.run_id }}
           path: |

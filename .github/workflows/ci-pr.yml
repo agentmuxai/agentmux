@@ -622,6 +622,7 @@ jobs:
       - name: Upload the resource trace
         if: ${{ always() && (failure() || cancelled()) && matrix.os == 'ubuntu-latest' }}
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: ci-resource-trace-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/resource-trace.log
@@ -828,7 +829,23 @@ jobs:
       - name: cargo nextest archive (CEF-free crates)
         run: cargo nextest archive -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats --archive-file "$env:RUNNER_TEMP\nextest-windows.tar.zst"
       - uses: actions/upload-artifact@v4
+        id: upload_nextest_windows_archive
+        continue-on-error: true
         with:
+          name: nextest-windows-archive
+          path: ${{ runner.temp }}\nextest-windows.tar.zst
+          # Only this run's shards read it.
+          retention-days: 1
+          compression-level: 0
+      - name: Wait before retrying uploading nextest-windows-archive
+        if: steps.upload_nextest_windows_archive.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading nextest-windows-archive
+        uses: actions/upload-artifact@v4
+        if: steps.upload_nextest_windows_archive.outcome == 'failure'
+        with:
+          overwrite: true
           name: nextest-windows-archive
           path: ${{ runner.temp }}\nextest-windows.tar.zst
           # Only this run's shards read it.
