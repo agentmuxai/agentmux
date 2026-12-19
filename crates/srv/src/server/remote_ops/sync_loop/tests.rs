@@ -97,3 +97,16 @@ fn a_machine_that_knocked_is_asked_once_and_a_machine_that_did_not_is_not() {
     assert!(!knocked("m-knocked-test"), "the knock is taken when it is read");
     assert!(!knocked("m-never-knocked-test"));
 }
+
+#[test]
+fn a_restore_is_noted_when_the_round_took_records_back_and_the_hold_is_gone_whatever_the_rounds_ending() {
+    let restored = |ended: Ended, taken_back: u64| Round { taken_back, ..round(ended, 0) };
+    // A later step (reissue, push, sweep) can fail after the take-back: the restore still happened and is noted.
+    assert!(restore_worthy(&restored(Ended::Synced, 3), false));
+    assert!(restore_worthy(&restored(Ended::Failed("a push was refused".into()), 3), false));
+    assert!(restore_worthy(&restored(Ended::Unreachable("the peer went away".into()), 3), false));
+    // Nothing taken back, or the hold still stands: the held notice speaks instead.
+    assert!(!restore_worthy(&restored(Ended::Synced, 0), false));
+    assert!(!restore_worthy(&restored(Ended::Failed("x".into()), 0), false));
+    assert!(!restore_worthy(&restored(Ended::Failed("x".into()), 3), true));
+}
