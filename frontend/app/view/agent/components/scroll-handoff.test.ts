@@ -194,6 +194,21 @@ describe("attachScrollHandoff", () => {
         expect(s.pane()).toBe(1240);
     });
 
+    it("a new notched gesture over the same preview after a pause skids at its edge again", () => {
+        const s = setup(midway);
+        s.toEdge(120);
+        s.skid(s.box, 120); // clock 16 (toEdge), 32 and 48
+        expect(s.wheel(s.box, 120, { at: 64 })).toBe(true); // still one gesture: spent forwards
+        expect(s.pane()).toBe(1120);
+        const again = 64 + SKID_GESTURE_IDLE_MS;
+        expect(s.wheel(s.box, 120, { at: again })).toBe(false);
+        expect(s.pane()).toBe(1120);
+        expect(s.wheel(s.box, 120, { at: again + 16 })).toBe(false);
+        expect(s.pane()).toBe(1120);
+        expect(s.wheel(s.box, 120, { at: again + 32 })).toBe(true);
+        expect(s.pane()).toBe(1240);
+    });
+
     it("at the top the wheel scrolled it to, the first notches up skid and the next goes to the pane", () => {
         const s = setup(midway);
         s.toEdge(-120);
@@ -594,6 +609,16 @@ describe("nextSkid", () => {
         for (let i = 0; i < N; i++) expect(step()).toEqual({ kind: "absorb" });
         expect(step()).toEqual({ kind: "forward", deltaY: 100 });
         expect(step()).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
+    it("a notched gesture after the idle gap re-arms the skid, while one gesture keeps forwarding", () => {
+        scrollToEdge({ timeStamp: 0 });
+        for (let i = 0; i < N; i++) expect(step({ timeStamp: 16 * (i + 1) })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 16 * (N + 1) })).toEqual({ kind: "forward", deltaY: 100 });
+        expect(step({ timeStamp: 16 * (N + 2) })).toEqual({ kind: "forward", deltaY: 100 });
+        const again = 16 * (N + 2) + SKID_GESTURE_IDLE_MS;
+        for (let i = 0; i < N; i++) expect(step({ timeStamp: again + 16 * i })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: again + 16 * N })).toEqual({ kind: "forward", deltaY: 100 });
     });
 
     it("an edge the wheel found the box at: forward at once, and keep forwarding", () => {

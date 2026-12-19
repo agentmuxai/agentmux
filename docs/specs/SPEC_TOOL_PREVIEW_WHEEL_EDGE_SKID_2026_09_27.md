@@ -3,6 +3,7 @@
 **Status:** implemented — #4335 (2026-10-04), in `components/scroll-handoff.ts`
 **Amended 2026-10-07:** §8 decision 4 is reversed for jekt and context-delivery boxes. Every capped transcript preview box now skids when its content fits, through one helper, `previewBox()`, and one SCSS mixin, `transcript-preview-box`. Operator's request; see [`docs/reports/REPORT_JEKT_COLLAPSE_AND_PREVIEW_SKID_2026_10_07.md`](../reports/REPORT_JEKT_COLLAPSE_AND_PREVIEW_SKID_2026_10_07.md) §2.2–2.3.
 **Amended 2026-11-16:** a box holds the wheel only at an edge the wheel scrolled it to (§9). The skid on arrival (§1, second case) and the skid of a box whose content fits (§8 decision 4 and the 2026-10-07 amendment) are withdrawn: together they left dead spots in the wheel wherever a preview slid under a resting pointer. `skidWhenFits` is gone.
+**Amended 2026-12-19:** a new notched-wheel gesture over the same preview, starting after `SKID_GESTURE_IDLE_MS` of silence, re-arms the skid (§10). A preview that slides under the pointer mid-gesture still forwards at once.
 **Date:** 2026-09-27, revised 2026-10-04 against main before implementing (see §0)
 **Author:** Camper (agent), at operator request
 **Related:** `SPEC_TOOL_PREVIEW_SCROLL_CHAINING_2026_07_03.md` (the hand-off this spec
@@ -347,3 +348,32 @@ debugging connection skip the browser's own latching, which rule 2 exists for.
   but only scrolls past would still go dead.
 - **Default the setting to 0.** No dead spots, but the end of a preview is no longer felt
   for anyone who has not found the setting.
+
+## 10. Amendment, 2026-12-19: a new notched gesture re-arms the skid
+
+### 10.1 The problem
+
+Once a notched-wheel gesture used up the skid and the pointer stayed over the same preview,
+`scrolled` stayed true and `phase` stayed `spent` for every later gesture in that direction.
+Each new spin was forwarded at once with no skid, so scrolling to the bottom of a preview and
+continuing to scroll gave no edge resistance again.
+
+### 10.2 The rule now
+
+In `nextSkid`, a notched-wheel event is a continuation of the previous gesture only when it is
+over the same box, in the same direction, and arrives less than `SKID_GESTURE_IDLE_MS` (250 ms)
+after the previous event over that box. Any other notched event starts a new gesture at that
+edge with the skid armed (`absorbed = 0`), whether the previous gesture was `skidding` or
+`spent`. A different box is still an arrival with `scrolled` false and forwards at once, so a
+preview that slides under the pointer mid-gesture never takes the wheel; continuous input keeps
+its rule from §4.3 (absorbed until the pause, the event after the pause is forwarded and spent).
+
+### 10.3 Tests
+
+**Unit, `nextSkid`:** a spent notched skid keeps forwarding within one gesture (events closer
+than the idle gap); an event `SKID_GESTURE_IDLE_MS` later absorbs the setting's notches again,
+then forwards.
+
+**DOM, `attachScrollHandoff`:** after a skid and a forwarded spent notch, a new notched gesture
+after the idle gap absorbs the setting's notches and then forwards again; a preview arriving
+under the pointer mid-gesture still forwards at once (§9 tests).

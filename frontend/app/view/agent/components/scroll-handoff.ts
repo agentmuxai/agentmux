@@ -19,9 +19,10 @@
  * (the setting) are absorbed (nothing moves, a line shows on that edge), and only
  * the one after scrolls the pane — so the end of a preview is felt, and the
  * notches meant for it don't run on into the pane. A trackpad or
- * high-resolution wheel is absorbed until its gesture pauses. This is the
- * browsers' own wheel-latching rule, done by hand because `contain` takes the
- * browser's out of the loop.
+ * high-resolution wheel is absorbed until its gesture pauses. A notched gesture
+ * that starts after that same pause re-arms the skid, so every spin over the
+ * same preview feels its edge. This is the browsers' own wheel-latching rule,
+ * done by hand because `contain` takes the browser's out of the loop.
  *
  * Only a box the wheel scrolled holds it. A box the wheel passes over (its
  * content fits, or it was already at that edge) hands every notch straight on,
@@ -110,12 +111,13 @@ export function nextSkid(prev: WheelSkid, input: SkidInput): { state: WheelSkid;
     // At an edge the wheel did not scroll it to (it fits, or it was already there), the wheel is passing over.
     if (input.limit <= 0 || !scrolled) return { state: { ...base, phase: "armed", absorbed: 0 }, action: { kind: "forward", deltaY: input.deltaY } };
 
-    // Turning the wheel round starts the hold over.
-    const phase = prev.dir === input.dir ? prev.phase : "armed";
-    const already = phase === "skidding" ? prev.absorbed : 0;
-    if (phase === "spent") return { state: { ...base, phase, absorbed: already }, action: { kind: "forward", deltaY: input.deltaY } };
-
     if (input.notches !== null) {
+        // A notched gesture that starts after a pause (or the other way) re-arms the skid, so every
+        // spin over the same preview feels its edge. Within one gesture a spent skid keeps forwarding.
+        const continuing = sameBox && prev.dir === input.dir && input.timeStamp - prev.lastAt < SKID_GESTURE_IDLE_MS;
+        const phase = continuing ? prev.phase : "armed";
+        const already = phase === "skidding" ? prev.absorbed : 0;
+        if (phase === "spent") return { state: { ...base, phase, absorbed: already }, action: { kind: "forward", deltaY: input.deltaY } };
         // Absorb up to `limit` notches in all, and pass on any further
         // notches this event coalesced (wheelDeltaY ±360 is three of them).
         const take = Math.max(0, Math.min(input.notches, input.limit - already));
@@ -125,6 +127,10 @@ export function nextSkid(prev: WheelSkid, input: SkidInput): { state: WheelSkid;
         if (rest === 0) return { state, action: { kind: "absorb" } };
         return { state, action: take > 0 ? { kind: "forward", deltaY: rest, absorbed: true } : { kind: "forward", deltaY: rest } };
     }
+    // Turning the wheel round starts the hold over.
+    const phase = prev.dir === input.dir ? prev.phase : "armed";
+    const already = phase === "skidding" ? prev.absorbed : 0;
+    if (phase === "spent") return { state: { ...base, phase, absorbed: already }, action: { kind: "forward", deltaY: input.deltaY } };
     // Continuous: absorb until the gesture pauses, then the next event moves the pane.
     if (phase === "skidding" && input.timeStamp - prev.lastAt >= SKID_GESTURE_IDLE_MS) {
         return { state: { ...base, phase: "spent", absorbed: already }, action: { kind: "forward", deltaY: input.deltaY } };
