@@ -37,6 +37,7 @@ fn open_clipboard_retry() -> bool {
 
 #[cfg(target_os = "windows")]
 fn read_clipboard_text() -> Result<String, String> {
+    use windows_sys::Win32::Globalization::{MultiByteToWideChar, CP_ACP};
     use windows_sys::Win32::System::DataExchange::*;
     use windows_sys::Win32::System::Memory::*;
     use windows_sys::Win32::System::Ole::{CF_TEXT, CF_UNICODETEXT};
@@ -64,7 +65,16 @@ fn read_clipboard_text() -> Result<String, String> {
             while *ptr.add(len) != 0 {
                 len += 1;
             }
-            let text = String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned();
+            // CF_TEXT is in the system ANSI code page, not UTF-8: widen it
+            // with that code page before decoding to a Rust string.
+            let needed = MultiByteToWideChar(CP_ACP, 0, ptr, len as i32, std::ptr::null_mut(), 0);
+            let text = if needed > 0 {
+                let mut wide = vec![0u16; needed as usize];
+                let written = MultiByteToWideChar(CP_ACP, 0, ptr, len as i32, wide.as_mut_ptr(), needed);
+                String::from_utf16_lossy(&wide[..written.max(0) as usize])
+            } else {
+                String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned()
+            };
             GlobalUnlock(ansi);
             CloseClipboard();
             return Ok(text);
