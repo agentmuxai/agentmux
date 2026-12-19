@@ -45,6 +45,23 @@ export function projectUnavailable(u: AgentUnavailable, now: number): Unavailabl
             tone: "warn",
         };
     }
+    if (u.providerBusy) {
+        if (u.resetsAtMs != null) {
+            const time = formatResetTime(u.resetsAtMs, now);
+            return {
+                chip: t("unavailable.chip.providerBusy", { time }),
+                line: t("unavailable.line.providerBusy", { time }),
+                tooltip: t("unavailable.tooltip.providerBusy", { time, in: inLabel(u.resetsAtMs, now) }),
+                tone: "warn",
+            };
+        }
+        return {
+            chip: t("unavailable.chip.providerBusyNoReset"),
+            line: t("unavailable.line.providerBusyNoReset"),
+            tooltip: t("unavailable.tooltip.providerBusyNoReset"),
+            tone: "warn",
+        };
+    }
     const window = windowWords(u.limitWindow);
     if (u.resetsAtMs != null) {
         const time = formatResetTime(u.resetsAtMs, now);
