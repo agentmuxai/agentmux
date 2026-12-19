@@ -114,6 +114,13 @@ pub enum ReserveError {
     CapExceeded { cap_usd: f64, used_usd: f64, requested_usd: f64 },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Settlement {
+    Actual { usd: f64 },
+    Estimated { usd: f64 },
+    UnknownModel { usd: f64 },
+}
+
 #[derive(Debug, Default)]
 pub struct Ledger {
     entries: HashMap<(String, String), LedgerEntry>,
@@ -159,21 +166,26 @@ impl Ledger {
         Ok(reservation)
     }
 
-    pub fn settle(&mut self, reservation_id: u64, actual: Option<(u64, u64)>, price_table: &PriceTable, model: &str) -> bool {
-        let Some(reservation) = self.reservations.remove(&reservation_id) else {
-            return false;
-        };
+    pub fn settle(
+        &mut self,
+        reservation_id: u64,
+        actual: Option<(u64, u64)>,
+        price_table: &PriceTable,
+        model: &str,
+    ) -> Option<Settlement> {
+        let reservation = self.reservations.remove(&reservation_id)?;
         let key = (reservation.project, reservation.month);
-        let Some(entry) = self.entries.get_mut(&key) else {
-            return false;
-        };
+        let entry = self.entries.get_mut(&key)?;
         entry.active_usd -= reservation.estimate.estimated_usd;
-        if let Some((input_tokens, output_tokens)) = actual {
-            if let Some(actual_usd) = price_table.estimate_usd(model, input_tokens, output_tokens) {
-                entry.settled_usd += actual_usd;
-            }
-        }
-        true
+        let settlement = match actual.and_then(|(input_tokens, output_tokens)| price_table.estimate_usd(model, input_tokens, output_tokens)) {
+            Some(usd) => Settlement::Actual { usd },
+            None if actual.is_some() => Settlement::UnknownModel { usd: reservation.estimate.estimated_usd },
+            None => Settlement::Estimated { usd: reservation.estimate.estimated_usd },
+        };
+        entry.settled_usd += match settlement {
+            Settlement::Actual { usd } | Settlement::Estimated { usd } | Settlement::UnknownModel { usd } => usd,
+        };
+        Some(settlement)
     }
 
     pub fn entry(&self, project: &str, month: &str) -> Option<&LedgerEntry> {
@@ -232,13 +244,27 @@ mod tests {
     fn reservations_include_active_estimates_and_settle_actual_usage() {
         let mut ledger = Ledger::default();
         let estimate = preflight_estimate(&table(), "vertex-test", 25, 100, None).unwrap();
-        let reservation = ledger.reserve("project-a", "2026-12", estimate, 0.001).unwrap();
-        assert!(ledger.reserve("project-a", "2026-12", estimate, 0.001).is_err());
+        let reservation = ledger.reserve("project-a", "2026-12", estimate, 0.0005).unwrap();
+        assert!(ledger.reserve("project-a", "2026-12", estimate, 0.0005).is_err());
         assert!((ledger.entry("project-a", "2026-12").unwrap().active_usd - 0.000325).abs() < f64::EPSILON);
-        assert!(ledger.settle(reservation.id, Some((125, 50)), &table(), "vertex-test"));
+        assert_eq!(ledger.settle(reservation.id, Some((125, 50)), &table(), "vertex-test"), Some(Settlement::Actual { usd: 0.000225 }));
         let entry = ledger.entry("project-a", "2026-12").unwrap();
         assert_eq!(entry.active_usd, 0.0);
         assert!((entry.settled_usd - 0.000225).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn missing_usage_settles_conservatively_and_unknown_models_are_distinct() {
+        let mut ledger = Ledger::default();
+        let estimate = preflight_estimate(&table(), "vertex-test", 25, 100, None).unwrap();
+        let no_usage = ledger.reserve("project-a", "2026-12", estimate, 0.001).unwrap();
+        assert_eq!(ledger.settle(no_usage.id, None, &table(), "vertex-test"), Some(Settlement::Estimated { usd: 0.000325 }));
+        let unknown_model = ledger.reserve("project-a", "2026-12", estimate, 0.001).unwrap();
+        assert_eq!(
+            ledger.settle(unknown_model.id, Some((125, 50)), &table(), "unknown-model"),
+            Some(Settlement::UnknownModel { usd: 0.000325 })
+        );
+        assert!((ledger.entry("project-a", "2026-12").unwrap().settled_usd - 0.00065).abs() < f64::EPSILON);
     }
 
     #[test]
