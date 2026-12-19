@@ -60,7 +60,7 @@ pub fn list(store: &Store, now: i64) -> Result<Vec<Notice>, String> {
             let line = lines.iter().find(|line| line.at == at).expect("burst anchor comes from these lines");
             out.push(Notice { kind: BURST, agent: agent_of(&line.actor).to_string(), entry_id: entry_id.clone(), label: line.label.clone(), at, detail: n.to_string() });
         }
-        for (line, host) in new_hosts(lines.iter(), hosts_before.remove(entry_id).unwrap_or_default()) {
+        for (line, host) in new_hosts(lines.iter().copied(), hosts_before.remove(entry_id).unwrap_or_default()) {
             out.push(Notice { kind: HOST, agent: agent_of(&line.actor).to_string(), entry_id: entry_id.clone(), label: line.label.clone(), at: line.at, detail: host });
         }
     }
