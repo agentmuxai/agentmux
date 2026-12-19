@@ -10,11 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UseNotice } from "./vault-store";
 
 let listed: UseNotice[] = [];
-const noticeIsFine = vi.fn<(n: Pick<UseNotice, "agent" | "entry_id" | "kind">) => Promise<unknown>>();
+const noticeIsFine = vi.fn<(n: Pick<UseNotice, "agent" | "entry_id" | "kind" | "detail">) => Promise<unknown>>();
 const turnAgentOff = vi.fn<(agent: string) => Promise<unknown>>();
 vi.mock("./vault-store", () => ({
     loadUseNotices: () => Promise.resolve(listed),
-    noticeIsFine: (n: Pick<UseNotice, "agent" | "entry_id" | "kind">) => noticeIsFine(n),
+    noticeIsFine: (n: Pick<UseNotice, "agent" | "entry_id" | "kind" | "detail">) => noticeIsFine(n),
     turnAgentOff: (agent: string) => turnAgentOff(agent),
 }));
 

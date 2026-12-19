@@ -214,9 +214,9 @@ fn op_key_restore(state: &AppState, store: &Store, body: &Value) -> OpResult {
 fn op_notice(store: &Store, op: &str, body: &Value) -> OpResult {
     let now = agentmux_common::time::now_ms();
     if op == "notice_list" {
-        return Ok((json!({ "notices": vault::notices::list(store, now) }), false));
+        return Ok((json!({ "notices": vault::notices::list(store, now)? }), false));
     }
-    vault::notices::fine(store, &text_arg(body, "agent"), &text_arg(body, "entry_id"), &text_arg(body, "kind"), now)?;
+    vault::notices::fine(store, &text_arg(body, "agent"), &text_arg(body, "entry_id"), &text_arg(body, "kind"), &text_arg(body, "detail"), now)?;
     Ok((json!({}), true))
 }
 

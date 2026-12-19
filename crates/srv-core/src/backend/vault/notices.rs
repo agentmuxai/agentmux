@@ -9,7 +9,7 @@
 //! one agent and entry up to that moment; the next unusual use shows again. Only the host's person-facing calls read or
 //! answer them; no agent tool does.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -39,35 +39,39 @@ pub struct Notice {
 }
 
 /// The notices of the last week that the person has not said are fine, newest first.
-pub fn list(store: &Store, now: i64) -> Vec<Notice> {
+pub fn list(store: &Store, now: i64) -> Result<Vec<Notice>, String> {
     let since = now - WINDOW_MS;
-    // All of the record, so a host or a burst is judged against the entry's earlier uses too; only what falls in the window is shown.
-    let uses = store.vault_agent_use_lines(0).unwrap_or_default();
+    let uses = store.vault_agent_use_lines(since).map_err(|e| e.to_string())?;
+    let earlier_hosts = store.vault_agent_use_hosts_before(since).map_err(|e| e.to_string())?;
     let mut out: Vec<Notice> = Vec::new();
-    for first in store.vault_first_uses(since).unwrap_or_default() {
+    for first in store.vault_first_uses(since).map_err(|e| e.to_string())? {
         out.push(Notice { kind: FIRST, agent: agent_of(&first.actor).to_string(), entry_id: first.entry_id, label: first.label, at: first.at, detail: String::new() });
     }
-    let mut by_pair: BTreeMap<(String, String), Vec<&crate::backend::storage::vault_notice::UseLine>> = BTreeMap::new();
+    let mut by_entry: BTreeMap<String, Vec<&crate::backend::storage::vault_notice::UseLine>> = BTreeMap::new();
     for u in &uses {
-        by_pair.entry((u.actor.clone(), u.entry_id.clone())).or_default().push(u);
+        by_entry.entry(u.entry_id.clone()).or_default().push(u);
     }
-    for ((actor, entry_id), lines) in &by_pair {
-        let agent = agent_of(actor).to_string();
+    let mut hosts_before: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (entry_id, host) in earlier_hosts {
+        hosts_before.entry(entry_id).or_default().insert(host);
+    }
+    for (entry_id, lines) in &by_entry {
         if let Some((at, n)) = latest_burst(lines.iter().map(|l| l.at)).filter(|(at, _)| *at >= since) {
-            out.push(Notice { kind: BURST, agent: agent.clone(), entry_id: entry_id.clone(), label: lines[0].label.clone(), at, detail: n.to_string() });
+            let line = lines.iter().find(|line| line.at == at).expect("burst anchor comes from these lines");
+            out.push(Notice { kind: BURST, agent: agent_of(&line.actor).to_string(), entry_id: entry_id.clone(), label: line.label.clone(), at, detail: n.to_string() });
         }
-        for (at, host) in new_hosts(lines.iter().map(|l| (l.at, l.host.as_str()))).into_iter().filter(|(at, _)| *at >= since) {
-            out.push(Notice { kind: HOST, agent: agent.clone(), entry_id: entry_id.clone(), label: lines[0].label.clone(), at, detail: host });
+        for (line, host) in new_hosts(lines.iter(), hosts_before.remove(entry_id).unwrap_or_default()) {
+            out.push(Notice { kind: HOST, agent: agent_of(&line.actor).to_string(), entry_id: entry_id.clone(), label: line.label.clone(), at: line.at, detail: host });
         }
     }
-    let fines = store.vault_notice_fines().unwrap_or_default();
-    out.retain(|n| !fines.iter().any(|(a, e, k, at)| *a == n.agent && *e == n.entry_id && k == n.kind && *at >= n.at));
+    let fines = store.vault_notice_fines().map_err(|e| e.to_string())?;
+    out.retain(|n| !fines.iter().any(|(a, e, k, host, at)| *a == n.agent && *e == n.entry_id && k == n.kind && (n.kind != HOST || host == &n.detail) && *at >= n.at));
     out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.agent.cmp(&b.agent)));
-    out
+    Ok(out)
 }
 
 /// The person's "This is fine" for one kind of notice about `agent` and `entry_id`.
-pub fn fine(store: &Store, agent: &str, entry_id: &str, kind: &str, now: i64) -> Result<(), String> {
+pub fn fine(store: &Store, agent: &str, entry_id: &str, kind: &str, detail: &str, now: i64) -> Result<(), String> {
     if ![FIRST, BURST, HOST].contains(&kind) {
         return Err(format!("no notice kind {kind:?}"));
     }
@@ -75,7 +79,16 @@ pub fn fine(store: &Store, agent: &str, entry_id: &str, kind: &str, now: i64) ->
     if agent.is_empty() || entry_id.is_empty() {
         return Err("say which agent and which entry".into());
     }
-    store.vault_notice_fine_set(agent, entry_id, kind, now).map_err(|e| e.to_string())
+    let host = if kind == HOST {
+        let host = detail.trim();
+        if host.is_empty() {
+            return Err("say which host is fine".into());
+        }
+        host
+    } else {
+        ""
+    };
+    store.vault_notice_fine_set(agent, entry_id, kind, host, now).map_err(|e| e.to_string())
 }
 
 /// The latest time `BURST_USES` or more of `times` (oldest first) fall inside `BURST_MS`, with how many do there.
@@ -83,31 +96,34 @@ fn latest_burst(times: impl Iterator<Item = i64>) -> Option<(i64, usize)> {
     let times: Vec<i64> = times.collect();
     let mut best = None;
     let mut start = 0;
+    let mut in_burst = false;
     for end in 0..times.len() {
         while times[end] - times[start] > BURST_MS {
             start += 1;
         }
         let n = end - start + 1;
         if n >= BURST_USES {
-            best = Some((times[end], n));
+            if !in_burst {
+                best = Some((times[end], n));
+                in_burst = true;
+            }
+        } else {
+            in_burst = false;
         }
     }
     best
 }
 
-/// The first use from each host after the first one the entry was used from, each as that time and host. A host that has
-/// been used before is not new again, so a "This is fine" for a second computer holds while it goes on being used.
-fn new_hosts<'a>(lines: impl Iterator<Item = (i64, &'a str)>) -> Vec<(i64, String)> {
-    let mut seen: Vec<&str> = Vec::new();
+/// The first use from each host not seen in the entry's earlier record, each as that use and host.
+fn new_hosts<'a>(lines: impl Iterator<Item = &'a crate::backend::storage::vault_notice::UseLine>, mut seen: BTreeSet<String>) -> Vec<(&'a crate::backend::storage::vault_notice::UseLine, String)> {
     let mut found = Vec::new();
-    for (at, host) in lines.filter(|(_, h)| !h.is_empty()) {
-        if seen.contains(&host) {
+    for line in lines.filter(|line| !line.host.is_empty()) {
+        if !seen.insert(line.host.clone()) {
             continue;
         }
-        if !seen.is_empty() {
-            found.push((at, host.to_string()));
+        if seen.len() > 1 {
+            found.push((line, line.host.clone()));
         }
-        seen.push(host);
     }
     found
 }
