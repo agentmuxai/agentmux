@@ -10,8 +10,9 @@
 //! new agent) was refused by the spawn gate although the machine was signed in. When exactly one
 //! login exists, the gate binds the agent to it, once: the link is written like any other, so
 //! Connectors shows it and the person can change it. Where the launch's bindings came from its
-//! template, the link is written on the template, whose links the launch inherits; a launch with
-//! links of its own takes it on the launch. Two or more accounts are the person's choice and
+//! template (the template has links the launch inherits), the link is written on the template; a
+//! launch with links of its own, and a template with none, take it on the launch. Two or more
+//! accounts are the person's choice and
 //! the refusal stands. With no account at all, on a computer with no screen only, the login in AgentMux's
 //! own shared folder (never the person's `~/.grok` or `~/.config/muse`) becomes the account, as
 //! `0048_seed_grok_muse_accounts` did for the agents that existed then. The login moves into the account's
@@ -51,14 +52,23 @@ pub(super) fn adopt_sole_login(id_store: &Store, identity_store: &Store, instanc
 }
 
 /// Where the adopted link is written: on the template when the launch has no direct links of its
-/// own (its bindings are the template's, and a direct link would end the template fallback that
-/// supplies them), else on the launch.
+/// own and the template has links (its bindings are the template's, and a direct link would end
+/// the template fallback that supplies them), else on the launch. A template with no links of its
+/// own gives the launch nothing to inherit, so the adopted account is the launch's alone, as
+/// before: writing it on the shared template would hand it to every other launch of that template.
 fn link_target(identity_store: &Store, instance: &AgentInstance, parent_template_id: &str) -> String {
     if parent_template_id.is_empty() {
         return instance.definition_id.clone();
     }
     match identity_store.agent_identity_list_for_agent(&instance.definition_id) {
-        Ok(links) if links.is_empty() => parent_template_id.to_string(),
+        Ok(links) if links.is_empty() => match identity_store.agent_identity_list_for_agent(parent_template_id) {
+            Ok(tpl) if !tpl.is_empty() => parent_template_id.to_string(),
+            Ok(_) => instance.definition_id.clone(),
+            Err(e) => {
+                tracing::warn!(target: "identity", agent = %instance.definition_id, error = %e, "template-link lookup failed while adopting the only login; linking the launch");
+                instance.definition_id.clone()
+            }
+        },
         Ok(_) => instance.definition_id.clone(),
         Err(e) => {
             tracing::warn!(target: "identity", agent = %instance.definition_id, error = %e, "direct-link lookup failed while adopting the only login; linking the launch");
@@ -265,7 +275,11 @@ mod tests {
     fn linking_on_the_template_tells_panels_the_templates_links_changed() {
         let f = Fixture::new();
         f.account("only", "muse");
+        f.account("gh-one", "github");
         let _tpl = f.agent("tpl", "muse");
+        // The template has a link of its own, so the adopted account is linked there (a template with none
+        // gains none: see a_template_launch_whose_template_has_no_links_takes_the_adopted_link_on_the_launch).
+        f.identity_store.agent_identity_link("tpl", "gh-one", "github").unwrap();
         let launch = f.agent("m", "muse");
 
         assert_eq!(f.adopt_with_parent(&launch, "muse", "tpl", Vec::new()).len(), 1);
@@ -418,5 +432,19 @@ mod tests {
         assert_eq!(bindings.len(), 2);
         assert_eq!(f.linked("m", "muse").as_deref(), Some("only"));
         assert_eq!(f.linked("tpl", "muse"), None, "a launch with its own links does not write on the template");
+    }
+
+    #[test]
+    fn a_template_launch_whose_template_has_no_links_takes_the_adopted_link_on_the_launch() {
+        let f = Fixture::new();
+        f.account("only", "muse");
+        let _tpl = f.agent("tpl", "muse");
+        let launch = f.agent("m", "muse");
+
+        let bindings = f.adopt_with_parent(&launch, "muse", "tpl", Vec::new());
+
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(f.linked("m", "muse").as_deref(), Some("only"), "the adopted account is this launch's, as before");
+        assert_eq!(f.linked("tpl", "muse"), None, "a template with no links of its own gains none");
     }
 }

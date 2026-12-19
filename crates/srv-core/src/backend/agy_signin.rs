@@ -39,11 +39,15 @@ const TOKEN_FILE: [&str; 2] = ["antigravity-cli", "antigravity-oauth-token"];
 /// sign-in wrote its token to a file because it was made with the switch, and agy reads that file only with it) so
 /// [`has_own_account`] holds and `agy_home` names the folder as agy's home. Without this a launch on an agent whose own
 /// environment lacked the switch started agy on the machine's `~/.gemini`, which has no token: "You are not logged into
-/// Antigravity", though the person had just signed in. An agent with a Gemini API key keeps its own folder (`agy_home`), and an
-/// account folder with no sign-in in it changes nothing: the agent runs on the machine's own sign-in as before.
+/// Antigravity", though the person had just signed in. An agent on a route chosen by hand (a Gemini API key, `AGY_ADC_AUTH`, a
+/// Google Cloud project, a Vertex service account) keeps its own folder (`agy_home`), and an account folder with no sign-in in it
+/// changes nothing: the agent runs on the machine's own sign-in as before.
 pub fn claim_signed_in_account(provider: &str, env: &mut HashMap<String, String>) {
     let named = |env: &HashMap<String, String>, key: &str| env.get(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-    if provider != "agy" || has_own_account(env) || named(env, "GEMINI_API_KEY").is_some() {
+    // A route chosen by hand is launched as chosen, exactly as `apply_to_launch` has it: claiming the folder's
+    // sign-in here would also switch agy to the folder (`agy_home`), including for an agent the Vertex launch step
+    // has just put on its route (`GOOGLE_CLOUD_PROJECT`, `AGY_ADC_AUTH` in env by now).
+    if provider != "agy" || has_own_account(env) || chosen_by_hand(env) {
         return;
     }
     let Some(folder) = named(env, ACCOUNT_DIR_VAR) else { return };
@@ -303,6 +307,14 @@ mod tests {
         let mut keyed = env(&[(ACCOUNT_DIR_VAR, &folder), ("GEMINI_API_KEY", "k")]);
         claim_signed_in_account("agy", &mut keyed);
         assert!(!has_own_account(&keyed), "a Gemini API key keeps its own folder");
+
+        // Every route chosen by hand, not only the API key: the Vertex launch step has already put its variables
+        // in env by the time this runs, and claiming the folder would switch the launch to the folder's sign-in.
+        for route in [("GOOGLE_CLOUD_PROJECT", "p"), ("AGY_ADC_AUTH", "true"), ("AGY_VERTEX_CREDENTIALS_ENTRY", "vault:e")] {
+            let mut chosen = env(&[(ACCOUNT_DIR_VAR, &folder), route]);
+            claim_signed_in_account("agy", &mut chosen);
+            assert!(!has_own_account(&chosen), "a route chosen by hand ({}) is launched as chosen", route.0);
+        }
 
         let mut other = only_folder.clone();
         claim_signed_in_account("claude", &mut other);
