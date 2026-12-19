@@ -1,32 +1,12 @@
 name: build-server-package
 
-# The AgentMux Headless package: the server, the `agentmux` command, the two helper programs agents run, and the built
-# web UI, as one tarball per platform (docs/specs/SPEC_HEADLESS_SERVER_PACKAGE_AND_LOCAL_WEB_UI_2026_11_12.md section 4).
-# Linux x64 and arm64, macOS arm64 and x64, and Windows x64 (a .zip: docs/specs/SPEC_HEADLESS_RENAME_AND_PER_PLATFORM_2026_11_16.md 5.1).
-# release-core.yml calls this and publishes the tarballs with the release;
-# `scripts/install/install.sh --headless` installs one after checking it against the release's signed manifest.
+# The AgentMux Headless package: the server, the `agentmux` command, the two helper programs agents run, and the built web UI, as one tarball per platform (docs/specs/SPEC_HEADLESS_SERVER_PACKAGE_AND_LOCAL_WEB_UI_2026_11_12.md section 4). Linux x64 and arm64, macOS arm64 and x64, and Windows x64 (a .zip: docs/specs/SPEC_HEADLESS_RENAME_AND_PER_PLATFORM_2026_11_16.md 5.1). release-core.yml calls this and publishes the tarballs with the release; `scripts/install/install.sh --headless` installs one after checking it against the release's signed manifest.
 #
-# Each leg builds natively, packs with scripts/package-server.sh, then unpacks the tarball it made and runs it: the
-# command answers, and a server started from the package serves /health and the web UI. Linux legs build on the
-# oldest runner image so the programs run on older distributions.
+# Each leg builds natively, packs with scripts/package-server.sh, then unpacks the tarball it made and runs it: the command answers, and a server started from the package serves /health and the web UI. Linux legs build on the oldest runner image so the programs run on older distributions.
 #
-# `legs` says which platforms: `release` is the four legs on kinds of runner a release already waits for (ubuntu-22.04,
-# macos-latest and windows-latest, which the desktop builds use, and the hosted arm64 Linux kind, which container-image.yml uses), which
-# is all release-core.yml asks for, because `sign-release` and `publish` wait for this workflow and a leg queued for a
-# scarce runner (macos-15-intel) would hold the release for as long as GitHub keeps it queued (up to 24 hours) and nobody
-# can cancel one leg of a run. `all` (the default, and what a pull request that changes this file runs) adds that one, so
-# a workflow_dispatch can still build it; a release does not publish it, because the signed manifest is made once from
-# the files the release has when `sign-release` runs and `install.sh --headless` accepts nothing the manifest does not list.
-# A release without it says so in its summary, and `install.sh --headless` says that version has no Headless package for the
-# platform.
+# `legs` says which platforms: `release` is the four legs on kinds of runner a release already waits for (ubuntu-22.04, macos-latest and windows-latest, which the desktop builds use, and the hosted arm64 Linux kind, which container-image.yml uses), which is all release-core.yml asks for, because `sign-release` and `publish` wait for this workflow and a leg queued for a scarce runner (macos-15-intel) would hold the release for as long as GitHub keeps it queued (up to 24 hours) and nobody can cancel one leg of a run. `all` (the default, and what a pull request that changes this file runs) adds that one, so a workflow_dispatch can still build it; a release does not publish it, because the signed manifest is made once from the files the release has when `sign-release` runs and `install.sh --headless` accepts nothing the manifest does not list. A release without it says so in its summary, and `install.sh --headless` says that version has no Headless package for the platform.
 #
-# `sign` (a release asks for it, once the repository variable SERVER_PACKAGE_MACOS_SIGNING is 'true'; release-core.yml; a dispatch on main
-# building ref main can ask for it too, to prove the signing without a release, and this file uploads nothing to a release):
-# the macOS programs are signed with the Developer ID certificate and notarized before they are packed, as the desktop
-# app's are (build-macos.yml, scripts/package-macos.sh). Without it they carry only the linker's ad-hoc signature, which
-# Gatekeeper rejects for a tarball a browser downloaded. On the macOS leg the work is three jobs: `package` builds the
-# programs and uploads them unsigned; `sign-macos` is the only job with the identity token, and runs no code of the built
-# ref; `pack-macos` packs the signed programs and runs them. Linux and an unsigned macOS leg are `package` alone.
+# `sign` (a release asks for it, once the repository variable SERVER_PACKAGE_MACOS_SIGNING is 'true'; release-core.yml; a dispatch on main building ref main can ask for it too, to prove the signing without a release, and this file uploads nothing to a release): the macOS programs are signed with the Developer ID certificate and notarized before they are packed, as the desktop app's are (build-macos.yml, scripts/package-macos.sh). Without it they carry only the linker's ad-hoc signature, which Gatekeeper rejects for a tarball a browser downloaded. On the macOS leg the work is three jobs: `package` builds the programs and uploads them unsigned; `sign-macos` is the only job with the identity token, and runs no code of the built ref; `pack-macos` packs the signed programs and runs them. Linux and an unsigned macOS leg are `package` alone.
 
 on:
   workflow_call:
@@ -84,9 +64,7 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request replaces the run of its old head: a run for a commit nobody will merge must not hold or wait
-# for a macOS runner while a release's signing proof waits behind it. Every other run (a dispatch, or a call from a release)
-# has a group of its own and is never cancelled.
+# A newer push to a pull request replaces the run of its old head: a run for a commit nobody will merge must not hold or wait for a macOS runner while a release's signing proof waits behind it. Every other run (a dispatch, or a call from a release) has a group of its own and is never cancelled.
 concurrency:
   group: server-package-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -108,9 +86,8 @@ jobs:
           LEGS: ${{ inputs.legs }}
           EVENT: ${{ github.event_name }}
         run: |
-          # timeout: the leg's limit in minutes, about twice its normal duration (a release builds with no cache).
-          # Windows took 26.8-41.9 min over 20 recent successful runs (median 33.2), so 70; the macOS DMG leg already
-          # holds a release longer.
+          # timeout: the leg's limit in minutes, about twice its normal duration (a release builds with no cache); Windows
+          # took 26.8-41.9 min over 20 recent successful runs (median 33.2), so 70; the macOS DMG leg already holds a release longer.
           release='[{"os":"linux","arch":"x64","runner":"ubuntu-22.04","timeout":50},{"os":"linux","arch":"arm64","runner":"ubuntu-22.04-arm","timeout":50},{"os":"macos","arch":"arm64","runner":"macos-latest","timeout":140},{"os":"windows","arch":"x64","runner":"windows-latest","timeout":70}]'
           late='[{"os":"macos","arch":"x64","runner":"macos-15-intel","timeout":160}]'
           # A pull request builds the four legs too: the Intel macOS runner is the scarce one, and the package script is the same on both macOS arches.
