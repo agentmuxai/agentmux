@@ -178,7 +178,14 @@ No cron jobs configured.")).unwrap_or_else(|| "No cron jobs configured.".to_stri
     let mut lines: Vec<String> = paused_all.into_iter().collect();
     lines.push(format!("{} cron job(s):", jobs.len()));
     for j in &jobs {
-        let status_str = if j["enabled"].as_bool().unwrap_or(false) { "enabled" } else { "paused" };
+        let status_str = if j["enabled"].as_bool().unwrap_or(false) {
+            "enabled".to_string()
+        } else {
+            match j["paused_reason"].as_str().map(str::trim).filter(|r| !r.is_empty()) {
+                Some(reason) => format!("paused: {reason}"),
+                None => "paused".to_string(),
+            }
+        };
         let next = j["next_fire"].as_str().unwrap_or("—");
         let fires = j["fire_count"].as_i64().unwrap_or(0);
         let max = j["max_fires"].as_i64().map(|n| format!("/{n}")).unwrap_or_default();

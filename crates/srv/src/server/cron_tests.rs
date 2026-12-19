@@ -42,6 +42,65 @@ fn state_delivering_to(block: &'static str) -> (AppState, String, String) {
     (state, owner, other)
 }
 
+/// [`state_delivering_to`]'s agents plus `extra`, with a shared definition store so seats can be set.
+fn state_with_seats(extra: &[(&str, &str)]) -> (AppState, String, String, tempfile::TempDir) {
+    let mut state = crate::server::tests::test_state();
+    crate::server::cron::use_test_store_for_jobs(&mut state);
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(Arc::new(crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+    let mut agents = vec![("uid-jobs-owner", "jobs-owner"), ("uid-jobs-other", "jobs-other")];
+    agents.extend_from_slice(extra);
+    for (uid, slug) in agents {
+        let mut def = test_agent_def(uid, slug, "claude", "agent", 1, "");
+        def.slug = slug.to_string();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+    }
+    state.mstore.attach_token_index().unwrap();
+    let owner = state.mstore.agent_token_ensure("uid-jobs-owner").unwrap();
+    let other = state.mstore.agent_token_ensure("uid-jobs-other").unwrap();
+    let ledger = RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    ledger.install_jobs(state.mstore.clone());
+    state.cron_scheduler.install_runs(ledger);
+    let sched = state.cron_scheduler.clone();
+    sched.install_delivery(Arc::new(move |_req, _uid| Box::pin(async move { json!({"success": true, "block_id": "b-target"}) })));
+    (state, owner, other, dir)
+}
+
+fn seat(state: &AppState, uid: &str, lead_uid: &str) {
+    state
+        .mstore
+        .agent_seat_set(uid, Some(&crate::registry::AgentSeat { role: "worker".into(), lead: Some(lead_uid.into()), ..Default::default() }))
+        .unwrap();
+}
+
+fn audited(slug: &str, action: &str) -> bool {
+    crate::backend::reactive::handler::get_global_handler()
+        .get_audit_log(usize::MAX)
+        .iter()
+        .any(|e| e.source_agent.as_deref() == Some(slug) && e.outcome.as_deref() == Some(action) && e.success)
+}
+
+fn mark_retired(state: &AppState, agent_id: &str, name: &str) {
+    use crate::backend::storage::agent_retirements::{source, NewProposal, Proposal};
+    let created = state
+        .id_store
+        .retirement_propose(&NewProposal {
+            agent_id,
+            agent_name: name,
+            source: source::REQUEST,
+            proposed_by: "test",
+            reason: "done",
+            now_ms: 0,
+            retire_now: false,
+        })
+        .unwrap();
+    let id = match created {
+        Proposal::Created(r) => r.id,
+        other => panic!("{other:?}"),
+    };
+    assert!(state.id_store.retirement_retired(&id, "test", "/tmp/archive.abf", "hash", &[], 1).unwrap());
+}
+
 async fn send(state: &AppState, method: Method, token: Option<&str>, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
     let mut req = Request::builder().method(method).uri(uri).header("X-AuthKey", "test-secret-key");
     if let Some(t) = token {
@@ -420,6 +479,80 @@ async fn an_edit_changes_the_definition_and_keeps_old_jobs_editable() {
     assert_eq!(status, StatusCode::OK, "the target may pause it");
     let (status, v) = send(&state, Method::PATCH, Some(&owner), uri, Some(json!({ "id": "other-id" }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+}
+
+/// The target's lead may pause, resume and delete a job its agent is aimed at, even though the job is owned by someone
+/// else; every action is audited under the calling lead.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_can_pause_resume_and_delete_a_job_aimed_at_its_agent() {
+    let (state, owner, _other, _dir) = state_with_seats(&[("uid-jobs-lead", "jobs-lead"), ("uid-jobs-target", "jobs-target")]);
+    let lead = state.mstore.agent_token_ensure("uid-jobs-lead").unwrap();
+    seat(&state, "uid-jobs-target", "uid-jobs-lead");
+    let id = create(&state, &owner, json!({})).await;
+    let uri = format!("/agentmux/jobs/{id}");
+
+    let (status, v) = send(&state, Method::PATCH, Some(&lead), &uri, Some(json!({ "action": "pause" }))).await;
+    assert_eq!(status, StatusCode::OK, "the target's lead may pause it: {v}");
+    assert!(!state.mstore.cron_get(&id).unwrap().unwrap().enabled);
+    let (status, v) = send(&state, Method::PATCH, Some(&lead), &uri, Some(json!({ "action": "resume" }))).await;
+    assert_eq!(status, StatusCode::OK, "the target's lead may resume it: {v}");
+    assert!(state.mstore.cron_get(&id).unwrap().unwrap().enabled);
+    let (status, v) = send(&state, Method::DELETE, Some(&lead), &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "the target's lead may delete it: {v}");
+    assert!(state.mstore.cron_get(&id).unwrap().is_none());
+    for action in ["schedule.pause", "schedule.resume", "schedule.delete"] {
+        assert!(audited("jobs-lead", action), "{action} was recorded under the caller");
+    }
+}
+
+/// The owner's lead may pause a job owned by its agent even when it targets another agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_can_pause_a_job_owned_by_its_agent() {
+    let (state, owner, _other, _dir) = state_with_seats(&[("uid-jobs-lead", "jobs-lead")]);
+    let lead = state.mstore.agent_token_ensure("uid-jobs-lead").unwrap();
+    seat(&state, "uid-jobs-owner", "uid-jobs-lead");
+    let id = create(&state, &owner, json!({ "target": "jobs-other", "target_uid": "uid-jobs-other" })).await;
+    let uri = format!("/agentmux/jobs/{id}");
+    let (status, v) = send(&state, Method::PATCH, Some(&lead), &uri, Some(json!({ "action": "pause" }))).await;
+    assert_eq!(status, StatusCode::OK, "the owner's lead may pause it: {v}");
+    assert!(!state.mstore.cron_get(&id).unwrap().unwrap().enabled);
+    assert!(audited("jobs-lead", "schedule.pause"), "recorded under the caller");
+}
+
+/// A job whose owner has retired can be paused, resumed and deleted by any agent, recorded under that agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retired_owners_job_is_open_to_any_agent_and_audited() {
+    let (state, _owner, other, _dir) = state_with_seats(&[]);
+    let mut job = crate::backend::cron::test_job("retired-owner-job", "tick", "someone-else", "uid-someone-else", "uid-jobs-owner");
+    job.created_at = agentmux_common::time::now_ms() / 1000;
+    state.mstore.cron_create(&job).unwrap();
+    mark_retired(&state, "uid-jobs-owner", "jobs-owner");
+
+    let uri = "/agentmux/jobs/retired-owner-job";
+    let (status, v) = send(&state, Method::PATCH, Some(&other), uri, Some(json!({ "action": "pause" }))).await;
+    assert_eq!(status, StatusCode::OK, "any agent may pause a retired owner's job: {v}");
+    assert_eq!(state.mstore.cron_get("retired-owner-job").unwrap().unwrap().paused_reason, "");
+    let (status, v) = send(&state, Method::PATCH, Some(&other), uri, Some(json!({ "action": "resume" }))).await;
+    assert_eq!(status, StatusCode::OK, "any agent may resume it: {v}");
+    let (status, v) = send(&state, Method::DELETE, Some(&other), uri, None).await;
+    assert_eq!(status, StatusCode::OK, "any agent may delete it: {v}");
+    for action in ["schedule.pause", "schedule.resume", "schedule.delete"] {
+        assert!(audited("jobs-other", action), "{action} was recorded under the caller");
+    }
+}
+
+/// A job whose target has retired can be changed by an agent that is not its creator, owner or target.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retired_targets_job_is_open_to_any_agent() {
+    let (state, owner, _other, _dir) = state_with_seats(&[("uid-jobs-stranger", "jobs-stranger")]);
+    let stranger = state.mstore.agent_token_ensure("uid-jobs-stranger").unwrap();
+    let id = create(&state, &owner, json!({ "target": "jobs-other", "target_uid": "uid-jobs-other" })).await;
+    mark_retired(&state, "uid-jobs-other", "jobs-other");
+    let uri = format!("/agentmux/jobs/{id}");
+    let (status, v) = send(&state, Method::PATCH, Some(&stranger), &uri, Some(json!({ "action": "pause" }))).await;
+    assert_eq!(status, StatusCode::OK, "any agent may change a retired target's job: {v}");
+    assert!(!state.mstore.cron_get(&id).unwrap().unwrap().enabled);
+    assert!(audited("jobs-stranger", "schedule.pause"), "recorded under the caller");
 }
 
 /// A job with no recorded creator is the operator's (the UI is unattributed,

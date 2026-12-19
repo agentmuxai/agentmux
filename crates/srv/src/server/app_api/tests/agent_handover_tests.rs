@@ -87,6 +87,32 @@ async fn a_move_by_file_marks_the_agent_and_bring_back_by_its_leader_clears_it()
 }
 
 #[tokio::test]
+async fn bring_back_says_when_the_agents_scheduled_jobs_stay_paused() {
+    let (mut state, _keep) = seated_state();
+    crate::server::cron::use_test_store_for_jobs(&mut state);
+    let (w_lead, w_worker) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lead = agent(&state, "Lead", w_lead.path());
+    let worker = agent(&state, "Worker", w_worker.path());
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let mark = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    state.mstore.agent_handover_set(&worker.id, Some(&mark)).unwrap();
+    let mut job = crate::backend::cron::test_job("worker-job", "check in", &worker.slug, &worker.id, &worker.id);
+    job.created_by = worker.slug.clone();
+    job.enabled = false;
+    job.paused_reason = "owner retired".into();
+    state.mstore.cron_create(&job).unwrap();
+
+    let (code, body) = bring_back(&state, &lead, json!({ "agent": worker.slug })).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["brought_back"], json!(true));
+    assert_eq!(body["paused_jobs"][0]["id"], "worker-job");
+    assert_eq!(body["paused_jobs"][0]["reason"], "owner retired");
+    assert!(body["note"].as_str().unwrap().contains("stay paused"), "{body}");
+    let still = state.mstore.cron_get("worker-job").unwrap().unwrap();
+    assert!(!still.enabled && still.paused_reason == "owner retired", "bring_back leaves the job paused");
+}
+
+#[tokio::test]
 async fn only_the_agent_itself_or_its_leader_may_bring_back_or_ask_where_it_stands() {
     let (state, _keep) = seated_state();
     let (w_a, w_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

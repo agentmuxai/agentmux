@@ -101,12 +101,21 @@ pub(super) fn bring_back(state: &AppState, actor: &Actor, req: &HandoverRequest)
         .agent_handover_set(&target.id, None)
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents bring_back: the mark could not be cleared: {e}")))?;
     state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    let paused = crate::server::cron_authority::paused_jobs_of(state, &target.id, &target.slug);
+    let paused_json: Vec<Value> = paused.iter().map(|(id, name, reason)| json!({ "id": id, "name": name, "reason": reason })).collect();
+    let paused_note = if paused.is_empty() {
+        String::new()
+    } else {
+        let jobs: Vec<String> = paused.iter().map(|(id, name, reason)| format!("{name} [{id}]: {reason}")).collect();
+        format!("; {} scheduled job(s) stay paused ({}); resume them with Schedule resume", paused.len(), jobs.join(", "))
+    };
     Ok(json!({
         "agent": target.name,
         "agent_id": target.id,
         "brought_back": true,
         "was": describe(&mark),
-        "note": "the mark is cleared; the agent starts here again when someone starts it or sends it a message. A copy that was imported elsewhere from its file is a separate agent there and is not touched.",
+        "paused_jobs": paused_json,
+        "note": format!("the mark is cleared; the agent starts here again when someone starts it or sends it a message. A copy that was imported elsewhere from its file is a separate agent there and is not touched.{paused_note}"),
     }))
 }
 
