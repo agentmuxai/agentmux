@@ -5008,6 +5008,7 @@
     "connectors.assistants.activity.none": "Nothing matches",
     "connectors.assistants.activity.task": "Open task {{n}}",
     "connectors.assistants.leader": "Leader: {{name}}",
+    "connectors.assistants.briefChanged": "The brief changed {{when}}.",
     "connectors.assistants.pausedAbuse": "Paused by AgentMux for repeated refused calls, until {{when}}.",
     "connectors.assistants.pausedAbuse.none": "Paused by AgentMux for repeated refused calls.",
     "connectors.assistants.waiting": "Waiting for the assistant",

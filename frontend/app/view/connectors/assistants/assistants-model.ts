@@ -61,6 +61,17 @@ export function ageOf(sinceSec: number, nowMs: number): string {
     return `${Math.floor(s / 86400)}d`;
 }
 
+/** The one line about the assistant brief. Nothing when it has not changed and it was served.
+ *  Never the brief's content. `changed_at` is milliseconds. */
+export function briefStatus(brief: { changed_at: number | null; served: boolean; why_not: string | null }): string | null {
+    const parts: string[] = [];
+    if (brief.changed_at != null) {
+        parts.push(t("connectors.assistants.briefChanged", { when: clockOf(Math.floor(brief.changed_at / 1000)) }));
+    }
+    if (!brief.served && brief.why_not) parts.push(brief.why_not);
+    return parts.length ? parts.join(" ") : null;
+}
+
 /** A local clock time ("2026-12-17 14:05"), from the seconds since 1970 Cloud gives. */
 export function clockOf(sinceSec: number): string {
     const d = new Date(sinceSec * 1000);
