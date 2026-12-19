@@ -48,25 +48,43 @@ fn row(state: &AppState, o: &Offer) -> Value {
 
 /// The entries a lessons pass proposed for Global Memory (`memory::pollination_global`), newest first, at most `limit`: one row per
 /// proposed entry with its Global dream's id and state, so the tab can say what waits for a person and what became of the rest.
-/// The newest Global dreams are read whole, whether or not they are proposals, and the rows are cut to `limit` after.
+/// Global dreams are paged newest-first with the `before` cursor until `limit` proposal rows are collected or the dreams run
+/// out, so a newer dream that is not a proposal (a tidy pass) never pushes a waiting one out of the window.
 fn proposals(state: &AppState, limit: usize) -> Result<Vec<Value>, String> {
-    let dreams = state.id_store.dream_list(Some(memory_kind::GLOBAL), None, None, MAX_OFFERS).map_err(|e| format!("pollination: {e}"))?;
     let mut rows = Vec::new();
-    for d in dreams.iter().filter(|d| d.trigger_kind == trigger::LESSONS) {
-        for o in state.id_store.dream_ops(&d.id).map_err(|e| format!("pollination: {e}"))?.iter() {
-            if o.op != op::ADD || !o.filename.starts_with(ROUTED_PREFIX) {
-                continue;
+    let mut before: Option<(i64, String)> = None;
+    loop {
+        let page = state
+            .id_store
+            .dream_list(
+                Some(memory_kind::GLOBAL),
+                None,
+                before.as_ref().map(|(ms, id)| (*ms, id.as_str())),
+                MAX_OFFERS,
+            )
+            .map_err(|e| format!("pollination: {e}"))?;
+        let short_page = page.len() < MAX_OFFERS;
+        let Some(last) = page.last() else { break };
+        for d in page.iter().filter(|d| d.trigger_kind == trigger::LESSONS) {
+            for o in state.id_store.dream_ops(&d.id).map_err(|e| format!("pollination: {e}"))?.iter() {
+                if o.op != op::ADD || !o.filename.starts_with(ROUTED_PREFIX) {
+                    continue;
+                }
+                rows.push(json!({
+                    "dream_id": d.id,
+                    "op_id": o.id,
+                    "title": global_dream::title_of(&o.new_text).unwrap_or_default(),
+                    "text": o.new_text,
+                    "reason": o.reason,
+                    "state": d.state,
+                    "created_at_ms": d.created_at_ms,
+                }));
             }
-            rows.push(json!({
-                "dream_id": d.id,
-                "op_id": o.id,
-                "title": global_dream::title_of(&o.new_text).unwrap_or_default(),
-                "text": o.new_text,
-                "reason": o.reason,
-                "state": d.state,
-                "created_at_ms": d.created_at_ms,
-            }));
         }
+        if rows.len() >= limit || short_page {
+            break;
+        }
+        before = Some((last.created_at_ms, last.id.clone()));
     }
     rows.truncate(limit);
     Ok(rows)

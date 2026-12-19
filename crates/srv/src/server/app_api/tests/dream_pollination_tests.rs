@@ -101,3 +101,25 @@ async fn the_entries_a_lessons_pass_proposed_for_global_memory_are_listed_with_h
     assert_eq!(rows[2]["title"].as_str(), Some("Run the gates"));
     assert_eq!(offers(&state, Some(1)).unwrap()["proposals"].as_array().unwrap().len(), 1, "the limit holds");
 }
+
+#[tokio::test]
+async fn a_waiting_proposal_is_not_hidden_by_newer_global_dreams_that_are_not_proposals() {
+    let state = crate::server::tests::test_state();
+    crate::backend::memory::pollination_global::record(&state.id_store, "p1", "agent-a", &[proposed("Ask before a lab")], NOW);
+    // More non-proposal Global dreams than one read used to fetch: the proposal still shows.
+    for i in 0..=MAX_OFFERS {
+        let other = crate::backend::storage::dreams::Dream::queued(
+            &format!("t{i}"),
+            memory_kind::GLOBAL,
+            "",
+            trigger::NIGHTLY,
+            NOW + 1000 + i as i64,
+        );
+        state.id_store.dream_insert(&other).unwrap();
+    }
+    let v = offers(&state, None).unwrap();
+    let rows = v["proposals"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["title"].as_str(), Some("Ask before a lab"));
+    assert_eq!(rows[0]["dream_id"].as_str(), Some("p1-global"));
+}
