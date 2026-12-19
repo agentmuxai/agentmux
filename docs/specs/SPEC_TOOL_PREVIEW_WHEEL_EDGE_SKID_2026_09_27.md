@@ -361,21 +361,22 @@ continuing to scroll gave no edge resistance again.
 ### 10.2 The rule now
 
 In `nextSkid`, a notched-wheel event continues the previous gesture when it is over the same
-box and in the same direction. If the previous phase was `spent` and the event arrives
-`SKID_GESTURE_IDLE_MS` (250 ms) or more after the previous event over that box, it starts a new
-gesture with the skid armed (`absorbed = 0`). A phase that is still `skidding` keeps its
-`absorbed` count across a pause, so slow notch-by-notch scrolling reaches the limit and forwards;
-only a `spent` skid is re-armed. A different box is still an arrival with `scrolled` false and
-forwards at once, so a preview that slides under the pointer mid-gesture never takes the wheel;
-continuous input keeps its rule from §4.3 (absorbed until the pause, the event after the pause is
-forwarded and spent).
+box and in the same direction. A phase that is still `skidding` keeps its `absorbed` count across
+a pause, so slow notch-by-notch scrolling reaches the limit. A `spent` phase records whether it
+has forwarded at least one notch (`forwarded`): until it has, a slow notch after
+`SKID_GESTURE_IDLE_MS` (250 ms) forwards and gets past the edge; once it has forwarded, an event
+that far after the previous one starts a new gesture with the skid armed (`absorbed = 0`). A
+different box is still an arrival with `scrolled` false and forwards at once, so a preview that
+slides under the pointer mid-gesture never takes the wheel; continuous input keeps its rule from
+§4.3 (absorbed until the pause, the event after the pause is forwarded and spent).
 
 ### 10.3 Tests
 
 **Unit, `nextSkid`:** a spent notched skid keeps forwarding within one gesture (events closer
 than the idle gap); an event `SKID_GESTURE_IDLE_MS` later absorbs the setting's notches again,
 then forwards; a pause while still `skidding` keeps the absorbed count until the limit, then
-forwards.
+forwards; a slow notch-by-notch spin past a spent skid forwards and gets past the edge, then
+the next gesture over the preview skids again.
 
 **DOM, `attachScrollHandoff`:** after a skid and a forwarded spent notch, a new notched gesture
 after the idle gap absorbs the setting's notches and then forwards again; a preview arriving

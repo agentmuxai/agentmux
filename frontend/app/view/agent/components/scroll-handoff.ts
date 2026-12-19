@@ -77,9 +77,12 @@ export interface WheelSkid {
      *  an event to the box does not prove it: the browser may still be giving the gesture to the pane it
      *  started over, and a log that follows its output moves with no wheel at all. */
     leftAt: number | null;
+    /** A spent skid has forwarded at least one notch; only then does a pause start a new skid over the preview
+     *  instead of letting the next slow notch get past the edge. */
+    forwarded: boolean;
 }
 
-export const SKID_IDLE: WheelSkid = { box: null, dir: 0, phase: "armed", absorbed: 0, lastAt: 0, scrolled: false, leftAt: null };
+export const SKID_IDLE: WheelSkid = { box: null, dir: 0, phase: "armed", absorbed: 0, lastAt: 0, scrolled: false, leftAt: null, forwarded: false };
 
 export interface SkidInput {
     box: object;
@@ -105,36 +108,41 @@ export function nextSkid(prev: WheelSkid, input: SkidInput): { state: WheelSkid;
     // What the wheel did over another box says nothing about this one.
     const sameBox = prev.box === input.box;
     const scrolled = sameBox && (prev.scrolled || (prev.leftAt !== null && Math.abs(input.scrollTop - prev.leftAt) >= 1));
-    const base = { box: input.box, dir: input.dir, lastAt: input.timeStamp, scrolled, leftAt: null };
+    const base = { box: input.box, dir: input.dir, lastAt: input.timeStamp, scrolled, leftAt: null, forwarded: false };
     // A box with room left scrolls itself, whatever the limit: 0 only removes the absorbing at the edge.
     if (!input.atEdge) return { state: { ...base, phase: "armed", absorbed: 0, leftAt: input.scrollTop }, action: { kind: "native" } };
     // At an edge the wheel did not scroll it to (it fits, or it was already there), the wheel is passing over.
     if (input.limit <= 0 || !scrolled) return { state: { ...base, phase: "armed", absorbed: 0 }, action: { kind: "forward", deltaY: input.deltaY } };
 
     if (input.notches !== null) {
-        // A spent notched skid that starts again after a pause (or the other way) re-arms, so every
-        // spin over the same preview feels its edge. A skidding count survives pauses until the limit.
+        // A spent notched skid that has already forwarded a notch re-arms after a pause (or the other
+        // way), so every later spin over the same preview feels its edge. A skid that has not forwarded
+        // yet keeps forwarding on the next slow notch, so a slow spin gets past the edge; a skidding
+        // count survives pauses until the limit.
         const sameDir = prev.dir === input.dir;
         const continuing = sameBox && sameDir && input.timeStamp - prev.lastAt < SKID_GESTURE_IDLE_MS;
-        const phase = prev.phase === "spent" && !continuing ? "armed" : sameDir ? prev.phase : "armed";
+        const rearm = prev.phase === "spent" && !continuing && prev.forwarded;
+        const phase = rearm || !sameDir ? "armed" : prev.phase;
         const already = phase === "skidding" ? prev.absorbed : 0;
-        if (phase === "spent") return { state: { ...base, phase, absorbed: already }, action: { kind: "forward", deltaY: input.deltaY } };
+        if (phase === "spent") {
+            return { state: { ...base, phase, absorbed: already, forwarded: true }, action: { kind: "forward", deltaY: input.deltaY } };
+        }
         // Absorb up to `limit` notches in all, and pass on any further
         // notches this event coalesced (wheelDeltaY ±360 is three of them).
         const take = Math.max(0, Math.min(input.notches, input.limit - already));
         const absorbed = already + take;
         const rest = (input.deltaY * (input.notches - take)) / input.notches;
-        const state: WheelSkid = { ...base, phase: absorbed >= input.limit ? "spent" : "skidding", absorbed };
+        const state: WheelSkid = { ...base, phase: absorbed >= input.limit ? "spent" : "skidding", absorbed, forwarded: rest > 0 };
         if (rest === 0) return { state, action: { kind: "absorb" } };
         return { state, action: take > 0 ? { kind: "forward", deltaY: rest, absorbed: true } : { kind: "forward", deltaY: rest } };
     }
     // Turning the wheel round starts the hold over.
     const phase = prev.dir === input.dir ? prev.phase : "armed";
     const already = phase === "skidding" ? prev.absorbed : 0;
-    if (phase === "spent") return { state: { ...base, phase, absorbed: already }, action: { kind: "forward", deltaY: input.deltaY } };
+    if (phase === "spent") return { state: { ...base, phase, absorbed: already, forwarded: true }, action: { kind: "forward", deltaY: input.deltaY } };
     // Continuous: absorb until the gesture pauses, then the next event moves the pane.
     if (phase === "skidding" && input.timeStamp - prev.lastAt >= SKID_GESTURE_IDLE_MS) {
-        return { state: { ...base, phase: "spent", absorbed: already }, action: { kind: "forward", deltaY: input.deltaY } };
+        return { state: { ...base, phase: "spent", absorbed: already, forwarded: true }, action: { kind: "forward", deltaY: input.deltaY } };
     }
     return { state: { ...base, phase: "skidding", absorbed: already }, action: { kind: "absorb" } };
 }

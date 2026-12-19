@@ -628,6 +628,19 @@ describe("nextSkid", () => {
         expect(step({ timeStamp: 32 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "forward", deltaY: 100 });
     });
 
+    it("a slow notch-by-notch spin gets past a spent skid, then a later new gesture skids again", () => {
+        scrollToEdge({ timeStamp: 0 });
+        expect(step({ timeStamp: 16 })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 16 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "absorb" });
+        // Spent and not yet forwarded: the next slow notch goes to the pane instead of re-arming.
+        expect(step({ timeStamp: 32 + 2 * SKID_GESTURE_IDLE_MS })).toEqual({ kind: "forward", deltaY: 100 });
+        // Now it has forwarded; a later gesture over the preview skids again.
+        const again = 32 + 3 * SKID_GESTURE_IDLE_MS;
+        expect(step({ timeStamp: again })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: again + 16 })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: again + 32 })).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
     it("an edge the wheel found the box at: forward at once, and keep forwarding", () => {
         for (let i = 0; i <= N; i++) expect(step()).toEqual({ kind: "forward", deltaY: 100 });
         expect(step({ dir: -1, deltaY: -100, scrollTop: 0 })).toEqual({ kind: "forward", deltaY: -100 });
