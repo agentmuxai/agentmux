@@ -2,6 +2,7 @@ subscribe accountavailability
 subscribe workqueue:changed
 rpc KanbanList
 subscribe agents:changed
+subscribe workqueue:changed
 board#1 mounted
 pane told ["review"]
 pending: "collapsed":["review"]

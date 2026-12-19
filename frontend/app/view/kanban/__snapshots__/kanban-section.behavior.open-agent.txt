@@ -2,6 +2,7 @@ subscribe accountavailability
 subscribe workqueue:changed
 rpc KanbanList
 subscribe agents:changed
+subscribe workqueue:changed
 board#1 mounted
 drawer mounted for w1
 {"task":"w1","agents":3,"now":"number"}
@@ -18,6 +19,7 @@ unsubscribe workqueue:changed
 subscribe accountavailability
 subscribe workqueue:changed
 subscribe agents:changed
+subscribe workqueue:changed
 board#2 mounted
 revealBlock blk-from-card {"source":"kanban"}
 revealBlock blk-korp {"source":"kanban"}

@@ -2,6 +2,7 @@ subscribe accountavailability
 subscribe workqueue:changed
 rpc KanbanList
 subscribe agents:changed
+subscribe workqueue:changed
 board#1 mounted
 all: {"tasks":["w1","w2","w3","w4","w5","w6"],"untracked":["Korp"],"agents":3,"now":"number","holdingCamper":"w3","holdingKorp":null,"reviewLimit":0,"reviewTotal":2,"colors":{"u-gone":"#112233"},"narrow":false,"collapsed":[]}
 find #4: {"tasks":["w4"],"untracked":["Korp"],"agents":3,"now":"number","holdingCamper":"w3","holdingKorp":null,"reviewLimit":0,"reviewTotal":2,"colors":{"u-gone":"#112233"},"narrow":false,"collapsed":[]}

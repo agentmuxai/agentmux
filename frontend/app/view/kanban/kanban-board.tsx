@@ -297,7 +297,7 @@ export function KanbanBoard(props: BoardProps): JSX.Element {
     const sections = () => sectionOrder(stagesOf(props));
     const entries = (): SectionBarEntry[] =>
         sections().map((stage) => ({ id: stage.id, name: stage.name, colour: stage.colour, count: stageCount(props, stage) }));
-    const sectionEl = (id: string) => board?.querySelector<HTMLElement>(`[data-stage-id="${id}"]`) ?? null;
+    const sectionEl = (id: string) => board?.querySelector<HTMLElement>(`section[data-stage-id="${id}"]`) ?? null;
     const bar = useSectionBar(() => board, () => sections().map((st) => st.id), sectionEl, () => !!props.narrow && !!props.sectionBar);
     // A link opens its section if it is folded and brings its header to the top, under the bar (the sections keep a
     // scroll margin for it). After the open has drawn, so the section has its height.

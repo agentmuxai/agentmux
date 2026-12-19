@@ -1,5 +1,6 @@
 subscribe accountavailability
 subscribe agents:changed
+subscribe workqueue:changed
 -- hidden: nothing fetched
 subscribe workqueue:changed
 rpc KanbanList

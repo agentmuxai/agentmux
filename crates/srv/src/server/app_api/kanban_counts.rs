@@ -30,8 +30,9 @@ use super::AppState;
 /// The stage sources, in flow order: the columns a board's stage set takes from.
 const SOURCES: [&str; 8] = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
 
-/// Tasks counted for one board, mirroring `kanban.list`'s per-board limit so the counts describe the
-/// board the person sees, not a longer history.
+/// Tasks counted per board, mirroring `kanban.list`'s population: the pane follows the board with
+/// `board: "all"`, whose limit is this per board times the board count (clamped), and filters locally —
+/// so the counts cover the same tasks the columns can show, not a shorter window.
 const COUNTS_LIMIT: usize = 500;
 
 pub(super) fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
@@ -173,7 +174,8 @@ async fn stage_counts(state: &AppState, data: &Value) -> Result<Value, String> {
         } else {
             Some(work.work_board_resolve(board_key.as_deref(), now).map_err(|e| e.to_string())?)
         };
-        let limit = if all { COUNTS_LIMIT * 8 } else { COUNTS_LIMIT };
+        let boards = work.work_boards_list(true, now).map_err(|e| e.to_string())?;
+        let limit = COUNTS_LIMIT * boards.len().clamp(1, 8);
         let tasks = work
             .work_board_list_in(board.as_ref().map(|b| b.id.as_str()), now - FINISHED_WINDOW_MS, limit, now)
             .map_err(|e| e.to_string())?;

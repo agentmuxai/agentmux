@@ -9,6 +9,8 @@
 
 import { For, Show, type JSX } from "solid-js";
 
+import { Button } from "@/app/element/ui";
+import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
@@ -64,14 +66,14 @@ export function KanbanStageStrip(props: StageStripProps): JSX.Element {
                                     →
                                 </span>
                             </Show>
-                            <button
-                                type="button"
+                            <Button
+                                density="compact"
+                                tone="quiet"
+                                pressed={props.focusedId === stage.id}
                                 class="kanban-stage-strip__stage"
-                                classList={{ "kanban-stage-strip__stage--focused": props.focusedId === stage.id }}
-                                data-stage-id={stage.id}
+                                data-strip-stage-id={stage.id}
                                 aria-label={words(stage)}
-                                aria-pressed={props.focusedId === stage.id}
-                                title={words(stage)}
+                                {...tip(words(stage))}
                                 onClick={() => props.onPick(stage.id)}
                             >
                                 <span class="kanban-stage-strip__name">{stage.name}</span>
@@ -83,7 +85,7 @@ export function KanbanStageStrip(props: StageStripProps): JSX.Element {
                                         })}
                                     </span>
                                 </Show>
-                            </button>
+                            </Button>
                         </>
                     );
                 }}

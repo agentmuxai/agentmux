@@ -9,6 +9,8 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
 
 import { useTick } from "@/app/hook/useTick";
+import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { useAccountEpisodes } from "@/app/store/account-availability";
@@ -250,9 +252,12 @@ export function createKanbanSection(props: SectionProps) {
  *  the strip stays hidden until one lands). */
 function useStageCounts(model: KanbanModel, slug: () => string): Accessor<KanbanStageCounts | null> {
     const [counts, setCounts] = createSignal<KanbanStageCounts | null>(null);
+    const [changed, setChanged] = createSignal(0);
+    onMount(() => onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1)));
     createEffect(() => {
         const board = slug();
         model.everything()?.stamp;
+        changed();
         if (!board) return;
         let live = true;
         void Promise.resolve()

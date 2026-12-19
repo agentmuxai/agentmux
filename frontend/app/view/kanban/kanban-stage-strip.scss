@@ -16,7 +16,7 @@
 }
 
 .kanban-stage-strip__arrow {
-    color: var(--dim-color, inherit);
+    color: var(--secondary-text-color);
     flex: 0 0 auto;
 }
 
@@ -27,16 +27,11 @@
     min-width: 0;
     padding: var(--space-1) var(--space-2);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-md, 6px);
+    border-radius: var(--radius-sm);
     background: var(--main-bg-color);
     color: inherit;
     cursor: pointer;
     font: inherit;
-}
-
-.kanban-stage-strip__stage--focused {
-    border-color: var(--accent-color, var(--border-color));
-    outline: 1px solid var(--accent-color, transparent);
 }
 
 .kanban-stage-strip__name {
@@ -50,6 +45,6 @@
 }
 
 .kanban-stage-strip__oldest {
-    color: var(--dim-color, inherit);
+    color: var(--secondary-text-color);
     white-space: nowrap;
 }
