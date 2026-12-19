@@ -142,6 +142,34 @@ pub struct BoardTask {
     pub card: WorkCard,
 }
 
+/// The few queue columns a Needs-you count reads and the task's board: enough to count what needs the operator without
+/// reading or attaching any card fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardNeedRow {
+    pub state: String,
+    pub claimed_by: String,
+    pub claimed_by_uid: String,
+    pub board_id: String,
+}
+
+/// How many rows the full list holds (same window, board and limit as `work_board_list_in`), read on an existing
+/// connection so a delta's count and changed rows come from one snapshot.
+fn count_window(conn: &rusqlite::Connection, board_id: Option<&str>, finished_since_ms: i64, limit: usize) -> Result<i64, StoreError> {
+    let sql = format!(
+        "SELECT COUNT(*) FROM (
+            SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+             WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
+               AND (?3 = '' OR c.board_id = ?3)
+             LIMIT ?2
+         )",
+        done = work_state::DONE,
+        cancelled = work_state::CANCELLED,
+        failed = work_state::FAILED,
+    );
+    let n: i64 = conn.query_row(&sql, params![finished_since_ms, limit as i64, board_id.unwrap_or("")], |r| r.get(0))?;
+    Ok(n)
+}
+
 /// One line of a task's history.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkEvent {
@@ -434,8 +462,12 @@ impl Store {
         since_ms: i64,
         limit: usize,
         now_ms: i64,
-    ) -> Result<(Vec<BoardTask>, i64), StoreError> {
+    ) -> Result<(Vec<BoardTask>, i64, i64), StoreError> {
         let conn = self.conn().lock().unwrap();
+        // One read transaction gives the changed rows and the full-window count the same snapshot: a writer in
+        // another process committing between two autocommit SELECTs used to make the client think a row vanished
+        // and resync the whole board.
+        let conn = conn.unchecked_transaction()?;
         number_unboarded(&conn)?;
         let mut stmt =
             conn.prepare("SELECT id FROM db_work_queue WHERE id NOT IN (SELECT work_id FROM db_work_cards) ORDER BY created_at")?;
@@ -449,7 +481,8 @@ impl Store {
               WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
                 AND (
                     q.updated_at >= ?4 OR c.updated_at >= ?4
-                    OR (q.state NOT IN ('{done}', '{cancelled}', '{failed}') AND (q.claimed_by != '' OR q.claimed_by_uid != ''))
+                    -- A claimed task's holder state (working/waiting/out of quota) rides in the answer's `agents`
+                    -- list and is re-linked on the client, so unchanged claimed rows are not resent on every delta.
                     OR EXISTS (
                         SELECT 1 FROM db_work_deps d JOIN db_work_queue p ON p.id = d.after_id
                          WHERE d.work_id = q.id AND p.updated_at >= ?4
@@ -483,7 +516,12 @@ impl Store {
         super::work_spend::attach_tokens(&conn, &mut out)?;
         let q: i64 = conn.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_queue", [], |r| r.get(0))?;
         let c: i64 = conn.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_cards", [], |r| r.get(0))?;
-        Ok((out, q.max(c)))
+        // The full-list count read under this same connection lock and snapshot as the changed rows: a task created
+        // or purged between two separate queries made the client think a row vanished and resync the whole board.
+        let total = count_window(&conn, board_id, finished_since_ms, limit)?;
+        drop(stmt);
+        conn.commit()?;
+        Ok((out, q.max(c), total))
     }
 
     /// Finished tasks (done, cancelled, failed) last changed before the `(before_ms, before_id)` cursor (or before
@@ -555,19 +593,45 @@ impl Store {
     /// notice a purged/deleted task and resync the board.
     pub fn work_board_count_in(&self, board_id: Option<&str>, finished_since_ms: i64, limit: usize) -> Result<i64, StoreError> {
         let conn = self.conn().lock().unwrap();
+        count_window(&conn, board_id, finished_since_ms, limit)
+    }
+
+    /// The rows the list shows, reduced to what the Needs-you count reads: same window, order and limit as
+    /// `work_board_list_in`, with no card fields or attachments.
+    pub fn work_board_need_rows(&self, finished_since_ms: i64, limit: usize, now_ms: i64) -> Result<Vec<BoardNeedRow>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        number_unboarded(&conn)?;
+        let mut stmt =
+            conn.prepare("SELECT id FROM db_work_queue WHERE id NOT IN (SELECT work_id FROM db_work_cards) ORDER BY created_at")?;
+        let missing = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        for id in &missing {
+            ensure_card(&conn, id, now_ms)?;
+        }
         let sql = format!(
-            "SELECT COUNT(*) FROM (
-                SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
-                 WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
-                   AND (?3 = '' OR c.board_id = ?3)
-                 LIMIT ?2
-             )",
+            "SELECT q.state, q.claimed_by, q.claimed_by_uid, c.board_id
+               FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+              WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
+              ORDER BY q.updated_at DESC
+              LIMIT ?2",
             done = work_state::DONE,
             cancelled = work_state::CANCELLED,
             failed = work_state::FAILED,
         );
-        let n: i64 = conn.query_row(&sql, params![finished_since_ms, limit as i64, board_id.unwrap_or("")], |r| r.get(0))?;
-        Ok(n)
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![finished_since_ms, limit as i64], |r| {
+            Ok(BoardNeedRow {
+                state: r.get(0)?,
+                claimed_by: r.get(1)?,
+                claimed_by_uid: r.get(2)?,
+                board_id: r.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
     }
 
     /// Whether any finished task last changed before `before_ms` (for the "show older" control).

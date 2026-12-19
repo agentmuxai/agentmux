@@ -2227,6 +2227,9 @@ export const GeneratedApi = {
       finished_before?: number;
       finished_before_id?: string;
       finished_limit?: number;
+      boards_only?: boolean;
+      counts_only?: boolean;
+      index_only?: boolean;
     },
     opts?: RpcOpts
   ): Promise<import("@/app/view/kanban/kanban-types").KanbanBoard> {
