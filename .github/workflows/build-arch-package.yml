@@ -138,7 +138,21 @@ jobs:
 
       - name: Upload the package as a workflow artifact
         uses: actions/upload-artifact@v4
+        id: upload_linux_arch
+        continue-on-error: true
         with:
+          name: linux-arch
+          path: ${{ env.pkg }}
+          if-no-files-found: error
+      - name: Wait before retrying uploading the package as a workflow artifact
+        if: steps.upload_linux_arch.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the package as a workflow artifact
+        uses: actions/upload-artifact@v4
+        if: steps.upload_linux_arch.outcome == 'failure'
+        with:
+          overwrite: true
           name: linux-arch
           path: ${{ env.pkg }}
           if-no-files-found: error

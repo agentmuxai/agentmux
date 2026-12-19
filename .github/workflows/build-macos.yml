@@ -440,7 +440,23 @@ jobs:
 
       - name: Upload the srv piece for the build job
         uses: actions/upload-artifact@v4
+        id: upload_macos_piece_srv
+        continue-on-error: true
         with:
+          name: macos-piece-srv
+          path: ${{ env.OUT }}/macos-srv.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - name: Wait before retrying uploading the srv piece for the build job
+        if: steps.upload_macos_piece_srv.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the srv piece for the build job
+        uses: actions/upload-artifact@v4
+        if: steps.upload_macos_piece_srv.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-piece-srv
           path: ${{ env.OUT }}/macos-srv.tar
           if-no-files-found: error
@@ -586,7 +602,23 @@ jobs:
 
       - name: Upload the host piece for the build job
         uses: actions/upload-artifact@v4
+        id: upload_macos_piece_host
+        continue-on-error: true
         with:
+          name: macos-piece-host
+          path: ${{ env.OUT }}/macos-host.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - name: Wait before retrying uploading the host piece for the build job
+        if: steps.upload_macos_piece_host.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the host piece for the build job
+        uses: actions/upload-artifact@v4
+        if: steps.upload_macos_piece_host.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-piece-host
           path: ${{ env.OUT }}/macos-host.tar
           if-no-files-found: error
@@ -728,7 +760,23 @@ jobs:
 
       - name: Upload the helpers piece for the build job
         uses: actions/upload-artifact@v4
+        id: upload_macos_piece_helpers
+        continue-on-error: true
         with:
+          name: macos-piece-helpers
+          path: ${{ env.OUT }}/macos-helpers.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - name: Wait before retrying uploading the helpers piece for the build job
+        if: steps.upload_macos_piece_helpers.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the helpers piece for the build job
+        uses: actions/upload-artifact@v4
+        if: steps.upload_macos_piece_helpers.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-piece-helpers
           path: ${{ env.OUT }}/macos-helpers.tar
           if-no-files-found: error
@@ -1060,7 +1108,23 @@ jobs:
 
       - name: Upload the unsigned app for the signing job
         uses: actions/upload-artifact@v4
+        id: upload_macos_app_unsigned
+        continue-on-error: true
         with:
+          name: macos-app-unsigned
+          path: ${{ env.OUT }}/AgentMux-unsigned-app.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Wait before retrying uploading the unsigned app for the signing job
+        if: steps.upload_macos_app_unsigned.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the unsigned app for the signing job
+        uses: actions/upload-artifact@v4
+        if: steps.upload_macos_app_unsigned.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-app-unsigned
           path: ${{ env.OUT }}/AgentMux-unsigned-app.zip
           if-no-files-found: error
@@ -1072,7 +1136,22 @@ jobs:
       # archive like the other files. It holds no executable and is not signed.
       - name: Upload the frontend's source maps for the release
         uses: actions/upload-artifact@v4
+        id: upload_macos_frontend_maps
+        continue-on-error: true
         with:
+          name: macos-frontend-maps
+          path: ${{ env.OUT }}/AgentMux_*_macos-frontend-maps.tar.xz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading the frontend's source maps for the release
+        if: steps.upload_macos_frontend_maps.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the frontend's source maps for the release
+        uses: actions/upload-artifact@v4
+        if: steps.upload_macos_frontend_maps.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-frontend-maps
           path: ${{ env.OUT }}/AgentMux_*_macos-frontend-maps.tar.xz
           if-no-files-found: error
@@ -1375,7 +1454,23 @@ jobs:
 
       - name: Upload the signed DMG for the publish job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_macos_dmg_signed
+        continue-on-error: true
         with:
+          name: macos-dmg-signed
+          path: ${{ env.WORK }}/dmg/*.dmg.pending
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Wait before retrying uploading the signed DMG for the publish job
+        if: steps.upload_macos_dmg_signed.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the signed DMG for the publish job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_macos_dmg_signed.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-dmg-signed
           path: ${{ env.WORK }}/dmg/*.dmg.pending
           if-no-files-found: error
@@ -1453,7 +1548,21 @@ jobs:
       # ── Upload to GitHub Actions artifacts (always) ────────────────────────
       - name: Upload DMG as workflow artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_macos_dmg
+        continue-on-error: true
         with:
+          name: macos-dmg
+          path: ${{ steps.dmg.outputs.path }}
+          if-no-files-found: error
+      - name: Wait before retrying uploading DMG as workflow artifact
+        if: steps.upload_macos_dmg.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading DMG as workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_macos_dmg.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-dmg
           path: ${{ steps.dmg.outputs.path }}
           if-no-files-found: error

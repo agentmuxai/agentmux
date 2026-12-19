@@ -460,7 +460,22 @@ jobs:
           touch "/tmp/digests/${DIGEST#sha256:}"
 
       - uses: actions/upload-artifact@v4
+        id: upload_developer_digest
+        continue-on-error: true
         with:
+          name: developer-digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait before retrying uploading developer-digest-${{ matrix.arch }}
+        if: steps.upload_developer_digest.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading developer-digest-${{ matrix.arch }}
+        uses: actions/upload-artifact@v4
+        if: steps.upload_developer_digest.outcome == 'failure'
+        with:
+          overwrite: true
           name: developer-digest-${{ matrix.arch }}
           path: /tmp/digests/*
           if-no-files-found: error

@@ -55,6 +55,7 @@ jobs:
           cat sweep.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: docs-stale-sweep
           path: |

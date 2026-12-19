@@ -309,7 +309,22 @@ jobs:
           bash scripts/pack-frontend-maps.sh "headless-${{ matrix.os }}-${{ matrix.arch }}" "$version" dist-maps dist/web
 
       - uses: actions/upload-artifact@v4
+        id: upload_server_web_maps
+        continue-on-error: true
         with:
+          name: server-web-maps-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist-maps/AgentMux_*_headless-*-frontend-maps.tar.xz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Wait before retrying uploading server-web-maps-${{ matrix.os }}-${{ matrix.arch }}
+        if: steps.upload_server_web_maps.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading server-web-maps-${{ matrix.os }}-${{ matrix.arch }}
+        uses: actions/upload-artifact@v4
+        if: steps.upload_server_web_maps.outcome == 'failure'
+        with:
+          overwrite: true
           name: server-web-maps-${{ matrix.os }}-${{ matrix.arch }}
           path: dist-maps/AgentMux_*_headless-*-frontend-maps.tar.xz
           if-no-files-found: error
@@ -375,6 +390,7 @@ jobs:
       - name: Upload the resource trace
         if: ${{ always() && matrix.os == 'linux' && (failure() || cancelled()) }}
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: server-package-trace-${{ matrix.os }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/package-trace.log
@@ -403,7 +419,26 @@ jobs:
       - name: Keep the unsigned programs and the web UI for signing (macOS)
         if: matrix.os == 'macos' && needs.plan.outputs.sign == 'true'
         uses: actions/upload-artifact@v4
+        id: upload_server_programs_unsigned
+        continue-on-error: true
         with:
+          name: server-programs-unsigned-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            target/fast-release/agentmux
+            target/fast-release/agentmux-srv
+            target/fast-release/agentmux-mcp
+            target/fast-release/agentmux-bashwrap
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait before retrying Keep the unsigned programs and the web UI for signing (macOS)
+        if: steps.upload_server_programs_unsigned.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry Keep the unsigned programs and the web UI for signing (macOS)
+        uses: actions/upload-artifact@v4
+        if: steps.upload_server_programs_unsigned.outcome == 'failure'
+        with:
+          overwrite: true
           name: server-programs-unsigned-${{ matrix.os }}-${{ matrix.arch }}
           path: |
             target/fast-release/agentmux
@@ -416,7 +451,22 @@ jobs:
       - name: Keep the web UI for packing (macOS)
         if: matrix.os == 'macos' && needs.plan.outputs.sign == 'true'
         uses: actions/upload-artifact@v4
+        id: upload_server_web
+        continue-on-error: true
         with:
+          name: server-web-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/web
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait before retrying Keep the web UI for packing (macOS)
+        if: steps.upload_server_web.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry Keep the web UI for packing (macOS)
+        uses: actions/upload-artifact@v4
+        if: steps.upload_server_web.outcome == 'failure'
+        with:
+          overwrite: true
           name: server-web-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/web
           if-no-files-found: error
@@ -603,16 +653,46 @@ jobs:
           if echo "$out" | grep -q "no system certificates found"; then exit 1; fi
 
       - uses: actions/upload-artifact@v4
+        id: upload_server_package
+        continue-on-error: true
         if: ${{ matrix.os != 'windows' && !(matrix.os == 'macos' && needs.plan.outputs.sign == 'true') }}
         with:
           name: server-package-${{ matrix.os }}-${{ matrix.arch }}
           path: dist-server/agentmux-headless-*.tar.gz
           if-no-files-found: error
           retention-days: 14
+      - name: Wait before retrying uploading server-package-${{ matrix.os }}-${{ matrix.arch }}
+        if: steps.upload_server_package.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading server-package-${{ matrix.os }}-${{ matrix.arch }}
+        uses: actions/upload-artifact@v4
+        if: steps.upload_server_package.outcome == 'failure'
+        with:
+          overwrite: true
+          name: server-package-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist-server/agentmux-headless-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
 
       - uses: actions/upload-artifact@v4
+        id: upload_server_package_2
+        continue-on-error: true
         if: matrix.os == 'windows' && needs.plan.outputs.sign_windows != 'true'
         with:
+          name: server-package-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist-server/agentmux-headless-*-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Wait before retrying uploading server-package-${{ matrix.os }}-${{ matrix.arch }}
+        if: steps.upload_server_package_2.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading server-package-${{ matrix.os }}-${{ matrix.arch }}
+        uses: actions/upload-artifact@v4
+        if: steps.upload_server_package_2.outcome == 'failure'
+        with:
+          overwrite: true
           name: server-package-${{ matrix.os }}-${{ matrix.arch }}
           path: dist-server/agentmux-headless-*-windows-x64.zip
           if-no-files-found: error
@@ -635,8 +715,23 @@ jobs:
           echo "zip_name_windows_x64=$name" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
+        id: upload_server_package_windows_x64_unsigned
+        continue-on-error: true
         if: matrix.os == 'windows' && needs.plan.outputs.sign_windows == 'true'
         with:
+          name: server-package-windows-x64-unsigned
+          path: ${{ runner.temp }}/unsigned/agentmux-headless-*-windows-x64.zip.unsigned
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait before retrying uploading server-package-windows-x64-unsigned
+        if: steps.upload_server_package_windows_x64_unsigned.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading server-package-windows-x64-unsigned
+        uses: actions/upload-artifact@v4
+        if: steps.upload_server_package_windows_x64_unsigned.outcome == 'failure'
+        with:
+          overwrite: true
           name: server-package-windows-x64-unsigned
           path: ${{ runner.temp }}/unsigned/agentmux-headless-*-windows-x64.zip.unsigned
           if-no-files-found: error
@@ -1176,7 +1271,22 @@ jobs:
           /usr/bin/xcrun stapler validate "app/AgentMux Headless.app"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_server_programs_signed
+        continue-on-error: true
         with:
+          name: server-programs-signed-${{ matrix.os }}-${{ matrix.arch }}
+          path: programs
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait before retrying uploading server-programs-signed-${{ matrix.os }}-${{ matrix.arch }}
+        if: steps.upload_server_programs_signed.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading server-programs-signed-${{ matrix.os }}-${{ matrix.arch }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_server_programs_signed.outcome == 'failure'
+        with:
+          overwrite: true
           name: server-programs-signed-${{ matrix.os }}-${{ matrix.arch }}
           path: programs
           if-no-files-found: error
@@ -1191,7 +1301,22 @@ jobs:
           COPYFILE_DISABLE=1 /usr/bin/tar -C app -cf app-tar/AgentMux-Headless-app.tar "AgentMux Headless.app"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_server_app_signed
+        continue-on-error: true
         with:
+          name: server-app-signed-${{ matrix.os }}-${{ matrix.arch }}
+          path: app-tar/AgentMux-Headless-app.tar
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait before retrying uploading server-app-signed-${{ matrix.os }}-${{ matrix.arch }}
+        if: steps.upload_server_app_signed.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading server-app-signed-${{ matrix.os }}-${{ matrix.arch }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_server_app_signed.outcome == 'failure'
+        with:
+          overwrite: true
           name: server-app-signed-${{ matrix.os }}-${{ matrix.arch }}
           path: app-tar/AgentMux-Headless-app.tar
           if-no-files-found: error
@@ -1372,7 +1497,22 @@ jobs:
           spctl -a -t exec -vv "$app" 2>&1 | tee /dev/stderr | grep -q "source=Notarized Developer ID" || { echo "::error::Gatekeeper did not report the app as a notarized Developer ID app"; exit 1; }
 
       - uses: actions/upload-artifact@v4
+        id: upload_server_package
+        continue-on-error: true
         with:
+          name: server-package-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist-server/agentmux-headless-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Wait before retrying uploading server-package-${{ matrix.os }}-${{ matrix.arch }}
+        if: steps.upload_server_package.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading server-package-${{ matrix.os }}-${{ matrix.arch }}
+        uses: actions/upload-artifact@v4
+        if: steps.upload_server_package.outcome == 'failure'
+        with:
+          overwrite: true
           name: server-package-${{ matrix.os }}-${{ matrix.arch }}
           path: dist-server/agentmux-headless-*.tar.gz
           if-no-files-found: error
@@ -1566,7 +1706,22 @@ jobs:
           & "$env:GITHUB_WORKSPACE\.ci-helper\scripts\windows-signing.ps1" -Action audit -Dir $dir -Subject $env:SIGNER -Layout headless
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_server_package_windows_x64
+        continue-on-error: true
         with:
+          name: server-package-windows-x64
+          path: ${{ env.WORK }}/out/agentmux-headless-*-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Wait before retrying uploading server-package-windows-x64
+        if: steps.upload_server_package_windows_x64.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading server-package-windows-x64
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_server_package_windows_x64.outcome == 'failure'
+        with:
+          overwrite: true
           name: server-package-windows-x64
           path: ${{ env.WORK }}/out/agentmux-headless-*-windows-x64.zip
           if-no-files-found: error
