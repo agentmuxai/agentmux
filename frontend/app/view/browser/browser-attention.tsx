@@ -33,6 +33,7 @@ function sitesOf(a: BrowserAttention): string {
 type LineView = { open: Accessor<boolean>; setOpen: (open: boolean) => void };
 
 type Decision = Parameters<BrowserViewModel["resolveAttention"]>[0];
+type HandoffFacts = Parameters<BrowserViewModel["resolveAttention"]>[1];
 
 /** Runs `run` after the frame that carries the click's visible answer has been produced: the next frame, then a macrotask. */
 function afterPaint(run: () => void): void {
@@ -65,7 +66,7 @@ function useAnswer(model: BrowserViewModel, a: Accessor<BrowserAttention>, root:
         setHidden(false);
         model.setAnswering(false);
     };
-    const answer = (decision: Decision) => {
+    const answer = (decision: Decision, handoff?: HandoffFacts) => {
         if (answering()) return;
         const clickedAt = performance.now();
         const asked = currentId;
@@ -87,7 +88,7 @@ function useAnswer(model: BrowserViewModel, a: Accessor<BrowserAttention>, root:
             const line = (end: string) =>
                 console.warn(`[perf] browser-answer ${decision} click-to-hidden ${shown.toFixed(1)}ms, work ${(performance.now() - worked).toFixed(1)}ms${end}`);
             model
-                .resolveAttention(decision)
+                .resolveAttention(decision, handoff)
                 .then(() => {
                     model.setAnswering(false);
                     line("");
@@ -175,9 +176,10 @@ export function BrowserAttentionBanner(props: { model: BrowserViewModel; attenti
 /**
  * The hand-off's Done (spec §4). A Done after a change in the page (its address or title since the card appeared) goes
  * straight through; with none, it opens the inline "Did you finish?" check instead, and "Yes, I finished" sends it.
- * Either way one log line says after how many seconds and whether the page had changed.
+ * Either way one log line says after how many seconds and whether the page had changed, and the same facts are
+ * sent with the answer, so the agent is told too (SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §4).
  */
-function useHandoffDone(model: BrowserViewModel, a: Accessor<BrowserAttention>, answer: (decision: Decision) => void) {
+function useHandoffDone(model: BrowserViewModel, a: Accessor<BrowserAttention>, answer: (decision: Decision, handoff?: HandoffFacts) => void) {
     // The title is the page's own only once it has loaded; before that the pane shows a stand-in, which is not evidence.
     const page = () => ({ url: model.urlAtom() ?? "", title: (model.viewNameIsPlaceholder() ? "" : model.titleAtom()) ?? "" });
     let base = handoffBaseline(page(), Date.now());
@@ -194,9 +196,10 @@ function useHandoffDone(model: BrowserViewModel, a: Accessor<BrowserAttention>, 
         )
     );
     const send = (changed: boolean) => {
-        console.warn(handoffAnswerLine(a().id, handoffAnswer(base, changed, Date.now())));
+        const facts = handoffAnswer(base, changed, Date.now());
+        console.warn(handoffAnswerLine(a().id, facts));
         setChecking(false);
-        answer("done");
+        answer("done", facts);
     };
     return {
         checking,
@@ -424,7 +427,7 @@ function LineDetails(props: Part & LineView): JSX.Element {
 
 /** The buttons: the answer for the kind, Always (a bypass kept in Settings), and the way out. */
 function AttentionActions(
-    props: Part & LineView & { model: BrowserViewModel; answer: (decision: Decision) => void; done: () => void; answering: Accessor<boolean> }
+    props: Part & LineView & { model: BrowserViewModel; answer: (decision: Decision, handoff?: HandoffFacts) => void; done: () => void; answering: Accessor<boolean> }
 ): JSX.Element {
     const model = props.model;
     const a = props.attention;

@@ -1268,20 +1268,21 @@ pub(crate) async fn handle_ui_browser_handoff(
     let tracked = crate::server::browser_handoffs::Tracked::start(&handoff_id, &block_id, &req.auth.agent_id);
     let (wait, started) = (std::time::Duration::from_secs(minutes * 60), std::time::Instant::now());
     // The person's answer if it comes soon; else "waiting", and the agent ends its turn (`browser_waiting`).
-    let (answer, waiting) = match raised.answer_within(crate::server::browser_waiting::grace()).await {
+    let (settled, waiting) = match raised.settled_within(crate::server::browser_waiting::grace()).await {
         Ok(answered) => answered,
         Err(raised) => {
             let who = crate::server::browser_waiting::Handoff { agent: &req.auth.agent_id, block_id: &block_id, banner_at: &banner_at, reason: &reason, watch, float: floated.clone() };
             return crate::server::browser_waiting::detach_handoff(&state, who, raised, tracked, wait, started);
         }
     };
+    let answer = settled.answer;
     drop(waiting);
     let open = started.elapsed();
     tracked.finish(crate::server::browser_handoffs::State::of_answer(answer));
     note(&block_id, &req.auth.agent_id, Kind::Handoff)
         .target(&reason)
         .how(How::from_answer(answer))
-        .detail(&crate::server::browser_handoffs::ended_words(answer.into(), open))
+        .detail(&crate::server::browser_handoffs::ended_words(settled, open))
         .record(&state);
     let done = matches!(answer, crate::server::browser_attention::Answer::Yes | crate::server::browser_attention::Answer::YesAlways | crate::server::browser_attention::Answer::YesAsking);
     let attached = if done { Some(watch.sentence(&state, &block_id).await) } else { None };
@@ -1290,7 +1291,7 @@ pub(crate) async fn handle_ui_browser_handoff(
         crate::server::browser_attention::Answer::Cancelled => "cancelled",
         crate::server::browser_attention::Answer::TimedOut => "timed_out",
     };
-    (StatusCode::OK, Json(json!({ "ok": true, "data": { "answer": answer, "handoff_id": handoff_id, "open_secs": open.as_secs(), "attached": attached, "float": floated } }))).into_response()
+    (StatusCode::OK, Json(json!({ "ok": true, "data": { "answer": answer, "handoff_id": handoff_id, "open_secs": open.as_secs(), "handoff": settled.handoff.map(|f| json!({ "seconds": f.seconds, "changed": f.changed })), "attached": attached, "float": floated } }))).into_response()
 }
 
 /// `POST /api/v1/host/browser_attention` — the user's answer to a hand-off
@@ -1314,7 +1315,15 @@ pub(crate) async fn handle_host_browser_attention(
     let Some(answer) = crate::server::browser_attention::Answer::parse(&decision) else {
         return err_response(StatusCode::BAD_REQUEST, format!("unknown decision {decision:?}"));
     };
-    match crate::server::browser_attention::resolve(&id, &block_id, answer) {
+    // A hand-off's Done may carry how it was given (seconds since the card
+    // appeared, whether the page changed): numbers and a flag only, only on
+    // `done`, so the agent is told (spec §4). Anything else is ignored here
+    // and refused by `resolve` if it is addressed to the wrong request.
+    let handoff =
+        (decision == "done").then(|| body.get("handoff_seconds").and_then(|v| v.as_u64()).zip(body.get("handoff_changed").and_then(|v| v.as_bool()))).flatten().map(|(seconds, changed)| {
+            crate::server::browser_attention::HandoffFacts { seconds, changed }
+        });
+    match crate::server::browser_attention::resolve(&id, &block_id, answer, handoff) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
         Err(e) => {
             // Nothing waits on that banner any more: take it down.

@@ -38,6 +38,7 @@ import {
 } from "./downloads";
 import { createDownloadHistory } from "./download-history";
 import { errorPageFailedUrl } from "./error-page-url";
+import type { HandoffAnswer } from "./handoff-done";
 import { findTabHolding } from "@/app/util/reveal-block";
 import { getLayoutModelForStaticTab, getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 import { closeBlockInStack, effectiveStack } from "@/layout/lib/layoutStack";
@@ -1040,8 +1041,13 @@ export class BrowserViewModel {
 
     /** The human answers the pane's banner (a hand-off, an approval, a
      *  question or a notice). Back is a notice's: the pane goes back, and the
-     *  notice comes down as dismissed. */
-    resolveAttention(decision: "done" | "approve" | "approve_always" | "approve_ask" | "cancel" | "back"): Promise<void> {
+     *  notice comes down as dismissed. `handoff` is how a hand-off's Done was
+     *  given (seconds since the card appeared, whether the page had changed):
+     *  relayed so the agent is told, not just the log. */
+    resolveAttention(
+        decision: "done" | "approve" | "approve_always" | "approve_ask" | "cancel" | "back",
+        handoff?: HandoffAnswer,
+    ): Promise<void> {
         const a = this.attentionAtom();
         if (!a) return Promise.resolve();
         if (decision === "back") {
@@ -1056,7 +1062,7 @@ export class BrowserViewModel {
         // from the host, so no agent can approve its own request (§5.4).
         // If srv no longer knows the request (it restarted), it takes the
         // banner down itself; the banner key is srv's alone to write.
-        return getApi().approvals.decideBrowserAttention(this.blockId, a.id, decision);
+        return getApi().approvals.decideBrowserAttention(this.blockId, a.id, decision, handoff);
     }
 
     /** The sites a bypass turned on now would cover: the page's own site and

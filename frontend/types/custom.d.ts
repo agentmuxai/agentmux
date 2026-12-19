@@ -153,11 +153,14 @@ declare global {
         decideSsh(approvalId: string, approve: boolean, text: string, checkbox: boolean): Promise<void>;
         /** Answer a browser pane's banner: a hand-off (`done`) or an approval
          *  (`approve`), or `cancel`. Relayed by the host, which srv trusts and
-         *  agents can't impersonate. SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §5.6. */
+         *  agents can't impersonate. SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §5.6.
+         *  `handoff` is how a hand-off's Done was given (seconds since the card
+         *  appeared, whether the page had changed): relayed so the agent is told. */
         decideBrowserAttention(
             blockId: string,
             id: string,
             decision: "done" | "approve" | "approve_always" | "approve_ask" | "cancel" | "give_back",
+            handoff?: { seconds: number; changed: boolean },
         ): Promise<void>;
         /** The person's Bypass (`on`) or End bypass in an agent-driven browser
          *  pane's header. `agent` and `origins` are what the confirmation

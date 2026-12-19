@@ -45,8 +45,13 @@ function mount(init: { attention?: Attention; popups?: { id: string; url: string
     const [popupFrom, setPopupFrom] = createSignal<string | undefined>(init.popupFrom);
     const [url, setUrl] = createSignal("https://example.com/");
     const calls: string[] = [];
+    const facts: { seconds: number; changed: boolean }[] = [];
     const call = (name: string) => async (...a: unknown[]) => {
         calls.push([name, ...a.map(String)].join(" "));
+    };
+    const resolveCall = async (decision: unknown, handoff?: { seconds: number; changed: boolean }) => {
+        calls.push(`resolve ${String(decision)}`);
+        if (handoff) facts.push(handoff);
     };
     const atoms: Record<string, () => unknown> = {
         urlAtom: url,
@@ -64,12 +69,12 @@ function mount(init: { attention?: Attention; popups?: { id: string; url: string
         meta: () => ({}),
     };
     const model = new Proxy(
-        { blockId: "blk-1234567", closed: false, resolveAttention: call("resolve"), showPopup: call("show"), closePopup: call("close") } as Record<string, unknown>,
+        { blockId: "blk-1234567", closed: false, resolveAttention: resolveCall, showPopup: call("show"), closePopup: call("close") } as Record<string, unknown>,
         { get: (t, k: string) => (k in t ? t[k] : k in atoms ? atoms[k] : () => undefined) },
     );
     const r = render(() => <BrowserViewComponent model={model as never} />);
     const banner = () => r.container.querySelector(".browser-attention");
-    return { ...r, calls, setAttention, setPopups, setPopupFrom, setUrl, banner };
+    return { ...r, calls, facts, setAttention, setPopups, setPopupFrom, setUrl, banner };
 }
 
 function mountRefusing(reason: string) {
@@ -334,9 +339,20 @@ describe("the attention banner", () => {
                 expect(v.banner()?.querySelector(".browser-attention-check")).toBeNull();
                 await vi.waitFor(() => expect(v.calls).toEqual(["resolve done"]));
                 expect(warn).toHaveBeenCalledWith(expect.stringMatching(/pressed Done after \d+ s; page changed/));
+                // The same facts go with the answer, so the agent is told, not just the log.
+                expect(v.facts).toEqual([expect.objectContaining({ changed: true })]);
             } finally {
                 warn.mockRestore();
             }
+        });
+
+        it("sends how Done was given with the confirmed answer too", async () => {
+            const v = handoff();
+            fireEvent.click(button(v, "Done")!);
+            fireEvent.click(button(v, "Yes, I finished")!);
+            await vi.waitFor(() => expect(v.calls).toEqual(["resolve done"]));
+            expect(v.facts).toEqual([expect.objectContaining({ changed: false })]);
+            expect(typeof v.facts[0]?.seconds).toBe("number");
         });
 
         it("starts a second hand-off in the same banner afresh, with its own baseline", async () => {

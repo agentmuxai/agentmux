@@ -287,8 +287,13 @@ export const cefApprovals: ApprovalHostApi = {
     decideSsh: async (approvalId, approve, text, checkbox) => {
         await invokeCommand("ssh_approval_decide", { approval_id: approvalId, approve, text, checkbox });
     },
-    decideBrowserAttention: async (blockId, id, decision) => {
-        await invokeCommand("browser_attention_resolve", { block_id: blockId, id, decision });
+    decideBrowserAttention: async (blockId, id, decision, handoff) => {
+        await invokeCommand("browser_attention_resolve", {
+            block_id: blockId,
+            id,
+            decision,
+            ...(handoff ? { handoff_seconds: handoff.seconds, handoff_changed: handoff.changed } : {}),
+        });
     },
     setBrowserBypass: async (blockId, args) => {
         await invokeCommand("browser_bypass_set", { block_id: blockId, ...args });

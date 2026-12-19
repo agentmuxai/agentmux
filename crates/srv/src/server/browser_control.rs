@@ -428,7 +428,7 @@ mod tests {
                 let banner = browser_attention::tests::banner(&state, &pane);
                 if banner["kind"] == "take" {
                     assert!(banner["reason"].as_str().is_some_and(|r| !r.is_empty()), "the banner says why: {banner}");
-                    browser_attention::resolve(banner["id"].as_str().unwrap(), &pane, answer).unwrap();
+                    browser_attention::resolve(banner["id"].as_str().unwrap(), &pane, answer, None).unwrap();
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;

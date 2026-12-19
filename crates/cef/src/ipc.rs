@@ -738,11 +738,21 @@ async fn route_command(
             // The user's Done/Approve/Cancel on an agent's browser-pane
             // banner. Relayed to srv as the host, so no agent can answer its
             // own request (SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §5.2, §5.4).
+            // A hand-off's Done also carries how it was given (seconds since
+            // the card appeared, whether the page had changed), so srv can
+            // tell the agent (SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §4):
+            // numbers only, and only on a `done`.
             let body = serde_json::json!({
                 "block_id": args.get("block_id").and_then(|v| v.as_str()).unwrap_or(""),
                 "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
                 "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
+                "handoff_seconds": args.get("handoff_seconds").and_then(|v| v.as_u64()),
+                "handoff_changed": args.get("handoff_changed").and_then(|v| v.as_bool()),
             });
+            if body["decision"] != "done" {
+                body.as_object_mut().expect("object literal").remove("handoff_seconds");
+                body.as_object_mut().expect("object literal").remove("handoff_changed");
+            }
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
             let auth_key = state.auth_key.lock().clone();
             let ipc_token = state.ipc_token.clone();

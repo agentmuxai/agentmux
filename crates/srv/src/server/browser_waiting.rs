@@ -230,8 +230,28 @@ pub(crate) fn outcome_text(id: &str, kind: &str, question: &str, state: &State) 
 
 /// [`outcome_text`], for a hand-off with how long its banner was up (`open_secs`): "clicked Done after 7 s".
 pub(crate) fn outcome_text_after(id: &str, kind: &str, question: &str, state: &State, open_secs: Option<u64>) -> String {
+    outcome_text_handoff(id, kind, question, state, open_secs, None)
+}
+
+/// [`outcome_text_after`], with how a hand-off's Done was given (seconds since the card appeared, whether the
+/// page had changed) when the host relayed it: "pressed Done after 4 s, page unchanged". srv's own open time
+/// stays the fallback when the host sent none (an older host, or a Done answered before this carried it).
+pub(crate) fn outcome_text_handoff(
+    id: &str,
+    kind: &str,
+    question: &str,
+    state: &State,
+    open_secs: Option<u64>,
+    handoff: Option<crate::server::browser_attention::HandoffFacts>,
+) -> String {
     use crate::backend::reactive::sanitize::quote_in_system_note;
-    let after = open_secs.map(|s| format!(" after {}", agentmux_common::time::span_words(s))).unwrap_or_default();
+    let after = match handoff {
+        Some(f) => {
+            let page = if f.changed { "page changed" } else { "page unchanged" };
+            format!(" after {} s, {page}", agentmux_common::time::span_words(f.seconds))
+        }
+        None => open_secs.map(|s| format!(" after {}", agentmux_common::time::span_words(s))).unwrap_or_default(),
+    };
     // Card numbers, ID numbers and credential-shaped tokens are masked as Browser's own answers are: this note
     // reaches the agent's transcript without passing through them.
     let quoted = |text: &str| quote_in_system_note(&agentmux_common::pii_mask::mask_short_text(text));
@@ -239,7 +259,8 @@ pub(crate) fn outcome_text_after(id: &str, kind: &str, question: &str, state: &S
     match (kind, state) {
         ("handoff", State::Done(files)) => {
             let files = if files.is_empty() { String::new() } else { format!(" {}", quoted(files)) };
-            format!("{head}: the person clicked Done{after}.{files} Take a new snapshot: don't assume what they changed.")
+            let pressed = if handoff.is_some() { "pressed" } else { "clicked" };
+            format!("{head}: the person {pressed} Done{after}.{files} Take a new snapshot: don't assume what they changed.")
         }
         ("handoff", State::Declined) => format!("{head}: the person clicked Cancel{after}. Ask them in chat how to proceed."),
         (_, State::Done(d)) => format!("{head}: the person approved it and it was done. {}", quoted(d)),
@@ -315,8 +336,8 @@ pub(crate) fn detach_handoff(
     tokio::spawn(async move {
         use crate::server::browser_attention::Answer;
         use crate::server::browser_actions::{note, How, Kind};
-        let (crate::server::browser_attention::Settled { answer, by_agent }, waiting) =
-            raised.settled(Some(wait.saturating_sub(started.elapsed()))).await;
+        let (settled, waiting) = raised.settled(Some(wait.saturating_sub(started.elapsed()))).await;
+        let crate::server::browser_attention::Settled { answer, by_agent, handoff } = settled;
         drop(waiting);
         // An agent that took the request down itself knows: the Log says so, and nobody is woken.
         let open = started.elapsed();
@@ -325,7 +346,7 @@ pub(crate) fn detach_handoff(
         note(&block_id, &agent, Kind::Handoff)
             .target(&reason)
             .how(how)
-            .detail(&crate::server::browser_handoffs::ended_words(crate::server::browser_attention::Settled { answer, by_agent }, open))
+            .detail(&crate::server::browser_handoffs::ended_words(settled, open))
             .record(&state);
         let settled = match answer {
             _ if by_agent => State::Cancelled,
@@ -334,7 +355,7 @@ pub(crate) fn detach_handoff(
             Answer::TimedOut => State::TimedOut,
         };
         if finish(&task_id, settled.clone()) && !by_agent {
-            wake(&agent, outcome_text_after(&task_id, "handoff", &reason, &settled, Some(open.as_secs()))).await;
+            wake(&agent, outcome_text_handoff(&task_id, "handoff", &reason, &settled, Some(open.as_secs()), handoff)).await;
         }
     });
     let mut data = waiting_json(&id);
@@ -455,6 +476,22 @@ mod tests {
         assert!(after.contains("clicked Done after 7 s. Take a new snapshot"), "{after}");
         assert!(outcome_text_after("r1", "handoff", "log in", &State::Declined, Some(95)).contains("clicked Cancel after 1 min."));
         assert!(t("handoff", State::Declined).contains("clicked Cancel"));
+        // How a hand-off's Done was given, when the host relayed it, replaces srv's own open time.
+        let facts = crate::server::browser_attention::HandoffFacts { seconds: 4, changed: false };
+        let pressed = outcome_text_handoff("r1", "handoff", "log in", &State::Done(String::new()), Some(900), Some(facts));
+        assert!(pressed.contains("pressed Done after 4 s, page unchanged. Take a new snapshot"), "{pressed}");
+        let pressed_changed = outcome_text_handoff(
+            "r1",
+            "handoff",
+            "log in",
+            &State::Done(String::new()),
+            Some(31),
+            Some(crate::server::browser_attention::HandoffFacts { seconds: 31, changed: true }),
+        );
+        assert!(pressed_changed.contains("pressed Done after 31 s, page changed."), "{pressed_changed}");
+        // No facts relayed (an older host): the clicked-Done words and srv's open time stand.
+        let unrelayed = outcome_text_handoff("r1", "handoff", "log in", &State::Done(String::new()), Some(7), None);
+        assert!(unrelayed.contains("clicked Done after 7 s."), "{unrelayed}");
     }
 
     #[test]
