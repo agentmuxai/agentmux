@@ -6,7 +6,7 @@
 
 import { t } from "@/app/i18n/i18n";
 import { Button, SegmentedControl, TextInput } from "@/app/element/ui";
-import { For, type JSX } from "solid-js";
+import { For, Show, type JSX } from "solid-js";
 
 import { DEV_MODE_KEY, devModeOn, setDevMode } from "@/app/store/dev-mode";
 import { settingsAtom } from "@/app/store/global";
@@ -37,6 +37,12 @@ const ROUTE_CAPS = [
 const BEDROCK_REGION = "model:bedrock_region";
 const BEDROCK_PROFILE = "model:bedrock_profile";
 const DEFAULT_BEDROCK_REGION = "us-east-1";
+const AGY_VERTEX_CAP = "agy:vertex:monthly_cap_usd";
+const AGY_VERTEX_CONFIRMED = "agy:vertex:owner_confirmed";
+const AGY_VERTEX_CONFIRMED_PROJECT = "agy:vertex:confirmed_project";
+const AGY_VERTEX_PROJECT = "agy:vertex:project";
+const AGY_VERTEX_OWNER = "agy:vertex:billing_owner";
+const DEFAULT_AGY_VERTEX_CAP_USD = 150;
 /** A region as AWS names it: lower-case words and a number (`us-east-1`, `ap-southeast-2`). srv reads anything else as the default. */
 const REGION_NAME = /^[a-z]{2,}(-[a-z]{2,})+-\d{1,2}$/;
 
@@ -137,6 +143,7 @@ function BedrockRouteSettings(): JSX.Element {
                         }}
                     />
                 }
+
             />
             <SettingRow
                 id={ADVANCED_SETTINGS.bedrockProfile.id}
@@ -153,6 +160,75 @@ function BedrockRouteSettings(): JSX.Element {
                         ]}
                         onChange={(v) => set(BEDROCK_PROFILE, v === "us" ? "us" : null)}
                     />
+                }
+            />
+        </>
+    );
+}
+
+/** Local guardrails for the agy Vertex route. The server enforces the cap; this panel records the owner's acknowledgement. */
+function AgyVertexSpendSettings(): JSX.Element {
+    const cap = () => {
+        const value = Number(s()[AGY_VERTEX_CAP]);
+        return Number.isFinite(value) && value >= 0 ? value : DEFAULT_AGY_VERTEX_CAP_USD;
+    };
+    const project = () => {
+        const value = s()[AGY_VERTEX_PROJECT];
+        return typeof value === "string" && value.trim() ? value.trim() : t("settings.advanced.agyVertexSpend.notConnected");
+    };
+    const owner = () => {
+        const value = s()[AGY_VERTEX_OWNER];
+        return typeof value === "string" && value.trim() ? value.trim() : t("settings.advanced.agyVertexSpend.ownerUnknown");
+    };
+    return (
+        <>
+            <SectionHeader label={t("settings.advanced.agyVertexSpend.group")} />
+            <SettingRow
+                id={ADVANCED_SETTINGS.agyVertexSpend.id}
+                label={ADVANCED_SETTINGS.agyVertexSpend.label}
+                description={ADVANCED_SETTINGS.agyVertexSpend.description}
+                control={
+                    <div>
+                        <div>
+                            <strong>{t("settings.advanced.agyVertexSpend.project")}</strong>
+                            <span>{project()}</span>
+                        </div>
+                        <div>
+                            <strong>{t("settings.advanced.agyVertexSpend.owner")}</strong>
+                            <span>{owner()}</span>
+                        </div>
+                        <div>
+                            <strong>{t("settings.advanced.agyVertexSpend.cap")}</strong>
+                        </div>
+                        <NumberControl
+                            class="setting-number setting-number--wide"
+                            min={0}
+                            step={1}
+                            value={cap()}
+                            onChange={(value) => {
+                                set(AGY_VERTEX_CAP, Math.max(0, value));
+                                set(AGY_VERTEX_CONFIRMED, false);
+                            }}
+                        />
+                        <div>{t("settings.advanced.agyVertexSpend.monthReset")}</div>
+                        <Show
+                            when={s()[AGY_VERTEX_CONFIRMED] === true}
+                            fallback={
+                                <Button
+                                    onClick={() => {
+                                        set(AGY_VERTEX_CONFIRMED, true);
+                                        set(AGY_VERTEX_CONFIRMED_PROJECT, project());
+                                    }}
+                                >
+                                    {t("settings.advanced.agyVertexSpend.confirm")}
+                                </Button>
+                            }
+                        >
+                            <span class="setting-saved-flag" role="status">
+                                {t("settings.advanced.agyVertexSpend.confirmed")}
+                            </span>
+                        </Show>
+                    </div>
                 }
             />
         </>
@@ -211,6 +287,7 @@ export function AgentPaneLimits(): JSX.Element {
                 )}
             </For>
             <BedrockRouteSettings />
+            <AgyVertexSpendSettings />
             <SettingRow
                 id={ADVANCED_SETTINGS.previewSkidNotches.id}
                 settingKey={SKID_NOTCHES_SETTING}

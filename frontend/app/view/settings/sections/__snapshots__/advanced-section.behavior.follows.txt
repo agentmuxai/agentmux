@@ -146,6 +146,42 @@
                   "US"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Which cross-region inference profile the Bedrock route asks for. Global may use any commercial region and has no premium; US stays in US regions and costs about 10 percent more per token. Takes effect at the next request"
+    <div class="settings-subheader">
+      "Google Cloud billing"
+    <div class="setting-row" id="setting-advanced.agy_vertex_spend">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Antigravity Vertex monthly"
+                <span class="ui-field-label-tail">
+                  "cap"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+            <div class="ui-field-control">
+              <div>
+                <div>
+                  <strong>
+                    "Project"
+                  <span>
+                    "No Vertex project connected"
+                <div>
+                  <strong>
+                    "Billing owner"
+                  <span>
+                    "Not available"
+                <div>
+                  <strong>
+                    "Monthly cap (USD)"
+                <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"150\"}">
+                  <span data-cb="onChange">
+                    "change"
+                <div>
+                  "Resets at the start of each UTC month. The owner must confirm before the first billed request, a new project, or a cap change."
+                <button type="button" class="ui-button ui-tone-neutral">
+                  "Confirm billing guardrails"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "Local estimate for the Google Cloud project used by Antigravity Vertex. A request is stopped before it is sent when the UTC-month cap would be exceeded. The estimate cannot see usage from outside AgentMux."
     <div class="setting-row" id="setting-advanced.preview_skid_notches">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -911,6 +947,42 @@
                   "US"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Which cross-region inference profile the Bedrock route asks for. Global may use any commercial region and has no premium; US stays in US regions and costs about 10 percent more per token. Takes effect at the next request"
+    <div class="settings-subheader">
+      "Google Cloud billing"
+    <div class="setting-row" id="setting-advanced.agy_vertex_spend">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Antigravity Vertex monthly"
+                <span class="ui-field-label-tail">
+                  "cap"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+            <div class="ui-field-control">
+              <div>
+                <div>
+                  <strong>
+                    "Project"
+                  <span>
+                    "No Vertex project connected"
+                <div>
+                  <strong>
+                    "Billing owner"
+                  <span>
+                    "Not available"
+                <div>
+                  <strong>
+                    "Monthly cap (USD)"
+                <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"150\"}">
+                  <span data-cb="onChange">
+                    "change"
+                <div>
+                  "Resets at the start of each UTC month. The owner must confirm before the first billed request, a new project, or a cap change."
+                <button type="button" class="ui-button ui-tone-neutral">
+                  "Confirm billing guardrails"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "Local estimate for the Google Cloud project used by Antigravity Vertex. A request is stopped before it is sent when the UTC-month cap would be exceeded. The estimate cannot see usage from outside AgentMux."
     <div class="setting-row" id="setting-advanced.preview_skid_notches">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
