@@ -102,8 +102,15 @@ pub(super) fn atomically<T>(dst: &Connection, body: impl FnOnce() -> Result<T, S
     dst.execute_batch("SAVEPOINT channel_import_row").map_err(|e| e.to_string())?;
     match body() {
         Ok(v) => {
-            dst.execute_batch("RELEASE channel_import_row").map_err(|e| e.to_string())?;
-            Ok(v)
+            match dst.execute_batch("RELEASE channel_import_row") {
+                Ok(()) => Ok(v),
+                Err(e) => {
+                    if dst.execute_batch("ROLLBACK TO channel_import_row; RELEASE channel_import_row").is_err() {
+                        let _ = dst.execute_batch("ROLLBACK");
+                    }
+                    Err(e.to_string())
+                }
+            }
         }
         Err(e) => {
             let _ = dst.execute_batch("ROLLBACK TO channel_import_row; RELEASE channel_import_row");
