@@ -1,6 +1,6 @@
 # Spec: agy authentication modes
 
-**Status:** Approved — implementation in progress
+**Status:** active — mode copy is shipped; connector and spend-gate work remains
 **Task:** #50556  
 **Scope:** Public product behavior and documentation only
 
