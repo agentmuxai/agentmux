@@ -369,7 +369,11 @@ pub(super) const IDENTITY_STORE_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS d
             claimed_by_uid   TEXT NOT NULL DEFAULT '',
             -- v11 (identity M4c-1): the enqueuer's UID from the request's
             -- Caller, beside the created_by name. Empty when unattributed.
-            created_by_uid   TEXT NOT NULL DEFAULT ''
+            created_by_uid   TEXT NOT NULL DEFAULT '',
+            -- The holder a lease expiry left behind, until anyone claims the task again. Lets that
+            -- same agent complete, submit or re-claim its own work without waiting for the operator.
+            expired_holder     TEXT NOT NULL DEFAULT '',
+            expired_holder_uid TEXT NOT NULL DEFAULT ''
         );
         -- The claim query's exact predicate: state + readiness, ordered by
         -- priority then age. Without this the claim UPDATE degrades to a table
@@ -582,6 +586,9 @@ pub(super) fn add_identity_store_columns(conn: &Connection) -> Result<(), StoreE
         "ALTER TABLE db_cron_jobs ADD COLUMN target_uid TEXT NOT NULL DEFAULT ''",
         // v11: identity M4c-1 — the actor's UID beside each actor name.
         "ALTER TABLE db_work_queue ADD COLUMN created_by_uid TEXT NOT NULL DEFAULT ''",
+        // The holder a lease expiry left behind, until the task is claimed again.
+        "ALTER TABLE db_work_queue ADD COLUMN expired_holder TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE db_work_queue ADD COLUMN expired_holder_uid TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_cron_jobs ADD COLUMN created_by_uid TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_bundle_versions ADD COLUMN written_by_uid TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column

@@ -34,6 +34,7 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use super::store::Store;
+use super::work_queue_holder::{holder_or_expired_update, holder_update};
 use super::StoreError;
 
 /// The note on a task whose last lease expired after a pull request of it merged: held, not failed.
@@ -186,36 +187,6 @@ pub enum HolderMatch {
     Name,
 }
 
-/// The holder predicates, tried in order. When the row's `claimed_by_uid`
-/// and the caller's UID (`?6`) are both known, only the UID decides — a name
-/// two agents share no longer lets either drive the other's item. Otherwise
-/// the name (`?2`) decides, as it always has: a tokenless holder keeps
-/// working. Each is its own conditional UPDATE, so each is a complete
-/// authorization on its own; the second runs only when the first matched
-/// nothing.
-pub(super) const HOLDER_BY_UID: &str = "(claimed_by_uid <> '' AND claimed_by_uid = ?6)";
-pub(super) const HOLDER_BY_NAME: &str = "((claimed_by_uid = '' OR ?6 = '') AND claimed_by = ?2)";
-
-/// Run a holder-only UPDATE (`sql` renders it around a holder predicate)
-/// with the UID predicate, then the name one. Every holder statement binds
-/// `?1` id, `?2` the request's name, `?3` the fence and `?6` the caller's UID
-/// (`''` when Unattributed).
-pub(super) fn holder_update(
-    conn: &rusqlite::Connection,
-    sql: impl Fn(&str) -> String,
-    params: &[&dyn rusqlite::ToSql],
-) -> Result<Option<HolderMatch>, StoreError> {
-    for (holder, how) in [
-        (HOLDER_BY_UID, HolderMatch::Uid),
-        (HOLDER_BY_NAME, HolderMatch::Name),
-    ] {
-        if conn.execute(&sql(holder), params)? > 0 {
-            return Ok(Some(how));
-        }
-    }
-    Ok(None)
-}
-
 pub(super) const COLS: &str = "id, title, payload, kind, target_agent, target_group, priority, state, \
                     claimed_by, claim_expires, attempts, max_attempts, created_by, \
                     created_at, updated_at, not_before, result, \
@@ -335,6 +306,8 @@ impl Store {
                     claimed_by_uid = ?5,
                     claim_expires = ?2,
                     attempts = attempts + 1,
+                    expired_holder = '',
+                    expired_holder_uid = '',
                     updated_at = ?3
               WHERE id = (
                     SELECT q.id FROM db_work_queue q
@@ -482,16 +455,22 @@ impl Store {
         now_ms: i64,
     ) -> Result<Option<HolderMatch>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        holder_update(
+        holder_or_expired_update(
             &conn,
-            |holder| {
+            |holder, expired| {
                 format!(
                     "UPDATE db_work_queue
-                        SET state = '{done}', result = ?4, claim_expires = NULL, updated_at = ?5
-                      WHERE id = ?1 AND {holder} AND attempts = ?3
-                        AND state = '{c}'",
+                        SET state = '{done}', result = ?4, claim_expires = NULL,
+                            expired_holder = '', expired_holder_uid = '', updated_at = ?5
+                      WHERE id = ?1 AND attempts = ?3
+                        AND (({holder} AND state = '{c}')
+                             OR ({expired} AND state IN ('{open}', '{held}', '{failed}', '{review}')))",
                     done = work_state::DONE,
-                    c = work_state::CLAIMED
+                    c = work_state::CLAIMED,
+                    open = work_state::OPEN,
+                    held = work_state::HELD,
+                    failed = work_state::FAILED,
+                    review = work_state::REVIEW,
                 )
             },
             params![id, agent_id, attempt, result, now_ms, caller_uid],
@@ -527,6 +506,7 @@ impl Store {
                         SET state = CASE WHEN attempts >= max_attempts
                                          THEN '{failed}' ELSE '{open}' END,
                             claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                            expired_holder = '', expired_holder_uid = '',
                             result = ?4, updated_at = ?5
                       WHERE id = ?1 AND {holder} AND attempts = ?3
                         AND state = '{c}'",
@@ -566,6 +546,7 @@ impl Store {
                     "UPDATE db_work_queue
                         SET state = '{open}', attempts = MAX(attempts - 1, 0),
                             claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                            expired_holder = '', expired_holder_uid = '',
                             result = ?4, updated_at = ?5
                       WHERE id = ?1 AND {holder} AND attempts = ?3
                         AND state = '{c}'",
@@ -613,6 +594,7 @@ impl Store {
                 &format!(
                     "UPDATE db_work_queue
                         SET state = '{held}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                            expired_holder = claimed_by, expired_holder_uid = claimed_by_uid,
                             result = CASE WHEN result = '' THEN '{why}' ELSE result END,
                             max_attempts = MAX(max_attempts, attempts + 1),
                             updated_at = ?1
@@ -629,6 +611,7 @@ impl Store {
             &format!(
                 "UPDATE db_work_queue
                     SET state = '{failed}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                        expired_holder = claimed_by, expired_holder_uid = claimed_by_uid,
                         result = CASE WHEN result = '' THEN 'lease expired; max_attempts exhausted' ELSE result END,
                         updated_at = ?1
                   WHERE state = '{c}' AND claim_expires IS NOT NULL
@@ -641,7 +624,8 @@ impl Store {
         let reopened = conn.execute(
             &format!(
                 "UPDATE db_work_queue
-                    SET state = '{open}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL, updated_at = ?1
+                    SET state = '{open}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                        expired_holder = claimed_by, expired_holder_uid = claimed_by_uid, updated_at = ?1
                   WHERE state = '{c}' AND claim_expires IS NOT NULL
                     AND claim_expires <= ?1",
                 open = work_state::OPEN,
@@ -659,6 +643,7 @@ impl Store {
             &format!(
                 "UPDATE db_work_queue
                     SET state = '{cancelled}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                        expired_holder = '', expired_holder_uid = '',
                         result = ?2, updated_at = ?3
                   WHERE id = ?1 AND state IN ('{open}','{c}','{held}','{blocked}','{review}')",
                 cancelled = work_state::CANCELLED,

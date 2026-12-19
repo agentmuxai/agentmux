@@ -624,13 +624,25 @@ async fn claim_named(
     if let Some(why) = unclaimable_board(state, &id, &named, filter) {
         return (StatusCode::OK, Json(json!({ "claimed": false, "why": why })));
     }
-    match state.work_store.work_claim_one(&id, filter, now, lease) {
+    let claimed = match state.work_store.work_claim_one(&id, filter, now, lease) {
+        Ok(Some(found)) => Ok(Some(found)),
+        // A task whose lease expired may have been left in Review, a held/failed park or open; the agent
+        // that last held it may take it back by id while nobody else has claimed it since.
+        Ok(None) => state.work_store.work_claim_expired(&id, filter, now, lease),
+        Err(e) => Err(e),
+    };
+    match claimed {
         Ok(Some((item, from))) => {
             let num = state.work_store.work_card_ensure(&item.id, now).ok();
             if from == crate::backend::storage::work_queue::work_state::HELD {
                 super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", "claimed by name");
             }
-            super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "claimed", "open", "claimed", "");
+            let claim_from = if from == crate::backend::storage::work_queue::work_state::HELD {
+                crate::backend::storage::work_queue::work_state::OPEN
+            } else {
+                from.as_str()
+            };
+            super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "claimed", claim_from, "claimed", "");
             publish_changed(state);
             super::turn_gate_tasks::claimed(state, caller, &item.id);
             claimed_reply(state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller)))
