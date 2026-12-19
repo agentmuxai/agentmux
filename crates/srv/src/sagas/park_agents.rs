@@ -260,3 +260,50 @@ pub(crate) async fn delete_parked_blocks_of(state: &AppState, agent_id: &str) ->
 pub(crate) fn not_parked(block_ids: &[String], parked: &[String]) -> Vec<String> {
     block_ids.iter().filter(|b| !parked.contains(b)).cloned().collect()
 }
+
+/// Drop `names` from the local reactive registry, the shared host registry and the cloud relay subscription. A name
+/// another live block still holds is kept (`drop_if_orphaned`). Call after the agent's blocks are gone.
+pub(crate) fn forget_agent_names(state: &AppState, names: &[String]) {
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    let sub = crate::muxbus::cloud_subscriber::get_global_subscriber();
+    for name in names {
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        crate::backend::reactive::registry::remove(&data_dir, name);
+        crate::backend::reactive::registry::remove_shared_from_env(name);
+        if let Some(sub) = sub {
+            sub.drop_if_orphaned(name, |n| state.reactive_handler.has_live_name(n));
+        }
+    }
+}
+
+/// Close and delete every block of the agent, in a tab or parked, and drop its registrations. The definition delete
+/// and instance delete both call this before deleting their row: a deleted agent leaves no card in any tab or window.
+pub(crate) async fn delete_blocks_of_agent(state: &AppState, agent_id: &str) -> Result<usize, String> {
+    let blocks = crate::server::app_api::agent_block::agent_blocks_by_uid(&state.mstore, agent_id)?;
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    let mut names: Vec<String> = Vec::new();
+    let mut deleted = 0;
+    for found in blocks {
+        let block_id = found.block.oid.clone();
+        let tab_id = {
+            let s = state.srv_state.lock().await;
+            s.blocks
+                .get(&block_id)
+                .map(|b| b.tab_id.clone())
+                .unwrap_or_else(|| found.tab_id.clone().unwrap_or_default())
+        };
+        names.extend(state.reactive_handler.names_for_block(&block_id));
+        super::delete_block::run(state, tab_id, block_id.clone())
+            .await
+            .map_err(|e| format!("close block {block_id}: {e}"))?;
+        names.extend(state.reactive_handler.unregister_block(&block_id));
+        crate::backend::reactive::registry::remove_for_block(&data_dir, &block_id, None);
+        crate::backend::reactive::registry::remove_shared_for_block_from_env(&block_id, None);
+        deleted += 1;
+    }
+    forget_agent_names(state, &names);
+    Ok(deleted)
+}

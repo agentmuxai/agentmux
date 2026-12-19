@@ -825,10 +825,31 @@ async fn export_agents(
 /// identity rows, and a container agent's container and volumes. The `deleteagent` RPC and `Agents delete` both
 /// come here; `via` names the caller in the log.
 pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'static str) -> Result<(), String> {
-    let slug = state.mstore.agent_def_get(id).ok().flatten().map(|d| d.slug).unwrap_or_default();
-    // Deleting an agent is the one thing that deletes its parked block (and stops it).
-    crate::sagas::park_agents::delete_parked_blocks_of(state, id).await;
+    // Only a stopped agent goes: a running one is stopped first, as `Agents delete` already requires.
+    if let Some(runtime) = crate::server::agent_runtime::list(state, agentmux_common::time::now_ms_u64())
+        .into_iter()
+        .find(|r| r.agent_id == id)
+    {
+        if !matches!(
+            runtime.state,
+            crate::server::agent_runtime::AgentRuntimeState::Stopped | crate::server::agent_runtime::AgentRuntimeState::Error
+        ) {
+            return Err(format!("{via}: agent {id} is running; stop it before deleting it"));
+        }
+    }
+    let def = state.mstore.agent_def_get(id).ok().flatten();
+    let slug = def.as_ref().map(|d| d.slug.clone()).unwrap_or_default();
+    let name = def.as_ref().map(|d| d.name.clone()).unwrap_or_default();
+    // Deleting an agent closes every block of it (visible panes and parked blocks), then removes its registrations.
+    crate::sagas::park_agents::delete_blocks_of_agent(state, id).await?;
     state.mstore.agent_def_delete(id).map_err(|e| format!("{via}: {e}"))?;
+    crate::sagas::park_agents::forget_agent_names(
+        state,
+        &[slug, name]
+            .into_iter()
+            .filter(|n| !n.trim().is_empty())
+            .collect::<Vec<_>>(),
+    );
     // Its scheduled jobs are paused once it is gone, not before: a failed delete leaves the agent and its jobs as they were.
     // A job outliving its agent would keep starting turns nobody wants, and nobody but the dead creator could stop it
     // (wish #139). The jobs' own rows name it, so they are found after the definition is removed.

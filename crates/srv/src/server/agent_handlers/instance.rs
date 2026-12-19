@@ -212,8 +212,8 @@ pub(crate) async fn delete_agent_instance(
     state: &AppState,
     cmd: CommandDeleteAgentInstanceData,
 ) -> Result<DeleteAgentInstanceResult, String> {
-    // An agent's delete also deletes its parked block, and stops it (as `deleteagent` does).
-    crate::sagas::park_agents::delete_parked_blocks_of(state, &cmd.id).await;
+    // An agent's delete closes every block of it (a visible pane or a parked block) and drops its registrations.
+    crate::sagas::park_agents::delete_blocks_of_agent(state, &cmd.id).await?;
     // Read the row first so we can emit a scoped event after.
     let definition_id = state
         .mstore

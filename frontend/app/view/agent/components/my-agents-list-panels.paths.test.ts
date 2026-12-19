@@ -1182,6 +1182,13 @@ describe("Delete", () => {
         expect(h.notify).not.toHaveBeenCalled();
     });
 
+    it("does not report a block the server already deleted with the agent as stayed open", async () => {
+        h.openBlockIds.mockReturnValue(["p1"]);
+        h.deleteBlock.mockRejectedValue(new Error("DeleteBlock: block not found: p1"));
+        await build().panels.confirmDelete(row3);
+        expect(h.notify).not.toHaveBeenCalled();
+    });
+
     it("says so when a pane stayed open, with the count and the right words", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         vi.setSystemTime(new Date("2026-11-06T10:00:00.000Z"));
