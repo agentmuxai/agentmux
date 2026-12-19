@@ -15,7 +15,8 @@ import { durableLabelKey, parseDurableAction, type DurableAction, runDurableActi
 import { PlaceText } from "@/element/PlaceLink";
 import { formatRelativeTime } from "@/util/format-time";
 import type { NotificationRow } from "@/types/rpc/NotificationRow";
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { pushNotification } from "@/app/store/flash-notifications";
 import {
     clearHistory,
     filterRows,
@@ -70,11 +71,22 @@ function RowView(props: { row: NotificationRow; fresh: boolean; now: number; onC
         const a = parseDurableAction(row().action);
         return a && targetExists(a, liveTargets) ? a : null;
     };
-    // Acting on a row reads it, and the panel gets out of the way of what the button opens.
+    // Acting on a row reads it, and the panel gets out of the way of what the button opens. A failure to carry
+    // the action out (a module that will not load, an opener that throws) is said in a toast, not left as an
+    // unhandled rejection behind the closed panel.
     const act = (a: DurableAction) => {
         markHistoryRead([row().id]);
         props.onClose();
-        return runDurableAction(a);
+        runDurableAction(a).catch((e: unknown) => {
+            pushNotification({
+                icon: "triangle-exclamation",
+                type: "error",
+                title: t("openFailed.named", { name: row().title }),
+                message: e instanceof Error ? e.message : String(e),
+                timestamp: new Date().toISOString(),
+                expiration: Date.now() + 8000,
+            });
+        });
     };
     return (
         <li class="notif-row" data-type={row().type} data-fresh={props.fresh ? "" : undefined} data-testid="notif-row">
@@ -120,13 +132,24 @@ const EMPTY: Record<HistoryFilter, string> = {
 
 /** A row that names a pane asks srv whether it is still there; an answer of "gone" hides the row's button. */
 function watchPaneTargets(): void {
-    createEffect(() => {
-        const panes = historyRows().flatMap((r) => {
-            const a = parseDurableAction(r.action);
-            return a?.kind === "open-pane" ? [a.blockId] : [];
-        });
-        if (panes.length > 0) void checkPaneTargets(panes);
-    });
+    // Tracked as one memo over just the pane ids the rows name: a row change that leaves that set unchanged
+    // (marking a row read, say) neither re-runs the effect nor re-asks srv whether the panes are still there.
+    const paneIds = createMemo(
+        () =>
+            historyRows()
+                .flatMap((r) => {
+                    const a = parseDurableAction(r.action);
+                    return a?.kind === "open-pane" ? [a.blockId] : [];
+                })
+                .join("\n"),
+        "",
+        { equals: (a, b) => a === b },
+    );
+    createEffect(
+        on(paneIds, (joined) => {
+            if (joined) void checkPaneTargets(joined.split("\n"));
+        }),
+    );
 }
 
 export function NotificationsPanel(props: { anchor: PopoverAnchor; onClose: () => void }): JSX.Element {
