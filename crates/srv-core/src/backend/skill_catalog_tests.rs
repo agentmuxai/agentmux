@@ -90,11 +90,13 @@ fn an_index_is_accepted_only_when_the_catalog_key_signed_it_and_it_names_its_own
 }
 
 #[test]
-fn the_pinned_key_is_a_real_key() {
-    assert_eq!(PACK_CATALOG_KEYS.len(), 1);
-    let raw = base64::engine::general_purpose::STANDARD.decode(PACK_CATALOG_KEYS[0]).unwrap();
-    assert!(<[u8; 32]>::try_from(raw).ok().and_then(|k| ed25519_dalek::VerifyingKey::from_bytes(&k).ok()).is_some());
-    assert_eq!(fingerprint(PACK_CATALOG_KEYS[0]), "DU3S-53XD-CITH-4F4Q");
+fn the_pinned_keys_are_real_keys() {
+    assert_eq!(PACK_CATALOG_KEYS.len(), 2);
+    for (key, expected) in PACK_CATALOG_KEYS.iter().zip(["DU3S-53XD-CITH-4F4Q", "XNSU-T6NH-CI3X-S3XZ"]) {
+        let raw = base64::engine::general_purpose::STANDARD.decode(key).unwrap();
+        assert!(<[u8; 32]>::try_from(raw).ok().and_then(|k| ed25519_dalek::VerifyingKey::from_bytes(&k).ok()).is_some());
+        assert_eq!(fingerprint(key), expected);
+    }
 }
 
 #[test]

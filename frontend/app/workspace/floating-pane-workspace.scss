@@ -71,9 +71,10 @@
     }
 }
 
-// The resize cursor while the pointer is in a floater's invisible edge band, or
-// dragging one (`showEdgeCursor` in floating-pane-workspace.tsx). Every element, so a
-// child's own `cursor` (a header button, a text field) does not hide it.
+// The resize cursor during a floater edge drag (`showDragCursor` in
+// floating-pane-workspace.tsx). Every element, so a child's own `cursor` (a header button,
+// a text field) does not hide it. Hovering the invisible edge band sets an inline cursor on
+// the element under the pointer instead.
 html[data-floater-edge="ew-resize"] * {
     cursor: ew-resize !important;
 }

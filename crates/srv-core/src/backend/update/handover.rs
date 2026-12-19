@@ -295,6 +295,16 @@ pub(crate) fn last_failure() -> Option<String> {
     NOTE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, line)| line.clone())
 }
 
+#[cfg(test)]
+pub(crate) fn set_note_for_test(to: &str, line: &str) {
+    set_note(to.to_string(), line.to_string());
+}
+
+#[cfg(test)]
+pub(crate) fn clear_note_for_test() {
+    *NOTE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 fn set_note(to: String, line: String) {
     tracing::warn!(%to, "{line}");
     *NOTE.lock().unwrap_or_else(|e| e.into_inner()) = Some((to, line));

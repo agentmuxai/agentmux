@@ -19,15 +19,15 @@
  * (the setting) are absorbed (nothing moves, a line shows on that edge), and only
  * the one after scrolls the pane — so the end of a preview is felt, and the
  * notches meant for it don't run on into the pane. A trackpad or
- * high-resolution wheel is absorbed until its gesture pauses. A notched gesture
- * that starts after that same pause re-arms the skid, so every spin over the
- * same preview feels its edge. This is the browsers' own wheel-latching rule,
- * done by hand because `contain` takes the browser's out of the loop.
+ * high-resolution wheel is absorbed until its gesture pauses. This is the
+ * browsers' own wheel-latching rule, done by hand because `contain` takes the
+ * browser's out of the loop.
  *
- * Only a box the wheel scrolled holds it. A box the wheel passes over (its
- * content fits, or it was already at that edge) hands every notch straight on,
- * so a pane scrolled with the pointer at rest has no dead spots where previews
- * slide under it (amended 2026-11-16, §9 of the skid spec).
+ * A box the wheel scrolled holds it, and a new wheel gesture that starts over a
+ * preview at an edge does too. A box the wheel passes over during an active
+ * gesture (its content fits, or it was already at that edge) hands every notch
+ * straight on, so a pane scrolled with the pointer at rest has no dead spots
+ * where previews slide under it (amended 2026-11-16, §9 of the skid spec).
  */
 
 import { getSettingsKeyAtom } from "@/app/store/global";
@@ -70,8 +70,13 @@ export interface WheelSkid {
     /** `timeStamp` of the last wheel event over `box`. */
     lastAt: number;
     /** The wheel has scrolled `box` itself since it came over it. Only then does the box's edge hold the
-     *  wheel: a box the wheel merely passes over, with nothing to scroll that way, hands it straight on. */
+     *  wheel during an active gesture. A new gesture may hold a box at its edge
+     *  even when it has nothing to scroll. */
     scrolled: boolean;
+    /** The current gesture began over this box at an edge, so it holds even when the box has no room. */
+    holds: boolean;
+    /** Whether `lastAt` belongs to an active gesture rather than the idle sentinel. */
+    gesture: boolean;
     /** Where `box` was scrolled to when the last wheel event was left to it, or null when that event was
      *  absorbed or handed on. A box found somewhere else at the next event was scrolled by the wheel. Leaving
      *  an event to the box does not prove it: the browser may still be giving the gesture to the pane it
@@ -82,7 +87,7 @@ export interface WheelSkid {
     forwarded: boolean;
 }
 
-export const SKID_IDLE: WheelSkid = { box: null, dir: 0, phase: "armed", absorbed: 0, lastAt: 0, scrolled: false, leftAt: null, forwarded: false };
+export const SKID_IDLE: WheelSkid = { box: null, dir: 0, phase: "armed", absorbed: 0, lastAt: 0, scrolled: false, holds: false, gesture: false, leftAt: null, forwarded: false };
 
 export interface SkidInput {
     box: object;
@@ -97,6 +102,8 @@ export interface SkidInput {
     /** Whole notches this event carries, or null for continuous input. */
     notches: number | null;
     timeStamp: number;
+    /** Whether a new gesture over this box may start an edge skid. */
+    gestureStart: boolean;
 }
 
 /** `absorbed` on a forward: this event also used up part of the skid, so the
@@ -107,22 +114,25 @@ type SkidAction = { kind: "native" } | { kind: "absorb" } | { kind: "forward"; d
 export function nextSkid(prev: WheelSkid, input: SkidInput): { state: WheelSkid; action: SkidAction } {
     // What the wheel did over another box says nothing about this one.
     const sameBox = prev.box === input.box;
+    const newGesture = !prev.gesture || input.timeStamp - prev.lastAt >= SKID_GESTURE_IDLE_MS;
     const scrolled = sameBox && (prev.scrolled || (prev.leftAt !== null && Math.abs(input.scrollTop - prev.leftAt) >= 1));
-    const base = { box: input.box, dir: input.dir, lastAt: input.timeStamp, scrolled, leftAt: null, forwarded: false };
+    const moved = prev.leftAt !== null && Math.abs(input.scrollTop - prev.leftAt) >= 1;
+    const holds = (sameBox && (prev.holds || moved)) || (newGesture && input.gestureStart && input.atEdge);
+    const base = { box: input.box, dir: input.dir, lastAt: input.timeStamp, gesture: true, scrolled, holds, leftAt: null, forwarded: false };
     // A box with room left scrolls itself, whatever the limit: 0 only removes the absorbing at the edge.
     if (!input.atEdge) return { state: { ...base, phase: "armed", absorbed: 0, leftAt: input.scrollTop }, action: { kind: "native" } };
-    // At an edge the wheel did not scroll it to (it fits, or it was already there), the wheel is passing over.
-    if (input.limit <= 0 || !scrolled) return { state: { ...base, phase: "armed", absorbed: 0 }, action: { kind: "forward", deltaY: input.deltaY } };
+    // A preview found at an edge during an active gesture is passing over; a
+    // gesture that starts there may hold it via `holds`.
+    if (input.limit <= 0 || !holds) return { state: { ...base, phase: "armed", absorbed: 0 }, action: { kind: "forward", deltaY: input.deltaY } };
 
     if (input.notches !== null) {
-        // A spent notched skid that has already forwarded a notch re-arms after a pause (or the other
-        // way), so every later spin over the same preview feels its edge. A skid that has not forwarded
-        // yet keeps forwarding on the next slow notch, so a slow spin gets past the edge; a skidding
-        // count survives pauses until the limit.
-        const sameDir = prev.dir === input.dir;
-        const continuing = sameBox && sameDir && input.timeStamp - prev.lastAt < SKID_GESTURE_IDLE_MS;
-        const rearm = prev.phase === "spent" && !continuing && prev.forwarded;
-        const phase = rearm || !sameDir ? "armed" : prev.phase;
+        // A spent notched skid that has already forwarded a notch re-arms when a new gesture
+        // starts over the preview, so every later spin feels its edge. A skid that has not
+        // forwarded yet keeps forwarding on the next slow notch, so a slow spin gets past the
+        // edge; a skidding count survives pauses until the limit.
+        const sameDir = sameBox && prev.dir === input.dir;
+        const rearm = prev.phase === "spent" && newGesture && prev.forwarded;
+        const phase = !sameDir || rearm ? "armed" : prev.phase;
         const already = phase === "skidding" ? prev.absorbed : 0;
         if (phase === "spent") {
             return { state: { ...base, phase, absorbed: already, forwarded: true }, action: { kind: "forward", deltaY: input.deltaY } };
@@ -137,8 +147,8 @@ export function nextSkid(prev: WheelSkid, input: SkidInput): { state: WheelSkid;
         return { state, action: take > 0 ? { kind: "forward", deltaY: rest, absorbed: true } : { kind: "forward", deltaY: rest } };
     }
     // Turning the wheel round starts the hold over.
-    const phase = prev.dir === input.dir ? prev.phase : "armed";
-    const already = phase === "skidding" ? prev.absorbed : 0;
+    const phase = sameBox && prev.dir === input.dir ? prev.phase : "armed";
+    const already = sameBox && phase === "skidding" ? prev.absorbed : 0;
     if (phase === "spent") return { state: { ...base, phase, absorbed: already, forwarded: true }, action: { kind: "forward", deltaY: input.deltaY } };
     // Continuous: absorb until the gesture pauses, then the next event moves the pane.
     if (phase === "skidding" && input.timeStamp - prev.lastAt >= SKID_GESTURE_IDLE_MS) {
@@ -186,9 +196,10 @@ const skids = new WeakMap<HTMLElement, WheelSkid>();
 const boxes = new WeakSet<Element>();
 const watchedPanes = new WeakSet<HTMLElement>();
 
-/** A wheel over the pane but outside every box resets the skid, so coming
- *  back to the same box starts over: it holds the wheel again only once the
- *  wheel has scrolled it again. Passive: it never cancels. */
+/** A wheel over the pane but outside every box clears the box hold while
+ * retaining the gesture timestamp, so a preview sliding under a resting
+ * pointer does not start a skid. A pause starts a new gesture. Passive: it
+ * never cancels. */
 function watchPane(pane: HTMLElement): void {
     if (watchedPanes.has(pane)) return;
     watchedPanes.add(pane);
@@ -199,7 +210,7 @@ function watchPane(pane: HTMLElement): void {
             for (let n = e.target as Element | null; n && n !== pane; n = n.parentElement) {
                 if (boxes.has(n)) return;
             }
-            skids.set(pane, SKID_IDLE);
+            skids.set(pane, { ...SKID_IDLE, gesture: true, lastAt: e.timeStamp });
         },
         { capture: true, passive: true },
     );
@@ -285,6 +296,7 @@ export function attachScrollHandoff(el: HTMLElement, opts: ScrollHandoffOptions 
             limit,
             notches: wheelNotches(e),
             timeStamp: e.timeStamp,
+            gestureStart: !opts.pane,
         });
         skids.set(pane, state);
         recordHandoff(e, action.kind);

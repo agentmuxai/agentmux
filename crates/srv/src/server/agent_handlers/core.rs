@@ -841,7 +841,7 @@ pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'s
     // Its scheduled jobs are paused once it is gone, not before: a failed delete leaves the agent and its jobs as they were.
     // A job outliving its agent would keep starting turns nobody wants, and nobody but the dead creator could stop it
     // (wish #139). The jobs' own rows name it, so they are found after the definition is removed.
-    crate::server::cron_authority::pause_jobs_of(state, id, &slug);
+    crate::server::cron_authority::pause_jobs_of(state, id, &slug, "owner deleted");
     // What the person chose for a pair this agent was in is not kept for the pair it was.
     crate::backend::folder_overlap::forget_agent(id);
     crate::server::app_api::folder_overlap::forget_asks_of(state, id);

@@ -92,6 +92,10 @@ fn with_wait(d: &DownloadStatus, state: &str, waiting_on: Vec<WaitingOn>, error:
         stopping,
         not_confirmed_at: None,
         not_confirmed: None,
+        // A person cancelling the restart, or a restart that stays unconfirmed, is a
+        // lasting failure for unattended apply: require a fresh staged download before
+        // the Headless timer can try again.
+        ready_at: (state != "ready").then_some(d.ready_at).flatten(),
         ..d.clone()
     }
 }
@@ -719,6 +723,10 @@ mod tests {
             let after = with_wait(&waiting, state, vec![on("Vmer", "turn")], None, Vec::new());
             assert_eq!((after.state.as_str(), after.waiting_for, after.waiting_on.len()), (state, 0, 0));
         }
+        let mut staged = d.clone();
+        staged.ready_at = Some(1_000);
+        assert_eq!(with_wait(&staged, "waiting", Vec::new(), None, Vec::new()).ready_at, Some(1_000));
+        assert_eq!(with_wait(&staged, "ready", Vec::new(), None, Vec::new()).ready_at, None);
     }
 
     #[test]
@@ -784,6 +792,7 @@ mod tests {
             stopping: Vec::new(),
             not_confirmed_at: None,
             not_confirmed: None,
+            ready_at: None,
         }
     }
 
