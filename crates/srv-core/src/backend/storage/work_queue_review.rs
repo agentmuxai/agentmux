@@ -17,7 +17,8 @@ pub(super) fn expired_with_open_pr_to_review(conn: &Connection, now_ms: i64) -> 
     let moved = conn.execute(
         &format!(
             "UPDATE db_work_queue
-                SET state = '{review}', claim_expires = NULL, updated_at = ?1
+                SET state = '{review}', claim_expires = NULL,
+                    expired_holder = claimed_by, expired_holder_uid = claimed_by_uid, updated_at = ?1
               WHERE state = '{c}' AND claim_expires IS NOT NULL AND claim_expires <= ?1
                 AND EXISTS (SELECT 1 FROM db_work_card_prs p
                              WHERE p.work_id = db_work_queue.id AND p.unlinked = 0 AND p.state = 'open' AND p.merged_at IS NULL)

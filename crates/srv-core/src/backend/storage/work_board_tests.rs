@@ -644,6 +644,44 @@ fn a_task_whose_holder_stopped_with_its_pull_request_open_goes_to_review_with_th
 }
 
 #[test]
+fn a_lease_expired_review_task_can_be_completed_or_reclaimed_by_its_last_holder() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/7");
+    let first = claim(&s, "mirin", "uid-m").unwrap();
+    s.work_queue_reap(1_000_000).unwrap();
+    let kept = s.work_queue_get("open-pr").unwrap().unwrap();
+    assert_eq!((kept.state.as_str(), kept.claimed_by.as_str()), (work_state::REVIEW, "mirin"));
+
+    // Another agent cannot finish it; its last holder can, with the expired attempt number.
+    assert!(s.work_queue_complete("open-pr", "other", "uid-o", first.attempts, "no", 2_000_000).unwrap().is_none());
+    assert!(s.work_queue_complete("open-pr", "mirin", "uid-m", first.attempts, "merged", 2_000_000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("open-pr").unwrap().unwrap().state, work_state::DONE);
+}
+
+#[test]
+fn a_lease_expired_review_task_can_be_reclaimed_by_its_last_holder() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/8");
+    let first = claim(&s, "mirin", "uid-m").unwrap();
+    s.work_queue_reap(1_000_000).unwrap();
+    assert_eq!(s.work_queue_get("open-pr").unwrap().unwrap().state, work_state::REVIEW);
+
+    assert!(s.work_claim_expired("open-pr", &claim_filter("other", "uid-o"), 2_000_000, 60_000).unwrap().is_none());
+    let (again, from) = s
+        .work_claim_expired("open-pr", &claim_filter("mirin", "uid-m"), 2_000_000, 60_000)
+        .unwrap()
+        .expect("its last holder re-claims it");
+    assert_eq!((from.as_str(), again.state.as_str()), (work_state::REVIEW, work_state::CLAIMED));
+    assert_eq!(again.attempts, first.attempts + 1);
+    assert!(s.work_queue_complete("open-pr", "mirin", "uid-m", first.attempts, "stale", 3_000_000).unwrap().is_none());
+    assert!(s.work_queue_complete("open-pr", "mirin", "uid-m", again.attempts, "merged", 3_000_000).unwrap().is_some());
+}
+
+fn claim_filter(agent: &str, uid: &str) -> ClaimFilter {
+    ClaimFilter { kind: None, agent_id: agent.into(), agent_uid: uid.into(), groups: vec![] }
+}
+
+#[test]
 fn a_task_whose_pull_request_closed_unmerged_or_merged_is_not_sent_to_review_by_its_lease() {
     let (s, _d) = store();
     claimed_with_pr(&s, "closed-pr", "https://github.com/o/r/pull/8");
