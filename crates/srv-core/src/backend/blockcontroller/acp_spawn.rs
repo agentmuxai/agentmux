@@ -914,8 +914,8 @@ impl AcpStdoutReader {
         if let Some(resolved_id) = resolved_id {
             let reservation = self.inner_clone.lock().unwrap().vertex_reservations.remove(&resolved_id);
             if let Some(reservation) = reservation {
-                let busy_refusal = json.get("error").is_some_and(super::busy::busy_error)
-                    || super::busy::busy_reply(&self.watch.lock().unwrap().reply);
+                let busy_refusal = json.get("error").is_some_and(busy::busy_error)
+                    || busy::busy_reply(&self.watch.lock().unwrap().reply);
                 if busy_refusal {
                     crate::backend::agy_vertex::spend::release_prompt(reservation);
                 } else {
@@ -1248,14 +1248,16 @@ fn publish_vertex_guardrail_refusal(
         },
     });
     let output = format!("{response}\n");
-    super::super::shell::handle_append_block_file(
-        broker,
-        block_id,
-        ACP_OUTPUT_SUBJECT,
-        output.as_bytes(),
-        filestore,
-        global_output_zone,
-    );
+    if let Some(broker) = broker {
+        super::super::shell::handle_append_block_file(
+            broker,
+            block_id,
+            ACP_OUTPUT_SUBJECT,
+            output.as_bytes(),
+            filestore,
+            global_output_zone,
+        );
+    }
 }
 
 /// Put a held local→hosted model choice on the pane (`MODEL_CHOICE_META_KEY`, for its two-button panel), or clear it.
