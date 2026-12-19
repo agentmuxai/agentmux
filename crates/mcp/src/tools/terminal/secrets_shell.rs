@@ -69,14 +69,15 @@ fn secret_var_names(arguments: &Value) -> (Vec<String>, Vec<String>) {
 /// expand, so the placeholder went in literally (or, in `sh`, expanded the
 /// wrong variable): `$NAME`/`$env:NAME` under cmd.exe, `%NAME%`/`$env:NAME`
 /// under `sh`. Only the given names are looked for, and only names — never a
-/// value — come back. A form a child shell the command itself starts would
-/// expand is not flagged: `pwsh -Command "...$env:NAME..."` under cmd.exe
+/// value — come back. A form a child shell the command itself starts in the
+/// same step would expand is not flagged: `pwsh -Command "...$env:NAME..."`
+/// under cmd.exe
 /// passes the expression through for PowerShell to read from the inherited
 /// environment, and `bash -c '...$NAME...'` likewise under a POSIX shell.
 /// Under a POSIX outer shell a `$env:NAME` reaches PowerShell intact only
 /// inside single quotes, so only those occurrences are exempt there.
 pub(super) fn unexpanded_forms(command: &str, names: &[String], shell: JobShell) -> Vec<String> {
-    let child = child_shells(command);
+    let steps = steps_of(command);
     let quoted = single_quoted_spans(command);
     let mut forms: Vec<String> = Vec::new();
     for name in names {
@@ -86,7 +87,7 @@ pub(super) fn unexpanded_forms(command: &str, names: &[String], shell: JobShell)
         };
         forms.extend(wrong.into_iter().filter(|f| {
             let at = occurrences(command, f);
-            !at.is_empty() && !at.iter().all(|&pos| child_expands_at(pos, f, shell, &child, &quoted))
+            !at.is_empty() && !at.iter().all(|&pos| child_expands_at(pos, f, shell, &steps, &quoted))
         }));
     }
     forms.sort();
@@ -161,47 +162,56 @@ fn single_quoted_spans(command: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-/// Which child shells `command` itself starts: a known shell program
+/// The steps of `command` (split on `;`, `&&`, `||`, `|` or a bracket) with
+/// the child shell each step itself starts, if any: a known shell program
 /// (`pwsh`, `powershell`, `bash`, `sh`, `zsh`, `cmd`, with or without `.exe`
-/// or a path) in command position — the first word of the command or of a
-/// step after `;`, `&&`, `||`, `|` or a bracket. A shell name appearing as an
-/// ordinary argument or path (`./cmd/config.json`) starts nothing, so it
-/// exempts nothing.
-fn child_shells(command: &str) -> std::collections::HashSet<String> {
-    let known = ["pwsh", "powershell", "bash", "sh", "zsh", "cmd"];
-    command
-        .split(|c: char| matches!(c, ';' | '&' | '|' | '(' | ')' | '\n'))
-        .filter_map(|segment| {
-            let word = segment.split_whitespace().next()?;
-            let word = word.trim_matches(|c| c == '"' || c == '\'');
-            let base = word.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
-            let base = base.strip_suffix(".exe").unwrap_or(&base);
-            known.contains(&base).then(|| base.to_string())
-        })
-        .collect()
+/// or a path) in command position — the first word of the step. A shell name
+/// appearing as an ordinary argument or path (`./cmd/config.json`) starts
+/// nothing, so it exempts nothing; and a step's shell exempts only the
+/// placeholders in that step, because the other steps run under the outer
+/// shell and never receive them.
+fn steps_of(command: &str) -> Vec<(std::ops::Range<usize>, Option<String>)> {
+    let mut steps = Vec::new();
+    let mut lo = 0;
+    for (at, c) in command.char_indices() {
+        if matches!(c, ';' | '&' | '|' | '(' | ')' | '\n') {
+            steps.push((lo..at, command_position_shell(&command[lo..at])));
+            lo = at + c.len_utf8();
+        }
+    }
+    steps.push((lo..command.len(), command_position_shell(&command[lo..])));
+    steps
 }
 
-/// Whether a child shell among `child` expands the placeholder form `form`
-/// (a `$NAME`, `${NAME}`, `$env:NAME` or `%NAME%` built by
-/// [`unexpanded_forms`]): PowerShell reads `$env:NAME`, a POSIX shell
-/// `$NAME`/`${NAME}`, and cmd.exe `%NAME%`.
-fn child_expands(form: &str, child: &std::collections::HashSet<String>) -> bool {
-    if form.starts_with("$env:") {
-        child.contains("pwsh") || child.contains("powershell")
-    } else if form.starts_with("%") {
-        child.contains("cmd")
-    } else {
-        child.iter().any(|c| c == "bash" || c == "sh" || c == "zsh")
+/// The known shell program a step starts, when its first word is one.
+fn command_position_shell(step: &str) -> Option<String> {
+    let word = step.split_whitespace().next()?;
+    let word = word.trim_matches(|c| c == '"' || c == '\'');
+    let base = word.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    let base = base.strip_suffix(".exe").unwrap_or(&base);
+    ["pwsh", "powershell", "bash", "sh", "zsh", "cmd"].contains(&base).then(|| base.to_string())
+}
+
+/// Whether the child shell `child` that one step starts expands the
+/// placeholder form `form` (a `$NAME`, `${NAME}`, `$env:NAME` or `%NAME%`
+/// built by [`unexpanded_forms`]): PowerShell reads `$env:NAME`, a POSIX
+/// shell `$NAME`/`${NAME}`, and cmd.exe `%NAME%`.
+fn child_expands(form: &str, child: Option<&str>) -> bool {
+    match (form.starts_with("$env:"), form.starts_with('%')) {
+        (true, _) => matches!(child, Some("pwsh" | "powershell")),
+        (_, true) => child == Some("cmd"),
+        _ => matches!(child, Some("bash" | "sh" | "zsh")),
     }
 }
 
-/// Whether the occurrence of `form` at byte `at` reaches a child shell of
-/// `child` still intact for it to expand. A `$env:NAME` under a POSIX outer
-/// shell reaches PowerShell intact only inside single quotes: unquoted or
-/// double-quoted, the outer shell expands `$env` first (to empty, typically)
-/// and PowerShell sees `:NAME`. Under cmd.exe nothing expands `$...`, so the
-/// outer shell's quoting does not matter there.
-fn child_expands_at(at: usize, form: &str, shell: JobShell, child: &std::collections::HashSet<String>, quoted: &[(usize, usize)]) -> bool {
+/// Whether the occurrence of `form` at byte `at` reaches the child shell of
+/// its own step still intact for it to expand. A `$env:NAME` under a POSIX
+/// outer shell reaches PowerShell intact only inside single quotes:
+/// unquoted or double-quoted, the outer shell expands `$env` first (to
+/// empty, typically) and PowerShell sees `:NAME`. Under cmd.exe nothing
+/// expands `$...`, so the outer shell's quoting does not matter there.
+fn child_expands_at(at: usize, form: &str, shell: JobShell, steps: &[(std::ops::Range<usize>, Option<String>)], quoted: &[(usize, usize)]) -> bool {
+    let child = steps.iter().find(|(range, _)| range.contains(&at)).and_then(|(_, child)| child.as_deref());
     child_expands(form, child)
         && !(form.starts_with("$env:") && shell != JobShell::Cmd && !quoted.iter().any(|&(lo, hi)| lo <= at && at < hi))
 }
