@@ -194,6 +194,21 @@ describe("attachScrollHandoff", () => {
         expect(s.pane()).toBe(1240);
     });
 
+    it("a new notched gesture over the same preview after a pause skids at its edge again", () => {
+        const s = setup(midway);
+        s.toEdge(120);
+        s.skid(s.box, 120); // clock 16 (toEdge), 32 and 48
+        expect(s.wheel(s.box, 120, { at: 64 })).toBe(true); // still one gesture: spent forwards
+        expect(s.pane()).toBe(1120);
+        const again = 64 + SKID_GESTURE_IDLE_MS;
+        expect(s.wheel(s.box, 120, { at: again })).toBe(false);
+        expect(s.pane()).toBe(1120);
+        expect(s.wheel(s.box, 120, { at: again + 16 })).toBe(false);
+        expect(s.pane()).toBe(1120);
+        expect(s.wheel(s.box, 120, { at: again + 32 })).toBe(true);
+        expect(s.pane()).toBe(1240);
+    });
+
     it("at the top the wheel scrolled it to, the first notches up skid and the next goes to the pane", () => {
         const s = setup(midway);
         s.toEdge(-120);
@@ -634,6 +649,48 @@ describe("nextSkid", () => {
         for (let i = 0; i < N; i++) expect(step()).toEqual({ kind: "absorb" });
         expect(step()).toEqual({ kind: "forward", deltaY: 100 });
         expect(step()).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
+    it("a notched gesture after the idle gap re-arms the skid, while one gesture keeps forwarding", () => {
+        scrollToEdge({ timeStamp: 0 });
+        for (let i = 0; i < N; i++) expect(step({ timeStamp: 16 * (i + 1) })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 16 * (N + 1) })).toEqual({ kind: "forward", deltaY: 100 });
+        expect(step({ timeStamp: 16 * (N + 2) })).toEqual({ kind: "forward", deltaY: 100 });
+        const again = 16 * (N + 2) + SKID_GESTURE_IDLE_MS;
+        for (let i = 0; i < N; i++) expect(step({ timeStamp: again + 16 * i })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: again + 16 * N })).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
+    it("a pause while the notched skid is still skidding does not reset the absorbed count", () => {
+        scrollToEdge({ timeStamp: 0 });
+        expect(step({ timeStamp: 16 })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 16 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 32 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
+    it("a slow notch-by-notch spin gets past a spent skid, then a later new gesture skids again", () => {
+        scrollToEdge({ timeStamp: 0 });
+        expect(step({ timeStamp: 16 })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 16 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "absorb" });
+        // Spent and not yet forwarded: the next slow notch goes to the pane instead of re-arming.
+        expect(step({ timeStamp: 32 + 2 * SKID_GESTURE_IDLE_MS })).toEqual({ kind: "forward", deltaY: 100 });
+        // Now it has forwarded; a later gesture over the preview skids again.
+        const again = 32 + 3 * SKID_GESTURE_IDLE_MS;
+        expect(step({ timeStamp: again })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: again + 16 })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: again + 32 })).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
+    it("counts a forwarded upward coalesced notch as forwarded too", () => {
+        s = SKID_IDLE;
+        expect(step({ dir: -1, deltaY: -100, scrollTop: 100, atEdge: false, timeStamp: 0 })).toEqual({ kind: "native" });
+        expect(step({ dir: -1, deltaY: -300, notches: 3, scrollTop: 0, timeStamp: 16 })).toEqual({
+            kind: "forward",
+            deltaY: -100,
+            absorbed: true,
+        });
+        expect(s.forwarded).toBe(true);
+        expect(step({ dir: -1, deltaY: -100, scrollTop: 0, timeStamp: 16 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "absorb" });
     });
 
     it("a new gesture starting at an edge absorbs before forwarding", () => {
