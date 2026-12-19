@@ -277,6 +277,8 @@ struct AcpInner {
     harness: crate::backend::harness_options::Options,
     /// Switches of a setting sent to the harness and not yet answered, by request id: the answer ends the wait.
     option_switches: HashMap<u64, (tokio::sync::oneshot::Sender<Result<(), String>>, Option<String>)>,
+    /// Conservative local Vertex reservations, keyed by ACP prompt id.
+    vertex_reservations: HashMap<u64, u64>,
 }
 
 /// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
@@ -425,6 +427,7 @@ impl AcpController {
                 in_container: false,
                 harness: Default::default(),
                 option_switches: HashMap::new(),
+                vertex_reservations: HashMap::new(),
             })),
             broker,
             event_bus,
@@ -637,6 +640,29 @@ impl AcpController {
                         // sent apart, the queued text would be a second prompt while this one is in flight.
                         // `/compact` goes alone, as a command: what waited goes after it, at the turn's end.
                         let message = if is_compact_command(&message) { inner.last_prompt = None; self.carries_compaction(prompt_id); message } else { inner.joined_to_send(message) };
+                        if let Some(vertex) = inner.agy_vertex.as_ref() {
+                            let reading = crate::backend::context_reading::get(&self.block_id);
+                            let model = reading.as_ref().and_then(|r| r.model.as_deref()).unwrap_or("");
+                            let context_tokens = reading.as_ref().and_then(|r| r.tokens);
+                            let first_prompt = reading.as_ref().is_none_or(|r| r.calls_since_compaction == 0);
+                            let prompt_tokens = message.len().saturating_add(3) as u64 / 4;
+                            let reservation = match crate::backend::agy_vertex::spend::reserve_prompt(
+                                &vertex.account().project_id,
+                                model,
+                                prompt_tokens,
+                                context_tokens,
+                                first_prompt,
+                            ) {
+                                Ok(reservation) => reservation,
+                                Err(error) => {
+                                    self.outstanding_prompt_ids.lock().unwrap().remove(&prompt_id);
+                                    self.health_monitor.set_active_turn(false);
+                                    self.publish_status();
+                                    return Err(error);
+                                }
+                            };
+                            inner.vertex_reservations.insert(prompt_id, reservation);
+                        }
                         (sid, prompt_id, message)
                     }
                     None if inner.session_failed => {
@@ -764,9 +790,20 @@ impl AcpController {
                 self.health_monitor.set_active_turn(false);
                 self.publish_status();
             }
+            self.settle_vertex_reservation(prompt_id);
             return Err(e);
         }
         Ok(())
+    }
+
+    fn settle_vertex_reservation(&self, prompt_id: u64) {
+        let reservation = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.vertex_reservations.remove(&prompt_id)
+        };
+        if let Some(reservation) = reservation {
+            crate::backend::agy_vertex::spend::settle_prompt(reservation, "");
+        }
     }
 
     /// Whether `Agents compact` can compact this agent: the harness announced a `compact` command, and `Ok(takes_input)` says
