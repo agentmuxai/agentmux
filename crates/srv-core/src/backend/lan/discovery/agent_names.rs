@@ -244,11 +244,9 @@ pub fn parse_agent_names_body(value: &serde_json::Value) -> PeerAgents {
 /// stopped answering, and its last "working" would otherwise show indefinitely
 /// (#4703).
 ///
-/// A successful poll also advances `last_seen`: it is an answer from that
-/// peer at that address, and mdns-sd emits `ServiceResolved` only for a new
-/// or changed record — a plain re-announce of an unchanged record refreshes
-/// the crate's cache TTL without any event — so without this a peer that
-/// keeps announcing unchanged ages out anyway, however well it answers.
+/// A successful poll also advances `last_seen`: mdns-sd emits
+/// `ServiceResolved` only for a new or changed record, so an unchanged
+/// re-announce would age a peer out however well it answers these polls.
 pub(super) fn apply_agent_names_poll(
     entry: &mut LanInstance,
     peer: Option<PeerAgents>,

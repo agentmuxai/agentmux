@@ -766,18 +766,12 @@ impl LanDiscovery {
                     }
                 }
             }
-            // Garbage-collect entries `get_instances()` would already hide as
-            // stale — after the polls above, not before. A successful poll
-            // advances `last_seen` (see `apply_agent_names_poll`), and mdns-sd
-            // emits no event for a plain re-announce of an unchanged record,
-            // so sweeping first would drop peers that are still answering
-            // polls every cycle. This is the only place `self.instances`
-            // actually shrinks now that `ServiceRemoved` no longer deletes
-            // (see `peer_staleness_window_secs`): a peer that fails its poll
-            // here is swept this cycle, so a departed peer is not polled
-            // forever. A connected frontend only updates `lanInstancesAtom`
-            // on a `laninstances` WS event, so a pruned peer counts as a
-            // change to broadcast [Codex P1 on PR #3245].
+            // Garbage-collect entries `get_instances()` would hide as stale,
+            // after the polls above: a successful poll advances `last_seen`,
+            // and mdns-sd emits no event for an unchanged re-announce, so
+            // sweeping first would prune peers that still answer. A failed
+            // poll leaves `last_seen` alone, so a departed peer is swept
+            // this cycle (#3245).
             {
                 let now = agentmux_common::time::now_secs_u64();
                 let mut instances = self.instances.write();
