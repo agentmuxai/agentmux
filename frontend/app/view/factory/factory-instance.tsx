@@ -117,7 +117,7 @@ function FactoryToolbar(props: {
                 <span class="factory-zoom">
                     <IconButton icon="minus" label={t("factory.zoomOut")} onClick={() => props.onZoom(Math.max(0.5, props.zoom - 0.25))} />
                     <Button density="compact" tone="quiet" onClick={() => props.onZoom(1)}>
-                        {t("factory.zoomFit")}
+                        {props.zoom === 1 ? t("factory.zoomFit") : `${t("factory.zoomFit")} · ${Math.round(props.zoom * 100)}%`}
                     </Button>
                     <IconButton icon="plus" label={t("factory.zoomIn")} onClick={() => props.onZoom(Math.min(2, props.zoom + 0.25))} />
                 </span>
@@ -141,7 +141,7 @@ function FactoryGraph(props: {
     const gateAfter = (nodeId: string) => props.gates.filter((g) => g.afterNodeId === nodeId);
     return (
         <div class="factory-graph" classList={{ "factory-graph--narrow": props.narrow }} aria-label={t("factory.graphLabel")}>
-            <div class="factory-graph__canvas" style={props.narrow ? undefined : { transform: `scale(${props.zoom})` }}>
+            <div class="factory-graph__canvas" style={props.narrow ? undefined : { zoom: props.zoom }}>
                 <For each={props.chain}>
                     {(node) => (
                         <>
