@@ -275,7 +275,11 @@ mod tests {
     fn linking_on_the_template_tells_panels_the_templates_links_changed() {
         let f = Fixture::new();
         f.account("only", "muse");
+        f.account("gh-one", "github");
         let _tpl = f.agent("tpl", "muse");
+        // The template has a link of its own, so the adopted account is linked there (a template with none
+        // gains none: see a_template_launch_whose_template_has_no_links_takes_the_adopted_link_on_the_launch).
+        f.identity_store.agent_identity_link("tpl", "gh-one", "github").unwrap();
         let launch = f.agent("m", "muse");
 
         assert_eq!(f.adopt_with_parent(&launch, "muse", "tpl", Vec::new()).len(), 1);
