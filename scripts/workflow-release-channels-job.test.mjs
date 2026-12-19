@@ -86,7 +86,8 @@ describe("release-watch.yml: the scheduled watcher", () => {
 
     it("runs the scripts of the default branch, not of a ref a trigger names", () => {
         expect(watch).toMatch(/ref: main$/m);
-        expect(watch.match(/ref:/g)).toHaveLength(1);
+        // The checkout retries repeat the same ref: every ref in this watcher is main.
+        expect([...watch.matchAll(/^\s*ref:\s*(.+)$/gm)].map((m) => m[1].trim()).filter((v) => v !== "main")).toEqual([]);
         expect(watch).not.toMatch(/pull_request/);
         expect(watch).not.toMatch(/github\.event\.(inputs|client_payload)/);
     });

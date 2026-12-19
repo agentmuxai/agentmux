@@ -25,7 +25,7 @@ describe("the Windows agentmux-cef compile check", () => {
     it("runs only when the classifier says cef, and when it runs it blocks through CI required", () => {
         expect(job).toMatch(/^ {4}needs: changes$/m);
         expect(job).toMatch(/^ {4}if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.cef != 'false' \}\}$/m);
-        expect(job).not.toMatch(/continue-on-error/);
+        expect(job).not.toMatch(/^ {4}continue-on-error:/m);
         expect(source).toMatch(/^ {4}needs: \[[^\]]*\bcef-windows\b[^\]]*\]$/m);
     });
 

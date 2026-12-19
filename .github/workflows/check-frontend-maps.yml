@@ -28,11 +28,34 @@ jobs:
   pack:
     name: Pack and decode on Windows
     runs-on: windows-latest
-    timeout-minutes: 15
+    # Recent successful runs took 2.4-2.9 min (median 2.65), so 6 is about twice the normal run.
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:

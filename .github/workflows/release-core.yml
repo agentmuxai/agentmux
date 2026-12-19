@@ -72,6 +72,32 @@ jobs:
           ref: main
           sparse-checkout: scripts/release-gate.mjs
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts/release-gate.mjs
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts/release-gate.mjs
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -112,7 +138,8 @@ jobs:
     # measure), the retry stays at 15, the step gets their sum plus 2, and the job gets the step plus 8. A run that
     # stalls is ended by those limits and not by the job's, and the release no longer ends within 4 minutes of its
     # step limit. Re-measure when a run again comes near one of them.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 65 || 35 }}
+    # The Windows leg took 6.7-12.4 min over recent successful releases (median 10.1), so 25 is about twice 12.4.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 65 || 25 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -120,6 +147,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -281,6 +330,30 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse-checkout: scripts/cef-build
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/cef-build
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/cef-build
+        if: steps.retry_checkout.outcome == 'failure'
 
       - name: Read pins and check milestone agreement
         id: pins
@@ -481,7 +554,8 @@ jobs:
     needs: [gate, build-windows, build-server-package]
     if: ${{ !cancelled() && needs.build-server-package.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.build-windows.result) }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    # Recent successful checks took 0.7-1.0 min; 5 leaves room for checkout retries and artifact downloads.
+    timeout-minutes: 5
     permissions:
       contents: read
     env:
@@ -490,6 +564,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/download-artifact@v4
         with:
@@ -553,6 +649,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/download-artifact@v4
         with:
@@ -635,6 +753,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -794,6 +934,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -1026,6 +1188,9 @@ jobs:
     if: ${{ vars.WINGET_SUBMIT_ENABLED == 'true' && !cancelled() && needs.publish.result == 'success' }}
     # microsoft/winget-create ships no Linux binary (only wingetcreate.exe).
     runs-on: windows-latest
+    # No recent successful run (the WinGet switch is off; the last 30 releases skipped it). The Store submission
+    # takes 4.3-6.0 min, so 15 leaves about twice that plus the wingetcreate download and submit.
+    timeout-minutes: 15
     continue-on-error: true
     # For the WinGet line of the run summary (winget-note below): a continue-on-error job reads as success even when it failed
     # or never ran a step, so the step that submitted says so itself, and the step that failed is named.
@@ -1187,6 +1352,8 @@ jobs:
     needs: [gate, publish]
     if: ${{ vars.MSSTORE_SUBMIT_ENABLED == 'true' && !cancelled() && (needs.publish.result == 'success' || (vars.MSSTORE_LISTING_ONLY == github.ref_name && github.ref_type == 'tag')) }}
     runs-on: windows-latest
+    # Recent successful Store submissions took 4.3-6.0 min (median 5.75); 15 leaves room for checkout retries.
+    timeout-minutes: 15
     environment: release-store
     continue-on-error: true
     # Which step failed, for `ms-store-note`: a continue-on-error job reports success to its dependents whatever happened in it.
@@ -1224,6 +1391,32 @@ jobs:
           ref: ${{ vars.MSSTORE_LISTING_ONLY == github.ref_name && 'main' || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.MSSTORE_LISTING_ONLY == github.ref_name && 'main' || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.MSSTORE_LISTING_ONLY == github.ref_name && 'main' || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -1576,6 +1769,36 @@ jobs:
             scripts/release-channels.mjs
             scripts/release-manifest.mjs
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/release-channels.mjs
+            scripts/release-manifest.mjs
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/release-channels.mjs
+            scripts/release-manifest.mjs
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:

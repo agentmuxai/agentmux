@@ -140,6 +140,30 @@ jobs:
         with:
           ref: ${{ steps.in.outputs.ref }}
           persist-credentials: false
+        id: checkout_the_ref
+        continue-on-error: true
+      - name: Wait before retrying Checkout the ref
+        if: steps.checkout_the_ref.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout the ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+          persist-credentials: false
+        id: retry_checkout_the_ref
+        if: steps.checkout_the_ref.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout the ref attempt
+        if: steps.retry_checkout_the_ref.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout the ref attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+          persist-credentials: false
+        if: steps.retry_checkout_the_ref.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -288,6 +312,30 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
+        id: checkout_agentmux_source_the_commit_the_gate_che
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source (the commit the gate checked)
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        id: retry_checkout_agentmux_source_the_commit_the_gate_che
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source (the commit the gate checked) attempt
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source (the commit the gate checked) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -314,6 +362,44 @@ jobs:
             scripts/ci-require-tools.sh
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
+        id: fetch_the_ci_helpers_from_the_workflow_revision
+        continue-on-error: true
+      - name: Wait before retrying Fetch the CI helpers from the workflow revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        id: retry_fetch_the_ci_helpers_from_the_workflow_revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Fetch the CI helpers from the workflow revision attempt
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Fetch the CI helpers from the workflow revision attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
       # The release pinned in scripts/go-task.pins, hash-checked, with retries; not Homebrew's formula.
       - name: Install go-task
@@ -384,6 +470,30 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
+        id: checkout_agentmux_source_the_commit_the_gate_che
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source (the commit the gate checked)
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        id: retry_checkout_agentmux_source_the_commit_the_gate_che
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source (the commit the gate checked) attempt
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source (the commit the gate checked) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -409,6 +519,44 @@ jobs:
             scripts/ci-require-tools.sh
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
+        id: fetch_the_ci_helpers_from_the_workflow_revision
+        continue-on-error: true
+      - name: Wait before retrying Fetch the CI helpers from the workflow revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        id: retry_fetch_the_ci_helpers_from_the_workflow_revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Fetch the CI helpers from the workflow revision attempt
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Fetch the CI helpers from the workflow revision attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
       - name: Install frontend dependencies
         run: npm install
@@ -468,6 +616,30 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
+        id: checkout_agentmux_source_the_commit_the_gate_che
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source (the commit the gate checked)
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        id: retry_checkout_agentmux_source_the_commit_the_gate_che
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source (the commit the gate checked) attempt
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source (the commit the gate checked) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -493,6 +665,44 @@ jobs:
             scripts/ci-require-tools.sh
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
+        id: fetch_the_ci_helpers_from_the_workflow_revision
+        continue-on-error: true
+      - name: Wait before retrying Fetch the CI helpers from the workflow revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        id: retry_fetch_the_ci_helpers_from_the_workflow_revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Fetch the CI helpers from the workflow revision attempt
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Fetch the CI helpers from the workflow revision attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
       # Every package carries agentmux-remote for all four SSH host platforms
       # (scripts/build-remote-helpers.sh; spec
@@ -617,6 +827,30 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
+        id: checkout_agentmux_source_the_commit_the_gate_che
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source (the commit the gate checked)
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        id: retry_checkout_agentmux_source_the_commit_the_gate_che
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source (the commit the gate checked) attempt
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source (the commit the gate checked) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -641,6 +875,44 @@ jobs:
             scripts/ci-require-tools.sh
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
+        id: fetch_the_ci_helpers_from_the_workflow_revision
+        continue-on-error: true
+      - name: Wait before retrying Fetch the CI helpers from the workflow revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        id: retry_fetch_the_ci_helpers_from_the_workflow_revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Fetch the CI helpers from the workflow revision attempt
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Fetch the CI helpers from the workflow revision attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
       - name: Install frontend dependencies
         run: npm install
