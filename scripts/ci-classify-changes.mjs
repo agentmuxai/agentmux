@@ -45,7 +45,7 @@
  * Usage:
  *   ci-classify-changes.mjs            # newline-separated paths on stdin
  *   ci-classify-changes.mjs a.md b.rs  # or as arguments (comment-hygiene: allow)
- *   ci-classify-changes.mjs --queue    # a merge queue entry: paths on stdin, prints only rust=
+ *   ci-classify-changes.mjs --queue    # a merge queue entry: paths on stdin, prints rust= and cef=
  *   ... | ci-classify-changes.mjs      # or a JSON array of {filename, patch}
  *                                      # (the PR files API), which R7 needs
  *
@@ -55,7 +55,7 @@
  *   frontend_build=true|false  run the production frontend build (R9)
  *   docs_only=true|false     every changed file was documentation
  *   docs_index=true|false    run the specs-index generator on all three OSes
- *   cef=true|false           run the agentmux-cef crate's tests on Linux (R10)
+ *   cef=true|false           run the agentmux-cef PR checks: tests on Linux and compile check on Windows (R10)
  *   srv=true|false           run the srv binary's tests in one process on Linux (R12)
  *   deps=true|false          run the known-vulnerability check (R11)
  *   version_only=true|false  the PR only moves the release version (R7)
@@ -69,9 +69,10 @@
  *       output here, on anything unrecognised (R2). The nightly runs every test in one process; PR CI runs one process per
  *       test, so a test that only passes in a fresh process shows on the PR, not four nights later.
  *
- *   R10 The agentmux-cef crate's tests run on a PR only when a changed file is one the crate is built from
- *       (CEF_BUILT_FROM), and, like every output here, on anything unrecognised (R2). That check reports and
- *       blocks nothing until it has been stable for a few days (ci-pr.yml's `cef-crate`).
+ *   R10 The agentmux-cef crate's PR checks (its tests on Linux in `cef-crate`, its Windows compile check in
+ *       `cef-windows`) run only when a changed file is one the crate is built from (CEF_BUILT_FROM), and, like
+ *       every output here, on anything unrecognised (R2). The Windows compile check blocks through `CI required`;
+ *       the Linux tests report and block nothing until they have been stable for a few days.
  */
 
 import { isMain } from "./lib/is-main.mjs";
@@ -442,20 +443,19 @@ export function classifyChanges(files) {
 }
 
 /**
- * The merge queue's decision for one entry (R8 applied in the queue): whether the Rust job runs. `files` are the
- * paths the entry changes against its own base (the entry ahead of it in the queue, or main), a rename listed under
- * both names. The answer is only `rust`: everything else the queue runs stays as ci-pr.yml's `merge_group` branch
- * sets it. It is the same decision as a PR's (classifyChanges), with R2 made stricter: a list that is empty, or has
- * an entry that is not a non-empty string, runs the Rust job, where classifyChanges would drop the bad entry and
- * judge the rest.
+ * The merge queue's decision for one entry: whether the Rust job and the Windows agentmux-cef compile check run.
+ * `files` are the paths the entry changes against its own base (the entry ahead of it in the queue, or main), a
+ * rename listed under both names. Everything else the queue runs stays as ci-pr.yml's `merge_group` branch sets it.
+ * It is the same decision as a PR's (classifyChanges), with R2 made stricter: a list that is empty, or has an entry
+ * that is not a non-empty string, runs both jobs, where classifyChanges would drop the bad entry and judge the rest.
  */
 export function classifyQueueEntry(files) {
     const list = Array.isArray(files) ? files : [];
     if (list.length === 0 || list.some((f) => typeof f !== "string" || normalize(f) === "")) {
-        return { rust: true, reason: "no usable file list for this queue entry, so the Rust job runs (R2)" };
+        return { rust: true, cef: true, reason: "no usable file list for this queue entry, so the Rust and agentmux-cef Windows checks run (R2)" };
     }
     const r = classifyChanges(list);
-    return { rust: r.rust, reason: `queue entry: ${r.reason}` };
+    return { rust: r.rust, cef: r.cef, reason: `queue entry: ${r.reason}` };
 }
 
 /**
@@ -507,9 +507,10 @@ async function readStdin() {
 if (isMain(import.meta.url)) {
     const fromArgs = process.argv.slice(2);
     if (fromArgs[0] === "--queue") {
-        // The merge queue: newline-separated paths on stdin (git diff --name-only). Prints only `rust=`.
+        // The merge queue: newline-separated paths on stdin (git diff --name-only). Prints `rust=` and `cef=`.
         const queue = classifyQueueEntry((await readStdin()).split("\n").filter((l) => l.trim() !== ""));
         console.log(`rust=${queue.rust}`);
+        console.log(`cef=${queue.cef}`);
         console.error(`ci-classify-changes: ${queue.reason}`);
         process.exit(0);
     }

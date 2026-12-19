@@ -570,17 +570,19 @@ describe("R8 in the merge queue — an entry that changes only documentation and
     describe("the command the workflow calls", () => {
         const run = (input) => spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), "--queue"], { encoding: "utf8", input });
 
-        it("prints one rust= line and exits 0", () => {
+        it("prints rust= and cef= lines and exits 0", () => {
             const skip = run("frontend/app/a.ts\nfrontend/app/b.ts\n");
             expect(skip.status).toBe(0);
-            expect(skip.stdout).toBe("rust=false\n");
+            expect(skip.stdout).toBe("rust=false\ncef=false\n");
             const keep = run("frontend/app/a.ts\ncrates/srv/src/lib.rs\n");
-            expect(keep.stdout).toBe("rust=true\n");
+            expect(keep.stdout).toBe("rust=true\ncef=false\n");
+            const cef = run("frontend/app/a.ts\ncrates/cef/src/ipc.rs\n");
+            expect(cef.stdout).toBe("rust=true\ncef=true\n");
         });
 
-        it("runs the Rust job on empty input", () => {
-            expect(run("").stdout).toBe("rust=true\n");
-            expect(run("\n\n").stdout).toBe("rust=true\n");
+        it("runs the Rust and CEF jobs on empty input", () => {
+            expect(run("").stdout).toBe("rust=true\ncef=true\n");
+            expect(run("\n\n").stdout).toBe("rust=true\ncef=true\n");
         });
     });
 
@@ -589,25 +591,30 @@ describe("R8 in the merge queue — an entry that changes only documentation and
         const start = yml.indexOf('if [ "${{ github.event_name }}" = "merge_group" ]; then');
         const block = yml.slice(start, yml.indexOf("exit 0", start));
 
-        it("starts from rust=true and lowers it only when the classifier says rust=false", () => {
+        it("starts from rust=true and cef=true and lowers each only when the classifier says false", () => {
             expect(start).toBeGreaterThan(0);
             expect(block).toContain("QUEUE_RUST=true");
-            expect(block).toMatch(/\[ "\$VERDICT" = "rust=false" \]/);
+            expect(block).toContain("QUEUE_CEF=true");
+            expect(block).toContain("grep -qx 'rust=false'");
+            expect(block).toContain("grep -qx 'cef=false'");
             expect([...block.matchAll(/QUEUE_RUST=false/g)]).toHaveLength(1);
+            expect([...block.matchAll(/QUEUE_CEF=false/g)]).toHaveLength(1);
         });
 
-        it("needs both shas and a clean fetch, diff and classifier run, or it leaves the Rust job on", () => {
+        it("needs both shas and a clean fetch, diff and classifier run, or it leaves the Rust and CEF jobs on", () => {
             expect(block).toContain('[ -n "$MG_BASE_SHA" ] && [ -n "$MG_HEAD_SHA" ]');
             expect(block).toMatch(/git fetch [^\n]*"\$MG_BASE_SHA" "\$MG_HEAD_SHA"/);
             expect(block).toContain('git diff --name-only --no-renames "$MG_BASE_SHA" "$MG_HEAD_SHA"');
             expect(block).toContain("ci-classify-changes.mjs --queue");
-            expect(block).toMatch(/else.*the Rust job runs [(]R2[)]/s);
+            expect(block).toMatch(/else.*the Rust and agentmux-cef Windows checks run [(]R2[)]/s);
         });
 
         it("writes the outputs once, after the decision, and keeps everything else the queue set", () => {
             expect([...block.matchAll(/>> "\$GITHUB_OUTPUT"/g)]).toHaveLength(2);
             expect(block).toContain("rust=%s");
-            for (const kept of ["frontend=true", "frontend_build=true", "docs_index=true", "cef=false", "deps=false", "queue=true", 'rust_os=["ubuntu-latest"]']) {
+            expect(block).toContain("cef=%s");
+            expect(block).toContain('"$QUEUE_CEF"');
+            for (const kept of ["frontend=true", "frontend_build=true", "docs_index=true", "deps=false", "queue=true", 'rust_os=["ubuntu-latest"]']) {
                 expect(block, kept).toContain(kept);
             }
         });
@@ -886,6 +893,15 @@ describe("R10 — the agentmux-cef crate's tests run when what it is built from 
         expect(out.stdout).toContain("cef=true\n");
         const none = spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), "crates/srv/src/lib.rs"], { encoding: "utf8" });
         expect(none.stdout).toContain("cef=false\n");
+    });
+
+    it("classifies cef for a merge queue entry with the same path filter (R10 in the queue)", () => {
+        expect(classifyQueueEntry(["crates/cef/src/ipc.rs"]).cef).toBe(true);
+        expect(classifyQueueEntry(["frontend/app/a.ts", "crates/cef/src/ipc.rs"]).cef).toBe(true);
+        expect(classifyQueueEntry(["frontend/app/a.ts"]).cef).toBe(false);
+        expect(classifyQueueEntry(["docs/specs/SPEC_X.md"]).cef).toBe(false);
+        expect(classifyQueueEntry([]).cef).toBe(true);
+        expect(classifyQueueEntry([null, "frontend/app/a.ts"]).cef).toBe(true);
     });
 
     it("lists every file outside the crate that its sources include at compile time", () => {
