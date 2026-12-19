@@ -62,13 +62,13 @@ pub fn listing(harness: Option<&str>, key_present: impl Fn(&Route) -> bool) -> V
         .iter()
         .filter(|r| harness.is_none_or(|h| r.serves(h)))
         .map(|r| {
-            let models: Vec<Value> = r
-                .models
-                .iter()
+            let models: Vec<Value> = harness
+                .map_or_else(|| r.models.iter().collect(), |h| r.models_for(h).collect::<Vec<_>>())
+                .into_iter()
                 .map(|m| {
                     json!({
                         "id": m.id, "label": m.label, "context": m.context, "tools": m.tools, "thinking": m.thinking, "images": m.images,
-                        "price_in_per_million": m.price_in, "price_out_per_million": m.price_out, "default": m.id == r.default_model,
+                        "price_in_per_million": m.price_in, "price_out_per_million": m.price_out, "default": m.id == harness.map_or(r.default_model, |h| r.default_for(h)),
                     })
                 })
                 .collect();

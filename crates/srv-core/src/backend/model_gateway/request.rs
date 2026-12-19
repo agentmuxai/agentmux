@@ -137,9 +137,10 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_serves_chat_completions_and_bedrock_does_not() {
+    fn openrouter_and_bedrock_serve_chat_completions_and_the_key_route_does_not() {
         assert!(path_allowed(catalog::route("openrouter").unwrap().protocols, CHAT_PATH));
-        assert!(!path_allowed(catalog::route("bedrock").unwrap().protocols, CHAT_PATH));
+        assert!(path_allowed(catalog::route("bedrock").unwrap().protocols, CHAT_PATH));
+        assert!(!path_allowed(catalog::route("bedrock").unwrap().protocols, RESPONSES_PATH));
         assert!(!path_allowed(catalog::gateway_route("anthropic").unwrap().protocols, CHAT_PATH));
         assert!(!path_allowed(catalog::route("openrouter").unwrap().protocols, "v1/chat/completions/x"));
     }
