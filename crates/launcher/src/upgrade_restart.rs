@@ -672,6 +672,9 @@ $resultText = "version=@VERSION@`nparent_pid=@PID@`nscript_pid=$PID`nhash_ok=$ha
 try { Set-Content -LiteralPath @RESULT@ -Value $resultText -Force } catch { }
 if (-not $ok) {
   try { Set-Content -LiteralPath @MARKER@ -Value $resultText -Force } catch { try { New-Item -ItemType File -Force -Path @MARKER@ | Out-Null } catch { } }
+  # Start the usable app before the blocking dialog below: unattended, nobody clicks OK, and the
+  # agents must not stay offline behind a modal error.
+  if ($frontendOk) { try { Start-Process -FilePath @RESTART@ } catch { } }
   if ($env:AGENTMUX_UPGRADE_NO_DIALOG -ne '1') {
     try {
       Add-Type -AssemblyName System.Windows.Forms;
@@ -680,7 +683,7 @@ if (-not $ok) {
     } catch { }
   }
 }
-if ($ok -or $frontendOk) { Start-Process -FilePath @RESTART@ }
+if ($ok) { Start-Process -FilePath @RESTART@ }
 "#
     .replace("@PID@", &launcher_pid.to_string())
     .replace("@HANDOFF@", &handoff)
@@ -1056,7 +1059,8 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let release = script.find("$f.Dispose()").expect(&script);
         assert!(open < check && check < run && run < release, "{script}");
         // After the installer returns, verify new host + frontend + root launcher version,
-        // always write the result file, then the failure marker, error and conditional start.
+        // always write the result file, then the failure marker; on failure the usable app
+        // starts before the blocking dialog, and the success start stays last.
         let new_host_check = script.find(&format!("$newHostOk = Test-Path -LiteralPath {new_host}")).expect(&script);
         let frontend_check = script.find(&format!("$frontendOk = Test-Path -LiteralPath {frontend}")).expect(&script);
         let root_check = script
@@ -1072,13 +1076,16 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let leave = script
             .find(&format!("Set-Content -LiteralPath {marker_quote} -Value $resultText -Force"))
             .expect(&script);
+        let failure_start = script
+            .find(&format!("if ($frontendOk) {{ try {{ Start-Process -FilePath {restart} }} catch {{ }} }}"))
+            .expect(&script);
         let dialog = script.find("Add-Type -AssemblyName System.Windows.Forms").expect(&script);
         let final_start = script
-            .find(&format!("if ($ok -or $frontendOk) {{ Start-Process -FilePath {restart} }}"))
+            .find(&format!("if ($ok) {{ Start-Process -FilePath {restart} }}"))
             .expect(&script);
         assert!(release < new_host_check && new_host_check < frontend_check, "{script}");
         assert!(frontend_check < root_check && root_check < root_ok && root_ok < verify, "{script}");
-        assert!(verify < result_write && result_write < leave && leave < dialog && dialog < final_start, "{script}");
+        assert!(verify < result_write && result_write < leave && leave < failure_start && failure_start < dialog && dialog < final_start, "{script}");
         // The structured result records PIDs, checks, log path and start outcome.
         for key in [
             "version=0.59.27",
