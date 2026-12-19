@@ -320,9 +320,18 @@ fn dispatch_launcher_line(
             apply_event_to_shadow(state, &event);
         }
         Ok(HostFrame::Command(Command::ProbeUiThread { nonce })) => {
+            // SPEC_LAUNCHER_TEARDOWN_BACKSTOP Phase 1 — NOT a saga command
+            // (no saga_id, no idempotency LRU: duplicate probes are harmless,
+            // replies are at-most-once per posted task). The reply MUST come
+            // from the UI thread — replying from here (the tokio reader) would
+            // prove nothing about the thread the backstop actually cares about.
+            // If the UI thread isn't pumping (wedged, or the pre-ready
+            // post_task silent drop), the posted task never executes and no
+            // reply is sent — silence IS the signal.
             crate::ui_tasks::post_probe_ui_thread_reply(nonce);
         }
         Ok(HostFrame::Command(Command::QuitApp)) => {
+            // The tray's Quit / the agreed upgrade restart. Not a saga command.
             let state = std::sync::Arc::clone(state);
             tokio::task::spawn_blocking(move || {
                 if let Err(e) = crate::commands::window::quit_app(&state) {
@@ -331,6 +340,8 @@ fn dispatch_launcher_line(
             });
         }
         Ok(HostFrame::Command(Command::NotifySrvLatency { level, avg_ms })) => {
+            // Not a saga command: a display-only signal the launcher derives
+            // from its srv health probes (analysis §8.2).
             crate::ui_tasks::post_srv_latency(state, &level, avg_ms);
         }
         Ok(HostFrame::Command(cmd)) => {
@@ -344,6 +355,9 @@ fn dispatch_launcher_line(
             tracing::debug!("[launcher-ipc] saga command outcome: {:?}", outcome);
         }
         Err(_envelope_err) => match serde_json::from_str::<Event>(line) {
+            // Backward-compat fallback: pre-CPD-2 launchers emit bare `Event`
+            // JSON without the `HostFrame` wrapper. Parse as raw `Event`; on
+            // failure log and skip.
             Ok(event) => {
                 tracing::info!(
                     "[launcher-ipc] received event (legacy bare-Event): {:?}",
