@@ -14,15 +14,15 @@ use super::dream_exec::Ran;
 use super::{AppState, SelfOwner};
 use crate::backend::memory::dream_proposal::MemoryFile;
 use crate::backend::memory::pollination_give::{targets_for, Target};
-use crate::backend::memory::pollination_match::{Kind, Receiver};
-use crate::backend::storage::agent_retirements::state as retire_state;
-use crate::backend::storage::AgentDefinition;
 use crate::backend::memory::pollination_hold::{held_note, Held};
+use crate::backend::memory::pollination_match::{Kind, Receiver};
 use crate::backend::memory::pollination_pointer::Wanted;
 use crate::backend::memory::pollination_receive::{holds, HandOver, Offered};
 use crate::backend::storage::agent_native_memory_versions::content_hash;
+use crate::backend::storage::agent_retirements::state as retire_state;
 use crate::backend::storage::dreams::{memory_kind, op, state as dstate, Dream, DreamOp};
 use crate::backend::storage::pollination_offers::{intent, kind, state, Offer, Outcome, RECEIVER_PASS_LIMIT};
+use crate::backend::storage::AgentDefinition;
 
 /// An open offer made to an agent, with the name of the agent that made it.
 pub(super) struct Received {
