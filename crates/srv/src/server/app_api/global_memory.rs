@@ -239,7 +239,7 @@ pub(crate) struct GlobalListFilter<'a> {
     pub query: Option<&'a str>,
     /// Only entries changed after this unix time in milliseconds (the unit `updated_at` uses in the answer).
     pub since: Option<i64>,
-    /// At most this many entries.
+    /// At most this many non-system entries; system rows are always listed and do not spend the limit.
     pub limit: Option<usize>,
 }
 
@@ -251,7 +251,8 @@ pub(crate) struct GlobalListFilter<'a> {
 /// stays structural is that read, write and remove refuse a system id. `removed`
 /// lists the entries taken out of Global Memory and not restored, most recent
 /// first, with when and by whom: each one's id works with `history`, `diff` and
-/// `revert`. The `filter` narrows `entries` only (the removed list is kept whole). Backs the `GlobalMemoryList` MCP tool.
+/// `revert`. The `filter` narrows `entries` only (the removed list is kept whole), and `limit` caps the non-system entries
+/// so a small limit is never spent on system rows the caller already has in context. Backs the `GlobalMemoryList` MCP tool.
 /// docs/specs/SPEC_GLOBAL_MEMORY_LIST_SYSTEM_ROWS_2026_10_02.md
 pub(crate) fn global_memory_list_impl(state: &AppState, filter: &GlobalListFilter<'_>) -> Result<serde_json::Value, ApiError> {
     let machine_only = state.id_store.bundle_scope_machine_ids().map_err(|e| format!("globalmemory.list: {e}"))?;
@@ -263,7 +264,17 @@ pub(crate) fn global_memory_list_impl(state: &AppState, filter: &GlobalListFilte
         bundles.retain(|b| b.updated_at > since);
     }
     if let Some(limit) = filter.limit {
-        bundles.truncate(limit);
+        let mut ordinary_left = limit;
+        bundles.retain(|b| {
+            if b.is_system {
+                true
+            } else if ordinary_left > 0 {
+                ordinary_left -= 1;
+                true
+            } else {
+                false
+            }
+        });
     }
     let entries: Vec<_> = bundles
         .into_iter()
