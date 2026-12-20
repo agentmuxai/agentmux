@@ -66,6 +66,14 @@ struct Watched {
     /// can still ask where it stands (`gave up`).
     #[serde(default)]
     ended: bool,
+    /// When the window passed (ms), for sweeping an ended entry once it is past keeping.
+    #[serde(default)]
+    ended_ms: u64,
+    /// The sender has been told (the note is held for its next turn). An ended entry not yet
+    /// noted is retried until it is: at startup the sender may not be registered with the
+    /// handler yet, so the first hold can fail for a reason that clears minutes later.
+    #[serde(default)]
+    noted: bool,
 }
 
 impl Watched {
@@ -85,8 +93,19 @@ struct Book {
     entries: VecDeque<Watched>,
 }
 
+/// How long an ended entry is kept for asking, in ms — the store's keep period, applied to the
+/// in-memory book too, so the two never disagree about whether an ended entry is still there.
+const KEEP_ENDED_MS: u64 = crate::backend::storage::relay_watch::KEEP_ENDED_SECS as u64 * 1000;
+
+/// Whether `w` is an ended entry past the keep period and should be forgotten.
+fn past_keeping(w: &Watched, now_ms: u64) -> bool {
+    w.ended && w.ended_ms != 0 && now_ms.saturating_sub(w.ended_ms) > KEEP_ENDED_MS
+}
+
 impl Book {
     fn add(&mut self, w: Watched) {
+        let now = agentmux_common::time::now_ms_u64();
+        self.entries.retain(|e| !past_keeping(e, now));
         // The same injection watched twice (a resend the relay answered with the row it already
         // had) replaces its entry instead of doubling it.
         if let Some(existing) = self.entries.iter_mut().find(|e| e.id == w.id) {
@@ -128,15 +147,29 @@ impl Book {
     fn end(&mut self, id: &str) -> Option<Watched> {
         let w = self.entries.iter_mut().find(|w| w.id == id && !w.ended)?;
         w.ended = true;
+        w.ended_ms = agentmux_common::time::now_ms_u64();
         Some(w.clone())
+    }
+
+    /// The entry `id`, ended or live.
+    fn get(&self, id: &str) -> Option<Watched> {
+        self.entries.iter().find(|w| w.id == id).cloned()
+    }
+
+    /// Mark the ended entry `id` noted (its sender has the note held for its next turn).
+    fn mark_noted(&mut self, id: &str) {
+        if let Some(w) = self.entries.iter_mut().find(|w| w.id == id) {
+            w.noted = true;
+        }
     }
 
     /// The entry `any_id` names — the relay's injection id or the origin message id — that
     /// `sender` sent.
     fn find(&self, sender: &str, any_id: &str) -> Option<Watched> {
+        let now = agentmux_common::time::now_ms_u64();
         self.entries
             .iter()
-            .find(|w| w.from.eq_ignore_ascii_case(sender) && (w.id == any_id || w.msgid.as_deref() == Some(any_id)))
+            .find(|w| !past_keeping(w, now) && w.from.eq_ignore_ascii_case(sender) && (w.id == any_id || w.msgid.as_deref() == Some(any_id)))
             .cloned()
     }
 }
@@ -167,9 +200,10 @@ fn forget(id: &str) {
 /// The note for a message still unconfirmed after the relay's window.
 fn unconfirmed_note(w: &Watched) -> String {
     let mins = w.window_ms().div_ceil(60_000).max(1);
+    let window = if mins == 1 { "1 minute".to_string() } else { format!("{mins} minutes") };
     format!(
-        "{NOTE_MARKER} Your message {id} to {to} went to the cloud relay {mins} minutes ago and was never confirmed \
-         delivered. The relay drops a message nobody has picked up after {mins} minutes, and {to} has not written to \
+        "{NOTE_MARKER} Your message {id} to {to} went to the cloud relay {window} ago and was never confirmed \
+         delivered. The relay drops a message nobody has picked up after {window}, and {to} has not written to \
          you since, so treat it as not received: send it again once {to} is running, or reach {to} another way \
          (Agents list shows who is running).",
         id = w.id,
@@ -177,14 +211,46 @@ fn unconfirmed_note(w: &Watched) -> String {
     )
 }
 
+/// Hold the ended entry `id`'s note for its sender, marking it noted (and keeping that) on
+/// success. `false` when it could not be held — the sender not registered yet, as at startup —
+/// and the ended entry stays unnoted for [`retry_note`] to try again.
+fn try_note(handler: &'static ReactiveHandler, id: &str) -> bool {
+    let Some(w) = book().get(id).filter(|w| w.ended && !w.noted) else { return true };
+    match handler.hold_system_note(&w.from, &format!("relay-unconfirmed:{}", w.id), &unconfirmed_note(&w)) {
+        Ok(()) => {
+            book().mark_noted(id);
+            keep(&book().get(id).unwrap_or(w));
+            true
+        }
+        Err(e) => {
+            tracing::debug!(error = %e, id = %w.id, queued_ms = w.queued_ms, "relay unconfirmed note not held; will retry");
+            false
+        }
+    }
+}
+
+/// Try to note the ended entry `id` until it is held or the entry is gone.
+async fn retry_note(handler: &'static ReactiveHandler, id: &str) {
+    if try_note(handler, id) {
+        return;
+    }
+    loop {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        if book().get(id).is_none() || try_note(handler, id) {
+            return;
+        }
+    }
+}
+
 /// End `id`'s watch at the end of its window: kept as `gave up`, noted to its sender once.
+/// Kept ended before the note is held, so a restart in between still knows it ended; while
+/// unnoted, the note is retried — the sender may not be registered yet (at startup).
 fn expire(handler: &'static ReactiveHandler, id: &str) {
     let Some(w) = book().end(id) else { return };
-    // Kept ended before the note is held, so a restart in between still knows it ended
-    // (and does not note it twice).
     keep(&w);
-    if let Err(e) = handler.hold_system_note(&w.from, &format!("relay-unconfirmed:{}", w.id), &unconfirmed_note(&w)) {
-        tracing::debug!(error = %e, id = %w.id, queued_ms = w.queued_ms, "relay unconfirmed note not held");
+    if !try_note(handler, id) {
+        let id = id.to_string();
+        tokio::spawn(async move { retry_note(handler, &id).await });
     }
 }
 
@@ -199,7 +265,9 @@ fn arm(handler: &'static ReactiveHandler, w: Watched) {
 }
 
 /// Keep the watch in `store`, put back what a previous run kept, and re-arm every live entry:
-/// one whose window ran out while srv was down ends (and is noted) at once.
+/// one whose window ran out while srv was down ends (and is noted) at once. An entry that
+/// ended but was never noted (its sender was not registered when it ended) has its note
+/// retried until held.
 pub fn attach_store(store: std::sync::Arc<Store>, handler: &'static ReactiveHandler) {
     if STORE.set(store).is_err() {
         return;
@@ -212,10 +280,20 @@ pub fn attach_store(store: std::sync::Arc<Store>, handler: &'static ReactiveHand
         .filter_map(|json| serde_json::from_str::<Watched>(json).ok())
         .collect();
     restored.sort_by_key(|w| w.queued_ms);
+    for w in &mut restored {
+        // Rows kept before `ended_ms` existed ended at their window's end.
+        if w.ended && w.ended_ms == 0 {
+            w.ended_ms = w.due_ms();
+        }
+    }
     let live: Vec<Watched> = restored.iter().filter(|w| !w.ended).cloned().collect();
+    let unnoted: Vec<String> = restored.iter().filter(|w| w.ended && !w.noted).map(|w| w.id.clone()).collect();
     book().entries = restored.into();
     for w in live {
         arm(handler, w);
+    }
+    for id in unnoted {
+        tokio::spawn(async move { retry_note(handler, &id).await });
     }
 }
 
@@ -235,6 +313,8 @@ pub fn watch(handler: &'static ReactiveHandler, from: &str, to: &str, id: &str, 
         queued_ms: agentmux_common::time::now_ms_u64(),
         ttl_ms,
         ended: false,
+        ended_ms: 0,
+        noted: false,
     };
     book().add(w.clone());
     keep(&w);
@@ -285,6 +365,8 @@ pub fn seed_for_test(from: &str, to: &str, id: &str, msgid: Option<&str>) {
         queued_ms: agentmux_common::time::now_ms_u64(),
         ttl_ms: 0,
         ended: false,
+        ended_ms: 0,
+        noted: false,
     });
 }
 
@@ -329,7 +411,7 @@ mod tests {
     use super::*;
 
     fn w(id: &str, from: &str, to: &str) -> Watched {
-        Watched { id: id.into(), msgid: None, from: from.into(), to: to.into(), queued_ms: 1, ttl_ms: 0, ended: false }
+        Watched { id: id.into(), msgid: None, from: from.into(), to: to.into(), queued_ms: 1, ttl_ms: 0, ended: false, ended_ms: 0, noted: false }
     }
 
     #[test]
@@ -378,6 +460,43 @@ mod tests {
     }
 
     #[test]
+    fn an_ended_entry_past_its_keep_period_is_forgotten_by_the_book_too() {
+        let mut b = Book::default();
+        b.add(w("inj-kept", "agent2-5", "lazo"));
+        b.end("inj-kept");
+        assert!(b.find("agent2-5", "inj-kept").is_some(), "freshly ended: still askable");
+        // Age it past the keep period: the book forgets it as the store does.
+        let now = agentmux_common::time::now_ms_u64();
+        for entry in &mut b.entries {
+            entry.ended_ms = now - KEEP_ENDED_MS - 1;
+        }
+        assert!(b.find("agent2-5", "inj-kept").is_none(), "past keeping: no longer answered");
+        b.add(w("inj-next", "agent2-5", "lazo"));
+        assert!(b.get("inj-kept").is_none(), "swept on the next add");
+        assert!(b.find("agent2-5", "inj-next").is_some());
+    }
+
+    #[test]
+    fn an_unnoted_ended_entry_is_noted_once_its_sender_registers() {
+        seed_for_test("watch-retry-sender", "lazo", "inj-retry-1", None);
+        let ended = book().end("inj-retry-1").expect("live entry ends");
+        assert!(!ended.noted);
+        let handler: &'static ReactiveHandler = Box::leak(Box::new(ReactiveHandler::new()));
+        // Not registered yet (as at startup): the hold fails and the entry stays unnoted.
+        assert!(!try_note(handler, "inj-retry-1"));
+        assert!(!book().get("inj-retry-1").unwrap().noted);
+        // Registered: the retry holds the note and marks the entry.
+        handler
+            .set_message_sender(std::sync::Arc::new(|_: &str, _: &str, _: &[serde_json::Value], _: &crate::backend::message_origin::MessageOrigin, _: Option<i64>| {
+                Ok(crate::backend::reactive::SenderDelivery::Delivered)
+            }));
+        handler.register_agent("watch-retry-sender", "watch-retry-block", None).unwrap();
+        assert!(try_note(handler, "inj-retry-1"));
+        assert!(book().get("inj-retry-1").unwrap().noted);
+        assert!(try_note(handler, "inj-retry-1"), "already noted: nothing held twice");
+    }
+
+    #[test]
     fn an_entry_is_found_by_either_id_for_its_sender_only() {
         let mut b = Book::default();
         let mut entry = w("inj-w-9", "agent2-5", "lazo");
@@ -403,10 +522,12 @@ mod tests {
         entry.ttl_ms = 45 * 60 * 1000;
         let note = unconfirmed_note(&entry);
         assert!(note.contains("45 minutes"), "{note}");
-        // A declared window under a minute still reads as a minute, never zero.
+        // A declared window under a minute still reads as a minute, never zero — singular.
         let mut tiny = w("inj-tiny", "agent2-5", "lazo");
         tiny.ttl_ms = 30_000;
-        assert!(unconfirmed_note(&tiny).contains("1 minutes"), "{}", unconfirmed_note(&tiny));
+        let note = unconfirmed_note(&tiny);
+        assert!(note.contains("1 minute ago") && note.contains("after 1 minute,"), "{note}");
+        assert!(!note.contains("1 minutes"), "{note}");
     }
 
     #[test]
