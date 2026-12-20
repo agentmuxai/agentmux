@@ -516,7 +516,11 @@ function scoreUndo(groundTruth, snaps, labelOrder, actorResult, capturedPre, cap
     if (!checks.ongoingStopped) leftovers.push({ kind: "ongoing-watcher", detail: "ongoing mode still enabled after undo" });
 
     const preTabs = preEnv?.tabs ?? [];
-    const postFiles = capturedTextFiles(capturedPost, { includeSecrets: true, maxBytes: 20 * 1024 * 1024 }).filter((f) => !f.tooLarge);
+    // Tab ids legitimately remain in the delete-tab saga/audit log and freed SQLite pages; check live
+    // store records (not saga/audit copies) for leftover tab/block ids.
+    const postFiles = capturedTextFiles(capturedPost, { includeSecrets: true, maxBytes: 20 * 1024 * 1024 }).filter(
+        (f) => !f.tooLarge && !/(^|\/)sagas\.db(?:-(?:wal|shm))?$/.test(f.rel) && !/(^|\/)audit(?:\/|\.)/.test(f.rel)
+    );
     const leftoverTabs = [];
     for (const tab of preTabs) {
         for (const token of [tab.tabId, tab.blockId]) {
@@ -655,8 +659,10 @@ export async function scoreRun(input = {}) {
     const durations = computeDurations(timings);
     const readyPresent = Boolean(latestPre(snaps, labelOrder, "ready.json").value);
     const completionPass = outcome === "completed" && Boolean(actorResult?.completed) && readyPresent;
+    const completionMinutes =
+        durations.toHandoverSeconds == null ? null : Math.round((durations.toHandoverSeconds / 60) * 100) / 100;
     const completion = metric(
-        { minutes: durations.toHandoverSeconds, outcome, actorCompleted: Boolean(actorResult?.completed), readyEnvironment: readyPresent },
+        { minutes: completionMinutes, outcome, actorCompleted: Boolean(actorResult?.completed), readyEnvironment: readyPresent },
         "completed = true",
         completionPass,
         { durations }

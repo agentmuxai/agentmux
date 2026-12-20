@@ -27,7 +27,9 @@ function walkDbFiles(root, depth, out) {
 
 export function listCapturedDbs(capturedDir) {
     if (!capturedDir || !fs.existsSync(capturedDir)) return [];
-    return walkDbFiles(capturedDir, 6, []).map((file) => ({
+    // Installed captures sit under captured/db/channels/<channel>/versions/<version>/data/db/ (6 directories
+    // deep before the db folder); walk deeply enough for that layout and any extra nesting.
+    return walkDbFiles(capturedDir, 14, []).map((file) => ({
         file,
         rel: path.relative(capturedDir, file).replace(/\\/g, "/"),
         basename: path.basename(file),

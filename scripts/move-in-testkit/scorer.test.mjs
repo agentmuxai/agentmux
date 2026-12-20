@@ -12,6 +12,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { generateFixture } from "./generate.mjs";
+import { readMoveInStore } from "./lib/db-read.mjs";
 import { deterministicJudge, runJudge } from "./lib/judge.mjs";
 import { loadPersonaPolicy, loadPersonaText } from "./lib/persona.mjs";
 import { scoreRun } from "./lib/score.mjs";
@@ -599,6 +600,26 @@ describe("move-in-testkit deterministic scorer", () => {
         expect(r2.metrics.undo.detail.checks.vaultRequestsGone).toBe(false);
         expect(r2.metrics.undo.detail.checks.ongoingStopped).toBe(false);
         expect(r2.verdict).toBe("fail");
+    });
+
+    it("finds installed-build captured DBs at full depth and ignores tab ids left in saga stores", async () => {
+        const deep = tempDir("move-in-depth-");
+        const nestedDb = path.join(deep, "db", "channels", "stable", "versions", "0.60.87", "data", "db", "filestore.db");
+        createSqlite(nestedDb, [
+            "CREATE TABLE db_wave_file (zoneid TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (zoneid, name))",
+            "CREATE TABLE db_file_data (zoneid TEXT NOT NULL, name TEXT NOT NULL, partidx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (zoneid, name, partidx))",
+        ]);
+        const store = readMoveInStore(deep);
+        expect(store.found).toBe(true);
+        expect(store.dbFiles[0]).toContain("data/db/filestore.db");
+
+        const { input } = buildRun({ actor: "panel" });
+        const sagas = path.join(input.capturedPost, "db", "channels", "stable", "versions", "0.60.87", "data", "db", "sagas.db");
+        fs.mkdirSync(path.dirname(sagas), { recursive: true });
+        fs.writeFileSync(sagas, "delete-tab saga recorded tab-0 and blk-0");
+        const r = await scoreRun(input);
+        expect(r.metrics.undo.pass).toBe(true);
+        expect(r.metrics.completion.value.minutes).toBeCloseTo(4 / 60, 2);
     });
 
     it("does not score a missing post-undo store as a clean undo", async () => {
