@@ -452,6 +452,24 @@ fn advance_asks_for_media_before_a_ui_task_is_handed_in() {
 }
 
 #[test]
+fn assign_next_skips_a_task_whose_start_time_has_not_come() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
+    add(&s, "later", "build");
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET not_before = ?1 WHERE id = 'later'", rusqlite::params![NOW + 1]).unwrap();
+    let none = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "idle", 0)], NOW).unwrap();
+    assert_eq!(none.answer["why"], "no waiting task");
+    assert_eq!(s.work_queue_get("later").unwrap().unwrap().state, work_state::OPEN);
+
+    add(&s, "ready", "build");
+    let started = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "idle", 0)], NOW).unwrap();
+    assert_eq!(started.answer["agent"], "bee");
+    assert_eq!(s.work_queue_get("ready").unwrap().unwrap().claimed_by, "bee");
+    assert_eq!(s.work_queue_get("later").unwrap().unwrap().state, work_state::OPEN);
+}
+
+#[test]
 fn assign_next_says_why_when_the_aimed_agent_is_not_free() {
     let (s, _d) = store();
     let b = board(&s);

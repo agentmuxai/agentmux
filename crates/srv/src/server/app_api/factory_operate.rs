@@ -504,16 +504,17 @@ fn rank_of(t: &BoardTask) -> f64 {
     t.card.rank.unwrap_or(t.item.created_at as f64)
 }
 
-fn next_waiting<'a>(tasks: &'a [BoardTask], board: &Board, stage: &str) -> Option<&'a BoardTask> {
-    let mut rows: Vec<&BoardTask> = tasks.iter().filter(|t| is_waiting(t, board, stage)).collect();
+fn next_waiting<'a>(tasks: &'a [BoardTask], board: &Board, stage: &str, now: i64) -> Option<&'a BoardTask> {
+    let mut rows: Vec<&BoardTask> = tasks.iter().filter(|t| is_waiting(t, board, stage, now)).collect();
     rows.sort_by(|a, b| b.item.priority.cmp(&a.item.priority).then(rank_of(a).total_cmp(&rank_of(b))).then(a.item.id.cmp(&b.item.id)));
     rows.into_iter().next()
 }
 
-fn is_waiting(t: &BoardTask, board: &Board, stage: &str) -> bool {
+fn is_waiting(t: &BoardTask, board: &Board, stage: &str, now: i64) -> bool {
     t.item.state == work_state::OPEN
         && stage_id(board, stage_of(t)) == stage
         && t.card.after.iter().all(|a| a.state == work_state::DONE || a.state == work_state::CANCELLED)
+        && t.item.not_before.is_none_or(|at| at <= now)
 }
 
 /// An open task: an idle agent of the seat who can see the board and, when the task names a group, is in it.
@@ -566,7 +567,7 @@ fn assign_next(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &s
     let (board, stage) = board_stage(store, who, body, now)?;
     refuse_held(store, &board, &stage)?;
     let tasks = listed(store, &board.id, now)?;
-    let Some(task) = next_waiting(&tasks, &board, &stage) else {
+    let Some(task) = next_waiting(&tasks, &board, &stage, now) else {
         return Ok(quiet(json!({"started": false, "why": "no waiting task", "stage": stage, "by": who.1})));
     };
     let seat = store.factory_stage_get(&board.id, &stage).map_err(store_err)?.map(|o| o.seat).unwrap_or_default();
