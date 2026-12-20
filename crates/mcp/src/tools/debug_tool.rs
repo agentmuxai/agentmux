@@ -55,8 +55,8 @@ mod tests {
     #[test]
     fn the_caller_is_the_agent_and_only_the_known_arguments_go_to_srv() {
         let args = json!({ "action": "observe", "attach_id": "a1", "groups": ["frames"], "agent_id": "someone-else", "block": "b9", "window": "w1", "minutes": 20, "reason": "task 5" });
-        let body = body_of("clamk", &args);
-        assert_eq!(body, json!({ "agent_id": "clamk", "attach_id": "a1", "groups": ["frames"], "minutes": 20, "reason": "task 5" }));
+        let body = body_of("agent-one", &args);
+        assert_eq!(body, json!({ "agent_id": "agent-one", "attach_id": "a1", "groups": ["frames"], "minutes": 20, "reason": "task 5" }));
     }
 
     #[tokio::test]

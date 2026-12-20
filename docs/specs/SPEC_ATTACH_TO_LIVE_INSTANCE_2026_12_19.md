@@ -1,7 +1,7 @@
 # Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux
 
 **Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740; the per-command counters and instance-state sizes of 1a, profile (1b) and the probe window (1c) remain.
-**Date:** 2026-12-19. Repository: agentmux. Owner: Clamk.
+**Date:** 2026-12-19. Repository: agentmux. Owner: the performance seat.
 **Related:** `SPEC_CEF_CDP_IN_PROCESS_AND_DEBUG_PORT_OPT_IN_2026_09_25.md` (the in-process CDP transport this builds on),
 `SPEC_AGENT_UI_AUTOMATION_CLICK_SCREENSHOT_2026_08_18.md` (pane scoping), `SPEC_PERFORMANCE_INSTRUMENTATION_AND_OPTIMIZATION.md`,
 `SPEC_KANBAN_PERFORMANCE_2026_12_13.md` (a live-state slowdown a clean instance cannot show), `SPEC_NIGHTLY_PERF_REGRESSION_2026_10_19.md`.

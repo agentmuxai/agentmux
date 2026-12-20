@@ -35,9 +35,9 @@ describe("DebugAttachStatus", () => {
     });
 
     it("names the agent and the time left, and says it reads and changes nothing", () => {
-        h.state = createSignal<State>({ leases: [{ agent: "Clamk", levels: ["observe"], seconds_left: 1500 }], readAt: 0 });
+        h.state = createSignal<State>({ leases: [{ agent: "Agent One", levels: ["observe"], seconds_left: 1500 }], readAt: 0 });
         render(() => <DebugAttachStatus />);
-        expect(screen.getByText("Clamk is reading this instance (25 min). Stop")).toBeTruthy();
+        expect(screen.getByText("Agent One is reading this instance (25 min). Stop")).toBeTruthy();
         const tip = screen.getByRole("button").getAttribute("data-tip") ?? "";
         expect(tip).toContain("read-only");
         expect(tip).toContain("changes nothing");
@@ -46,17 +46,17 @@ describe("DebugAttachStatus", () => {
     it("names every agent that is attached, with the longest time left", () => {
         h.state = createSignal<State>({
             leases: [
-                { agent: "Clamk", levels: ["observe"], seconds_left: 600 },
-                { agent: "Rafe", levels: ["observe"], seconds_left: 1800 },
+                { agent: "Agent One", levels: ["observe"], seconds_left: 600 },
+                { agent: "Agent Two", levels: ["observe"], seconds_left: 1800 },
             ],
             readAt: 0,
         });
         render(() => <DebugAttachStatus />);
-        expect(screen.getByText("Clamk, Rafe is reading this instance (30 min). Stop")).toBeTruthy();
+        expect(screen.getByText("Agent One, Agent Two is reading this instance (30 min). Stop")).toBeTruthy();
     });
 
     it("ends the attach with one click, and the chip goes", async () => {
-        h.state = createSignal<State>({ leases: [{ agent: "Clamk", levels: ["observe"], seconds_left: 60 }], readAt: 0 });
+        h.state = createSignal<State>({ leases: [{ agent: "Agent One", levels: ["observe"], seconds_left: 60 }], readAt: 0 });
         render(() => <DebugAttachStatus />);
         fireEvent.click(screen.getByRole("button"));
         await waitFor(() => expect(h.stop).toHaveBeenCalled());

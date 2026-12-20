@@ -6,8 +6,8 @@ import { minutesLeft, parseState } from "./debug-attach";
 
 describe("the attach state the window keeps", () => {
     it("reads the leases srv answers, and nothing else", () => {
-        const s = parseState({ ok: true, attached: true, leases: [{ agent: "Clamk", levels: ["observe"], seconds_left: 90, reason: "task 5" }] }, 1000);
-        expect(s).toEqual({ leases: [{ agent: "Clamk", levels: ["observe"], seconds_left: 90 }], readAt: 1000 });
+        const s = parseState({ ok: true, attached: true, leases: [{ agent: "Agent One", levels: ["observe"], seconds_left: 90, reason: "task 5" }] }, 1000);
+        expect(s).toEqual({ leases: [{ agent: "Agent One", levels: ["observe"], seconds_left: 90 }], readAt: 1000 });
     });
 
     it("takes an answer of another shape for nobody attached", () => {
