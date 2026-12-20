@@ -328,6 +328,13 @@
             align-self: stretch;
             max-width: 100%;
             min-width: 0;
+
+            // .ui-tag's max-width: 100% shrinks a nowrap chip under its word.
+            // At 200% in a 200px pane "Local" ends a couple of pixels past the
+            // chip box, still inside the card. Grow the box to the word.
+            .ui-tag {
+                min-width: min-content;
+            }
         }
 
         // At 200% in a 168px pane the card's content is about 35px. "Local" is wider

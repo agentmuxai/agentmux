@@ -89,6 +89,7 @@ const measure = (id) => {
   const tagsShown = tags && getComputedStyle(tags).display !== "none";
   const chips = tagsShown ? Array.from(tags.querySelectorAll(".ui-tag")) : [];
   let chipPast = 0;
+  let chipInk = 0;
   for (const chip of chips) {
     const box = chip.getBoundingClientRect();
     chipPast = Math.max(chipPast, box.right - c.right, c.left - box.left);
@@ -98,6 +99,7 @@ const measure = (id) => {
     chipRange.selectNodeContents(node);
     const glyph = chipRange.getBoundingClientRect();
     chipPast = Math.max(chipPast, glyph.right - c.right, c.left - glyph.left);
+    chipInk = Math.max(chipInk, glyph.right - box.right, box.left - glyph.left);
   }
   return {
     hasText: !!textNode,
@@ -115,6 +117,7 @@ const measure = (id) => {
     label: ribbon ? ribbon.getAttribute("aria-label") : null,
     contentWidth: card.clientWidth - parseFloat(csCard.paddingLeft) - parseFloat(csCard.paddingRight),
     chipPast,
+    chipInk,
     tagsDisplay: tags ? getComputedStyle(tags).display : "",
   };
 };
@@ -152,6 +155,7 @@ interface Box {
     label: string | null;
     contentWidth: number;
     chipPast: number;
+    chipInk: number;
     tagsDisplay: string;
 }
 
@@ -242,6 +246,7 @@ describe("the install ribbon on a New Agent card", () => {
         expect(measured.chip200.tagsDisplay).not.toBe("none");
         expect(measured.chip200.hasText).toBe(true);
         expect(measured.chip200.chipPast).toBeLessThanOrEqual(1);
+        expect(measured.chip200.chipInk).toBeLessThanOrEqual(1);
         expect(measured.chip200.overTags).toBeLessThanOrEqual(1);
         expect(measured.chip200.pastRight).toBeLessThanOrEqual(1);
         expect(measured.chip200.boxPastLeft).toBeLessThanOrEqual(1);
