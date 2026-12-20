@@ -6,7 +6,7 @@
 
 use super::*;
 
-const ACTIONS: &[&str] = &["templates", "template", "create", "change", "retire", "undo", "ledger", "export", "gate_mark", "gate_clear", "watch", "unwatch"];
+const ACTIONS: &[&str] = &["templates", "template", "create", "change", "retire", "undo", "ledger", "export", "line", "bottlenecks", "boards", "gate_mark", "gate_clear", "watch", "unwatch"];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     match name {
@@ -29,7 +29,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
     for key in [
-        "board", "id", "template", "plan", "name", "slug", "agents", "staff", "patch", "stages_rev", "change_set", "task", "gate", "state", "note", "evidence",
+        "board", "limit", "id", "template", "plan", "name", "slug", "agents", "staff", "patch", "stages_rev", "change_set", "task", "gate", "state", "note", "evidence",
         "quote_of", "on", "minutes", "wake",
     ] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {

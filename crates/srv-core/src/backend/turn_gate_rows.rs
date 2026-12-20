@@ -275,7 +275,7 @@ pub const FREE: &[(&str, &[&str])] = &[
     ("Google", &["status", "connect_status", "cancel", "call"]),
     ("Zoom", &["get", "set", "reset", "undo", "fit", "check"]),
     ("Debug", &["attach", "status", "observe", "profile", "detach"]),
-    ("Factory", &["watch", "unwatch", "templates", "template", "ledger", "export"]),
+    ("Factory", &["watch", "unwatch", "templates", "template", "ledger", "export", "line", "bottlenecks", "boards"]),
     ("Notify", &["send"]),
     ("MoveIn", &["inventory", "plan", "status"]),
     ("Supervisor", &["status", "decisions", "health"]),
