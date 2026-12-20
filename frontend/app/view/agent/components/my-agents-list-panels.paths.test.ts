@@ -571,6 +571,27 @@ describe("Open, Attach and Switch", () => {
         });
     });
 
+    it("does not close a panel opened on another row while a signed-out Login is pending", async () => {
+        const fresh = gate<Map<string, string>>();
+        const onAttach = vi.fn().mockResolvedValue(undefined);
+        const { panels } = build({
+            onAttach,
+            resolveOpenDefinitions: vi.fn().mockReturnValue(fresh.promise),
+            runtimeOf: () => ({ state: "signed_out" }) as never,
+        });
+        panels.setOpenMenuId("a");
+        const done = panels.handleLogin(A);
+        await tick();
+        panels.toggleRowPanel(B);
+        panels.setRenameState("b", { label: "new name", loading: false, error: null });
+        fresh.resolve(new Map());
+        await done;
+        expect(onAttach).toHaveBeenCalledWith(A);
+        expect(panels.getRenameState("b")?.label).toBe("new name");
+        expect(panels.isRowExpanded("b")).toBe(true);
+        expect(panels.switchState("a")).toEqual({ busy: false, error: null });
+    });
+
     it("Login falls back to reattach when there is no attach handler", async () => {
         const onReattach = vi.fn();
         const noAttach = build({

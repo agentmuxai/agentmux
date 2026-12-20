@@ -332,13 +332,18 @@ async function handleLogin(s: RowPanelsState, row: RecentSessionRow): Promise<vo
                 return;
             }
         }
+        const current = stillOnActionsView(s, id);
         setSwitchState(s, id, { busy: false, error: null });
-        closePanels(s);
+        // The person may have closed this panel and opened another row's Rename/Fork while Login waited.
+        if (current) closePanels(s);
         if (s.props.onAttach) await Promise.resolve(s.props.onAttach(row));
         else s.props.onReattach(row);
     } catch (e) {
         const reason = e instanceof Error ? e.message : String(e);
-        setSwitchState(s, id, { busy: false, error: t("myAgentsRow.switchFailed", { reason }) });
+        setSwitchState(s, id, {
+            busy: false,
+            error: stillOnActionsView(s, id) ? t("myAgentsRow.switchFailed", { reason }) : null,
+        });
     }
 }
 

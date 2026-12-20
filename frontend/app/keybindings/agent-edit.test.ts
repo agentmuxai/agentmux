@@ -56,7 +56,7 @@ describe("planAgentSet", () => {
             expect((plan as { reason: string }).reason, key).toContain("Ask the person to set it in Settings");
         }
         // Function keys and keys with Ctrl, Alt or Meta are not typing.
-        for (const key of ["F9", "ctrl+alt+9", "alt+shift+a", "alt+ArrowUp"]) {
+        for (const key of ["F9", "ctrl+alt+9", "alt+shift+a", "alt+PageUp"]) {
             expect(planAgentSet([], { command: "tab:new", bindings: [key] }, "other"), key).toMatchObject({ changed: true });
         }
     });

@@ -38,6 +38,8 @@
 
 .dreams-group-label {
     font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .dreams-group-count {
@@ -111,25 +113,39 @@
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1-5);
+
+    // The state pill (and the check pills in an open detail) keeps its whole words: it does not shrink, and its
+    // text wraps inside the pill instead of being clipped at the pill's edge at 200% zoom. Dreams rows only;
+    // the shared pill keeps its one-line look elsewhere.
+    .ui-pill {
+        flex: none;
+        white-space: normal;
+        overflow: visible;
+        overflow-wrap: anywhere;
+    }
 }
 
 .dreams-row-when {
     font-variant-numeric: tabular-nums;
     color: var(--secondary-text-color);
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-whose {
     font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-trigger,
 .dreams-row-cost {
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-cost {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin-left: auto;
     font-variant-numeric: tabular-nums;
@@ -139,6 +155,8 @@
     padding: 0 var(--space-2) var(--space-1-5);
     color: var(--warning-text-color);
     font-size: var(--text-sm);
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .dreams-detail {
@@ -215,6 +233,7 @@
 
 .dreams-decisions {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin: 0 0 var(--space-2);
 }
@@ -239,10 +258,22 @@
         max-width: 100%;
         min-width: 0;
     }
+
+    // At 200% zoom in a pane of a few hundred pixels the row's buttons (Refresh, Dream now, …) are nowrap and wider
+    // than the row: let their words wrap inside the button instead of the button sticking out. Rows only; the shared
+    // button keeps its one-line look everywhere else.
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
 }
 
 .dreams-control-label {
     font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .dreams-control-note {

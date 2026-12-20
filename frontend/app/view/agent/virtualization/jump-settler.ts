@@ -13,6 +13,7 @@ import { scrollTranscriptTo } from "../scroll/one-way-flow";
 import { scrollPreviewTo } from "../scroll/preview-follow";
 import { createNodeSettler, type NodeSettler } from "../scroll/settle-on-node";
 import { findRangeAt } from "../search/search-highlights";
+import type { ScrollAlign } from "../hooks/useScrollToNode";
 
 /** What the jump reads of the list's props. */
 interface JumpProps {
@@ -113,9 +114,10 @@ export function createJumpSettler(
     props: JumpProps,
     s: JumpHost,
     searchQuery: () => string = () => ""
-): { start: (nodeId: string, occurrence?: number) => void } {
+): { start: (nodeId: string, occurrence?: number, align?: ScrollAlign) => void } {
     let target = "";
     let targetOccurrence: number | undefined;
+    let targetAlign: ScrollAlign = "center";
     const rowAim = (nodeId: string): number | null => {
         if (!s.scrollRef) return null;
         const idx = props.viewState.indexOf(nodeId);
@@ -124,10 +126,12 @@ export function createJumpSettler(
             // virtualised region's height, which changes as rows above are measured.
             const el = s.scrollRef.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`);
             if (!el) return null;
+            if (targetAlign === "top") return Math.max(0, el.offsetTop); // perf:allow-layout-read — a jump the person asked for, at most a few frames
             return Math.max(0, el.offsetTop - s.scrollRef.clientHeight / 2 + el.clientHeight / 2); // perf:allow-layout-read — a jump the person asked for, at most a few frames
         }
         const row = props.layoutView?.()?.rows[idx];
         if (!row) return null;
+        if (targetAlign === "top") return Math.max(0, row.start); // perf:allow-layout-read — same
         return Math.max(0, row.start - s.scrollRef.clientHeight / 2 + row.height / 2); // perf:allow-layout-read — same
     };
     const aimAt = (): number | null => {
@@ -159,9 +163,10 @@ export function createJumpSettler(
     });
     onCleanup(() => s.settleNode?.cancel());
     return {
-        start: (nodeId, occurrence) => {
+        start: (nodeId, occurrence, align) => {
             target = nodeId;
             targetOccurrence = occurrence;
+            targetAlign = align ?? "center";
             s.settleNode?.start();
         },
     };

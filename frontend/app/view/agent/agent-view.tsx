@@ -51,7 +51,7 @@ export const AgentPresentationView = ({
     const sending = useSending({ found, model, turn, streams, late });
     late.commands = sending.commands;
     const failure = useFailureHandling({ found, model, agentId, turn, sending, shown, late });
-    const input = usePaneInput({ found, model, shown, late });
+    const input = usePaneInput({ found, model, shown, late, following: feed.liveFeed.followingBottom });
 
     return <AgentViewLayout v={{ model, agentId, progressBarMount, found, feed, shown, turn, streams, sending, failure, input, late }} />;
 };

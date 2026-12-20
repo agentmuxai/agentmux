@@ -54,6 +54,9 @@ uuid = { version = "1", features = ["v4"] }
 agentmux-common = { path = "../common" }
 # The LAN firewall helper (`agentmux.exe --configure-lan-firewall`), shared with the headless `agentmux` command.
 agentmux-lan-firewall = { path = "../lan-firewall" }
+# Shared tray platform backends (Windows notification area, macOS menu bar,
+# Linux StatusNotifierItem), icons and the macOS accessory pump.
+agentmux-tray = { path = "../tray" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # LSD-1: `#[derive(thiserror::Error)]` on the saga log's `LogError`
@@ -67,6 +70,9 @@ tokio-tungstenite = "0.24"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# Decodes embedded PNGs for the Windows splash (`src/splash.rs`). The tray's
+# own PNG assets and decoders live in agentmux-tray.
+png = "0.18"
 windows-sys = { version = "0.59", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_JobObjects",
@@ -130,29 +136,6 @@ windows = { version = "0.61", features = [
     "Win32_NetworkManagement_WindowsFirewall",
 ] }
 
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
-# Optional tray / menu-bar icon (issue #2977 Workstream 1). Scoped to the two
-# platforms with a backend (`src/tray/windows.rs`, `src/tray/macos.rs`) —
-# declaring these for a platform with no consumer would pull the objc2/AppKit
-# or GTK stack into a build for nothing (muxreview P2 on PR #2996).
-#
-# Linux will add `ksni` instead — NOT the same crate — because tray-icon's
-# Linux path needs a GTK3 main loop running alongside CEF's own GLib loop
-# (SPEC_TRAY_OPTIONAL_BACKGROUND_SERVICE_2026_09_04.md §2), while `ksni` is
-# pure D-Bus StatusNotifierItem with no toolkit loop.
-#
-# `default-features = false` keeps the crates' own `gtk`/`libxdo` defaults
-# off; those are Linux-only concerns and would drag GTK in.
-tray-icon = { version = "0.24", default-features = false }
-muda = { version = "0.19", default-features = false }
-# Decodes embedded PNGs into the RGBA buffer `tray_icon::Icon::from_rgba`
-# wants: the macOS menu-bar template glyph (`resources/menubar-template.png`),
-# and on Windows the brand mark behind the tray's attention badge
-# (SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24 §4.2). Already in the graph via
-# tray-icon, so this adds nothing new.
-png = "0.18"
-
-
 [target.'cfg(unix)'.dependencies]
 # Phase 1 macOS/Linux dev integration (SPEC_LAUNCHER_MACOS_DEV_INTEGRATION_
 # 2026_05_30): the Unix supervisor sends SIGTERM to its children on
@@ -162,15 +145,11 @@ png = "0.18"
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Linux notification presenter + tray (SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24
+# Linux notification presenter (SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24
 # Phase 3): freedesktop Desktop Notifications spoken directly over async zbus
-# (pure Rust, no libdbus/libnotify; tokio flavour, same as ksni's), and a
-# StatusNotifierItem tray via `ksni` rather than tray-icon's GTK path
-# (SPEC_TRAY_OPTIONAL_BACKGROUND_SERVICE §2). Both share zbus 5.
+# (pure Rust, no libdbus/libnotify; tokio flavour). The tray's StatusNotifierItem
+# backend lives in agentmux-tray.
 zbus = { version = "5", default-features = false, features = ["tokio"] }
-ksni = { version = "0.3", features = ["blocking"] }
-# Brand pixmap for the SNI tray icon.
-png = "0.18"
 # Session-aware Linux startup splash (SPEC_LINUX_SPLASH_SESSION_AWARE_2026_06_20).
 # X11 backend: a software-drawn override-redirect splash window (pixmap blit,
 # no GPU). Pure-Rust RustConnection over libxcb; present on every X11 stack.

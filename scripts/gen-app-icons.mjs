@@ -282,7 +282,7 @@ export function outputs(root = ROOT) {
 
     // The macOS icon: the tile on Apple's rounded template (macOS 26 puts a plate of its own under an icon that fills its canvas).
     png("assets/macos/agentmux-1024.png", drawMacIcon(tile, 1024));
-    png("crates/launcher/resources/menubar-template.png", drawMenubarGlyph());
+    png("crates/tray/resources/menubar-template.png", drawMenubarGlyph());
 
     // The mark the app draws for itself, blocks only: the web views' SVG, and the launcher's splash PNG
     // (256 x 256, RGBA, the size build.rs reads).

@@ -1,0 +1,33 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What reaches an agent pane's person-message jump from outside its view: the command palette and
+ * the two keyboard commands (agent-view-commands.ts). The pane registers its jump controls, and
+ * the commands read them by the focused pane's block id.
+ */
+
+import { createSignal } from "solid-js";
+
+export interface MessageJumpControls {
+    /** Jump to the previous person message (newest first, then earlier). */
+    previous: () => void;
+    /** Jump to the next person message, or to the bottom after the newest. */
+    next: () => void;
+    /** Whether the loaded document has at least one person message. */
+    canJump: () => boolean;
+}
+
+const [registry, setRegistry] = createSignal<Record<string, MessageJumpControls>>({});
+
+export function registerMessageJumpControls(blockId: string, controls: MessageJumpControls): () => void {
+    setRegistry((prev) => ({ ...prev, [blockId]: controls }));
+    return () =>
+        setRegistry((prev) => {
+            if (prev[blockId] !== controls) return prev;
+            const { [blockId]: _gone, ...rest } = prev;
+            return rest;
+        });
+}
+
+export const messageJumpControlsFor = (blockId: string): MessageJumpControls | undefined => registry()[blockId];

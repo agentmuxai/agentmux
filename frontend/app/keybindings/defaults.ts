@@ -111,6 +111,8 @@ export const DEFAULT_KEYBINDINGS: KeyBindingRow[] = [
     { command: "pane:resize:right", labelKey: "keys.pane.borderRight", helpGroup: "Resize pane", category: "Panes", mac: ["ctrl+alt+meta+ArrowRight"], other: ["alt+shift+ArrowRight"], when: "!textInputFilled", skipShell: true },
     { command: "pane:refocus", labelKey: "keys.pane.refocus", category: "Panes", mac: ["meta+i"], skipShell: true },
     { command: "agent:focusComposer", labelKey: "keys.agent.focusComposer", category: "Panes", mac: ["meta+l"], other: ["ctrl+l"], when: "viewType == agent" },
+    { command: "agent:message:previous", labelKey: "keys.agent.messagePrevious", category: "Panes", mac: ["alt+ArrowUp"], other: ["alt+ArrowUp"], when: "viewType == agent && agentMessageUp" },
+    { command: "agent:message:next", labelKey: "keys.agent.messageNext", category: "Panes", mac: ["alt+ArrowDown"], other: ["alt+ArrowDown"], when: "viewType == agent && agentMessageDown" },
     { command: "pane:replaceWithLauncher", labelKey: "keys.pane.replaceWithShortcuts", category: "Panes", mac: ["ctrl+shift+k"], other: ["ctrl+shift+k"], when: "!textInputFocus", skipShell: true },
     { command: "pane:changeConnection", labelKey: "keys.pane.changeConnection", category: "Panes", mac: ["meta+shift+g"], other: ["ctrl+shift+g"], skipShell: true },
     { command: "term:multiInput", labelKey: "keys.term.multiInput", category: "Terminal", mac: ["meta+shift+m"], other: ["ctrl+shift+alt+m"], skipShell: true },

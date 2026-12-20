@@ -251,6 +251,8 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 layoutView={found.layoutView}
                 newActivityVisible={() => newActivitySource()()}
                 onJumpToNewActivity={() => late.scrollToBottom?.("new-activity-pill")}
+                showJumpPrevious={input.messageJump.canJump}
+                onJumpPrevious={input.messageJump.previous}
             />
         </SearchPaintContext.Provider>
     );

@@ -39,10 +39,20 @@
 }
 
 // A panel's actions: the same wrapping row of buttons the New Agent panel ends with.
+// At 200% zoom in a narrow pane a nowrap button (“Switch to existing”, “Environment…”) is wider than the
+// panel: let its words wrap inside the button (capped at the panel) instead of being cut with an ellipsis
+// at the pane's edge. Panel actions only; the shared button keeps its one-line look elsewhere.
 .agent-row-panel-actions {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
 }
 
 // Seat, Bundles and Environment were modals; their bodies are the same components, now in the panel.
