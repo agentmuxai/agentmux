@@ -119,6 +119,19 @@ pub struct SchedulerFire {
     pub runs_for: String,
 }
 
+/// The sender name of a message from a drone's Message block. The name alone proves nothing: only [`DroneRun`] does.
+pub const DRONE_SENDER: &str = "drone";
+
+/// What proves a jekt is a message of a drone's run in this AgentMux: set by srv's drone executor where it delivers in
+/// process, never read from a request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DroneRun {
+    /// The drone's id.
+    pub drone_id: String,
+    /// The run's id; empty when the executor has none.
+    pub run_id: String,
+}
+
 /// The sender of a message from a Chat conversation: the person's own key. It is no agent id (an id has no `:`, and a name
 /// with one is made into a route name without it), so no agent can be registered or named under it.
 pub const CHAT_SENDER: &str = "person:local";
@@ -145,6 +158,11 @@ pub struct InjectionRequest {
     /// (a forwarded copy is unproven at the receiving end).
     #[serde(skip)]
     pub scheduler_fire: Option<SchedulerFire>,
+    /// Set only by this AgentMux's drone executor, for a message a drone's Message block delivers in process (see
+    /// [`DroneRun`]). `skip` keeps it out of both directions: no request body can set it, and it never travels. Boxed: the drone
+    /// scheduler's tests overflow their stack if the request grows. A message that carries it is at most `TIER=coord` and never has `ESCALATE` (`deliver_steps::decide_tier`).
+    #[serde(skip)]
+    pub drone_run: Option<Box<DroneRun>>,
     pub target_agent: String,
     /// The name the sender addressed, when the delivery itself is addressed
     /// by UID (a replayed held jekt, or a target registered under another of
@@ -614,6 +632,21 @@ impl InjectionRequest {
             self.sig_verified = Some(true);
         } else {
             self.scheduler_fire = None;
+        }
+    }
+
+    /// Count a message of a drone's run in this AgentMux as proven, as [`Self::prove_scheduler_fire`] does for a fire: only a
+    /// request that carries [`DroneRun`] with a drone id, sent as `drone` on the host tier, whose sender check has not failed,
+    /// qualifies; anything else drops the fact, so a marker never names a drone it did not prove. Safe to call more than once.
+    pub fn prove_drone(&mut self) {
+        let proven = self.drone_run.as_ref().is_some_and(|run| !run.drone_id.trim().is_empty())
+            && self.source_agent.as_deref() == Some(DRONE_SENDER)
+            && self.delivery_tier.as_deref().map_or(true, |tier| tier == "host")
+            && self.sig_verified != Some(false);
+        if proven {
+            self.sig_verified = Some(true);
+        } else {
+            self.drone_run = None;
         }
     }
 

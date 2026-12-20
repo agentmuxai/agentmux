@@ -84,7 +84,9 @@ pub(crate) fn build_request(node: &FlowNode, scope: &ExecutionScope) -> Result<(
     let req = InjectionRequest {
         target_agent: to.to_string(),
         message: body,
-        source_agent: Some("drone".to_string()),
+        source_agent: Some(crate::backend::reactive::types::DRONE_SENDER.to_string()),
+        // What proves the sender: this run of this drone, in this AgentMux (`InjectionRequest::prove_drone`).
+        drone_run: Some(Box::new(crate::backend::reactive::types::DroneRun { drone_id: scope.drone_id.clone(), run_id: scope.run_id.clone() })),
         request_id: Some(id.clone()),
         reply: Some(reply.to_string()),
         delivery_tier: Some("host".to_string()),
@@ -133,6 +135,19 @@ mod tests {
         let mut s = ExecutionScope::new();
         s.outputs.insert(block.to_string(), value);
         s
+    }
+
+    #[test]
+    fn the_message_carries_the_proof_of_its_drone_and_run() {
+        let mut scope = ExecutionScope::for_drone("sweep", json!({}));
+        scope.run_id = "run-42".to_string();
+        let (req, _) = build_request(&node(json!({ "to": "agenty", "body": "done" })), &scope).unwrap();
+        assert_eq!(req.source_agent.as_deref(), Some("drone"));
+        let run = req.drone_run.expect("the block names its drone and run");
+        assert_eq!((run.drone_id.as_str(), run.run_id.as_str()), ("sweep", "run-42"));
+        // A scope built outside a run names no drone: `prove_drone` drops the fact.
+        let (req, _) = build_request(&node(json!({ "to": "agenty", "body": "done" })), &ExecutionScope::new()).unwrap();
+        assert_eq!(req.drone_run.map(|r| r.drone_id), Some(String::new()));
     }
 
     #[test]
