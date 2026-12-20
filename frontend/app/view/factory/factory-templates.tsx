@@ -6,6 +6,10 @@
 // `FactoryTemplateOptions` is the reusable picker list (the first-run offer reuses it with its own
 // click handling); `FactoryNewPanel` is the pane's create flow on top of it; `FactoryLedgerList`
 // renders one board's change ledger, with an Undo per change once the pane wires the undo command.
+//
+// reactive-coverage: one-shot the template list is reference data read when the picker opens; the
+// panel mounts afresh on every open, so a template added or edited meanwhile shows on the next
+// open, and the create/ledger reads refresh through the pane's own paths.
 
 import { createSignal, For, onMount, Show } from "solid-js";
 
