@@ -26,6 +26,8 @@ pub fn delivery_for(req: &InjectionRequest, msgid: &str, instance_seed: Option<&
     }
     let Some(source) = req.source_agent.as_deref().filter(|s| !s.is_empty()) else { return Ok(None) };
     let (kind, reply) = jekt_v2::settle(&terms)?;
+    // The sender is told in the words the send's own check uses: a sensitive action needs a fresh message of the person's behind it.
+    super::jekt_chain::check_terms(source, &terms, now)?;
     let Some(seed) = instance_seed.and_then(|s| <[u8; 32]>::try_from(s).ok()) else {
         // A quote alone goes as words without it, as it does to another machine; a message that acts on one, or asks for a sensitive
         // action, is never sent as words.
