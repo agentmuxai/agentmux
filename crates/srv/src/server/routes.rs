@@ -853,7 +853,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/act", Always => ui_handlers::handle_ui_browser_act;
     POST "/api/v1/ui/browser/set_files", Always => ui_handlers::handle_ui_browser_set_files;
     POST "/api/v1/ui/browser/wait_for", Never => ui_handlers::handle_ui_browser_wait_for;
-    POST "/api/v1/host/browser_attention", Plumbing => ui_handlers::handle_host_browser_attention;
+    POST "/api/v1/host/browser_attention", Plumbing => ui_handoff_handlers::handle_host_browser_attention;
     POST "/api/v1/ui/browser/request_bypass", Always => crate::server::browser_bypass_routes::handle_ui_browser_request_bypass;
     POST "/api/v1/ui/browser/end_bypass", Always => crate::server::browser_bypass_routes::handle_ui_browser_end_bypass;
     POST "/api/v1/ui/browser/close", Always => crate::server::browser_close_route::handle_ui_browser_close;
@@ -900,7 +900,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/show", Always => crate::server::browser_sessions::handle_ui_browser_show;
     POST "/api/v1/ui/browser/hide", Always => crate::server::browser_sessions::handle_ui_browser_hide;
     POST "/api/v1/host/browser_popup", Plumbing => ui_popup_handlers::handle_host_browser_popup;
-    POST "/api/v1/host/browser_popup_window", Plumbing => ui_handlers::handle_host_browser_popup_window;
+    POST "/api/v1/host/browser_popup_window", Plumbing => ui_handoff_handlers::handle_host_browser_popup_window;
     POST "/api/v1/ui/browser/navigate", Always => ui_handlers::handle_ui_browser_navigate;
     POST "/api/v1/ui/browser/back", Always => ui_handlers::handle_ui_browser_back;
     POST "/api/v1/ui/browser/forward", Always => ui_handlers::handle_ui_browser_forward;
@@ -1082,7 +1082,7 @@ declared_routes! {
 declared_routes! {
     /// Who drives a browser pane: the hand-off to the person, what became of it, and taking back a pane the person took over.
     fn browser_control_routes, BROWSER_CONTROL_ROUTES;
-    POST "/api/v1/ui/browser/handoff", Always => ui_handlers::handle_ui_browser_handoff;
+    POST "/api/v1/ui/browser/handoff", Always => ui_handoff_handlers::handle_ui_browser_handoff;
     POST "/api/v1/ui/browser/handoff_status", Never => crate::server::browser_retake::handle_ui_browser_handoff_status;
     POST "/api/v1/ui/browser/request", Never => crate::server::browser_waiting::handle_ui_browser_request;
     POST "/api/v1/ui/browser/retake", Always => crate::server::browser_retake::handle_ui_browser_retake;

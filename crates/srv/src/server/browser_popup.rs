@@ -215,7 +215,7 @@ pub(crate) fn window_closed(id: &str) -> Option<String> {
 }
 
 /// Forget the popup windows whose opener `ours` recognises (the host
-/// registered anew; see `ui_handlers::reset_popup_windows`).
+/// registered anew; see `ui_handoff_handlers::reset_popup_windows`).
 pub(crate) fn clear_windows(ours: impl Fn(&str) -> bool) {
     windows().lock().unwrap_or_else(|p| p.into_inner()).1.retain(|_, w| !ours(&w.opener));
 }

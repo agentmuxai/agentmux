@@ -485,16 +485,26 @@ mod tests {
     fn a_hand_off_answer_says_how_long_the_banner_was_up_and_doubts_a_quick_done() {
         use super::super::browser::handoff_answer_text as text;
         assert_eq!(
-            text("done", Some(42)),
+            text("done", Some(42), None),
             "The user clicked Done after 42 s. Take a new snapshot: don't assume what they changed."
         );
-        let quick = text("done", Some(1));
+        let quick = text("done", Some(1), None);
         assert!(quick.contains("clicked Done after 1 s.") && quick.contains("That was quick") && quick.contains("really changed"), "{quick}");
-        assert!(!text("done", Some(5)).contains("quick"), "five seconds is the person's own pace");
+        assert!(!text("done", Some(5), None).contains("quick"), "five seconds is the person's own pace");
         // From an srv that does not say: the answer is as it was.
-        assert!(text("done", None).starts_with("The user clicked Done. Take a new snapshot"));
-        assert!(text("cancelled", Some(90)).starts_with("The user clicked Cancel after 1 min."));
-        assert!(text("timed_out", Some(15 * 60)).starts_with("The user didn't answer in time after 15 min."));
+        assert!(text("done", None, None).starts_with("The user clicked Done. Take a new snapshot"));
+        assert!(text("cancelled", Some(90), None).starts_with("The user clicked Cancel after 1 min."));
+        assert!(text("timed_out", Some(15 * 60), None).starts_with("The user didn't answer in time after 15 min."));
+        // How a Done was given replaces srv's open time, quick doubt included.
+        assert_eq!(
+            text("done", Some(900), Some((4, false))),
+            "The user pressed Done after 4 s, page unchanged. That was quick: confirm in the new snapshot that the page really changed before you go on. Take a new snapshot: don't assume what they changed."
+        );
+        assert_eq!(
+            text("done", Some(31), Some((31, true))),
+            "The user pressed Done after 31 s, page changed. Take a new snapshot: don't assume what they changed."
+        );
+        assert!(text("done", None, Some((95, true))).contains("pressed Done after 1 min, page changed."));
     }
 
     #[tokio::test]

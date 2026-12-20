@@ -27,7 +27,7 @@ export function handoffPageChanged(base: HandoffBaseline, page: { url: string; t
 }
 
 /** How the person gave the answer: after how many seconds, and whether the page had changed or they confirmed it hadn't. */
-type HandoffAnswer = { seconds: number; changed: boolean };
+export type HandoffAnswer = { seconds: number; changed: boolean };
 
 export function handoffAnswer(base: HandoffBaseline, changed: boolean, now: number): HandoffAnswer {
     return { seconds: Math.max(0, Math.round((now - base.at) / 1000)), changed };

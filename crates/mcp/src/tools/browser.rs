@@ -329,6 +329,7 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let mut answer = handoff_answer_text(
         body.pointer("/data/answer").and_then(|v| v.as_str()).unwrap_or(""),
         body.pointer("/data/open_secs").and_then(|v| v.as_u64()),
+        body.pointer("/data/handoff").and_then(|h| Some((h.get("seconds")?.as_u64()?, h.get("changed")?.as_bool()?))),
     );
     // Which files the person attached, as srv worded it (names only; the file itself is never sent here).
     if let Some(files) = body.pointer("/data/attached").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
@@ -346,16 +347,26 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 const QUICK_DONE_SECS: u64 = 5;
 
 /// What the agent reads when its hand-off ends: who answered, after how long (`open_secs`, from srv), and what to do next.
-pub(crate) fn handoff_answer_text(answer: &str, open_secs: Option<u64>) -> String {
-    let after = open_secs.map(|s| format!(" after {}", agentmux_common::time::span_words(s))).unwrap_or_default();
+/// `handoff` is how a Done was given (seconds since the card appeared, whether the page had changed), when srv
+/// relayed it: it replaces srv's own open time, so a quick hand-off answered inside the grace period still says
+/// whether the page actually changed. Absent (an older srv): the open-time words stand.
+pub(crate) fn handoff_answer_text(answer: &str, open_secs: Option<u64>, handoff: Option<(u64, bool)>) -> String {
+    let (after, seconds) = match handoff {
+        Some((secs, changed)) => {
+            let page = if changed { "page changed" } else { "page unchanged" };
+            (format!(" after {}, {page}", agentmux_common::time::span_words(secs)), Some(secs))
+        }
+        None => (open_secs.map(|s| format!(" after {}", agentmux_common::time::span_words(s))).unwrap_or_default(), open_secs),
+    };
     match answer {
         "done" => {
-            let quick = if open_secs.is_some_and(|s| s < QUICK_DONE_SECS) {
+            let quick = if seconds.is_some_and(|s| s < QUICK_DONE_SECS) {
                 " That was quick: confirm in the new snapshot that the page really changed before you go on."
             } else {
                 ""
             };
-            format!("The user clicked Done{after}.{quick} Take a new snapshot: don't assume what they changed.")
+            let clicked = if handoff.is_some() { "pressed" } else { "clicked" };
+            format!("The user {clicked} Done{after}.{quick} Take a new snapshot: don't assume what they changed.")
         }
         "cancelled" => format!("The user clicked Cancel{after}. Ask them in chat how to proceed; don't retry the hand-off unasked."),
         _ => format!("The user didn't answer in time{after}. Ask them in chat."),

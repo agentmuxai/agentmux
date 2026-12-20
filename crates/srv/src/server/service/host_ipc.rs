@@ -195,7 +195,7 @@ async fn registered_host_is_alive(state: &AppState, port: u16) -> bool {
 /// (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §3–§4).
 fn reset_host_state(state: &AppState) {
     crate::server::browser_owner::changed().notify_one();
-    crate::server::ui_handlers::reset_popup_windows(state);
+    crate::server::ui_handoff_handlers::reset_popup_windows(state);
     // A bypass never outlives srv: clear a strip saved with a pane from before.
     crate::server::browser_bypass::reset_strips(state);
     // Nor does an action log or a pause: clear ones saved with a pane.
