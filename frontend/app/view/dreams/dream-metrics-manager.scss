@@ -31,8 +31,9 @@
     }
 
     // The window segmented control (7/30/90 days) joins its options with -1px margins: at 200% zoom its
-    // last option measured 2px past the pane even though it wraps. Cap the control at the toolbar and let
-    // each option shrink/wrap inside it.
+    // last option measured past the pane even though it wraps, because every wrapped row keeps its -1px
+    // offset. In this toolbar only, drop the joining margin and let the options sit at the control's edge;
+    // the shared control keeps its joined look elsewhere.
     > .ui-segmented {
         max-width: 100%;
         min-width: 0;
@@ -40,6 +41,10 @@
         > .ui-segmented-option {
             min-width: 0;
             overflow-wrap: anywhere;
+
+            & + & {
+                margin-left: 0;
+            }
         }
     }
 }

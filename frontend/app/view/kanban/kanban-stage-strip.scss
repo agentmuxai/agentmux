@@ -33,11 +33,15 @@
     align-items: baseline;
     flex-wrap: wrap;
     gap: var(--space-1) var(--space-2);
-    // A stage cell never wider than the strip: at 200% zoom in a pane of a few hundred pixels a long stage
-    // name (and its oldest-age text) shrink inside the cell instead of the cell sticking out of the pane.
-    // The cell itself wraps to its own line first (the strip wraps), so this only bites inside one cell.
+    // A stage cell never wider than the strip, and never clipped: the shared button is nowrap with a
+    // min-height, which on a wider font (macOS) cut a wrapped cell's last line instead of growing.
+    // Let the cell grow and its words wrap whole (name, count, oldest) inside the strip.
     max-width: 100%;
     min-width: 0;
+    min-height: 0;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
     padding: var(--space-1) var(--space-2);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
@@ -50,6 +54,8 @@
 .kanban-stage-strip__name {
     // Whole, always: a long stage name wraps inside its cell instead of ellipsising.
     min-width: 0;
+    white-space: normal;
+    overflow: visible;
     overflow-wrap: anywhere;
 }
 
@@ -60,7 +66,8 @@
 
 .kanban-stage-strip__oldest {
     color: var(--secondary-text-color);
-    white-space: nowrap;
     min-width: 0;
+    white-space: normal;
+    overflow: visible;
     overflow-wrap: anywhere;
 }
