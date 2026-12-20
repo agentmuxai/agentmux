@@ -137,7 +137,7 @@ async fn list_and_get_carry_the_revision_the_owner_and_the_graph() {
     let names: Vec<&str> = only["drones"].as_array().unwrap().iter().filter_map(|d| d["name"].as_str()).collect();
     assert_eq!(names, ["Mine"]);
     assert_eq!(only["drones"][0]["owner"], "opaz");
-    assert_eq!(only["drones"][0]["enabled_jobs"], 0);
+    assert_eq!(only["drones"][0]["enabled_triggers"], 0);
 
     let got = call(&state, "get", json!({ "drone_id": mine.id })).await.unwrap();
     assert_eq!(got["graph"]["nodes"].as_array().unwrap().len(), 1);

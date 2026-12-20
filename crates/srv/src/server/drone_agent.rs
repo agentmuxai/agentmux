@@ -101,7 +101,8 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
                 let more = read::describe(state, d);
                 v["revision"] = more["revision"].clone();
                 v["owner"] = more["owner"].clone();
-                v["enabled_jobs"] = more["enabled_jobs"].clone();
+                v["enabled_triggers"] = more["enabled_triggers"].clone();
+                v["triggers"] = more["triggers"].clone();
                 v
             });
             Ok(json!({ "drones": listed.collect::<Vec<_>>() }))
@@ -119,8 +120,8 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
             v["kinds"] = json!(kinds(&drone));
             let more = read::describe(state, &drone);
             v["revision"] = more["revision"].clone();
-            v["enabled_jobs"] = more["enabled_jobs"].clone();
-            v["jobs"] = more["jobs"].clone();
+            v["enabled_triggers"] = more["enabled_triggers"].clone();
+            v["triggers"] = more["triggers"].clone();
             // The whole graph is the point for an author; `graph: false` keeps the answer small.
             if body.get("graph").and_then(Value::as_bool) != Some(false) {
                 v["graph"] = read::shown_graph(&drone.graph, access.allows(who.1));
@@ -144,7 +145,47 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
             // So an agent is shown the output and error text of the drones it may fire, and the status and times of
             // the others: anything else could be data it was never granted.
             let withheld = output_withheld(state, who.1, &drone);
-            let mut answer = json!({ "drone_id": drone.id, "runs": runs.iter().map(|r| run_brief(r, withheld)).collect::<Vec<_>>() });
+            // What started each run, where the ledger knows it: a trigger (by id/name), or a person/an agent by hand.
+            let ledger_rows: Vec<crate::backend::storage::job_runs::JobRun> = match state.cron_scheduler.runs() {
+                Some(ledger) => {
+                    let store = ledger.store();
+                    let mut rows = store.job_runs_for_job(&drone.id, 200, None).unwrap_or_default();
+                    for t in drone.triggers() {
+                        rows.extend(store.job_runs_for_job(&t.id, 200, None).unwrap_or_default());
+                    }
+                    rows
+                }
+                None => Vec::new(),
+            };
+            let briefs: Vec<Value> = runs
+                .iter()
+                .map(|r| {
+                    let mut v = run_brief(r, withheld);
+                    if let Some(l) = ledger_rows.iter().find(|l| {
+                        l.links.get("drone_run_id").and_then(Value::as_str) == Some(r.id.as_str()) || l.id == r.id
+                    }) {
+                        if l.job_id == drone.id {
+                            let by = if l.triggered_by.is_empty() || l.triggered_by == crate::backend::jobs::BY_OPERATOR {
+                                "by hand".to_string()
+                            } else {
+                                format!("agent {}", l.triggered_by)
+                            };
+                            v["by"] = json!(by);
+                        } else {
+                            let name = drone
+                                .triggers()
+                                .iter()
+                                .find(|t| t.id == l.job_id)
+                                .map(|t| t.name.clone())
+                                .unwrap_or_else(|| l.job_name.clone());
+                            v["trigger_id"] = json!(l.job_id);
+                            v["trigger_name"] = json!(name);
+                        }
+                    }
+                    v
+                })
+                .collect();
+            let mut answer = json!({ "drone_id": drone.id, "runs": briefs });
             if withheld {
                 answer["output_withheld"] = json!("this drone is not yours, or it reads a Vault credential, so its output and error text are not shown to an agent; the Drone pane has them");
             }
@@ -288,7 +329,7 @@ pub(crate) fn why_spends(state: &AppState, drone: &DroneDefinition) -> Option<St
 pub(crate) fn job_check(state: &AppState, who: (&str, &str), drone: &DroneDefinition) -> Option<String> {
     if let Some(why) = why_spends(state, drone) {
         return Some(format!(
-            "a drone job made by an agent doesn't run yet ({why}; agent-made drone jobs get a notice with a veto window and run limits in the next change). Ask the person to create it in the Jobs tab, or use a drone with no Agent or spawn step"
+            "a drone an agent made doesn't run yet ({why}; agent-made drones get a notice with a veto window and run limits in the next change). Ask the person to create it in the Drones tab, or use a drone with no Agent or spawn step"
         ));
     }
     match stand(state, who, drone) {
@@ -297,7 +338,7 @@ pub(crate) fn job_check(state: &AppState, who: (&str, &str), drone: &DroneDefini
             "this drone's first run reaches outside AgentMux, so the person is asked first: run it once with the Drone tool (fire) so the person can let this graph run, then schedule it".to_string(),
         ),
         Ok(Stand::Asks(crate::server::drone_fire::What::FireNotYours)) => Some(
-            "this drone isn't yours and wasn't given to you, so the person is asked before you can run it: ask the person to share it with you, or create the job in the Jobs tab".to_string(),
+            "this drone isn't yours and wasn't given to you, so the person is asked before you can run it: ask the person to share it with you, or create the drone in the Drones tab".to_string(),
         ),
         Ok(Stand::Asks(crate::server::drone_fire::What::ChangeNotYours)) => {
             Some("this drone can only be changed through the person's countdown".to_string())
@@ -426,7 +467,6 @@ fn brief(d: &DroneDefinition) -> Value {
         "description": d.description,
         "nodes": d.graph.nodes.len(),
         "fireable": why.is_none(),
-        "triggers": serde_json::to_value(d.triggers()).unwrap_or(Value::Array(vec![])),
     });
     if let Some(why) = why {
         v["why_not"] = json!(why);
