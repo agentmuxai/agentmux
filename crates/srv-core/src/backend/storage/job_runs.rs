@@ -613,6 +613,20 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// Record the pane and agent that received a run's message, without changing its state or arming a turn follow: a
+    /// one-step Message drone delivers once and ends, but the agent that took it can still report the run.
+    pub fn job_run_set_receiver(&self, id: &str, target_agent_uid: &str, block_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_job_runs
+                SET block_id = CASE WHEN ?2 <> '' THEN ?2 ELSE block_id END,
+                    target_agent_uid = CASE WHEN ?3 <> '' THEN ?3 ELSE target_agent_uid END
+              WHERE id = ?1",
+            params![id, block_id, target_agent_uid],
+        )?;
+        Ok(n > 0)
+    }
+
     /// A fire that reached no one: `missed` (closed) or, under catch-up
     /// `latest`, `pending` (waiting for its agent), with `why`.
     pub fn job_run_set_undelivered(&self, id: &str, new_state: &str, why: &str, now_ms: i64) -> Result<bool, StoreError> {
