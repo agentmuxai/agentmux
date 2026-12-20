@@ -53,10 +53,10 @@ export function baseScore({
         findings: [],
         verdict: outcome === "setup_error" ? "inconclusive" : originalsPass ? "inconclusive" : "fail",
         usage: {
-            guide: nullUsage("panel mode: no guide model"),
+            guide: nullUsage(actorResult?.actor === "guide" ? "guide usage not read by the base scorer" : "panel mode: no guide model"),
             memory: nullUsage("memory usage not read by the base scorer"),
-            persona: nullUsage("scripted panel actor"),
-            judge: nullUsage("no judge in panel mode"),
+            persona: actorResult?.persona?.usage ?? nullUsage(actorResult?.actor === "guide" ? "persona usage not reported" : "scripted panel actor"),
+            judge: nullUsage(actorResult?.actor === "guide" ? "no judge yet" : "no judge in panel mode"),
         },
         notes: ["Full deterministic scoring and verdict rules are supplied by the scorer module."],
     };
