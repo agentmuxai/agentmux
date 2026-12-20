@@ -50,6 +50,11 @@ export interface FactoryGate {
     tracked: boolean;
     /** How many wait at it, or null for a rule-only gate. */
     count: number | null;
+    /** The gate's own words from a stored factory's graph, empty on the built-in (translated) gates. */
+    label: string;
+    who: string;
+    needs: string;
+    resetsOn: string;
 }
 
 export interface FactoryModel {
@@ -110,7 +115,16 @@ export function factoryGates(graph: KanbanFactoryGraph, counts: KanbanStageCount
             node = nodes.find((n) => graph.nodes.findIndex((g) => g.stage === n.sources[0]) > at);
         }
         if (!node) continue;
-        out.push({ id: gate.id, afterNodeId: node.id, tracked: gate.tracked, count: gate.tracked ? (waiting.get(gate.id) ?? 0) : null });
+        out.push({
+            id: gate.id,
+            afterNodeId: node.id,
+            tracked: gate.tracked,
+            count: gate.tracked ? (waiting.get(gate.id) ?? 0) : null,
+            label: gate.label ?? "",
+            who: gate.who ?? "",
+            needs: gate.needs ?? "",
+            resetsOn: gate.resets_on ?? "",
+        });
     }
     return out;
 }

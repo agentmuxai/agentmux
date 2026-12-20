@@ -19,8 +19,8 @@ import type { FactoryGate, FactoryNode } from "./factory-graph";
 
 afterEach(() => cleanup());
 
-function gate(id: string, count: number | null): FactoryGate {
-    return { id, afterNodeId: "specd", count, tracked: count !== null } as FactoryGate;
+function gate(id: string, count: number | null, stored: Partial<FactoryGate> = {}): FactoryGate {
+    return { id, afterNodeId: "specd", count, tracked: count !== null, label: "", who: "", needs: "", resetsOn: "", ...stored } as FactoryGate;
 }
 
 function node(sources: string[], medianTokens: number): FactoryNode {
@@ -59,6 +59,15 @@ describe("the gate detail panel", () => {
         expect(heading()).toBe("Checks");
         expect(view.container.textContent).toContain("waits for its checks");
         expect(view.container.textContent).toContain("5 waiting");
+    });
+
+    it("speaks a stored-graph gate in its own label and who/needs, never raw keys", () => {
+        const stored = gate("outline-approval", null, { label: "Outline approval", who: "person", needs: "marks", resetsOn: "new_head" });
+        const { view } = mount({ gate: stored, node: null });
+        expect(view.container.querySelector(".factory-detail h3")?.textContent).toBe("Outline approval");
+        expect(view.container.textContent).toContain("marked by hand");
+        expect(view.container.textContent).toContain("clears on a new pull request head");
+        expect(view.container.textContent).not.toContain("factory.gate.");
     });
 
     it("names the following stage its button opens", () => {

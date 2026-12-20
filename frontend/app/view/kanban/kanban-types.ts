@@ -459,7 +459,8 @@ export interface KanbanFactoryGraph {
     /** `drone` names the Drone that automates the stage, where the graph definition has one (step 3). */
     nodes: Array<{ id: string; stage: string; drone?: string }>;
     edges: Array<{ from: string; to: string; kind: string }>;
-    gates: Array<{ id: string; after: string; tracked: boolean }>;
+    /** A stored factory's gates also carry their label and who/needs/resets_on; the built-in graph's do not. */
+    gates: Array<{ id: string; after: string; tracked: boolean; label?: string; who?: string; needs?: string; resets_on?: string }>;
 }
 
 /** `kanban.act`'s request: one of the operator's moves. */

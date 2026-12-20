@@ -13,6 +13,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, 
 import { tip } from "@/app/element/tip";
 import { Button, CloseButton, IconButton, Select } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import english from "@/app/i18n/locales/en.json";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
@@ -37,13 +38,30 @@ const FACTORY_NARROW_PX = 720;
 
 type Selection = { kind: "node"; id: string } | { kind: "gate"; id: string };
 
-/** A gate's words, from its i18n keys. */
-function gateWords(id: string): { label: string; who: string; rule: string } {
-    return {
-        label: t(`factory.gate.${id}.label`),
-        who: t(`factory.gate.${id}.who`),
-        rule: t(`factory.gate.${id}.rule`),
-    };
+/** Who attests a stored-graph gate, in generic words (the software gates have their own translated "who"). */
+function gateWhoWords(who: string): string {
+    if (who === "person") return t("factory.gateWho.person");
+    if (who === "computed") return t("factory.gateWho.computed");
+    return t("factory.gateWho.agent");
+}
+
+/**
+ * A gate's words. The built-in software gates keep their translations; a gate from a stored
+ * factory's graph (another template's gates have no `factory.gate.<id>.*` keys) speaks in its
+ * own label and who/needs/resets_on instead of showing raw keys.
+ */
+function gateWords(gate: FactoryGate): { label: string; who: string; rule: string } {
+    if (`factory.gate.${gate.id}.label` in english) {
+        return {
+            label: t(`factory.gate.${gate.id}.label`),
+            who: t(`factory.gate.${gate.id}.who`),
+            rule: t(`factory.gate.${gate.id}.rule`),
+        };
+    }
+    const who = gateWhoWords(gate.who);
+    const needs = gate.needs === "computed" ? t("factory.gateNeeds.computed") : t("factory.gateNeeds.marks");
+    const resets = gate.resetsOn === "new_head" ? ` · ${t("factory.gateResets.newHead")}` : "";
+    return { label: gate.label || gate.id, who, rule: `${who} · ${needs}${resets}` };
 }
 
 /** A node's words: its stage name, how many tasks wait in it, and how long the oldest has waited. */
@@ -76,7 +94,7 @@ function FactoryNodeButton(props: { node: FactoryNode; now: number; selected: bo
 
 /** One gate of the graph, drawn as a gate button with its waiting count or its rule-only label (§1.3). */
 function FactoryGateButton(props: { gate: FactoryGate; selected: boolean; onPick: (id: string) => void }) {
-    const words = gateWords(props.gate.id);
+    const words = gateWords(props.gate);
     const waiting = props.gate.count === null ? t("factory.ruleOnly") : t(props.gate.count === 1 ? "factory.gate.waiting.one" : "factory.gate.waiting.other", { count: props.gate.count });
     return (
         <Button
@@ -208,7 +226,7 @@ export function FactoryDetail(props: {
             <Show when={props.gate}>
                 {(gate) => {
                     // A memo, not a plain capture: this Show keeps its children across gate-to-gate changes, so the words must re-derive.
-                    const words = createMemo(() => gateWords(gate().id));
+                    const words = createMemo(() => gateWords(gate()));
                     return (
                         <>
                             <h3>{words().label}</h3>
