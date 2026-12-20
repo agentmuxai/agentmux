@@ -553,32 +553,23 @@ function onKey(s: CanvasState, e: KeyboardEvent) {
     }
 }
 
-const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
-    const s = createCanvasState(p.model);
+/**
+ * The canvas's Auto-layout wiring: ask the worker for derived positions when the mode, the
+ * graph's shape, or the wrap width's column count changes — quantized by column count, so a
+ * resize inside the same count asks nothing (the worker also supersedes stale asks);
+ * hysteresis and animation land with the live-reflow step. And fit the view once a fresh
+ * layout for a new structure (or a switch into Auto) lands.
+ *
+ * The wrap width is the pane's pixel width alone — deliberately NOT divided by the graph
+ * zoom. Fit-view sets that zoom from the laid-out bounds, so feeding it back into the wrap
+ * width loops: fit shrinks the zoom, the wrap widens, more tiles fit per row, fit shrinks
+ * again, until a long chain collapses into the single-row sliver Auto exists to prevent
+ * (seen at 200% in a wide, short pane). Graph zoom (fit, pan, wheel) therefore never
+ * triggers a relayout; pane resizes and pane zoom-change-driven width changes still
+ * requantize by column count.
+ */
+const setupAutoLayoutEffects = (s: CanvasState): void => {
     const m = s.m;
-
-    onCleanup(() => {
-        window.removeEventListener("pointermove", s.nodeMove);
-        window.removeEventListener("pointermove", s.panMove);
-    });
-    watchCanvasSize(s);
-    onCleanup(() => {
-        window.removeEventListener("pointermove", s.connMove);
-        window.removeEventListener("pointerup", s.connUp);
-    });
-
-    // Auto layout: ask the worker for derived positions when the mode, the graph's shape, or
-    // the wrap width's column count changes. Quantized by column count, so a resize inside
-    // the same count asks nothing (the worker also supersedes stale asks); hysteresis and
-    // animation land with the live-reflow step.
-    //
-    // The wrap width is the pane's pixel width alone — deliberately NOT divided by the
-    // graph zoom. Fit-view sets that zoom from the laid-out bounds, so feeding it back
-    // into the wrap width loops: fit shrinks the zoom, the wrap widens, more tiles fit
-    // per row, fit shrinks again, until a long chain collapses into the single-row
-    // sliver Auto exists to prevent (seen at 200% in a wide, short pane). Graph zoom
-    // (fit, pan, wheel) therefore never triggers a relayout; pane resizes and pane
-    // zoom-change-driven width changes still requantize by column count.
     let lastLayoutKey = "";
     let prevStructureKey = "";
     let prevMode = m.layoutModeAtom();
@@ -629,6 +620,23 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
         fitForStructureKey = "";
         fitView(s);
     });
+};
+
+const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
+    const s = createCanvasState(p.model);
+    const m = s.m;
+
+    onCleanup(() => {
+        window.removeEventListener("pointermove", s.nodeMove);
+        window.removeEventListener("pointermove", s.panMove);
+    });
+    watchCanvasSize(s);
+    onCleanup(() => {
+        window.removeEventListener("pointermove", s.connMove);
+        window.removeEventListener("pointerup", s.connUp);
+    });
+
+    setupAutoLayoutEffects(s);
 
     return (
         <div
