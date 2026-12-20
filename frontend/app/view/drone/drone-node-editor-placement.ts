@@ -45,7 +45,11 @@ export function editorOverlayStyle(input: EditorOverlayInput) {
     const vy1 = (canvas.h - viewport.y) / zoom;
     if (vx1 - vx0 < tileW + 12 + editorW) {
         const dockH = Math.min(vy1 - vy0, EDITOR_DOCK_H);
-        return place(vx0, vy1, vx1 - vx0, dockH, true);
+        // Inset past the zoom controls (26px wide, 8px in, at the canvas's bottom-left):
+        // they are a sibling stacking context above the viewport layer, so no z-index
+        // on the overlay can lift it over them — the dock simply starts clear of them.
+        const inset = Math.min(40 / zoom, (vx1 - vx0) / 4);
+        return place(vx0 + inset, vy1, vx1 - vx0 - inset, dockH, true);
     }
     const left = node.x - 12 - editorW;
     let x = right;

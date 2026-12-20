@@ -673,8 +673,9 @@ describe("wiring one port to another", () => {
         const a = m.addNode("api", { x: 0, y: 0 });
         m.setSelected(a.id);
         const style = q(".drone-node-editor")!.style;
-        expect(style.left).toBe("0px");
-        expect(style.width).toBe("363px");
+        // Inset 40 flow px past the canvas's left edge, clear of the zoom controls.
+        expect(style.left).toBe("40px");
+        expect(style.width).toBe("323px");
         // Docked at the bottom of the visible canvas (top at the canvas bottom, box
         // translated up by its own height), capped at 360px tall.
         expect(style.top).toBe("500px");
