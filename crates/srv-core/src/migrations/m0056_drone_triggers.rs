@@ -248,6 +248,60 @@ fn alias(conn: &Connection, old_job_id: &str, trigger_id: &str, drone_id: &str, 
     Ok(())
 }
 
+/// Make the one-step drone for a message/task/spawn job, with its trigger, first version, old agent owner and the row
+/// pointing at it. Returns the drone stored.
+fn convert_one_step_job(store: &Store, job: &CronJob, now_ms: i64) -> Result<DroneDefinition, String> {
+    let graph = one_step_graph(job);
+    let trigger = trigger_from_job(job);
+    let new_id = uuid::Uuid::new_v4().to_string();
+    let drone = DroneDefinition {
+        id: new_id.clone(),
+        name: job.name.clone(),
+        description: String::new(),
+        graph,
+        viewport: DroneViewport::default(),
+        triggers: Some(vec![trigger]),
+        created_at: now_ms,
+        updated_at: now_ms,
+    };
+    store.drone_upsert(&drone).map_err(|e| format!("drone_triggers: one-step drone: {e}"))?;
+    // A first saved version, like any save through upsert_drone_as makes, so the new one-step drone is editable and
+    // pinnable in the builder.
+    {
+        let triggers_json = serde_json::to_string(drone.triggers()).unwrap_or_else(|_| "[]".to_string());
+        let graph_json = serde_json::to_string(&drone.graph).unwrap_or_else(|_| "{}".to_string());
+        let hash = graph_hash(&drone.graph);
+        store
+            .conn()
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT OR IGNORE INTO db_drone_versions (drone_id, version, graph, hash, triggers, saved_at, saved_by)
+                 VALUES (?1, 1, ?2, ?3, ?4, ?5, 'migration')",
+                rusqlite::params![new_id, graph_json, hash, triggers_json, now_ms],
+            )
+            .map_err(|e| format!("drone_triggers: one-step version: {e}"))?;
+    }
+    // Keep the old job's agent ownership on the one-step drone (person-made jobs stay person-made).
+    let slug = job.created_by.trim().to_ascii_lowercase();
+    if !job.created_by_uid.trim().is_empty() && !slug.is_empty() && slug != "operator" && slug != "scheduler" {
+        store
+            .conn()
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT OR IGNORE INTO db_drone_access (drone_id, agent, kind, set_at, set_by) VALUES (?1, ?2, 'owner', ?3, 'migration')",
+                rusqlite::params![new_id, slug, now_ms],
+            )
+            .map_err(|e| format!("drone_triggers: one-step owner: {e}"))?;
+    }
+    let mut updated = job.clone();
+    updated.action_kind = "drone".to_string();
+    updated.action = json!({ "kind": "drone", "drone_id": new_id });
+    store.cron_update_definition(&updated).map_err(|e| format!("drone_triggers: one-step row: {e}"))?;
+    Ok(drone)
+}
+
 fn migrate(shared: &std::path::Path, _channel_store: Option<&std::path::Path>) -> Result<(), String> {
     let store = Store::open_shared(shared).map_err(|e| format!("drone_triggers: open the shared store: {e}"))?;
     let jobs = store.cron_list().map_err(|e| format!("drone_triggers: jobs: {e}"))?;
@@ -299,56 +353,9 @@ fn migrate(shared: &std::path::Path, _channel_store: Option<&std::path::Path>) -
                     alias(&store.conn().lock().unwrap(), &job.id, &job.id, "", now_ms)?;
                     continue;
                 }
-                let graph = one_step_graph(job);
-                let trigger = trigger_from_job(job);
-                let new_id = uuid::Uuid::new_v4().to_string();
-                let drone = DroneDefinition {
-                    id: new_id.clone(),
-                    name: job.name.clone(),
-                    description: String::new(),
-                    graph,
-                    viewport: DroneViewport::default(),
-                    triggers: Some(vec![trigger]),
-                    created_at: now_ms,
-                    updated_at: now_ms,
-                };
-                store.drone_upsert(&drone).map_err(|e| format!("drone_triggers: one-step drone: {e}"))?;
-                // A first saved version, like any save through upsert_drone_as makes, so the new one-step drone is
-                // editable and pinnable in the builder.
-                {
-                    let triggers_json = serde_json::to_string(drone.triggers()).unwrap_or_else(|_| "[]".to_string());
-                    let graph_json = serde_json::to_string(&drone.graph).unwrap_or_else(|_| "{}".to_string());
-                    let hash = graph_hash(&drone.graph);
-                    store
-                        .conn()
-                        .lock()
-                        .unwrap()
-                        .execute(
-                            "INSERT OR IGNORE INTO db_drone_versions (drone_id, version, graph, hash, triggers, saved_at, saved_by)
-                             VALUES (?1, 1, ?2, ?3, ?4, ?5, 'migration')",
-                            rusqlite::params![new_id, graph_json, hash, triggers_json, now_ms],
-                        )
-                        .map_err(|e| format!("drone_triggers: one-step version: {e}"))?;
-                }
-                // Keep the old job's agent ownership on the one-step drone (person-made jobs stay person-made).
-                let slug = job.created_by.trim().to_ascii_lowercase();
-                if !job.created_by_uid.trim().is_empty() && !slug.is_empty() && slug != "operator" && slug != "scheduler" {
-                    store
-                        .conn()
-                        .lock()
-                        .unwrap()
-                        .execute(
-                            "INSERT OR IGNORE INTO db_drone_access (drone_id, agent, kind, set_at, set_by) VALUES (?1, ?2, 'owner', ?3, 'migration')",
-                            rusqlite::params![new_id, slug, now_ms],
-                        )
-                        .map_err(|e| format!("drone_triggers: one-step owner: {e}"))?;
-                }
-                let mut updated = job.clone();
-                updated.action_kind = "drone".to_string();
-                updated.action = json!({ "kind": "drone", "drone_id": new_id });
-                store.cron_update_definition(&updated).map_err(|e| format!("drone_triggers: one-step row: {e}"))?;
-                alias(&store.conn().lock().unwrap(), &job.id, &job.id, &new_id, now_ms)?;
-                by_id.insert(new_id, drone);
+                let drone = convert_one_step_job(&store, job, now_ms)?;
+                alias(&store.conn().lock().unwrap(), &job.id, &job.id, &drone.id, now_ms)?;
+                by_id.insert(drone.id.clone(), drone);
                 one_step += 1;
             }
             _ => {}

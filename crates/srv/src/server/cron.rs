@@ -440,6 +440,22 @@ pub(super) async fn handle_cron_create(
 /// starts workers, to raise a cap, or to confirm a job on a provider that
 /// reports no cost. A definition that names a template is made from it
 /// (`jobs::from_template`).
+/// After the row is stored: attach its trigger to the drone it runs, or (for a prompt/task/spawn job, which stays on the
+/// old action path until the one-step-drones PR) register the row with the scheduler as it is.
+fn register_new_trigger(state: &AppState, store: &crate::backend::storage::store::Store, def: &Action, job: &CronJob) -> Result<(), String> {
+    match def {
+        Action::Drone { drone_id, .. } if state.id_store.drone_get(drone_id).ok().flatten().is_some() => {
+            super::drone_triggers::attach_job_trigger(state, drone_id, job)
+        }
+        _ => {
+            if job.enabled {
+                state.cron_scheduler.schedule_job(job);
+            }
+            Ok(())
+        }
+    }
+}
+
 pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value, origin: Origin) -> (StatusCode, Json<Value>) {
     let from_host = origin.from_host;
     let check = Check { fresh: true, now_ms: agentmux_common::time::now_ms() };
@@ -530,27 +546,11 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})));
     }
 
-    // The trigger is the drone's own: attach it to the drone it runs, or turn a prompt/task/spawn job into a one-step
-    // drone with its trigger. The scheduler is registered from the synced trigger.
-    match &def.action {
-        Action::Drone { drone_id, .. } => {
-            let drone_exists = state.id_store.drone_get(drone_id).ok().flatten().is_some();
-            if drone_exists {
-                if let Err(e) = super::drone_triggers::attach_job_trigger(state, drone_id, &job) {
-                    let _ = store.cron_delete(&job.id);
-                    return bad_request(e);
-                }
-            } else if job.enabled {
-                state.cron_scheduler.schedule_job(&job);
-            }
-        }
-        _ => {
-            // Prompt, task and spawn jobs stay on the old action path until the MuxAPI/one-step-drones PR turns them into
-            // drones; the migration already converted the stored ones.
-            if job.enabled {
-                state.cron_scheduler.schedule_job(&job);
-            }
-        }
+    // The trigger is the drone's own: attach it to the drone it runs, or register a not-yet-converted job with the
+    // scheduler. The scheduler is registered from the synced trigger.
+    if let Err(e) = register_new_trigger(state, &store, &def.action, &job) {
+        let _ = store.cron_delete(&job.id);
+        return bad_request(e);
     }
     publish_cron_changed(state);
 
