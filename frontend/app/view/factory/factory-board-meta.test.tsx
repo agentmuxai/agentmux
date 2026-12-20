@@ -6,7 +6,7 @@
  * switches the pane to it and clears the stage or gate that was selected.
  */
 
-import { cleanup, render, type RenderResult } from "@solidjs/testing-library";
+import { cleanup, render } from "@solidjs/testing-library";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -39,8 +39,8 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     } as unknown as typeof ResizeObserver;
 }
 
-function mount(board: string): { view: RenderResult; setBoard: (board: string) => void; dispose: () => void } {
-    let api!: { view: RenderResult; setBoard: (board: string) => void };
+function mount(board: string): { view: ReturnType<typeof render>; setBoard: (board: string) => void; dispose: () => void } {
+    let api!: { view: ReturnType<typeof render>; setBoard: (board: string) => void };
     const dispose = createRoot((dispose) => {
         const [meta, setMeta] = createSignal<Record<string, unknown>>({ view: "factory", "factory:board": board });
         const ctx = {
