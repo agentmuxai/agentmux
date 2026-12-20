@@ -3155,7 +3155,6 @@ async fn a_navigation_stopped_during_a_handoff_goes_ahead_under_it() {
     assert_eq!(s, StatusCode::FORBIDDEN);
     let (s, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(google), &host).await;
     assert_eq!(s, StatusCode::OK, "{body}");
-    assert_eq!(body["data"]["asked"], false, "{body}");
     assert_eq!(body["data"]["settled"], "replayed", "{body}");
 
     // Nothing is asked: the site joins the list, the address loads, and the hand-off's
@@ -3240,7 +3239,6 @@ async fn a_frame_from_a_site_off_the_list_is_let_in_without_asking_and_loads_not
     // No banner, no pause: the site joins the list and nothing is loaded.
     let (s, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(forms), &host).await;
     assert_eq!(s, StatusCode::OK, "{body}");
-    assert_eq!(body["data"]["asked"], false, "{body}");
     assert_eq!(body["data"]["settled"], "replayed", "{body}");
     wait_for_banner_where(&state, &pane, |b| b.is_null()).await;
     assert_eq!(crate::server::browser_attention::waiting_on_user(&pane), None);

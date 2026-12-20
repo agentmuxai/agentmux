@@ -25,7 +25,10 @@ pub fn valid_user(user: &str) -> bool {
     parts.next() == Some("S")
         && user.len() <= 184
         && user.split('-').skip(1).count() >= 3
-        && user.split('-').skip(1).all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        && user
+            .split('-')
+            .skip(1)
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 pub struct FileStore {
@@ -57,11 +60,16 @@ impl Store for FileStore {
     fn write(&self, user: &str, bytes: &[u8]) -> Result<(), String> {
         let path = self.path(user)?;
         let n = WRITES.fetch_add(1, Ordering::Relaxed);
-        let tmp = self.dir.join(format!("{user}.{}.{n}.tmp", std::process::id()));
-        let fail = |what: &str, e: std::io::Error| format!("could not {what} the key file: {}", e.kind());
+        let tmp = self
+            .dir
+            .join(format!("{user}.{}.{n}.tmp", std::process::id()));
+        let fail =
+            |what: &str, e: std::io::Error| format!("could not {what} the key file: {}", e.kind());
         let written = (|| {
             let mut file = std::fs::File::create_new(&tmp).map_err(|e| fail("start", e))?;
-            file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|e| fail("write", e))?;
+            file.write_all(bytes)
+                .and_then(|_| file.sync_all())
+                .map_err(|e| fail("write", e))?;
             drop(file);
             std::fs::rename(&tmp, &path).map_err(|e| fail("replace", e))
         })();
@@ -89,7 +97,16 @@ mod tests {
     #[test]
     fn only_the_text_of_an_account_names_a_file() {
         assert!(valid_user(USER));
-        for bad in ["", "S-1", "..\\x", "S-1-5-21-..", "S-1-5-a", "S-1-5-21/1", "X-1-5-21-1", "S-1--5-21"] {
+        for bad in [
+            "",
+            "S-1",
+            "..\\x",
+            "S-1-5-21-..",
+            "S-1-5-a",
+            "S-1-5-21/1",
+            "X-1-5-21-1",
+            "S-1--5-21",
+        ] {
             assert!(!valid_user(bad), "{bad}");
         }
     }
@@ -121,7 +138,10 @@ mod tests {
         let store = FileStore::new(dir.path().to_path_buf());
         std::fs::create_dir(dir.path().join(format!("{USER}.key"))).unwrap();
         assert!(store.write(USER, b"x").is_err());
-        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
         assert_eq!(names, vec![std::ffi::OsString::from(format!("{USER}.key"))]);
     }
 

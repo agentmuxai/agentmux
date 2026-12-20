@@ -115,8 +115,6 @@ afterEach(() => cleanup());
 describe("the attention banner", () => {
     const kinds: [string, Attention][] = [
         ["handoff", att({ kind: "handoff", agent: "Korp", reason: "sign in to the portal" })],
-        ["navigation", att({ kind: "navigation", origin: "https://other.example", url: "https://other.example/x" })],
-        ["navigation-popup", att({ kind: "navigation", origin: "https://other.example", url: "https://other.example/x", popup: true })],
         ["notice", att({ kind: "notice", url: "https://blocked.example/y", origin: "https://blocked.example", sites: ["https://a.example", "https://b.example"], why: "It is not on the list.", allow: true })],
         ["bypass", att({ kind: "bypass", agent: "Korp", origins: ["https://a.example", "https://b.example"], minutes: 90 })],
         ["bypass-terminal", att({ kind: "bypass", agent: "Korp", origins: ["https://a.example"], minutes: 60, powers: ["terminal"], local: false })],

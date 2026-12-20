@@ -302,7 +302,10 @@ fn panel(state: &AppState, req: &AgentModelPanelReq) -> Result<AgentModelPanel, 
                 label: route.label.to_string(),
                 key_present,
                 key_label: route.key_label.to_string(),
-                models: route.models.iter().map(|m| panel_model(route, m, current.as_ref(), key_present, req)).collect(),
+                models: route
+                    .models_for(&harness)
+                    .map(|m| AgentModelPanelModel { default: m.id == route.default_for(&harness), ..panel_model(route, m, current.as_ref(), key_present, req) })
+                    .collect(),
             }
         })
         .collect();

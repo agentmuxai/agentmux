@@ -35,8 +35,7 @@ pub(crate) fn spawn(state: AppState) {
     });
 }
 
-/// Send the host the agent-owned panes, each limited pane's site list, the
-/// panes asking the person about a navigation (allowed-origins spec §6), and
+/// Send the host the agent-owned panes, each limited pane's site list, and
 /// the panes handed to the person, whose page dialogs are theirs to answer
 /// (SPEC_BROWSER_PANE_NATIVE_DIALOGS_2026_10_17.md §4.3).
 /// The sync loop does this on every change; a caller that needs the host to
@@ -55,7 +54,6 @@ pub(crate) async fn push(state: &AppState) {
         "download_workdirs": crate::server::browser_agent_downloads::workdirs(state, &owned, &handed),
         "panes": owned,
         "allowed": crate::server::browser_allowlist::snapshot(),
-        "asking": crate::server::browser_attention::asking(crate::server::browser_attention::Kind::Navigation),
         "unlimited": crate::server::browser_allowlist::confirmed_unlimited(),
         "handoff": handed,
     });

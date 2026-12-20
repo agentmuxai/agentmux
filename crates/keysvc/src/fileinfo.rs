@@ -4,7 +4,9 @@
 //! The product name and the file version in a program's version resource.
 
 use agentmux_common::keysvc::version::Version;
-use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
 
 pub struct Info {
     pub product: String,
@@ -61,10 +63,24 @@ fn fixed_version(block: &[u8]) -> Option<Version> {
 
 fn product_name(block: &[u8]) -> Option<String> {
     let table = query(block, "\\VarFileInfo\\Translation", 1)?;
-    let (language, code_page) = (u16::from_le_bytes(table.get(0..2)?.try_into().ok()?), u16::from_le_bytes(table.get(2..4)?.try_into().ok()?));
-    let value = query(block, &format!("\\StringFileInfo\\{language:04x}{code_page:04x}\\ProductName"), 2)?;
-    let units: Vec<u16> = value.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-    Some(String::from_utf16_lossy(&units).trim_end_matches('\0').to_string())
+    let (language, code_page) = (
+        u16::from_le_bytes(table.get(0..2)?.try_into().ok()?),
+        u16::from_le_bytes(table.get(2..4)?.try_into().ok()?),
+    );
+    let value = query(
+        block,
+        &format!("\\StringFileInfo\\{language:04x}{code_page:04x}\\ProductName"),
+        2,
+    )?;
+    let units: Vec<u16> = value
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    Some(
+        String::from_utf16_lossy(&units)
+            .trim_end_matches('\0')
+            .to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -74,7 +90,8 @@ mod tests {
     #[test]
     fn a_system_library_has_a_version_and_a_product_name() {
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-        let info = read(&format!("{root}\\System32\\kernel32.dll")).expect("kernel32 has a version resource");
+        let info = read(&format!("{root}\\System32\\kernel32.dll"))
+            .expect("kernel32 has a version resource");
         assert!(info.version.0[0] >= 6, "{:?}", info.version);
         assert!(!info.product.is_empty());
     }

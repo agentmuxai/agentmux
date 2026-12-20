@@ -65,12 +65,17 @@ async fn stand_in(seen: Arc<Mutex<Upstream>>) -> String {
 /// An agent on the `bedrock` route (its default model unless `model` names another), with the key in the Vault when `with_key`.
 /// Returns its gateway token.
 fn agent_on_bedrock(state: &AppState, name: &str, model: &str, with_key: bool) -> String {
+    agent_of_harness_on_bedrock(state, name, "claude", model, with_key)
+}
+
+/// [`agent_on_bedrock`] for an agent of another harness.
+fn agent_of_harness_on_bedrock(state: &AppState, name: &str, harness: &str, model: &str, with_key: bool) -> String {
     crate::backend::vault::seal::use_test_key();
     let uid = format!("uid-{name}");
-    let mut def = test_agent_def(&uid, name, "claude", "agent", 1, "");
+    let mut def = test_agent_def(&uid, name, harness, "agent", 1, "");
     def.slug = name.to_string();
     state.mstore.agent_def_insert(&mut def).unwrap();
-    launch::set_choice(&state.mstore, &uid, "claude", "bedrock", model).unwrap();
+    launch::set_choice(&state.mstore, &uid, harness, "bedrock", model).unwrap();
     if with_key {
         let entry: NewEntry = serde_json::from_value(json!({ "kind": "api-key", "label": "Bedrock API key", "parts": { "value": KEY } })).unwrap();
         vault::create(&state.identity_store, entry).unwrap();
@@ -297,7 +302,7 @@ fn the_route_is_listed_under_openrouter_with_what_a_row_needs() {
     let ids: Vec<&str> = catalog::ROUTES.iter().map(|r| r.id).collect();
     assert_eq!(ids, ["openrouter", "bedrock"], "the panel lists routes in catalog order: Bedrock is the second row");
     let route = catalog::route("bedrock").unwrap();
-    assert_eq!((route.harnesses(), route.key_label), (vec!["claude", "grok", "opencode", "pi"], "Bedrock API key"));
+    assert_eq!((route.harnesses(), route.key_label), (vec!["claude", "grok", "opencode", "pi", "hermes"], "Bedrock API key"));
     assert_eq!(route.models.len(), 6);
     assert_eq!(route.models[0].id, "amazon.ergo-1.0", "Ergo is first in the list");
     assert!(route.models.iter().all(|m| m.tools));
@@ -308,7 +313,7 @@ fn the_route_is_listed_under_openrouter_with_what_a_row_needs() {
     assert_eq!((last.id, last.context, last.images, last.thinking), ("deepseek.v3.2", 164_000, false, false), "DeepSeek V3.2 is the last row");
     assert!(!route.models[0].images, "Ergo reads text only");
     assert!(catalog::validate("claude", "bedrock", "").is_ok(), "the default model is one it serves");
-    assert!(catalog::validate("codex", "bedrock", "").unwrap_err().contains("route bedrock does not serve codex (it serves claude, grok, opencode, pi)"));
+    assert!(catalog::validate("codex", "bedrock", "").unwrap_err().contains("route bedrock does not serve codex (it serves claude, grok, opencode, pi, hermes)"));
     let e = catalog::validate("claude", "bedrock", "gpt-5").unwrap_err();
     assert!(e.contains("route bedrock does not serve \"gpt-5\"") && e.contains("anthropic.claude-sonnet-5-5"), "{e}");
 }
@@ -549,4 +554,59 @@ async fn the_models_list_and_the_count_are_answered_by_the_gateway_for_every_mod
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert!(serde_json::from_str::<Value>(&answer).unwrap()["input_tokens"].as_u64().unwrap() >= 1);
     }
+}
+
+const CHAT_URI: &str = "/api/v1/model/bedrock/v1/chat/completions";
+
+/// A Hermes agent speaks Chat Completions: its request goes to Bedrock's Chat Completions path as it is, made safe for the model, with
+/// the key as a bearer and the model under the person's profile, and its answer is counted.
+#[tokio::test]
+async fn a_hermes_agent_on_bedrock_is_sent_on_as_chat_completions_and_counted() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let answer = r#"{"model":"global.amazon.ergo-1.0","choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":20}}"#;
+    let seen = bedrock_answering(Some((200, vec![], answer))).await;
+    let token = agent_of_harness_on_bedrock(&state, "bd-hermes", "hermes", "amazon.ergo-1.0", true);
+
+    let tools = json!([{ "type": "function", "function": { "name": "read", "parameters": { "type": "object" } } }]);
+    let request = json!({ "model": "amazon.ergo-1.0", "max_tokens": 50, "parallel_tool_calls": true, "tools": tools, "messages": [{ "role": "user", "content": "hi" }] });
+    let (status, said) = call(&state, Some(&token), CHAT_URI, request).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(said, answer, "the answer is passed on as it is");
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.path, "/v1/chat/completions");
+    assert_eq!(seen.authorization.as_deref(), Some(format!("Bearer {KEY}").as_str()), "the key goes up as the bearer");
+    assert_eq!(seen.x_api_key, None);
+    assert_eq!(seen.body["model"], "global.amazon.ergo-1.0");
+    assert_eq!(seen.body["tools"], tools);
+    assert!(seen.body.get("parallel_tool_calls").is_none() && seen.body.get("max_tokens").is_none(), "only the fields the model takes go up");
+    assert!(seen.body["max_completion_tokens"].as_u64().unwrap() >= 8_192, "an output the reasoning model can answer in");
+    let used = spend::today("bd-hermes", agentmux_common::time::now_ms());
+    assert_eq!((used.requests, used.tokens.input, used.tokens.output), (1, 100, 20));
+}
+
+/// Nothing translates Chat Completions to Messages: a Hermes request that names a Claude model is refused before it is sent, and a
+/// Hermes agent cannot be set to one.
+#[tokio::test]
+async fn a_hermes_agent_is_not_sent_to_a_claude_model_on_bedrock() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let seen = bedrock_answering(None).await;
+    let token = agent_of_harness_on_bedrock(&state, "bd-hermes-claude", "hermes", "amazon.ergo-1.0", true);
+
+    let request = json!({ "model": "anthropic.claude-haiku-5-5", "messages": [{ "role": "user", "content": "hi" }] });
+    let (status, said) = call(&state, Some(&token), CHAT_URI, request).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(said.contains("answers only on Bedrock's Messages path"), "{said}");
+    assert_eq!(seen.lock().unwrap().calls, 0, "nothing was sent");
+
+    let route = catalog::route("bedrock").unwrap();
+    assert_eq!(catalog::validate("hermes", "bedrock", "").unwrap().1.id, "amazon.ergo-1.0", "Hermes's default is the first model it can reach");
+    assert_eq!(route.models_for("hermes").map(|m| m.id).collect::<Vec<_>>(), ["amazon.ergo-1.0", "deepseek.v3.2"]);
+    assert_eq!(route.models_for("claude").count(), route.models.len(), "a Messages harness reaches every model");
+    let refused = catalog::validate("hermes", "bedrock", "anthropic.claude-sonnet-5-5").unwrap_err();
+    let (_, serves) = refused.split_once("it serves ").expect("the refusal lists what it serves");
+    assert_eq!(serves, "amazon.ergo-1.0, deepseek.v3.2", "{refused}");
+    assert!(launch::set_choice(&state.mstore, "uid-bd-hermes-claude", "hermes", "bedrock", "anthropic.claude-opus-5-5").is_err());
 }

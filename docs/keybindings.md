@@ -18,6 +18,7 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | Open Files | ⇧⌘O then F | Ctrl+Shift+O then F |
 | Open Swarm | ⇧⌘O then S | Ctrl+Shift+O then S |
 | Open Kanban | ⇧⌘O then K | Ctrl+Shift+O then K |
+| Open Factory | ⇧⌘O then O | Ctrl+Shift+O then O |
 | Open Vault | ⇧⌘O then V | Ctrl+Shift+O then V |
 | Open Audit: Conversations | ⇧⌘O then H | Ctrl+Shift+O then H |
 | Open System Info | ⇧⌘O then I | Ctrl+Shift+O then I |

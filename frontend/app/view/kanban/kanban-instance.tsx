@@ -56,6 +56,8 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                     onBoard={(slug) => void ctx.setMeta({ "kanban:board": slug })}
                     collapsed={storedCollapsed(ctx.meta()?.["kanban:collapsed"])}
                     onCollapsed={(ids) => void ctx.setMeta({ "kanban:collapsed": ids })}
+                    focusStage={typeof ctx.meta()?.["kanban:focus-stage"] === "string" ? (ctx.meta()?.["kanban:focus-stage"] as string) : null}
+                    onFocusStageApplied={() => void ctx.setMeta({ "kanban:focus-stage": null })}
                 />
             </div>
         ),

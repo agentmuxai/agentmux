@@ -266,7 +266,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         id: super::bedrock::ROUTE_ID,
         label: "Bedrock",
-        protocols: &[Protocol::Messages],
+        protocols: &[Protocol::Messages, Protocol::ChatCompletions],
         // The region is the person's setting (`model:bedrock_region`): `{region}` is filled at each request.
         base_url: "https://bedrock-runtime.{region}.amazonaws.com/anthropic",
         key_label: "Bedrock API key",
@@ -366,6 +366,27 @@ impl Route {
         self.harnesses().contains(&harness)
     }
 
+    /// Whether `harness` can be given `model` on it. A harness that speaks Messages can use every model: Bedrock's Claude models
+    /// answer on its Messages path and the gateway translates for the others ([`super::chat_adapter`]). A harness that speaks Chat
+    /// Completions (Hermes) is sent to the models that answer on that wire, since nothing translates from Chat to Messages.
+    pub fn reaches(&self, harness: &str, model: &Model) -> bool {
+        let chat_harness = HARNESSES.iter().any(|(h, p)| *h == harness && *p == Protocol::ChatCompletions);
+        !(chat_harness && self.id == super::bedrock::ROUTE_ID && super::bedrock::wire_of(model) != super::bedrock::Wire::Chat)
+    }
+
+    /// The models `harness` can be given on it, in the route's order.
+    pub fn models_for<'a>(&'a self, harness: &'a str) -> impl Iterator<Item = &'static Model> + 'a {
+        self.models.iter().filter(move |m| self.reaches(harness, m))
+    }
+
+    /// The model `harness` gets when it names none: the route's default where it reaches it, else the first it does.
+    pub fn default_for(&self, harness: &str) -> &'static str {
+        self.model(self.default_model)
+            .filter(|m| self.reaches(harness, m))
+            .or_else(|| self.models_for(harness).next())
+            .map_or(self.default_model, |m| m.id)
+    }
+
     /// Where the gateway forwards to: the route's own address, fixed in this file, with the person's region where the address
     /// has one (`region` is a validated name, [`super::bedrock::region`]).
     pub fn base_in(&self, region: &str) -> String {
@@ -403,9 +424,9 @@ pub fn validate(harness: &str, route_id: &str, model: &str) -> Result<(&'static 
     if !route.serves(harness) {
         return Err(format!("route {} does not serve {harness} (it serves {})", route.id, route.harnesses().join(", ")));
     }
-    let wanted = if model.trim().is_empty() { route.default_model } else { model };
-    let model = route.model(wanted).ok_or_else(|| {
-        let known: Vec<&str> = route.models.iter().map(|m| m.id).collect();
+    let wanted = if model.trim().is_empty() { route.default_for(harness) } else { model };
+    let model = route.model(wanted).filter(|m| route.reaches(harness, m)).ok_or_else(|| {
+        let known: Vec<&str> = route.models_for(harness).map(|m| m.id).collect();
         format!("route {} does not serve {wanted:?}; it serves {}", route.id, known.join(", "))
     })?;
     Ok((route, model))

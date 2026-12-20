@@ -277,14 +277,6 @@ function AttentionHead(props: Part): JSX.Element {
                         />
                     </span>
                 </Match>
-                <Match when={a().kind === "navigation"}>
-                    <span>
-                        <Rich
-                            k={a().popup ? "browser.attention.navigationPopup" : "browser.attention.navigationGo"}
-                            params={{ origin: a().origin ?? "" }}
-                        />
-                    </span>
-                </Match>
                 <Match when={a().kind === "dialog"}>
                     <span>
                         <Rich
@@ -338,11 +330,6 @@ function AttentionDetails(props: Part & LineView): JSX.Element {
             <Show when={attentionLook(a()).showUrl && a().url}>
                 <div class="browser-attention-target" {...tip(a().url)}>
                     {a().url}
-                </div>
-            </Show>
-            <Show when={a().kind === "navigation"}>
-                <div class="browser-attention-target">
-                    {t(a().popup ? "browser.attention.navigationPopupNote" : "browser.attention.navigationGoNote")}
                 </div>
             </Show>
             <Show when={a().kind === "bypass"}>

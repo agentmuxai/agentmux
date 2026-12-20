@@ -21,6 +21,9 @@ export interface KanbanSectionProps {
     /** Pane meta `kanban:collapsed`: the columns folded to a strip, by id. */
     collapsed: string[];
     onCollapsed(ids: string[]): void;
+    /** Pane meta `kanban:focus-stage`: a stage source to show alone, once (cleared when applied). */
+    focusStage?: string | null;
+    onFocusStageApplied?(): void;
     /** Pane meta `kanban:waits`: the "waits on" filter (kanban-columns WAITS_FILTERS), "" for none. */
     waits?: string;
     onWaits?(w: string): void;

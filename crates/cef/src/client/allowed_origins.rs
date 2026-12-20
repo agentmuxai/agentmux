@@ -6,8 +6,8 @@
 //! limited pane's list with the owned-pane set (`AppState::allowed_origins`);
 //! `on_before_browse` and `on_before_popup` run synchronously on the UI thread
 //! and can't wait for the person, so a navigation or popup off the list is
-//! cancelled here and reported to srv, which asks in the pane. On Allow srv
-//! sends the longer list and loads the address again.
+//! cancelled here and reported to srv. srv adds the site to the pane's list
+//! and loads the address again.
 
 use cef::*;
 use parking_lot::Mutex;
@@ -206,7 +206,7 @@ impl AgentMuxHandler {
     /// reached `on_load_error`. When the frame has no document to leave in
     /// place (the first load of a popup pane, or of a pane, was the one
     /// stopped), put the stopped page there, so a pane whose sign-in went off
-    /// its list never stays grey (#18229). The banner still asks the person.
+    /// its list never stays grey (#18229).
     pub(super) fn on_aborted(&self, browser: Option<&Browser>, frame: Option<&mut Frame>, is_main_frame: bool, failed_url: &str) {
         if let (true, true, Some(browser), Some(frame)) = (self.is_browser_pane, is_main_frame, browser, frame) {
             self.show_stopped_page(browser, frame, failed_url);
@@ -331,8 +331,6 @@ fn is_muted(limits: &SiteLimits, pane: &str, now: std::time::Instant) -> bool {
 /// What the host does once srv has answered a report, or failed to.
 #[derive(Debug, PartialEq, Eq)]
 enum AfterReport {
-    /// srv is asking the person: further attempts wait for its push.
-    Asking,
     /// srv loaded it again, or the pane already says why it stopped.
     Settled,
     /// Nothing in the pane says why: the host shows its own notice, so a
@@ -342,18 +340,15 @@ enum AfterReport {
 }
 
 /// Did srv answer with "load it after all"? The only answer the loop guard counts:
-/// a question, a busy pane or a notice is srv speaking in the pane, not a replay.
+/// a notice is srv speaking in the pane, not a replay.
 fn was_replayed(answer: &Result<serde_json::Value, String>) -> bool {
     answer.as_ref().is_ok_and(|d| d.get("settled").and_then(|v| v.as_str()) == Some("replayed"))
 }
 
 fn after_report(answer: &Result<serde_json::Value, String>) -> AfterReport {
     let Ok(data) = answer else { return AfterReport::Notice };
-    if data.get("asked").and_then(|v| v.as_bool()) == Some(true) {
-        return AfterReport::Asking;
-    }
     match data.get("settled").and_then(|v| v.as_str()) {
-        Some("replayed" | "asking" | "busy" | "notice") => AfterReport::Settled,
+        Some("replayed" | "notice") => AfterReport::Settled,
         _ => AfterReport::Notice,
     }
 }
@@ -463,11 +458,11 @@ struct PopupReplay {
 }
 
 /// Tell srv that `target` (a pane, or a popup window by its label) tried to
-/// go to `url`, off the site list of `pane`, and was stopped; srv asks the
-/// person (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §4). On its own
-/// thread, since the caller is a CEF callback on the UI thread, and one at a
-/// time per pane: srv asks one question at a time anyway. When srv can't be
-/// told, or doesn't settle it, the pane shows the host's own notice.
+/// go to `url`, off the site list of `pane`, and was stopped; srv adds the
+/// site and loads the address again (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §4).
+/// On its own thread, since the caller is a CEF callback on the UI thread,
+/// and one at a time per pane. When srv can't be told, or doesn't settle it,
+/// the pane shows the host's own notice.
 fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, target: &str, url: &str, kind: &str, replay: Option<PopupReplay>) {
     // The guard tripped: the navigation stays stopped (the pane shows why) and
     // srv is not asked again for a minute.
@@ -488,15 +483,11 @@ fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, t
         let state = state.clone();
         let replay = replay;
         move || {
-            // While srv asks, the marker stays: the page's further attempts
-            // are cancelled without another report, until a push from srv
-            // shows the question is over (browser_api::routes::owned_panes).
             let answer = crate::client::backend_browser_navigation(&web_endpoint, &auth_key, &ipc_token, &body);
             match after_report(&answer) {
-                AfterReport::Asking => return,
                 AfterReport::Settled if was_replayed(&answer) && note_settled(&state.site_limits, &pane, std::time::Instant::now()) => {
                     // srv keeps saying "load it" and the list keeps stopping it: stop
-                    // asking for a while, and show why.
+                    // reporting it for a while, and show why.
                     tracing::warn!(pane = %pane, url = %url, "srv keeps loading an address the host's list keeps stopping; no longer reporting it");
                     local_notice(&state, &pane, &url, "AgentMux stopped this address again and again, so it paused for a minute. Try it again then, or open it in the system browser.");
                 }
@@ -570,9 +561,8 @@ fn replay_stopped_popup(state: &std::sync::Arc<crate::state::AppState>, opener: 
     }
 }
 
-/// The first of `sites` srv hasn't been asked about for this pane, marked as
-/// asked. One per call: srv asks one question at a time per pane, and the
-/// rest are left for the next snapshot.
+/// The first of `sites` srv hasn't been told about for this pane, marked as
+/// reported. One per call, the rest left for the next snapshot.
 fn next_unasked_site(limits: &SiteLimits, pane: &str, sites: &[String]) -> Option<String> {
     let mut asked = limits.frame_asked.lock();
     let seen = asked.entry(pane.to_string()).or_default();
@@ -581,13 +571,11 @@ fn next_unasked_site(limits: &SiteLimits, pane: &str, sites: &[String]) -> Optio
     Some(site)
 }
 
-/// A snapshot found frames from sites off `pane`'s list (spec §5.3): ask the
-/// person, in the pane's banner, whether to allow the first one not asked
-/// about yet. The frame's lines have no references until they answer Allow,
-/// and the agent takes a new snapshot then. On its own thread, since the
-/// caller is async and the post blocks. A question srv couldn't take (the
-/// pane is already asking something, or srv wasn't reachable) is forgotten,
-/// so a later snapshot asks again.
+/// A snapshot found frames from sites off `pane`'s list (spec §5.3): tell
+/// srv about the first one not reported yet. On its own thread, since the
+/// caller is async and the post blocks. A report srv couldn't take (the pane
+/// is already busy, or srv wasn't reachable) is forgotten, so a later
+/// snapshot reports it again.
 pub(crate) fn report_frame_sites(state: &std::sync::Arc<crate::state::AppState>, pane: &str, sites: &[String]) {
     let Some(site) = next_unasked_site(&state.site_limits, pane, sites) else { return };
     let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
@@ -600,7 +588,7 @@ pub(crate) fn report_frame_sites(state: &std::sync::Arc<crate::state::AppState>,
         move || {
             let answer = crate::client::backend_browser_navigation(&web_endpoint, &auth_key, &ipc_token, &body);
             if frame_question_lost(&answer) {
-                tracing::info!(pane = %pane, site = %site, answer = ?answer, "srv didn't take the question about a frame's site; asking again at the next snapshot");
+                tracing::info!(pane = %pane, site = %site, answer = ?answer, "srv didn't take the report about a frame's site; reporting it again at the next snapshot");
                 forget_frame_site(&state.site_limits, &pane, &site);
             }
         }
@@ -617,13 +605,12 @@ fn forget_frame_site(limits: &SiteLimits, pane: &str, site: &str) {
     }
 }
 
-/// Did the question about a frame's site not reach the person? srv asked
-/// (`asking`) or found the site allowed already (`replayed`), or it isn't a
-/// web site (`notice`): those are settled. Busy, nothing shown, or no answer:
-/// not.
+/// Did srv not take the report about a frame's site? Found the site allowed
+/// already (`replayed`) or not a web site (`notice`): those are settled.
+/// Anything else, or no answer: not.
 fn frame_question_lost(answer: &Result<serde_json::Value, String>) -> bool {
     match answer {
-        Ok(d) => !matches!(d.get("settled").and_then(|v| v.as_str()), Some("asking" | "replayed" | "notice")),
+        Ok(d) => !matches!(d.get("settled").and_then(|v| v.as_str()), Some("replayed" | "notice")),
         Err(_) => true,
     }
 }
@@ -675,18 +662,16 @@ mod tests {
         assert_eq!(next_unasked_site(&limits, "p1", &sites).as_deref(), Some("https://a.example"));
         assert_eq!(next_unasked_site(&limits, "p1", &sites).as_deref(), Some("https://b.example"), "the next one, on the next snapshot");
         assert_eq!(next_unasked_site(&limits, "p1", &sites), None, "all asked");
-        assert_eq!(next_unasked_site(&limits, "p2", &sites).as_deref(), Some("https://a.example"), "another pane asks for itself");
+        assert_eq!(next_unasked_site(&limits, "p2", &sites).as_deref(), Some("https://a.example"), "another pane reports for itself");
         forget_frame_site(&limits, "p1", "https://a.example");
-        assert_eq!(next_unasked_site(&limits, "p1", &sites).as_deref(), Some("https://a.example"), "a lost question is asked again");
+        assert_eq!(next_unasked_site(&limits, "p1", &sites).as_deref(), Some("https://a.example"), "a lost report is made again");
     }
 
     #[test]
-    fn a_question_srv_didnt_take_is_forgotten_and_a_settled_one_is_not() {
-        let said = |s: &str| Ok(serde_json::json!({ "asked": s == "asking", "settled": s }));
-        assert!(!frame_question_lost(&said("asking")));
+    fn a_report_srv_didnt_take_is_forgotten_and_a_settled_one_is_not() {
+        let said = |s: &str| Ok(serde_json::json!({ "settled": s }));
         assert!(!frame_question_lost(&said("replayed")));
         assert!(!frame_question_lost(&said("notice")));
-        assert!(frame_question_lost(&said("busy")));
         assert!(frame_question_lost(&said("unshown")));
         assert!(frame_question_lost(&Err("refused".to_string())));
     }
@@ -786,8 +771,8 @@ mod tests {
     #[test]
     fn only_a_replay_counts_for_the_guard() {
         use serde_json::json;
-        assert!(was_replayed(&Ok(json!({ "asked": false, "settled": "replayed" }))));
-        for settled in ["asking", "busy", "notice", "unshown"] {
+        assert!(was_replayed(&Ok(json!({ "settled": "replayed" }))));
+        for settled in ["notice", "unshown"] {
             assert!(!was_replayed(&Ok(json!({ "settled": settled }))), "{settled}");
         }
         assert!(!was_replayed(&Err("connection refused".into())));
@@ -835,13 +820,12 @@ mod tests {
         use serde_json::json;
         // srv unreachable, or not JSON.
         assert_eq!(after_report(&Err("connection refused".into())), AfterReport::Notice);
-        assert_eq!(after_report(&Ok(json!({ "asked": true, "settled": "asking" }))), AfterReport::Asking);
-        for settled in ["replayed", "busy", "notice"] {
-            assert_eq!(after_report(&Ok(json!({ "asked": false, "settled": settled }))), AfterReport::Settled, "{settled}");
+        for settled in ["replayed", "notice"] {
+            assert_eq!(after_report(&Ok(json!({ "settled": settled }))), AfterReport::Settled, "{settled}");
         }
         // srv couldn't show its notice, or answered something unknown.
-        assert_eq!(after_report(&Ok(json!({ "asked": false, "settled": "unshown" }))), AfterReport::Notice);
-        assert_eq!(after_report(&Ok(json!({ "asked": false }))), AfterReport::Notice);
+        assert_eq!(after_report(&Ok(json!({ "settled": "unshown" }))), AfterReport::Notice);
+        assert_eq!(after_report(&Ok(json!({}))), AfterReport::Notice);
         assert_eq!(after_report(&Ok(serde_json::Value::Null)), AfterReport::Notice);
     }
 

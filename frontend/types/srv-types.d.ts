@@ -383,7 +383,7 @@ declare global {
     // waveobj.MetaTSType
     type BrowserAttention = {
         id: string;
-        kind: "handoff" | "approval" | "navigation" | "bypass" | "dialog" | "line" | "take" | "notice";
+        kind: "handoff" | "approval" | "bypass" | "dialog" | "line" | "take" | "notice";
         agent?: string;
         /** Hand-off: what the user should do. */
         reason?: string;
@@ -410,10 +410,10 @@ declare global {
         image?: string;
         /** When the request is about one of this pane's popup windows: its address. */
         window?: string | null;
-        /** Navigation: where the page tried to go, and that address's site. */
+        /** Notice: where the page tried to go, and that address's site. */
         url?: string;
         origin?: string;
-        /** Navigation: it was a popup, which isn't reopened on Allow. */
+        /** Notice: it was a popup. */
         popup?: boolean;
         /** Notice: a frame on the page is from this site (`origin`), which the agent can't act in until
          *  it is allowed; Allow loads nothing and the agent's tools aren't paused. */
@@ -566,7 +566,7 @@ declare global {
          *  (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §7). */
         "browser:popup_windows"?: { id: string; url: string }[] | null;
         /** The sites the driving agent limited this pane to; a navigation
-         *  elsewhere asks the user. Written by srv only
+         *  elsewhere goes ahead and is recorded. Written by srv only
          *  (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §5). */
         "browser:allowed_origins"?: string[] | null;
         /** Which jar this browser tab browses as, fixed when it is opened:

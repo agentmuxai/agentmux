@@ -1,0 +1,141 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The Factory pane (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4.2, §4.4): toolbar, the counted strip
+// as header, the stage graph as a horizontal chain (a vertical pipeline in a narrow pane), and the
+// detail panel beside it. Gates are drawn as diamonds after the node they gate.
+
+.factory {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-height: 100%;
+    padding: var(--space-2);
+    box-sizing: border-box;
+}
+
+.factory-toolbar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}
+
+.factory-zoom {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-inline-start: auto;
+}
+
+.factory-main {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.factory-graph {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: auto;
+}
+
+.factory-graph__canvas {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding: var(--space-2);
+}
+
+.factory-graph--narrow .factory-graph__canvas {
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: nowrap;
+}
+
+.factory-node {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+    min-width: 0;
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    text-align: start;
+}
+
+.factory-node__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+}
+
+.factory-node__count {
+    font-weight: 600;
+    font-size: 1.25em;
+}
+
+.factory-node__oldest {
+    color: var(--secondary-text-color);
+    white-space: nowrap;
+}
+
+.factory-gate {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    white-space: nowrap;
+}
+
+.factory-gate--rule-only {
+    border-style: dashed;
+    color: var(--secondary-text-color);
+}
+
+.factory-gate__diamond {
+    color: var(--secondary-text-color);
+}
+
+.factory-gate__count {
+    font-weight: 600;
+}
+
+.factory-needs {
+    display: inline-flex;
+    flex-basis: 100%;
+    margin-top: var(--space-2);
+}
+
+.factory-detail {
+    flex: 0 0 18rem;
+    max-width: 100%;
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    box-sizing: border-box;
+}
+
+.factory--narrow .factory-main {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.factory--narrow .factory-detail {
+    flex-basis: auto;
+}

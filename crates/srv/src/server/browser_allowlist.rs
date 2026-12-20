@@ -306,9 +306,9 @@ pub(crate) async fn settle_agent_navigation(state: &AppState, pane: &str, agent:
 /// kind}`: `pane` is the pane the list belongs to, `target` the pane or popup
 /// window that was navigating, `kind` `navigate` (replayed on Allow) or
 /// `popup` (not: the person or agent clicks again). Only the host calls it.
-/// Answers at once, with how the attempt was settled (`settled`); a question
-/// runs on its own. The host shows its own notice for anything it doesn't
-/// recognise there, so a stopped navigation never ends in a blank pane.
+/// Answers at once, with how the attempt was settled (`settled`). The host
+/// shows its own notice for anything it doesn't recognise there, so a stopped
+/// navigation never ends in a blank pane.
 pub(crate) async fn handle_host_browser_navigation(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
@@ -325,7 +325,7 @@ pub(crate) async fn handle_host_browser_navigation(
         pane = %stopped.pane, target = %stopped.target, kind = %stopped.kind, outcome, reason = %reason,
         "[browser-allowlist] stopped navigation"
     );
-    let data = json!({ "asked": false, "settled": outcome, "reason": reason });
+    let data = json!({ "settled": outcome, "reason": reason });
     (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
 }
 

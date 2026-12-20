@@ -19,7 +19,7 @@
 import { giveBlockFocus } from "@/app/store/focusManager";
 import { createEffect, createRoot } from "solid-js";
 import { createRequestedTabs, createSelectionRunner, type SelectionDeps } from "@/app/selection/selection-effects";
-import { failText, stillWaitingText, WORKSPACE_CLOSED } from "@/app/selection/reveal-failure";
+import { failText, stillWaitingText, WINDOW_NOT_RAISED, WORKSPACE_CLOSED } from "@/app/selection/reveal-failure";
 import { isFailure, type Intent, type RemoteOutcome, type SelectionResult } from "@/app/selection/selection-machine";
 import { createSelectionTrace } from "@/app/selection/selection-trace";
 import { atoms, getApi, MOS, pushNotification, workspace } from "@/app/store/global";
@@ -51,6 +51,8 @@ interface RevealOptions {
     localOnly?: boolean;
     /** No failure notice: whoever handed this request over tells the user. */
     quiet?: boolean;
+    /** Another window's reveal counts only when that window was actually brought to the front. */
+    requireRaised?: boolean;
 }
 
 /** The tab in THIS window's workspace whose `blockids` include `blockId`.
@@ -264,7 +266,7 @@ const liveDeps: SelectionDeps = {
         if (model.treeState.focusedNodeId !== node.id) return { ok: false, detail: "the pane is not the focused one" };
         return { ok: true };
     },
-    handoff: (blockId) => revealInOtherWindow(blockId),
+    handoff: (blockId, requireRaised) => revealInOtherWindow(blockId, requireRaised === true),
     flash: (blockId) => emitPaneLocate(blockId),
     notify(intent: Intent, reason: string, detail?: string) {
         // A block that is not in this window, asked for in this window only, is not a failure to tell the
@@ -372,6 +374,7 @@ async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<Sel
         focusCaret: opts.focusCaret,
         localOnly: opts.localOnly,
         quiet: opts.quiet,
+        requireRaised: opts.requireRaised,
     });
     done(!isFailure(result) || result.reason === "superseded", isFailure(result) ? result.reason : undefined);
     return result;
@@ -382,14 +385,26 @@ async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<Sel
  * it showed the pane, could not, or its window closed first. srv waits for as long as that window is open, so the
  * call has a day, not the usual few seconds.
  */
-export async function revealInOtherWindow(blockId: string): Promise<{ outcome: RemoteOutcome; reason?: string; raise?: FocusWindowResult }> {
+export async function revealInOtherWindow(
+    blockId: string,
+    requireRaised = false
+): Promise<{ outcome: RemoteOutcome; reason?: string; raise?: FocusWindowResult }> {
     let closedWorkspace: string | undefined;
     try {
         const r = await RpcApi.BlockRevealCommand(TabRpcClient, { block_id: blockId, await_ack: true, open_if_closed: true });
         closedWorkspace = r?.workspace_id;
         if (r?.found && r.window_id) {
             const raise = await raiseWindowById(r.window_id);
-            if (r.revealed === true) return { outcome: "revealed", raise };
+            if (r.revealed === true) {
+                if (requireRaised) {
+                    const notRaised =
+                        raise &&
+                        typeof raise === "object" &&
+                        (!raise.found || !raise.raised || raise.foreground === false || raise.timed_out === true);
+                    if (notRaised) return { outcome: "failed", reason: WINDOW_NOT_RAISED, raise };
+                }
+                return { outcome: "revealed", raise };
+            }
             if (r.revealed === false) return { outcome: "failed", reason: r.reason, raise };
             return { outcome: "timeout", raise };
         }

@@ -383,14 +383,137 @@ describe("Open, Attach and Switch", () => {
         expect(onSwitchToExisting).toHaveBeenCalledTimes(2);
     });
 
-    it("Switch with no pane to go to still closes the panel and calls nothing", async () => {
+    it("Switch with no pane to go to says so in the panel and keeps it open, calling nothing", async () => {
         const onSwitchToExisting = vi.fn();
         const { panels } = build({ onSwitchToExisting });
         panels.setOpenMenuId("a");
         await panels.handleSwitchToExisting(A);
         expect(onSwitchToExisting).not.toHaveBeenCalled();
+        expect(panels.isRowExpanded("a")).toBe(true);
+        expect(panels.switchState("a")).toEqual({
+            busy: false,
+            error: "It is not open in another pane any more.",
+        });
+        const bare = build();
+        bare.panels.setOpenMenuId("a");
+        await bare.panels.handleSwitchToExisting(A);
+        expect(bare.panels.isRowExpanded("a")).toBe(true);
+        expect(bare.panels.switchState("a").error).toBe("It is not open in another pane any more.");
+    });
+
+    it("Switch keeps the panel open with the reason when its pane could not be shown", async () => {
+        const onSwitchToExisting = vi.fn().mockResolvedValue({
+            ok: false,
+            message: "Couldn't switch to its pane: it is no longer open.",
+        });
+        const { panels } = build({
+            onSwitchToExisting,
+            openDefinitions: () => new Map([["a", "gone"]]),
+            resolveOpenDefinitions: vi.fn().mockResolvedValue(new Map()),
+        });
+        panels.setOpenMenuId("a");
+        await panels.handleSwitchToExisting(A);
+        expect(onSwitchToExisting).toHaveBeenCalledWith("gone");
+        expect(panels.isRowExpanded("a")).toBe(true);
+        expect(panels.switchState("a")).toEqual({
+            busy: false,
+            error: "Couldn't switch to its pane: it is no longer open.",
+        });
+        // The next try clears the old reason and succeeds, closing the panel.
+        onSwitchToExisting.mockResolvedValue(undefined);
+        await panels.handleSwitchToExisting(A);
         expect(panels.isRowExpanded("a")).toBe(false);
-        await build().panels.handleSwitchToExisting(A);
+        expect(panels.switchState("a").error).toBeNull();
+    });
+
+    it("Switch reports a failure while busy, and ignores a second click meanwhile", async () => {
+        const g = gate<{ ok: false; message: string }>();
+        const onSwitchToExisting = vi.fn(() => g.promise);
+        const { panels } = build({
+            onSwitchToExisting,
+            openDefinitions: () => new Map([["a", "pane"]]),
+        });
+        panels.setOpenMenuId("a");
+        const first = panels.handleSwitchToExisting(A);
+        await tick();
+        expect(panels.switchState("a")).toEqual({ busy: true, error: null });
+        const second = panels.handleSwitchToExisting(A);
+        await tick();
+        expect(onSwitchToExisting).toHaveBeenCalledTimes(1);
+        await expect(second).resolves.toBeUndefined();
+        g.resolve({ ok: false, message: "no pane" });
+        await first;
+        expect(panels.switchState("a")).toEqual({ busy: false, error: "no pane" });
+        expect(panels.isRowExpanded("a")).toBe(true);
+    });
+    it("does not close a panel opened on another row while the Switch is pending", async () => {
+        const g = gate<{ ok: true }>();
+        const onSwitchToExisting = vi.fn().mockReturnValue(g.promise);
+        const { panels } = build({
+            onSwitchToExisting,
+            openDefinitions: () => new Map([["a", "blk-a"]]),
+            runtimeOf: () => ({ state: "idle" }) as never,
+        });
+        panels.setOpenMenuId("a");
+        const done = panels.handleSwitchToExisting(A);
+        await tick();
+        panels.toggleRowPanel(B);
+        panels.setRenameState("b", { label: "new name", loading: false, error: null });
+        g.resolve({ ok: true });
+        await done;
+        expect(panels.getRenameState("b")?.label).toBe("new name");
+        expect(panels.isRowExpanded("b")).toBe(true);
+        expect(panels.switchState("a")).toEqual({ busy: false, error: null });
+    });
+
+    it("keeps a busy Switch across closePanels so reopening the row cannot start a second one", async () => {
+        const g = gate<{ ok: true }>();
+        const onSwitchToExisting = vi.fn().mockReturnValue(g.promise);
+        const { panels } = build({
+            onSwitchToExisting,
+            openDefinitions: () => new Map([["a", "blk-a"]]),
+            runtimeOf: () => ({ state: "idle" }) as never,
+        });
+        panels.setOpenMenuId("a");
+        const first = panels.handleSwitchToExisting(A);
+        await tick();
+        expect(panels.switchState("a").busy).toBe(true);
+        panels.closePanels();
+        expect(panels.switchState("a").busy).toBe(true);
+        panels.setOpenMenuId("a");
+        await panels.handleSwitchToExisting(A);
+        expect(onSwitchToExisting).toHaveBeenCalledTimes(1);
+        g.resolve({ ok: true });
+        await first;
+        expect(panels.switchState("a")).toEqual({ busy: false, error: null });
+    });
+
+    it("Login opens a signed-out agent through attach (starts/revives it) instead of revealing its pane alone", async () => {
+        const onAttach = vi.fn().mockResolvedValue(undefined);
+        const onSwitchToExisting = vi.fn().mockResolvedValue({ ok: true });
+        const { panels } = build({
+            onAttach,
+            onSwitchToExisting,
+            runtimeOf: () => ({ state: "signed_out", block_id: "blk-signed-out" }) as never,
+        });
+        panels.setOpenMenuId("a");
+        expect(panels.signedOut("a")).toBe(true);
+        await panels.handleLogin(A);
+        expect(onAttach).toHaveBeenCalledWith(A);
+        expect(onSwitchToExisting).not.toHaveBeenCalled();
+        expect(panels.isRowExpanded("a")).toBe(false);
+    });
+
+    it("Login falls back to reattach when there is no attach handler", async () => {
+        const onReattach = vi.fn();
+        const noAttach = build({
+            onReattach,
+            runtimeOf: () => ({ state: "signed_out" }) as never,
+        });
+        noAttach.panels.setOpenMenuId("a");
+        await noAttach.panels.handleLogin(A);
+        expect(onReattach).toHaveBeenCalledWith(A);
+        expect(noAttach.panels.isRowExpanded("a")).toBe(false);
     });
 });
 
