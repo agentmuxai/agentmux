@@ -276,6 +276,16 @@ What PR #10740 ships, and where it differs from the sections above:
 - **Not in this slice.** Per-command srv counters (calls, bytes, time), the instance-state sizes (tasks per board, store collections),
   profile, probe, the settings switch to turn attaches off, and the MuxAPI brief entry for the tool.
 
+## 10.2 Per-command counters as built
+
+- **Group `commands`** of observe, from srv: for each RPC command the engine has a handler for, the calls, errors, reply bytes and the
+  handler's time (average, p50, p95 as the edge of a doubling bucket and never above the slowest call, maximum, total), the 15 commands
+  that spent the most time, and the 5 with the largest replies (`crates/srv-core/src/backend/rpc/command_stats.rs`, taken in
+  `call_wait::await_handler`). A command the engine has no handler for is never named, and the table is capped at 256 commands.
+- **Only while someone is attached.** The table starts fresh when the first attach is granted and is dropped when the last one ends; with
+  nobody attached a call costs one atomic read. The counts are "since the first attach began" (`since_s`), so compare two observes.
+- **Not counted yet:** streaming commands (their replies are many), and the time before the handler runs or after it answers.
+
 ## 11. Questions for the operator
 
 1. **No per-attach question to the person** (the chip, Stop, caps and audit instead), or a one-click confirm panel the first time

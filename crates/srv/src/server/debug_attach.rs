@@ -36,8 +36,11 @@ const OBSERVE_GAP: Duration = Duration::from_secs(1);
 const WATCH_EVERY: Duration = Duration::from_secs(5);
 /// The levels an attach may ask for in this slice.
 const LEVELS: &[&str] = &["observe"];
-/// The groups an observe may ask for: the page's (frontend/perf/attach.ts) and the processes'.
+/// The groups an observe may ask for: the page's (frontend/perf/attach.ts) and srv's own.
 const PAGE_GROUPS: &[&str] = &["frames", "typing", "census", "ipc", "page"];
+/// srv's own groups: the processes' load (`debug_attach_processes.rs`) and the per-command counters of the reply path
+/// (`backend::rpc::command_stats`, counted from when the first attach began).
+const SRV_GROUPS: &[&str] = &["processes", "commands"];
 const AUDIT_ACTION: &str = "debug_attach";
 /// The longest reason the audit line keeps.
 const REASON_MAX: usize = 200;
@@ -115,6 +118,7 @@ impl Leases {
     fn expire(&mut self, now: Instant) -> Vec<Lease> {
         let (gone, kept): (Vec<Lease>, Vec<Lease>) = std::mem::take(&mut self.list).into_iter().partition(|l| l.expires <= now);
         self.list = kept;
+        self.count_commands();
         gone
     }
 
@@ -140,6 +144,7 @@ impl Leases {
             observes: 0,
         };
         self.list.push(lease.clone());
+        self.count_commands();
         Ok((lease, false))
     }
 
@@ -166,7 +171,13 @@ impl Leases {
     fn end(&mut self, uid: Option<&str>) -> Vec<Lease> {
         let (gone, kept): (Vec<Lease>, Vec<Lease>) = std::mem::take(&mut self.list).into_iter().partition(|l| uid.is_none_or(|u| l.uid == u));
         self.list = kept;
+        self.count_commands();
         gone
+    }
+
+    /// The reply path counts its commands while anyone is attached, and not otherwise (nothing is kept when nobody reads it).
+    fn count_commands(&self) {
+        crate::backend::rpc::command_stats::set_on(!self.list.is_empty());
     }
 
     /// The attach `id`, if it still exists.
@@ -307,7 +318,7 @@ fn lease_json(l: &Lease, existing: bool) -> Value {
         "already_attached": existing,
         "seconds_left": seconds_left(l, Instant::now()),
         "caps": { "max_minutes": MAX_MINUTES, "observe_gap_ms": OBSERVE_GAP.as_millis() as u64 },
-        "groups": PAGE_GROUPS.iter().copied().chain(["processes"]).collect::<Vec<&str>>(),
+        "groups": PAGE_GROUPS.iter().chain(SRV_GROUPS).copied().collect::<Vec<&str>>(),
         "note": "the person sees a chip in the status bar and can end this with Stop; it ends by itself at the cap",
     })
 }
@@ -330,19 +341,20 @@ fn detach(state: &AppState, who: &Who) -> Response {
     Json(json!({ "ok": true, "detached": !ended.is_empty() })).into_response()
 }
 
-/// The groups of a request: those named, or all of them; a name that is not a group is a mistake, not skipped.
-fn groups_asked(body: &Value) -> Result<(Vec<String>, bool), Refusal> {
+/// The groups of a request, split into the page's and srv's own: those named, or all of them; a name that is not a group is a
+/// mistake, not skipped.
+fn groups_asked(body: &Value) -> Result<(Vec<String>, Vec<&'static str>), Refusal> {
     let named: Vec<String> = body.get("groups").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-    if let Some(bad) = named.iter().find(|g| !PAGE_GROUPS.contains(&g.as_str()) && g.as_str() != "processes") {
-        return Err(Refusal::new("not_found", format!("{bad:?} is not a group: use {} or processes", PAGE_GROUPS.join(", "))));
+    if let Some(bad) = named.iter().find(|g| !PAGE_GROUPS.contains(&g.as_str()) && !SRV_GROUPS.contains(&g.as_str())) {
+        return Err(Refusal::new("not_found", format!("{bad:?} is not a group: use {} or {}", PAGE_GROUPS.join(", "), SRV_GROUPS.join(", "))));
     }
-    let processes = named.is_empty() || named.iter().any(|g| g == "processes");
-    let page: Vec<String> = named.into_iter().filter(|g| g != "processes").collect();
-    Ok((page, processes))
+    let srv: Vec<&'static str> = SRV_GROUPS.iter().copied().filter(|g| named.is_empty() || named.iter().any(|n| n == g)).collect();
+    let page: Vec<String> = named.into_iter().filter(|g| !SRV_GROUPS.contains(&g.as_str())).collect();
+    Ok((page, srv))
 }
 
 async fn observe(state: &AppState, who: &Who, body: &Value) -> Response {
-    let (page_groups, with_processes) = match groups_asked(body) {
+    let (page_groups, srv_groups) = match groups_asked(body) {
         Ok(g) => g,
         Err(r) => return r.into_response(),
     };
@@ -363,8 +375,11 @@ async fn observe(state: &AppState, who: &Who, body: &Value) -> Response {
             out["snapshot_error"] = json!(e);
         }
     }
-    if with_processes {
+    if srv_groups.contains(&"processes") {
         out["processes"] = super::debug_attach_processes::sample().await;
+    }
+    if srv_groups.contains(&"commands") {
+        out["commands"] = crate::backend::rpc::command_stats::snapshot().unwrap_or_else(|| json!({ "available": false }));
     }
     Json(out).into_response()
 }
@@ -479,10 +494,11 @@ mod tests {
     }
 
     #[test]
-    fn groups_are_checked_and_split_between_the_page_and_the_processes() {
-        assert_eq!(groups_asked(&json!({})).unwrap(), (vec![], true));
-        assert_eq!(groups_asked(&json!({ "groups": ["frames", "processes"] })).unwrap(), (vec!["frames".to_string()], true));
-        assert_eq!(groups_asked(&json!({ "groups": ["page"] })).unwrap(), (vec!["page".to_string()], false));
+    fn groups_are_checked_and_split_between_the_page_and_srv() {
+        assert_eq!(groups_asked(&json!({})).unwrap(), (vec![], vec!["processes", "commands"]));
+        assert_eq!(groups_asked(&json!({ "groups": ["frames", "processes"] })).unwrap(), (vec!["frames".to_string()], vec!["processes"]));
+        assert_eq!(groups_asked(&json!({ "groups": ["commands", "census"] })).unwrap(), (vec!["census".to_string()], vec!["commands"]));
+        assert_eq!(groups_asked(&json!({ "groups": ["page"] })).unwrap(), (vec!["page".to_string()], vec![]));
         assert_eq!(groups_asked(&json!({ "groups": ["secrets"] })).unwrap_err().error, "not_found");
     }
 
