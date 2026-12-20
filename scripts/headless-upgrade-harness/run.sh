@@ -226,6 +226,7 @@ rehearsal() { # from to from-package release-folder
         rm -f "$REHEARSAL_TAMPER_FLAG"
         if [ "$code" -ne 0 ] && grep -qiE "larger than|size|hash|sha" "$T/tampered.log" && untouched "$from"; then
             pass "a changed file is refused, $from keeps answering and nothing is left half-unpacked"
+            echo "    the refusal: $(grep -iE 'larger than|size|hash|sha' "$T/tampered.log" | head -n 1 | cut -c1-240)"
         else
             fail "a changed file was not refused as one"; cat "$T/tampered.log"; dump_logs
         fi
