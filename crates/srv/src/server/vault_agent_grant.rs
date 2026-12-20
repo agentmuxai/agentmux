@@ -42,7 +42,7 @@ pub(super) struct Entry<'a> {
 /// The person said "Always": keep `uid`'s (called `agent`) grant of `what` on `scope`, and say so in the entry's history.
 pub(super) async fn give(state: &AppState, entry: &Entry<'_>, (uid, agent): (&str, &str), what: &'static str, scope: &str) {
     let (store, id, key, created, updated) = (state.identity_store.clone(), entry.id.to_string(), agent_grants::key(uid, what, scope), entry.created_at, entry.updated_at);
-    let written = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&id, &key, agentmux_common::time::now_ms(), created, updated).is_ok()).await.unwrap_or(false);
+    let written = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&id, &key, agentmux_common::time::now_ms(), created, updated).unwrap_or(0)).await.unwrap_or(0) > 0;
     if !written {
         return;
     }
