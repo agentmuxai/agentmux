@@ -1,6 +1,6 @@
 # Spec: Rehearse the real upgrade to the signed candidate before the release is published
 
-**Status:** draft for review (follows the release skill's step 6a)
+**Status:** active (slice 1, Linux Headless, is built with this spec; slices 2 and 3 follow; follows the release skill's step 6a)
 **Date:** 2026-12-19. Repository: agentmux. Workflow: `release-core.yml`.
 **Related:** `SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md` (the apply and its rollback), `SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md`
 (item 8, the release rehearsal), `SPEC_UPGRADE_FLOOR_IN_SIGNED_MANIFEST_2026_11_20.md`, `scripts/headless-upgrade-harness/`,
