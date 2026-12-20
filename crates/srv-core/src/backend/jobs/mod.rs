@@ -628,7 +628,8 @@ impl RunLedger {
             return;
         }
         let pane = self.pane(block_id);
-        let receiver = [pane.agent_uid.as_str(), registered_uid(block_id).as_deref().unwrap_or("")]
+        let registered = registered_uid(block_id);
+        let receiver = [pane.agent_uid.as_str(), registered.as_deref().unwrap_or("")]
             .into_iter()
             .find(|u| !u.is_empty())
             .unwrap_or("");
