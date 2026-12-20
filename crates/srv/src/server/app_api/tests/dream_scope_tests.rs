@@ -16,8 +16,8 @@ fn settings(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
     pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
 }
 
-#[test]
-fn facts_say_what_is_true_of_the_agent() {
+#[tokio::test]
+async fn facts_say_what_is_true_of_the_agent() {
     let state = crate::server::tests::test_state();
     let def = add(&state, "agent-scope-a", "muse", "container");
     let facts = facts_of(&state, &settings(&[(SETTING_NEVER, json!(["agent-scope-a"]))]), &def);
@@ -28,16 +28,16 @@ fn facts_say_what_is_true_of_the_agent() {
     assert_eq!(facts.host, state.hostname);
 }
 
-#[test]
-fn with_no_groups_every_agent_may_be_dreamed_by_the_schedule() {
+#[tokio::test]
+async fn with_no_groups_every_agent_may_be_dreamed_by_the_schedule() {
     let state = crate::server::tests::test_state();
     let def = add(&state, "agent-scope-b", "claude", "host");
     assert_eq!(place_in(&state, &settings(&[]), &def), Place::Implicit);
     assert_eq!(refusal_in(&state, &settings(&[]), &def), None);
 }
 
-#[test]
-fn an_agent_no_group_includes_is_refused_and_one_a_group_includes_is_not() {
+#[tokio::test]
+async fn an_agent_no_group_includes_is_refused_and_one_a_group_includes_is_not() {
     let state = crate::server::tests::test_state();
     let muse = add(&state, "agent-scope-c", "muse", "host");
     let claude = add(&state, "agent-scope-d", "claude", "host");
@@ -47,8 +47,8 @@ fn an_agent_no_group_includes_is_refused_and_one_a_group_includes_is_not() {
     assert!(refusal_in(&state, &s, &claude).unwrap().contains("no dream group includes"));
 }
 
-#[test]
-fn an_agent_marked_never_is_refused_even_in_a_group() {
+#[tokio::test]
+async fn an_agent_marked_never_is_refused_even_in_a_group() {
     let state = crate::server::tests::test_state();
     let def = add(&state, "agent-scope-e", "claude", "host");
     let s = settings(&[
@@ -58,8 +58,8 @@ fn an_agent_marked_never_is_refused_even_in_a_group() {
     assert!(refusal_in(&state, &s, &def).unwrap().contains("never to dream"));
 }
 
-#[test]
-fn a_groups_setting_that_is_not_usable_leaves_every_agent_dreaming() {
+#[tokio::test]
+async fn a_groups_setting_that_is_not_usable_leaves_every_agent_dreaming() {
     let state = crate::server::tests::test_state();
     let def = add(&state, "agent-scope-f", "claude", "host");
     let s = settings(&[(SETTING_GROUPS, json!([{ "id": "g", "selector": { "include": [] } }]))]);
