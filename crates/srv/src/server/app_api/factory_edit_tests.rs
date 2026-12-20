@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use super::{change, export, retire, undo, BoardRequest, ChangeRequest, UndoRequest};
 use crate::backend::storage::work_board_stages as stages;
+use crate::backend::storage::work_queue::{work_state, WorkItem};
 use crate::server::app_api::factory_setup::{create, ledger, CreateRequest};
 use crate::server::app_api::kanban::Actor;
 use crate::server::tests::test_state;
@@ -144,7 +145,29 @@ async fn an_undo_that_would_remove_a_used_agent_is_refused_with_the_safe_part() 
     let mut rec = state.work_store.factory_record_get(&id).unwrap().unwrap();
     rec.record["created_agents"] = json!([{ "id": "scribe-1", "uid": "" }]);
     state.work_store.factory_record_put(&rec).unwrap();
-    crate::server::work_remote::tasks_enqueue(&state, "tess", json!({ "title": "t", "payload": "do it", "target_agent": "scribe-1" })).await.unwrap();
+    let item = WorkItem {
+        id: "task-for-scribe".into(),
+        title: "t".into(),
+        payload: "do it".into(),
+        kind: String::new(),
+        target_agent: "scribe-1".into(),
+        target_group: String::new(),
+        priority: 0,
+        state: work_state::OPEN.into(),
+        claimed_by: String::new(),
+        target_agent_uid: String::new(),
+        claimed_by_uid: String::new(),
+        claim_expires: None,
+        attempts: 0,
+        max_attempts: 3,
+        created_by: "tess".into(),
+        created_by_uid: String::new(),
+        created_at: now_ms(),
+        updated_at: now_ms(),
+        not_before: None,
+        result: String::new(),
+    };
+    state.work_store.work_queue_enqueue(&item).unwrap();
 
     assert_eq!(super::used_agents(&state, &rec), vec!["scribe-1".to_string()]);
     let err = undo(&state, &tess, undo_req(&slug, &created)).unwrap_err();
