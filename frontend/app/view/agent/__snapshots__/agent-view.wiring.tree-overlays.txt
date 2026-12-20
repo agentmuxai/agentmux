@@ -1,5 +1,5 @@
 <AgentPaneProviders {"agent":"<fn>","block":"<fn>","dormant":"<fn>","loadToolResult":"<fn>"}>
-  <div.agent-view.agent-view--presentation tabindex="-1" style="--agent-pane-zoom: 1;">
+  <div.agent-view.agent-view--presentation data-testid="agent-pane" tabindex="-1" data-agent-name="Korp" data-block-id="blk-12345678" style="--agent-pane-zoom: 1;">
     <PaneLoadingCover {"phase":"<fn>"}>
     <ShutdownOverlay {"agentName":"\"Korp\"","blockId":"\"blk-12345678\""}>
     <AgentTopBand {"blockId":"\"blk-12345678\""}>

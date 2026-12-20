@@ -414,6 +414,9 @@ async function signInTerminalClosed(terminal?: number): Promise<boolean> {
  *  contract. */
 const INAPP_COMPLETION_TIMEOUT_MS = 5 * 60 * 1_000;
 
+/** How long the wait goes on after the login's process is gone, for a credential written after it. */
+const EXIT_GRACE_MS = 20 * 1_000;
+
 /** How long a login that was handed its code is given to finish before it counts as stuck after the code. The
  *  CLI exchanges a code in a second or two; this leaves room for a slow network. */
 const CODE_SETTLE_MS = 20 * 1_000;
@@ -445,7 +448,7 @@ const CODE_SETTLE_MS = 20 * 1_000;
  *  it fully needs Keychain change-detection, tracked as a follow-up.
  *  Child exit is observed via `getCliLoginStatus` (the generation-guarded
  *  host-side active flag + credential-mtime baseline); when the child is
- *  gone but completion isn't confirmed yet, a couple of grace re-checks
+ *  gone but completion isn't confirmed yet, re-checks for EXIT_GRACE_MS
  *  cover the exit-vs-credential-write race before failing fast instead of
  *  burning the full window on a login that already died.
  *
@@ -471,7 +474,7 @@ async function pollForInAppLoginCompletion(
     const pollMs = opts.pollMs ?? 2_000;
     const timeoutMs = opts.timeoutMs ?? INAPP_COMPLETION_TIMEOUT_MS;
     const deadline = performance.now() + timeoutMs;
-    let exitGraceChecksLeft = 2;
+    let goneAt: number | undefined;
 
     if (isCancelled()) return { completed: false, superseded: false };
     let myGeneration: number | undefined;
@@ -542,8 +545,10 @@ async function pollForInAppLoginCompletion(
         }
         if (!childActive) {
             if (authed && (credentialChanged || !initialAuthed)) return { completed: true, superseded: false };
-            // The child is gone and no credential landed: it ended, it did not time out.
-            if (exitGraceChecksLeft-- <= 0) return { completed: false, superseded: false, ended: true };
+            // The child is gone and no credential has landed yet: a CLI can write its file after the process
+            // that ran its login has gone (Muse's did, 10 s later), so the wait goes on for EXIT_GRACE_MS before it ended.
+            goneAt ??= performance.now();
+            if (performance.now() - goneAt >= EXIT_GRACE_MS) return { completed: false, superseded: false, ended: true };
         }
     }
     return { completed: false, superseded: false };

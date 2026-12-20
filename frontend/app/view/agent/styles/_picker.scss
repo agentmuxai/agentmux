@@ -332,11 +332,57 @@
         // its own under the chips, so a chip is never hidden under the ribbon.
         &.agent-card--narrow.agent-card--has-action {
             .agent-card-tags {
-                margin-bottom: var(--space-4);
+                // Room for a ribbon that has wrapped onto a second line.
+                margin-bottom: calc(var(--agent-card-ribbon-room) + var(--space-2));
             }
 
             &.agent-card--has-tags {
-                padding-bottom: calc(var(--space-4) + var(--space-3) + var(--space-4));
+                padding-bottom: calc(var(--space-4) + var(--space-3) + var(--agent-card-ribbon-room));
+            }
+
+            // The corner ribbon wraps at spaces so its words stay inside the card.
+            // Words stay whole. A wide card is not narrow, so it keeps the one-line ribbon.
+            .ui-tag--ribbon {
+                // A flex row does not wrap its label. Block layout does, at spaces.
+                // min-content keeps the longest word, "install", inside the box. A
+                // max-content width was sizing the box to "Click" and letting the
+                // longer word paint past the card.
+                display: block;
+                width: max-content;
+                min-width: min-content;
+                max-width: 100%;
+                white-space: normal;
+                overflow-wrap: normal;
+                hyphens: none;
+                text-align: right;
+            }
+
+            // A card with no chips has nothing under the caption to hold the ribbon down.
+            // A reserved line is too short once the label wraps to three or four lines at
+            // 200%, and the ribbon then covers the title. The ribbon's own height is the room.
+            &:not(.agent-card--has-tags) {
+                padding-bottom: var(--space-4);
+
+                .ui-tag--ribbon {
+                    position: static;
+                    align-self: flex-end;
+                    max-width: 100%;
+                    margin-top: var(--space-2);
+                }
+            }
+
+            // At 168px and 200% the card is about 114px. The longest word fits, but a
+            // max-content box is wider than the card and, held to the right, hangs out
+            // of the left edge. A card with no chips fills its own width instead.
+            @container (max-width: 130px) {
+                &:not(.agent-card--has-tags) .ui-tag--ribbon {
+                    align-self: stretch;
+                    width: 100%;
+                    min-width: 0;
+                    max-width: 100%;
+                    padding-right: var(--space-1);
+                    padding-left: var(--space-1);
+                }
             }
         }
 
