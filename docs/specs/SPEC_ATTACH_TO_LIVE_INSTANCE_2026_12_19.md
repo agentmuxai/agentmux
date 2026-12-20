@@ -1,6 +1,6 @@
 # Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux
 
-**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #0000; the per-command counters and instance-state sizes of 1a, profile (1b) and the probe window (1c) remain.
+**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740; the per-command counters and instance-state sizes of 1a, profile (1b) and the probe window (1c) remain.
 **Date:** 2026-12-19. Repository: agentmux. Owner: Clamk.
 **Related:** `SPEC_CEF_CDP_IN_PROCESS_AND_DEBUG_PORT_OPT_IN_2026_09_25.md` (the in-process CDP transport this builds on),
 `SPEC_AGENT_UI_AUTOMATION_CLICK_SCREENSHOT_2026_08_18.md` (pane scoping), `SPEC_PERFORMANCE_INSTRUMENTATION_AND_OPTIMIZATION.md`,
@@ -254,7 +254,7 @@ probe-pane typing benchmark) is slices 1a to 1c, in three PRs, each worth shippi
 
 ## 10.1 Slice 1a as built
 
-What PR #0000 ships, and where it differs from the sections above:
+What PR #10740 ships, and where it differs from the sections above:
 
 - **Tool and routes.** The `Debug` tool has `attach`, `status`, `observe` and `detach`. srv serves them at `POST /api/v1/debug/:action`
   (`crates/srv/src/server/debug_attach.rs`) for the agent its token names. The chip's own routes, `GET /api/v1/debug-attach/state` and
