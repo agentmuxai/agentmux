@@ -62,6 +62,7 @@ describe("the default widget bar", () => {
             "tower",
             "audit",
             "atlas",
+            "factory",
         ]);
     });
 
@@ -85,7 +86,7 @@ describe("the singleton flag in the default widget config", () => {
 
     it("marks the management panes", () => {
         expect(keys(flagged)).toEqual(
-            ["atlas", "audit", "connectors", "drone", "help", "kanban", "memory", "settings", "swarm", "toolchain", "tower", "vault"].sort()
+            ["atlas", "audit", "connectors", "drone", "factory", "help", "kanban", "memory", "settings", "swarm", "toolchain", "tower", "vault"].sort()
         );
     });
 
