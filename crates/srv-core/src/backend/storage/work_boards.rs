@@ -500,7 +500,13 @@ impl Store {
         let boards = stmt
             .query_map([], |r| Ok(BoardSize { is_default: r.get(0)?, archived: r.get(1)?, open: r.get(2)?, total: r.get(3)? }))?
             .collect::<Result<Vec<_>, _>>()?;
-        let unboarded: i64 = conn.query_row("SELECT COUNT(*) FROM db_work_queue WHERE id NOT IN (SELECT work_id FROM db_work_cards)", [], |r| r.get(0))?;
+        // A task on no board: with no card, or with a card an older build wrote without a board (`board_id` empty or not a board).
+        let unboarded: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_work_queue q
+              WHERE NOT EXISTS (SELECT 1 FROM db_work_cards c JOIN db_boards b ON b.id = c.board_id WHERE c.work_id = q.id)",
+            [],
+            |r| r.get(0),
+        )?;
         Ok(BoardSizes { boards, unboarded })
     }
 
