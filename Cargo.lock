@@ -260,6 +260,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentmux-local-proof"
+version = "0.60.88"
+dependencies = [
+ "getrandom 0.2.17",
+ "hex",
+ "hmac 0.12.1",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "agentmux-mcp"
 version = "0.60.88"
 dependencies = [
@@ -309,6 +320,7 @@ version = "0.60.88"
 dependencies = [
  "agentmux-common",
  "agentmux-lan-firewall",
+ "agentmux-local-proof",
  "agentmux-procstats",
  "agentmux-remote",
  "agentmux-srv-core",
@@ -481,9 +493,11 @@ dependencies = [
 name = "agentmux-tray"
 version = "0.60.88"
 dependencies = [
+ "agentmux-local-proof",
  "ksni",
  "muda",
  "png 0.18.1",
+ "serde_json",
  "tray-icon",
  "windows-sys 0.59.0",
 ]

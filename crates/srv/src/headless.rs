@@ -286,6 +286,12 @@ pub(crate) fn normalize_public_origin(origin: &str) -> Result<String, String> {
     if loopback { Ok(normalized) } else { Err("must be http://127.0.0.1:<port>".into()) }
 }
 
+/// The key file this process generated or was given for its own UI (`None` when the key came only
+/// from the environment): the Headless tray helper is passed this path to prove its local channel.
+pub(crate) fn key_file() -> Option<PathBuf> {
+    KEY_FILE.get().cloned()
+}
+
 /// Does this headless srv serve its own UI, so a browser signs in to it? (`--frontend-dir`.)
 pub fn local_sign_in() -> bool {
     agentmux_common::server_kind::server_kind().is_hostless() && frontend_dir().is_some()

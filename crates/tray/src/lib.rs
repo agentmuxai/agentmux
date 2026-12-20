@@ -11,8 +11,10 @@
 //! turns native clicks into action ids on a channel and wakes on
 //! [`TrayHandle::refresh`] when the host's state changes.
 
+pub mod helper;
 pub mod icons;
 pub mod menu;
+pub mod session;
 
 #[cfg(target_os = "windows")]
 mod windows;

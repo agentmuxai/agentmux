@@ -21,7 +21,7 @@ function fixture() {
     mkdirSync(bin);
     mkdirSync(web);
     mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
-    for (const p of ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap"]) writeFileSync(join(bin, p), "x");
+    for (const p of ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap", "agentmux-tray"]) writeFileSync(join(bin, p), "x");
     writeFileSync(join(web, "index.html"), "<html>");
     writeFileSync(join(app, "Contents", "Info.plist"), "<plist/>");
     writeFileSync(join(app, "Contents", "MacOS", "agentmux-headless"), "stub");
