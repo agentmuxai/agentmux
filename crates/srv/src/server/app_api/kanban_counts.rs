@@ -227,6 +227,11 @@ pub(crate) fn graph_for_board(_board: &Board) -> Value {
     graph_json()
 }
 
+/// The graph of a board read from the store: its factory record's when it has one, else [`graph_for_board`]'s.
+pub(crate) fn graph_of(store: &crate::backend::storage::store::Store, board: &Board) -> Value {
+    crate::backend::factory::graph_for_board(store, &board.id).unwrap_or_else(|| graph_for_board(board))
+}
+
 /// The holder state `agent_json` would carry for `item`: its registration's live state, or gone.
 fn holder_state(regs: &[crate::backend::reactive::types::AgentRegistration], mstore: &crate::backend::storage::store::Store, item: &WorkItem) -> Option<&'static str> {
     let reg = holder_of(regs, item)?;
@@ -263,7 +268,8 @@ async fn stage_counts(state: &AppState, data: &Value) -> Result<Value, String> {
                 })
             })
             .collect();
-        let graph = board.as_ref().map_or_else(graph_json, graph_for_board);
+        // A board with a factory record shows its own graph; every other board keeps the built-in software flow.
+        let graph = board.as_ref().map_or_else(graph_json, |b| graph_of(&work, b));
         let mut gates: Vec<Value> = gate_counts(&tasks).iter().map(|(id, count)| json!({ "id": id, "count": count })).collect();
         // The gates that need marks: tracked once an agent has marked one, counting the tasks at the stage with no counted pass.
         let placed: Vec<(&BoardTask, &'static str)> = tasks

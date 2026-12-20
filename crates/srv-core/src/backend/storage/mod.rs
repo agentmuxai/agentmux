@@ -124,6 +124,7 @@ pub mod work_claims;
 pub mod google_grants;
 pub mod people;
 pub mod work_deps;
+pub mod work_factory;
 pub mod work_factory_gates;
 pub mod work_media;
 pub mod work_card_prs;

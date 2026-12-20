@@ -288,6 +288,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
 | [`SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20`](SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20.md) | SPEC: Dreams on any harness, model and credential, as drones: an Agents node, a Dream template and a Pollination template, recorded per pass | active | 2026-12-20 |  |
+| [`SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20`](SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md) | SPEC: Factories that agents set up and run: a Factory MuxAPI, factory templates, and a first-run offer | active | 2026-12-20 |  |
 | [`SPEC_UNVOUCHED_PIN_CHANGES_REVIEWED_BY_THE_SUPER_AGENT_2026_12_20`](SPEC_UNVOUCHED_PIN_CHANGES_REVIEWED_BY_THE_SUPER_AGENT_2026_12_20.md) | Spec: a pin change nobody vouched for goes to the super agent, with a countdown and a veto for the person | active | 2026-12-20 |  |
 | [`SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19`](SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md) | Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux | active | 2026-12-19 |  |
 | [`SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19`](SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md) | Spec: Factory flow — the whole workflow as a live, read-only graph | active | 2026-12-19 |  |
