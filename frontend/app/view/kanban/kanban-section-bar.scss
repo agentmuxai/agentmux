@@ -21,8 +21,9 @@
     min-width: 0;
     // Never wider than its grid area, for the same reason as the stage strip beside it: a flex
     // column's max-content must not push the board past the pane at 200% zoom in a narrow pane.
+    // (No overflow clipping here: the bar's own links box already wraps and scrolls vertically
+    // inside its 6rem cap — kanban-section-bar.layout.test.ts measures that wrapping by height.)
     max-width: 100%;
-    overflow-x: hidden;
     padding: var(--space-1) 0;
     background: var(--main-bg-color);
     border-bottom: 1px solid var(--border-color);
