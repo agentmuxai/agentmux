@@ -38,7 +38,7 @@ async fn saving_a_drone_seeds_its_trigger_rows_and_updating_without_triggers_kee
     let saved = upsert_drone(&state, drone("nightly", Some(vec![trigger("t1", "morning")]))).unwrap();
     assert_eq!(saved.triggers().len(), 1);
     let store = crate::server::cron::jobs_store(&state).unwrap();
-    let row = store.cron_get("t1").unwrap().flatten().expect("a scheduler row per trigger");
+    let row = store.cron_get("t1").unwrap().expect("a scheduler row per trigger");
     assert_eq!(row.action_kind, "drone");
     assert_eq!(row.action["drone_id"], saved.id);
     assert_eq!(row.name, "morning");

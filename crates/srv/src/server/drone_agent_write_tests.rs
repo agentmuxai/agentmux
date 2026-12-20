@@ -120,7 +120,7 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
     let state = crate::server::tests::test_state();
     let open = |a: &Value| crate::backend::sensitive_requests::registry().get(a["request_id"].as_str().unwrap()).expect("open");
     let by_person = upsert_drone(&state, serde_json::from_value(json!({ "id": "", "name": "Theirs", "created_at": 0, "updated_at": 0, "graph": plain("x") })).unwrap()).unwrap();
-    let rev = revision(&by_person.name, &by_person.description, &by_person.graph);
+    let rev = revision_of(&by_person);
     let me = ("uid-chg-1", "opaz");
     let asked = act(&state, me, "update", &json!({ "drone_id": by_person.id, "expected_revision": rev, "name": "Mine now" })).await.unwrap();
     assert_eq!(asked["asked"], true, "{asked}");
@@ -134,7 +134,7 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
     assert_eq!(state.id_store.version_list(&by_person.id, 1).unwrap()[0].saved_by, "agent:opaz");
     assert!(!state.id_store.access_get(&by_person.id).unwrap().allows("opaz"), "a change the person allowed is not a grant");
     // A change made over another one is not made: the revision the agent read is gone.
-    let rev2 = revision("Mine now", &by_person.description, &by_person.graph);
+    let rev2 = revision_of(&DroneDefinition { name: "Mine now".into(), ..by_person.clone() });
     let stale = act(&state, ("uid-chg-2", "opaz"), "update", &json!({ "drone_id": by_person.id, "expected_revision": rev2, "description": "later" })).await.unwrap();
     let other = state.id_store.drone_get(&by_person.id).unwrap().unwrap();
     upsert_drone(&state, DroneDefinition { name: "Someone else's edit".into(), ..other }).unwrap();
@@ -142,7 +142,7 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
     assert!(err.contains("changed while the request waited"), "{err}");
     assert_eq!(stored(&state, &by_person.id).description, by_person.description, "the stale change was not made");
     // A delete asks too, and removes the drone only when the countdown ends.
-    let rev3 = revision(&stored(&state, &by_person.id).name, &by_person.description, &by_person.graph);
+    let rev3 = revision_of(&stored(&state, &by_person.id));
     let del = act(&state, ("uid-chg-3", "opaz"), "delete", &json!({ "drone_id": by_person.id, "expected_revision": rev3 })).await.unwrap();
     assert_eq!(del["asked"], true, "{del}");
     assert!(state.id_store.drone_get(&by_person.id).unwrap().is_some());
