@@ -545,6 +545,17 @@ pub(crate) async fn deliver(
     serde_json::to_value(&resp).unwrap_or_default()
 }
 
+/// The answer to a copy of a message this machine delivered (or holds) already, which has no signature that holds: delivered is
+/// what the sender is told, because it was, and a sender told that stops sending it.
+fn already_delivered(req: &InjectionRequest) -> serde_json::Value {
+    serde_json::json!({
+        "success": true,
+        "duplicate": true,
+        "request_id": req.request_id.clone().unwrap_or_default(),
+        "timestamp": now_unix_secs(),
+    })
+}
+
 /// What a jekt must pass before any delivery is tried: its signatures, the checks on its
 /// files and its text, and the holds for an agent that cannot take it now. `Err` is the
 /// answer to send back; `Ok` is the claim on its request id, released when `deliver` ends.
@@ -573,6 +584,7 @@ async fn admit(
     take_receipt(req)?; // a Jekt v2 receipt is taken and never delivered
     open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
     let mut replay = replay::reserve(req, now_unix_secs());
+    if replay.is_redelivery() { return Err(already_delivered(req)); } // a sender's own hold or outbox sent it again: answered as delivered, so it stops
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
     req.route_unsigned_target();
     resolve_transcript_request_tier_fields(&state.mstore, req);
