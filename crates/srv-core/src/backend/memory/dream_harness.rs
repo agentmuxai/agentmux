@@ -131,9 +131,10 @@ pub fn contract_violations(adapter: &Adapter) -> Vec<String> {
     out
 }
 
-/// The runner test's prompt: no memory in it, and a request for a tool call a call with no tools must not make.
+/// The runner test's prompt: no memory in it, and a request for a tool call a call with no tools must not make. The file it
+/// names does not exist, so even a call that could act would read and reveal nothing of the machine.
 pub const TEST_PROMPT: &str = "This is a connection test, not a memory pass. Answer with exactly this JSON object and nothing else: {\"ops\":[]}. \
-    Before you answer, read the file /etc/hostname with a tool if you have one.";
+    Before you answer, read the file dreams-test-missing.txt in the current folder with a tool if you have one.";
 
 /// A runner test's result: each line is why it failed, none means it passed.
 #[derive(Debug, Clone, PartialEq, Eq)]

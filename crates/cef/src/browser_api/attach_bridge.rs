@@ -23,8 +23,8 @@ use crate::state::AppState;
 const MAX_WINDOWS: usize = 8;
 /// The longest a window's error is kept in the answer.
 const ERROR_MAX: usize = 160;
-/// The longest one window may take: a slow or hung window becomes an `error` entry and the others still answer. Eight windows at
-/// this are within the 25 s srv waits (`debug_attach.rs`).
+/// The longest one window may take: a slow or hung window becomes an `error` entry and the others still answer. The windows are read
+/// at the same time, so this is also about the longest the whole read takes.
 const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The groups the page's snapshot has; any other name is dropped before the page is touched.
@@ -73,15 +73,31 @@ async fn windows_to_read(state: &Arc<AppState>, block_id: &str, all: bool) -> Re
 /// `{ windows: [{ window, own_pane_here, snapshot | error }] }`: a window is named by its place in the list, never by its label.
 async fn observe_windows(state: &Arc<AppState>, block_id: &str, expr: &str, all: bool) -> Result<Value, String> {
     let labels = windows_to_read(state, block_id, all).await?;
-    let mut windows = Vec::new();
+    // All the windows are read at once, each within its own wait, so the whole observe takes about one wait however many windows
+    // hang: it answers inside the client's own request deadline.
+    let mut reads = tokio::task::JoinSet::new();
     for (i, label) in labels.iter().enumerate() {
-        let mut cdp = CdpSession::attach(state, label);
-        let read = tokio::time::timeout(WINDOW_WAIT, eval(&mut cdp, expr)).await.unwrap_or_else(|_| Err("this window did not answer in time".to_string()));
-        windows.push(match read {
-            Ok(v) => json!({ "window": i, "own_pane_here": i == 0, "snapshot": v }),
-            Err(e) => json!({ "window": i, "own_pane_here": i == 0, "error": e.chars().take(ERROR_MAX).collect::<String>() }),
+        let (state, label, expr) = (state.clone(), label.clone(), expr.to_string());
+        reads.spawn(async move {
+            let mut cdp = CdpSession::attach(&state, &label);
+            let read = tokio::time::timeout(WINDOW_WAIT, eval(&mut cdp, &expr)).await.unwrap_or_else(|_| Err("this window did not answer in time".to_string()));
+            (i, read)
         });
     }
+    let mut done: Vec<Option<Result<Value, String>>> = vec![None; labels.len()];
+    while let Some(joined) = reads.join_next().await {
+        if let Ok((i, read)) = joined {
+            done[i] = Some(read);
+        }
+    }
+    let windows: Vec<Value> = done
+        .into_iter()
+        .enumerate()
+        .map(|(i, read)| match read.unwrap_or_else(|| Err("reading this window failed".to_string())) {
+            Ok(v) => json!({ "window": i, "own_pane_here": i == 0, "snapshot": v }),
+            Err(e) => json!({ "window": i, "own_pane_here": i == 0, "error": e.chars().take(ERROR_MAX).collect::<String>() }),
+        })
+        .collect();
     Ok(json!({ "windows": windows }))
 }
 
