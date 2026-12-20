@@ -341,6 +341,7 @@ pub mod jekt_chain;
 pub mod jekt_chain_open;
 pub mod jekt_dedup;
 pub mod jekt_delivered;
+pub mod jekt_local;
 pub mod jekt_outbox;
 pub mod jekt_receipts;
 pub mod jekt_quotes;
