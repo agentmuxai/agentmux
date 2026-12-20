@@ -238,11 +238,13 @@ export function renderRunReport(report) {
     if (Object.keys(metrics).length === 0) {
         lines.push("| (no metrics recorded) | — | — | n/a |");
     } else {
+        // Escape backslashes before pipes so a cell cannot break the Markdown table.
+        const cell = (text) => String(text).replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
         for (const [name, m] of Object.entries(metrics)) {
             const value = m && typeof m === "object" && "value" in m ? formatValue(m.value) : formatValue(m);
             const threshold = m && typeof m === "object" ? formatValue(m.threshold) : "—";
             const pass = m && typeof m === "object" ? passText(m.pass) : "n/a";
-            lines.push(`| ${name} | ${value.replace(/\|/g, "\\|")} | ${threshold.replace(/\|/g, "\\|")} | ${pass} |`);
+            lines.push(`| ${cell(name)} | ${cell(value)} | ${cell(threshold)} | ${cell(pass)} |`);
         }
     }
     lines.push("");
