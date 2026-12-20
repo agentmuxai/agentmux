@@ -458,18 +458,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Runs a copy of a system program (it pings for 30 s) as `running_copy`, a stand-in for a running AgentMux program.
+    #[cfg(windows)]
+    fn run_stand_in(running_copy: &Path) -> std::process::Child {
+        std::fs::copy(Path::new(&std::env::var("SystemRoot").unwrap()).join("System32").join("PING.EXE"), running_copy).unwrap();
+        std::process::Command::new(&running_copy).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap()
+    }
+
     /// An older srv that agents are still on keeps running after the upgrade: its file is skipped, not removed.
     #[cfg(windows)]
     #[test]
     fn a_file_still_running_is_skipped() {
         let dir = runtime_with(&["agentmux-0.60.28.exe", "agentmux-0.60.20.dll"]);
         let running_copy = dir.join("agentmux-srv-0.60.20-windows.x64.exe");
-        std::fs::copy(Path::new(&std::env::var("SystemRoot").unwrap()).join("System32").join("PING.EXE"), &running_copy).unwrap();
-        let mut child = std::process::Command::new(&running_copy)
-            .args(["-n", "30", "127.0.0.1"])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut child = run_stand_in(&running_copy);
         let done = prune(&dir, "0.60.28", 0);
         let _ = child.kill();
         let _ = child.wait();
@@ -579,8 +581,7 @@ mod tests {
     fn a_folder_with_a_running_program_is_left_whole() {
         let dir = install_with(&[], &["0.60.20", "0.60.28"]);
         let running_copy = dir.join("0.60.20").join("agentmux-0.60.20.exe");
-        std::fs::copy(Path::new(&std::env::var("SystemRoot").unwrap()).join("System32").join("PING.EXE"), &running_copy).unwrap();
-        let mut child = std::process::Command::new(&running_copy).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut child = run_stand_in(&running_copy);
         let done = prune(&dir, "0.60.28", 0);
         let _ = child.kill();
         let _ = child.wait();
