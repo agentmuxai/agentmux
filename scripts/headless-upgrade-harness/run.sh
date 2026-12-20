@@ -186,6 +186,9 @@ built() {
 
 # The pre-publish rehearsal: the previous release's program, unmodified, against the real signed candidate that a server (started by
 # scripts/upgrade-rehearsal/rehearse.sh) answers for as GitHub. Each case starts from a clean install of the previous release.
+# The waits below add up, in the worst case (every case failing at its limit), to about 34 minutes with the server starts and result waits; the
+# jobs that run this have a 45-minute limit, so a failing run ends here with its case table and not at the job's limit. A healthy run takes
+# about 6 minutes, 5 of them case 3, whose wait is longer than the helper's grace period (about 5 minutes) before it rolls back.
 rehearsal() { # from to from-package release-folder
     local from="$1" to="$2" prev="$3" rel="$4"
     local pkg="agentmux-headless-$to-linux-x64.tar.gz"
@@ -206,7 +209,7 @@ rehearsal() { # from to from-package release-folder
     if clean_install; then
         pass "the previous release's Headless runs as $from"
         ag update --check 2>&1 | tee "$T/check.log" | grep -q "$from -> $to" && pass "update --check finds $to as the latest release" || { fail "update --check did not find $to"; cat "$T/check.log"; }
-        upd 900 --version "$to" >"$T/update.log" 2>&1
+        upd 300 --version "$to" >"$T/update.log" 2>&1
         local code=$?
         cat "$T/update.log"
         [ "$code" -eq 0 ] && pass "update --yes ended well" || { fail "update --yes exited $code"; dump_logs; }
@@ -222,7 +225,7 @@ rehearsal() { # from to from-package release-folder
     echo "-- case 2: a changed file is refused"
     if clean_install; then
         touch "$REHEARSAL_TAMPER_FLAG"
-        upd 600 --version "$to" >"$T/tampered.log" 2>&1; local code=$?
+        upd 120 --version "$to" >"$T/tampered.log" 2>&1; local code=$?
         rm -f "$REHEARSAL_TAMPER_FLAG"
         if [ "$code" -ne 0 ] && grep -qiE "larger than|size|hash|sha" "$T/tampered.log" && untouched "$from"; then
             pass "a changed file is refused, $from keeps answering and nothing is left half-unpacked"
@@ -239,9 +242,9 @@ rehearsal() { # from to from-package release-folder
         rm -rf "$T/hang" && mkdir -p "$T/hang" && tar -xzf "$rel/$pkg" -C "$T/hang" || { fail "unpack the candidate's package"; return; }
         mv "$T/hang"/agentmux-headless-* "$B/$to" || { fail "stage the candidate"; return; }
         printf '#!/bin/sh\nexec /bin/sleep 100000\n' >"$B/$to/bin/agentmux-srv" && chmod +x "$B/$to/bin/agentmux-srv"
-        upd 1500 --version "$to" >"$T/hang.log" 2>&1
+        upd 600 --version "$to" >"$T/hang.log" 2>&1
         cat "$T/hang.log"
-        wait_version "$from" 900 && current_is "$from" && wait_result rolled_back && pass "a candidate whose server never answers is rolled back to $from" || { fail "no rollback to $from"; cat "$B/upgrade/helper.log" 2>/dev/null; }
+        wait_version "$from" 420 && current_is "$from" && wait_result rolled_back && pass "a candidate whose server never answers is rolled back to $from" || { fail "no rollback to $from"; cat "$B/upgrade/helper.log" 2>/dev/null; }
     fi
 }
 
