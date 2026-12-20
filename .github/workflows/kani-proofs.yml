@@ -1,11 +1,15 @@
+# owner: platform (AgentY's seat)
 name: Kani proofs
 
 # Machine-checked proofs (Kani) for how a Jekt's trust, tier and stop are decided: crates/srv-core/src/backend/reactive/trust_proofs.rs.
-# Opt-in: it runs by hand (Actions > Kani proofs > Run workflow) and on a pull request that touches the code the proofs read.
+# Opt-in: it runs by hand (Actions > Kani proofs > Run workflow), on a pull request that touches the code the proofs read, and
+# once a week on main (which also saves the build cache the pull request runs restore).
 # Not a required check. Linux only: Kani does not run on Windows.
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
   pull_request:
     paths:
       - "crates/srv-core/src/backend/reactive/trust_proofs.rs"
@@ -60,7 +64,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.event_name == 'workflow_dispatch' }}
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Install Kani
         run: |
           cargo install --locked kani-verifier --version "$KANI_VERSION"
