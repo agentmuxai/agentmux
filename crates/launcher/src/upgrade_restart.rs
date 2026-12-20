@@ -675,7 +675,7 @@ $rootVersion = '';
 # Windows PowerShell hands back nothing from such a program when its error stream is redirected (`2>$null`), so the check failed
 # on a good install. Reading the file starts nothing.
 try { $rootVersion = 'AgentMux ' + (Get-Item -LiteralPath @RESTART@).VersionInfo.FileVersion } catch { }
-$rootOk = ($rootVersion -eq 'AgentMux @VERSION@') -or $rootVersion.StartsWith('AgentMux @VERSION@ ');
+$rootOk = ($rootVersion -eq 'AgentMux @VERSION@') -or ($rootVersion -eq 'AgentMux @VERSION@.0') -or $rootVersion.StartsWith('AgentMux @VERSION@ ');
 $ok = ($exitCode -eq 0 -and $newHostOk -and $frontendOk -and $rootOk);
 $starting = 'none';
 if ($ok) { $starting = 'new' } elseif ($oldFrontendOk) { $starting = 'old' }
@@ -1084,7 +1084,7 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
             .find(&format!("$rootVersion = 'AgentMux ' + (Get-Item -LiteralPath {restart}).VersionInfo.FileVersion"))
             .expect(&script);
         let root_ok = script
-            .find(&format!("$rootOk = ($rootVersion -eq 'AgentMux 0.59.27') -or $rootVersion.StartsWith('AgentMux 0.59.27 ')"))
+            .find(&format!("$rootOk = ($rootVersion -eq 'AgentMux 0.59.27') -or ($rootVersion -eq 'AgentMux 0.59.27.0') -or $rootVersion.StartsWith('AgentMux 0.59.27 ')"))
             .expect(&script);
         let verify = script.find("$ok = ($exitCode -eq 0 -and $newHostOk -and $frontendOk -and $rootOk)").expect(&script);
         // The old app is restarted on its own frontend (its version folder, or the flat one), never on the new version's.
