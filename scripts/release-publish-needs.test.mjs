@@ -68,3 +68,66 @@ describe("release-core.yml: what a release waits for", () => {
         expect(publish).not.toContain("PACKAGE_RESULT");
     });
 });
+
+// The pre-publish upgrade rehearsal (docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md): a release is published only after the
+// previous release's program has upgraded itself to the very files that are uploaded.
+describe("release-core.yml: the upgrade rehearsal before publish", () => {
+    const rehearsal = jobBlock("upgrade-rehearsal");
+    const publish = jobBlock("publish");
+    const needsOf = (block) => block.match(/^    needs: \[([^\]]*)\]/m)?.[1].split(",").map((n) => n.trim()) ?? [];
+
+    it("waits for a successful sign-release, and publish waits for it", () => {
+        expect(needsOf(rehearsal)).toEqual(expect.arrayContaining(["gate", "build-macos", "sign-release"]));
+        expect(rehearsal).toMatch(/^    if: .*needs\.sign-release\.result == 'success'/m);
+        expect(needsOf(publish)).toContain("upgrade-rehearsal");
+    });
+
+    it("lets publish through only on its success, or skipped together with sign-release, and no other way", () => {
+        expect(condition(publish)).toContain("(needs.upgrade-rehearsal.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal.result == 'skipped'))");
+        expect(condition(publish)).not.toMatch(/upgrade-rehearsal\.result\)?\s*\)/);
+    });
+
+    it("cannot reach the signing role or anything else: read-only, no environment, no token, no secret, and not a need of sign-release", () => {
+        const perms = rehearsal.match(/^    permissions:\n((?:      .*\n)+)/m)?.[1].trim().split("\n").map((l) => l.trim());
+        expect(perms).toEqual(["contents: read"]);
+        expect(rehearsal).not.toMatch(/^    environment:/m);
+        expect(rehearsal).not.toContain("id-token");
+        expect(rehearsal).not.toContain("secrets.");
+        expect(needsOf(jobBlock("sign-release"))).not.toContain("upgrade-rehearsal");
+        expect(rehearsal).toMatch(/^    runs-on: ubuntu-latest$/m);
+        expect(rehearsal).toMatch(/^    timeout-minutes: 30$/m);
+    });
+
+    it("collects the candidate the way publish does and hands the digests of those files to publish", () => {
+        for (const step of ["release-artifacts", "scripts/release-flatten.sh release-artifacts dist-flat", "MACOS_DMG_SHA256: ${{ needs.build-macos.outputs.dmg-sha256 }}", "release-manifest.mjs verify --dir release-manifest", "--files dist-flat", "cp release-manifest/* dist-flat/"]) {
+            expect(rehearsal, `the rehearsal does: ${step}`).toContain(step);
+            expect(publish, `publish does: ${step}`).toContain(step);
+        }
+        expect(rehearsal).toContain("node scripts/release-digests.mjs dist-flat");
+        expect(rehearsal).toMatch(/^      digests: \$\{\{ steps\.digests\.outputs\.digests \}\}$/m);
+    });
+
+    it("has publish compare those digests with the very dist-flat it uploads from, after its own flatten and before it creates the release", () => {
+        const at = (s) => publish.indexOf(s);
+        const [flatten, check, compare, create] = [at("scripts/release-flatten.sh release-artifacts dist-flat"), at("name: Check the files that are published"), at("name: Check the files are the ones that were rehearsed"), at("name: Create GitHub Release")];
+        expect(flatten).toBeGreaterThan(-1);
+        expect(check).toBeGreaterThan(flatten);
+        expect(compare).toBeGreaterThan(check);
+        expect(create).toBeGreaterThan(compare);
+        const step = publish.slice(compare, create);
+        expect(step).toContain("REHEARSED: ${{ needs.upgrade-rehearsal.outputs.digests }}");
+        expect(step).toContain("node scripts/release-digests.mjs dist-flat --expect");
+        expect(step).toContain("needs.sign-release.result == 'success'");
+        // An empty list is a stop, never a pass.
+        expect(step).toMatch(/\[ -n "\$REHEARSED" \] \|\| \{[^}]*exit 1/);
+        // Publish makes no second collection for the comparison.
+        expect(publish.match(/release-flatten\.sh/g)).toHaveLength(1);
+    });
+
+    it("reads the skip switch from the repository's variables only, never from an input of the workflow", () => {
+        expect(source).not.toMatch(/^\s*inputs:/m);
+        expect(rehearsal).toContain("UPGRADE_REHEARSAL_SKIP: ${{ vars.UPGRADE_REHEARSAL_SKIP }}");
+        expect(source.match(/UPGRADE_REHEARSAL_SKIP/g).length).toBeGreaterThan(0);
+        expect(publish).not.toContain("UPGRADE_REHEARSAL_SKIP");
+    });
+});
