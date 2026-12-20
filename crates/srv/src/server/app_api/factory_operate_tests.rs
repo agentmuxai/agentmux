@@ -416,6 +416,42 @@ fn a_hand_in_ends_the_hold() {
 }
 
 #[test]
+fn advance_waits_for_earlier_work_and_for_its_start_time() {
+    let (s, _d) = store();
+    add(&s, "spec", "spec");
+    add(&s, "job", "build");
+    assert!(s.work_deps_set("job", &["spec".into()]).unwrap().is_none());
+    let early = advance(&s, "job").unwrap_err();
+    assert!(early.contains("starts after") && early.contains("task spec"), "{early}");
+    assert_eq!(s.work_queue_get("job").unwrap().unwrap().state, work_state::OPEN);
+    finish(&s, "spec");
+    let started = advance(&s, "job").unwrap();
+    assert_eq!(started["to"], "progress");
+
+    add(&s, "later", "build");
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET not_before = ?1 WHERE id = 'later'", rusqlite::params![NOW + 1]).unwrap();
+    let soon = advance(&s, "later").unwrap_err();
+    assert!(soon.contains("start time"), "{soon}");
+    assert_eq!(s.work_queue_get("later").unwrap().unwrap().state, work_state::OPEN);
+}
+
+#[test]
+fn advance_asks_for_media_before_a_ui_task_is_handed_in() {
+    let (s, _d) = store();
+    add(&s, "job", "build");
+    advance(&s, "job").unwrap();
+    let attempt = s.work_queue_get("job").unwrap().unwrap().attempts;
+    s.work_card_edit("job", None, Some(true), None, None, NOW).unwrap();
+    s.work_ui_set("job", Some(true), None, attempt, NOW).unwrap();
+    let refused = advance(&s, "job").unwrap_err();
+    assert!(refused.contains("handed in with media"), "{refused}");
+    assert_eq!(s.work_queue_get("job").unwrap().unwrap().state, work_state::CLAIMED);
+    s.work_ui_set("job", None, Some("no screen here"), attempt, NOW).unwrap();
+    let handed = advance(&s, "job").unwrap();
+    assert_eq!(handed["to"], "review");
+}
+
+#[test]
 fn assign_next_says_why_when_the_aimed_agent_is_not_free() {
     let (s, _d) = store();
     let b = board(&s);

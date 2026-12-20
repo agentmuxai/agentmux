@@ -165,6 +165,17 @@ fn landing(task: &BoardTask) -> &'static str {
     }
 }
 
+/// A waiting task stays waiting while earlier work is unfinished, or its start time has not come.
+fn refuse_ready(task: &BoardTask, now: i64) -> Result<(), String> {
+    if let Some(after) = task.card.after.iter().find(|a| a.state != work_state::DONE && a.state != work_state::CANCELLED) {
+        return Err(format!("REFUSED: it starts after {} \"{}\", which is {}", after.label(), after.title, after.state));
+    }
+    if task.item.not_before.is_some_and(|t| t > now) {
+        return Err("REFUSED: its start time hasn't come".into());
+    }
+    Ok(())
+}
+
 fn no_move(task: &BoardTask) -> String {
     if stage_of(task) == "review" && task.item.state == work_state::CLAIMED {
         "REFUSED: advance does not merge a pull request".into()
@@ -368,10 +379,14 @@ fn perform(store: &Store, task: &BoardTask, who: (&str, &str), groups: &[String]
     match landing(task) {
         "research" | "progress" if waiting => {
             refuse_aim(task, who, groups)?;
+            refuse_ready(task, now)?;
             let row = store.work_start_for(id, who.1, who.0, now, LEASE_MS).map_err(store_err)?.ok_or("REFUSED: the task is no longer waiting")?;
             Ok((before, row.state))
         }
         "review" => {
+            if let Some(why) = super::super::work_media::submit_refusal(store, id, task.item.attempts) {
+                return Err(format!("REFUSED: {why}"));
+            }
             store.work_submit(id, who.1, who.0, task.item.attempts, "", now).map_err(store_err)?.ok_or("REFUSED: only the holder can hand this task in")?;
             let row = store.work_queue_get(id).map_err(store_err)?.ok_or_else(|| "factory: task missing".to_string())?;
             Ok((before, row.state))
