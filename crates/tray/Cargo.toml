@@ -41,3 +41,5 @@ windows-sys = { version = "0.59", features = [
 # StatusNotifierItem over the session D-Bus with no toolkit main loop.
 ksni = { version = "0.3", features = ["blocking"] }
 png = "0.18"
+# Pure-X11 legacy XEmbed tray fallback (SPEC_HEADLESS_TRAY_2026_12_19.md §1.1).
+x11rb = "0.13"

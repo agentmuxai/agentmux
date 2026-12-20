@@ -14,13 +14,13 @@ pub mod host;
 pub mod menu;
 pub mod state;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::path::Path;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::sync::Arc;
 
 use self::args::HelperArgs;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use self::auth::Auth;
 
 /// Run the helper. Exits 0 quietly when there is no desktop session, no container, etc.; any tray
@@ -31,17 +31,43 @@ pub fn run(args: HelperArgs) -> i32 {
     }
     #[cfg(target_os = "windows")]
     {
-        run_windows(args)
+        run_platform(args)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        // The macOS menu bar and Linux StatusNotifier wiring land in the next slice of the spec.
+        run_macos(args)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        run_platform(args)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
         let _ = args;
         0
     }
 }
 
-#[cfg(target_os = "windows")]
+/// The macOS menu bar lives on the AppKit main thread: prepare the accessory app there, pump it for
+/// the process lifetime, and run the connecting/tray/action work on a worker that exits the process
+/// when the tray ends (`SPEC_HEADLESS_TRAY_2026_12_19.md` §4.1, §4.2).
+#[cfg(target_os = "macos")]
+fn run_macos(args: HelperArgs) -> i32 {
+    crate::macos::prepare_accessory_app(|| {});
+    let spawned = std::thread::Builder::new()
+        .name("agentmux-tray-main".into())
+        .spawn(move || {
+            let code = run_platform(args);
+            std::process::exit(code);
+        });
+    if let Err(e) = spawned {
+        eprintln!("agentmux-tray: could not start the helper worker: {e}");
+        return 0;
+    }
+    crate::macos::pump_forever();
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn read_key_file(path: &Path) -> Result<String, String> {
     let key = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?.trim().to_string();
     if key.is_empty() {
@@ -50,8 +76,9 @@ fn read_key_file(path: &Path) -> Result<String, String> {
     Ok(key)
 }
 
-#[cfg(target_os = "windows")]
-fn run_windows(args: HelperArgs) -> i32 {
+/// Connect to the server, start the platform tray, run its threads, and wait for exit.
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn run_platform(args: HelperArgs) -> i32 {
     let key = match read_key_file(&args.key_file) {
         Ok(key) => key,
         Err(e) => {

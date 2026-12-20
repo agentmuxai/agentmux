@@ -42,6 +42,25 @@ fn channel() -> String {
     std::env::var("AGENTMUX_CHANNEL").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| "headless".to_string())
 }
 
+/// Whether this server was started by the Linux login service: the systemd user unit from
+/// `agentmux setup --service` sets `INVOCATION_ID` on the process it starts
+/// (`SPEC_HEADLESS_TRAY_2026_12_19.md` §1, §5). The tray helper then retries while the desktop's
+/// StatusNotifier host comes up; a server started any other way does not wait.
+pub fn login_start_from(invocation_id: Option<&std::ffi::OsStr>, linux: bool) -> bool {
+    linux && invocation_id.is_some_and(|v| !v.is_empty())
+}
+
+fn login_start() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        login_start_from(std::env::var_os("INVOCATION_ID").as_deref(), true)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 fn helper_args(port: u16, key_file: &Path, channel: &str, home: &Path, version: &str, login_start: bool) -> Vec<String> {
     let mut args = vec![
         "--port".to_string(),
@@ -67,7 +86,9 @@ fn spawn_helper(srv_exe: &Path, args: &[String]) -> Result<Child, String> {
         return Err(format!("{} is not beside this server", helper.display()));
     }
     let mut cmd = Command::new(&helper);
-    cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    // stderr is inherited so the helper's one-line notices (no session, no tray host, a failed
+    // icon) land in the Headless log instead of vanishing.
+    cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit());
     crate::backend::pane_env::sanitize_external_std_command(&mut cmd);
     #[cfg(target_os = "windows")]
     {
@@ -87,7 +108,7 @@ pub fn start_headless(port: u16, config: &Config, version: &str) {
         return;
     }
     let (Some(srv_exe), Some(key_file)) = (srv_exe, key_file) else { return };
-    let args = helper_args(port, &key_file, &channel(), &config.data_home, version, false);
+    let args = helper_args(port, &key_file, &channel(), &config.data_home, version, login_start());
     match spawn_helper(&srv_exe, &args) {
         Ok(child) => {
             *HELPER.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
@@ -131,5 +152,13 @@ mod tests {
             args,
             vec!["--port", "7380", "--key-file", "/d/key", "--channel", "dev", "--home", "/d", "--version", "0.60.88", "--login-start"]
         );
+    }
+
+    #[test]
+    fn only_a_linux_service_start_passes_login_start() {
+        assert!(login_start_from(Some(std::ffi::OsStr::new("7c1f")), true));
+        assert!(!login_start_from(None, true), "no systemd invocation id");
+        assert!(!login_start_from(Some(std::ffi::OsStr::new("")), true), "an empty id");
+        assert!(!login_start_from(Some(std::ffi::OsStr::new("7c1f")), false), "only Linux retries a login host");
     }
 }

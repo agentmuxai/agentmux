@@ -303,3 +303,14 @@ fn vertexs_resource_exhausted_is_a_rate_limit_a_retry_can_clear() {
         assert_eq!((f.code, f.retryable), (FailureClass::RateLimited, true), "{text}");
     }
 }
+
+#[test]
+fn a_subscription_quota_that_says_429_and_rate_limit_error_is_the_plans_limit_not_a_throttle() {
+    // Muse Code's refusal of an account past its plan's window: the status and the error type read like a throttle.
+    let text = "API error 429 [request_id=r1]: Subscription quota exhausted. Your usage window resets at 2026-12-21T00:00:00Z. (rate_limit_error)";
+    let f = classify(None, None, text, None);
+    assert_eq!(f.code, FailureClass::UsageLimit);
+    assert!(!f.retryable);
+    // A real throttle on the same status is still transient.
+    assert_eq!(class_of("API error 429: Too Many Requests (rate_limit_error)"), FailureClass::RateLimited);
+}

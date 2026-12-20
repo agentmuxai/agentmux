@@ -22,6 +22,8 @@ mod windows;
 pub mod macos;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_xembed;
 
 use std::sync::mpsc;
 use std::sync::Arc;

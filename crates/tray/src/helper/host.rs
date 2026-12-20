@@ -35,6 +35,10 @@ impl TrayHost for HeadlessHost {
         OPEN_BROWSER.to_string()
     }
 
+    fn login_start(&self) -> bool {
+        self.shared.args.login_start
+    }
+
     fn log(&self, message: &str) {
         eprintln!("agentmux-tray: {message}");
     }
