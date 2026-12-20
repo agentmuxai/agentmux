@@ -43,7 +43,6 @@ export function FactoryTemplateOptions(props: { templates: FactoryTemplateOption
             <For each={props.templates}>
                 {(template) => (
                     <Button
-                        density="compact"
                         tone="quiet"
                         class={`factory-template-option${props.pickedId === template.id ? " factory-template-option--picked" : ""}`}
                         pressed={props.pickedId === template.id}
@@ -184,7 +183,8 @@ export function FactoryLedgerList(props: { data: FactoryLedgerData | null; onUnd
                             <li class="factory-ledger__entry">
                                 <span class="factory-ledger__summary">{change.summary}</span>
                                 <span class="factory-ledger__who">
-                                    {change.actor_kind === "person" ? t("factory.ledgerYou") : change.actor} · {new Date(change.at).toLocaleString()}
+                                    {/* The server records the person's own console clicks with actor kind "operator" (and an empty actor name). */}
+                                    {change.actor_kind === "person" || change.actor_kind === "operator" ? t("factory.ledgerYou") : change.actor} · {new Date(change.at).toLocaleString()}
                                     <Show when={change.undone}>
                                         <span class="factory-ledger__undone"> · {t("factory.ledgerUndone")}</span>
                                     </Show>

@@ -47,7 +47,8 @@ function ledger(overrides: Partial<FactoryLedgerData> = {}): FactoryLedgerData {
         factory: { template: "software", version: 1, rev: 1 },
         changes: [
             { id: "c2", actor: "deke", actor_kind: "agent", at: 1_700_000_000_000, kind: "change", summary: "Renamed Building", undone: false, undoable: true },
-            { id: "c1", actor: "person", actor_kind: "person", at: 1_699_000_000_000, kind: "create", summary: "Made by you: board, 2 stages", undone: true, undoable: false },
+            // The server's own record of a console click: kind "operator", empty actor name.
+            { id: "c1", actor: "", actor_kind: "operator", at: 1_699_000_000_000, kind: "create", summary: "Made by you: board, 2 stages", undone: true, undoable: false },
         ],
         ...overrides,
     } as FactoryLedgerData;

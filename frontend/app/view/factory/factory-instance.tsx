@@ -234,6 +234,11 @@ export function FactoryDetail(props: {
     );
 }
 
+/** The boards the pane offers: archived ones (a factory creation undone archives its board) are left out. */
+function liveBoards(boards: KanbanBoardInfo[] | undefined): KanbanBoardInfo[] {
+    return (boards ?? []).filter((b) => !b.archived);
+}
+
 /** The board list and its default, fetched once on mount. */
 function useFactoryBoards(
     setBoards: (boards: KanbanBoardInfo[]) => void,
@@ -243,8 +248,9 @@ function useFactoryBoards(
         void Promise.resolve()
             .then(() => RpcApi.KanbanListCommand(TabRpcClient, {}))
             .then((board) => {
-                setBoards(board.boards ?? []);
-                setSlug((s) => s ?? board.default_board ?? board.boards?.find((b) => b.default)?.slug ?? null);
+                const live = liveBoards(board.boards);
+                setBoards(live);
+                setSlug((s) => s ?? board.default_board ?? live.find((b) => b.default)?.slug ?? live[0]?.slug ?? null);
             })
             .catch(() => undefined);
     });
@@ -421,7 +427,7 @@ function useFactoryActions(deps: {
         Promise.resolve()
             .then(() => RpcApi.KanbanListCommand(TabRpcClient, {}))
             .then((board) => {
-                deps.setBoards(board.boards ?? []);
+                deps.setBoards(liveBoards(board.boards));
                 return board;
             })
             .catch(() => null);
@@ -475,7 +481,12 @@ function useFactoryActions(deps: {
                     return undefined;
                 }
                 return refreshBoards().then((list) => {
-                    const next = list?.default_board ?? list?.boards?.find((b) => b.default)?.slug ?? list?.boards?.[0]?.slug ?? null;
+                    const live = liveBoards(list?.boards);
+                    const next =
+                        (list?.default_board && live.some((b) => b.slug === list.default_board) ? list.default_board : undefined) ??
+                        live.find((b) => b.default)?.slug ??
+                        live[0]?.slug ??
+                        null;
                     deps.setLedger(null);
                     deps.setSlug(next);
                     if (next) void deps.ctx.setMeta({ "factory:board": next });
