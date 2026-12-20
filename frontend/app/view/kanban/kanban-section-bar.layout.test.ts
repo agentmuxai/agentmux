@@ -29,13 +29,13 @@ body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}.pane{margin
 
 const NAMES = ["Needs you", "Backlog", "In Research", "Spec'd", "In progress", "Review", "Merged", "Released"];
 
-/** A narrow list `width` px wide: the bar, then eight sections each tall enough to scroll the list. */
-function pane(id: string, width: number, zoom: number): string {
-    const links = NAMES.map(
+/** A narrow list `width` px wide: the bar, then one section per name, each tall enough to scroll the list. */
+function pane(id: string, width: number, zoom: number, names: string[] = NAMES): string {
+    const links = names.map(
         (n, i) =>
             `<a class="kanban-section-bar__link" href="#s${i}"><span class="kanban-section-bar__name">${n}</span><span class="kanban-section-bar__count">${i + 3}</span></a>`
     ).join("");
-    const sections = NAMES.map(
+    const sections = names.map(
         (n, i) =>
             `<section class="kanban-column" data-stage-id="s${i}"><div class="kanban-column__head"><span class="kanban-column__label"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i>${n}</span><span class="kanban-column__count">${i + 3}</span></div>` +
             `<div class="kanban-column__list"><div style="height:140px">cards</div></div></section>`
@@ -121,7 +121,15 @@ for (const c of document.querySelectorAll('.kanban-container')) {
     const over = textPastOf(el);
     if (over > textPast) { textPast = over; textPastWhat = el.className + ' ' + el.textContent.trim(); }
   }
-  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), buttonPast: past(button), broken, maxLabelLines, buttonLines, buttonOverlap, buttonSpill, textPast, textPastWhat };
+  const linksEl = c.querySelector('.kanban-section-bar__links');
+  const linksSideways = linksEl.scrollWidth - linksEl.clientWidth;
+  const namePastChip = Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map((n) => {
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const edge = n.closest('.kanban-section-bar__link').getBoundingClientRect().right;
+    return Math.max(0, ...[...range.getClientRects()].map((r) => r.right - edge));
+  }));
+  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), namePastChip, linksSideways, buttonPast: past(button), broken, maxLabelLines, buttonLines, buttonOverlap, buttonSpill, textPast, textPastWhat };
   board.scrollTop = 400;
   const boardRect = board.getBoundingClientRect(), barRect = bar.getBoundingClientRect();
   const barAfter = bar.getBoundingClientRect();
@@ -149,6 +157,8 @@ interface Measured {
     labelCut: number;
     namePast: number;
     labelPast: number;
+    namePastChip: number;
+    linksSideways: number;
     buttonPast: number;
     broken: string[];
     maxLabelLines: number;
@@ -167,7 +177,11 @@ let measured: Record<string, Measured> = {};
 
 beforeAll(async () => {
     if (!BROWSER) return;
-    const html = [...CASES, ...NARROW].map(([w, z]) => pane(`w${w}z${z}`, w, z)).join("");
+    const longName = [...NAMES, "AwaitingImplementation"];
+    const html = [
+        ...[...CASES, ...NARROW].map(([w, z]) => pane(`w${w}z${z}`, w, z)),
+        ...NARROW.map(([w, z]) => pane(`long${w}z${z}`, w, z, longName)),
+    ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
@@ -218,6 +232,21 @@ describe.skipIf(!BROWSER)("Kanban section bar", () => {
             expect(m.buttonLines, `Collapse all lines at ${w}px, zoom ${z}`).toBeLessThanOrEqual(2);
             expect(m.buttonOverlap, `Collapse all over the next section at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
             expect(m.buttonSpill, `Collapse all text outside its box at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+        }
+    });
+
+    it("breaks a long unbroken stage name inside the chip and the column", () => {
+        for (const [w, z] of NARROW) {
+            const m = measured[`long${w}z${z}`];
+            const ordinary = m.broken.filter((part) => !part.includes("AwaitingImplementation"));
+            expect(m.sideways, `list sideways at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+            expect(m.linksSideways, `section bar sideways at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+            expect(m.namePastChip, `name past its chip at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+            expect(m.textPast, `text past the pane at ${w}px, zoom ${z} (${m.textPastWhat})`).toBeLessThanOrEqual(1);
+            expect(ordinary, `short names split mid-word at ${w}px, zoom ${z}`).toEqual([]);
+            if (w === 168 && z === 2) {
+                expect(m.broken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
+            }
         }
     });
 });
