@@ -306,7 +306,6 @@ impl WsConn {
 
     /// Keepalive: a drop report if one is due, then a ping carrying the server time.
     async fn on_ping_tick(&mut self) -> bool {
-        self.note_session_use();
         if self.report_drops().await {
             return true;
         }
