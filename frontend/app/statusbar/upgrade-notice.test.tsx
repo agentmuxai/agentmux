@@ -7,13 +7,14 @@
  * a modal.
  */
 
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const updateStatus = vi.fn();
+const updateCheck = vi.fn();
 const appUpdateAction = vi.fn();
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { AppUpdateStatusCommand: (...a: unknown[]) => updateStatus(...a), AppUpdateCheckCommand: vi.fn() },
+    RpcApi: { AppUpdateStatusCommand: (...a: unknown[]) => updateStatus(...a), AppUpdateCheckCommand: (...a: unknown[]) => updateCheck(...a) },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/util/app-api", () => ({
@@ -74,6 +75,7 @@ const NOT_UPDATED = {
 
 beforeEach(() => {
     updateStatus.mockReset();
+    updateCheck.mockReset().mockResolvedValue(AVAILABLE);
     appUpdateAction.mockReset().mockResolvedValue(AVAILABLE);
     openLink.mockReset();
     acceptAppUpdate({ state: "unknown", current: "0.60.88", checked_ms: 0, install: "unknown", can_download: false });
@@ -93,8 +95,9 @@ describe("the notice of an upgrade that did not finish", () => {
         expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
         // Try again offers the same update again, through the host; the click installs nothing by itself.
         fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-        await Promise.resolve();
-        expect(appUpdateAction).toHaveBeenCalledWith("download", undefined);
+        await waitFor(() => expect(appUpdateAction).toHaveBeenCalledWith("download", undefined));
+        // The release is looked up afresh first.
+        expect(updateCheck).toHaveBeenCalled();
         expect(appUpdateAction).not.toHaveBeenCalledWith("restart", expect.anything());
     });
 
@@ -136,6 +139,15 @@ describe("the notice of an upgrade that did not finish", () => {
         expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Download the installer" }));
         expect(openLink).toHaveBeenCalledWith("https://agentmux.ai/downloads#windows");
+        expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    });
+
+    it("keeps the chip, reading Update failed, when no release is on offer", async () => {
+        updateStatus.mockResolvedValue({ state: "up-to-date", current: "0.60.88", latest: "0.60.88", checked_ms: 1, install: "windows-setup", can_download: false, upgrade_notice: NOT_UPDATED });
+        render(() => <UpdateStatus />);
+        fireEvent.click(await screen.findByText("Update failed"));
+        const dialog = await screen.findByRole("dialog");
+        expect(dialog.textContent).toContain(NOT_UPDATED.line);
         expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
     });
 

@@ -8,7 +8,7 @@
 import { createSignal } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
-import { appUpdate, dismissUpgradeNotice, downloadPageUrl, releaseNotesUrl, startAppUpdateDownload, upgradeNotice } from "@/store/app-update";
+import { appUpdate, checkForUpdate, dismissUpgradeNotice, downloadPageUrl, releaseNotesUrl, startAppUpdateDownload, upgradeNotice } from "@/store/app-update";
 import { openLink } from "@/store/global";
 
 /** The seconds clock the Try again countdown reads: it runs only while a countdown does. */
@@ -63,8 +63,12 @@ export function noticeView(): NoticeView | null {
             label: wait > 0 ? t("upgradeNotice.tryAgainIn", { seconds: String(wait) }) : t("upgradeNotice.tryAgain"),
             primary: true,
             disabled: wait > 0,
-            // Offers the same update again: srv downloads and stages it, and the chip says Restart to update.
-            onClick: () => startAppUpdateDownload(),
+            // Offers the same update again: the release is looked up afresh (what was known may be old), then srv downloads
+            // and stages it, and the chip says Restart to update.
+            onClick: async () => {
+                await checkForUpdate();
+                await startAppUpdateDownload();
+            },
         });
     }
     actions.push({ label: t("upgradeNotice.dismiss"), onClick: () => dismissUpgradeNotice() });

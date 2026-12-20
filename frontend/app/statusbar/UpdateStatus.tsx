@@ -93,9 +93,11 @@ const UpdateStatus = (): JSX.Element => {
     const hasPanel = () => !!staged() || !!upgradeNotice();
     const [panelOpen, setPanelOpen] = createSignal(false);
     let chipRef: HTMLElement | undefined;
-    const updaterStatus = () => (staged() ? "ready" : fromSrv() ? "available" : atoms.updaterStatusAtom());
+    // An upgrade that did not finish keeps the chip while no release is on offer (the check is behind, or offline): it reads
+    // "Update failed" and opens the notice.
+    const updaterStatus = () => (staged() ? "ready" : fromSrv() ? "available" : upgradeNotice() ? "error" : atoms.updaterStatusAtom());
     const updaterVersion = () => fromSrv()?.version ?? atoms.updaterVersionAtom();
-    const clickable = () => updaterStatus() === "ready" || updaterStatus() === "available";
+    const clickable = () => updaterStatus() === "ready" || updaterStatus() === "available" || !!upgradeNotice();
 
     const handleClick = () => {
         // A release srv staged: What's new / Restart now / Later, and what a restart under way
