@@ -21,6 +21,7 @@ import { atoms, getApi, setControlShiftDelayAtom } from "@/app/store/global";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
 import { getLayoutModelForStaticTab } from "@/layout/index";
 import { isFailure, type SelectionResult } from "@/app/selection/selection-machine";
+import { agentMessageJumpFlags } from "@/app/view/agent/jump-to-message";
 import { revealBlock } from "@/app/util/reveal-block";
 import { isEditableTarget } from "@/util/focusutil";
 import * as keyutil from "@/util/keyutil";
@@ -144,12 +145,17 @@ setKeyContextProvider(() => currentKeyContext());
 function currentKeyContext(): KeyContext {
     const el = document.activeElement;
     const viewType = focusedViewType();
+    const textInputFocus = isTypingFocus(el);
+    const terminalFocus = isTerminalFocus(el);
+    const jump = agentMessageJumpFlags({ viewType, active: el, terminalFocus, textInputFocus });
     return {
-        textInputFocus: isTypingFocus(el),
-        textInputFilled: isTypingFocus(el) && fieldHasText(el),
-        terminalFocus: isTerminalFocus(el),
+        textInputFocus,
+        textInputFilled: textInputFocus && fieldHasText(el),
+        terminalFocus,
         viewType,
         docTabsHost: DOC_TAB_HOSTS.includes(viewType),
+        agentMessageUp: jump.up,
+        agentMessageDown: jump.down,
     };
 }
 
@@ -188,6 +194,10 @@ export function appHandleKeyDown(muxEvent: MuxKeyboardEvent): boolean {
     // listen on `document`, so a pane's stopPropagation can't stop us; this
     // check is what keeps one key press from also running a global shortcut.
     if (nativeEvent?.defaultPrevented) {
+        return false;
+    }
+    // IME composition owns its keys: a shortcut must not run while text is being composed.
+    if (nativeEvent?.isComposing || nativeEvent?.keyCode === 229) {
         return false;
     }
     if (lastHandledEvent != null && nativeEvent != null && lastHandledEvent === nativeEvent) {

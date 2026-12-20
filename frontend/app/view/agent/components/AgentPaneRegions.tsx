@@ -12,6 +12,7 @@ import { AgentDocumentView } from "./AgentDocumentView";
 import { AgentFooter } from "./AgentFooter";
 import { AgentViewPopover } from "./AgentViewPopover";
 import { HistoryLoadingRow } from "./HistoryLoadingRow";
+import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { NewActivityPill } from "./NewActivityPill";
 import { SlashCommandPicker } from "./SlashCommandPicker";
 import { SlashHelpPanel } from "./SlashHelpPanel";
@@ -44,6 +45,8 @@ export function AgentTranscriptRegion(
         readiness: ComponentProps<typeof HistoryLoadingRow>["readiness"];
         newActivityVisible: Accessor<boolean>;
         onJumpToNewActivity: () => void;
+        showJumpPrevious: Accessor<boolean>;
+        onJumpPrevious: () => void;
     },
 ): JSX.Element {
     return (
@@ -68,7 +71,12 @@ export function AgentTranscriptRegion(
                 blockId={props.blockId}
                 layoutView={props.layoutView}
             />
-            <NewActivityPill visible={props.newActivityVisible} onJump={props.onJumpToNewActivity} />
+            <div class="agent-transcript-actions">
+                <Show when={props.showJumpPrevious()}>
+                    <JumpToLastMessageButton onClick={props.onJumpPrevious} />
+                </Show>
+                <NewActivityPill visible={props.newActivityVisible} onJump={props.onJumpToNewActivity} />
+            </div>
         </div>
     );
 }

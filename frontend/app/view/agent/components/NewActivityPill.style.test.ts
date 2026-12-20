@@ -45,4 +45,18 @@ describe("the New activity pill's fill", () => {
         expect(pill).not.toMatch(/--main-bg-color/);
         expect(pill).not.toMatch(/transparent/);
     });
+
+    it("shares its opaque fill and hover tint with the jump button, in the bottom cluster", () => {
+        const jump = rule(css, ".agent-jump-last-message");
+        expect(jump).toMatch(/^\s*background: var\(--elevated-bg-color\);/m);
+        expect(jump).toMatch(/--ui-bg-hover: color-mix\(in srgb, var\(--ui-tone\) var\(--ui-tint-hover\), var\(--elevated-bg-color\)\);/);
+        const cluster = rule(css, ".agent-transcript-actions");
+        expect(cluster).toMatch(/position: absolute;/);
+        expect(cluster).toMatch(/bottom: var\(--space-3\);/);
+        expect(cluster).toMatch(/left: 50%;/);
+        expect(cluster).toMatch(/display: flex;/);
+        expect(cluster).toMatch(/pointer-events: none;/);
+        expect(css).toMatch(/\.agent-transcript-actions > \* \{\s*pointer-events: auto;/);
+        expect(css).toMatch(/@container agent-pane \(max-width: 280px\) \{\s*\.agent-transcript-actions \{/);
+    });
 });

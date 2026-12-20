@@ -22,6 +22,10 @@ export interface KeyContext {
     viewType: string;
     /** The focused pane has document tabs (editor, media). */
     docTabsHost: boolean;
+    /** The focused agent pane can jump to its previous person message: in the transcript, or at the first logical line of the composer. */
+    agentMessageUp: boolean;
+    /** The focused agent pane can jump to its next person message / bottom: in the transcript, or at the last logical line of the composer. */
+    agentMessageDown: boolean;
 }
 
 /** View types whose panes have document tabs. */
@@ -234,7 +238,7 @@ export function effectiveRows(platform: KeyPlatform): { row: KeyBindingRow; sour
     return rowsFor(platform).map(({ row, source, user }) => ({ row, source, user }));
 }
 
-const WHEN_FLAGS = new Set(["textInputFocus", "textInputFilled", "terminalFocus", "docTabsHost"]);
+const WHEN_FLAGS = new Set(["textInputFocus", "textInputFilled", "terminalFocus", "docTabsHost", "agentMessageUp", "agentMessageDown"]);
 
 /** Throws on any term that isn't a known flag or a viewType comparison.
  *  Checks every term: evalWhen stops at the first false one, so a bad flag
@@ -319,7 +323,7 @@ export function chordLeaderOf(e: KeyEventLike, platform: KeyPlatform): string | 
 }
 
 /** Where focus is when the host forwards a key from a browser pane. */
-const BROWSER_PANE_CONTEXT: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "browser", docTabsHost: false };
+const BROWSER_PANE_CONTEXT: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "browser", docTabsHost: false, agentMessageUp: false, agentMessageDown: false };
 
 /**
  * The global command a key forwarded from a browser pane runs in the effective

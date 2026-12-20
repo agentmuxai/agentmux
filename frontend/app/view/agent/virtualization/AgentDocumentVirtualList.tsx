@@ -33,7 +33,7 @@ import { batch, createComputed, createEffect, createMemo, createSignal, on, onCl
 import { trail } from "@/log/render-trail";
 import { shouldReduceMotion } from "@/app/motion/motion";
 import { Key } from "@/util/keyed";
-import type { ScrollCommand } from "../hooks/useScrollToNode";
+import type { ScrollAlign, ScrollCommand } from "../hooks/useScrollToNode";
 import type { AgentDispatch } from "../../swarm/swarm-model";
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 import { agentPerfStore, startAgentLayoutShiftObserver } from "../../../agent-model/perf-probe";
@@ -228,7 +228,7 @@ interface ListState {
     fillStalled: Accessor<boolean>;
     setFillStalled: Setter<boolean>;
     jumpToBottom: (reason?: string) => void;
-    scrollToNode: (nodeId: string, offsetPx?: number, occurrence?: number) => void;
+    scrollToNode: (nodeId: string, offsetPx?: number, occurrence?: number, align?: ScrollAlign) => void;
     /** Lands a jump to a row the list has not measured yet (scroll/settle-on-node.ts); one at a time. */
     settleNode: NodeSettler | null;
 }
@@ -792,7 +792,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
     // With `offsetPx` (scroll-memo.ts, after a reload): the row at that offset, at once; else centered, smoothly.
     // With `occurrence` (search): settle on that occurrence's text range in the row, opening the row to it if its
     // reveal does; the row's center is the aim until the range is drawn.
-    s.scrollToNode = (nodeId: string, offsetPx?: number, occurrence?: number): void => {
+    s.scrollToNode = (nodeId: string, offsetPx?: number, occurrence?: number, align?: ScrollAlign): void => {
         if (!s.scrollRef) return;
         const idx = props.viewState.indexOf(nodeId);
         if (idx < 0) return;
@@ -813,6 +813,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
                 const onScreen = row.start >= top && row.start + row.height <= top + viewportPx;
                 if (offsetPx != null) scrollTranscriptTo(s.scrollRef, Math.max(0, row.start + offsetPx));
                 else if (occurrence != null) settler.start(nodeId, occurrence);
+                else if (align === "top") settler.start(nodeId, undefined, "top");
                 else if (onScreen) scrollTranscriptTo(s.scrollRef, Math.max(0, center), "smooth");
                 else settler.start(nodeId);
             }
@@ -826,6 +827,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
             const onScreen = elTop >= top && elTop + el.clientHeight <= top + s.scrollRef.clientHeight; // perf:allow-layout-read — user-initiated scrollToNode
             if (offsetPx != null) scrollTranscriptTo(s.scrollRef, Math.max(0, elTop + offsetPx));
             else if (occurrence != null) settler.start(nodeId, occurrence);
+            else if (align === "top") settler.start(nodeId, undefined, "top");
             else if (onScreen) scrollTranscriptTo(s.scrollRef, Math.max(0, center), "smooth");
             // Off screen: the rows above are estimates until drawn, so where the tail sits moves as they are
             // measured; one aim from now would land short (clamped at the bottom), so it settles instead.
@@ -838,7 +840,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
     // would re-fire the jump on each scroll and pin the user on the old target.
     createEffect(() => {
         const cmd = props.scrollCommand?.();
-        if (cmd) untrack(() => s.scrollToNode(cmd.nodeId, undefined, cmd.occurrence));
+        if (cmd) untrack(() => s.scrollToNode(cmd.nodeId, undefined, cmd.occurrence, cmd.align));
     });
 }
 

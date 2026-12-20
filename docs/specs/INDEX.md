@@ -208,6 +208,7 @@ partial list.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_AGENT_PANE_JUMP_TO_LAST_MESSAGE_2026_12_19`](SPEC_AGENT_PANE_JUMP_TO_LAST_MESSAGE_2026_12_19.md) | Spec: jump between the person's messages in an agent pane | proposed | 2026-12-19 |  |
 | [`SPEC_MESSAGES_CARRY_THE_RUNTIME_OF_THEIR_WRITER_2026_11_20`](SPEC_MESSAGES_CARRY_THE_RUNTIME_OF_THEIR_WRITER_2026_11_20.md) | Spec: a message carries the runtime of the agent that wrote it | active | 2026-11-20 |  |
 
 ### browser panes
