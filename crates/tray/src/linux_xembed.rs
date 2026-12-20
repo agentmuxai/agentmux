@@ -78,7 +78,8 @@ fn selection_owner(conn: &RustConnection, screen_num: usize) -> Result<Window, S
 
 fn tray_visual_id(conn: &RustConnection, owner: Window, atom: Atom) -> Option<Visualid> {
     let reply = conn.get_property(false, owner, atom, AtomEnum::CARDINAL, 0, 1).ok()?.reply().ok()?;
-    reply.value32()?.next().filter(|v| *v != 0)
+    let visual = reply.value32()?.next().filter(|v| *v != 0);
+    visual
 }
 
 fn visual_depth(screen: &Screen, visual: Visualid) -> Option<u8> {
@@ -576,7 +577,7 @@ impl XEmbed {
         let mask = EventMask::BUTTON_PRESS
             | EventMask::BUTTON_RELEASE
             | EventMask::POINTER_MOTION
-            | EventMask::EXPOSE
+            | EventMask::EXPOSURE
             | EventMask::LEAVE_WINDOW
             | EventMask::KEY_PRESS;
         let _ = self.conn.grab_pointer(false, window, mask, GrabMode::ASYNC, GrabMode::ASYNC, NONE, NONE, CURRENT_TIME);
@@ -742,8 +743,8 @@ impl XEmbed {
         }
         let _ = self.conn.change_gc(self.menu_gc, &ChangeGCAux::new().foreground(color).background(color));
         let _ = self.conn.poly_fill_rectangle(
-            self.menu_gc,
             window,
+            self.menu_gc,
             &[Rectangle { x, y, width, height }],
         );
     }
@@ -776,7 +777,7 @@ impl XEmbed {
                     let baseline = self.baseline(top, row.height);
                     self.draw_text(popup.window, MENU_MUTED, MENU_BG, TEXT_X, baseline, &row.label);
                 }
-                RowKind::Item { enabled, .. } | RowKind::Submenu { .. } => {
+                RowKind::Item { .. } | RowKind::Submenu { .. } => {
                     let hovered = popup.hover == Some(i);
                     let bg = if hovered { MENU_HOVER } else { MENU_BG };
                     if hovered && w > 2 {
