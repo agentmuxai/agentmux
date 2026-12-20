@@ -408,6 +408,10 @@
         display: inline-block;
     }
 
+    .stat-uptime {
+        // min-width set reactively in BackendStatus.tsx — steps up with format tier
+    }
+
     .stat-cpu {
         min-width: 8ch; // fits "CPU 100%"
     }
