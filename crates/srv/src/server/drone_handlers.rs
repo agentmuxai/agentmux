@@ -443,7 +443,7 @@ pub(crate) fn spawn_run_drain(
                     if let Some(block_id) = row
                         .block_states
                         .values()
-                        .find_map(|b| b.output.as_ref().and_then(|o| o.get("block_id")).and_then(Value::as_str))
+                        .find_map(|b| b.output.as_ref().and_then(|o| o.get("block_id")).and_then(serde_json::Value::as_str))
                         .filter(|s| !s.is_empty())
                     {
                         ledger.note_receiver(ledger_id, block_id);
