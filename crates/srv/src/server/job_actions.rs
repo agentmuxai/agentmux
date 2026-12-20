@@ -75,12 +75,12 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                 use crate::backend::storage::drone_store::DroneStore;
                 let Some(drone) = state.id_store.drone_get(&drone_id).ok().flatten() else {
                     return ActionOutcome::Failed(format!(
-                        "a drone job made by an agent doesn't run yet: no drone {drone_id:?} on this computer. Ask the person to create it in the Jobs tab"
+                        "a drone an agent made doesn't run yet: no drone {drone_id:?} on this computer. Ask the person to create it in the Drones tab"
                     ));
                 };
                 if job.created_by_uid.is_empty() {
                     return ActionOutcome::Failed(
-                        "a drone job made by an agent doesn't run yet (its creator is unknown). Ask the person to create it in the Jobs tab".to_string(),
+                        "a drone an agent made doesn't run yet (its creator is unknown). Ask the person to create it in the Drones tab".to_string(),
                     );
                 }
                 let who = (job.created_by_uid.as_str(), job.created_by.as_str());
