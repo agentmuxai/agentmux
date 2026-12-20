@@ -60,7 +60,7 @@ export function FooterTextarea(props: { s: AgentFooterState }): JSX.Element {
     const c = s.c;
     return (
         <textarea
-            ref={s.setTextarea} data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field"
+            ref={s.setTextarea} data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" data-testid="agent-composer-input"
             class={`agent-input${s.isBangCmd() ? " bang-command" : ""}`} aria-label={t("agentFooter.messageAria")}
             placeholder={s.placeholder()}
             spellcheck={false}

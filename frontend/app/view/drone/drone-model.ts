@@ -157,28 +157,14 @@ export class DroneViewModel {
     // ResizeObserver. Used to place a node at the visible center when a
     // top-bar chip is clicked (the no-drag fallback).
     private _canvasSize = createSignal<{ w: number; h: number }>({ w: 0, h: 0 });
+    canvasSizeAtom: Accessor<{ w: number; h: number }> = this._canvasSize[0];
     setCanvasSize = (size: { w: number; h: number }): void => {
         this._canvasSize[1](size);
     };
 
-    // --- each node's rendered width in flow pixels, kept current by the node's own
-    // ResizeObserver. A node is as wide as its content, so a wire's right-hand end
-    // reads this instead of assuming one width. A node not measured yet (or in a
-    // renderer with no layout) has no entry, and the wire uses the default width.
-    private _nodeWidths = createSignal<Record<string, number>>({});
-    nodeWidthsAtom: Accessor<Record<string, number>> = this._nodeWidths[0];
-    setNodeWidth = (id: string, width: number): void => {
-        const w = Math.round(width);
-        this._nodeWidths[1]((all) => {
-            if (all[id] === w) return all;
-            if (w <= 0) {
-                if (!(id in all)) return all;
-                const { [id]: _gone, ...rest } = all;
-                return rest;
-            }
-            return { ...all, [id]: w };
-        });
-    };
+    // Node footprint is one fixed tile size (see TILE_W in drone-view.tsx): layout never
+    // measures a node, and selecting a node opens its editor as an overlay that leaves
+    // the tile — and so every wire and neighbour — where it was.
 
     // --- which EDGE is selected (for delete). Mutually exclusive with
     // node selection.

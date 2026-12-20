@@ -32,7 +32,7 @@ export function ConsentPanel(props: {
     onRun: () => void | Promise<void>;
 }): JSX.Element {
     return (
-        <section class="move-in-panel" aria-labelledby="move-in-consent-title">
+        <section class="move-in-panel" aria-labelledby="move-in-consent-title" data-testid="move-in-consent" data-loaded={props.loaded ? "true" : "false"}>
             <h2 id="move-in-consent-title">{t("moveIn.consent.title")}</h2>
             <p>{t("moveIn.consent.reads")}</p>
             <Show when={props.loaded && props.stores.length === 0}>
@@ -46,6 +46,7 @@ export function ConsentPanel(props: {
                                 <input
                                     type="checkbox"
                                     checked={props.chosen.has(store.id)}
+                                    data-testid={`move-in-store-${store.id}`}
                                     onChange={() => props.onToggle(store.id)}
                                     aria-label={t("moveIn.include", { store: store.label })}
                                 />
@@ -80,8 +81,9 @@ export function ConsentPanel(props: {
                         if (e.key === "Enter") props.onAddFolder();
                     }}
                     aria-label={t("moveIn.extra")}
+                    data-testid="move-in-folder-input"
                 />
-                <Button onClick={props.onAddFolder}>{t("moveIn.add")}</Button>
+                <Button onClick={props.onAddFolder} data-testid="move-in-folder-add">{t("moveIn.add")}</Button>
             </div>
             <ul class="move-in-folders">
                 <For each={props.folders}>
@@ -97,13 +99,13 @@ export function ConsentPanel(props: {
             </ul>
 
             <label class="move-in-consent-model">
-                <input type="checkbox" checked={props.model} onChange={(e) => props.onModel(e.currentTarget.checked)} />
+                <input type="checkbox" checked={props.model} data-testid="move-in-model-toggle" onChange={(e) => props.onModel(e.currentTarget.checked)} />
                 {t("moveIn.consent.model")}
             </label>
             <p class="move-in-muted">{t("moveIn.consent.modelHint")}</p>
 
             <div class="move-in-actions">
-                <Button tone="accent" pending="lock" disabled={props.busy || !props.canRun} onClick={props.onRun}>
+                <Button tone="accent" pending="lock" disabled={props.busy || !props.canRun} onClick={props.onRun} data-testid="move-in-run-dry-run">
                     {props.busy ? t("moveIn.reading") : t("moveIn.run")}
                 </Button>
             </div>
@@ -116,7 +118,7 @@ export function ConsentPanel(props: {
 export function ProblemsList(props: { problems: Problem[] }): JSX.Element {
     return (
         <Show when={props.problems.length > 0}>
-            <details class="move-in-problems">
+            <details class="move-in-problems" data-testid="move-in-inventory-problems">
                 <summary>{t("moveIn.problems", { count: String(props.problems.length) })}</summary>
                 <ul>
                     <For each={props.problems.slice(0, 200)}>
@@ -135,7 +137,7 @@ export function ProblemsList(props: { problems: Problem[] }): JSX.Element {
 /** The import: the one action that writes into AgentMux's own history store, and what it did. */
 export function ImportPanel(props: { report: ImportReport | null; ingesting: boolean; onImport: () => void }): JSX.Element {
     return (
-        <div class="move-in-import">
+        <div class="move-in-import" data-testid="move-in-import">
             <h2>{t("moveIn.import.title")}</h2>
             <Show
                 when={props.report}
@@ -143,7 +145,7 @@ export function ImportPanel(props: { report: ImportReport | null; ingesting: boo
                     <>
                         <p class="move-in-muted">{t("moveIn.import.hint")}</p>
                         <div class="move-in-actions">
-                            <Button tone="accent" pending="lock" disabled={props.ingesting} onClick={props.onImport}>
+                            <Button tone="accent" pending="lock" disabled={props.ingesting} onClick={props.onImport} data-testid="move-in-import-run">
                                 {props.ingesting ? t("moveIn.import.reading") : t("moveIn.import.run")}
                             </Button>
                         </div>
@@ -152,7 +154,7 @@ export function ImportPanel(props: { report: ImportReport | null; ingesting: boo
             >
                 {(report) => (
                     <>
-                        <p class="move-in-total">
+                        <p class="move-in-total" data-testid="move-in-import-result">
                             {t("moveIn.import.result", {
                                 imported: String(report().imported),
                                 skipped: String(report().skipped),
@@ -161,7 +163,7 @@ export function ImportPanel(props: { report: ImportReport | null; ingesting: boo
                             })}
                         </p>
                         <div class="move-in-actions">
-                            <Button pending="lock" disabled={props.ingesting} onClick={props.onImport}>
+                            <Button pending="lock" disabled={props.ingesting} onClick={props.onImport} data-testid="move-in-import-again">
                                 {props.ingesting ? t("moveIn.import.reading") : t("moveIn.import.again")}
                             </Button>
                         </div>

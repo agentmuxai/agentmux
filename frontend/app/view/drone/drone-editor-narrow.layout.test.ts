@@ -5,8 +5,9 @@
  * The Drone editor in a narrow pane, measured in a real browser. At 200% the bar and the trigger
  * strip are CSS-zoomed and wrap, and the stage used to be overflow: hidden with no floor, so the
  * strip and the canvas were cut off with no way to scroll to them. The editor scrolls and the
- * stage keeps a floor and grows with the strip, so the editor pane is the only scroller. The strip
- * is not height-capped. A pane of 370px and up at 100% keeps the strip on one line and does not scroll.
+ * stage grows with the strip, so the editor pane is the only scroller. The strip is not
+ * height-capped; its starts are square tiles in a grid that wraps to the pane's width. A pane of
+ * 370px and up at 100% fits the whole strip and the canvas without scrolling.
  *
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
@@ -44,30 +45,35 @@ const actions = ["Drones", "New", "Templates", "Save", "Run"]
     .map((label) => `<button type="button" class="ui-button drone-btn">${label}</button>`)
     .join("");
 
-const jobs = ["Nightly digest", "Retry failed runs", "Page the on-call", "Archive old runs"]
+const tiles = [
+    ["Nightly digest", "◆", "file change"],
+    ["Retry failed runs", "◆", "schedule"],
+    ["Page the on-call", "◆", "webhook"],
+    ["Archive old runs", "◆", "app event"],
+]
     .map(
-        (name) =>
-            `<div class="drone-trigger-row"><span class="drone-trigger-name">${name}</span><span class="drone-trigger-kind">file change</span><button type="button" class="ui-button drone-btn">Open job</button></div>`
+        ([name, glyph, kind]) =>
+            `<button type="button" class="ui-button drone-trigger-tile"><i class="drone-trigger-tile-icon">${glyph}</i><span class="drone-trigger-tile-name">${name}</span><span class="drone-trigger-tile-kind">${kind}</span></button>`
     )
     .join("");
 
 function editor(id: string, width: number, height: number, zoom: number): string {
     return `<div class="case" id="${id}" style="width:${width}px;height:${height}px"><div class="drone-pane"><div class="ui-tabbed-pane-panel drone-tab-panel" style="flex:1 1 auto;min-height:0"><div class="drone-section-pane"><div class="drone-drones-pane" data-editor>
 <header class="drone-bar" style="zoom:${zoom}"><input class="drone-bar-name" value="Nightly digest"><div class="drone-bar-types">${chips}</div><div class="drone-bar-actions">${actions}</div></header>
-<div class="drone-stage"><section class="drone-trigger" style="zoom:${zoom}"><h3 class="drone-trigger-title">Trigger</h3><div class="drone-trigger-row"><span class="drone-trigger-name">By hand</span><button type="button" class="ui-button drone-btn">Run</button></div>${jobs}<p class="drone-trigger-note">No job runs this drone on its own.</p></section><div class="drone-stage-body"><div class="drone-canvas"></div></div></div>
+<div class="drone-stage"><section class="drone-trigger" style="zoom:${zoom}"><h3 class="drone-trigger-title">Trigger</h3><div class="drone-trigger-tiles"><button type="button" class="ui-button drone-trigger-tile"><i class="drone-trigger-tile-icon">◆</i><span class="drone-trigger-tile-name">By hand</span><span class="drone-trigger-tile-kind">Run</span></button>${tiles}</div><div class="drone-trigger-agents"><span class="drone-trigger-name">Agents</span><select><option>Choose an agent</option></select><button type="button" class="ui-button drone-btn">Run</button></div><p class="drone-trigger-note">No job runs this drone on its own.</p></section><div class="drone-stage-body"><div class="drone-canvas"></div></div></div>
 </div></div></div></div></div>`;
 }
 
 /** Pane sizes as the person sees them, then the pane zoom on the bar and the trigger strip. */
 const CASES = [
-    { id: "wide-100", width: 960, height: 720, zoom: 1, row: true },
-    { id: "w520-100", width: 520, height: 640, zoom: 1, row: true },
-    { id: "w370-100", width: 370, height: 640, zoom: 1, row: true },
-    { id: "n168-100", width: 168, height: 640, zoom: 1, row: false },
-    { id: "n260-100", width: 260, height: 640, zoom: 1, row: false },
-    { id: "n168-200", width: 168, height: 640, zoom: 2, row: false },
-    { id: "n260-200", width: 260, height: 640, zoom: 2, row: false },
-    { id: "short-200", width: 260, height: 400, zoom: 2, row: false },
+    { id: "wide-100", width: 960, height: 720, zoom: 1, fit: true },
+    { id: "w520-100", width: 520, height: 640, zoom: 1, fit: true },
+    { id: "w370-100", width: 370, height: 640, zoom: 1, fit: true },
+    { id: "n168-100", width: 168, height: 640, zoom: 1, fit: false },
+    { id: "n260-100", width: 260, height: 640, zoom: 1, fit: false },
+    { id: "n168-200", width: 168, height: 640, zoom: 2, fit: false },
+    { id: "n260-200", width: 260, height: 640, zoom: 2, fit: false },
+    { id: "short-200", width: 260, height: 400, zoom: 2, fit: false },
 ];
 
 const MEASURE = `
@@ -112,7 +118,7 @@ for (const pane of document.querySelectorAll(".case")) {
   const trigger = pane.querySelector(".drone-trigger");
   const canvas = pane.querySelector(".drone-canvas");
   const last = trigger.querySelector("button:last-of-type");
-  const kind = trigger.querySelector(".drone-trigger-kind");
+  const kind = trigger.querySelector(".drone-trigger-tile-kind");
   const paneBox = pane.getBoundingClientRect();
   reveal(trigger);
   const triggerSeen = seen(trigger);
@@ -179,20 +185,22 @@ beforeAll(async () => {
 
 describe.skipIf(!BROWSER)("Drone editor in a narrow pane", () => {
     for (const c of CASES) {
-        if (!c.row) continue;
-        it(`keeps one trigger line and does not scroll at ${c.width}px / 100%`, () => {
+        if (!c.fit) continue;
+        it(`fits the whole trigger strip and the canvas without scrolling at ${c.width}px / 100%`, () => {
             const m = measured[c.id];
             expect(m.editorClientH, JSON.stringify(m)).toBeGreaterThan(400);
             expect(m.editorSlack, JSON.stringify(m)).toBeLessThanOrEqual(1);
             expect(m.stageSlack, JSON.stringify(m)).toBeLessThanOrEqual(1);
             expect(m.triggerSlack, JSON.stringify(m)).toBeLessThanOrEqual(1);
-            expect(m.triggerH, JSON.stringify(m)).toBeLessThan(56);
-            expect(m.canvasH, JSON.stringify(m)).toBeGreaterThan(200);
+            expect(m.triggerSeen.height, JSON.stringify(m)).toBeGreaterThanOrEqual(m.triggerSeen.fullH - 2);
+            expect(m.canvasSeen.height, JSON.stringify(m)).toBeGreaterThanOrEqual(m.canvasSeen.fullH - 2);
+            expect(m.canvasH, JSON.stringify(m)).toBeGreaterThan(100);
+            expect(m.pastPane, JSON.stringify(m)).toBeLessThanOrEqual(1);
         });
     }
 
     for (const c of CASES) {
-        if (c.row) continue;
+        if (c.fit) continue;
         it(`keeps the whole trigger and the canvas reachable at ${c.width}×${c.height}px / ${c.zoom * 100}%`, () => {
             const m = measured[c.id];
             expect(m.editorOverflow, JSON.stringify(m)).toBe("auto");
