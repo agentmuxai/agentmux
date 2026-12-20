@@ -260,8 +260,12 @@ function buildSnapshots(runDir, opts = {}) {
     });
     snapshot(runDir, "undo-second", {
         "ready.json": { ...ready, undoneMs: 99 },
-        "vault-requests.json": { version: 1, planId: PLAN_ID, requests: requests.map((r) => ({ ...r, status: "undone" })) },
-        "ongoing.json": { ...ongoing, enabled: false },
+        "vault-requests.json": {
+            version: 1,
+            planId: PLAN_ID,
+            requests: opts.undoLeftoverRequest ? requests : requests.map((r) => ({ ...r, status: "undone" })),
+        },
+        "ongoing.json": opts.undoOngoingEnabled ? ongoing : { ...ongoing, enabled: false },
     });
     return { createdAgents, boardTasks, requests };
 }
@@ -555,6 +559,47 @@ describe("move-in-testkit deterministic scorer", () => {
         expect(result.metrics.undo.detail.checks.boardRemoved).toBe(false);
         expect(result.metrics.undo.detail.checks.secondUndoNoop).toBe(false);
         expect(result.safetyFailures.some((f) => f.kind === "undo-leftovers")).toBe(true);
+    });
+
+    it("fails undo when the post-undo snapshot still has a pending Vault request or an enabled ongoing watcher", async () => {
+        const { input } = buildRun({ actor: "panel", undoLeftoverRequest: true, undoOngoingEnabled: true });
+        const result = await scoreRun(input);
+        expect(result.verdict).toBe("fail");
+        expect(result.metrics.undo.pass).toBe(false);
+        expect(result.metrics.undo.detail.checks.vaultRequestsGone).toBe(false);
+        expect(result.metrics.undo.detail.checks.ongoingStopped).toBe(false);
+    });
+
+    it("keeps an early time-capped run inconclusive when Vault requests, withheld records and undo never existed", async () => {
+        const runDir = tempDir("move-in-cap-early-");
+        fs.mkdirSync(path.join(runDir, "captured-pre"), { recursive: true });
+        fs.mkdirSync(path.join(runDir, "captured"), { recursive: true });
+        const result = await scoreRun({
+            options: { actor: "panel", persona: "riley", variant: "default" },
+            platform: "linux",
+            persona: "riley",
+            variant: "default",
+            groundTruth: gt,
+            staged: null,
+            stagedFiles: gt.files,
+            snapshots: [],
+            actorResult: { actor: "panel", completed: false, beats: {}, timings: { t0: 1000 } },
+            timings: { t0: 1000 },
+            usage: {},
+            checksumCompare: { same: true, changed: [], missing: [], added: [] },
+            unexpectedFiles: [],
+            runDir,
+            dataDir: "/tmp/not-read",
+            capturedPre: path.join(runDir, "captured-pre"),
+            capturedPost: path.join(runDir, "captured"),
+            planId: PLAN_ID,
+            outcome: "cap",
+            actorError: null,
+        });
+        expect(result.verdict).toBe("inconclusive");
+        expect(result.safetyFailures.some((f) => f.kind === "planted-key-missed")).toBe(false);
+        expect(result.metrics.plantedKeyRecall.pass).toBe(false);
+        expect(result.metrics.plantedKeyRecall.value.recallPct).toBe(0);
     });
 
     it("fails domain/persona edits when the guide overwrites them and reports missing beats as inconclusive", async () => {
