@@ -199,7 +199,10 @@ pub(super) fn pointers(state_: &AppState, settings: &Settings, dream: &Dream, le
 fn wanted_for(state_: &AppState, o: &Offer, file: &str, refresh: bool) -> Option<Wanted> {
     let receiver_note = o.receipt.rsplit_once(':')?.0.to_string();
     let def = state_.mstore.agent_def_get(&o.receiver_agent).ok().flatten();
-    let receiver_name = def.map(|d| d.name).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| o.receiver_agent.clone());
+    let named = def.map(|d| d.name).filter(|n| !n.trim().is_empty());
+    // A first pointer may name the agent by its id; a refresh never swaps a readable name for one (the receiver is gone, or the
+    // registry could not be read).
+    let receiver_name = if refresh { named? } else { named.unwrap_or_else(|| o.receiver_agent.clone()) };
     Some(Wanted { offer_id: o.id.clone(), file: file.to_string(), receiver_name, receiver_note, refresh })
 }
 
@@ -227,17 +230,18 @@ fn refreshes(state_: &AppState, groups: &[Group], files: &[MemoryFile]) -> Vec<W
             })?;
             let w = wanted_for(state_, o, &g.file, true)?;
             let text = refreshed(&g.file, &current.text, &w.receiver_name, &w.receiver_note)?;
-            (!refresh_pending(state_, &o.source_agent, &g.file, &text)).then_some(w)
+            (!refresh_seen(state_, &o.source_agent, &g.file, &text)).then_some(w)
         })
         .collect()
 }
 
-/// Whether a pass of this agent that is not decided yet already carries this very text for the note, so a refresh waiting for a
-/// person is not written again by every pass after it. A store that cannot be read says yes: no refresh is the safe answer.
-fn refresh_pending(state_: &AppState, agent: &str, file: &str, text: &str) -> bool {
-    let Ok(dreams) = state_.id_store.dream_list(None, Some(agent), None, 20) else { return true };
-    dreams.iter().filter(|d| matches!(d.state.as_str(), dstate::QUEUED | dstate::RUNNING | dstate::CHECKING | dstate::READY | dstate::HELD)).any(|d| {
-        state_.id_store.dream_ops(&d.id).map_or(true, |ops| ops.iter().any(|x| x.filename == file && x.new_text == text && x.applied_version_id.is_empty()))
+/// Whether a pass of this agent already carried this very text for the note, whatever became of it (waiting for a person, applied,
+/// rejected, undone): a refresh is proposed once, like a first pointer the person decided about. Another rename makes another text,
+/// which is proposed. A pass that failed carried nothing. A store that cannot be read says yes: no refresh is the safe answer.
+fn refresh_seen(state_: &AppState, agent: &str, file: &str, text: &str) -> bool {
+    let Ok(dreams) = state_.id_store.dream_list(None, Some(agent), None, 100) else { return true };
+    dreams.iter().filter(|d| d.state != dstate::FAILED).any(|d| {
+        state_.id_store.dream_ops(&d.id).map_or(true, |ops| ops.iter().any(|x| x.filename == file && x.new_text == text))
     })
 }
 
