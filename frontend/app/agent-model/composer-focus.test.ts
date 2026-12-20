@@ -214,6 +214,17 @@ describe("focusComposerWhenReady (launch path)", () => {
         content.removeAttribute("inert");
         vi.advanceTimersByTime(1000);
         expect(document.activeElement).not.toBe(ta);
+        window.dispatchEvent(new Event("focus"));
+    });
+
+    it("does not start a launch focus poll when the window is already in the background", () => {
+        const { ta } = makeBlock("blk");
+        window.dispatchEvent(new Event("blur"));
+        const cancel = focusComposerWhenReady(ta, "blk");
+        vi.advanceTimersByTime(1000);
+        expect(document.activeElement).not.toBe(ta);
+        cancel();
+        window.dispatchEvent(new Event("focus"));
     });
 
     it("stops trying after the launch window", () => {

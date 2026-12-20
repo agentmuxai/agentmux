@@ -37,6 +37,18 @@ const LAUNCH_FOCUS_POLL_MS = 50;
 
 const pendingRequests = new Map<string, number>();
 
+/** Whether this window has been blurred (another window or app has the keys). Tracked from load so a launch
+ *  that mounts while the window is in the background never starts asking for focus. */
+let windowLostFocus = false;
+if (typeof window !== "undefined") {
+    window.addEventListener("blur", () => {
+        windowLostFocus = true;
+    });
+    window.addEventListener("focus", () => {
+        windowLostFocus = false;
+    });
+}
+
 /** Ask the composer of `blockId` to take focus when it next mounts. */
 export function requestComposerFocus(blockId: string): void {
     pendingRequests.set(blockId, Date.now());
@@ -120,6 +132,8 @@ function launchFocusReadiness(ta: HTMLTextAreaElement, blockId: string): Readine
  * to `LAUNCH_FOCUS_WINDOW_MS`. Returns a cancel function (call on unmount).
  */
 export function focusComposerWhenReady(ta: HTMLTextAreaElement, blockId: string): () => void {
+    // The launch happened in another window, or the person left before the footer mounted: nothing to focus here.
+    if (windowLostFocus) return () => {};
     const deadline = Date.now() + LAUNCH_FOCUS_WINDOW_MS;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const cancel = (): void => {
