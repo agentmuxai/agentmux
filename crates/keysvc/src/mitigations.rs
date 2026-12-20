@@ -19,15 +19,28 @@ const IMAGE_LOAD: i32 = 10;
 fn flags(process: &Owned, kind: i32) -> u32 {
     let mut record = [0u32; 2];
     // SAFETY: `record` is eight live bytes and the length given is the record's own; Windows writes at most that.
-    let ok = unsafe { GetProcessMitigationPolicy(process.0, kind, record.as_mut_ptr().cast(), if kind == DEP { 8 } else { 4 }) } != 0;
-    if ok { record[0] } else { 0 }
+    let ok = unsafe {
+        GetProcessMitigationPolicy(
+            process.0,
+            kind,
+            record.as_mut_ptr().cast(),
+            if kind == DEP { 8 } else { 4 },
+        )
+    } != 0;
+    if ok {
+        record[0]
+    } else {
+        0
+    }
 }
 
 /// What `process` runs with. A policy that cannot be read counts as absent.
 pub fn read(process: &Owned) -> Protections {
     let mut wow = 1;
     // SAFETY: `wow` is a live BOOL for the call.
-    let native_64 = unsafe { IsWow64Process(process.0, &mut wow) } != 0 && wow == 0 && cfg!(target_pointer_width = "64");
+    let native_64 = unsafe { IsWow64Process(process.0, &mut wow) } != 0
+        && wow == 0
+        && cfg!(target_pointer_width = "64");
     Protections::from_policy_flags(
         native_64,
         flags(process, DEP),
