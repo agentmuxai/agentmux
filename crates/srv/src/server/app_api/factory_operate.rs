@@ -7,9 +7,10 @@
 //! weakens a gate or releases a task on its own. A stage hold is a flag on the stage: the claim statements
 //! themselves skip a task that sits there (they do not share one statement, so each one AND-s in the same
 //! predicate). A stage move names a board the caller can see. Taking a waiting task refuses one aimed at
-//! another agent or at a group the caller is not in. `assign_next` tells the agent it started, and puts the
-//! task back when that note does not arrive. `act` returns `None` for any other action, the same shape as
-//! the gate actions.
+//! another agent or at a group the caller is not in. `assign_next` starts only an agent the board lists, and
+//! only a member of the group the task names. A gate on the way refuses it. It tells the agent it started,
+//! and puts the task back when that note does not arrive. `act` returns `None` for any other action, the
+//! same shape as the gate actions.
 
 use serde_json::{json, Value};
 
@@ -38,6 +39,8 @@ pub(crate) struct SeatCandidate {
     pub area: String,
     pub held: i64,
     pub state: String,
+    /// Group ids this agent's block belongs to. Empty when the list cannot be read, so a grouped task is not started.
+    pub groups: Vec<String>,
 }
 
 struct GateBlock {
@@ -80,16 +83,25 @@ fn matches_seat(stage_seat: &str, c: &SeatCandidate) -> bool {
     !seat.is_empty() && (c.qualifier.eq_ignore_ascii_case(seat) || c.area.eq_ignore_ascii_case(seat))
 }
 
-/// The first idle agent of the stage's seat, or why there is none. Order: none seated, all limited, all busy.
-fn pick_free<'a>(stage_seat: &str, cands: &'a [SeatCandidate]) -> Result<&'a SeatCandidate, &'static str> {
-    let seated: Vec<&'a SeatCandidate> = cands.iter().filter(|c| matches_seat(stage_seat, c)).collect();
+/// The first idle agent among those already of the seat, or why there is none. Order: none seated, all limited, all busy.
+fn free_of<'a>(seated: &[&'a SeatCandidate]) -> Result<&'a SeatCandidate, &'static str> {
     if seated.is_empty() {
         return Err("none seated");
     }
     if seated.iter().all(|c| c.state == "limited" || c.state == "signed_out") {
         return Err("all limited");
     }
-    seated.into_iter().find(|c| c.state == "idle" && c.held == 0).ok_or("all busy")
+    seated.iter().copied().find(|c| c.state == "idle" && c.held == 0).ok_or("all busy")
+}
+
+/// The first idle agent of the stage's seat, or why there is none.
+fn pick_free<'a>(stage_seat: &str, cands: &'a [SeatCandidate]) -> Result<&'a SeatCandidate, &'static str> {
+    let seated: Vec<&SeatCandidate> = cands.iter().filter(|c| matches_seat(stage_seat, c)).collect();
+    free_of(&seated)
+}
+
+fn in_group(c: &SeatCandidate, group: &str) -> bool {
+    c.groups.iter().any(|g| g == group)
 }
 
 fn who_passes(who: GateWho) -> &'static str {
@@ -473,18 +485,53 @@ fn is_waiting(t: &BoardTask, board: &Board, stage: &str) -> bool {
         && t.card.after.iter().all(|a| a.state == work_state::DONE || a.state == work_state::CANCELLED)
 }
 
-fn choose<'a>(task: &BoardTask, seat: &str, cands: &'a [SeatCandidate]) -> Result<&'a SeatCandidate, Choose> {
-    let aimed = task.item.target_agent.trim();
-    if aimed.is_empty() {
-        return pick_free(seat, cands).map_err(Choose::Why);
+/// An open task: an idle agent of the seat who can see the board and, when the task names a group, is in it.
+fn choose_open<'a>(board: &Board, seat: &str, group: &str, cands: &'a [SeatCandidate]) -> Result<&'a SeatCandidate, Choose> {
+    let visible: Vec<&SeatCandidate> = cands.iter().filter(|c| board.visible_to(&c.id, &c.uid) && matches_seat(seat, c)).collect();
+    if group.is_empty() {
+        return free_of(&visible).map_err(Choose::Why);
     }
-    cands
-        .iter()
-        .find(|c| c.id == aimed && matches_seat(seat, c) && c.state == "idle" && c.held == 0)
-        .ok_or(Choose::Aimed)
+    let members: Vec<&SeatCandidate> = visible.iter().copied().filter(|c| in_group(c, group)).collect();
+    if members.is_empty() {
+        return Err(Choose::Why(if visible.is_empty() { "none seated" } else { "none in the group" }));
+    }
+    free_of(&members).map_err(Choose::Why)
 }
 
-fn assign_next(store: &Store, _graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, cands: &[SeatCandidate], now: i64) -> Result<Started, String> {
+/// A task aimed at one agent. `Aimed` only when that agent is not one this call could start.
+fn choose_aimed<'a>(board: &Board, seat: &str, group: &str, aimed: &str, cands: &'a [SeatCandidate]) -> Result<&'a SeatCandidate, Choose> {
+    let Some(named) = cands.iter().find(|c| c.id == aimed) else {
+        return Err(Choose::Aimed);
+    };
+    if !board.visible_to(&named.id, &named.uid) {
+        return Err(Choose::Aimed);
+    }
+    if !group.is_empty() && !in_group(named, group) {
+        return Err(Choose::Why("none in the group"));
+    }
+    if !matches_seat(seat, named) {
+        return Err(Choose::Why("none seated"));
+    }
+    if named.state == "limited" || named.state == "signed_out" {
+        return Err(Choose::Why("all limited"));
+    }
+    if named.state == "idle" && named.held == 0 {
+        return Ok(named);
+    }
+    Err(Choose::Why("all busy"))
+}
+
+fn choose<'a>(task: &BoardTask, board: &Board, seat: &str, cands: &'a [SeatCandidate]) -> Result<&'a SeatCandidate, Choose> {
+    let group = task.item.target_group.trim();
+    let aimed = task.item.target_agent.trim();
+    if aimed.is_empty() {
+        choose_open(board, seat, group, cands)
+    } else {
+        choose_aimed(board, seat, group, aimed, cands)
+    }
+}
+
+fn assign_next(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, cands: &[SeatCandidate], now: i64) -> Result<Started, String> {
     let (board, stage) = board_stage(store, who, body, now)?;
     refuse_held(store, &board, &stage)?;
     let tasks = listed(store, &board.id, now)?;
@@ -497,7 +544,9 @@ fn assign_next(store: &Store, _graph_of: &dyn Fn(&Board) -> Value, who: (&str, &
         return Err(no_move(task));
     }
     refuse_limit(store, &board, to, now)?;
-    let agent = match choose(task, &seat, cands) {
+    let graph = graph_of(&board);
+    refuse_gate(store, task, &graph)?;
+    let agent = match choose(task, &board, &seat, cands) {
         Ok(c) => c,
         Err(Choose::Aimed) => return Err("REFUSED: the task is aimed at another agent".into()),
         Err(Choose::Why(why)) => return Ok(quiet(json!({"started": false, "why": why, "stage": stage, "by": who.1}))),
@@ -526,7 +575,8 @@ fn candidate(defs: &crate::registry::DefinitionStore, work: &Store, mstore: &Sto
         .unwrap_or_default();
     let state = crate::backend::agent_state::current_state(mstore, &reg.block_id).map(|s| s.as_str().to_string()).unwrap_or_else(|| "gone".into());
     let held = work.work_queue_claimed_by(&reg.agent_id, &uid).map(|v| v.len() as i64).unwrap_or(i64::MAX);
-    SeatCandidate { id: reg.agent_id, uid, qualifier: seat.qualifier.unwrap_or_default(), area: seat.area.unwrap_or_default(), held, state }
+    let groups = groups_of(mstore, Some(reg.block_id.as_str())).unwrap_or_default();
+    SeatCandidate { id: reg.agent_id, uid, qualifier: seat.qualifier.unwrap_or_default(), area: seat.area.unwrap_or_default(), held, state, groups }
 }
 
 fn gather(state: &AppState) -> Vec<SeatCandidate> {

@@ -96,7 +96,7 @@ fn mark(s: &Store, id: &str, gate: &str, state: &str, quote: bool) {
 }
 
 fn cand(id: &str, qualifier: &str, area: &str, state: &str, held: i64) -> SeatCandidate {
-    SeatCandidate { id: id.into(), uid: format!("uid-{id}"), qualifier: qualifier.into(), area: area.into(), held, state: state.into() }
+    SeatCandidate { id: id.into(), uid: format!("uid-{id}"), qualifier: qualifier.into(), area: area.into(), held, state: state.into(), groups: Vec::new() }
 }
 
 #[test]
@@ -331,4 +331,64 @@ fn a_seat_on_wip_is_what_assign_next_matches_and_neither_write_clears_the_other(
     wip(&s, me(), &json!({ "stage": "backlog", "limit": 2 }), NOW).unwrap();
     let kept = s.factory_stage_get(&b.id, "backlog").unwrap().unwrap();
     assert_eq!((kept.seat.as_str(), kept.wip), ("builder", Some(2)));
+}
+
+#[test]
+fn assign_next_does_not_start_an_agent_the_board_leaves_out() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
+    s.work_board_edit(&b.id, &BoardEdit { agents: Some(vec!["agent-a".into()]), ..BoardEdit::default() }, NOW).unwrap();
+    add(&s, "hidden", "build");
+    let left = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "idle", 0)], NOW).unwrap();
+    assert_eq!(left.answer["why"], "none seated");
+    assert!(left.undo.is_none());
+    assert_eq!(s.work_queue_get("hidden").unwrap().unwrap().state, work_state::OPEN);
+}
+
+#[test]
+fn assign_next_keeps_a_group_aim_unless_the_agent_is_in_it() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
+    add_to(&s, "painted", "build", "", "", "painters");
+    let skipped = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "idle", 0)], NOW).unwrap();
+    assert_eq!(skipped.answer["why"], "none in the group");
+    let row = s.work_queue_get("painted").unwrap().unwrap();
+    assert_eq!(row.state, work_state::OPEN);
+    assert_eq!(row.target_group, "painters");
+
+    let mut member = cand("bee", "builder", "", "idle", 0);
+    member.groups = vec!["painters".into()];
+    let started = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[member], NOW).unwrap();
+    assert_eq!(started.answer["agent"], "bee");
+    assert_eq!(s.work_queue_get("painted").unwrap().unwrap().claimed_by, "bee");
+}
+
+#[test]
+fn assign_next_says_why_when_the_aimed_agent_is_not_free() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
+    add(&s, "job", "build");
+    s.work_assign("job", "bee", "uid-bee", NOW).unwrap();
+    let busy = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "working", 0)], NOW).unwrap();
+    assert_eq!(busy.answer["why"], "all busy");
+    assert_eq!(s.work_queue_get("job").unwrap().unwrap().state, work_state::OPEN);
+
+    let wrong = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[cand("bee", "reviewer", "", "idle", 0)], NOW).unwrap();
+    assert_eq!(wrong.answer["why"], "none seated");
+    assert_eq!(s.work_queue_get("job").unwrap().unwrap().target_agent, "bee");
+}
+
+#[test]
+fn assign_next_refuses_while_a_gate_on_the_way_is_waiting() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
+    add(&s, "job", "build");
+    let waiting = json!({ "gates": [{ "id": "ready", "after": "backlog", "who": "agent", "needs": "marks" }] });
+    let err = assign_next(&s, &|_b| waiting.clone(), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "idle", 0)], NOW).unwrap_err();
+    assert!(err.contains("ready") && err.contains("waiting"), "{err}");
+    assert_eq!(s.work_queue_get("job").unwrap().unwrap().state, work_state::OPEN);
 }
