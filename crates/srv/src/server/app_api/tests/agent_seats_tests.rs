@@ -391,6 +391,10 @@ async fn the_super_seat_moves_only_from_its_holder_and_a_vacant_one_is_set_only_
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, body) = call(&state, Some(&ldr), json!({ "seats": [{ "agent": ldr.slug, "seat": { "role": "super" } }] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // A holder that was a leader gives the seat up and goes back to leader.
+    let (status, body) = call(&state, Some(&ldr), json!({ "seats": [{ "agent": ldr.slug, "seat": { "role": "leader" } }] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(seat_of(&state, &ldr).unwrap().role, "leader");
 }
 
 #[test]

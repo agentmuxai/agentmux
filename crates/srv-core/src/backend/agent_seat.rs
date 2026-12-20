@@ -235,7 +235,7 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
     }
     if itself {
         let was_leader = mstore.agent_seat_get(target_id).is_some_and(|s| s.role == LEADER_ROLE);
-        if new_role == Some(LEADER_ROLE) && !was_leader {
+        if new_role == Some(LEADER_ROLE) && !was_leader && !is_holder {
             return Err("an agent does not give itself the leader role: ask a leader, the super agent or the person".to_string());
         }
         return Ok(());
