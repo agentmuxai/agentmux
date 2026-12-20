@@ -39,7 +39,7 @@ function templateMetaLine(template: FactoryTemplateOption): string {
  */
 export function FactoryTemplateOptions(props: { templates: FactoryTemplateOption[]; pickedId?: string | null; onPick: (id: string) => void }) {
     return (
-        <div class="factory-template-options" role="listbox" aria-label={t("factory.templateListLabel")}>
+        <div class="factory-template-options" role="group" aria-label={t("factory.templateListLabel")}>
             <For each={props.templates}>
                 {(template) => (
                     <Button

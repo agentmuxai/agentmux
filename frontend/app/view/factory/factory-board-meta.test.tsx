@@ -3,7 +3,8 @@
 
 /**
  * An already-open Factory pane follows `factory:board`: a later open that names another board
- * switches the pane to it and clears the stage or gate that was selected.
+ * switches the pane to it and clears the stage or gate that was selected — and the previous
+ * board's factory ledger (with its Undo buttons) goes at once, not when the new board's read lands.
  */
 
 import { cleanup, render } from "@solidjs/testing-library";
@@ -21,6 +22,15 @@ vi.mock("@/app/store/rpc-api", () => ({
             }),
         KanbanStageCountsCommand: (_client: unknown, req: { board: string }) =>
             Promise.resolve({ board: req.board, stages: [], now: 0 }),
+        // Alpha's ledger lands at once; Beta's never lands, so a switch can be watched mid-flight.
+        FactoryLedgerCommand: (_client: unknown, req: { board: string }) =>
+            req.board === "alpha"
+                ? Promise.resolve({
+                      board: { id: "a", slug: "alpha", name: "Alpha" },
+                      factory: { template: "software", version: 1, rev: 1 },
+                      changes: [{ id: "c1", actor: "deke", actor_kind: "agent", at: 1_700_000_000_000, kind: "create", summary: "Alpha made", undone: false, undoable: true }],
+                  })
+                : new Promise(() => undefined),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -77,6 +87,19 @@ describe("an already-open Factory pane", () => {
             setBoard("beta");
             expect(select()?.value).toBe("beta");
             expect(view.container.querySelector(".factory-detail")).toBeNull();
+        } finally {
+            dispose();
+        }
+    });
+
+    it("drops the previous board's ledger (and its Undo) the moment the board switches", async () => {
+        const { view, setBoard, dispose } = mount("alpha");
+        try {
+            await vi.waitFor(() => expect(view.container.querySelector(".factory-ledger")?.textContent).toContain("Alpha made"));
+            expect(view.container.querySelector(".factory-ledger button")).toBeTruthy();
+            setBoard("beta");
+            await vi.waitFor(() => expect(view.container.querySelector("select")?.value).toBe("beta"));
+            expect(view.container.querySelector(".factory-ledger")).toBeNull();
         } finally {
             dispose();
         }

@@ -300,14 +300,18 @@ function useFactoryLedger(
     tick: () => number,
     setLedger: (ledger: FactoryLedgerData | null) => void
 ): void {
+    let shownBoard: string | null = null;
     createEffect(() => {
         const board = slug();
         changed();
         tick();
-        if (!board) {
+        // A board switch drops the previous board's ledger at once: its Undo buttons would send the
+        // old board's change ids against the board now shown.
+        if (board !== shownBoard) {
+            shownBoard = board;
             setLedger(null);
-            return;
         }
+        if (!board) return;
         if (ctx.visibility() !== "active") return;
         let live = true;
         void Promise.resolve()
@@ -408,6 +412,7 @@ function useFactoryActions(deps: {
     setSelected: (selected: Selection | null) => void;
     setShowNew: (show: boolean) => void;
     setCreatedNote: (note: string | null) => void;
+    setLedger: (ledger: FactoryLedgerData | null) => void;
     setLedgerTick: (pick: (n: number) => number) => void;
 }) {
     const [undoError, setUndoError] = createSignal<string | null>(null);
@@ -434,6 +439,8 @@ function useFactoryActions(deps: {
     // one-line summary where the person can read it before the ledger section below explains more.
     const onFactoryCreated = (boardSlug: string, summary: string) => {
         deps.setShowNew(false);
+        setUndoError(null);
+        deps.setLedger(null);
         deps.setCreatedNote(summary);
         deps.setSelected(null);
         deps.setSlug(boardSlug);
@@ -442,10 +449,13 @@ function useFactoryActions(deps: {
         deps.setLedgerTick((n) => n + 1);
     };
 
-    /** Switch the board shown, clearing the selection and recording the pick in the pane's meta. */
+    /** Switch the board shown, clearing the selection, the previous board's ledger and notes, and recording the pick in the pane's meta. */
     const switchBoard = (next: string) => {
         deps.setSlug(next);
         deps.setSelected(null);
+        deps.setLedger(null);
+        setUndoError(null);
+        deps.setCreatedNote(null);
         void deps.ctx.setMeta({ "factory:board": next });
     };
 
@@ -466,6 +476,7 @@ function useFactoryActions(deps: {
                 }
                 return refreshBoards().then((list) => {
                     const next = list?.default_board ?? list?.boards?.find((b) => b.default)?.slug ?? list?.boards?.[0]?.slug ?? null;
+                    deps.setLedger(null);
                     deps.setSlug(next);
                     if (next) void deps.ctx.setMeta({ "factory:board": next });
                     deps.setSelected(null);
@@ -512,6 +523,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setSelected,
         setShowNew,
         setCreatedNote,
+        setLedger,
         setLedgerTick,
     });
 
