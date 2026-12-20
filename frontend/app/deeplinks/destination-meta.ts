@@ -39,6 +39,9 @@ export const DEST_META = {
     kanbanOpen: "kanban:open",
     kanbanBoard: "kanban:board",
     kanbanWaits: "kanban:waits",
+    /** One-shot: a stage source to show alone in the Kanban (the Factory pane's stage click). */
+    kanbanFocusStage: "kanban:focus-stage",
+    factoryBoard: "factory:board",
     auditAgent: "audit:agent",
     auditSound: "audit:sound",
     auditMessage: "audit:message",
@@ -125,6 +128,25 @@ function droneMeta(link: ParsedDeepLink, paneView: string, focus: Record<string,
     if (!link.place) Object.assign(focus, sectionMetaOf(paneView, "jobs"));
 }
 
+/** The board views' places: a Kanban task, board, stage or pull-request filter, and a Factory board. */
+function boardViewMeta(link: ParsedDeepLink, focus: Record<string, unknown>): void {
+    const v = link.values;
+    if (link.view === "factory") {
+        if (link.place === "board") focus[DEST_META.factoryBoard] = str(v.board);
+        return;
+    }
+    if (link.place === "task") focus[DEST_META.kanbanOpen] = str(v.task);
+    if (link.place === "board") focus[DEST_META.kanbanBoard] = str(v.board);
+    if (link.place === "stage") {
+        focus[DEST_META.kanbanBoard] = str(v.board);
+        focus[DEST_META.kanbanFocusStage] = str(v.stage);
+    }
+    // `agentmux://reviews` is an alias of this place: the board filtered to cards with open pull requests.
+    if (link.place === "pulls") focus[DEST_META.kanbanWaits] = "open";
+    // The Kanban reads `<board>#<n>` as that board's task (kanban-section-state.ts).
+    if (link.place === "board-task") focus[DEST_META.kanbanOpen] = `${str(v.board)}#${str(v.task)}`;
+}
+
 /** The Editor's file (and the Media view, the Editor following its folder) and the Files view's folder, into `focus`. */
 function fileViewMeta(link: ParsedDeepLink, focus: Record<string, unknown>): void {
     const v = link.values;
@@ -207,12 +229,8 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             }
             break;
         case "kanban":
-            if (link.place === "task") focus[DEST_META.kanbanOpen] = str(v.task);
-            if (link.place === "board") focus[DEST_META.kanbanBoard] = str(v.board);
-            // `agentmux://reviews` is an alias of this place: the board filtered to cards with open pull requests.
-            if (link.place === "pulls") focus[DEST_META.kanbanWaits] = "open";
-            // The Kanban reads `<board>#<n>` as that board's task (kanban-section-state.ts).
-            if (link.place === "board-task") focus[DEST_META.kanbanOpen] = `${str(v.board)}#${str(v.task)}`;
+        case "factory":
+            boardViewMeta(link, focus);
             break;
         case "swarm":
             if (link.place === "section") {

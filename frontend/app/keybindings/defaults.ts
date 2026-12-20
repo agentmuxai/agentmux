@@ -121,6 +121,7 @@ export const DEFAULT_KEYBINDINGS: KeyBindingRow[] = [
         { command: "open:files", labelKey: "keys.open.files", letter: "f" },
         { command: "open:swarm", labelKey: "keys.open.swarm", letter: "s" },
         { command: "open:kanban", labelKey: "keys.open.kanban", letter: "k" },
+        { command: "open:factory", labelKey: "keys.open.factory", letter: "o" },
         { command: "open:vault", labelKey: "keys.open.vault", letter: "v" },
         { command: "open:history", labelKey: "keys.open.auditConversations", letter: "h" },
         { command: "open:sysinfo", labelKey: "keys.open.sysinfo", letter: "i" },

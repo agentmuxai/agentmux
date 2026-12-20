@@ -152,7 +152,7 @@ Like every other built-in pane, three ways, all landing on the same pane type:
   browsing as well as while searching).
 - **Deep link** — `agentmux://factory` opens/focuses the Factory pane, registered in the deep-link registry
   (`frontend/app/deeplinks/`) the same way `agentmux://kanban/...` and `agentmux://drone` are. A link may carry
-  the board (`agentmux://factory?board=<slug>`), matching the counts endpoint's per-board answer (§2.2).
+  the board (`agentmux://factory/board/<slug>`), matching the counts endpoint's per-board answer (§2.2).
 
 ### 4.2 Sections of the Factory pane
 

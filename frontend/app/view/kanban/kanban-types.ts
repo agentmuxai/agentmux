@@ -442,6 +442,23 @@ export interface KanbanStageCounts {
     board: string;
     now: number;
     stages: KanbanStageCount[];
+    /** How many tasks wait at each tracked gate (absent from an older srv). */
+    gates?: KanbanGateCount[];
+    /** The factory graph as data (absent from an older srv). */
+    graph?: KanbanFactoryGraph;
+}
+
+/** One tracked gate's waiting count (`kanban.stage-counts`). */
+export interface KanbanGateCount {
+    id: string;
+    count: number;
+}
+
+/** The stage graph as data (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §3): nodes are stage sources. */
+export interface KanbanFactoryGraph {
+    nodes: Array<{ id: string; stage: string }>;
+    edges: Array<{ from: string; to: string; kind: string }>;
+    gates: Array<{ id: string; after: string; tracked: boolean }>;
 }
 
 /** `kanban.act`'s request: one of the operator's moves. */
