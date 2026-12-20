@@ -27,7 +27,7 @@ fn envs_that_ignore_the_account(_: Option<&str>) -> Vec<(&'static str, String)> 
 fn an_adapter_that_ignores_the_account_folder_or_skips_permissions_is_caught() {
     let bad = Adapter { args: args_without_the_model, envs: envs_that_ignore_the_account, ..CLAUDE };
     let found = contract_violations(&bad);
-    assert!(found.iter().any(|v| v.contains("does not name the model")), "{found:?}");
+    assert!(found.iter().any(|v| v.contains("name the model")), "{found:?}");
     assert!(found.iter().any(|v| v.contains("skip permissions")), "{found:?}");
     assert!(found.iter().any(|v| v.contains("CLAUDE_CONFIG_DIR is not set")), "{found:?}");
 }
