@@ -455,7 +455,7 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
 pub(crate) fn relay_window_words(result: &Value) -> String {
     match result.get("delivery_ttl_seconds").and_then(|v| v.as_i64()).filter(|s| *s > 0) {
         Some(secs) if secs >= 3600 && secs % 3600 == 0 => format!("{} h", secs / 3600),
-        Some(secs) => format!("{} min", secs.div_ceil(60)),
+        Some(secs) => format!("{} min", (secs + 59) / 60),
         None => "30 min".to_string(),
     }
 }
