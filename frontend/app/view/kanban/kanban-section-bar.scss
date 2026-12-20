@@ -90,13 +90,19 @@
 }
 
 .kanban-section-bar__name {
-    // Whole words: "Needs you" and "In Research" were cut to 44 px in a 168px pane at 200% zoom.
-    // A short name breaks only between words. It keeps its min-content width, so it is not cut and
-    // not split mid-word. The link wraps, so the count drops under the name when the chip is narrow.
+    // A short name breaks only between words and keeps its own width. Breaking every name at
+    // 168 px / 200% turned "Backlog" into "Backl/og". A word longer than a normal stage word
+    // carries `--break` and may split inside the chip. `anywhere` is not used.
+    max-width: 100%;
     white-space: normal;
     overflow: visible;
     overflow-wrap: normal;
     word-break: normal;
+
+    &--break {
+        min-width: 0;
+        overflow-wrap: break-word;
+    }
 }
 
 .kanban-section-bar__count {

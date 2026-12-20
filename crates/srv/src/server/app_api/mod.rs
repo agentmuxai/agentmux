@@ -218,6 +218,7 @@ mod kanban_tokens;
 mod kanban_rollup;
 mod kanban_counts;
 pub(crate) mod factory_edit;
+pub(crate) mod factory_gates;
 pub(crate) mod factory_setup;
 mod jobs;
 mod jobs_edit;

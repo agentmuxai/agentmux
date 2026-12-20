@@ -156,7 +156,7 @@ fn list(state: &AppState) -> Result<PinnedSendersResult, String> {
         .map(|(agent_id, key, pinned_at, uid_pins)| {
             let refused = lan_refusals::get(&agent_id)
                 .filter(|r| r.key_b64 != key)
-                .map(|r| RefusedKeyInfo { key_fp: fingerprint(&r.key_b64), last_seen_at: r.last_seen_at, count: r.count, why: r.why });
+                .map(|r| refused_info(&r));
             let bound_to = state.mstore.lan_pin_installed(&agent_id).ok().flatten().map(|i| label(&i.host_hint, &i.instance_id));
             LanPinInfo { key_fp: fingerprint(&key), agent_id, pinned_at, uid_pins, refused, bound_to }
         })
@@ -172,7 +172,7 @@ fn list(state: &AppState) -> Result<PinnedSendersResult, String> {
             key_fp: String::new(),
             pinned_at: 0,
             uid_pins: 0,
-            refused: Some(RefusedKeyInfo { key_fp: fingerprint(&r.key_b64), last_seen_at: r.last_seen_at, count: r.count, why: r.why }),
+            refused: Some(refused_info(&r)),
             bound_to: None,
         })
         .collect();
@@ -189,6 +189,7 @@ fn list(state: &AppState) -> Result<PinnedSendersResult, String> {
                     instance: label(&c.host_hint, &c.instance_id),
                     last_seen_at: c.last_seen_at,
                     count: c.count as u32,
+                    cause: Some("another_install_speaks".to_string()),
                 }),
                 agent_id: p.agent_id,
                 channel: p.channel,
@@ -198,6 +199,18 @@ fn list(state: &AppState) -> Result<PinnedSendersResult, String> {
         None => Vec::new(),
     };
     Ok(PinnedSendersResult { lan, wan })
+}
+
+/// A refusal as the list shows it: fingerprint, when, how often, the sentence, the cause and what the pinned install says.
+fn refused_info(r: &lan_refusals::Refusal) -> RefusedKeyInfo {
+    RefusedKeyInfo {
+        key_fp: fingerprint(&r.key_b64),
+        last_seen_at: r.last_seen_at,
+        count: r.count,
+        why: r.why.clone(),
+        cause: Some(r.cause.as_str().to_string()),
+        host_says: r.host_says.map(|h| h.as_str().to_string()),
+    }
 }
 
 pub(super) fn label(host_hint: &str, instance_id: &str) -> String {

@@ -18,7 +18,7 @@ const ALLOWED_FIELDS = new Set([
     // frames
     "frames", "window_ms", "count", "total_ms", "worst_ms", "by_cause", "latest", "ago_ms", "duration_ms", "blocking_ms", "script_ms", "render_ms", "other_ms", "cause", "slowest_scripts", "invoker_type", "function", "file",
     // typing
-    "typing", "running", "current_window_ms", "current", "previous_window", "probe_ms_per_key", "surface", "keys", "median_ms", "p95_ms", "p99_ms", "stalls_100ms", "stalls_250ms", "stall_causes",
+    "typing", "running", "current_window_ms", "current", "previous_window", "probe_ms_per_key", "since_last_key_ms", "surface", "keys", "median_ms", "p95_ms", "p99_ms", "stalls_100ms", "stalls_250ms", "stall_causes",
     // census
     "census", "sampled_keys", "panes", "mutations_sampled", "rows", "group", "name", "per_key", "suspect",
     // ipc
@@ -103,6 +103,19 @@ describe("the typing and census groups", () => {
         const after = typingGroup(probe.peek()) as { current: unknown[]; previous_window: { keys: number }[] };
         expect(after.current).toHaveLength(0);
         expect(after.previous_window[0].keys).toBe(1);
+    });
+
+    it("say how long since the last key, and null before any", () => {
+        let t = 0;
+        const probe = createTypingProbe({ log: () => {}, now: () => t, nextPaint: (atFrame, afterPaint) => (atFrame(), afterPaint()) });
+        t = 500;
+        expect(typingGroup(probe.peek())).toMatchObject({ since_last_key_ms: null });
+        probe.key("composer", 480);
+        t = 2_700;
+        expect(typingGroup(probe.peek())).toMatchObject({ since_last_key_ms: 2_200 });
+        probe.flush();
+        t = 9_000;
+        expect(typingGroup(probe.peek())).toMatchObject({ since_last_key_ms: 8_500 });
     });
 
     it("rank the census rows and mark the ones that run more than once per key and pane", () => {

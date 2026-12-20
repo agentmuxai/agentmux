@@ -45,6 +45,8 @@ import type { DispatchUpdatedEvent } from "@/types/rpc/DispatchUpdatedEvent";
 import type { DockClearEvent } from "@/types/rpc/DockClearEvent";
 import type { EndpointNoticeEvent } from "@/types/rpc/EndpointNoticeEvent";
 import type { EventsDroppedEvent } from "@/types/rpc/EventsDroppedEvent";
+import type { FactoryGateEvent } from "@/types/rpc/FactoryGateEvent";
+import type { FactoryLimitEvent } from "@/types/rpc/FactoryLimitEvent";
 import type { FileRenamedEvent } from "@/types/rpc/FileRenamedEvent";
 import type { FilesChangedEvent } from "@/types/rpc/FilesChangedEvent";
 import type { FleetBroadcastProgressEvent } from "@/types/rpc/FleetBroadcastProgressEvent";
@@ -196,6 +198,8 @@ export type MuxEventPayloads = {
   "dreams:changed": null;
   "drones:changed": null;
   "editor:file_changed": PathChangedEvent;
+  "factory:gate": FactoryGateEvent;
+  "factory:limit": FactoryLimitEvent;
   "files:changed": FilesChangedEvent;
   "files:op": FsOpEvent;
   fleetbroadcastprogress: FleetBroadcastProgressEvent;
@@ -354,6 +358,8 @@ export const TYPED_MUX_EVENTS = [
   "dreams:changed",
   "drones:changed",
   "editor:file_changed",
+  "factory:gate",
+  "factory:limit",
   "files:changed",
   "files:op",
   "fleetbroadcastprogress",

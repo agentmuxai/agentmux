@@ -67,6 +67,25 @@ fn a_task_of_any_other_kind_is_taken_for_a_tool_call_and_fails_the_runner_test()
 }
 
 #[test]
+fn a_proposed_task_with_no_readable_kind_is_taken_for_a_tool_call() {
+    let no_kind = event("task.lifecycle.proposed", json!({ "event": { "kind": "proposed" } }));
+    let not_a_string = event("task.lifecycle.proposed", json!({ "event": { "kind": "proposed", "task_kind": 7 } }));
+    let null_kind = event("task.lifecycle.proposed", json!({ "event": { "kind": "proposed", "task_kind": null } }));
+    let no_event = event("task.lifecycle.proposed", json!({}));
+    for out in [no_kind, not_a_string, null_kind, no_event] {
+        assert_eq!(tool_calls(&out), 1, "{out}");
+    }
+    let known = run("{\"ops\":[]}", &[proposed("model.meta.response"), proposed("reminder.agent.verify-reminder")]);
+    assert_eq!(tool_calls(&known), 0, "the model's own response and a reminder are still not tool calls");
+}
+
+#[test]
+fn only_the_preset_withholds_muses_tools_so_it_has_no_hard_switch() {
+    assert!(!MUSE.hard_tool_switch, "the empty preset is the only guard: no flag withholds the tools by itself");
+    assert!(super::super::dream_harness::CLAUDE.hard_tool_switch, "Claude's --tools \"\" does");
+}
+
+#[test]
 fn a_failed_run_is_read_from_its_terminal_event_and_keeps_what_it_spent() {
     let failed_run = [
         event("run.usage", json!({ "models": [{ "input_tokens": 900, "output_tokens": 5 }] })),

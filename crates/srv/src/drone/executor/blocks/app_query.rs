@@ -334,7 +334,13 @@ pub(crate) fn agents_answer(rows: &[crate::backend::agent_runtime_state::AgentRu
     json!({ "count": rows.len(), "wanted_running": wanted.len(), "up": up, "all_up": down.is_empty(), "problem_count": down.len(), "problems": problems, "problem_names": names })
 }
 
-/// `tasks`: the tasks that match, newest first as the board lists them, cut to the limit.
+/// The most characters of a task's last note that a `tasks` answer carries.
+const NOTE_CHARS: usize = 300;
+
+/// `tasks`: the tasks that match, newest first as the board lists them, cut to the limit. Each says its board
+/// and the agent it is for as well as who holds it, the head of the holder's last note, and what srv has
+/// learned of its pull request (when it merged, and the release that holds it), so a sweep can tell a task
+/// whose agent quit or whose PR merged without asking GitHub.
 pub(crate) fn tasks_answer(all: &[BoardTask], f: &TaskFilter, now_ms: i64) -> Value {
     let idle_since = now_ms.saturating_sub(i64::try_from(f.idle_days).unwrap_or(i64::MAX).saturating_mul(24 * 3_600_000));
     let hits: Vec<Value> = all
@@ -350,7 +356,12 @@ pub(crate) fn tasks_answer(all: &[BoardTask], f: &TaskFilter, now_ms: i64) -> Va
                 "title": t.item.title,
                 "state": t.item.state,
                 "holder": t.item.claimed_by,
+                "target_agent": t.item.target_agent,
+                "board": t.card.board,
+                "note": t.card.note.chars().take(NOTE_CHARS).collect::<String>(),
                 "pr": t.card.pr_url,
+                "pr_merged_at": t.card.pr.as_ref().and_then(|p| p.merged_at),
+                "pr_released_in": t.card.pr.as_ref().map(|p| p.released_in.clone()).unwrap_or_default(),
                 "branch": t.card.branch,
                 "updated_at": t.item.updated_at,
                 "idle_days": (now_ms.saturating_sub(t.item.updated_at) / (24 * 3_600_000)).max(0),
@@ -649,6 +660,24 @@ mod tests {
         assert_eq!(one["tasks"][0]["num"], 1);
         assert_eq!(tasks_answer(&all, &f("nobody", "", ""), 0)["count"], 0);
         assert_eq!(tasks_answer(&all, &TaskFilter { limit: 1, ..Default::default() }, 0)["count"], 1);
+    }
+
+    #[test]
+    fn a_task_says_who_it_is_for_its_board_its_last_note_and_what_became_of_its_pr() {
+        use crate::backend::storage::work_prs::WorkPr;
+        let mut all = vec![task(1, "open", "", "https://github.com/o/r/pull/7"), task(2, "open", "", "")];
+        all[0].item.target_agent = "deke".into();
+        all[0].card.board = "work".into();
+        all[0].card.note = "agent quit".repeat(60);
+        all[0].card.pr = Some(WorkPr { merged_at: Some(5), released_in: "v0.60.80".into(), released_at: None });
+        let f = TaskFilter { limit: 50, ..Default::default() };
+        let out = tasks_answer(&all, &f, 10);
+        let one = &out["tasks"][0];
+        assert_eq!((one["target_agent"].clone(), one["board"].clone()), (json!("deke"), json!("work")));
+        assert_eq!((one["pr_merged_at"].clone(), one["pr_released_in"].clone()), (json!(5), json!("v0.60.80")));
+        assert_eq!(one["note"].as_str().unwrap().chars().count(), NOTE_CHARS, "the note is cut to its head");
+        let two = &out["tasks"][1];
+        assert_eq!((two["target_agent"].clone(), two["pr_merged_at"].clone(), two["pr_released_in"].clone(), two["note"].clone()), (json!(""), Value::Null, json!(""), json!("")));
     }
 
     #[test]

@@ -42,6 +42,10 @@ mod wan_check_tests;
 mod newer_peer_tests;
 #[cfg(test)]
 mod turn_gate_carry_tests;
+#[cfg(test)]
+mod trust_property_tests;
+#[cfg(kani)]
+mod trust_proofs;
 
 
 // ---- Constants ----

@@ -130,7 +130,7 @@ describe("build-server-package.yml: the hand-offs are bound", () => {
         expect(check).toBeLessThan(pack.findIndex((x) => /^Pack/.test(x)));
         const step = stepsOf("pack-macos")[check];
         expect(step).toContain("TEAM: ${{ vars.APPLE_TEAM_ID }}");
-        expect(step).toMatch(/\[ "\$\(find signed -mindepth 1 \| wc -l \| tr -d ' '\)" = 4 \]/);
+        expect(step).toMatch(/\[ "\$\(find signed -mindepth 1 \| wc -l \| tr -d ' '\)" = 5 \]/);
         expect(step).toContain("certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] =");
         expect(step).toContain("identifier \"ai.agentmux.srv\" and ");
         expect(step).toMatch(/codesign --verify --strict -R "=\$req" "\$f"/);
@@ -223,7 +223,7 @@ describe("build-server-package.yml: the packed programs must read as notarized",
         stub("sleep", "true");
         stub("spctl", spctlBody);
         mkdirSync(join(dir, "unpacked/pkg/bin"), { recursive: true });
-        for (const p of ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap"]) writeFileSync(join(dir, "unpacked/pkg/bin", p), "x");
+        for (const p of ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap", "agentmux-tray"]) writeFileSync(join(dir, "unpacked/pkg/bin", p), "x");
         const r = spawnSync("bash", ["-c", script], { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COUNT_DIR: dir }, encoding: "utf8" });
         return { status: r.status, out: `${r.stdout}${r.stderr}` };
     }
@@ -244,7 +244,7 @@ describe("build-server-package.yml: the packed programs must read as notarized",
         expect(r.out).toMatch(/::error::Gatekeeper did not report agentmux as a notarized Developer ID program after five tries/);
     });
 
-    it("fails when only one of the four is not notarized", () => {
+    it("fails when only one of the five is not notarized", () => {
         const r = run(`case "$*" in *agentmux-mcp) echo "rejected" >&2; exit 3 ;; *) echo "source=Notarized Developer ID" ;; esac`);
         expect(r.status, r.out).toBe(1);
         expect(r.out).toMatch(/agentmux-mcp as a notarized/);

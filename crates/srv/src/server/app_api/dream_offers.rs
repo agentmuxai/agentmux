@@ -16,7 +16,7 @@ use crate::backend::memory::dream_proposal::MemoryFile;
 use crate::backend::memory::pollination_give::{targets_for, Target};
 use crate::backend::memory::pollination_hold::{held_note, Held};
 use crate::backend::memory::pollination_match::{Kind, Receiver};
-use crate::backend::memory::pollination_pointer::Wanted;
+use crate::backend::memory::pollination_pointer::{refreshed, Wanted};
 use crate::backend::memory::pollination_receive::{holds, HandOver, Offered};
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::agent_retirements::state as retire_state;
@@ -178,7 +178,7 @@ pub(super) fn pointers(state_: &AppState, settings: &Settings, dream: &Dream, le
         return Vec::new();
     }
     let Ok(groups) = hand_overs(state_, dream, files) else { return Vec::new() };
-    groups
+    let mut wanted: Vec<Wanted> = groups
         .iter()
         .filter(|g| held_note(&g.file, &hand_of(g)).is_none() && !g.offers.iter().any(|(o, _)| pointer_made(state_, o)))
         .filter_map(|g| {
@@ -188,12 +188,64 @@ pub(super) fn pointers(state_: &AppState, settings: &Settings, dream: &Dream, le
                     && o.source_version == current.hash
                     && note.as_deref().is_some_and(|n| holds(n, &offered_of(o)))
             })?;
-            let receiver_note = o.receipt.rsplit_once(':')?.0.to_string();
-            let def = state_.mstore.agent_def_get(&o.receiver_agent).ok().flatten();
-            let receiver_name = def.map(|d| d.name).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| o.receiver_agent.clone());
-            Some(Wanted { offer_id: o.id.clone(), file: g.file.clone(), receiver_name, receiver_note })
+            wanted_for(state_, o, &g.file, false)
+        })
+        .collect();
+    wanted.extend(refreshes(state_, &groups, files));
+    wanted
+}
+
+/// A handed-over note as its pointer is written: who holds it now, as the person knows them, and the receiver's note.
+fn wanted_for(state_: &AppState, o: &Offer, file: &str, refresh: bool) -> Option<Wanted> {
+    let receiver_note = o.receipt.rsplit_once(':')?.0.to_string();
+    let def = state_.mstore.agent_def_get(&o.receiver_agent).ok().flatten();
+    let named = def.map(|d| d.name).filter(|n| !n.trim().is_empty());
+    // A first pointer may name the agent by its id; a refresh never swaps a readable name for one (the receiver is gone, or the
+    // registry could not be read).
+    let receiver_name = if refresh { named? } else { named.unwrap_or_else(|| o.receiver_agent.clone()) };
+    Some(Wanted { offer_id: o.id.clone(), file: file.to_string(), receiver_name, receiver_note, refresh })
+}
+
+/// Whether the pointer an offer was tied to was applied once, so the source's note says where its fact is held.
+fn pointer_applied(state_: &AppState, o: &Offer) -> bool {
+    if o.pointer_op_id.is_empty() {
+        return false;
+    }
+    let Ok(ops) = state_.id_store.dream_ops(&o.pointer_dream_id) else { return false };
+    ops.iter().any(|x| x.id == o.pointer_op_id && !x.applied_version_id.is_empty())
+}
+
+/// The pointers whose line is stale (Pollination spec §6.2): the receiver still holds the note the source handed over, and is
+/// named now otherwise than the line says. Only a note that is still exactly the pointer srv wrote is listed, so a note a person
+/// has edited since, or one that holds its fact again after an undo, is left as it is.
+fn refreshes(state_: &AppState, groups: &[Group], files: &[MemoryFile]) -> Vec<Wanted> {
+    groups
+        .iter()
+        .filter_map(|g| {
+            let current = files.iter().find(|f| f.name == g.file)?;
+            let (o, _) = g.offers.iter().find(|(o, note)| {
+                matches!(o.state.as_str(), state::ACCEPTED | state::MERGED)
+                    && note.as_deref().is_some_and(|n| holds(n, &offered_of(o)))
+                    && pointer_applied(state_, o)
+            })?;
+            let w = wanted_for(state_, o, &g.file, true)?;
+            let text = refreshed(&g.file, &current.text, &w.receiver_name, &w.receiver_note)?;
+            (!refresh_seen(state_, &o.source_agent, &g.file, &text)).then_some(w)
         })
         .collect()
+}
+
+/// Whether a pass of this agent already proposed this very text for the note and it did not stand: it is waiting for a person, was
+/// rejected or held, or was applied and then undone. Such a refresh is proposed once, like a first pointer the person decided
+/// about. An applied one does not count: the note itself says whether it is current, so a receiver renamed back to an earlier name
+/// (whose text an older pass carried) is refreshed again. A pass that failed carried nothing. A store that cannot be read says
+/// yes: no refresh is the safe answer.
+fn refresh_seen(state_: &AppState, agent: &str, file: &str, text: &str) -> bool {
+    let Ok(dreams) = state_.id_store.dream_list(None, Some(agent), None, 100) else { return true };
+    dreams.iter().filter(|d| d.state != dstate::FAILED).any(|d| {
+        let undone = d.state == dstate::REVERTED;
+        state_.id_store.dream_ops(&d.id).map_or(true, |ops| ops.iter().any(|x| x.filename == file && x.new_text == text && (x.applied_version_id.is_empty() || undone)))
+    })
 }
 
 /// The pointers still standing that their sources wrote for the offers these operations of a receiver's dream carry out, as

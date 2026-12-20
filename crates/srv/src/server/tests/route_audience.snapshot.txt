@@ -231,6 +231,7 @@
 /api/v1/debug-attach/stop	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/debug/x	everyone	open
 /api/v1/drone/x	everyone	open
+/api/v1/factory/x	everyone	open
 /api/v1/file/rename	everyone	open
 /api/v1/fleet/bulk-stop	everyone	open
 /api/v1/github/pr-merge	everyone	open

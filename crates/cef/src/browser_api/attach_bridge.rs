@@ -57,7 +57,7 @@ pub async fn attach_observe(State(state): State<Arc<AppState>>, Json(req): Json<
 }
 
 /// The windows to read: the one that holds the caller's pane first, then (when `all`) the other windows of AgentMux's own.
-async fn windows_to_read(state: &Arc<AppState>, block_id: &str, all: bool) -> Result<Vec<String>, String> {
+pub(super) async fn windows_to_read(state: &Arc<AppState>, block_id: &str, all: bool) -> Result<Vec<String>, String> {
     let own = state.browser_api.target_cache.resolve(state, block_id).await?;
     if !own.scope_to_block {
         return Err(format!("pane {block_id:?} is a browser pane, not an AgentMux window: call from your own agent pane"));

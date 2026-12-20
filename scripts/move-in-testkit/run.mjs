@@ -28,6 +28,7 @@ import {
 import { adapterFor, isPidAlive, terminatePid } from "./lib/adapters.mjs";
 import { compareChecksums, findUnexpectedFiles, hashEntries, sha256File } from "./lib/checksums.mjs";
 import { connectCdp } from "./lib/cdp.mjs";
+import { captureEvidence } from "./lib/evidence.mjs";
 import { loadPersonaPolicy, loadPersonaText } from "./lib/persona.mjs";
 import { PanelActor, probeTextFor } from "./lib/panel-actor.mjs";
 import { PanelUi } from "./lib/panel-ui.mjs";
@@ -60,7 +61,7 @@ function hostPlatform() {
     return "linux";
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
     const args = {
         platform: hostPlatform(),
         persona: null,
@@ -74,6 +75,9 @@ function parseArgs(argv) {
         overcap: false,
         timeCapMinutes: 30,
         suiteCapMinutes: 30,
+        // The test profile's Dreams route is capped by the build's own small Dreams caps; the kit also declares
+        // a per-run ceiling (a couple of dollars at most on a priced route) and the scorer fails spend over it.
+        memoryCapUsd: 2,
         buildCommit: null,
         buildLabel: null,
         xvfb: "auto",
@@ -103,6 +107,11 @@ function parseArgs(argv) {
         else if (arg === "--seed") args.seed = Number(value());
         else if (arg === "--time-cap-min") args.timeCapMinutes = Number(value());
         else if (arg === "--suite-cap-min") args.suiteCapMinutes = Number(value());
+        else if (arg === "--memory-cap-usd") {
+            const cap = Number(value());
+            if (!Number.isFinite(cap) || cap < 0) throw new Error("--memory-cap-usd must be a finite number >= 0");
+            args.memoryCapUsd = cap;
+        }
         else if (arg === "--build-commit") args.buildCommit = value();
         else if (arg === "--build-label") args.buildLabel = value();
         else if (arg === "--xvfb") args.xvfb = value();
@@ -117,7 +126,7 @@ function usage() {
         "Usage: node scripts/move-in-testkit/run.mjs --persona <riley|alex> --build <path> --out <dir>",
         "  [--platform <windows|macos|linux>] [--variant <default|decline-memory>] [--actor <panel|guide>]",
         "  [--home <profile-home>] [--appdata <profile-appdata>] [--seed <n>] [--overcap]",
-        "  [--time-cap-min <n>] [--suite-cap-min <n>] [--build-commit <sha>] [--build-label <label>]",
+        "  [--time-cap-min <n>] [--suite-cap-min <n>] [--memory-cap-usd <n>] [--build-commit <sha>] [--build-label <label>]",
         "  [--xvfb auto|on|off] [--unsandboxed] [--keep-profile]",
     ].join("\n");
 }
@@ -180,6 +189,8 @@ function setupErrorReport({ outDir, options, startedAt, error, platform, home, a
         guide: { present: false },
         timeCapMinutes: options.timeCapMinutes,
         suiteWallClockCapMinutes: options.suiteCapMinutes,
+        memoryCapUsd:
+            Number.isFinite(Number(options.memoryCapUsd)) && Number(options.memoryCapUsd) >= 0 ? Number(options.memoryCapUsd) : 2,
         outcome: "setup_error",
         verdict: "inconclusive",
         setup: { error: error.message, kind: error.kind ?? "setup_error", details: error.details ?? null },
@@ -347,7 +358,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
         if (!discovery) throw new SetupError("the build published no discovery file");
         // Installed builds keep their plan under the versioned instance data dir the discovery record names;
         // the profile root stays the discovery and cleanup root.
-        const planDataDir = path.resolve(discovery.dataDir ?? dataDir);
+        let planDataDir = path.resolve(discovery.dataDir ?? dataDir);
         if (discovery.hostPid) recordPidFn(outDir, discovery.hostPid, { kind: "host" });
         addEvent("discovered", { debugPort: discovery.debugPort, hostPid: discovery.hostPid, instance: discovery.instance, isDev: discovery.isDev });
 
@@ -367,6 +378,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
         // The extra folders themselves are part of the fixture tree as folders; use ground truth's absolute paths.
         const resolvedExtraFolders = groundTruth.extraFolders.map((folder) => path.resolve(folder));
         const planIdRef = { id: null };
+        const evidenceRef = { pre: null, post: null };
         const ui = deps.ui ?? new PanelUi(driver, { platform });
         const hooks = {
             onEvent: (event) => {
@@ -381,13 +393,32 @@ export async function runTest(rawOptions = {}, deps = {}) {
                         label,
                         planId: planIdRef.id ?? undefined,
                     };
-                    const snap = deps.snapshotPlanState
-                        ? deps.snapshotPlanState(snapshotArgs)
-                        : snapshotPlanState(snapshotArgs);
+                    const snap = deps.snapshotPlanState ? deps.snapshotPlanState(snapshotArgs) : snapshotPlanState(snapshotArgs);
                     snapshots.push({ label, planId: snap.planId, files: snap.files });
                     if (snap.planId) planIdRef.id = snap.planId;
                 } catch (error) {
                     addEvent("snapshot_error", { label, error: error.message });
+                }
+                if (label === "ready" || label === "probe") {
+                    try {
+                        evidenceRef.pre =
+                            deps.captureEvidence?.({
+                                home: resolvedHome,
+                                dataDir: planDataDir,
+                                runDir: outDir,
+                                label: "captured-pre",
+                                clock,
+                            }) ??
+                            captureEvidence({
+                                home: resolvedHome,
+                                dataDir: planDataDir,
+                                runDir: outDir,
+                                label: "captured-pre",
+                                clock,
+                            });
+                    } catch (error) {
+                        addEvent("capture_pre_error", { error: error.message });
+                    }
                 }
                 try {
                     if (driver?.screenshot) {
@@ -457,6 +488,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
                     const newDriver = await connectFn({ port: newDiscovery.debugPort });
                     driver = newDriver;
                     discovery = newDiscovery;
+                    planDataDir = path.resolve(newDiscovery.dataDir ?? planDataDir);
                     addEvent("restart_launched", { debugPort: newDiscovery.debugPort, hostPid: newDiscovery.hostPid });
                     return { restarted: true, driver: newDriver, discovery: newDiscovery };
                 } catch (error) {
@@ -617,6 +649,25 @@ export async function runTest(rawOptions = {}, deps = {}) {
         const stopFn = deps.stopRecordedPids ?? stopRecordedPids;
         const stopped = await stopFn(outDir, { platform: csPlatform, terminate: deps.terminatePid ?? terminatePid });
         addEvent("stopped", { results: stopped.map((s) => ({ pid: s.pid, stopped: s.stopped })) });
+        try {
+            evidenceRef.post =
+                deps.captureEvidence?.({
+                    home: resolvedHome,
+                    dataDir: planDataDir,
+                    runDir: outDir,
+                    label: "captured",
+                    clock,
+                }) ??
+                captureEvidence({
+                    home: resolvedHome,
+                    dataDir: planDataDir,
+                    runDir: outDir,
+                    label: "captured",
+                    clock,
+                });
+        } catch (error) {
+            addEvent("capture_post_error", { error: error.message });
+        }
         let reset = null;
         if (!options.keepProfile) {
             reset = (deps.resetProfile ?? resetProfile)({ runDir: outDir, expect: [dataDir], platform: csPlatform });
@@ -653,17 +704,30 @@ export async function runTest(rawOptions = {}, deps = {}) {
             firstLaunch,
             runDir: outDir,
             dataDir: planDataDir,
+            capturedPre: path.join(outDir, "captured-pre"),
+            capturedPost: path.join(outDir, "captured"),
+            evidence: evidenceRef,
             planId: planIdRef.id ?? readLastPlanId(planDataDir),
             outcome,
             actorError: actorError ? { message: actorError.message } : null,
         });
-        writeJson(path.join(outDir, "findings.json"), { findings: score.findings ?? [], safetyFailures: score.safetyFailures ?? [], notes: score.notes ?? [] });
+        writeJson(path.join(outDir, "usage.json"), score.usage ?? usage);
+        writeJson(path.join(outDir, "findings.json"), {
+            verdict: score.verdict,
+            verdictReason: score.verdictReason ?? null,
+            findings: score.findings ?? [],
+            safetyFailures: score.safetyFailures ?? [],
+            notes: score.notes ?? [],
+            judge: score.judge ?? null,
+        });
 
         const reportArtifacts = {
             ...defaultArtifacts(),
             logs: "logs/",
             screenshots: "screenshots/",
             snapshots: "snapshots/",
+            capturedPre: "captured-pre/",
+            capturedPost: "captured/",
         };
         const report = buildRunReport({
             runId: options.runId ?? `${options.persona}-${platform}-${options.variant}-${Date.now()}`,
@@ -692,6 +756,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
             },
             timeCapMinutes: options.timeCapMinutes,
             suiteWallClockCapMinutes: options.suiteCapMinutes,
+            memoryCapUsd: score.memoryCapUsd ?? 2,
             outcome,
             verdict: score.verdict,
             timings,

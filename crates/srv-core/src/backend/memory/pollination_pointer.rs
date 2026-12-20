@@ -27,6 +27,8 @@ pub struct Wanted {
     /// The receiver's name, as the person knows it, and the note that holds the fact.
     pub receiver_name: String,
     pub receiver_note: String,
+    /// The note already is a pointer srv wrote, and the receiver is now named otherwise: the line is written again (§6.2).
+    pub refresh: bool,
 }
 
 /// The source's note as a pointer: its name, its description as the subject, and where the fact is held. `Err` when the note has
@@ -42,6 +44,21 @@ pub fn pointer_note(file: &str, text: &str, receiver_name: &str, receiver_note: 
     let title = front(text, "name").map(|n| label(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| label(stem));
     let kind = parse_frontmatter_type(text).unwrap_or_else(|| "reference".to_string());
     Ok(format!("---\nname: {title}\ndescription: {subject}\nmetadata:\n  type: {kind}\n---\n{subject}: now held by {who}, note {held_in}.\n"))
+}
+
+/// A pointer srv wrote, written again for the receiver's name and note as they are now (§6.2: a rename makes the line stale). Only
+/// a note that is exactly what `pointer_note` writes is touched: the line is read back, the note is rebuilt from it, and the two
+/// must be the same text, so a note anyone edited since (or one that holds its fact again) is never rewritten here. `None` when
+/// the note is not such a pointer, or the line already says what it should.
+pub fn refreshed(file: &str, text: &str, receiver_name: &str, receiver_note: &str) -> Option<String> {
+    let line = body_of(text).lines().last()?;
+    let (_, held) = line.rsplit_once(": now held by ")?;
+    let (who, held_in) = held.strip_suffix('.')?.rsplit_once(", note ")?;
+    if pointer_note(file, text, who, held_in).ok()? != text {
+        return None;
+    }
+    let now = pointer_note(file, text, receiver_name, receiver_note).ok()?;
+    (now != text).then_some(now)
 }
 
 /// What the pointers of a pass came to.
@@ -69,7 +86,12 @@ pub fn plan(wanted: &[Wanted], dream_id: &str, first_index: usize, touched: &[St
             out.dropped.push((w.offer_id.clone(), "another operation of this pass changes the note".into()));
             continue;
         }
-        let text = match pointer_note(&w.file, &note.text, &w.receiver_name, &w.receiver_note) {
+        let made = if w.refresh {
+            refreshed(&w.file, &note.text, &w.receiver_name, &w.receiver_note).ok_or("the note is no longer a pointer srv wrote, or says who holds it already")
+        } else {
+            pointer_note(&w.file, &note.text, &w.receiver_name, &w.receiver_note)
+        };
+        let text = match made {
             Ok(text) => text,
             Err(why) => {
                 out.dropped.push((w.offer_id.clone(), why.to_string()));
@@ -77,13 +99,21 @@ pub fn plan(wanted: &[Wanted], dream_id: &str, first_index: usize, touched: &[St
             }
         };
         let quote: String = body_of(&note.text).chars().take(200).collect();
-        let why = format!("Handed over to {}, who now holds it.", label(&w.receiver_name));
+        let why = if w.refresh {
+            format!("{} is now named or held otherwise: the pointer says where the note is now.", label(&w.receiver_name))
+        } else {
+            format!("Handed over to {}, who now holds it.", label(&w.receiver_name))
+        };
         match check_built(op::REWRITE, &w.file, text, &why, &w.file, &quote, ctx, &used) {
             Ok(mut o) => {
                 o.id = format!("{dream_id}-op{}", first_index + out.ops.len());
                 o.dream_id = dream_id.to_string();
                 used.push(w.file.clone());
-                out.linked.push((w.offer_id.clone(), o.id.clone()));
+                // A refresh is not tied to the offer: the offer keeps the pointer that replaced the fact, so a receiver's undo still
+                // finds it (and asks, as the note was changed since, before it puts the fact back).
+                if !w.refresh {
+                    out.linked.push((w.offer_id.clone(), o.id.clone()));
+                }
                 out.ops.push(o);
             }
             Err(why) => out.dropped.push((w.offer_id.clone(), why)),

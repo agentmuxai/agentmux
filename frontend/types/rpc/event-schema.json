@@ -618,6 +618,24 @@
     }
   },
   {
+    "event": "factory:gate",
+    "payloadTs": {
+      "imports": [
+        "FactoryGateEvent"
+      ],
+      "name": "FactoryGateEvent"
+    }
+  },
+  {
+    "event": "factory:limit",
+    "payloadTs": {
+      "imports": [
+        "FactoryLimitEvent"
+      ],
+      "name": "FactoryLimitEvent"
+    }
+  },
+  {
     "event": "files:changed",
     "payloadTs": {
       "imports": [

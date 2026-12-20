@@ -41,7 +41,7 @@ use super::StoreError;
 
 /// The shape this build writes, and the newest `db_kanban_schema.version` it opens. Add a
 /// [`Step`] for every change from now on; a released shape already written is never edited.
-pub const KANBAN_SCHEMA_VERSION: i64 = 14;
+pub const KANBAN_SCHEMA_VERSION: i64 = 15;
 
 /// The one-row table holding the shape a file was last brought to.
 const VERSION_TABLE: &str = "
@@ -351,8 +351,62 @@ const STEPS: &[Step] = &[
              );",
         )],
     },
+    // Gates as data (the Factory MuxAPI spec 1.4, 2): what an agent recorded
+    // about one gate of one task, the history of those marks, and who watches a board's factory.
     Step {
         version: 14,
+        release: "0.60.89",
+        actions: &[
+            Action::Sql(
+                "CREATE TABLE IF NOT EXISTS db_factory_gate_marks (
+                     board        TEXT NOT NULL,
+                     gate         TEXT NOT NULL,
+                     work_id      TEXT NOT NULL,
+                     state        TEXT NOT NULL,
+                     by_agent     TEXT NOT NULL,
+                     at           INTEGER NOT NULL,
+                     note         TEXT NOT NULL DEFAULT '',
+                     evidence     TEXT NOT NULL DEFAULT '',
+                     head_key     TEXT NOT NULL DEFAULT '',
+                     quote_person TEXT NOT NULL DEFAULT '',
+                     quote_text   TEXT NOT NULL DEFAULT '',
+                     quote_at     INTEGER,
+                     PRIMARY KEY (board, gate, work_id)
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_factory_gate_marks_work ON db_factory_gate_marks (work_id);",
+            ),
+            Action::Sql(
+                "CREATE TABLE IF NOT EXISTS db_factory_gate_history (
+                     id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                     board    TEXT NOT NULL,
+                     gate     TEXT NOT NULL,
+                     work_id  TEXT NOT NULL,
+                     event    TEXT NOT NULL,
+                     by_agent TEXT NOT NULL DEFAULT '',
+                     at       INTEGER NOT NULL,
+                     note     TEXT NOT NULL DEFAULT '',
+                     evidence TEXT NOT NULL DEFAULT '',
+                     attested INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_factory_gate_history_gate ON db_factory_gate_history (board, gate, id);",
+            ),
+            Action::Sql(
+                "CREATE TABLE IF NOT EXISTS db_factory_watches (
+                     board      TEXT NOT NULL,
+                     agent      TEXT NOT NULL,
+                     agent_uid  TEXT NOT NULL DEFAULT '',
+                     on_events  TEXT NOT NULL,
+                     minutes    INTEGER,
+                     wake       INTEGER NOT NULL DEFAULT 0,
+                     created_at INTEGER NOT NULL,
+                     PRIMARY KEY (board, agent)
+                 );",
+            ),
+        ],
+    },
+    // A board's factory record and its change ledger (the Factory MuxAPI spec 1.2).
+    Step {
+        version: 15,
         release: "0.60.89",
         actions: &[Action::Sql(
             "CREATE TABLE IF NOT EXISTS db_factory_records (

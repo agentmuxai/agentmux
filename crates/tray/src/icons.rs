@@ -33,9 +33,8 @@ pub fn decode_rgba8(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
     Ok((buf, info.width, info.height))
 }
 
-/// Decode `png_bytes`, box-downscale to `size`², and paint the attention dot
-/// (bottom-right, ~size/4 radius, 1px dark ring). `None` on any decode failure.
-pub fn badge_rgba(png_bytes: &[u8], size: u32) -> Option<Vec<u8>> {
+/// Decode `png_bytes` and box-downscale it to `size`² RGBA8. `None` on any decode failure.
+fn scaled_rgba(png_bytes: &[u8], size: u32) -> Option<Vec<u8>> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().ok()?;
@@ -76,6 +75,14 @@ pub fn badge_rgba(png_bytes: &[u8], size: u32) -> Option<Vec<u8>> {
             }
         }
     }
+    Some(out)
+}
+
+/// Decode `png_bytes`, box-downscale to `size`², and paint the attention dot
+/// (bottom-right, ~size/4 radius, 1px dark ring). `None` on any decode failure.
+pub fn badge_rgba(png_bytes: &[u8], size: u32) -> Option<Vec<u8>> {
+    let mut out = scaled_rgba(png_bytes, size)?;
+    let n = size as usize;
     // Dot: centre in the bottom-right, radius ~ size/4, 1px dark ring.
     let r = (n as f32) * 0.26;
     let (cx, cy) = (n as f32 - r - 0.5, n as f32 - r - 0.5);
@@ -91,6 +98,126 @@ pub fn badge_rgba(png_bytes: &[u8], size: u32) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// The Headless badge's accent colour: the same brand orange the attention dot uses, as an opaque
+/// square in the bottom-right corner so the Headless icon and the desktop icon are told apart
+/// without hovering (`SPEC_HEADLESS_TRAY_2026_12_19.md` §3).
+const HEADLESS_BADGE: [u8; 4] = [0xFF, 0x8A, 0x00, 0xFF];
+const HEADLESS_BADGE_EDGE: [u8; 4] = [0x1A, 0x1A, 0x1A, 0xFF];
+
+/// Decode `png_bytes`, box-downscale to `size`², and paint the Headless corner square (accent fill,
+/// 1px dark top/left edge). `None` on any decode failure.
+pub fn headless_badge_rgba(png_bytes: &[u8], size: u32) -> Option<Vec<u8>> {
+    let mut out = scaled_rgba(png_bytes, size)?;
+    let n = size as usize;
+    if n < 4 {
+        return Some(out);
+    }
+    let side = ((n as f32) * 0.34).round().clamp(4.0, (n / 2) as f32) as usize;
+    let (x0, y0) = (n - side, n - side);
+    for y in y0..n {
+        for x in x0..n {
+            let o = (y * n + x) * 4;
+            let edge = x == x0 || y == y0;
+            out[o..o + 4].copy_from_slice(if edge { &HEADLESS_BADGE_EDGE } else { &HEADLESS_BADGE });
+        }
+    }
+    Some(out)
+}
+
+/// Add the opaque Headless corner square to a monochrome template glyph's alpha mask (macOS keeps
+/// it a template image, so only the shape is added).
+pub fn template_with_headless_badge(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return rgba;
+    }
+    let side = ((w.max(h) as f32) * 0.26).round().clamp(4.0, (w.min(h) / 2) as f32) as usize;
+    let (x0, y0) = (w.saturating_sub(side), h.saturating_sub(side));
+    for y in y0..h {
+        for x in x0..w {
+            let o = (y * w + x) * 4;
+            rgba[o + 3] = 0xFF;
+        }
+    }
+    rgba
+}
+
+/// The macOS Headless menu-bar source: the embedded template glyph plus the Headless corner shape.
+pub fn menubar_template_headless_source() -> IconSource {
+    match decode_rgba8(MENUBAR_TEMPLATE_PNG) {
+        Ok((rgba, width, height)) => {
+            let rgba = template_with_headless_badge(rgba, width, height);
+            IconSource::Rgba { rgba, width, height, template: true }
+        }
+        Err(_) => IconSource::Rgba {
+            rgba: fallback_rgba([0, 0, 0, 0xFF]),
+            width: 16,
+            height: 16,
+            template: true,
+        },
+    }
+}
+
+/// The Linux Headless source: the embedded 71x71 mark with the Headless corner square.
+pub fn linux_headless_source() -> IconSource {
+    match headless_badge_rgba(BRAND_71_PNG, 71) {
+        Some(rgba) => IconSource::Rgba { rgba, width: 71, height: 71, template: false },
+        None => IconSource::Rgba {
+            rgba: fallback_rgba([0xFF, 0x6B, 0x00, 0xFF]),
+            width: 16,
+            height: 16,
+            template: false,
+        },
+    }
+}
+
+/// The Windows Headless icon: the brand mark at the system small-icon size with the corner square.
+pub fn windows_headless_source() -> Option<IconSource> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64) as u32;
+        let rgba = headless_badge_rgba(BRAND_150_PNG, size)?;
+        Some(IconSource::Rgba { rgba, width: size, height: size, template: false })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+/// The Headless tray icon for this platform (desktop mark plus the Headless corner badge).
+pub fn headless_source() -> IconSource {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(src) = windows_headless_source() {
+            return src;
+        }
+        let size = 16u32;
+        return match headless_badge_rgba(BRAND_150_PNG, size) {
+            Some(rgba) => IconSource::Rgba { rgba, width: size, height: size, template: false },
+            None => IconSource::Rgba {
+                rgba: fallback_rgba([0xFF, 0x6B, 0x00, 0xFF]),
+                width: 16,
+                height: 16,
+                template: false,
+            },
+        };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        menubar_template_headless_source()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_headless_source()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        linux_headless_source()
+    }
 }
 
 /// RGBA → ARGB (big-endian), as the SNI `IconPixmap` property wants.
@@ -184,6 +311,37 @@ mod tests {
             let o = (y * n + x) * 4;
             assert_eq!(&px[o..o + 4], &[0xFF, 0x8A, 0x00, 0xFF], "size {size}");
         }
+    }
+
+    #[test]
+    fn headless_badge_paints_an_opaque_square_in_the_corner() {
+        for size in [16u32, 20, 24, 32, 71] {
+            let px = headless_badge_rgba(BRAND_71_PNG, size).expect("decodes");
+            assert_eq!(px.len(), (size * size * 4) as usize);
+            let n = size as usize;
+            // A pixel inside the square (one in from the top/left edge of the square) is the accent.
+            let side = ((n as f32) * 0.34).round().clamp(4.0, (n / 2) as f32) as usize;
+            let (x, y) = (n - side + 1, n - side + 1);
+            let o = (y * n + x) * 4;
+            assert_eq!(&px[o..o + 4], &HEADLESS_BADGE, "size {size}");
+            // The square's top-left corner is the dark edge, and the opposite corner is untouched brand mark.
+            let o = ((n - side) * n + (n - side)) * 4;
+            assert_eq!(&px[o..o + 4], &HEADLESS_BADGE_EDGE, "size {size}");
+        }
+    }
+
+    #[test]
+    fn the_template_headless_badge_adds_an_opaque_corner_and_stays_a_template() {
+        let (rgba, w, h) = decode_rgba8(MENUBAR_TEMPLATE_PNG).expect("decodes");
+        let out = template_with_headless_badge(rgba, w, h);
+        assert_eq!(out.len(), (w * h * 4) as usize);
+        let n = (w as usize).max(h as usize);
+        let side = ((n as f32) * 0.26).round().clamp(4.0, (w.min(h) / 2) as f32) as usize;
+        let (x, y) = (w as usize - 1, h as usize - 1);
+        assert_eq!(out[(y * w as usize + x) * 4 + 3], 0xFF, "the corner square is opaque");
+        assert_eq!(out[((h as usize - side) * w as usize + (w as usize - side)) * 4 + 3], 0xFF);
+        let src = menubar_template_headless_source();
+        assert!(src.is_template());
     }
 
     #[test]

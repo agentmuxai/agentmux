@@ -545,6 +545,36 @@ async fn the_shutdown_route_cancels_the_token_that_ends_the_server() {
     set_shutdown(tokio_util::sync::CancellationToken::new());
 }
 
+/// `health` is a signed command too: the tray helper reads the App health answer over the channel,
+/// never with the key as a header.
+#[tokio::test]
+async fn the_health_route_answers_the_app_health_report_on_a_signed_channel() {
+    let _only = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    let body = open.ask(&router, "/auth/health", "{}").await;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(v["status"].as_str().is_some(), "{body}");
+    assert!(v["agents"].is_object(), "{body}");
+    assert!(v["update"].is_object(), "{body}");
+}
+
+/// `update-status` is a signed command too: the tray helper reads the App update-status answer over
+/// the channel, never with the key as a header.
+#[tokio::test]
+async fn the_update_status_route_answers_the_app_update_status_on_a_signed_channel() {
+    let _only = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    let body = open.ask(&router, "/auth/update-status", "{}").await;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(v["state"].is_string(), "{body}");
+    assert!(v["current"].is_string(), "{body}");
+    assert!(v.get("can_download").is_some(), "{body}");
+}
+
 // ---- The proof of the key ----
 
 /// The key is never sent: where it used to be accepted, it is now refused, on every key route.
@@ -552,7 +582,7 @@ async fn the_shutdown_route_cancels_the_token_that_ends_the_server() {
 async fn the_key_itself_is_not_accepted_on_any_command_route() {
     ensure_shape();
     let router = build_router(test_state());
-    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown"] {
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/health", "/auth/update-status"] {
         let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, KEY)], r#"{"code":"x","accept":true}"#);
         let (status, _, body) = call(&router, req).await;
         assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");
@@ -995,7 +1025,7 @@ async fn a_host_agents_grant_is_not_accepted_on_any_sign_in_route() {
     ensure_shape();
     let router = build_router(test_state());
     let grant = crate::backend::host_grant::key_for_block("hg-sign-in-routes", "a-token");
-    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/health", "/auth/update-status", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
         let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, &grant)], r#"{"code":"x","accept":true}"#);
         let (status, headers, body) = call(&router, req).await;
         assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");

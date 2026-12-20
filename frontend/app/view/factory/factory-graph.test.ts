@@ -81,6 +81,37 @@ describe("factoryModel", () => {
         expect(gate("operator-word")?.count).toBeNull();
     });
 
+    it("draws a rule-only gate as tracked once agents have marked it, with its count, failures and recent marks", () => {
+        const recent = [
+            { task: "#12", state: "failed", effect: "failed", by: "agent-a", at: NOW - 1000, note: "icon clipped" },
+            { task: "#9", state: "passed", effect: "passed", by: "agent-b", at: NOW - 5000 },
+        ] as const;
+        const model = factoryModel(
+            DEFAULT_FACTORY_GRAPH,
+            counts([], [
+                { id: "checks", count: 2 },
+                { id: "look-check", count: 3, tracked: true, source: "marked", waiting: 2, failing: 1, passed_recent: 1, recent: [...recent] },
+            ]),
+            defaultStages()
+        );
+        const look = model.gates.find((g) => g.id === "look-check");
+        expect(look).toMatchObject({ tracked: true, marked: true, count: 3, failing: 1, afterNodeId: "merged" });
+        expect(look?.recent.map((m) => m.task)).toEqual(["#12", "#9"]);
+        // The gate the app counts itself is not marked, and a gate with no mark stays rule only.
+        expect(model.gates.find((g) => g.id === "checks")).toMatchObject({ marked: false, failing: 0, recent: [] });
+        expect(model.gates.find((g) => g.id === "operator-word")).toMatchObject({ tracked: false, marked: false, count: null });
+    });
+
+    it("carries a gate's own label from the graph, for one the app has no words for", () => {
+        const graph = {
+            ...DEFAULT_FACTORY_GRAPH,
+            gates: [...DEFAULT_FACTORY_GRAPH.gates, { id: "sources-checked", after: "review", tracked: false, label: "Sources checked", who: "agent" as const, needs: "marks" as const }],
+        };
+        const model = factoryModel(graph, counts([]), defaultStages());
+        expect(model.gates.find((g) => g.id === "sources-checked")?.label).toBe("Sources checked");
+        expect(model.gates.find((g) => g.id === "checks")?.label).toBeNull();
+    });
+
     it("carries the drone that automates a stage from the graph definition, where one is named", () => {
         const graph = {
             ...DEFAULT_FACTORY_GRAPH,

@@ -1,0 +1,73 @@
+# owner: platform (AgentY's seat)
+name: Kani proofs
+
+# Machine-checked proofs (Kani) for how a Jekt's trust, tier and stop are decided: crates/srv-core/src/backend/reactive/trust_proofs.rs.
+# Opt-in: it runs by hand (Actions > Kani proofs > Run workflow), on a pull request that touches the code the proofs read, and
+# once a week on main (which also saves the build cache the pull request runs restore).
+# Not a required check. Linux only: Kani does not run on Windows.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+  pull_request:
+    paths:
+      - "crates/srv-core/src/backend/reactive/trust_proofs.rs"
+      - "crates/srv-core/src/backend/reactive/deliver_steps.rs"
+      - "crates/srv-core/src/backend/reactive/sanitize.rs"
+      - "crates/srv-core/src/backend/reactive/types.rs"
+      - "crates/srv-core/src/backend/message_origin.rs"
+      - ".github/workflows/kani-proofs.yml"
+
+concurrency:
+  group: kani-proofs-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  KANI_VERSION: "0.68.0"
+
+jobs:
+  kani:
+    name: cargo kani (agentmux-srv-core)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+      - name: Install build deps
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome*
+          bash scripts/ci-apt.sh update
+          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Install Kani
+        run: |
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup
+      - name: Check the proofs
+        run: cargo kani -Z stubbing -p agentmux-srv-core
