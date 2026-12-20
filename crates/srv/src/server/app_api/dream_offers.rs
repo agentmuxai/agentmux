@@ -235,13 +235,16 @@ fn refreshes(state_: &AppState, groups: &[Group], files: &[MemoryFile]) -> Vec<W
         .collect()
 }
 
-/// Whether a pass of this agent already carried this very text for the note, whatever became of it (waiting for a person, applied,
-/// rejected, undone): a refresh is proposed once, like a first pointer the person decided about. Another rename makes another text,
-/// which is proposed. A pass that failed carried nothing. A store that cannot be read says yes: no refresh is the safe answer.
+/// Whether a pass of this agent already proposed this very text for the note and it did not stand: it is waiting for a person, was
+/// rejected or held, or was applied and then undone. Such a refresh is proposed once, like a first pointer the person decided
+/// about. An applied one does not count: the note itself says whether it is current, so a receiver renamed back to an earlier name
+/// (whose text an older pass carried) is refreshed again. A pass that failed carried nothing. A store that cannot be read says
+/// yes: no refresh is the safe answer.
 fn refresh_seen(state_: &AppState, agent: &str, file: &str, text: &str) -> bool {
     let Ok(dreams) = state_.id_store.dream_list(None, Some(agent), None, 100) else { return true };
     dreams.iter().filter(|d| d.state != dstate::FAILED).any(|d| {
-        state_.id_store.dream_ops(&d.id).map_or(true, |ops| ops.iter().any(|x| x.filename == file && x.new_text == text))
+        let undone = d.state == dstate::REVERTED;
+        state_.id_store.dream_ops(&d.id).map_or(true, |ops| ops.iter().any(|x| x.filename == file && x.new_text == text && (x.applied_version_id.is_empty() || undone)))
     })
 }
 
