@@ -7,38 +7,77 @@
 //! after that window, naming the target and the message id, so it can ask again or reach the
 //! target another way instead of waiting on a message that went nowhere.
 //!
+//! The watch is kept across a restart (`storage::relay_watch`, attached at startup): a queued
+//! message's window ending while srv was down still ends it — `gave up`, noted once, and
+//! queryable by either id (the relay's injection id or the origin message id) through
+//! `Message` with action `receipt` ([`receipt_of`]). An ended entry is kept for a day so it can
+//! be asked for, then goes.
+//!
 //! Nothing here learns whether a message was picked up: the one thing srv can see is the target
 //! writing to the sender, which shows the target is reachable and so cancels the note. Every other
-//! queued message is reported as unconfirmed, in those words, never as lost.
+//! queued message is reported as unconfirmed, in those words, never as lost. A queued relay
+//! message is never reported as accepted or delivered: at most `sent` until its window ends
+//! `gave up` (Jekt 2.1, section 4.7).
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::InjectionResponse;
+use crate::backend::storage::store::Store;
 use crate::muxbus::delivery_status::notes::NOTE_MARKER;
 
-/// How long the relay keeps a message nobody picked up; what the send answer tells the sender.
+/// How long the relay keeps a message nobody picked up when it declares no window of its own;
+/// the fallback when a relay answer carries no `delivery_ttl_seconds`.
 pub const RELAY_HOLD_MS: u64 = 30 * 60 * 1000;
 
 /// Waited past the window before the note, so a message picked up at the last moment and a reply
 /// to it are not reported as unconfirmed.
 const SLACK_MS: u64 = 60 * 1000;
 
-/// The most queued messages watched at once; past it the oldest is dropped from the book.
-const MAX_WATCHED: usize = 256;
+/// The most queued messages watched at once. Past it the oldest ended entry gives way first,
+/// then the oldest live one: an unconfirmed message's notice is never the first thing dropped.
+const MAX_WATCHED: usize = 4096;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+static STORE: OnceLock<std::sync::Arc<Store>> = OnceLock::new();
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Watched {
+    /// The relay's injection id: what the send answer named.
     id: String,
+    /// The origin message id, when the send had one: the other half of the mapping, so a
+    /// receipt asked for by either id finds this row.
+    #[serde(default)]
+    msgid: Option<String>,
     /// The agent that sent it, and gets the note.
     from: String,
     /// The agent it was addressed to.
     to: String,
     queued_ms: u64,
+    /// The window the relay declared for it (`delivery_ttl_seconds` of its answer), in ms.
+    /// Zero when the answer declared none: [`RELAY_HOLD_MS`] applies.
+    #[serde(default)]
+    ttl_ms: u64,
+    /// The window passed with no word from the target: ended, noted once, kept so the sender
+    /// can still ask where it stands (`gave up`).
+    #[serde(default)]
+    ended: bool,
+}
+
+impl Watched {
+    /// The relay window this entry is watched for, in ms.
+    fn window_ms(&self) -> u64 {
+        if self.ttl_ms == 0 { RELAY_HOLD_MS } else { self.ttl_ms }
+    }
+
+    /// When the window (plus the slack for a last-moment pickup and its reply) runs out.
+    fn due_ms(&self) -> u64 {
+        self.queued_ms.saturating_add(self.window_ms()).saturating_add(SLACK_MS)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -48,22 +87,57 @@ struct Book {
 
 impl Book {
     fn add(&mut self, w: Watched) {
-        if self.entries.len() >= MAX_WATCHED {
-            self.entries.pop_front();
+        // The same injection watched twice (a resend the relay answered with the row it already
+        // had) replaces its entry instead of doubling it.
+        if let Some(existing) = self.entries.iter_mut().find(|e| e.id == w.id) {
+            *existing = w;
+            return;
+        }
+        while self.entries.len() >= MAX_WATCHED {
+            let drop_at = self.entries.iter().position(|e| e.ended).or(Some(0));
+            match drop_at {
+                Some(i) => {
+                    self.entries.remove(i);
+                }
+                None => break,
+            }
         }
         self.entries.push_back(w);
     }
 
-    /// The target wrote to the sender: it is reachable, so nothing it was sent is reported.
-    fn heard_from(&mut self, sender: &str, receiver: &str) -> usize {
-        let before = self.entries.len();
-        self.entries.retain(|w| !(w.to.eq_ignore_ascii_case(sender) && w.from.eq_ignore_ascii_case(receiver)));
-        before - self.entries.len()
+    /// The target wrote to the sender: it is reachable, so nothing live it was sent is reported.
+    /// Ended entries stay: the target writing after the window does not un-end them.
+    fn heard_from(&mut self, sender: &str, receiver: &str) -> Vec<String> {
+        let mut gone = Vec::new();
+        self.entries.retain(|w| {
+            let hit = !w.ended && w.to.eq_ignore_ascii_case(sender) && w.from.eq_ignore_ascii_case(receiver);
+            if hit {
+                gone.push(w.id.clone());
+            }
+            !hit
+        });
+        gone
     }
 
-    fn take(&mut self, id: &str) -> Option<Watched> {
-        let i = self.entries.iter().position(|w| w.id == id)?;
-        self.entries.remove(i)
+    /// The live entry `id`, if it is still watched and has not ended.
+    fn live(&self, id: &str) -> Option<Watched> {
+        self.entries.iter().find(|w| w.id == id && !w.ended).cloned()
+    }
+
+    /// End the live entry `id` (`gave up`), keeping it so it can still be asked for.
+    fn end(&mut self, id: &str) -> Option<Watched> {
+        let w = self.entries.iter_mut().find(|w| w.id == id && !w.ended)?;
+        w.ended = true;
+        Some(w.clone())
+    }
+
+    /// The entry `any_id` names — the relay's injection id or the origin message id — that
+    /// `sender` sent.
+    fn find(&self, sender: &str, any_id: &str) -> Option<Watched> {
+        self.entries
+            .iter()
+            .find(|w| w.from.eq_ignore_ascii_case(sender) && (w.id == any_id || w.msgid.as_deref() == Some(any_id)))
+            .cloned()
     }
 }
 
@@ -73,8 +147,26 @@ fn book() -> std::sync::MutexGuard<'static, Book> {
     BOOK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Keep `w` across a restart. Best effort: without a store the watch is memory-only, as before.
+fn keep(w: &Watched) {
+    let Some(store) = STORE.get() else { return };
+    let now = agentmux_common::time::now_secs();
+    let ended_at = w.ended.then_some(now);
+    if let Ok(json) = serde_json::to_string(w) {
+        let _ = store.relay_watch_put(&w.id, w.msgid.as_deref(), ended_at, &json, now);
+    }
+}
+
+/// Forget `id` across a restart.
+fn forget(id: &str) {
+    if let Some(store) = STORE.get() {
+        let _ = store.relay_watch_delete(id);
+    }
+}
+
 /// The note for a message still unconfirmed after the relay's window.
 fn unconfirmed_note(w: &Watched) -> String {
+    let mins = w.window_ms().div_ceil(60_000).max(1);
     format!(
         "{NOTE_MARKER} Your message {id} to {to} went to the cloud relay {mins} minutes ago and was never confirmed \
          delivered. The relay drops a message nobody has picked up after {mins} minutes, and {to} has not written to \
@@ -82,41 +174,127 @@ fn unconfirmed_note(w: &Watched) -> String {
          (Agents list shows who is running).",
         id = w.id,
         to = w.to,
-        mins = RELAY_HOLD_MS / 60_000,
     )
 }
 
-/// Watch a message just queued at the relay for `to` by `from`: once the window has passed with no
-/// word from `to`, `from` gets the note at its next turn.
-pub fn watch(handler: &'static ReactiveHandler, from: &str, to: &str, id: &str) {
+/// End `id`'s watch at the end of its window: kept as `gave up`, noted to its sender once.
+fn expire(handler: &'static ReactiveHandler, id: &str) {
+    let Some(w) = book().end(id) else { return };
+    // Kept ended before the note is held, so a restart in between still knows it ended
+    // (and does not note it twice).
+    keep(&w);
+    if let Err(e) = handler.hold_system_note(&w.from, &format!("relay-unconfirmed:{}", w.id), &unconfirmed_note(&w)) {
+        tracing::debug!(error = %e, id = %w.id, queued_ms = w.queued_ms, "relay unconfirmed note not held");
+    }
+}
+
+/// Watch `w` until its window runs out, then [`expire`] it.
+fn arm(handler: &'static ReactiveHandler, w: Watched) {
+    let wait = w.due_ms().saturating_sub(agentmux_common::time::now_ms_u64());
+    let id = w.id.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+        expire(handler, &id);
+    });
+}
+
+/// Keep the watch in `store`, put back what a previous run kept, and re-arm every live entry:
+/// one whose window ran out while srv was down ends (and is noted) at once.
+pub fn attach_store(store: std::sync::Arc<Store>, handler: &'static ReactiveHandler) {
+    if STORE.set(store).is_err() {
+        return;
+    }
+    let Some(store) = STORE.get() else { return };
+    let mut restored: Vec<Watched> = store
+        .relay_watch_all()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|json| serde_json::from_str::<Watched>(json).ok())
+        .collect();
+    restored.sort_by_key(|w| w.queued_ms);
+    let live: Vec<Watched> = restored.iter().filter(|w| !w.ended).cloned().collect();
+    book().entries = restored.into();
+    for w in live {
+        arm(handler, w);
+    }
+}
+
+/// Watch a message just queued at the relay for `to` by `from`: once the window the relay
+/// declared for it (`ttl_ms`, or [`RELAY_HOLD_MS`] when it declared none) has passed with no
+/// word from `to`, `from` gets the note at its next turn, once. `msgid` is the origin message
+/// id, kept beside the relay's `id` so a receipt asked for by either finds the row.
+pub fn watch(handler: &'static ReactiveHandler, from: &str, to: &str, id: &str, msgid: Option<&str>, ttl_ms: u64) {
     if from.is_empty() || to.is_empty() || id.is_empty() {
         return;
     }
-    let w = Watched { id: id.to_string(), from: from.to_string(), to: to.to_string(), queued_ms: agentmux_common::time::now_ms_u64() };
+    let w = Watched {
+        id: id.to_string(),
+        msgid: msgid.filter(|m| !m.is_empty()).map(str::to_string),
+        from: from.to_string(),
+        to: to.to_string(),
+        queued_ms: agentmux_common::time::now_ms_u64(),
+        ttl_ms,
+        ended: false,
+    };
     book().add(w.clone());
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(RELAY_HOLD_MS + SLACK_MS)).await;
-        let Some(due) = book().take(&w.id) else { return };
-        if let Err(e) = handler.hold_system_note(&due.from, &format!("relay-unconfirmed:{}", due.id), &unconfirmed_note(&due)) {
-            tracing::debug!(error = %e, id = %due.id, queued_ms = due.queued_ms, "relay unconfirmed note not held");
-        }
-    });
+    keep(&w);
+    arm(handler, w);
 }
 
 /// A message from `sender` to `receiver` arrived: if `receiver` had queued one for `sender`, `sender`
 /// is reachable and that one is no longer watched.
 pub fn heard_from(sender: Option<&str>, receiver: &str) {
     if let Some(sender) = sender.filter(|s| !s.is_empty()) {
-        book().heard_from(sender, receiver);
+        for id in book().heard_from(sender, receiver) {
+            forget(&id);
+        }
     }
+}
+
+/// Where a relay-queued message stands, for `Message` with action `receipt`: the fallback when no
+/// Jekt v2 receipt settled it. `state` is `sent` while the relay window runs and `gave up` once it
+/// passed unconfirmed — never accepted or delivered: nothing here learned that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayReceipt {
+    pub to: String,
+    pub injection_id: String,
+    pub msgid: Option<String>,
+    pub state: &'static str,
+}
+
+/// The relay watch's word on `any_id` (either id) `sender` queued: `None` when this machine
+/// watched no such message for `sender`.
+pub fn receipt_of(sender: &str, any_id: &str) -> Option<RelayReceipt> {
+    let w = book().find(sender, any_id)?;
+    Some(RelayReceipt {
+        to: w.to.clone(),
+        injection_id: w.id.clone(),
+        msgid: w.msgid.clone(),
+        state: if w.ended { "gave up" } else { "sent" },
+    })
+}
+
+/// Seed a watched message for tests.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seed_for_test(from: &str, to: &str, id: &str, msgid: Option<&str>) {
+    book().add(Watched {
+        id: id.to_string(),
+        msgid: msgid.map(str::to_string),
+        from: from.to_string(),
+        to: to.to_string(),
+        queued_ms: agentmux_common::time::now_ms_u64(),
+        ttl_ms: 0,
+        ended: false,
+    });
 }
 
 /// The answer to a send that the relay queued: the usual response, plus what srv knows that the
 /// sender can act on at once. `target_in_account` is the relay's word on whether the name is one of
-/// the sender's own account's agents; `lan_peers` are the LAN peers this machine can see, in words
+/// the sender's own account's agents and `delivery_ttl_seconds` the window it declared for the
+/// message; `lan_peers` are the LAN peers this machine can see, in words
 /// (`peer_words::describe_peer`), because the message got this far only because the target is not
 /// running here or on any of them.
-pub fn queued_answer(request_id: String, target_in_account: Option<bool>, lan_peers: Vec<String>, timestamp: u64) -> Value {
+pub fn queued_answer(request_id: String, target_in_account: Option<bool>, lan_peers: Vec<String>, delivery_ttl_seconds: Option<i64>, timestamp: u64) -> Value {
     let body = InjectionResponse {
         deferred: None,
         success: true,
@@ -138,6 +316,9 @@ pub fn queued_answer(request_id: String, target_in_account: Option<bool>, lan_pe
         if let Some(in_account) = target_in_account {
             obj.insert("target_in_account".to_string(), Value::Bool(in_account));
         }
+        if let Some(ttl) = delivery_ttl_seconds.filter(|t| *t > 0) {
+            obj.insert("delivery_ttl_seconds".to_string(), json!(ttl));
+        }
         obj.insert("lan_peers".to_string(), json!(lan_peers));
     }
     body
@@ -148,7 +329,7 @@ mod tests {
     use super::*;
 
     fn w(id: &str, from: &str, to: &str) -> Watched {
-        Watched { id: id.into(), from: from.into(), to: to.into(), queued_ms: 1 }
+        Watched { id: id.into(), msgid: None, from: from.into(), to: to.into(), queued_ms: 1, ttl_ms: 0, ended: false }
     }
 
     #[test]
@@ -157,24 +338,55 @@ mod tests {
         b.add(w("inj-1", "agent2-5", "lazo"));
         b.add(w("inj-2", "agent2-5", "posa"));
         // Someone else writing to the sender, or the sender writing, says nothing about the target.
-        assert_eq!(b.heard_from("manoz", "agent2-5"), 0);
-        assert_eq!(b.heard_from("agent2-5", "lazo"), 0);
+        assert_eq!(b.heard_from("manoz", "agent2-5"), Vec::<String>::new());
+        assert_eq!(b.heard_from("agent2-5", "lazo"), Vec::<String>::new());
         // The target writing back, in any case, drops only what was queued for it.
-        assert_eq!(b.heard_from("Lazo", "AGENT2-5"), 1);
-        assert!(b.take("inj-1").is_none());
-        assert_eq!(b.take("inj-2").map(|x| x.to), Some("posa".to_string()));
-        assert!(b.take("inj-2").is_none(), "a message is reported once");
+        assert_eq!(b.heard_from("Lazo", "AGENT2-5"), vec!["inj-1".to_string()]);
+        assert!(b.live("inj-1").is_none());
+        assert_eq!(b.live("inj-2").map(|x| x.to), Some("posa".to_string()));
     }
 
     #[test]
-    fn the_book_is_bounded_and_forgets_the_oldest() {
+    fn the_book_is_bounded_and_ended_entries_give_way_before_live_ones() {
         let mut b = Book::default();
-        for i in 0..(MAX_WATCHED + 5) {
+        for i in 0..MAX_WATCHED {
             b.add(w(&format!("inj-{i}"), "a", "b"));
         }
         assert_eq!(b.entries.len(), MAX_WATCHED);
-        assert!(b.take("inj-0").is_none());
-        assert!(b.take(&format!("inj-{}", MAX_WATCHED + 4)).is_some());
+        // The oldest ended entry gives way first, not the oldest live one.
+        b.end("inj-3");
+        b.add(w("inj-new", "a", "b"));
+        assert!(b.live("inj-3").is_none(), "ended and given way");
+        assert!(b.live("inj-0").is_some(), "the oldest live entry is kept");
+        assert!(b.live("inj-new").is_some());
+        // With nothing ended, the oldest overall gives way.
+        b.add(w("inj-newer", "a", "b"));
+        assert!(b.live("inj-0").is_none());
+        assert_eq!(b.entries.len(), MAX_WATCHED);
+    }
+
+    #[test]
+    fn an_ended_entry_is_kept_for_asking_and_ends_once() {
+        let mut b = Book::default();
+        b.add(w("inj-1", "agent2-5", "lazo"));
+        let ended = b.end("inj-1").expect("live entry ends");
+        assert!(ended.ended);
+        assert!(b.end("inj-1").is_none(), "ended once");
+        assert!(b.live("inj-1").is_none());
+        let found = b.find("agent2-5", "inj-1").expect("still askable");
+        assert!(found.ended);
+    }
+
+    #[test]
+    fn an_entry_is_found_by_either_id_for_its_sender_only() {
+        let mut b = Book::default();
+        let mut entry = w("inj-w-9", "agent2-5", "lazo");
+        entry.msgid = Some("origin-msg-9".into());
+        b.add(entry);
+        assert_eq!(b.find("agent2-5", "inj-w-9").map(|x| x.to), Some("lazo".to_string()));
+        assert_eq!(b.find("AGENT2-5", "origin-msg-9").map(|x| x.id), Some("inj-w-9".to_string()));
+        assert!(b.find("korp", "inj-w-9").is_none(), "another sender is told nothing");
+        assert!(b.find("agent2-5", "inj-other").is_none());
     }
 
     #[test]
@@ -186,20 +398,35 @@ mod tests {
     }
 
     #[test]
-    fn the_window_is_what_the_send_answer_promises() {
-        assert_eq!(RELAY_HOLD_MS, 30 * 60 * 1000);
+    fn the_note_uses_the_window_the_relay_declared() {
+        let mut entry = w("inj-45", "agent2-5", "lazo");
+        entry.ttl_ms = 45 * 60 * 1000;
+        let note = unconfirmed_note(&entry);
+        assert!(note.contains("45 minutes"), "{note}");
+        // A declared window under a minute still reads as a minute, never zero.
+        let mut tiny = w("inj-tiny", "agent2-5", "lazo");
+        tiny.ttl_ms = 30_000;
+        assert!(unconfirmed_note(&tiny).contains("1 minutes"), "{}", unconfirmed_note(&tiny));
     }
 
     #[test]
-    fn the_queued_answer_carries_the_hint_fields() {
-        let v = queued_answer("inj-w-1".into(), Some(false), vec!["Area54/stable (Microsoft Store, no agents)".into()], 7);
+    fn the_window_is_what_the_send_answer_promises() {
+        assert_eq!(RELAY_HOLD_MS, 30 * 60 * 1000);
+        assert_eq!(w("inj-1", "a", "b").window_ms(), RELAY_HOLD_MS, "no declared window, the fallback");
+    }
+
+    #[test]
+    fn the_queued_answer_carries_the_hint_fields_and_the_declared_window() {
+        let v = queued_answer("inj-w-1".into(), Some(false), vec!["Area54/stable (Microsoft Store, no agents)".into()], Some(1800), 7);
         assert_eq!(v["success"], true);
         assert_eq!(v["request_id"], "inj-w-1");
         assert_eq!(v["target_in_account"], false);
+        assert_eq!(v["delivery_ttl_seconds"], 1800);
         assert_eq!(v["lan_peers"][0], "Area54/stable (Microsoft Store, no agents)");
         // An older relay that doesn't say leaves the field out; the peers list is always there.
-        let v = queued_answer("inj-w-2".into(), None, vec![], 7);
+        let v = queued_answer("inj-w-2".into(), None, vec![], None, 7);
         assert!(v.get("target_in_account").is_none());
+        assert!(v.get("delivery_ttl_seconds").is_none());
         assert_eq!(v["lan_peers"], json!([]));
     }
 }

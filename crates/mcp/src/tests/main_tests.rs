@@ -195,7 +195,14 @@ fn send_message_outcome_names_the_state_and_the_id() {
     let t = ok(json!({ "success": true, "request_id": "inj-43", "target_in_account": false }));
     assert!(t.starts_with("QUEUED for Camper via the cloud relay"), "{t}");
     assert!(t.contains("No agent of that name has signed in from your account yet, so check the spelling"), "{t}");
-    assert!(t.contains("one of your agents with that name signs in within 30 minutes"), "not \"only another account\" (Codex P2 on #4249): {t}");
+    assert!(t.contains("one of your agents with that name signs in within 30 min"), "not \"only another account\" (Codex P2 on #4249): {t}");
+    // The window the relay declared replaces the standing 30 minutes everywhere it is promised.
+    let t = ok(json!({ "success": true, "request_id": "inj-48", "delivery_ttl_seconds": 1800 }));
+    assert!(t.starts_with("QUEUED for Camper via the cloud relay (unconfirmed, expires in 30 min)"), "{t}");
+    let t = ok(json!({ "success": true, "request_id": "inj-49", "delivery_ttl_seconds": 2700 }));
+    assert!(t.contains("expires in 45 min") && t.contains("drops it after 45 min"), "{t}");
+    let t = ok(json!({ "success": true, "request_id": "inj-50", "delivery_ttl_seconds": 7200, "target_in_account": false }));
+    assert!(t.contains("expires in 2 h") && t.contains("drops it after 2 h") && t.contains("signs in within 2 h"), "{t}");
     assert!(t.ends_with(" id=inj-43") && !t.contains("  "), "{t:?}");
     let t = ok(json!({ "success": true, "request_id": "inj-44", "target_in_account": true }));
     assert!(!t.contains("signed in from your account"), "{t}");

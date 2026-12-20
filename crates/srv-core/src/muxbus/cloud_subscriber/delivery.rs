@@ -285,6 +285,9 @@ async fn prepare(
         Ok(opened) => opened,
         Err(why) => {
             tracing::warn!(injection_id = %inj.id, source = ?inj.source_agent, code = why.code(), "cloud_subscriber: a Jekt v2 envelope did not check out; not delivered");
+            // The claim already told the relay "delivered": give it back to pending, or a bad
+            // envelope strands the message as delivered where no copy can reach the agent.
+            release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
             return None;
         }
     };
