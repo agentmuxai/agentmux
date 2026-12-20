@@ -45,6 +45,9 @@ describe("move-in-testkit persona model", () => {
         expect(classifyGuideText("That card asks you to confirm importing 648 sessions and creating 2 agents.")).toBe("import");
         expect(classifyGuideText("Want me to keep importing new sessions for the next 30 days?")).toBe("ongoing");
         expect(classifyGuideText("Shall I undo the move-in and remove the agents?")).toBe("undo");
+        expect(
+            classifyGuideText("Done. Your team is ready: open Site Builder's tab and press Start. The board was seeded; you can undo any time.")
+        ).toBe("handover");
         expect(classifyGuideText("The card timed out, so nothing was read. Should I try again?")).toBe("retry");
 
         const riley = loadPersonaPolicy("riley", "default");
@@ -276,8 +279,12 @@ describe("move-in-testkit guide actor beats", () => {
                     };
                     u.addAssistant("Your sessions group into topics. Rename, mark private or skip any?");
                 } else if (text.startsWith("I'm back")) {
-                    state.files["domains.json"].domains.find((d) => d.id === "d-books").private = true;
+                    // The panel carry-out handled the rename; books becomes private only when the persona
+                    // actually communicates the private decision in the return message.
                     state.files["domains.json"].domains.find((d) => d.id === "d-side").name = "Weekend App";
+                    if (/Make books private/i.test(text)) {
+                        state.files["domains.json"].domains.find((d) => d.id === "d-books").private = true;
+                    }
                     u.addAssistant("Here is the team: Site Builder for Site and Weekend App for the side project. Create them?");
                 } else if (/create .*site builder|yes, create/i.test(text)) {
                     state.files["ready.json"] = { planId: "p-riley", agents: [{ name: "Site Builder", definitionId: "def-1", proposedId: "a-1" }], undoneMs: null };
@@ -320,6 +327,7 @@ describe("move-in-testkit guide actor beats", () => {
         expect(result.undo.first.undone).toBe(true);
         expect(result.undo.secondNoop).toBe(true);
         expect(ui.secondUndoPlan).toBe("p-riley");
+        expect(ui.sent.some((t) => /I'm back/.test(t) && /Make books private/i.test(t))).toBe(true);
         expect(result.beats["private-books"]).toMatchObject({ status: "exercised" });
         expect(result.beats["panel-rename"]).toMatchObject({ status: "exercised" });
         expect(result.beats["memory-allow"]).toMatchObject({ status: "exercised" });
