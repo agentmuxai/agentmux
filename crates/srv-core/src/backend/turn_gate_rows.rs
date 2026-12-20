@@ -267,7 +267,7 @@ pub const FREE: &[(&str, &[&str])] = &[
     ("Chat", &["list", "read", "post", "react", "mark_read", "members"]),
     ("Google", &["status", "connect_status", "cancel", "call"]),
     ("Zoom", &["get", "set", "reset", "undo", "fit", "check"]),
-    ("Debug", &["attach", "status", "observe", "detach"]),
+    ("Debug", &["attach", "status", "observe", "profile", "detach"]),
     ("Notify", &["send"]),
     ("MoveIn", &["inventory", "plan", "status"]),
     ("Supervisor", &["status", "decisions", "health"]),

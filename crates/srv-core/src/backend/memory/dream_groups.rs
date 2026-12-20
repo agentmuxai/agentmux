@@ -15,6 +15,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::dream_runners::{validate_lists, RunnerConfig, MODES, ORDERS};
 use crate::privacy::Privacy;
 
 /// The app setting that holds the groups: a list of [`Group`].
@@ -177,13 +178,29 @@ impl Selector {
 }
 
 /// One dream group.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Group {
     pub id: String,
     #[serde(default)]
     pub name: String,
     pub selector: Selector,
+    /// The proposers, in the order they are tried. Empty: the pass's own runner as before.
+    #[serde(default)]
+    pub proposers: Vec<RunnerConfig>,
+    /// The checkers: the first whose maker differs from the proposer's and whose level allows the notes checks the pass.
+    #[serde(default)]
+    pub checkers: Vec<RunnerConfig>,
+    /// One of [`MODES`]; left out, the setting `dreams:mode` applies.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// One of [`ORDERS`].
+    #[serde(default = "fixed_order")]
+    pub order: String,
+}
+
+fn fixed_order() -> String {
+    "fixed".to_string()
 }
 
 /// The groups in a setting's value, in the order the person listed them (which is their rank). `None` or null is no groups. A
@@ -203,6 +220,13 @@ pub fn parse_groups(value: Option<&Value>) -> Result<Vec<Group>, String> {
         seen.push(id);
         if g.selector.include.is_empty() {
             return Err(format!("{SETTING_GROUPS}: group {id:?} includes no agents"));
+        }
+        validate_lists(id, &g.proposers, &g.checkers).map_err(|e| format!("{SETTING_GROUPS}: {e}"))?;
+        if let Some(mode) = g.mode.as_deref().filter(|m| !MODES.contains(m)) {
+            return Err(format!("{SETTING_GROUPS}: group {id:?}: mode {mode:?} is not one of {}", MODES.join(", ")));
+        }
+        if !ORDERS.contains(&g.order.as_str()) {
+            return Err(format!("{SETTING_GROUPS}: group {id:?}: order {:?} is not one of {}", g.order, ORDERS.join(", ")));
         }
         for (side, clauses) in [("include", &g.selector.include), ("exclude", &g.selector.exclude)] {
             for (i, c) in clauses.iter().enumerate() {

@@ -27,6 +27,19 @@ pub struct Call {
     pub config_dir: Option<String>,
 }
 
+/// How a harness takes the pass's prompt.
+#[derive(Clone, Copy)]
+pub enum PromptIn {
+    /// On standard input.
+    Stdin,
+    /// From a file in a scratch folder of the call's own: the function gives the arguments that name the folder and the file
+    /// (`prompt.txt` in it), and the harness is started in that folder, so a call never lands in an agent's workspace.
+    File(fn(scratch: &std::path::Path) -> Vec<String>),
+}
+
+/// The prompt's file name in a call's scratch folder.
+pub const PROMPT_FILE: &str = "prompt.txt";
+
 /// One harness's way of being run once.
 pub struct Adapter {
     /// The harness id, as an agent's provider names it.
@@ -37,8 +50,10 @@ pub struct Adapter {
     pub account_var: &'static str,
     /// Whether a first spawn on an account must wait for its token refresh (#6081).
     pub warm_gate: bool,
-    /// The arguments for `model`; the prompt itself goes in on stdin.
+    /// The arguments for `model`.
     pub args: fn(model: &str) -> Vec<String>,
+    /// How the prompt goes in.
+    pub prompt: PromptIn,
     /// What the call adds to the CLI's own environment.
     pub envs: fn(config_dir: Option<&str>) -> Vec<(&'static str, String)>,
     /// The answer in the CLI's output.
@@ -54,16 +69,17 @@ pub const CLAUDE: Adapter = Adapter {
     account_var: "CLAUDE_CONFIG_DIR",
     warm_gate: true,
     args: dream_model::args,
+    prompt: PromptIn::Stdin,
     envs: dream_model::envs,
     parse: dream_model::parse,
     tool_calls: dream_model::tool_calls,
 };
 
 /// Every harness with a verified adapter.
-pub const ADAPTERS: &[&Adapter] = &[&CLAUDE];
+pub const ADAPTERS: &[&Adapter] = &[&CLAUDE, &super::dream_muse::MUSE];
 
 /// Harnesses that run on an account but whose one-shot mode without tools has not been verified on the installed binary.
-const UNVERIFIED: &[&str] = &["codex", "opencode", "hermes", "muse", "agy", "gemini", "pi", "kimi", "grok", "dsh", "copilot"];
+const UNVERIFIED: &[&str] = &["codex", "opencode", "hermes", "agy", "gemini", "pi", "kimi", "grok", "dsh", "copilot"];
 
 /// The adapter for `harness`, or why it is not offered.
 pub fn adapter_for(harness: &str) -> Result<&'static Adapter, String> {
@@ -95,10 +111,26 @@ pub async fn invoke(adapter: &Adapter, call: &Call, prompt: &str) -> Result<Call
     for (k, v) in (adapter.envs)(call.config_dir.as_deref()) {
         cmd.env(k, v);
     }
-    if let Some(dir) = crate::ambient::cli::ambient_call_cwd() {
-        cmd.current_dir(dir);
-    }
-    let (status, stdout, stderr) = dream_model::run_child(cmd, prompt.as_bytes(), dream_model::CALL_TIMEOUT).await?;
+    // A harness that reads its prompt from a file gets a scratch folder of its own: its prompt file, its workspace, its
+    // working folder. It is removed when the call ends.
+    let scratch = match adapter.prompt {
+        PromptIn::Stdin => None,
+        PromptIn::File(args) => {
+            let dir = tempfile::tempdir().map_err(|e| CallFailed::from(format!("the call's scratch folder was not made: {e}")))?;
+            std::fs::write(dir.path().join(PROMPT_FILE), prompt).map_err(|e| CallFailed::from(format!("the prompt was not written: {e}")))?;
+            cmd.args(args(dir.path()));
+            Some(dir)
+        }
+    };
+    match &scratch {
+        Some(dir) => cmd.current_dir(dir.path()),
+        None => match crate::ambient::cli::ambient_call_cwd() {
+            Some(dir) => cmd.current_dir(dir),
+            None => &mut cmd,
+        },
+    };
+    let stdin: &[u8] = if scratch.is_some() { b"" } else { prompt.as_bytes() };
+    let (status, stdout, stderr) = dream_model::run_child(cmd, stdin, dream_model::CALL_TIMEOUT).await?;
     let stdout = String::from_utf8_lossy(&stdout);
     // A failed CLI usually still printed its result, with the reason in it.
     if !status.success() && !stdout.trim_start().starts_with('{') {

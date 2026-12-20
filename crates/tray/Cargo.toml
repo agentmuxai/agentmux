@@ -10,6 +10,15 @@ edition = "2021"
 name = "agentmux_tray"
 path = "src/lib.rs"
 
+[[bin]]
+name = "agentmux-tray"
+path = "src/main.rs"
+
+[dependencies]
+# The signed local-proof channel the Headless sign-in uses (crates/local-proof).
+agentmux-local-proof = { path = "../local-proof" }
+serde_json = "1"
+
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 # Native tray icon + menu bar item (Windows notification area, macOS NSStatusItem).
 # `default-features = false` keeps the crates' Linux GTK/libxdo defaults off.
@@ -22,6 +31,8 @@ png = "0.18"
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }

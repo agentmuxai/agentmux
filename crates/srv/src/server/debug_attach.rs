@@ -4,7 +4,7 @@
 //! The routes of the `Debug` tool (docs/specs/SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md): an agent attaches, read-only, to
 //! the running instance and reads the numbers it keeps while the person works.
 //!
-//!   POST /api/v1/debug/{attach,status,observe,detach}  { agent_id, attach_id?, reason?, minutes?, levels?, groups? }
+//!   POST /api/v1/debug/{attach,status,observe,profile,detach}  { agent_id, attach_id?, reason?, minutes?, levels?, groups?, seconds? }
 //!   GET  /api/v1/debug-attach/state                    what the status-bar chip shows (the person's window polls it)
 //!   POST /api/v1/debug-attach/stop                     the chip's Stop: ends every attach (refused to an agent's token)
 //!
@@ -34,14 +34,17 @@ const MAX_ATTACHES: usize = 2;
 const OBSERVE_GAP: Duration = Duration::from_secs(1);
 /// How often a lease is checked for its end (the cap, or the agent's pane gone).
 const WATCH_EVERY: Duration = Duration::from_secs(5);
-/// The levels an attach may ask for in this slice.
-const LEVELS: &[&str] = &["observe"];
+/// The levels an attach may ask for in this slice; `observe` is always held and is the default.
+const LEVELS: &[&str] = &["observe", "profile"];
 /// The groups an observe may ask for: the page's (frontend/perf/attach.ts) and srv's own.
 const PAGE_GROUPS: &[&str] = &["frames", "typing", "census", "ipc", "page"];
 /// srv's own groups: the processes' load (`debug_attach_processes.rs`) and the per-command counters of the reply path
 /// (`backend::rpc::command_stats`, counted from when the first attach began).
 const SRV_GROUPS: &[&str] = &["processes", "commands"];
 const AUDIT_ACTION: &str = "debug_attach";
+/// The settings that switch attaches off: all of them (default on), and the agents (by id) that may not attach.
+const SETTING_ENABLED: &str = "debug:attach:enabled";
+const SETTING_BLOCKED: &str = "debug:attach:blocked";
 /// The longest reason the audit line keeps.
 const REASON_MAX: usize = 200;
 
@@ -58,6 +61,8 @@ struct Lease {
     expires: Instant,
     last_observe: Option<Instant>,
     observes: u32,
+    /// What the agent asked for at attach and may use: `observe`, and `profile` when asked. Never raised later.
+    levels: Vec<&'static str>,
 }
 
 /// The agent a call acts for.
@@ -78,6 +83,8 @@ enum Ended {
     Stopped,
     /// The agent's pane closed or the agent stopped.
     AgentGone,
+    /// The person switched attaches off in Settings (for everyone, or for this agent).
+    Switched,
 }
 
 impl Ended {
@@ -87,7 +94,44 @@ impl Ended {
             Ended::Detached => "the agent detached",
             Ended::Stopped => "stopped by the person",
             Ended::AgentGone => "the agent's pane closed or the agent stopped",
+            Ended::Switched => "attaches were switched off in Settings",
         }
+    }
+}
+
+/// The person's switch for attaches (Settings): off for everyone, or for the agents named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Switch {
+    enabled: bool,
+    blocked: Vec<String>,
+}
+
+impl Switch {
+    fn from_extra(extra: &std::collections::HashMap<String, Value>) -> Self {
+        let blocked = extra
+            .get(SETTING_BLOCKED)
+            .and_then(Value::as_array)
+            .map(|ids| ids.iter().filter_map(Value::as_str).map(|id| id.trim().to_lowercase()).filter(|id| !id.is_empty()).collect())
+            .unwrap_or_default();
+        Switch { enabled: extra.get(SETTING_ENABLED).and_then(Value::as_bool).unwrap_or(true), blocked }
+    }
+
+    fn of(state: &AppState) -> Self {
+        Self::from_extra(&state.config_watcher.get_settings().extra)
+    }
+
+    /// Whether the agent `slug` may hold an attach now.
+    fn allows(&self, slug: &str) -> bool {
+        self.enabled && !self.blocked.iter().any(|b| b.eq_ignore_ascii_case(slug))
+    }
+
+    /// What an agent is told when it may not: it is the person's choice, so it carries on without.
+    fn refusal(&self, slug: &str) -> Option<Refusal> {
+        if self.allows(slug) {
+            return None;
+        }
+        let who = if self.enabled { "for you" } else { "for every agent" };
+        Some(Refusal::new("switched_off", format!("the person switched Debug attach off {who} in Settings: carry on without it (read the logs and the code), and do not ask them to turn it back on unless the task needs it")))
     }
 }
 
@@ -142,6 +186,7 @@ impl Leases {
             expires: now + Duration::from_secs(minutes * 60),
             last_observe: None,
             observes: 0,
+            levels: vec!["observe"],
         };
         self.list.push(lease.clone());
         self.count_commands();
@@ -175,9 +220,24 @@ impl Leases {
         gone
     }
 
+    /// Takes out the attaches of agents the switch no longer allows.
+    fn end_switched(&mut self, switch: &Switch) -> Vec<Lease> {
+        let (kept, gone): (Vec<Lease>, Vec<Lease>) = std::mem::take(&mut self.list).into_iter().partition(|l| switch.allows(&l.slug));
+        self.list = kept;
+        self.count_commands();
+        gone
+    }
+
     /// The reply path counts its commands while anyone is attached, and not otherwise (nothing is kept when nobody reads it).
     fn count_commands(&self) {
         crate::backend::rpc::command_stats::set_on(!self.list.is_empty());
+    }
+
+    /// Sets the levels of the attach of `uid` (at the moment it is granted, never after).
+    fn set_levels(&mut self, uid: &str, levels: &[&'static str]) {
+        if let Some(l) = self.list.iter_mut().find(|l| l.uid == uid) {
+            l.levels = levels.to_vec();
+        }
     }
 
     /// The attach `id`, if it still exists.
@@ -201,7 +261,7 @@ fn audit(state: &AppState, l: &Lease, ended: Option<Ended>) {
     let request_id = uuid::Uuid::new_v4().to_string();
     let block_id = state.reactive_handler.block_for_uid(&l.uid).unwrap_or_default();
     let note = match ended {
-        None => format!("attached at observe for up to {} min; reason: {}", l.expires.duration_since(l.started).as_secs() / 60, l.reason),
+        None => format!("attached at {} for up to {} min; reason: {}", l.levels.join(" and "), l.expires.duration_since(l.started).as_secs() / 60, l.reason),
         Some(e) => format!("attach ended: {}; observes: {}; ran {} s; started at {} ms; reason: {}", e.why(), l.observes, Instant::now().duration_since(l.started).as_secs(), l.started_ms, l.reason),
     };
     tracing::info!(agent = %l.slug, attach_id = %l.id, "[debug-attach] {note}");
@@ -229,6 +289,11 @@ fn expire_now(state: &AppState) {
     let expired = leases().expire(Instant::now());
     for l in &expired {
         audit(state, l, Some(Ended::Expired));
+    }
+    // The person's switch is read each time, so turning attaches off in Settings ends them within the watcher's 5 seconds.
+    let switched = leases().end_switched(&Switch::of(state));
+    for l in &switched {
+        audit(state, l, Some(Ended::Switched));
     }
 }
 
@@ -273,35 +338,45 @@ pub(crate) async fn handle_debug(State(state): State<AppState>, caller: Option<a
         "status" => status(&state, &who),
         "observe" => observe(&state, &who, &body).await,
         "detach" => detach(&state, &who),
-        "profile" | "probe_open" | "probe_run" | "probe_close" => {
-            Refusal::new("not_available", "profile and probe are not available yet: Debug attach gives observe, which reads the page's timings, re-run counts, stalls and the processes' load").into_response()
+        "profile" => profile::run(&state, &who, &body).await,
+        "probe_open" | "probe_run" | "probe_close" => {
+            Refusal::new("not_available", "probe is not available yet: Debug attach gives observe and profile, which read the page's timings, re-run counts, stalls, process load and where the main thread's time goes").into_response()
         }
-        other => Refusal::new("not_found", format!("Debug has no action {other:?}; use attach, status, observe or detach")).into_response(),
+        other => Refusal::new("not_found", format!("Debug has no action {other:?}; use attach, status, observe, profile or detach")).into_response(),
     }
 }
 
-/// The levels named in the body: only `observe` exists in this slice, and it is the default.
+#[path = "debug_attach_profile.rs"]
+mod profile;
+
+/// The levels named in the body: `observe` (the default, always held) and `profile`; probe comes later.
 fn levels_asked(body: &Value) -> Result<Vec<&'static str>, Refusal> {
-    let Some(list) = body.get("levels").filter(|v| !v.is_null()) else { return Ok(LEVELS.to_vec()) };
+    let Some(list) = body.get("levels").filter(|v| !v.is_null()) else { return Ok(vec!["observe"]) };
     let names: Vec<&str> = list.as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     if names.is_empty() || names.iter().any(|n| !LEVELS.contains(n)) {
-        return Err(Refusal::new("not_available", "levels: only observe is available (profile and probe come later)"));
+        return Err(Refusal::new("not_available", "levels: observe and profile are available (probe comes later)"));
     }
-    Ok(LEVELS.to_vec())
+    Ok(LEVELS.iter().copied().filter(|l| *l == "observe" || names.contains(l)).collect())
 }
 
 fn attach(state: &AppState, who: &Who, body: &Value) -> Response {
-    if let Err(r) = levels_asked(body) {
+    if let Some(r) = Switch::of(state).refusal(&who.slug) {
         return r.into_response();
     }
+    let levels = match levels_asked(body) {
+        Ok(l) => l,
+        Err(r) => return r.into_response(),
+    };
     expire_now(state);
     let minutes = body.get("minutes").and_then(Value::as_u64);
     let reason = text(body, "reason");
     let granted = leases().grant(who, &reason, minutes, Instant::now(), chrono::Utc::now().timestamp_millis(), uuid::Uuid::new_v4().to_string());
     match granted {
         Err(r) => r.into_response(),
-        Ok((lease, existing)) => {
+        Ok((mut lease, existing)) => {
             if !existing {
+                leases().set_levels(&who.uid, &levels);
+                lease.levels = levels;
                 audit(state, &lease, None);
                 watch(state.clone(), lease.id.clone());
             }
@@ -314,7 +389,7 @@ fn lease_json(l: &Lease, existing: bool) -> Value {
     json!({
         "ok": true,
         "attach_id": l.id,
-        "levels": LEVELS,
+        "levels": l.levels,
         "already_attached": existing,
         "seconds_left": seconds_left(l, Instant::now()),
         "caps": { "max_minutes": MAX_MINUTES, "observe_gap_ms": OBSERVE_GAP.as_millis() as u64 },
@@ -328,7 +403,7 @@ fn status(state: &AppState, who: &Who) -> Response {
     let now = Instant::now();
     let all = leases();
     match all.of(&who.uid) {
-        Some(l) => Json(json!({ "ok": true, "attached": true, "attach_id": l.id, "levels": LEVELS, "seconds_left": seconds_left(l, now), "observes": l.observes })).into_response(),
+        Some(l) => Json(json!({ "ok": true, "attached": true, "attach_id": l.id, "levels": l.levels, "seconds_left": seconds_left(l, now), "observes": l.observes })).into_response(),
         None => Json(json!({ "ok": true, "attached": false, "message": "no attach: it ended (the cap, Stop, or a detach) or was never made" })).into_response(),
     }
 }
@@ -354,6 +429,9 @@ fn groups_asked(body: &Value) -> Result<(Vec<String>, Vec<&'static str>), Refusa
 }
 
 async fn observe(state: &AppState, who: &Who, body: &Value) -> Response {
+    if let Some(r) = Switch::of(state).refusal(&who.slug) {
+        return r.into_response();
+    }
     let (page_groups, srv_groups) = match groups_asked(body) {
         Ok(g) => g,
         Err(r) => return r.into_response(),
@@ -403,7 +481,7 @@ async fn page_snapshot(state: &AppState, uid: &str, groups: &[String], all: bool
 pub(crate) async fn handle_state(State(state): State<AppState>) -> Response {
     expire_now(&state);
     let now = Instant::now();
-    let rows: Vec<Value> = leases().list.iter().map(|l| json!({ "agent": l.name, "levels": LEVELS, "seconds_left": seconds_left(l, now) })).collect();
+    let rows: Vec<Value> = leases().list.iter().map(|l| json!({ "agent": l.name, "levels": l.levels, "seconds_left": seconds_left(l, now) })).collect();
     Json(json!({ "ok": true, "attached": !rows.is_empty(), "leases": rows })).into_response()
 }
 
@@ -489,11 +567,25 @@ mod tests {
     }
 
     #[test]
-    fn only_observe_is_a_level_now() {
-        assert!(levels_asked(&json!({})).is_ok());
-        assert!(levels_asked(&json!({ "levels": ["observe"] })).is_ok());
+    fn observe_is_the_default_level_and_profile_is_asked_for() {
+        assert_eq!(levels_asked(&json!({})).unwrap(), vec!["observe"]);
+        assert_eq!(levels_asked(&json!({ "levels": ["observe"] })).unwrap(), vec!["observe"]);
+        assert_eq!(levels_asked(&json!({ "levels": ["profile"] })).unwrap(), vec!["observe", "profile"], "observe is always held");
+        assert_eq!(levels_asked(&json!({ "levels": ["profile", "observe"] })).unwrap(), vec!["observe", "profile"]);
         assert_eq!(levels_asked(&json!({ "levels": ["observe", "probe"] })).unwrap_err().error, "not_available");
         assert_eq!(levels_asked(&json!({ "levels": [] })).unwrap_err().error, "not_available");
+    }
+
+    #[test]
+    fn levels_are_set_when_granted_and_an_existing_attach_keeps_its_own() {
+        let (mut all, now) = (empty(), Instant::now());
+        let (l, _) = all.grant(&who("a"), "", None, now, 0, "x".into()).unwrap();
+        assert_eq!(l.levels, vec!["observe"]);
+        all.set_levels("uid-a", &["observe", "profile"]);
+        assert_eq!(all.of("uid-a").unwrap().levels, vec!["observe", "profile"]);
+        let (again, existing) = all.grant(&who("a"), "", None, now, 0, "y".into()).unwrap();
+        assert!(existing);
+        assert_eq!(again.levels, vec!["observe", "profile"]);
     }
 
     #[test]
@@ -503,6 +595,35 @@ mod tests {
         assert_eq!(groups_asked(&json!({ "groups": ["commands", "census"] })).unwrap(), (vec!["census".to_string()], vec!["commands"]));
         assert_eq!(groups_asked(&json!({ "groups": ["page"] })).unwrap(), (vec!["page".to_string()], vec![]));
         assert_eq!(groups_asked(&json!({ "groups": ["secrets"] })).unwrap_err().error, "not_found");
+    }
+
+    #[test]
+    fn the_switch_is_on_unless_the_person_turns_it_off_for_everyone_or_for_an_agent() {
+        let extra = |v: Value| v.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect::<std::collections::HashMap<_, _>>();
+        let on = Switch::from_extra(&extra(json!({})));
+        assert!(on.allows("a") && on.refusal("a").is_none());
+        let off = Switch::from_extra(&extra(json!({ "debug:attach:enabled": false })));
+        assert!(!off.allows("a"));
+        assert_eq!(off.refusal("a").unwrap().error, "switched_off");
+        assert!(off.refusal("a").unwrap().message.contains("every agent"));
+        let one = Switch::from_extra(&extra(json!({ "debug:attach:blocked": [" Agent-B ", "", 7] })));
+        assert!(one.allows("a") && !one.allows("agent-b") && !one.allows("AGENT-B"));
+        assert!(one.refusal("agent-b").unwrap().message.contains("for you"));
+        assert!(Switch::from_extra(&extra(json!({ "debug:attach:enabled": "no" }))).enabled, "only a real false turns it off");
+    }
+
+    #[test]
+    fn switching_attaches_off_ends_the_attaches_it_covers() {
+        let (mut all, now) = (empty(), Instant::now());
+        all.grant(&who("a"), "", None, now, 0, "x".into()).unwrap();
+        all.grant(&who("b"), "", None, now, 0, "y".into()).unwrap();
+        let only_b = Switch { enabled: true, blocked: vec!["b".into()] };
+        let gone = all.end_switched(&only_b);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].slug, "b");
+        assert!(all.of("uid-a").is_some());
+        assert_eq!(all.end_switched(&Switch { enabled: false, blocked: vec![] }).len(), 1);
+        assert!(all.list.is_empty());
     }
 
     #[test]

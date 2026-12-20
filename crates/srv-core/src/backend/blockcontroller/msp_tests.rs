@@ -222,6 +222,22 @@ fn a_running_process_on_another_sign_in_folder_is_started_again_and_one_on_the_s
     assert!(!ctrl.on_another_auth_dir(&meta), "a pane naming no folder changes nothing");
 }
 
+/// A login made after the pane opened (its `cmd:env` still names the shared folder) is where the next launch goes.
+#[test]
+fn a_launch_uses_the_linked_logins_folder_over_the_one_the_pane_names() {
+    let shared = Some("C:/shared/muse".to_string());
+    let account = Some("C:/acct/muse".to_string());
+    assert_eq!(launch_dir_of(account.clone(), shared.clone()), account, "the linked login wins");
+    assert_eq!(launch_dir_of(None, shared.clone()), shared, "no login of its own: the pane's folder");
+    assert_eq!(launch_dir_of(None, None), None);
+    // A process started on the shared folder is started again once the agent is on the account's.
+    let ctrl = MspController::new("b2".into(), None, None, None, None);
+    ctrl.inner.lock().unwrap().launch_auth_dir = shared.clone();
+    assert!(ctrl.on_another_dir(account), "the new login's folder");
+    assert!(!ctrl.on_another_dir(shared), "the same folder");
+    assert!(!ctrl.on_another_dir(None), "no folder named changes nothing");
+}
+
 #[test]
 fn a_session_that_cant_be_resumed_is_replaced_by_a_new_one() {
     let mut s = MspSession::new();

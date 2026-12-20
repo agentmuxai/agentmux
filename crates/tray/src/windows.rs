@@ -15,6 +15,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::{IconSource, MenuEntry, TrayHandle, TrayHost};
 
@@ -97,11 +98,16 @@ pub fn spawn(host: Arc<dyn TrayHost>) -> Result<(TrayHandle, mpsc::Receiver<Stri
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let thread_id = Arc::new(AtomicU32::new(0));
     let tid = thread_id.clone();
+    let done = Arc::new(AtomicBool::new(false));
+    let done_thread = done.clone();
 
     std::thread::Builder::new()
         .name("agentmux-tray".into())
         .spawn(move || {
-            if let Err(e) = run(host, tx, &ready_tx, tid) {
+            let result = run(host, tx, &ready_tx, tid);
+            // The icon has been dropped (and removed by NIM_DELETE) when `run` returns.
+            done_thread.store(true, Ordering::SeqCst);
+            if let Err(e) = result {
                 let _ = ready_tx.send(Err(e));
             }
         })
@@ -109,19 +115,42 @@ pub fn spawn(host: Arc<dyn TrayHost>) -> Result<(TrayHandle, mpsc::Receiver<Stri
 
     match ready_rx.recv_timeout(crate::READY_TIMEOUT) {
         Ok(Ok(())) => {
-            let handle = TrayHandle::new(move || {
-                let id = thread_id.load(Ordering::SeqCst);
-                if id != 0 {
-                    unsafe {
-                        windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
-                            id,
-                            WM_AGENTMUX_REFRESH,
-                            0,
-                            0,
-                        );
+            let refresh_id = thread_id.clone();
+            let done_shutdown = done.clone();
+            let handle = TrayHandle::with_shutdown(
+                move || {
+                    let id = refresh_id.load(Ordering::SeqCst);
+                    if id != 0 {
+                        unsafe {
+                            windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                                id,
+                                WM_AGENTMUX_REFRESH,
+                                0,
+                                0,
+                            );
+                        }
                     }
-                }
-            });
+                },
+                move || {
+                    let id = thread_id.load(Ordering::SeqCst);
+                    if id != 0 {
+                        unsafe {
+                            windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                                id,
+                                windows_sys::Win32::UI::WindowsAndMessaging::WM_QUIT,
+                                0,
+                                0,
+                            );
+                        }
+                    }
+                    // Wait for the pump thread to drop the icon (NIM_DELETE) before the process
+                    // exits, so Explorer does not keep a dead icon until the pointer passes it.
+                    let deadline = Instant::now() + Duration::from_secs(1);
+                    while !done_shutdown.load(Ordering::SeqCst) && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                },
+            );
             Ok((handle, rx))
         }
         Ok(Err(e)) => Err(e),
