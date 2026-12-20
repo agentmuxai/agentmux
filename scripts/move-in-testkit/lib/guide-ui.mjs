@@ -34,13 +34,38 @@ export class CdpGuideUi {
         const deadline = Date.now() + timeoutMs;
         for (;;) {
             const tab = await this.driver.evaluate(`(() => {
-                const tabs = [...document.querySelectorAll(".pane-tab")];
-                const hit = tabs.find((el) => (el.innerText || "").includes(${JSON.stringify(this.guideName)}));
-                return hit ? { tabId: hit.getAttribute("data-tab-id"), label: (hit.innerText || "").trim() } : null;
+                const label = ${JSON.stringify(this.guideName)};
+                const wsTabs = [...document.querySelectorAll(".tab[data-tab-id]")];
+                const ws = wsTabs.find((el) => (el.innerText || "").includes(label));
+                if (ws) return { tabId: ws.getAttribute("data-tab-id"), label: (ws.innerText || "").trim(), workspace: true };
+                const paneTabs = [...document.querySelectorAll(".pane-tab[data-tab-id]")];
+                const hit = paneTabs.find((el) => (el.innerText || "").includes(label));
+                return hit ? { tabId: hit.getAttribute("data-tab-id"), label: (hit.innerText || "").trim(), workspace: false } : null;
             })()`);
             if (tab) return tab;
             if (Date.now() >= deadline) return null;
             await SLEEP(250);
+        }
+    }
+
+    async clickGuideTab(tab) {
+        const selector = tab.workspace
+            ? `.tab[data-tab-id="${cssAttr(tab.tabId)}"]`
+            : `.pane-tab[data-tab-id="${cssAttr(tab.tabId)}"]`;
+        await this.driver.click(selector).catch(() => {});
+        await SLEEP(200);
+        if (tab.workspace) {
+            // Inside the guide's workspace tab there may be a pane pill too; select it if the guide pane is not
+            // the visible agent pane yet.
+            const info = await this.guidePaneInfo();
+            if (!info || info.name !== this.guideName || !info.visible) {
+                const paneTab = await this.driver.evaluate(`(() => {
+                    const tabs = [...document.querySelectorAll(".pane-tab[data-tab-id]")];
+                    const hit = tabs.find((el) => (el.innerText || "").includes(${JSON.stringify(this.guideName)}));
+                    return hit ? hit.getAttribute("data-tab-id") : null;
+                })()`);
+                if (paneTab) await this.driver.click(`.pane-tab[data-tab-id="${cssAttr(paneTab)}"]`).catch(() => {});
+            }
         }
     }
 
@@ -65,7 +90,7 @@ export class CdpGuideUi {
             if (info && info.name === this.guideName && info.visible) return info;
             const tab = await this.findGuideTab();
             if (tab?.tabId) {
-                await this.driver.click(`.pane-tab[data-tab-id="${cssAttr(tab.tabId)}"]`).catch(() => {});
+                await this.clickGuideTab(tab);
                 await SLEEP(150);
                 const after = await this.guidePaneInfo();
                 if (after && after.name === this.guideName && after.visible) return after;
@@ -81,7 +106,9 @@ export class CdpGuideUi {
                 }
             }
             if (Date.now() >= deadline) {
-                const tabs = await this.driver.evaluate(`[...document.querySelectorAll(".pane-tab")].map((el) => (el.innerText || "").trim())`);
+                const tabs = await this.driver.evaluate(`[
+                    ...document.querySelectorAll(".tab[data-tab-id], .pane-tab[data-tab-id]"),
+                ].map((el) => (el.innerText || "").trim())`);
                 throw new SetupError(`this build has no Move in guide (no pane for ${this.guideName} found; tabs: ${tabs.join(", ") || "none"})`, {
                     exitCode: 2,
                     kind: "guide_unavailable",
@@ -278,21 +305,37 @@ export class CdpGuideUi {
     }
 
     async backToGuide() {
-        const tab = await this.findGuideTab();
-        if (!tab?.tabId) throw new Error(`the ${this.guideName} tab is no longer open`);
-        await this.driver.click(`.pane-tab[data-tab-id="${cssAttr(tab.tabId)}"]`);
-        await this.driver.waitForSelector('[data-testid="agent-pane"]', { timeoutMs: 15000 });
+        // Move in may put each agent in its own workspace tab; switch back to the guide's workspace tab and
+        // its pane pill the same way selectGuideTab does.
+        await this.selectGuideTab();
         await this.waitIdle({ timeoutMs: 15000 });
     }
 
     async openAgentTab(name) {
-        const tab = await this.driver.evaluate(`(() => {
-            const tabs = [...document.querySelectorAll(".pane-tab")];
-            const hit = tabs.find((el) => (el.innerText || "").includes(${JSON.stringify(name)}));
-            return hit ? hit.getAttribute("data-tab-id") : null;
+        // Move in creates each agent in its own workspace tab (.tab[data-tab-id]); activate that workspace
+        // tab first, then its pane pill when present.
+        const found = await this.driver.evaluate(`(() => {
+            const label = ${JSON.stringify(name)};
+            const ws = [...document.querySelectorAll(".tab[data-tab-id]")].find((el) => (el.innerText || "").includes(label));
+            const pane = [...document.querySelectorAll(".pane-tab[data-tab-id]")].find((el) => (el.innerText || "").includes(label));
+            return {
+                workspaceTabId: ws ? ws.getAttribute("data-tab-id") : null,
+                paneTabId: pane ? pane.getAttribute("data-tab-id") : null,
+            };
         })()`);
-        if (!tab) throw new Error(`no tab for created agent ${name}`);
-        await this.driver.click(`.pane-tab[data-tab-id="${cssAttr(tab)}"]`);
+        if (!found?.workspaceTabId && !found?.paneTabId) throw new Error(`no tab for created agent ${name}`);
+        if (found.workspaceTabId) {
+            await this.driver.click(`.tab[data-tab-id="${cssAttr(found.workspaceTabId)}"]`);
+            await SLEEP(200);
+            const paneTab = await this.driver.evaluate(`(() => {
+                const tabs = [...document.querySelectorAll(".pane-tab[data-tab-id]")];
+                const hit = tabs.find((el) => (el.innerText || "").includes(${JSON.stringify(name)}));
+                return hit ? hit.getAttribute("data-tab-id") : null;
+            })()`);
+            if (paneTab) await this.driver.click(`.pane-tab[data-tab-id="${cssAttr(paneTab)}"]`).catch(() => {});
+        } else if (found.paneTabId) {
+            await this.driver.click(`.pane-tab[data-tab-id="${cssAttr(found.paneTabId)}"]`);
+        }
         await this.driver.waitForSelector('[data-testid="agent-held-pane"], [data-testid="agent-composer-input"]', { timeoutMs: 20000 });
     }
 
