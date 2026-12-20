@@ -114,6 +114,19 @@ pub(super) fn attach_attested(
     }
 }
 
+/// The answer for a message that asks for a sensitive action when it would be kept for later (the agent is away, signed out, out of
+/// quota or its API is offline). What the person typed rides the delivery and is not kept with a held message, so a replay would show
+/// the action as plain words: it is refused instead, and the sender sends it again when the agent is working. `None` for any other message.
+pub(super) fn refuse_hold_of_action(req: &InjectionRequest) -> Option<serde_json::Value> {
+    if req.v2.is_none() || Terms::of(req).action.is_none() {
+        return None;
+    }
+    Some(refused_answer(
+        req,
+        "the agent cannot take it now, and a message that asks for a sensitive action is not kept for later because the person's words would not go with it: send it again when the agent is working",
+    ))
+}
+
 /// Whether `req` asks a question that needs an answer: such a message may be sent in reply to one that wanted no reply (draft 7.3 item 1).
 pub(super) fn needs_an_answer(req: &InjectionRequest) -> bool {
     req.terms.as_deref().and_then(|t| t.kind.as_deref()) == Some("question") && req.reply.as_deref() == Some("required")
@@ -235,5 +248,20 @@ mod tests {
         let store = store_with_sender_a();
         let mut plain = request(None, None);
         assert!(attach_attested(&store, "", super::super::auth::ReactiveAuthVia::FullAuthKey, &mut plain).is_none());
+    }
+
+    #[test]
+    fn a_sensitive_action_is_refused_rather_than_kept_for_later_without_its_words() {
+        let mut action = request(None, None);
+        action.terms = Some(Box::new(MessageTerms { action: Some("release".into()), ..Default::default() }));
+        assert!(refuse_hold_of_action(&action).is_none(), "nothing was attested: the send itself was refused earlier");
+        action.v2 = Some(crate::backend::jekt_v2::Delivery { kind: "work", reply: "optional", priority: "normal", expires: None, due: None, quote: None, service: None, order: None, chain: None });
+        let refused = refuse_hold_of_action(&action).expect("refused");
+        assert_eq!(refused["refused"], true);
+        assert!(refused["error"].as_str().unwrap().contains("not kept for later"), "{refused}");
+        let mut quoting = request(None, None);
+        quoting.terms = Some(Box::new(MessageTerms { quote_of: Some("1".into()), ..Default::default() }));
+        quoting.v2 = action.v2.clone();
+        assert!(refuse_hold_of_action(&quoting).is_none(), "a bare quote is kept as words, as before");
     }
 }

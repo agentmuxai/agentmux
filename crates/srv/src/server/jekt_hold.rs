@@ -334,6 +334,10 @@ async fn hold_with_reason(
     if !hold_applies(auth_via, req, resp) && !peer_waits(reason, req, resp) {
         return None;
     }
+    // A sensitive action's quote and chain are not kept with a held message: refuse it instead of replaying it as plain words.
+    if let Some(refused) = super::jekt_terms::refuse_hold_of_action(req) {
+        return Some(refused);
+    }
     let mut held = held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
     let mstore = state.mstore.clone();
     let outcome = tokio::task::spawn_blocking(move || {
