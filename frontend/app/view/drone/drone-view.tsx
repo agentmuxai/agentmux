@@ -570,8 +570,15 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
     // Auto layout: ask the worker for derived positions when the mode, the graph's shape, or
     // the wrap width's column count changes. Quantized by column count, so a resize inside
     // the same count asks nothing (the worker also supersedes stale asks); hysteresis and
-    // animation land with the live-reflow step. The wrap width is the pane width over the
-    // zoom, so zooming reflows the rows narrower like browser zoom.
+    // animation land with the live-reflow step.
+    //
+    // The wrap width is the pane's pixel width alone — deliberately NOT divided by the
+    // graph zoom. Fit-view sets that zoom from the laid-out bounds, so feeding it back
+    // into the wrap width loops: fit shrinks the zoom, the wrap widens, more tiles fit
+    // per row, fit shrinks again, until a long chain collapses into the single-row
+    // sliver Auto exists to prevent (seen at 200% in a wide, short pane). Graph zoom
+    // (fit, pan, wheel) therefore never triggers a relayout; pane resizes and pane
+    // zoom-change-driven width changes still requantize by column count.
     let lastLayoutKey = "";
     createEffect(() => {
         const mode = m.layoutModeAtom();
@@ -579,13 +586,12 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
         const nodeIds = graph.nodes.map((n) => n.id).join(",");
         const edgeIds = graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",");
         const size = m.canvasSizeAtom();
-        const zoom = m.viewportAtom().zoom;
         if (mode !== "auto") {
             lastLayoutKey = "";
             return;
         }
         if (graph.nodes.length === 0 || size.w <= 0) return;
-        const wrapWidth = size.w / zoom;
+        const wrapWidth = size.w;
         const cols = Math.max(1, Math.floor(wrapWidth / (TILE_W + 48)));
         const key = `${mode}|${cols}|${nodeIds}|${edgeIds}`;
         if (key === lastLayoutKey) return;
