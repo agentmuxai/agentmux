@@ -131,6 +131,32 @@ pub(super) fn validate(state: &AppState, body: &Value) -> Result<Value, String> 
     };
     let mut answer = check_graph(state, &graph, &fields, own_id.as_deref()).to_json();
     answer["nodes"] = json!(graph.nodes.len());
+    // Triggers sent with the graph (or the stored ones when only the stored drone is checked) get the same rules a
+    // save applies, reported under `trigger_errors` and in `errors` with their field.
+    let now = agentmux_common::time::now_ms();
+    let triggers = match body.get("triggers") {
+        None | Some(Value::Null) => stored.as_ref().map(|d| d.triggers().to_vec()),
+        Some(v) => Some(
+            serde_json::from_value::<Vec<crate::drone::types::DroneTrigger>>(v.clone())
+                .map_err(|e| format!("INVALID_ARG: triggers: {e}"))?,
+        ),
+    };
+    let mut trigger_errors: Vec<Value> = Vec::new();
+    if let Some(list) = &triggers {
+        let owner = own_id.as_deref().unwrap_or("draft");
+        for (i, t) in list.iter().enumerate() {
+            if let Err(e) = t.validate(owner, true, now) {
+                trigger_errors.push(json!({ "index": i, "trigger_id": t.id, "name": t.name, "message": e }));
+                if let Some(errors) = answer["errors"].as_array_mut() {
+                    errors.push(json!({ "code": "trigger", "field": format!("triggers[{i}]"), "message": e }));
+                }
+            }
+        }
+    }
+    if !trigger_errors.is_empty() {
+        answer["ok"] = json!(false);
+    }
+    answer["trigger_errors"] = json!(trigger_errors);
     if let (Some(d), true) = (&stored, body.get("graph").is_none()) {
         answer["revision"] = json!(revision_of(d));
     }
