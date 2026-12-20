@@ -504,6 +504,8 @@ where
     };
     let extra = state.config_watcher.get_settings().extra;
     let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
+    let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms);
+    let second = second.filter(|_| walked.is_none());
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let agent = dream.agent_id.clone();
     let has_checker = second.is_some();
@@ -531,7 +533,7 @@ where
         &state.id_store,
         &pass,
         now_ms,
-        move |prompt| async move { call_proposer((&store, &dream_id, &proposer_runner), unusable, call, route, prompt).await },
+        move |prompt| async move { propose(state, walked.as_ref(), (&store, &dream_id, &proposer_runner), unusable, (call, route), prompt).await },
         checker,
     )
     .await?;
@@ -551,6 +553,25 @@ fn apply_if_checked(state: &AppState, dream_id: &str, end: &End) {
         Ok(super::dream_exec::Ran::Done { steps }) => tracing::info!(dream = %dream_id, steps, "dream pass: applied"),
         Ok(super::dream_exec::Ran::Stale(files)) => tracing::info!(dream = %dream_id, ?files, "dream pass: refused, files changed"),
         Err(e) => tracing::warn!(dream = %dream_id, "dream pass: the apply did not finish: {e}"),
+    }
+}
+
+/// The proposer's call: the walk of the agent's group when it lists proposers, otherwise the pass's own runner.
+async fn propose<C, Fut>(
+    state: &AppState,
+    walked: Option<&super::dream_walk::Ctx>,
+    record: (&Store, &str, &super::dream_run_record::Runner),
+    unusable: Option<String>,
+    (call, route): (C, Call),
+    prompt: String,
+) -> Result<ModelAnswer, CallFailed>
+where
+    C: FnOnce(Call, String) -> Fut,
+    Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
+{
+    match walked {
+        Some(ctx) => super::dream_walk::walk(state, ctx, prompt).await,
+        None => call_proposer(record, unusable, call, route, prompt).await,
     }
 }
 
