@@ -64,10 +64,10 @@ mod tests {
     #[test]
     fn a_lone_signed_in_pane_is_the_only_session_and_a_second_one_in_the_profile_is_not() {
         let (a, b) = ("si-a", "si-b");
-        record(a, "profile:x", "https://site.example");
+        record(a, "profile:lone-test", "https://site.example");
         assert_eq!(only_session_sites(a), vec!["https://site.example".to_string()]);
         // Another pane of the same profile, signed in to the same site, keeps the session.
-        record(b, "profile:x", "https://site.example");
+        record(b, "profile:lone-test", "https://site.example");
         assert!(only_session_sites(a).is_empty());
         assert!(only_session_sites(b).is_empty());
         // When that pane goes, the first is the only one again.
@@ -80,9 +80,9 @@ mod tests {
     #[test]
     fn another_profile_or_another_site_or_an_incognito_jar_does_not_cover_the_pane() {
         let (a, b, c) = ("si2-a", "si2-b", "si2-c");
-        record(a, "profile:x", "https://site.example");
-        record(b, "profile:y", "https://site.example");
-        record(c, "profile:x", "https://other.example");
+        record(a, "profile:cover-test", "https://site.example");
+        record(b, "profile:cover-test-other", "https://site.example");
+        record(c, "profile:cover-test", "https://other.example");
         assert_eq!(only_session_sites(a), vec!["https://site.example".to_string()]);
         let (i, j) = ("si2-i", "si2-j");
         let (ji, jj) = (jar_of(i, "personal", true), jar_of(j, "personal", true));
