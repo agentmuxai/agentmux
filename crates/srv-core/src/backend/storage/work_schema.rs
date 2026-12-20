@@ -41,7 +41,7 @@ use super::StoreError;
 
 /// The shape this build writes, and the newest `db_kanban_schema.version` it opens. Add a
 /// [`Step`] for every change from now on; a released shape already written is never edited.
-pub const KANBAN_SCHEMA_VERSION: i64 = 13;
+pub const KANBAN_SCHEMA_VERSION: i64 = 14;
 
 /// The one-row table holding the shape a file was last brought to.
 const VERSION_TABLE: &str = "
@@ -349,6 +349,35 @@ const STEPS: &[Step] = &[
                  how     TEXT NOT NULL,
                  at      INTEGER NOT NULL
              );",
+        )],
+    },
+    Step {
+        version: 14,
+        release: "0.60.89",
+        actions: &[Action::Sql(
+            "CREATE TABLE IF NOT EXISTS db_factory_records (
+                 board_id         TEXT PRIMARY KEY,
+                 template         TEXT NOT NULL,
+                 template_version INTEGER NOT NULL DEFAULT 1,
+                 record           TEXT NOT NULL,
+                 rev              INTEGER NOT NULL DEFAULT 1,
+                 created_by       TEXT NOT NULL,
+                 created_at       INTEGER NOT NULL,
+                 updated_at       INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS db_factory_changes (
+                 id         TEXT PRIMARY KEY,
+                 board_id   TEXT NOT NULL,
+                 at         INTEGER NOT NULL,
+                 actor      TEXT NOT NULL,
+                 actor_kind TEXT NOT NULL,
+                 kind       TEXT NOT NULL,
+                 summary    TEXT NOT NULL,
+                 patch      TEXT NOT NULL,
+                 previous   TEXT NOT NULL,
+                 undone_by  TEXT
+             );
+             CREATE INDEX IF NOT EXISTS idx_factory_changes_board ON db_factory_changes (board_id, at);",
         )],
     },
 ];

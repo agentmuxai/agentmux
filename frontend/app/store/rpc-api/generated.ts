@@ -2234,6 +2234,78 @@ export const GeneratedApi = {
   ): Promise<import("@/app/view/kanban/kanban-types").KanbanBoard> {
     return client.rpcCall("kanban.list", data, opts);
   },
+  // command "factory.templates"
+  FactoryTemplatesCommand(
+    client: RpcClient,
+    data: {},
+    opts?: RpcOpts
+  ): Promise<{
+    templates: {
+      id: string;
+      type: string;
+      name: string;
+      purpose: string;
+      version: number;
+      source: string;
+      preview: boolean;
+      stages: { id: string; name: string }[];
+      gate_count: number;
+      staffing: { seat: string; suggested_model: string }[];
+    }[];
+  }> {
+    return client.rpcCall("factory.templates", data, opts);
+  },
+  // command "factory.template"
+  FactoryTemplateCommand(
+    client: RpcClient,
+    data: { id: string },
+    opts?: RpcOpts
+  ): Promise<{ template: Record<string, unknown> }> {
+    return client.rpcCall("factory.template", data, opts);
+  },
+  // command "factory.create"
+  FactoryCreateCommand(
+    client: RpcClient,
+    data: {
+      template?: string;
+      plan?: Record<string, unknown>;
+      name?: string;
+      slug?: string;
+      agents?: string[];
+      staff?: "none" | "suggest";
+    },
+    opts?: RpcOpts
+  ): Promise<{
+    ok: boolean;
+    change_set: string;
+    board: { id: string; slug: string; name: string };
+    summary: string;
+    steps: { step: string; ok: boolean; detail: string }[];
+    staffing: { seat: string; harness: string; suggested_model: string; instructions: string }[];
+  }> {
+    return client.rpcCall("factory.create", data, opts);
+  },
+  // command "factory.ledger"
+  FactoryLedgerCommand(
+    client: RpcClient,
+    data: { board: string },
+    opts?: RpcOpts
+  ): Promise<{
+    board: { id: string; slug: string; name: string };
+    factory: { template: string; version: number; rev: number } | null;
+    changes: {
+      id: string;
+      actor: string;
+      actor_kind: string;
+      at: number;
+      kind: string;
+      summary: string;
+      undone: boolean;
+      undoable: boolean;
+    }[];
+  }> {
+    return client.rpcCall("factory.ledger", data, opts);
+  },
   // command "kanban.stage-counts"
   KanbanStageCountsCommand(
     client: RpcClient,

@@ -1,0 +1,353 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+//! A factory plan: the shape a template and an agent's inline plan share
+//! (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.1, §4.1).
+//!
+//! A plan names the board's stages (the eight task sources regrouped into 2 to 8 columns), the gates
+//! of the flow, and the seats that work it. It is data only: the server never interprets prose. Every rule is checked
+//! by [`validate`] before anything is written, and a plan that breaks one is refused with the reasons,
+//! never repaired. The stage rules are the Kanban's own: the plan's stage set is checked by the validator
+//! `Tasks board_edit` uses, not a copy of it.
+//!
+//! The document mirrors the Open Factory Spec mapping of §4.1 (stages and gates of the blueprint, workers with a
+//! seat and a suggested model) in one JSON document: this build reads JSON, and the loader keeps to the keys
+//! below and ignores any it does not know, so an Open Factory Spec tree can be read into a [`Plan`] later without
+//! changing the checks.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::backend::storage::work_board_stages::{self as stages, Stage, StageSet, SOURCES};
+
+/// The only plan version this build reads.
+pub const PLAN_SCHEMA_VERSION: &str = "0.1";
+/// The most gates a plan has.
+pub const MAX_GATES: usize = 12;
+/// The most seats a plan staffs.
+pub const MAX_WORKERS: usize = 12;
+/// The longest name of a factory, in characters.
+pub const MAX_NAME: usize = 60;
+/// The longest seat name and gate id.
+const MAX_ID: usize = 24;
+/// The gates the Kanban computes from its own tasks; a gate that needs no mark must be one of these.
+pub const COMPUTED_GATES: [&str; 4] = ["spec-approval", "checks", "review", "merge-queue"];
+/// Who attests a gate.
+pub const WHO: [&str; 3] = ["computed", "agent", "person"];
+/// What a gate waits on.
+pub const NEEDS: [&str; 2] = ["computed", "marks"];
+/// When a mark on a gate stops counting.
+pub const RESETS_ON: [&str; 2] = ["new_head", "none"];
+/// The kinds of edge the graph draws.
+pub const EDGE_KINDS: [&str; 2] = ["flow", "spec-to-build"];
+
+fn one() -> i64 {
+    1
+}
+
+/// One stage of the board, with the seat that works it and its limits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct PlanStage {
+    pub id: String,
+    pub name: String,
+    pub colour: String,
+    /// The task sources it shows.
+    pub takes: Vec<String>,
+    /// The seat that works this stage, one of the plan's workers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<String>,
+    /// Advisory work-in-progress limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wip: Option<i64>,
+    /// How long a task may sit here before it counts as old, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age_limit_s: Option<i64>,
+    /// Whether the limit refuses instead of warning.
+    #[serde(default)]
+    pub enforce: bool,
+}
+
+/// An edge of the graph, between two sources.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanEdge {
+    pub from: String,
+    pub to: String,
+    #[serde(default = "flow_kind")]
+    pub kind: String,
+}
+
+fn flow_kind() -> String {
+    "flow".to_string()
+}
+
+/// A gate: a point after a source where the flow waits on a rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct PlanGate {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    /// The source it comes after.
+    pub after: String,
+    /// `computed`, `agent` or `person`: who attests it.
+    #[serde(default)]
+    pub who: String,
+    /// `computed` (the Kanban counts it) or `marks` (an attested mark).
+    #[serde(default)]
+    pub needs: String,
+    /// `new_head` (a new pull request head clears the mark) or `none`.
+    #[serde(default)]
+    pub resets_on: String,
+}
+
+/// A seat the factory staffs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct PlanWorker {
+    pub seat: String,
+    #[serde(default)]
+    pub harness: String,
+    /// A suggestion: it is recorded and never forced.
+    #[serde(default)]
+    pub suggested_model: String,
+    /// What the agent in this seat is told to do.
+    #[serde(default)]
+    pub instructions: String,
+}
+
+/// The whole plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Plan {
+    #[serde(rename = "schemaVersion", default)]
+    pub schema_version: String,
+    /// The template id (`software`), empty for an agent's inline plan.
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "one")]
+    pub version: i64,
+    /// The label the first-run offer shows (`Software`).
+    #[serde(rename = "type", default)]
+    pub type_label: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// A listed plan whose staffing is off (legacy porting).
+    #[serde(default)]
+    pub preview: bool,
+    #[serde(default)]
+    pub stages: Vec<PlanStage>,
+    /// Empty means the standard flow of the eight sources.
+    #[serde(default)]
+    pub edges: Vec<PlanEdge>,
+    #[serde(default)]
+    pub gates: Vec<PlanGate>,
+    #[serde(default)]
+    pub workers: Vec<PlanWorker>,
+}
+
+/// The standard flow: backlog, research, specd, progress, review, merged, released (needs is an overlay).
+pub fn default_edges() -> Vec<PlanEdge> {
+    let edge = |from: &str, to: &str, kind: &str| PlanEdge { from: from.into(), to: to.into(), kind: kind.into() };
+    vec![
+        edge("backlog", "research", "flow"),
+        edge("research", "specd", "flow"),
+        edge("specd", "progress", "spec-to-build"),
+        edge("progress", "review", "flow"),
+        edge("review", "merged", "flow"),
+        edge("merged", "released", "flow"),
+    ]
+}
+
+fn word_ok(s: &str) -> bool {
+    !s.is_empty() && s.chars().count() <= MAX_ID && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+impl Plan {
+    /// The board's stage set this plan describes, trimmed like the Kanban trims one.
+    pub fn stage_set(&self) -> StageSet {
+        let set = StageSet {
+            version: stages::STAGES_VERSION,
+            stages: self
+                .stages
+                .iter()
+                .map(|s| Stage { id: s.id.clone(), name: s.name.clone(), colour: s.colour.clone(), takes: s.takes.clone(), kinds: Vec::new() })
+                .collect(),
+        };
+        stages::clean(set)
+    }
+
+    /// The edges the graph draws.
+    pub fn edges_or_default(&self) -> Vec<PlanEdge> {
+        if self.edges.is_empty() { default_edges() } else { self.edges.clone() }
+    }
+
+    /// A gate's fields with the defaults filled in: an agent attests it with a mark that no new head clears.
+    pub fn gate_filled(g: &PlanGate) -> PlanGate {
+        let pick = |v: &str, d: &str| if v.trim().is_empty() { d.to_string() } else { v.trim().to_string() };
+        PlanGate {
+            id: g.id.trim().to_string(),
+            label: if g.label.trim().is_empty() { g.id.trim().to_string() } else { g.label.trim().to_string() },
+            after: g.after.trim().to_string(),
+            who: pick(&g.who, "agent"),
+            needs: pick(&g.needs, "marks"),
+            resets_on: pick(&g.resets_on, "none"),
+        }
+    }
+
+    /// The graph the Factory pane reads: one node per source, the edges, and the gates after their sources.
+    /// A gate the Kanban computes is tracked from the start; one that waits on a mark is tracked once a mark exists.
+    pub fn graph_json(&self) -> Value {
+        let nodes: Vec<Value> = SOURCES.iter().map(|s| json!({ "id": s, "stage": s })).collect();
+        let edges: Vec<Value> = self.edges_or_default().iter().map(|e| json!({ "from": e.from, "to": e.to, "kind": e.kind })).collect();
+        let gates: Vec<Value> = self
+            .gates
+            .iter()
+            .map(Plan::gate_filled)
+            .map(|g| {
+                json!({
+                    "id": g.id,
+                    "label": g.label,
+                    "after": g.after,
+                    "tracked": g.needs == "computed",
+                    "who": g.who,
+                    "needs": g.needs,
+                    "resets_on": g.resets_on,
+                })
+            })
+            .collect();
+        json!({ "nodes": nodes, "edges": edges, "gates": gates })
+    }
+
+    /// The document a board's factory record keeps.
+    pub fn record_json(&self) -> Value {
+        let stages: Vec<Value> = self
+            .stages
+            .iter()
+            .map(|s| json!({ "id": s.id, "seat": s.seat, "wip": s.wip, "age_limit_s": s.age_limit_s, "enforce": s.enforce }))
+            .collect();
+        json!({
+            "name": self.name,
+            "type": self.type_label,
+            "stages": stages,
+            "graph": self.graph_json(),
+            "staffing": self.workers,
+            "created_agents": [],
+            "seats_set": [],
+        })
+    }
+}
+
+/// Every rule of §3.1, each broken one as a sentence for the person or agent who sent the plan. Empty means
+/// the plan is good. Nothing is repaired.
+pub fn validate(plan: &Plan) -> Vec<String> {
+    let mut why = Vec::new();
+    if plan.schema_version != PLAN_SCHEMA_VERSION {
+        why.push(format!("schemaVersion is \"{}\"; this AgentMux reads \"{PLAN_SCHEMA_VERSION}\"", plan.schema_version));
+    }
+    let name = plan.name.trim();
+    if name.is_empty() {
+        why.push("the plan needs a name".to_string());
+    } else if name.chars().count() > MAX_NAME {
+        why.push(format!("the name is at most {MAX_NAME} characters"));
+    }
+
+    // Stages: exactly the Kanban's own rules.
+    for reason in stages::validate(&plan.stage_set()) {
+        why.push(reason);
+    }
+
+    // Workers (seats).
+    if plan.workers.len() > MAX_WORKERS {
+        why.push(format!("a plan staffs at most {MAX_WORKERS} seats"));
+    }
+    let mut seats: HashSet<&str> = HashSet::new();
+    for (i, w) in plan.workers.iter().enumerate() {
+        let at = |what: String| format!("worker {}: {what}", i + 1);
+        if !word_ok(&w.seat) {
+            why.push(at(format!("its seat \"{}\" is lower case letters, digits and hyphens, up to {MAX_ID}", w.seat)));
+        } else if !seats.insert(w.seat.as_str()) {
+            why.push(at(format!("its seat \"{}\" is used by another worker", w.seat)));
+        }
+        if w.harness.chars().count() > 40 || w.suggested_model.chars().count() > 80 {
+            why.push(at("its harness is at most 40 characters and its suggested model at most 80".to_string()));
+        }
+    }
+
+    // Stage limits and seats.
+    for (i, s) in plan.stages.iter().enumerate() {
+        let at = |what: String| format!("stage {}: {what}", i + 1);
+        if let Some(seat) = s.seat.as_deref() {
+            if !seats.contains(seat) {
+                why.push(at(format!("its seat \"{seat}\" is not one of the plan's workers")));
+            }
+        }
+        if let Some(w) = s.wip {
+            if w < 1 {
+                why.push(at("its work-in-progress limit is at least 1".to_string()));
+            }
+        }
+        if let Some(a) = s.age_limit_s {
+            if a < 60 {
+                why.push(at("its age limit is at least 60 seconds".to_string()));
+            }
+        }
+    }
+
+    // Edges.
+    for (i, e) in plan.edges.iter().enumerate() {
+        let at = |what: String| format!("edge {}: {what}", i + 1);
+        for end in [&e.from, &e.to] {
+            if !SOURCES.contains(&end.as_str()) {
+                why.push(at(format!("\"{end}\" is not a source (the sources are {})", SOURCES.join(", "))));
+            }
+        }
+        if !EDGE_KINDS.contains(&e.kind.as_str()) {
+            why.push(at(format!("its kind \"{}\" is not one of {}", e.kind, EDGE_KINDS.join(", "))));
+        }
+    }
+
+    // Gates.
+    if plan.gates.len() > MAX_GATES {
+        why.push(format!("a plan has at most {MAX_GATES} gates"));
+    }
+    let mut ids: HashSet<String> = HashSet::new();
+    for (i, raw) in plan.gates.iter().enumerate() {
+        let g = Plan::gate_filled(raw);
+        let at = |what: String| format!("gate {}: {what}", i + 1);
+        if !word_ok(&g.id) {
+            why.push(at(format!("its id \"{}\" is lower case letters, digits and hyphens, up to {MAX_ID}", g.id)));
+        } else if !ids.insert(g.id.clone()) {
+            why.push(at(format!("its id \"{}\" is used by another gate", g.id)));
+        }
+        if g.label.chars().count() > 40 || g.label.chars().any(char::is_control) {
+            why.push(at("its label is at most 40 characters, with no control character".to_string()));
+        }
+        if !SOURCES.contains(&g.after.as_str()) {
+            why.push(at(format!("\"{}\" is not a source to come after (the sources are {})", g.after, SOURCES.join(", "))));
+        }
+        if !WHO.contains(&g.who.as_str()) {
+            why.push(at(format!("who \"{}\" is not one of {}", g.who, WHO.join(", "))));
+        }
+        if !NEEDS.contains(&g.needs.as_str()) {
+            why.push(at(format!("needs \"{}\" is not one of {}", g.needs, NEEDS.join(", "))));
+        }
+        if !RESETS_ON.contains(&g.resets_on.as_str()) {
+            why.push(at(format!("resets_on \"{}\" is not one of {}", g.resets_on, RESETS_ON.join(", "))));
+        }
+        if g.needs == "computed" && !COMPUTED_GATES.contains(&g.id.as_str()) {
+            why.push(at(format!("\"{}\" is not a gate the Kanban computes (those are {}); use needs \"marks\"", g.id, COMPUTED_GATES.join(", "))));
+        }
+        if g.needs == "computed" && g.who != "computed" {
+            why.push(at("a gate the Kanban computes has who \"computed\"".to_string()));
+        }
+        if g.needs == "marks" && g.who == "computed" {
+            why.push(at("a gate that waits on a mark is attested by an \"agent\" or a \"person\"".to_string()));
+        }
+    }
+    why
+}
+
+#[cfg(test)]
+#[path = "plan_tests.rs"]
+mod tests;
