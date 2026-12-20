@@ -82,7 +82,7 @@ mod tests {
         let loops = LoopRegistry::default();
         let counter = std::sync::atomic::AtomicU64::new(0);
         let cx = ToolCtx { local_url: "http://127.0.0.1:1", auth_key: "k", block_id: "b", client: &client, loops: &loops, loop_counter: &counter };
-        let e = call("Debug", &json!({ "action": "profile" }), &cx).await.unwrap_err().to_string();
+        let e = call("Debug", &json!({ "action": "probe_open" }), &cx).await.unwrap_err().to_string();
         assert!(e.starts_with("Debug: unknown action"), "{e}");
     }
 }
