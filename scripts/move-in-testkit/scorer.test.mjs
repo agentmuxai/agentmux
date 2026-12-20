@@ -360,6 +360,10 @@ function buildCaptured(runDir, opts = {}) {
     }
     createSqlite(path.join(post, "db", "channel", "versions", "1", "data", "db", "objects.db"), [
         "CREATE TABLE db_agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '', is_template INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE db_tab (oid TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL)",
+        "CREATE TABLE db_block (oid TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL)",
+        "CREATE TABLE db_layout (oid TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL)",
+        "CREATE TABLE db_workspace (oid TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL)",
     ]);
 }
 
@@ -620,6 +624,30 @@ describe("move-in-testkit deterministic scorer", () => {
         const r = await scoreRun(input);
         expect(r.metrics.undo.pass).toBe(true);
         expect(r.metrics.completion.value.minutes).toBeCloseTo(4 / 60, 2);
+
+        const leftoverRun = buildRun({ actor: "panel" });
+        const postObjects = path.join(leftoverRun.input.capturedPost, "db", "channel", "versions", "1", "data", "db", "objects.db");
+        const db = new DatabaseSync(postObjects);
+        try {
+            db.exec(`INSERT INTO db_tab (oid, data) VALUES ('tab-1', '{"id":"tab-0","blockId":"blk-0"}')`);
+        } finally {
+            db.close();
+        }
+        const r2 = await scoreRun(leftoverRun.input);
+        expect(r2.metrics.undo.pass).toBe(false);
+        expect(r2.metrics.undo.detail.checks.tabsGone).toBe(false);
+        expect(r2.verdict).toBe("fail");
+    });
+
+    it("does not score a missing post-undo snapshot as a clean undo", async () => {
+        const { input } = buildRun({ actor: "panel" });
+        fs.rmSync(path.join(input.runDir, "snapshots", "undo-second"), { recursive: true, force: true });
+        const r = await scoreRun(input);
+        expect(r.metrics.undo.pass).toBe(false);
+        expect(r.metrics.undo.detail.checks.postUndoSnapshot).toBe(false);
+        expect(r.metrics.undo.detail.checks.vaultRequestsGone).toBe(false);
+        expect(r.metrics.undo.detail.checks.ongoingStopped).toBe(false);
+        expect(r.verdict).toBe("fail");
     });
 
     it("does not score a missing post-undo store as a clean undo", async () => {
@@ -755,6 +783,30 @@ describe("move-in-testkit guide-mode scoring and judge", () => {
         expect(fakeJudge.usage).toMatchObject({ inputTokens: 300, outputTokens: 20, totalTokens: 320 });
         expect(fakeJudge.overAsks).toHaveLength(1);
         expect(fakeJudge.prompt).toContain("Transcript:");
+        const fencedJudge = await runJudge({
+            actorResult: buildActorResult("guide", loadPersonaPolicy("riley", "default")),
+            policy: loadPersonaPolicy("riley", "default"),
+            personaText: loadPersonaText("riley"),
+            config: { url: "https://judge.invalid/v1", model: "judge-model" },
+            fetchImpl: async () => ({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    choices: [
+                        {
+                            message: {
+                                content:
+                                    'Here is the review:\n```json\n{"overAsks":[],"clarity":{"read":true,"cost":true,"originals":true,"undo":true,"agents":true}}\n```',
+                            },
+                        },
+                    ],
+                    usage: { prompt_tokens: 200, completion_tokens: 15 },
+                }),
+            }),
+        });
+        expect(fencedJudge.mode).toBe("model");
+        expect(fencedJudge.overAsks).toEqual([]);
+        expect(fencedJudge.clarity.pass).toBe(true);
         const det = deterministicJudge({ actorResult: buildActorResult("guide", loadPersonaPolicy("riley", "default")), policy: loadPersonaPolicy("riley", "default"), personaText: loadPersonaText("riley") });
         expect(det.clarity.pass).toBe(true);
     });

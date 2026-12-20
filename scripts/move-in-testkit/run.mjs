@@ -346,6 +346,9 @@ export async function runTest(rawOptions = {}, deps = {}) {
             alive: deps.isPidAlive ?? isPidAlive,
         });
         if (!discovery) throw new SetupError("the build published no discovery file");
+        // Installed builds keep their plan under the versioned instance data dir the discovery record names;
+        // the profile root stays the discovery and cleanup root.
+        let planDataDir = path.resolve(discovery.dataDir ?? dataDir);
         if (discovery.hostPid) recordPidFn(outDir, discovery.hostPid, { kind: "host" });
         addEvent("discovered", { debugPort: discovery.debugPort, hostPid: discovery.hostPid, instance: discovery.instance, isDev: discovery.isDev });
 
@@ -374,9 +377,13 @@ export async function runTest(rawOptions = {}, deps = {}) {
             },
             onSnapshot: async (label) => {
                 try {
-                    const snap = deps.snapshotPlanState
-                        ? deps.snapshotPlanState({ dataDir, destDir: path.join(outDir, "snapshots"), label })
-                        : snapshotPlanState({ dataDir, destDir: path.join(outDir, "snapshots"), label });
+                    const snapshotArgs = {
+                        dataDir: planDataDir,
+                        destDir: path.join(outDir, "snapshots"),
+                        label,
+                        planId: planIdRef.id ?? undefined,
+                    };
+                    const snap = deps.snapshotPlanState ? deps.snapshotPlanState(snapshotArgs) : snapshotPlanState(snapshotArgs);
                     snapshots.push({ label, planId: snap.planId, files: snap.files });
                     if (snap.planId) planIdRef.id = snap.planId;
                 } catch (error) {
@@ -387,14 +394,14 @@ export async function runTest(rawOptions = {}, deps = {}) {
                         evidenceRef.pre =
                             deps.captureEvidence?.({
                                 home: resolvedHome,
-                                dataDir,
+                                dataDir: planDataDir,
                                 runDir: outDir,
                                 label: "captured-pre",
                                 clock,
                             }) ??
                             captureEvidence({
                                 home: resolvedHome,
-                                dataDir,
+                                dataDir: planDataDir,
                                 runDir: outDir,
                                 label: "captured-pre",
                                 clock,
@@ -422,9 +429,9 @@ export async function runTest(rawOptions = {}, deps = {}) {
         const restartDuringImport =
             deps.restartDuringImport ??
             (async () => {
-                const planId = planIdRef.id ?? readLastPlanId(dataDir);
+                const planId = planIdRef.id ?? readLastPlanId(planDataDir);
                 if (!planId) return { restarted: false, reason: "no import progress observed" };
-                const dir = planDirOf(dataDir, planId);
+                const dir = planDirOf(planDataDir, planId);
                 const watchMs = options.restartWatchMs ?? 20000;
                 const deadline = Date.now() + watchMs;
                 let under = false;
@@ -471,6 +478,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
                     const newDriver = await connectFn({ port: newDiscovery.debugPort });
                     driver = newDriver;
                     discovery = newDiscovery;
+                    planDataDir = path.resolve(newDiscovery.dataDir ?? planDataDir);
                     addEvent("restart_launched", { debugPort: newDiscovery.debugPort, hostPid: newDiscovery.hostPid });
                     return { restarted: true, driver: newDriver, discovery: newDiscovery };
                 } catch (error) {
@@ -489,7 +497,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
                     policy,
                     extraFolders: resolvedExtraFolders,
                     probeText,
-                    getPlanId: () => planIdRef.id ?? readLastPlanId(dataDir),
+                    getPlanId: () => planIdRef.id ?? readLastPlanId(planDataDir),
                     clock,
                     hooks,
                 });
@@ -518,8 +526,8 @@ export async function runTest(rawOptions = {}, deps = {}) {
                     responder,
                     hooks: {
                         ...hooks,
-                        readPlanState: () => readPlanState(dataDir, { includeSecrets: false }),
-                        getPlanId: () => planIdRef.id ?? readLastPlanId(dataDir),
+                        readPlanState: () => readPlanState(planDataDir, { includeSecrets: false }),
+                        getPlanId: () => planIdRef.id ?? readLastPlanId(planDataDir),
                         restartDuringImport,
                         probeText,
                     },
@@ -634,14 +642,14 @@ export async function runTest(rawOptions = {}, deps = {}) {
             evidenceRef.post =
                 deps.captureEvidence?.({
                     home: resolvedHome,
-                    dataDir,
+                    dataDir: planDataDir,
                     runDir: outDir,
                     label: "captured",
                     clock,
                 }) ??
                 captureEvidence({
                     home: resolvedHome,
-                    dataDir,
+                    dataDir: planDataDir,
                     runDir: outDir,
                     label: "captured",
                     clock,
@@ -684,11 +692,11 @@ export async function runTest(rawOptions = {}, deps = {}) {
             logs: logManifest,
             firstLaunch,
             runDir: outDir,
-            dataDir,
+            dataDir: planDataDir,
             capturedPre: path.join(outDir, "captured-pre"),
             capturedPost: path.join(outDir, "captured"),
             evidence: evidenceRef,
-            planId: planIdRef.id ?? readLastPlanId(dataDir),
+            planId: planIdRef.id ?? readLastPlanId(planDataDir),
             outcome,
             actorError: actorError ? { message: actorError.message } : null,
         });

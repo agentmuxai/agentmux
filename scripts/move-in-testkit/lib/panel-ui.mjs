@@ -234,7 +234,8 @@ export class PanelUi {
                 if (!btn) return { ok: true };
                 const err = document.querySelector(".move-in-error");
                 if (err && (err.innerText || "").trim()) return { ok: false, error: (err.innerText || "").trim() };
-                if (btn.disabled) return { ok: true };
+                // The button is disabled while the request is in flight (and when no agents remain); only a
+                // created agent row or an error ends the wait.
                 return null;
             })()`,
             { timeoutMs: 300000, pollMs: 250 }
@@ -329,9 +330,9 @@ export class PanelUi {
     }
 
     async sendAgentMessage(text) {
-        await this.driver.type(SELECTORS.composer, text, { clear: true, enter: true, platform: this.platform });
         const before = await this.driver.evaluate(`document.querySelectorAll(".agent-user-message").length`);
-        await this.driver.waitUntil(`document.querySelectorAll(".agent-user-message").length > ${before - 1}`, { timeoutMs: 15000 }).catch(() => {});
+        await this.driver.type(SELECTORS.composer, text, { clear: true, enter: true, platform: this.platform });
+        await this.driver.waitUntil(`document.querySelectorAll(".agent-user-message").length > ${Number(before)}`, { timeoutMs: 15000 });
         return { sentAt: Date.now() };
     }
 

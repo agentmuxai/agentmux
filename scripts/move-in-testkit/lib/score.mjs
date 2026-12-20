@@ -8,7 +8,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { readMoveInStore, readBoardState, readAgentDefs, readDreams, readVaultEntries } from "./db-read.mjs";
+import { readMoveInStore, readBoardState, readAgentDefs, readDreams, readVaultEntries, readLiveLayoutTexts } from "./db-read.mjs";
 import { capturedTextFiles } from "./evidence.mjs";
 import { runJudge } from "./judge.mjs";
 import { loadPersonaPolicy, loadPersonaText } from "./persona.mjs";
@@ -492,11 +492,24 @@ function scoreUndo(groundTruth, snaps, labelOrder, actorResult, capturedPre, cap
         });
     }
 
+    const postSnapPresent = Object.keys(postSnap).length > 0;
+    checks.postUndoSnapshot = postSnapPresent;
+    if (!postSnapPresent) leftovers.push({ kind: "missing-undo-snapshot", detail: "no post-undo snapshot files were captured" });
+
     const preRequests = preVault?.requests ?? [];
-    const postRequests = postSnap["vault-requests.json"]?.requests;
+    const postHasVault = Object.prototype.hasOwnProperty.call(postSnap, "vault-requests.json");
+    const postRequests = postHasVault ? postSnap["vault-requests.json"]?.requests : null;
     const openRequests = (postRequests ?? []).filter((r) => !["undone", "dismissed"].includes(r.status));
-    checks.vaultRequestsGone = postRequests == null ? true : openRequests.length === 0 && preRequests.every((pre) => !(postRequests ?? []).some((r) => r.id === pre.id && r.status === "pending"));
-    if (!checks.vaultRequestsGone) leftovers.push({ kind: "vault-requests", detail: `${openRequests.length} open request(s) remain` });
+    if (!postSnapPresent) {
+        checks.vaultRequestsGone = false;
+    } else if (!postHasVault) {
+        // A clean undo drops the plan record (and with it vault-requests.json); a kept record still has the
+        // file and is checked for pending requests.
+        checks.vaultRequestsGone = !postSnap["ready.json"];
+    } else {
+        checks.vaultRequestsGone = openRequests.length === 0 && preRequests.every((pre) => !(postRequests ?? []).some((r) => r.id === pre.id && r.status === "pending"));
+    }
+    if (!checks.vaultRequestsGone) leftovers.push({ kind: "vault-requests", detail: postHasVault ? `${openRequests.length} open request(s) remain` : "no post-undo Vault request evidence / plan record still present" });
 
     const preVaultStore = readVaultEntries(capturedPre);
     const postVaultStore = readVaultEntries(capturedPost);
@@ -511,25 +524,27 @@ function scoreUndo(groundTruth, snaps, labelOrder, actorResult, capturedPre, cap
         });
     }
 
-    const postOngoing = postSnap["ongoing.json"] ?? null;
-    checks.ongoingStopped = !postOngoing || postOngoing.enabled === false;
-    if (!checks.ongoingStopped) leftovers.push({ kind: "ongoing-watcher", detail: "ongoing mode still enabled after undo" });
+    const postHasOngoing = Object.prototype.hasOwnProperty.call(postSnap, "ongoing.json");
+    const postOngoing = postHasOngoing ? postSnap["ongoing.json"] : null;
+    checks.ongoingStopped = !postSnapPresent ? false : postHasOngoing ? postOngoing?.enabled === false : true;
+    if (!checks.ongoingStopped) leftovers.push({ kind: "ongoing-watcher", detail: postHasOngoing ? "ongoing mode still enabled after undo" : "no post-undo snapshot evidence / ongoing state present" });
 
     const preTabs = preEnv?.tabs ?? [];
-    // Tab ids legitimately remain in the delete-tab saga/audit log and freed SQLite pages; check live
-    // store records (not saga/audit copies) for leftover tab/block ids.
-    const postFiles = capturedTextFiles(capturedPost, { includeSecrets: true, maxBytes: 20 * 1024 * 1024 }).filter(
-        (f) => !f.tooLarge && !/(^|\/)sagas\.db(?:-(?:wal|shm))?$/.test(f.rel) && !/(^|\/)audit(?:\/|\.)/.test(f.rel)
-    );
+    const liveLayout = readLiveLayoutTexts(capturedPost);
     const leftoverTabs = [];
     for (const tab of preTabs) {
         for (const token of [tab.tabId, tab.blockId]) {
             if (!token) continue;
-            if (postFiles.some((f) => f.text.includes(token))) leftoverTabs.push({ token, tabId: tab.tabId });
+            if (liveLayout.rows.some((row) => row.data.includes(token))) leftoverTabs.push({ token, tabId: tab.tabId });
         }
     }
-    checks.tabsGone = leftoverTabs.length === 0;
-    if (!checks.tabsGone) leftovers.push({ kind: "tabs", detail: `${leftoverTabs.length} pre-undo tab id(s) still in captured stores` });
+    checks.tabsGone = preTabs.length === 0 ? true : liveLayout.found && leftoverTabs.length === 0;
+    if (!checks.tabsGone) {
+        leftovers.push({
+            kind: "tabs",
+            detail: liveLayout.found ? `${leftoverTabs.length} pre-undo tab id(s) still in live layout rows` : "no captured layout tables to verify tabs were removed",
+        });
+    }
 
     const appliedDreamIds = new Set();
     for (const job of preDreaming?.jobs ?? []) {

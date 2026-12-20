@@ -188,6 +188,39 @@ export function readBoardState(capturedDir) {
     return out;
 }
 
+/**
+ * Live layout objects (tabs, blocks, layouts, workspaces) from captured objects.db copies. Only rows that
+ * exist now are returned, so a deleted tab is not seen through saga logs, WAL frames or freed pages.
+ */
+export function readLiveLayoutTexts(capturedDir) {
+    const dbs = listCapturedDbs(capturedDir);
+    const layoutTables = ["db_tab", "db_block", "db_layout", "db_workspace"];
+    const out = { found: false, rows: [], dbFiles: [] };
+    for (const info of dbs) {
+        const db = openCapturedDb(info.file);
+        if (!db) continue;
+        try {
+            const tables = tablesOf(db);
+            const present = layoutTables.filter((t) => tables.includes(t));
+            if (present.length === 0) continue;
+            out.found = true;
+            out.dbFiles.push(info.rel);
+            for (const table of present) {
+                for (const row of queryAll(db, `SELECT oid, data FROM ${table}`)) {
+                    out.rows.push({ db: info.rel, table, oid: row.oid, data: asText(row.data) });
+                }
+            }
+        } finally {
+            try {
+                db.close();
+            } catch {
+                // ignore
+            }
+        }
+    }
+    return out;
+}
+
 /** Agent definitions from captured stores (db_agents, legacy db_agent_definitions). */
 export function readAgentDefs(capturedDir) {
     const dbs = listCapturedDbs(capturedDir);

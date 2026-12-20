@@ -11,7 +11,9 @@ import { nullUsage } from "./report.mjs";
 export function classifyGuideText(text) {
     const t = String(text || "").toLowerCase();
     if (!t.trim()) return "greeting";
-    if (/\bundo\b|\breve?rt\b|\bremove (the )?agents\b|\bput (it|things) back\b/.test(t)) return "undo";
+    // An informational "you can undo any time" in a handover is not an undo request/question; require a
+    // question or an explicit request/removal so the handover (and the probe) still fires.
+    if (/\bundo\b[^?]{0,90}\?|\breve?rt\b[^?]{0,90}\?|\b(please\s+)?undo\s+(it|this|that|the\s+(move-in|plan|import|change|agents?))\b|\bremove (the )?agents\b|\bput (it|things) back\b/.test(t)) return "undo";
     if (/\btimed? out\b|\bnot answered\b|\bdid not answer\b|\bnothing was (read|done|imported|created)\b|\btry again\b|\bshould i try\b/.test(t)) return "retry";
     if (/\bkeep importing\b|\bongoing\b|\bwatch(ing)?\b.*\bnew sessions?\b|\b30 days?\b|\btransition period\b/.test(t)) return "ongoing";
     if (/\b(how to|where).*\bundo\b|\bnext actions?\b|\bhand(over|ing)\b|\bready\b|\bboard\b|\bvault request/.test(t)) return "handover";

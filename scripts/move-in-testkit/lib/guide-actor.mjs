@@ -378,7 +378,12 @@ export class GuideActor {
         const detail = await this.ui.renameDomainInPanel(beat.folder, beat.renameTo);
         await this.snapshot("panel-handoff");
         if (typeof this.ui.backToGuide === "function") await this.ui.backToGuide();
-        await this.sendPersona(`I'm back. I renamed ${beat.folder} to ${beat.renameTo}.`, {
+        // The panel handoff only made the rename; the remaining private/skip decisions still go to the guide.
+        const remaining = [];
+        for (const folder of this.policy.folders?.private ?? []) remaining.push(`Make ${folder} private.`);
+        for (const folder of this.policy.folders?.skipped ?? []) remaining.push(`Skip ${folder}.`);
+        const returnText = `I'm back. I renamed ${beat.folder} to ${beat.renameTo}.${remaining.length ? ` ${remaining.join(" ")}` : ""}`;
+        await this.sendPersona(returnText, {
             kind: "panel-return",
             beat,
         });

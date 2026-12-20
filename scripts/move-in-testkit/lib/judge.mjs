@@ -147,7 +147,15 @@ export async function runJudge({ actorResult, policy, personaText = "", env = pr
         if (!res.ok) throw new Error(`judge HTTP ${res.status}`);
         const body = await res.json();
         const raw = String(body?.choices?.[0]?.message?.content ?? "").trim();
-        const parsed = JSON.parse(raw);
+        // Models often wrap the JSON in a code fence or add a sentence around it; extract the object.
+        let parsed;
+        try {
+            parsed = JSON.parse(raw);
+        } catch {
+            const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
+            const candidate = fenced ? fenced[1].trim() : raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1);
+            parsed = JSON.parse(candidate);
+        }
         const u = body?.usage ?? {};
         const inputTokens = typeof u.prompt_tokens === "number" ? u.prompt_tokens : null;
         const outputTokens = typeof u.completion_tokens === "number" ? u.completion_tokens : null;
