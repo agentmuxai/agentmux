@@ -580,23 +580,41 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
     // (fit, pan, wheel) therefore never triggers a relayout; pane resizes and pane
     // zoom-change-driven width changes still requantize by column count.
     let lastLayoutKey = "";
+    let prevStructureKey = "";
+    let prevMode = m.layoutModeAtom();
+    let pendingAutoFit = false;
     createEffect(() => {
         const mode = m.layoutModeAtom();
         const graph = m.draftAtom().graph;
         const nodeIds = graph.nodes.map((n) => n.id).join(",");
         const edgeIds = graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",");
         const size = m.canvasSizeAtom();
+        const structureKey = `${nodeIds}|${edgeIds}`;
         if (mode !== "auto") {
             lastLayoutKey = "";
+            prevMode = mode;
             return;
         }
         if (graph.nodes.length === 0 || size.w <= 0) return;
         const wrapWidth = size.w;
         const cols = Math.max(1, Math.floor(wrapWidth / (TILE_W + 48)));
-        const key = `${mode}|${cols}|${nodeIds}|${edgeIds}`;
+        const key = `${mode}|${cols}|${structureKey}`;
         if (key === lastLayoutKey) return;
         lastLayoutKey = key;
+        // Fit once the layout for a new structure (or a fresh switch into Auto) lands:
+        // the engine's rows can overshoot the wrap width by its left offset, so without
+        // a fit the last tile of each row sits clipped past the edge. A pure resize
+        // requantize (same structure, new column count) does not refit — the person's
+        // pan/zoom stands (anchoring proper lands with the live-reflow step).
+        if (structureKey !== prevStructureKey || prevMode !== "auto") pendingAutoFit = true;
+        prevStructureKey = structureKey;
+        prevMode = mode;
         m.requestAutoLayout(wrapWidth, { width: TILE_W, height: TILE_H });
+    });
+    createEffect(() => {
+        if (!pendingAutoFit || !m.derivedPositionsAtom() || m.layoutModeAtom() !== "auto") return;
+        pendingAutoFit = false;
+        fitView(s);
     });
 
     return (
