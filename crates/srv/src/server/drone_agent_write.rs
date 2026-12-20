@@ -154,14 +154,14 @@ fn check_enabled_triggers(state: &AppState, who: (&str, &str), drone: &mut Drone
     if !drone.triggers().iter().any(|t| t.enabled) {
         return Ok(());
     }
-    if let Some(why) = super::drone_agent::why_spends(state, drone) {
+    if let Some(why) = crate::server::drone_agent::why_spends(state, drone) {
         return Err(format!(
             "FORBIDDEN: a drone an agent made doesn't run yet ({why}); remove the Agent or spawn step, or leave the trigger paused"
         ));
     }
     let approved = !drone.id.is_empty() && state.id_store.approval_has(&drone.id, who.0, &graph_hash(&drone.graph)).unwrap_or(false);
     if !approved {
-        if let Some(why) = super::drone_agent::why_not_fireable(drone) {
+        if let Some(why) = crate::server::drone_agent::why_not_fireable(drone) {
             if drone.triggers().iter().any(|t| t.enabled && t.kind != "manual") {
                 return Err(format!(
                     "FORBIDDEN: an enabled trigger can't start this drone yet because {why}; the person creates triggers on such a drone from its When to run editor, or run it once with Drone fire so the person can let this graph run"
@@ -169,7 +169,7 @@ fn check_enabled_triggers(state: &AppState, who: (&str, &str), drone: &mut Drone
             }
         }
     }
-    let origin = super::job_caps::Origin { from_host: false, confirm_no_cost: false, confirm_turn_on: false };
+    let origin = crate::server::job_caps::Origin { from_host: false, confirm_no_cost: false, confirm_turn_on: false };
     for t in drone.triggers.as_mut().map(|v| v.as_mut()).into_iter().flatten() {
         if !t.enabled || t.kind == "manual" {
             continue;
@@ -178,7 +178,7 @@ fn check_enabled_triggers(state: &AppState, who: (&str, &str), drone: &mut Drone
         if def.owner.trim().is_empty() {
             def.owner = t.created_by_uid.clone();
         }
-        match super::job_caps::apply_rules(state, &mut def, None, origin) {
+        match crate::server::job_caps::apply_rules(state, &mut def, None, origin) {
             Ok(_) => t.policy = def.policy,
             Err((status, axum::Json(v))) => {
                 let why = v.get("error").and_then(Value::as_str).unwrap_or("the spending caps refuse this trigger");
