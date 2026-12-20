@@ -152,8 +152,11 @@
     box-sizing: border-box;
 }
 
+// No wrap here: in the column layout a wrapped line takes the graph's max-content width, defeating
+// the stretch below (the row wrap above is only for dropping the detail panel in the wide layout).
 .factory--narrow .factory-main {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
 }
 
