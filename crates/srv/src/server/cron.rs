@@ -317,6 +317,24 @@ fn bad_request(why: impl Into<String>) -> Answer {
 
 /// A one-step prompt or task drone (the shape Schedule create makes for a message/task): a container agent may keep
 /// scheduling it, as it did when those were message/task jobs; everything else with an action is host work.
+/// Whether `job` is a spawn job, or the one-step Spawn drone a spawn job became. It starts workers that spend, so the
+/// host-only rules keep applying to the old Schedule id after the conversion.
+fn one_step_spawn_job(state: &AppState, job: &CronJob) -> bool {
+    if job.action_kind == "spawn" {
+        return true;
+    }
+    let Some(id) = job.action.get("drone_id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    state.id_store.drone_get(id).ok().flatten().is_some_and(|d| {
+        d.graph.nodes.len() == 2
+            && d.graph
+                .nodes
+                .iter()
+                .any(|n| n.id == "act" && n.data.get("kind").and_then(Value::as_str) == Some("spawn"))
+    })
+}
+
 fn one_step_prompt_or_task(state: &AppState, drone_id: &str) -> bool {
     use crate::backend::storage::drone_store::DroneStore;
     let Some(drone) = state.id_store.drone_get(drone_id).ok().flatten() else { return false };
@@ -824,7 +842,7 @@ pub(super) async fn handle_cron_run_now(
     if starts_on_the_host(&state, &job) && matches!(who(&state, caller.as_deref()), Who::Agent { container: true, .. }) {
         return forbidden(CONTAINER_HOST_JOB);
     }
-    if job.action_kind == "spawn" {
+    if one_step_spawn_job(&state, &job) {
         return forbidden(SPAWN_FROM_THE_APP);
     }
     let triggered_by =
@@ -1136,7 +1154,7 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         return set_enabled(state, &store, id, action, origin, caller);
     }
     let Some(fields) = body.as_object() else { return bad_request("an edit is a JSON object of job fields") };
-    if job.action_kind == "spawn" && !origin.from_host {
+    if one_step_spawn_job(state, &job) && !origin.from_host {
         return forbidden("a spawn trigger can be paused, resumed or deleted here; to change it, delete it and create it again from the drone's When to run editor");
     }
     if !may_edit_job(caller, &job) {
