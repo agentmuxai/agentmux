@@ -203,7 +203,7 @@ fn send_message_outcome_names_the_state_and_the_id() {
     assert!(t.contains("expires in 45 min") && t.contains("drops it after 45 min"), "{t}");
     let t = ok(json!({ "success": true, "request_id": "inj-50", "delivery_ttl_seconds": 7200, "target_in_account": false }));
     assert!(t.contains("expires in 2 h") && t.contains("drops it after 2 h") && t.contains("signs in within 2 h"), "{t}");
-    assert!(t.ends_with(" id=inj-43") && !t.contains("  "), "{t:?}");
+    assert!(t.ends_with(" id=inj-50") && !t.contains("  "), "{t:?}");
     let t = ok(json!({ "success": true, "request_id": "inj-44", "target_in_account": true }));
     assert!(!t.contains("signed in from your account"), "{t}");
     // srv says which agents here the name was closest to: the sender can send it again to the right id.
