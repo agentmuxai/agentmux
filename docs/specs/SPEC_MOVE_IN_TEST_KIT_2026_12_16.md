@@ -1,6 +1,6 @@
 # Spec: Move in test kit — fake messy laptops with a known answer, fresh-user testbed runs, a persona agent, and scored runs
 
-**Status:** draft for review.
+**Status:** active — fixture generator, ground truth and parser conformance tests shipped in PR #10746; fresh-profile runner, persona/guide mode, scorer and suite report in progress.
 **Date:** 2026-12-16.
 **Author:** Tovi.
 **Builds on:** [Move in](SPEC_MOVE_IN_MIGRATION_2026_12_11.md) (the stores, parsers, plan, approval cards,
