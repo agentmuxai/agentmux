@@ -115,6 +115,10 @@ export function launchEnv(platform, { home, appdata, baseEnv = process.env, offs
         env.XDG_DATA_HOME = path.join(resolvedHome, ".local", "share");
         env.XDG_CACHE_HOME = path.join(resolvedHome, ".cache");
     }
+    // Pin the app's state tree to this profile's own ~/.agentmux and opt CDP on for release/portable builds
+    // (they keep it off unless AGENTMUX_CDP_PORT asks; the build publishes the bound port in discovery).
+    env.AGENTMUX_HOME_OVERRIDE = path.join(resolvedHome, ".agentmux");
+    env.AGENTMUX_CDP_PORT = "auto";
     env.AGENTMUX_TEST_HARNESS = "1";
     if (offscreen) env.AGENTMUX_TEST_OFFSCREEN = "1";
     return env;

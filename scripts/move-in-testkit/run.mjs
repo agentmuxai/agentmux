@@ -342,6 +342,9 @@ export async function runTest(rawOptions = {}, deps = {}) {
             alive: deps.isPidAlive ?? isPidAlive,
         });
         if (!discovery) throw new SetupError("the build published no discovery file");
+        // Installed builds keep their plan under the versioned instance data dir the discovery record names;
+        // the profile root stays the discovery and cleanup root.
+        const planDataDir = path.resolve(discovery.dataDir ?? dataDir);
         if (discovery.hostPid) recordPidFn(outDir, discovery.hostPid, { kind: "host" });
         addEvent("discovered", { debugPort: discovery.debugPort, hostPid: discovery.hostPid, instance: discovery.instance, isDev: discovery.isDev });
 
@@ -369,9 +372,15 @@ export async function runTest(rawOptions = {}, deps = {}) {
             },
             onSnapshot: async (label) => {
                 try {
+                    const snapshotArgs = {
+                        dataDir: planDataDir,
+                        destDir: path.join(outDir, "snapshots"),
+                        label,
+                        planId: planIdRef.id ?? undefined,
+                    };
                     const snap = deps.snapshotPlanState
-                        ? deps.snapshotPlanState({ dataDir, destDir: path.join(outDir, "snapshots"), label })
-                        : snapshotPlanState({ dataDir, destDir: path.join(outDir, "snapshots"), label });
+                        ? deps.snapshotPlanState(snapshotArgs)
+                        : snapshotPlanState(snapshotArgs);
                     snapshots.push({ label, planId: snap.planId, files: snap.files });
                     if (snap.planId) planIdRef.id = snap.planId;
                 } catch (error) {
@@ -402,7 +411,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
                 policy,
                 extraFolders: resolvedExtraFolders,
                 probeText,
-                getPlanId: () => planIdRef.id ?? readLastPlanId(dataDir),
+                getPlanId: () => planIdRef.id ?? readLastPlanId(planDataDir),
                 clock,
                 hooks,
             });
@@ -541,8 +550,8 @@ export async function runTest(rawOptions = {}, deps = {}) {
             logs: logManifest,
             firstLaunch,
             runDir: outDir,
-            dataDir,
-            planId: planIdRef.id ?? readLastPlanId(dataDir),
+            dataDir: planDataDir,
+            planId: planIdRef.id ?? readLastPlanId(planDataDir),
             outcome,
             actorError: actorError ? { message: actorError.message } : null,
         });

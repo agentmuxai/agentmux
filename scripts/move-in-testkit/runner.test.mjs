@@ -49,8 +49,8 @@ describe("move-in-testkit adapters", () => {
         });
         expect(env.PATH).toBe("/usr/bin");
         expect(env.FOO).toBe("1");
-        expect(env.AGENTMUX_HOME_OVERRIDE).toBeUndefined();
-        expect(env.AGENTMUX_CDP_PORT).toBeUndefined();
+        expect(env.AGENTMUX_HOME_OVERRIDE).toBe(path.join(path.resolve("/tmp/p/home"), ".agentmux"));
+        expect(env.AGENTMUX_CDP_PORT).toBe("auto");
         expect(env.AGENTMUX_TEST_HARNESS).toBe("1");
         expect(env.AGENTMUX_TEST_OFFSCREEN).toBe("1");
         expect(env.HOME).toBe(path.resolve("/tmp/p/home"));
