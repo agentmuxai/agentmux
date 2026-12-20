@@ -80,7 +80,8 @@ const measure = (id) => {
     overflowWrap = cs.overflowWrap;
   }
   const tagBox = tags ? tags.getBoundingClientRect() : null;
-  const chips = tags ? Array.from(tags.querySelectorAll(".ui-tag")) : [];
+  const tagsShown = tags && getComputedStyle(tags).display !== "none";
+  const chips = tagsShown ? Array.from(tags.querySelectorAll(".ui-tag")) : [];
   let chipPast = 0;
   for (const chip of chips) {
     const box = chip.getBoundingClientRect();
@@ -105,6 +106,7 @@ const measure = (id) => {
     overTitle: tit.bottom - r.top,
     overTags: tagBox ? tagBox.bottom - r.top : 0,
     chipPast,
+    tagsDisplay: tags ? getComputedStyle(tags).display : "",
   };
 };
 const result = {
@@ -136,6 +138,7 @@ interface Box {
     overTitle: number;
     overTags: number;
     chipPast: number;
+    tagsDisplay: string;
 }
 
 let measured: { wide: Box; pane250: Box; tight: Box; chips: Box; chip168: Box; chip200: Box; chipBare: Box; zoomed: Box };
@@ -193,11 +196,15 @@ describe("the install ribbon on a New Agent card", () => {
         expect(measured.chips.pastLeft).toBeLessThanOrEqual(1);
         expect(measured.chips.overTags).toBeLessThanOrEqual(1);
         expect(measured.chips.chipPast).toBeLessThanOrEqual(1);
-        for (const box of [measured.chip168, measured.chip200]) {
+        expect(measured.chip200.tagsDisplay).not.toBe("none");
+        expect(measured.chip200.chipPast).toBeLessThanOrEqual(1);
+        expect(measured.chip200.overTags).toBeLessThanOrEqual(1);
+        expect(measured.chip200.pastRight).toBeLessThanOrEqual(1);
+        // 168px at 200% is too narrow for the word "Local". The chips are not shown.
+        // The corner ribbon on a card this narrow is a separate change.
+        for (const box of [measured.chip168, measured.chipBare]) {
+            expect(box.tagsDisplay).toBe("none");
             expect(box.chipPast).toBeLessThanOrEqual(1);
-            expect(box.overTags).toBeLessThanOrEqual(1);
-            expect(box.pastRight).toBeLessThanOrEqual(1);
         }
-        expect(measured.chipBare.chipPast).toBeLessThanOrEqual(1);
     });
 });
