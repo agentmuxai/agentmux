@@ -10,6 +10,8 @@
     flex-direction: column;
     gap: var(--space-2);
     min-height: 100%;
+    min-width: 0;
+    max-width: 100%;
     padding: var(--space-2);
     box-sizing: border-box;
 }
@@ -30,13 +32,22 @@
 
 .factory-main {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: var(--space-3);
     min-width: 0;
 }
 
+// The strip aligns to the start in the Kanban grid it shares; here it must take the pane's width,
+// not its own max-content width (which pushed the pane wider than the pane itself when narrow).
+.factory > .kanban-stage-strip {
+    align-self: stretch;
+}
+
 .factory-graph {
-    flex: 1 1 auto;
+    // Basis 0: the graph takes the space the detail panel leaves, and wraps below it when the
+    // pane cannot hold both side by side — so stacking never depends on the narrow signal alone.
+    flex: 1 1 0;
     min-width: 0;
     overflow: auto;
 }
@@ -99,7 +110,7 @@
     color: inherit;
     cursor: pointer;
     font: inherit;
-    white-space: nowrap;
+    min-width: 0;
 }
 
 .factory-gate--rule-only {
@@ -109,6 +120,16 @@
 
 .factory-gate__diamond {
     color: var(--secondary-text-color);
+    flex: 0 0 auto;
+}
+
+// The label yields first when a very narrow pane (e.g. 200% zoom) cannot fit the whole chip:
+// the diamond and the count stay, the label ellipsizes instead of pushing the chip out.
+.factory-gate__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
 }
 
 .factory-gate__count {
@@ -122,7 +143,7 @@
 }
 
 .factory-detail {
-    flex: 0 0 18rem;
+    flex: 0 1 18rem;
     max-width: 100%;
     padding: var(--space-2);
     border: 1px solid var(--border-color);
@@ -131,11 +152,20 @@
     box-sizing: border-box;
 }
 
+// No wrap here: in the column layout a wrapped line takes the graph's max-content width, defeating
+// the stretch below (the row wrap above is only for dropping the detail panel in the wide layout).
 .factory--narrow .factory-main {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
 }
 
 .factory--narrow .factory-detail {
+    flex-basis: auto;
+}
+
+// In the narrow column the main axis is vertical, so the graph's zero basis above would size its
+// height (collapsing it); the automatic basis restores its content height there.
+.factory--narrow .factory-graph {
     flex-basis: auto;
 }
