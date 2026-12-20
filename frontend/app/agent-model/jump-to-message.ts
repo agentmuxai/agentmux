@@ -10,7 +10,7 @@
  * itself is usePaneInput + AgentDocumentVirtualList (top alignment in jump-settler).
  */
 
-import type { DocumentNode, UserMessageNode } from "../../agent-model/types";
+import type { DocumentNode, UserMessageNode } from "./types";
 
 /** One of the person's own messages: not start-up, system, or Supervisor content. */
 export function isPersonMessage(node: DocumentNode): node is UserMessageNode {

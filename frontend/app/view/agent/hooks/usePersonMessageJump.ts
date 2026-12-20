@@ -10,7 +10,7 @@
 
 import type { DocumentNode } from "@/app/agent-model/types";
 import { createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js";
-import { initialJumpState, personMessages, stepJump, syncJumpState } from "../jump-to-message";
+import { initialJumpState, personMessages, stepJump, syncJumpState } from "../../../agent-model/jump-to-message";
 import { registerMessageJumpControls, type MessageJumpControls } from "../message-jump-bridge";
 
 export function usePersonMessageJump(

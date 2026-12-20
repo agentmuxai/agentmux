@@ -21,7 +21,7 @@ import { atoms, getApi, setControlShiftDelayAtom } from "@/app/store/global";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
 import { getLayoutModelForStaticTab } from "@/layout/index";
 import { isFailure, type SelectionResult } from "@/app/selection/selection-machine";
-import { agentMessageJumpFlags } from "@/app/view/agent/jump-to-message";
+import { agentMessageJumpFlags } from "@/app/agent-model/jump-to-message";
 import { revealBlock } from "@/app/util/reveal-block";
 import { isEditableTarget } from "@/util/focusutil";
 import * as keyutil from "@/util/keyutil";

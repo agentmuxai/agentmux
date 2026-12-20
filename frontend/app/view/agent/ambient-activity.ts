@@ -15,7 +15,7 @@
 
 import { isTurnNote } from "../../agent-model/cli-wrappers";
 import type { DocumentNode } from "../../agent-model/types";
-import { isPersonMessage } from "./jump-to-message";
+import { isPersonMessage } from "../../agent-model/jump-to-message";
 
 /** More than the server keeps (14 entries, 6,000 characters): it does the final cut. */
 const MAX_ENTRIES = 40;

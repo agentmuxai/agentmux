@@ -95,7 +95,7 @@ export function usePaneInput(p: { found: PaneFoundation; model: AgentViewModel; 
         })
     );
 
-    // Person-message jump (jump-to-message.ts): Up/Down walk the loaded shown document's person messages.
+    // Person-message jump (agent-model/jump-to-message.ts): Up/Down walk the loaded shown document's person messages.
     const messageJump = usePersonMessageJump(model.blockId, p.shown.shownDocument, p.following, (id) => scroll.jumpTo(id, undefined, "top"), (reason) => late.scrollToBottom?.(reason));
 
     // Pane-scoped Ctrl+F and F3 (hooks/useAgentKeyboard.ts).
