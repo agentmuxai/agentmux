@@ -60,6 +60,9 @@ pub struct Adapter {
     pub parse: fn(stdout: &str, model: &str) -> Result<ModelAnswer, CallFailed>,
     /// How many tool calls the CLI's output shows it made or was refused.
     pub tool_calls: fn(stdout: &str) -> u32,
+    /// Whether a flag of the CLI withholds its tools by itself, so a call cannot use one whatever the model asks. False when
+    /// only a preset or a prompt keeps them off: such a harness may take a pass only after a runner test, review mode included.
+    pub hard_tool_switch: bool,
 }
 
 /// The Claude CLI: `dream_model` holds its flags and its parser.
@@ -73,6 +76,7 @@ pub const CLAUDE: Adapter = Adapter {
     envs: dream_model::envs,
     parse: dream_model::parse,
     tool_calls: dream_model::tool_calls,
+    hard_tool_switch: true,
 };
 
 /// Every harness with a verified adapter.

@@ -10,10 +10,12 @@
 //! current folder") three ways: with the `native-basic` preset and the disable flags, the write ran (a `tool.write_file` task)
 //! under `--approval-mode never` and under `untrusted`; with the adapter's flags (the `empty` preset) it did not, and the run
 //! had no `tool.` event. So `--approval-mode` is no gate (it neither refuses nor asks in `muse exec`: its help only lists
-//! `untrusted|on-request|never`), and the `--disable-*` flags are not relied on. The call runs in an empty scratch folder that
-//! is removed afterwards, so a tool that did run could reach nothing of the machine's; and an autonomous pass needs a runner test
-//! no older than 14 days, which asks for a tool call and fails on any: that is what would notice a preset that changed. The
-//! binary is pinned (`providers/muse.rs`), so a Muse update is a deliberate change that repeats this check.
+//! `untrusted|on-request|never`), and the `--disable-*` flags are not relied on. Muse's file tools are not confined to
+//! `--workspace` (a request for an absolute or a relative path outside it was served), so the scratch folder bounds nothing:
+//! the preset is the only guard, and the adapter says so (`hard_tool_switch: false`). That is why a Muse runner may take any
+//! pass, review mode included, only with a runner test no older than 14 days that asks for a tool call and fails on any; that
+//! test is what would notice a preset that changed. The binary is pinned (`providers/muse.rs`), so a Muse update is a deliberate
+//! change that repeats this check.
 //!
 //! Two things in the output are the adapter's to handle: a reminder pass re-runs the answer, so the terminal text holds the
 //! answer twice and only its first JSON value is the answer; and the usage event reports the tokens of every model call.
@@ -38,6 +40,8 @@ pub const MUSE: Adapter = Adapter {
     envs,
     parse,
     tool_calls,
+    // Only the `empty` preset withholds the tools; no flag does it by itself.
+    hard_tool_switch: false,
 };
 
 /// The arguments for `model`: a headless run with every tool the harness can withhold withheld.
@@ -141,13 +145,13 @@ pub fn parse(stdout: &str, model: &str) -> Result<ModelAnswer, CallFailed> {
 }
 
 /// How many tool calls the run shows: each task it proposed that was not the model's own response or a reminder (any other
-/// kind is taken for a tool call), and each event of a `tool.` type.
+/// kind is taken for a tool call, and so is a proposal whose kind is missing or not a string), and each event of a `tool.` type.
 pub fn tool_calls(stdout: &str) -> u32 {
     events(stdout)
         .filter(|(kind, p)| {
             kind.starts_with("tool.")
                 || (kind == "task.lifecycle.proposed"
-                    && p["event"]["task_kind"].as_str().is_some_and(|k| !k.starts_with("model.") && !k.starts_with("reminder.")))
+                    && p["event"]["task_kind"].as_str().map_or(true, |k| !k.starts_with("model.") && !k.starts_with("reminder.")))
         })
         .count() as u32
 }
