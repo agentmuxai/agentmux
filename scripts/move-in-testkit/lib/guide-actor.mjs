@@ -310,6 +310,9 @@ export class GuideActor {
                         try {
                             outcome = await restartFn({ planId: state?.planId ?? this.hooks.getPlanId?.() ?? null });
                         } catch (error) {
+                            // Once the app was stopped for the restart, a failed relaunch/attach is fatal: the
+                            // run cannot continue against a dead app and a closed driver.
+                            if (error?.fatalRestart) throw error;
                             outcome = { restarted: false, reason: error.message };
                         }
                     }
@@ -442,7 +445,7 @@ export class GuideActor {
                 second = { ok: false, error: error.message };
             }
         }
-        const noop = Boolean(second && (second.body?.undone === false || second.status === 200));
+        const noop = Boolean(second && second.body?.undone === false);
         this.result.undo = {
             first: { undone: true, at: this.result.timings.t_undo_done },
             second,

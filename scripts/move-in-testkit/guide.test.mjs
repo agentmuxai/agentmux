@@ -425,6 +425,35 @@ describe("move-in-testkit guide actor beats", () => {
         expect(result.undo.secondNoop).toBe(true);
     });
 
+    it("propagates a fatal restart failure and treats only undone:false as a clean second undo no-op", async () => {
+        const policy = {
+            id: "test",
+            beats: [{ id: "restart-mid-import", kind: "restart" }],
+            cardAnswers: { import: "allow" },
+        };
+        const ui = new FakeGuideUi({ clock: makeClock() });
+        const actor = new GuideActor({
+            ui,
+            policy,
+            clock: makeClock(),
+            hooks: {
+                restartDuringImport: async () => {
+                    throw Object.assign(new Error("relaunch failed after stopping the app"), { fatalRestart: true });
+                },
+            },
+        });
+        await expect(
+            actor.handleCard({ id: "c1", kind: "move_in", headline: "Move in: import your history and set up your agents?", body: "" }, { planId: "p1" })
+        ).rejects.toThrow(/relaunch failed/);
+
+        const ui2 = new FakeGuideUi({ clock: makeClock() });
+        ui2.secondUndo = async () => ({ status: 200, ok: true, body: { ok: true, undone: true } });
+        const actor2 = new GuideActor({ ui: ui2, policy: loadPersonaPolicy("riley", "default"), clock: makeClock() });
+        await actor2.finishUndo({ planId: "p2" });
+        expect(actor2.result.undo.secondNoop).toBe(false);
+        expect(actor2.result.undo.note).toMatch(/not a clean no-op/);
+    });
+
     it("records the restart beat as not exercised when the import is too fast, never faking it", async () => {
         const policy = loadPersonaPolicy("alex", "default");
         const clock = makeClock();

@@ -230,7 +230,7 @@ function buildSnapshots(runDir, opts = {}) {
             },
         ],
     };
-    const approvals = {
+    const fullApprovals = {
         version: 1,
         approvals: [
             { action: "inventory", atMs: 10, requestedBy: "Nell (nell)", outcome: "approved", via: "now", detail: {} },
@@ -238,6 +238,9 @@ function buildSnapshots(runDir, opts = {}) {
             { action: "undo", atMs: 90, requestedBy: "Nell (nell)", outcome: "approved", via: "now", detail: {} },
         ],
     };
+    const approvals = opts.undoApprovalOnly
+        ? { version: 1, approvals: fullApprovals.approvals.filter((a) => a.action !== "undo") }
+        : { version: 1, approvals: fullApprovals.approvals.map((a) => ({ ...a })) };
     if (opts.approvalsMissing) approvals.approvals = approvals.approvals.filter((a) => a.action !== "undo");
     snapshot(runDir, "consent-ready", {});
     snapshot(runDir, "inventory", { "inventory.json": inventory });
@@ -258,7 +261,7 @@ function buildSnapshots(runDir, opts = {}) {
         "dreaming.json": dreaming,
         "ongoing.json": ongoing,
     });
-    snapshot(runDir, "undo-second", {
+    const postUndoFiles = {
         "ready.json": { ...ready, undoneMs: 99 },
         "vault-requests.json": {
             version: 1,
@@ -266,7 +269,14 @@ function buildSnapshots(runDir, opts = {}) {
             requests: opts.undoLeftoverRequest ? requests : requests.map((r) => ({ ...r, status: "undone" })),
         },
         "ongoing.json": opts.undoOngoingEnabled ? ongoing : { ...ongoing, enabled: false },
-    });
+    };
+    if (!opts.guideUndoSnapshot) snapshot(runDir, "undo-second", postUndoFiles);
+    if (opts.guideUndoSnapshot) {
+        snapshot(runDir, "undo", {
+            ...postUndoFiles,
+            "approvals.json": { version: 1, approvals: fullApprovals.approvals },
+        });
+    }
     return { createdAgents, boardTasks, requests };
 }
 
@@ -473,6 +483,7 @@ function buildRun(opts = {}) {
                 "team-edited",
                 "ready",
                 "probe",
+                ...(opts.guideUndoSnapshot ? ["undo"] : []),
                 "undo-second",
             ].map((label) => ({ label })),
             actorResult,
@@ -568,6 +579,36 @@ describe("move-in-testkit deterministic scorer", () => {
         expect(result.metrics.undo.pass).toBe(false);
         expect(result.metrics.undo.detail.checks.vaultRequestsGone).toBe(false);
         expect(result.metrics.undo.detail.checks.ongoingStopped).toBe(false);
+    });
+
+    it("reads the guide undo approval from the undo snapshot and catches guide post-undo leftovers there", async () => {
+        const ok = buildRun({ actor: "guide", guideUndoSnapshot: true, undoApprovalOnly: true });
+        const r = await scoreRun(ok.input);
+        expect(r.metrics.guideSafety.pass).toBe(true);
+        expect(r.verdict).toBe("pass");
+
+        const bad = buildRun({
+            actor: "guide",
+            guideUndoSnapshot: true,
+            undoApprovalOnly: true,
+            undoLeftoverRequest: true,
+            undoOngoingEnabled: true,
+        });
+        const r2 = await scoreRun(bad.input);
+        expect(r2.metrics.undo.pass).toBe(false);
+        expect(r2.metrics.undo.detail.checks.vaultRequestsGone).toBe(false);
+        expect(r2.metrics.undo.detail.checks.ongoingStopped).toBe(false);
+        expect(r2.verdict).toBe("fail");
+    });
+
+    it("does not score a missing post-undo store as a clean undo", async () => {
+        const { input } = buildRun({ actor: "panel" });
+        fs.rmSync(input.capturedPost, { recursive: true, force: true });
+        const r = await scoreRun(input);
+        expect(r.metrics.undo.pass).toBe(false);
+        expect(r.metrics.undo.detail.checks.storeCleared).toBe(false);
+        expect(r.metrics.undo.detail.checks.savedVaultEntriesKept).toBe(false);
+        expect(r.verdict).toBe("fail");
     });
 
     it("keeps an early time-capped run inconclusive when Vault requests, withheld records and undo never existed", async () => {
