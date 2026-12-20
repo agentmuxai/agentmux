@@ -828,7 +828,7 @@ mod pointers {
     }
 
     fn wanted(offer_id: &str) -> Wanted {
-        Wanted { offer_id: offer_id.into(), file: "cache.md".into(), receiver_name: "Builder".into(), receiver_note: "cache-cleanup.md".into() }
+        Wanted { offer_id: offer_id.into(), file: "cache.md".into(), receiver_name: "Builder".into(), receiver_note: "cache-cleanup.md".into(), refresh: false }
     }
 
     #[tokio::test]
