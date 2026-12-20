@@ -120,9 +120,13 @@ pub fn legacy_shared(runtime_dir: &Path, running: &str) -> Vec<PathBuf> {
     }
     let Ok(entries) = std::fs::read_dir(runtime_dir) else { return Vec::new() };
     let entries: Vec<_> = entries.filter_map(|e| e.ok()).collect();
-    let flat_versioned = entries
-        .iter()
-        .any(|e| e.file_type().is_ok_and(|t| t.is_file()) && version_in_name(&e.file_name().to_string_lossy()).is_some());
+    // A flat versioned file whose version has its own folder is the transition link setup leaves for an old launcher's update check
+    // (a second name for the host in the folder): it is no flat version, so it does not hold the flat shared files back.
+    let flat_versioned = entries.iter().any(|e| {
+        e.file_type().is_ok_and(|t| t.is_file())
+            && version_in_name(&e.file_name().to_string_lossy())
+                .is_some_and(|(a, b, c)| !runtime_dir.join(format!("{a}.{b}.{c}")).is_dir())
+    });
     if flat_versioned {
         return Vec::new();
     }
@@ -547,6 +551,10 @@ mod tests {
         // An entry the version folder does not carry is not named, whatever it is.
         std::fs::write(dir.join("notes.txt"), b"mine").unwrap();
         assert_eq!(names(legacy_shared(&dir, "0.60.28")), ["agentmux-portable.marker", "chrome_elf.dll", "frontend", "libcef.dll", "resources.pak", "tools"]);
+        // The link setup leaves at the flat path for an old launcher's check (its version has a folder) holds nothing back.
+        std::fs::write(dir.join("agentmux-0.60.28.exe"), b"x").unwrap();
+        assert!(legacy_shared(&dir, "0.60.28").iter().any(|p| p.ends_with("libcef.dll")), "the transition link is not a flat version");
+        std::fs::remove_file(dir.join("agentmux-0.60.28.exe")).unwrap();
         // This version has no folder yet (a flat install, or the setup is not done): nothing is named.
         let flat = runtime_with(&["libcef.dll"]);
         assert!(legacy_shared(&flat, "0.60.28").is_empty());
