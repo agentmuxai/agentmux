@@ -78,7 +78,7 @@ pub(crate) fn ended_words(settled: crate::server::browser_attention::Settled, op
         Answer::Yes | Answer::YesAlways | Answer::YesAsking => match settled.handoff {
             Some(HandoffFacts { seconds, changed }) => {
                 let page = if changed { "page changed" } else { "page unchanged" };
-                format!("the person pressed Done after {} s, {page}", agentmux_common::time::span_words(seconds))
+                format!("the person pressed Done after {}, {page}", agentmux_common::time::span_words(seconds))
             }
             None => format!("the person clicked Done after {span}"),
         },

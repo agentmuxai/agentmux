@@ -248,7 +248,7 @@ pub(crate) fn outcome_text_handoff(
     let after = match handoff {
         Some(f) => {
             let page = if f.changed { "page changed" } else { "page unchanged" };
-            format!(" after {} s, {page}", agentmux_common::time::span_words(f.seconds))
+            format!(" after {}, {page}", agentmux_common::time::span_words(f.seconds))
         }
         None => open_secs.map(|s| format!(" after {}", agentmux_common::time::span_words(s))).unwrap_or_default(),
     };
