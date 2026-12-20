@@ -649,7 +649,14 @@ export async function scoreRun(input = {}) {
         usage: inputUsage = {},
     } = input;
     const actor = options.actor ?? actorResult?.actor ?? "panel";
-    const policy = gt?.personaPlan ?? loadPersonaPolicy(options.persona ?? "riley", options.variant ?? "default");
+    // The run's selected variant policy merges the base beats with the variant's beats (for example
+    // riley/decline-memory requires memory-decline, not memory-allow). gt.personaPlan is only the base.
+    let policy;
+    try {
+        policy = loadPersonaPolicy(options.persona ?? gt?.persona ?? "riley", options.variant ?? "default");
+    } catch {
+        policy = gt?.personaPlan ?? loadPersonaPolicy("riley", "default");
+    }
     const personaText = (() => {
         try {
             return loadPersonaText(options.persona ?? "riley");
