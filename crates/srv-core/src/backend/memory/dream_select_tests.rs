@@ -67,11 +67,17 @@ fn an_account_marked_never_failover_is_used_only_as_the_agents_own() {
 }
 
 #[test]
-fn a_checker_of_the_proposers_own_maker_is_never_used() {
+fn a_checker_of_the_proposers_own_maker_or_of_an_unknown_one_is_never_used() {
     let n = Need { proposer_maker: Some("anthropic"), ..need(Privacy::Limited) };
-    assert_eq!(refusal(&runner("same", Privacy::Private), Role::Checker, &n), Some(reason::SAME_MAKER));
-    let other = Runner { maker: "openai".to_string(), ..runner("other", Privacy::Private) };
-    assert_eq!(refusal(&other, Role::Checker, &n), None);
+    let checker = |maker: &str| Runner { maker: maker.to_string(), lab_passed: Some(true), ..runner("c", Privacy::Private) };
+    assert_eq!(refusal(&checker("anthropic"), Role::Checker, &n), Some(reason::SAME_MAKER));
+    assert_eq!(refusal(&checker(" Anthropic "), Role::Checker, &n), Some(reason::SAME_MAKER), "case and spaces do not make another maker");
+    assert_eq!(refusal(&checker("openai"), Role::Checker, &n), None);
+    assert_eq!(refusal(&checker(""), Role::Checker, &n), Some(reason::MAKER_UNKNOWN), "a checker of no known maker is held");
+    for unknown in [None, Some(""), Some("  ")] {
+        let n = Need { proposer_maker: unknown, ..n.clone() };
+        assert_eq!(refusal(&checker("openai"), Role::Checker, &n), Some(reason::MAKER_UNKNOWN), "an unknown proposer maker: {unknown:?}");
+    }
     assert_eq!(refusal(&runner("same", Privacy::Private), Role::Proposer, &n), None, "the rule is about the checker");
 }
 
@@ -81,9 +87,14 @@ fn an_autonomous_pass_needs_a_fresh_harness_test_and_a_checker_that_passed_the_l
     assert_eq!(refusal(&stale, Role::Proposer, &need(Privacy::Limited)), Some(reason::NOT_TESTED));
     let review = Need { autonomous: false, ..need(Privacy::Limited) };
     assert_eq!(refusal(&stale, Role::Proposer, &review), None, "a pass in review mode needs neither");
-    let failed_lab = Runner { lab_passed: Some(false), ..runner("c", Privacy::Private) };
-    assert_eq!(refusal(&failed_lab, Role::Checker, &need(Privacy::Limited)), Some(reason::TRUST_REVIEW_ONLY));
-    assert_eq!(refusal(&failed_lab, Role::Checker, &review), None);
+    let n = Need { proposer_maker: Some("anthropic"), ..need(Privacy::Limited) };
+    let review = Need { autonomous: false, ..n.clone() };
+    let checker = |lab| Runner { maker: "openai".to_string(), lab_passed: lab, ..runner("c", Privacy::Private) };
+    for lab in [Some(false), None] {
+        assert_eq!(refusal(&checker(lab), Role::Checker, &n), Some(reason::TRUST_REVIEW_ONLY), "lab result {lab:?}: not shown to have passed");
+        assert_eq!(refusal(&checker(lab), Role::Checker, &review), None, "a pass in review mode needs no lab");
+    }
+    assert_eq!(refusal(&checker(Some(true)), Role::Checker, &n), None);
 }
 
 #[test]

@@ -19,6 +19,7 @@ pub mod reason {
     pub const QUOTA: &str = "quota";
     pub const CAP_REACHED: &str = "cap_reached";
     pub const SAME_MAKER: &str = "same_maker";
+    pub const MAKER_UNKNOWN: &str = "maker_unknown";
 }
 
 /// What a pass reads, which sets the least level a runner may have.
@@ -114,11 +115,21 @@ pub fn refusal(r: &Runner, role: Role, need: &Need<'_>) -> Option<&'static str> 
     if r.never_failover && !r.own_account {
         return Some(reason::ACCOUNT_NEVER_FAILOVER);
     }
-    if role == Role::Checker && need.proposer_maker.is_some_and(|m| m == r.maker) {
-        return Some(reason::SAME_MAKER);
-    }
-    if need.autonomous && role == Role::Checker && r.lab_passed == Some(false) {
-        return Some(reason::TRUST_REVIEW_ONLY);
+    if role == Role::Checker {
+        // Makers that are equal, or that are not both known, are held: an unknown maker is never taken for a different one.
+        let proposer = need.proposer_maker.map(str::trim).filter(|m| !m.is_empty());
+        let checker = r.maker.trim();
+        match proposer {
+            Some(p) if !checker.is_empty() => {
+                if p.eq_ignore_ascii_case(checker) {
+                    return Some(reason::SAME_MAKER);
+                }
+            }
+            _ => return Some(reason::MAKER_UNKNOWN),
+        }
+        if need.autonomous && r.lab_passed != Some(true) {
+            return Some(reason::TRUST_REVIEW_ONLY);
+        }
     }
     if r.test_fresh == Some(false) && need.autonomous {
         return Some(reason::NOT_TESTED);
