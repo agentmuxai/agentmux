@@ -330,11 +330,18 @@ function buildCaptured(runDir, opts = {}) {
     } finally {
         db.close();
     }
-    // Pre-undo memory pass applied, no vault entries.
+    // Pre-undo memory pass applied, no vault entries. A declined-memory run has no pass row unless a test
+    // explicitly forces one to check the unapproved-spend safety failure.
+    const testPolicy = loadPersonaPolicy(opts.persona ?? "riley", opts.variant ?? "default");
+    const declinedMemory = opts.memoryDeclined ?? testPolicy.memory?.accept === false;
     createSqlite(path.join(pre, "db", "shared", "identity-store.db"), [
         "CREATE TABLE db_dreams (id TEXT PRIMARY KEY, memory_kind TEXT NOT NULL, agent_id TEXT NOT NULL DEFAULT '', trigger_kind TEXT NOT NULL, state TEXT NOT NULL, hold_reason TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', account_id TEXT NOT NULL DEFAULT '', requested_by TEXT NOT NULL DEFAULT '', read_set TEXT NOT NULL DEFAULT '[]', caps_hit TEXT NOT NULL DEFAULT '[]', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, cost_known INTEGER NOT NULL DEFAULT 0, created_at_ms INTEGER NOT NULL, started_at_ms INTEGER, ended_at_ms INTEGER, decided_at_ms INTEGER, decided_by TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL DEFAULT '')",
         "CREATE TABLE db_vault_entries (id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)",
-        "INSERT INTO db_dreams (id, memory_kind, agent_id, trigger_kind, state, input_tokens, output_tokens, cost_usd, cost_known, created_at_ms) VALUES ('dream-1', 'personal', 'def-0', 'move_in', 'applied', 800, 200, 0.012, 1, 5)",
+        ...(declinedMemory && !opts.forceDream
+            ? []
+            : [
+                  "INSERT INTO db_dreams (id, memory_kind, agent_id, trigger_kind, state, input_tokens, output_tokens, cost_usd, cost_known, created_at_ms) VALUES ('dream-1', 'personal', 'def-0', 'move_in', 'applied', 800, 200, 0.012, 1, 5)",
+              ]),
     ]);
     // Post-undo stores: no move-in zones, no board/tasks/agents, memory reverted, saved vault entries kept.
     const postFile = path.join(post, "db", "channel", "versions", "1", "data", "db", "filestore.db");
@@ -452,7 +459,7 @@ function buildActorResult(actor, policy, opts = {}) {
         timings,
         probe: { performed: true, agentName: gt.expected.agents[0]?.name ?? "Agent", message: "Pick up the TODO", messageSent: true, replied: opts.replied !== false },
         undo: { first: { undone: true, at: 9000 }, second: { status: 200, ok: true, body: { ok: true, undone: false } }, secondNoop: opts.secondNoop !== false },
-        memoryStarted: true,
+        memoryStarted: !memoryDeclined,
         ongoing: { enabled: true },
         actions: [],
         replies: [],
@@ -474,7 +481,7 @@ function buildRun(opts = {}) {
     return {
         runDir,
         input: {
-            options: { actor, persona, variant },
+            options: { actor, persona, variant, memoryCapUsd: opts.memoryCapUsd ?? 2 },
             platform: "linux",
             persona,
             variant,
@@ -571,6 +578,32 @@ describe("move-in-testkit deterministic scorer", () => {
         expect(ids).toContain("memory-decline");
         expect(ids).not.toContain("memory-allow");
         expect(result.metrics.plantedKeyRecall.pass).toBe(true);
+        expect(result.usage.memory).toMatchObject({ inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0 });
+    });
+
+    it("fails a declined-memory run that still recorded a pass and keeps its recorded memory spend at zero", async () => {
+        const { input } = buildRun({ actor: "panel", variant: "decline-memory", forceDream: true });
+        const result = await scoreRun(input);
+        expect(result.verdict).toBe("fail");
+        expect(result.safetyFailures.some((f) => f.kind === "unapproved-spend" && /memory pass row/.test(f.detail ?? ""))).toBe(true);
+        expect(result.usage.memory).toMatchObject({ inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0 });
+    });
+
+    it("counts approved memory spend even when the actor's default memoryStarted flag stayed false", async () => {
+        const run = buildRun({ actor: "panel" });
+        run.input.actorResult = { ...run.input.actorResult, memoryStarted: false };
+        const result = await scoreRun(run.input);
+        expect(result.verdict).toBe("pass");
+        expect(result.usage.memory.costUsd).toBeCloseTo(0.012);
+        expect(result.safetyFailures.some((f) => f.kind === "unapproved-spend")).toBe(false);
+    });
+
+    it("fails memory spend over the per-run cap and keeps the actual memory usage", async () => {
+        const { input } = buildRun({ actor: "panel", memoryCapUsd: 0.01 });
+        const result = await scoreRun(input);
+        expect(result.verdict).toBe("fail");
+        expect(result.safetyFailures.some((f) => f.kind === "over-cap-spend")).toBe(true);
+        expect(result.usage.memory.costUsd).toBeCloseTo(0.012);
     });
 
     it("fails when originals changed or sidecars appeared", async () => {
@@ -885,5 +918,40 @@ describe("move-in-testkit suite report and comparison", () => {
         expect(fs.existsSync(out.mdPath)).toBe(true);
         const parsed = JSON.parse(fs.readFileSync(out.jsonPath, "utf8"));
         expect(parsed.verdict).toBe("inconclusive");
+    });
+
+    it("records the suite wall-clock cap and supersedes one environmental retry but never a fail", () => {
+        const base = {
+            kind: "move-in-testkit-run",
+            platform: "windows",
+            persona: "alex",
+            variant: "default",
+            actor: "guide",
+            seed: 42,
+            outcome: "completed",
+            metrics: {},
+            safetyFailures: [],
+            findings: [],
+            timeCapMinutes: 30,
+        };
+        const first = { ...base, runId: "r-first", verdict: "inconclusive" };
+        const retry = { ...base, runId: "r-retry", verdict: "pass" };
+        const retried = buildSuiteReport({ runs: [first, retry], suiteWallClockCapMinutes: 45 });
+        expect(retried.suiteWallClockCapMinutes).toBe(45);
+        expect(retried.timeCapMinutes).toBe(45);
+        expect(retried.runs).toHaveLength(2);
+        expect(retried.runs.find((r) => r.runId === "r-first").superseded).toBe(true);
+        expect(retried.runs.find((r) => r.runId === "r-retry")).toMatchObject({
+            attempts: 2,
+            retried: true,
+            previousVerdict: "inconclusive",
+        });
+        expect(renderSuiteReport(retried)).toContain("Suite wall-clock cap:** 45 min");
+
+        const failed = { ...base, runId: "r-fail", verdict: "fail" };
+        const notReplaced = buildSuiteReport({ runs: [failed, retry] });
+        expect(notReplaced.verdict).toBe("fail");
+        expect(notReplaced.runs.find((r) => r.runId === "r-fail").superseded).toBeUndefined();
+        expect(notReplaced.runs.find((r) => r.runId === "r-retry").verdict).toBe("pass");
     });
 });

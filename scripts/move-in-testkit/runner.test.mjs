@@ -20,7 +20,7 @@ import { PanelUi } from "./lib/panel-ui.mjs";
 import { loadPersonaPolicy } from "./lib/persona.mjs";
 import { agentmuxDataDir, preflightFreshProfile, resetProfile, stageFixture } from "./lib/profile.mjs";
 import { buildRunReport, renderRunReport, writeRunReport, sanitizeText } from "./lib/report.mjs";
-import { runTest } from "./run.mjs";
+import { parseArgs, runTest } from "./run.mjs";
 
 const HOST_PLATFORM = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
 const tempDirs = [];
@@ -763,5 +763,13 @@ describe("move-in-testkit runner lifecycle", () => {
         expect(result.report.outcome).toBe("setup_error");
         expect(fs.existsSync(dataDir)).toBe(false);
         expect(fs.existsSync(path.join(out, "report.json"))).toBe(true);
+    });
+
+    it("accepts only a finite non-negative memory spend cap", () => {
+        expect(parseArgs(["--memory-cap-usd", "1.5"]).memoryCapUsd).toBe(1.5);
+        expect(parseArgs([]).memoryCapUsd).toBe(2);
+        for (const bad of ["abc", "-1", "Infinity", "NaN"]) {
+            expect(() => parseArgs(["--memory-cap-usd", bad])).toThrow(/memory-cap-usd/);
+        }
     });
 });
