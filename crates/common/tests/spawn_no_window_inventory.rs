@@ -46,7 +46,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Crates whose spawns this covers. `agentmux-srv`'s environment inventory is separate.
-const CRATES: &[&str] = &["bashwrap", "cef", "common", "launcher", "srv", "srv-core"];
+const CRATES: &[&str] = &["bashwrap", "cef", "common", "launcher", "srv", "srv-core", "tray"];
 
 const SPAWN_MARKERS: &[&str] = &["CommandBuilder::new", "process::Command::new", "Command::new("];
 
@@ -138,6 +138,10 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv/src/open_cli.rs", "\"rundll32\"", 1,
      "no-window: calls no_window()/creation_flags in this file"),
+    ("crates/srv/src/tray_helper.rs", "&helper", 1,
+     "no-window: starts agentmux-tray beside the server with no console window; calls no_window() in this file"),
+    ("crates/tray/src/helper/browser.rs", "program", 1,
+     "no-window: calls creation_flags( in this file (CREATE_NO_WINDOW) for the browser launcher"),
     ("crates/srv/src/server/streamed_browser/chromium.rs", "&binary", 1,
      "not-windows: macOS/Linux/unix-only code path"),
     ("crates/srv/src/server/streamed_browser/screen/session.rs", "program", 1,

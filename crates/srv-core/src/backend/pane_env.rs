@@ -531,6 +531,8 @@ mod spawn_site_coverage {
          "sanitized: `agentmux-srv open` starts the person's browser (macOS) at the sign-in line, sanitize_external_std_command"),
         ("src/open_cli.rs", "\"rundll32\"", 1,
          "sanitized: `agentmux-srv open` starts the person's browser (Windows) at the sign-in line, sanitize_external_std_command"),
+        ("src/tray_helper.rs", "&helper", 1,
+         "sanitized: starts the Headless tray helper from this install's folder with the port, key-file path, channel, home and version; sanitize_external_std_command (no instance identity reaches it)"),
         ("src/agentmux_cli/main.rs", "&srv", 2,
          "own-exe: `agentmux` runs the server program of its own install (the `run` that becomes it, and `update --offline` when no server runs); the command drops every AGENTMUX_* variable of the shell it runs in before it spawns anything"),
         ("src/agentmux_cli/client.rs", "&srv", 1,
