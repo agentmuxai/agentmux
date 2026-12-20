@@ -40,6 +40,7 @@ fn state_delivering_to(block: &'static str) -> (AppState, String, String) {
     state.cron_scheduler.install_runs(ledger);
     let sched = state.cron_scheduler.clone();
     sched.install_delivery(Arc::new(move |_req, _uid| Box::pin(async move { json!({"success": true, "block_id": block}) })));
+    state.reactive_handler.set_message_sender(Arc::new(|_, _, _, _, _| Ok(crate::backend::reactive::types::SenderDelivery::Delivered)));
     crate::drone::host::install(&state);
     crate::server::job_actions::install(&state);
     (state, owner, other)
@@ -66,6 +67,7 @@ fn state_with_seats(extra: &[(&str, &str)]) -> (AppState, String, String, tempfi
     state.cron_scheduler.install_runs(ledger);
     let sched = state.cron_scheduler.clone();
     sched.install_delivery(Arc::new(move |_req, _uid| Box::pin(async move { json!({"success": true, "block_id": "b-target"}) })));
+    state.reactive_handler.set_message_sender(Arc::new(|_, _, _, _, _| Ok(crate::backend::reactive::types::SenderDelivery::Delivered)));
     crate::drone::host::install(&state);
     crate::server::job_actions::install(&state);
     (state, owner, other, dir)
