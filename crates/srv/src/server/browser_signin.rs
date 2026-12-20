@@ -415,6 +415,7 @@ pub(crate) async fn handle_signin(
     match filled {
         Ok((site, username_filled, page_accounts, account_warning)) => {
             noted(&state, &block_id, &agent, How::Allowed);
+            super::browser_signed_in::record(&block_id, &super::browser_signed_in::jar_of(&block_id, &profile, incognito), &site);
             let mut out = json!({ "filled": true, "entry": c.entry, "site": site, "username_filled": username_filled, "password": "[secret: hidden]" });
             if !page_accounts.is_empty() {
                 out["page_accounts"] = json!(page_accounts);
