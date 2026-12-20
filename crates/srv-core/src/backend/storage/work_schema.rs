@@ -351,7 +351,7 @@ const STEPS: &[Step] = &[
              );",
         )],
     },
-    // Gates as data (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md 1.4, 2): what an agent recorded
+    // Gates as data (the Factory MuxAPI spec 1.4, 2): what an agent recorded
     // about one gate of one task, the history of those marks, and who watches a board's factory.
     Step {
         version: 14,

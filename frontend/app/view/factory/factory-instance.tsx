@@ -173,7 +173,7 @@ function FactoryGraph(props: {
 }
 
 /** A marked gate's recent marks: who marked what, how long ago, and what it is worth now. A mark that does not count is drawn
- *  outlined and says why; a person's words appear only as the quote this machine heard (SPEC_FACTORY_MUXAPI... 2.3). */
+ *  outlined and says why; a person's words appear only as the quote this machine heard (the Factory MuxAPI spec 2.3). */
 function FactoryMarks(props: { marks: KanbanGateMark[]; now: number }) {
     return (
         <section class="factory-marks" aria-label={t("factory.gate.recentMarks")}>

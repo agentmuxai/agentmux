@@ -451,7 +451,7 @@ export interface KanbanStageCounts {
 /** What a gate's mark is worth now: `passed` counts; the others are shown as what they are and do not. */
 export type KanbanGateMarkEffect = "passed" | "passed_unattested" | "passed_stale" | "reset" | "failed";
 
-/** One agent's mark of one task at a gate (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md 2.1). */
+/** One agent's mark of one task at a gate (the Factory MuxAPI spec 2.1). */
 export interface KanbanGateMark {
     /** The task's ref on its board (`#12`, `work#12`). */
     task: string;

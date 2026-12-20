@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-//! Gates as data (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §1.4, §2): the `gate_mark`,
+//! Gates as data (the Factory MuxAPI spec §1.4, §2): the `gate_mark`,
 //! `gate_clear`, `watch` and `unwatch` actions of the `Factory` tool, and what the Factory pane's counts take from
 //! the marks.
 //!

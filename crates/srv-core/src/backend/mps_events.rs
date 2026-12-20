@@ -362,7 +362,7 @@ events! {
     /// The work queue changed.
     WorkQueueChanged: "workqueue:changed" => (),
     /// A factory gate's mark changed: an agent marked a task passed or failed at it, or cleared it
-    /// (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md 1.4).
+    /// (the Factory MuxAPI spec 1.4).
     FactoryGate: "factory:gate" => FactoryGateEvent,
     /// A factory stage crossed its limit, or came back under it.
     FactoryLimit: "factory:limit" => FactoryLimitEvent,

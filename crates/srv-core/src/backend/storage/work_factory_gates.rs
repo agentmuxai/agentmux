@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-//! Gates as data (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §2): what an agent
+//! Gates as data (the Factory MuxAPI spec §2): what an agent
 //! recorded about one gate of one task, and who watches a board's factory.
 //!
 //! Today the Factory pane draws a gate that is only a rule (a look check, a person's word) as "rule only, not

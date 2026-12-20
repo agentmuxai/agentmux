@@ -206,7 +206,7 @@ fn graph_json() -> Value {
     ];
     // A gate says who may mark it (`who`: `computed` by the app, `agent`, or `person`, which needs the person's own quoted
     // words), whether a new pull request head undoes a mark (`resets_on`) and whether it needs a `passed` mark (`needs`)
-    // (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md 2.3). A gate that needs marks stays "rule only" until
+    // (the Factory MuxAPI spec 2.3). A gate that needs marks stays "rule only" until
     // its first mark, then is tracked.
     let gate = |id: &'static str, label: &'static str, after: &'static str, tracked: bool, who: &'static str, resets_on: &'static str, needs: &'static str| {
         json!({ "id": id, "label": label, "after": after, "tracked": tracked, "who": who, "resets_on": resets_on, "needs": needs })
