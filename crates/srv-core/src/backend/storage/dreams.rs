@@ -103,6 +103,8 @@ pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError
     super::history_layer::apply_schema(conn)?;
     // And the offers between agents (Pollination), which are rows here and never files in a memory.
     super::pollination_offers::apply_schema(conn)?;
+    // And which runner made each attempt of a pass (SPEC_DREAMS_ANY_RUNNER §4.1).
+    super::dream_runs::apply_schema(conn)?;
     super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 
