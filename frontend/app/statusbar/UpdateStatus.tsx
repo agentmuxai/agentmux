@@ -9,6 +9,7 @@ import {
     releaseDownload,
     stagedRelease,
     stagedUrgency,
+    upgradeNotice,
     useStoreOffer,
 } from "@/store/app-update";
 import { serverCapIs } from "@/app/store/server-caps";
@@ -17,6 +18,7 @@ import { createSignal, onMount, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { RestartToUpdatePopover } from "./RestartToUpdatePopover";
 import { StatusChip } from "./StatusChip";
+import { UpgradeNoticePopover } from "./UpgradeNoticePanel";
 import { t } from "@/app/i18n/i18n";
 
 type ChipStatus = string | null | undefined;
@@ -87,7 +89,8 @@ const UpdateStatus = (): JSX.Element => {
     // The panel is for a staged release, for the wait on agents after Restart now, and for the
     // restart that follows by itself: once the launcher has been asked the panel only says so,
     // since the restart can no longer be cancelled from here.
-    const hasPanel = () => !!staged();
+    // An upgrade that did not finish has its notice here too (a panel with Try again and Dismiss), staged release or not.
+    const hasPanel = () => !!staged() || !!upgradeNotice();
     const [panelOpen, setPanelOpen] = createSignal(false);
     let chipRef: HTMLElement | undefined;
     const updaterStatus = () => (staged() ? "ready" : fromSrv() ? "available" : atoms.updaterStatusAtom());
@@ -145,7 +148,9 @@ const UpdateStatus = (): JSX.Element => {
                 <span style={{ color: color() ?? undefined }}>{label()}</span>
             </Dynamic>
             <Show when={panelOpen() && hasPanel()}>
-                <RestartToUpdatePopover anchor={chipRef} onClose={() => setPanelOpen(false)} />
+                <Show when={staged()} fallback={<UpgradeNoticePopover anchor={chipRef} onClose={() => setPanelOpen(false)} />}>
+                    <RestartToUpdatePopover anchor={chipRef} onClose={() => setPanelOpen(false)} />
+                </Show>
             </Show>
         </Show>
     );
