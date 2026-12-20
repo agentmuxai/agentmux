@@ -199,7 +199,7 @@ const VIEWS: &[View] = &[
         id: "factory",
         pane_view: Some("factory"),
         label_key: "deeplinks.views.factory",
-        icon: "industry",
+        icon: "custom@factory",
         build: 1,
         effect: Effect::None,
         sensitivity: Sensitivity::Public,

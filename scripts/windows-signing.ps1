@@ -13,7 +13,7 @@
   -Action list    Writes the path of every .exe and .dll under -Dir that carries no signature to -ListFile, one per
                   line. A file that is already signed (a vendor's, such as the graphics libraries CEF ships) is left as
                   it is: signing it again would replace its publisher with ours. Fails when nothing is unsigned, or when
-                  a file the app cannot run without (agentmux.exe, the host, the server, the two tools) is not in the list
+                  a file the app cannot run without (agentmux.exe, the host, the server, the two tools and the tray helper) is not in the list
                   and not signed by us already: a package that lost them is not what was meant to be signed.
   -Action audit   Checks that every .exe under -Dir is signed by -Subject, valid and timestamped, and that every .dll carries
                   a signature (a vendor's stays as the vendor signed it). Nothing is listed or signed: it is the release's
@@ -39,7 +39,7 @@ function Get-Required([string]$root) {
   if ($Layout -eq "headless") {
     # The Headless package: one folder with bin\ (scripts/package-server.sh). agentmuxw.exe is there when the build made it.
     $bin = Join-Path $root "bin"
-    $req = @("agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap") | ForEach-Object { Join-Path $bin "$_.exe" }
+    $req = @("agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap", "agentmux-tray") | ForEach-Object { Join-Path $bin "$_.exe" }
     foreach ($f in $req) { if (-not (Test-Path -LiteralPath $f)) { throw "the Headless package lacks ${f}" } }
     return $req
   }

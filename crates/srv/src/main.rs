@@ -12,6 +12,7 @@ mod server;
 #[cfg(target_os = "windows")]
 mod srv_ipc;
 mod system_drive;
+mod tray_helper;
 mod drone;
 mod messaging;
 mod open_cli;
@@ -230,9 +231,9 @@ async fn app_main() {
     bootstrap::register_shutdown(&stdin_token, net.web_addr.port());
 
     bootstrap::spawn_serving_loops(&state, &stdin_token);
-
+    tray_helper::start_headless(net.web_addr.port(), &config, &version);
     bootstrap::serve_until_shutdown(net.web_listener, net.ws_listener, router, &stdin_token).await;
-
+    tray_helper::stop();
     bootstrap::shut_down(&state, &net.lan_discovery).await;
 }
 

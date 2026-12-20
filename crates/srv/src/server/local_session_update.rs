@@ -25,6 +25,21 @@ use super::AppState;
 use crate::backend::upgrade_request::{self, Outcome};
 
 const ROUTE: &str = "/auth/update";
+const STATUS_ROUTE: &str = "/auth/update-status";
+
+/// `POST /auth/update-status`: the App update-status answer for the Headless tray helper, over the
+/// signed local-proof channel (the same proof the helper uses for `/auth/health`). Reads what srv
+/// knows; it never asks GitHub.
+pub(super) async fn handle_update_status(headers: HeaderMap, body: Bytes) -> Response {
+    let admitted = match channel_gate(&headers, STATUS_ROUTE, &body).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    match serde_json::to_value(crate::backend::update::check::current_status()) {
+        Ok(status) => proved(&admitted, status),
+        Err(_) => refuse(STATUS_ROUTE, Reason::Code).await,
+    }
+}
 
 #[derive(Deserialize)]
 struct UpdateBody {

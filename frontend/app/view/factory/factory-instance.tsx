@@ -26,7 +26,7 @@ import { openDestination } from "@/app/deeplinks/open";
 import { infoOf } from "../kanban/kanban-boards";
 import { KanbanStageStrip } from "../kanban/kanban-stage-strip";
 import { stagesOfBoard } from "../kanban/kanban-stages";
-import type { KanbanBoardInfo, KanbanStageCounts } from "../kanban/kanban-types";
+import type { KanbanBoardInfo, KanbanGateMark, KanbanGateMarkEffect, KanbanStageCounts } from "../kanban/kanban-types";
 
 import { DEFAULT_FACTORY_GRAPH, factoryModel, type FactoryGate, type FactoryNode } from "./factory-graph";
 import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
@@ -48,7 +48,8 @@ function gateWhoWords(who: string): string {
 /**
  * A gate's words. The built-in software gates keep their translations; a gate from a stored
  * factory's graph (another template's gates have no `factory.gate.<id>.*` keys) speaks in its
- * own label and who/needs/resets_on instead of showing raw keys.
+ * own label and who/needs/resets_on instead of showing raw keys. A gate with neither words nor
+ * who/needs of its own uses the graph's label and no rule.
  */
 function gateWords(gate: FactoryGate): { label: string; who: string; rule: string } {
     if (`factory.gate.${gate.id}.label` in english) {
@@ -58,10 +59,27 @@ function gateWords(gate: FactoryGate): { label: string; who: string; rule: strin
             rule: t(`factory.gate.${gate.id}.rule`),
         };
     }
+    if (!gate.who && !gate.needs) return { label: gate.label || gate.id, who: "", rule: "" };
     const who = gateWhoWords(gate.who);
     const needs = gate.needs === "computed" ? t("factory.gateNeeds.computed") : t("factory.gateNeeds.marks");
     const resets = gate.resetsOn === "new_head" ? ` · ${t("factory.gateResets.newHead")}` : "";
     return { label: gate.label || gate.id, who, rule: `${who} · ${needs}${resets}` };
+}
+
+/** What a mark is worth now, in words. */
+function markEffectWords(effect: KanbanGateMarkEffect): string {
+    switch (effect) {
+        case "passed":
+            return t("factory.mark.passed");
+        case "passed_unattested":
+            return t("factory.mark.passedUnattested");
+        case "passed_stale":
+            return t("factory.mark.passedStale");
+        case "reset":
+            return t("factory.mark.reset");
+        case "failed":
+            return t("factory.mark.failed");
+    }
 }
 
 /** A node's words: its stage name, how many tasks wait in it, and how long the oldest has waited. */
@@ -96,15 +114,16 @@ function FactoryNodeButton(props: { node: FactoryNode; now: number; selected: bo
 function FactoryGateButton(props: { gate: FactoryGate; selected: boolean; onPick: (id: string) => void }) {
     const words = gateWords(props.gate);
     const waiting = props.gate.count === null ? t("factory.ruleOnly") : t(props.gate.count === 1 ? "factory.gate.waiting.one" : "factory.gate.waiting.other", { count: props.gate.count });
+    const failing = props.gate.failing > 0 ? `, ${t("factory.gate.failing", { count: props.gate.failing })}` : "";
     return (
         <Button
             density="compact"
             tone="quiet"
             pressed={props.selected}
-            class={`factory-gate${props.gate.tracked ? "" : " factory-gate--rule-only"}`}
+            class={`factory-gate${props.gate.tracked ? "" : " factory-gate--rule-only"}${props.gate.failing > 0 ? " factory-gate--failing" : ""}`}
             data-factory-gate={props.gate.id}
-            aria-label={`${words.label}: ${waiting}`}
-            {...tip(`${words.rule} (${words.who})`)}
+            aria-label={`${words.label}: ${waiting}${failing}`}
+            {...tip([words.rule, words.who && `(${words.who})`].filter(Boolean).join(" "))}
             onClick={() => props.onPick(props.gate.id)}
         >
             <span class="factory-gate__diamond" aria-hidden="true">
@@ -187,6 +206,31 @@ function FactoryGraph(props: {
     );
 }
 
+/** A marked gate's recent marks: who marked what, how long ago, and what it is worth now. A mark that does not count is drawn
+ *  outlined and says why; a person's words appear only as the quote this machine heard (the Factory MuxAPI spec 2.3). */
+function FactoryMarks(props: { marks: KanbanGateMark[]; now: number }) {
+    return (
+        <section class="factory-marks" aria-label={t("factory.gate.recentMarks")}>
+            <h4>{t("factory.gate.recentMarks")}</h4>
+            <ul>
+                <For each={props.marks}>
+                    {(m) => (
+                        <li class={`factory-mark factory-mark--${m.effect}`} data-factory-mark={m.task}>
+                            <span>
+                                {t("factory.mark.line", { task: m.task, effect: markEffectWords(m.effect), by: m.by, age: formatAge(Math.max(0, props.now - m.at)) })}
+                            </span>
+                            <Show when={m.quote}>{(q) => <q class="factory-mark__quote">{t("factory.mark.quote", { text: q().text, person: q().person })}</q>}</Show>
+                            <Show when={m.note}>
+                                <span class="factory-mark__note">{m.note}</span>
+                            </Show>
+                        </li>
+                    )}
+                </For>
+            </ul>
+        </section>
+    );
+}
+
 /** The detail panel for the selected stage or gate, with its way into the Kanban (§4.2). Exported for its render test. */
 export function FactoryDetail(props: {
     node: FactoryNode | null;
@@ -230,13 +274,21 @@ export function FactoryDetail(props: {
                     return (
                         <>
                             <h3>{words().label}</h3>
-                            <p>{words().rule}</p>
+                            <Show when={words().rule}>
+                                <p>{words().rule}</p>
+                            </Show>
                             <p>
-                                {words().who} ·{" "}
+                                {words().who ? `${words().who} · ` : ""}
                                 {gate().count === null
                                     ? t("factory.ruleOnly")
                                     : t(gate().count === 1 ? "factory.gate.waiting.one" : "factory.gate.waiting.other", { count: gate().count as number })}
                             </p>
+                            <Show when={gate().failing > 0}>
+                                <p class="factory-gate__failing">{t("factory.gate.failing", { count: gate().failing })}</p>
+                            </Show>
+                            <Show when={gate().recent.length > 0}>
+                                <FactoryMarks marks={gate().recent} now={props.now} />
+                            </Show>
                             <Show when={props.afterNode?.sources[0]}>
                                 {(source) => (
                                     <Button density="compact" tone="quiet" onClick={() => props.onOpenStage(source())}>
@@ -360,6 +412,12 @@ function useFactoryNewMeta(ctx: PaneTabHostContext, setShowNew: (show: boolean) 
             setShowNew(true);
         }
     });
+}
+
+/** Recount when the queue moves, or when an agent marks a gate (so the gate's count and its recent marks move). */
+function useFactoryRecount(setChanged: (pick: (n: number) => number) => void): void {
+    onMount(() => onCleanup(onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1))));
+    onMount(() => onCleanup(onMuxEvent(WpsEvent.FactoryGate, () => setChanged((n) => n + 1))));
 }
 
 /** Follows `factory:board` in the pane's meta, so a deep link or a reused open of an already-open pane switches its board. */
@@ -540,7 +598,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [createdNote, setCreatedNote] = createSignal<string | null>(null);
     let container: HTMLDivElement | undefined;
 
-    onMount(() => onCleanup(onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1))));
+    useFactoryRecount(setChanged);
     useFactoryBoards(setBoards, setSlug);
     useFactoryNarrow(() => container, setNarrow);
     useFactoryCounts(ctx, slug, changed, setCounts);

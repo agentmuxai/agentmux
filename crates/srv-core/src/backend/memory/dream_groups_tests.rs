@@ -26,6 +26,10 @@ fn group(id: &str, include: Vec<serde_json::Value>, exclude: Vec<serde_json::Val
         id: id.to_string(),
         name: String::new(),
         selector: Selector { include: include.into_iter().map(clause).collect(), exclude: exclude.into_iter().map(clause).collect() },
+        proposers: Vec::new(),
+        checkers: Vec::new(),
+        mode: None,
+        order: "fixed".to_string(),
     }
 }
 

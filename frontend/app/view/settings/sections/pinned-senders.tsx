@@ -79,6 +79,7 @@ function LanPinDetails(props: { pin: LanPinInfo; now: number }): JSX.Element {
                         })}{" "}
                         {pinned() ? t("settings.pins.lan.acceptNote") : t("settings.pins.lan.unprovenNote")}
                         <Show when={r().why}>{(why) => <> {t("settings.pins.lan.why", { why: why() })}</>}</Show>
+                        <Show when={r().host_says}>{(says) => <> {t("settings.pins.lan.hostSays", { says: t(`settings.pins.lan.hostSays.${says().replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase())}`) })}</>}</Show>
                     </div>
                 )}
             </Show>

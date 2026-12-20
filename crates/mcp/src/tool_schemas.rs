@@ -904,16 +904,40 @@ pub(crate) const ZOOM_TOOL: &str = r#"{
 /// Debug: attach, read-only, to the running instance and read its real timings (docs/specs/SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md).
 pub(crate) const DEBUG_TOOL: &str = r#"{
   "name": "Debug",
-  "description": "Attach read-only to the AgentMux you run in and read its real timings while the person works: for performance work on the live instance, which a test build cannot show. Nothing is changed and nothing is driven; the person sees a chip in the status bar with a Stop button, and the attach ends by itself at its cap. Every call takes an action. attach: reason (the task # and what you measure) and minutes (up to 60, default 30); answers attach_id; one attach per agent, two per instance (cap_reached). observe: attach_id and groups (default all), at most once a second (rate_limited, with retry_after_ms), numbers only, never text, titles or content, from every window of the instance (windows: own for just the one that holds your pane); each window says whether it is visible and focused, so you can tell the one the person is working in. Groups: frames (long frames of the last minute by cause, with the slowest scripts' file and function names), typing (key-to-paint per surface: median, p95, p99, worst, stalls by cause, for the minute so far and the last whole one), census (what ran most, count and per key, SUSPECT when more than once per key per pane; DOM changes by element class), ipc (interaction and IPC timings), page (DOM nodes, JS heap, panes, visible and focused), processes (CPU and memory of the host, srv, each renderer and GPU process, and the rest added together). commands (srv's per-command counters since the first attach began: calls, errors, reply bytes and handler time for the commands that spent the most time, and the largest replies). Compare two observes (before and after) rather than one. status: time left. detach: ends it. profile and probe are not available yet. This reads; to drive the UI use your own task dev build. For performance work do not build a mock or scripted lab: read the live instance.",
+  "description": "Attach read-only to the AgentMux you run in and read its real timings while the person works: for performance work on the live instance, which a test build cannot show. Nothing is changed and nothing is driven; the person sees a chip in the status bar with a Stop button, and the attach ends by itself at its cap. Every call takes an action. attach: reason (the task # and what you measure) and minutes (up to 60, default 30); answers attach_id; one attach per agent, two per instance (cap_reached). observe: attach_id and groups (default all), at most once a second (rate_limited, with retry_after_ms), numbers only, never text, titles or content, from every window of the instance (windows: own for just the one that holds your pane); each window says whether it is visible and focused, so you can tell the one the person is working in. Groups: frames (long frames of the last minute by cause, with the slowest scripts' file and function names), typing (key-to-paint per surface: median, p95, p99, worst, stalls by cause, for the minute so far and the last whole one), census (what ran most, count and per key, SUSPECT when more than once per key per pane; DOM changes by element class), ipc (interaction and IPC timings), page (DOM nodes, JS heap, panes, visible and focused), processes (CPU and memory of the host, srv, each renderer and GPU process, and the rest added together). commands (srv's per-command counters since the first attach began: calls, errors, reply bytes and handler time for the commands that spent the most time, and the largest replies). state (what srv holds: its memory and handles, and the count and estimated bytes of each structure that grows with use, largest first, and how many tasks each board holds). Compare two observes (before and after) rather than one. status: time left. profile: the CPU profile of the window that holds your pane over `seconds` (2 to 30, default 10), reduced to the functions that spent the most time (self time by function and script file name, with idle, garbage collection and program totals); needs profile in levels when you attach (observe is always held); one at a time on the instance; refused (busy, with retry_after_ms) while the person is typing, and ended early with what was sampled if they start. detach: ends it. probe is not available yet. This reads; to drive the UI use your own task dev build. For performance work do not build a mock or scripted lab: read the live instance.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "action": { "type": "string", "enum": ["attach", "status", "observe", "detach"], "description": "What to do" },
+      "action": { "type": "string", "enum": ["attach", "status", "observe", "profile", "detach"], "description": "What to do" },
       "reason": { "type": "string", "description": "attach: the task # and what you measure; it goes to the audit line" },
       "minutes": { "type": "integer", "description": "attach: how long, up to 60 (default 30)" },
+      "levels": { "type": "array", "items": { "type": "string", "enum": ["observe", "profile"] }, "description": "attach: what you may do: observe (always) and profile when you will profile; shown to the person on the chip" },
+      "seconds": { "type": "integer", "description": "profile: how long to sample, 2 to 30 (default 10)" },
       "attach_id": { "type": "string", "description": "observe, status, detach: the attach_id attach answered with" },
       "windows": { "type": "string", "enum": ["all", "own"], "description": "observe: every window (default) or only the one that holds your pane" },
-      "groups": { "type": "array", "items": { "type": "string", "enum": ["frames", "typing", "census", "ipc", "page", "processes", "commands"] }, "description": "observe: which numbers (default all)" }
+      "groups": { "type": "array", "items": { "type": "string", "enum": ["frames", "typing", "census", "ipc", "page", "processes", "commands", "state"] }, "description": "observe: which numbers (default all)" }
+    },
+    "required": ["action"]
+  }
+}"#;
+
+pub(crate) const FACTORY_TOOL: &str = r#"{
+  "name": "Factory",
+  "description": "Factory: the gates of the person's Factory (the Kanban's flow of stages and gates). Every call takes an action. gate_mark: record that a task passed or failed a gate that an agent or a person decides (task, gate, state passed or failed; note and evidence, short, are shown beside the mark). A gate AgentMux computes itself (checks, review, merge queue) is never marked. A gate that needs a person's word counts a passed mark only with quote_of: the number after TS= of a message the person typed to you; AgentMux copies the words from its own record, you never give them, and a mark without a quote is kept as not attested and not counted. A quote older than the gate's window (24 hours) is not counted. A mark of a gate that resets on a new head is undone when the task's pull request gets a new head, and sending a task back undoes its marks. Every mark is recorded as you. gate_clear: put a gate back to waiting for a task (task, gate). watch: be told when a gate has a failed mark or a task waits too long at a gate (on: any of over_limit, age_limit, gate_failed, gate_waiting_over; minutes for gate_waiting_over, default 60; wake true starts a turn, default the note comes with your next message); at most one note per gate per hour, and one more when it clears; a later watch replaces the earlier one. unwatch: stop. board: a board's id or slug (default the default board).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {"type": "string", "enum": ["gate_mark", "gate_clear", "watch", "unwatch"], "description": "What to do"},
+      "board": {"type": "string", "description": "A board's id or slug (default: the default board)"},
+      "task": {"type": "string", "description": "gate_mark, gate_clear: the task's # or ref"},
+      "gate": {"type": "string", "description": "gate_mark, gate_clear: the gate's id, as the Factory graph shows it (for example look-check, operator-word)"},
+      "state": {"type": "string", "enum": ["passed", "failed"], "description": "gate_mark: the verdict"},
+      "note": {"type": "string", "description": "gate_mark: a short note shown beside the mark (at most 300 characters)"},
+      "evidence": {"type": "string", "description": "gate_mark: where the proof is, such as a link (at most 500 characters)"},
+      "quote_of": {"type": "string", "description": "gate_mark of a gate that needs a person's word: the number after TS= of a message the person typed to you"},
+      "on": {"type": "array", "items": {"type": "string", "enum": ["over_limit", "age_limit", "gate_failed", "gate_waiting_over"]}, "description": "watch: the events to be told of"},
+      "minutes": {"type": "integer", "description": "watch: how long a task may wait at a gate before gate_waiting_over (1 to 10080, default 60)"},
+      "wake": {"type": "boolean", "description": "watch: tell by a message that starts a turn (default false: the note comes with your next message)"}
     },
     "required": ["action"]
   }
@@ -1082,6 +1106,7 @@ pub(crate) const ADVERTISED: &[&str] = &[
     SUPERVISOR_TOOL,
     ASSISTANTS_TOOL,
     DEBUG_TOOL,
+    FACTORY_TOOL,
 ];
 
 /// [`ADVERTISED`] parsed for the `tools/list` answer.

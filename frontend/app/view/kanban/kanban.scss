@@ -225,16 +225,20 @@ $kanban-narrow: 760px;
         // Cap the heading to the column so that word stays whole and inside; a wider pane keeps the setting.
         font-size: min(var(--kanban-heading-size), 16cqw);
         line-height: var(--leading-tight);
-        // A short name stays whole words. `overflow-wrap: anywhere` turned "Backlog" and "Needs you"
-        // into one letter per line beside the chevron. This is a block, so the name breaks only
-        // between words, and a word that does not fit beside the dot and chevron drops under them.
-        // The head already wraps, so the count drops to the next row when the name takes the width.
-        // The name keeps its min-content width: it is never squeezed down to a single letter.
+        // A short name stays whole words and keeps its own width. `break-word` on every label
+        // turned "Backlog" into "Backl/og" at 168 px / 200%. Only `--break` (a word longer than
+        // a normal stage word) may split inside the column. A word that does not fit beside the
+        // dot and chevron drops under them. The head wraps, so the count drops to the next row.
         display: block;
         max-width: 100%;
         white-space: normal;
         overflow-wrap: normal;
         word-break: normal;
+
+        &--break {
+            min-width: 0;
+            overflow-wrap: break-word;
+        }
 
         // The stage's dot grows with the label and stays on the first line.
         &::before {

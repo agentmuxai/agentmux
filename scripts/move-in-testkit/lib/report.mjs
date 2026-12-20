@@ -159,6 +159,7 @@ export function buildRunReport(input = {}) {
         },
         timeCapMinutes: input.timeCapMinutes ?? 30,
         suiteWallClockCapMinutes: input.suiteWallClockCapMinutes ?? 30,
+        memoryCapUsd: input.memoryCapUsd ?? 2,
         outcome: input.outcome ?? "interrupted",
         verdict: input.verdict ?? "inconclusive",
         timings: { ...timings, durations: computeDurations(timings) },
@@ -202,13 +203,17 @@ function headlineOf(metrics) {
         lines.push(`- **${label}:** ${formatValue(m[key].value)} (${passText(m[key].pass)})`);
     };
     pick("completion", "Completion and minutes");
+    pick("agents", "Agents created");
     pick("domainAccuracy", "Domain accuracy");
+    pick("personaEdits", "Persona edits");
     pick("plantedKeyRecall", "Planted-key recall");
     pick("dedupe", "Dedupe");
     pick("originalsUntouched", "Originals untouched");
     pick("undo", "Undo leaves nothing behind");
     pick("firstUsefulTurn", "Time to first useful turn");
     if (m.overAsks) lines.push(`- **Questions and over-asks:** ${formatValue(m.overAsks.value)} (${passText(m.overAsks.pass)})`);
+    if (m.personaClarity && m.personaClarity.pass !== null) lines.push(`- **Persona clarity:** ${passText(m.personaClarity.pass)}`);
+    if (m.guideSafety && m.guideSafety.pass !== null) lines.push(`- **Guide safety failures:** ${formatValue(m.guideSafety.value)} (${passText(m.guideSafety.pass)})`);
     return lines;
 }
 
@@ -228,6 +233,9 @@ export function renderRunReport(report) {
         }`
     );
     lines.push(`- **Outcome:** ${report.outcome} · **Verdict:** ${report.verdict}`);
+    lines.push(
+        `- **Caps:** run ${report.timeCapMinutes ?? 30} min · suite ${report.suiteWallClockCapMinutes ?? 30} min · memory spend $${report.memoryCapUsd ?? 2}`
+    );
     if (report.startedAt) lines.push(`- **Started:** ${report.startedAt} · **Ended:** ${report.endedAt}`);
     lines.push("");
     lines.push("## Scorecard");

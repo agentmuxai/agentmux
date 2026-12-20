@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-bashwrap"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-cef"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-common"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "agentmux-common",
  "base64 0.22.1",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-keysvc"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "agentmux-common",
  "tempfile",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-lan-firewall"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "agentmux-common",
  "windows 0.61.3",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-launcher"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "agentmux-common",
  "agentmux-lan-firewall",
@@ -260,8 +260,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentmux-local-proof"
+version = "0.60.89"
+dependencies = [
+ "getrandom 0.2.17",
+ "hex",
+ "hmac 0.12.1",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "agentmux-mcp"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "agentmux-common",
  "anyhow",
@@ -286,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-procstats"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "agentmux-common",
  "libc",
@@ -295,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-remote"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -305,10 +316,11 @@ dependencies = [
 
 [[package]]
 name = "agentmux-srv"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "agentmux-common",
  "agentmux-lan-firewall",
+ "agentmux-local-proof",
  "agentmux-procstats",
  "agentmux-remote",
  "agentmux-srv-core",
@@ -369,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-srv-core"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -471,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-tmux-testkit"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
  "portable-pty",
  "tempfile",
@@ -479,13 +491,16 @@ dependencies = [
 
 [[package]]
 name = "agentmux-tray"
-version = "0.60.88"
+version = "0.60.89"
 dependencies = [
+ "agentmux-local-proof",
  "ksni",
  "muda",
  "png 0.18.1",
+ "serde_json",
  "tray-icon",
  "windows-sys 0.59.0",
+ "x11rb",
 ]
 
 [[package]]

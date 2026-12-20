@@ -15,4 +15,3 @@ use crate::server::AppState;
 pub(crate) async fn test_route_runner(state: &AppState, call: &RouteCall<'_>) -> Verdict {
     judge(&ask_route(state, call, TEST_PROMPT.to_string()).await.map(|answer| Called { answer, tool_calls: 0 }))
 }
-

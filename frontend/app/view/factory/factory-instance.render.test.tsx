@@ -20,7 +20,7 @@ import type { FactoryGate, FactoryNode } from "./factory-graph";
 afterEach(() => cleanup());
 
 function gate(id: string, count: number | null, stored: Partial<FactoryGate> = {}): FactoryGate {
-    return { id, afterNodeId: "specd", count, tracked: count !== null, label: "", who: "", needs: "", resetsOn: "", ...stored } as FactoryGate;
+    return { id, afterNodeId: "specd", count, tracked: count !== null, marked: false, failing: 0, recent: [], label: null, who: "", needs: "", resetsOn: "", ...stored };
 }
 
 function node(sources: string[], medianTokens: number): FactoryNode {
@@ -73,6 +73,62 @@ describe("the gate detail panel", () => {
     it("names the following stage its button opens", () => {
         const { view } = mount({ gate: gate("spec-approval", 2), node: null });
         expect(view.container.textContent).toContain("Open Waiting in Kanban");
+    });
+});
+
+describe("a marked gate's detail", () => {
+    const marked = (recent: FactoryGate["recent"], failing = 0): FactoryGate => ({
+        id: "operator-word",
+        afterNodeId: "merged",
+        count: 2,
+        tracked: true,
+        marked: true,
+        failing,
+        recent,
+        label: null,
+        who: "",
+        needs: "",
+        resetsOn: "",
+    });
+
+    it("lists who marked what and how long ago, and the person's words only as the quote the machine heard", () => {
+        const { view } = mount({
+            gate: marked([
+                { task: "#12", state: "passed", effect: "passed", by: "agent-a", at: 0, quote: { person: "the-person", text: "go ahead", at: 1 } },
+            ]),
+            node: null,
+        });
+        const text = view.container.textContent ?? "";
+        expect(text).toContain("Recent marks");
+        expect(text).toContain("#12");
+        expect(text).toContain("agent-a");
+        expect(view.container.querySelector(".factory-mark__quote")?.textContent).toContain("go ahead");
+        expect(view.container.querySelector(".factory-mark--passed")).not.toBeNull();
+    });
+
+    it("draws a mark that does not count outlined and says why, and shows no quote it was never given", () => {
+        const { view } = mount({
+            gate: marked([{ task: "#7", state: "passed", effect: "passed_unattested", by: "agent-b", at: 0 }]),
+            node: null,
+        });
+        expect(view.container.querySelector(".factory-mark--passed_unattested")).not.toBeNull();
+        expect(view.container.textContent).toContain("an agent says the person approved; no quote");
+        expect(view.container.querySelector(".factory-mark__quote")).toBeNull();
+    });
+
+    it("says how many fail, and shows no marks section for a gate nobody marked", () => {
+        const failing = mount({ gate: marked([{ task: "#3", state: "failed", effect: "failed", by: "agent-c", at: 0, note: "clipped" }], 1), node: null });
+        expect(failing.view.container.querySelector(".factory-gate__failing")?.textContent).toBe("1 failing");
+        expect(failing.view.container.textContent).toContain("clipped");
+        cleanup();
+        const none = mount({ gate: gate("checks", 2), node: null });
+        expect(none.view.container.querySelector(".factory-marks")).toBeNull();
+        expect(none.view.container.querySelector(".factory-gate__failing")).toBeNull();
+    });
+
+    it("names a gate the app has no words for by the graph's label and shows no rule line", () => {
+        const { view } = mount({ gate: { ...marked([]), id: "sources-checked", label: "Sources checked" }, node: null });
+        expect(view.container.querySelector(".factory-detail h3")?.textContent).toBe("Sources checked");
     });
 });
 
