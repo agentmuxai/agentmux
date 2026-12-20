@@ -7,18 +7,26 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const rpc = vi.hoisted(() => ({ HistoryLayerCommand: vi.fn(), SetConfigCommand: vi.fn() }));
+const rpc = vi.hoisted(() => ({
+    HistoryLayerCommand: vi.fn(),
+    SetConfigCommand: vi.fn(),
+    HistoryEntryLocationCommand: vi.fn(),
+}));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/view/agent/components/agent-definition-hooks", () => ({
     useAgentDefinitions: () => [
         () => [
-            { id: "b", name: "Birch", slug: "birch", is_seeded: 0 },
-            { id: "a", name: "Elm", slug: "elm", is_seeded: 0 },
-            { id: "t", name: "Template", slug: "template", is_seeded: 1 },
+            { id: "b", name: "Birch", slug: "birch", provider: "claude", is_seeded: 0 },
+            { id: "a", name: "Elm", slug: "elm", provider: "codex", is_seeded: 0 },
+            { id: "t", name: "Template", slug: "template", provider: "claude", is_seeded: 1 },
         ],
         () => false,
     ],
+}));
+const openHistory = vi.hoisted(() => vi.fn());
+vi.mock("@/app/view/agent/open-history-tab", () => ({
+    openOrFocusHistoryTab: (...args: unknown[]) => openHistory(...args),
 }));
 
 import { HistoryLayerManager } from "./history-layer-manager";
@@ -49,6 +57,8 @@ function reply(over: Record<string, unknown> = {}) {
 beforeEach(() => {
     rpc.HistoryLayerCommand.mockReset().mockResolvedValue(reply());
     rpc.SetConfigCommand.mockReset().mockResolvedValue(undefined);
+    rpc.HistoryEntryLocationCommand.mockReset().mockResolvedValue({ zone: "", at_byte: 321 });
+    openHistory.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => cleanup());
 
@@ -144,6 +154,43 @@ describe("Memory → History", () => {
         rpc.HistoryLayerCommand.mockRejectedValue(new Error("srv is away"));
         render(() => <HistoryLayerManager />);
         await screen.findByText(/Could not read the history/);
+    });
+
+    it("opens the entry's messages in the Agent History tab beside this pane", async () => {
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        const open = (await screen.findAllByRole("button", { name: "Open conversation" }))[0];
+        fireEvent.click(open);
+        await waitFor(() =>
+            expect(rpc.HistoryEntryLocationCommand).toHaveBeenCalledWith(
+                {},
+                { definition_id: "b", session_id: "abcdef1234567890", first_pos: 0, last_pos: 2 }
+            )
+        );
+        await waitFor(() =>
+            expect(openHistory).toHaveBeenCalledWith({
+                currentBlockId: "memory-pane-1",
+                agentId: "b",
+                provider: "claude",
+                agentName: "Birch",
+                at: expect.objectContaining({ at_byte: 321 }),
+            })
+        );
+        expect(openHistory.mock.calls[0][0].at.zone).toBeUndefined();
+    });
+
+    it("opens an entry from an archived conversation in its archive, and says when it cannot", async () => {
+        rpc.HistoryEntryLocationCommand.mockResolvedValue({ zone: "agent:b:archive:1700000000000", at_byte: 42 });
+        const first = render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        fireEvent.click((await screen.findAllByRole("button", { name: "Open conversation" }))[0]);
+        await waitFor(() =>
+            expect(openHistory).toHaveBeenCalledWith(expect.objectContaining({ at: expect.objectContaining({ at_byte: 42, zone: "agent:b:archive:1700000000000" }) }))
+        );
+        first.unmount();
+        rpc.HistoryEntryLocationCommand.mockRejectedValue(new Error("that message range is not in the agent's record"));
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        fireEvent.click((await screen.findAllByRole("button", { name: "Open conversation" }))[0]);
+        await screen.findByText(/Could not open the conversation/);
+        expect(openHistory).toHaveBeenCalledTimes(1);
     });
 
     it("reads again on Refresh", async () => {

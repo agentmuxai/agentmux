@@ -8055,6 +8055,7 @@
     "memory.history.allTopics": "All topics",
     "memory.history.passes": "Passes",
     "memory.history.link": "Messages {{range}} of conversation {{session}}",
+    "memory.history.openFailed": "Could not open the conversation: {{error}}",
     "memory.history.kind.decision": "Decision",
     "memory.history.kind.outcome": "Outcome",
     "memory.history.kind.openQuestion": "Open question",

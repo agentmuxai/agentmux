@@ -56,6 +56,24 @@ struct Run {
     end: i64,
 }
 
+/// A message read from a session, with where its line sits in the record.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LocatedMessage {
+    pub message: HistoryMessage,
+    /// The zone the line is in.
+    pub zone: String,
+    /// Byte offset just past the line, so a range ending here includes it.
+    pub end: u64,
+}
+
+/// Where a session's last message is in the record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MessageRange {
+    pub zone: String,
+    /// Byte offset just past the last message's line.
+    pub end: u64,
+}
+
 /// How far a zone has been read, and what was found.
 #[derive(Debug, Default, Clone)]
 struct ZoneScan {
@@ -206,6 +224,45 @@ impl AgentRecords {
     /// A session's messages, from the record, with the receive time of each
     /// line; and how many of its records couldn't be read.
     pub(crate) fn read(&self, session: &RecordSession) -> Result<(Vec<HistoryMessage>, u32), HistoryError> {
+        self.read_located(session).map(|(messages, skipped)| {
+            (messages.into_iter().map(|m| m.message).collect(), skipped)
+        })
+    }
+
+    /// Where message positions `first_pos..=last_pos` of the session `session_id` end in the record:
+    /// the zone holding the last message and the byte just past its line, which is what the Agent
+    /// History view opens up to. The positions are indexes in the same message list [`Self::read`]
+    /// returns, so a tool result or an unreadable record line never shifts them.
+    /// `None` for an unknown session, a reversed range, or either position past the session's
+    /// last message.
+    pub(crate) fn locate_messages(
+        &self,
+        uid: &str,
+        session_id: &str,
+        first_pos: u32,
+        last_pos: u32,
+    ) -> Result<Option<MessageRange>, HistoryError> {
+        if last_pos < first_pos {
+            return Ok(None);
+        }
+        let (sessions, _) = self.sessions_of(uid);
+        let Some(session) = sessions.iter().find(|s| s.session_id == session_id) else {
+            return Ok(None);
+        };
+        // The same list, in the same order, that gave the entry its positions.
+        let (messages, _) = self.read_located(session)?;
+        let (Some(_), Some(last)) = (messages.get(first_pos as usize), messages.get(last_pos as usize)) else {
+            return Ok(None);
+        };
+        Ok(Some(MessageRange {
+            zone: last.zone.clone(),
+            end: last.end,
+        }))
+    }
+
+    /// Every message of a session in record order, with its line's byte range.
+    /// Message positions are indexes in this list, the same ones `read` returns.
+    fn read_located(&self, session: &RecordSession) -> Result<(Vec<LocatedMessage>, u32), HistoryError> {
         let Some(store) = self.store() else {
             return Err(HistoryError::Other("AgentMux's transcript store isn't available".into()));
         };
@@ -214,7 +271,7 @@ impl AgentRecords {
         let mut skipped = 0u32;
         for (zone, start, end) in &session.ranges {
             let mut offsets: Vec<u64> = Vec::new();
-            let mut zone_messages: Vec<HistoryMessage> = Vec::new();
+            let mut zone_messages: Vec<LocatedMessage> = Vec::new();
             let owner = crate::backend::transcript::origin_sig::owner_of_zone(zone);
             for_each_line(store, zone, *start, *end, |line, offset| {
                 if line.iter().all(u8::is_ascii_whitespace) || is_stream_event(line) {
@@ -233,13 +290,17 @@ impl AgentRecords {
                 if let Some(mut message) = super::claude_adapter::message_from_entry(&entry, 0) {
                     message.origin = verified_origin(&entry);
                     offsets.push(offset as u64);
-                    zone_messages.push(message);
+                    zone_messages.push(LocatedMessage {
+                        message,
+                        zone: zone.clone(),
+                        end: (offset + line.len() as i64 + 1).max(0) as u64,
+                    });
                 }
             })
             .map_err(|e| HistoryError::Other(format!("agent record {zone}: {e}")))?;
             if let Some(stamps) = line_stamps(store, zone, &offsets) {
-                for (message, ms) in zone_messages.iter_mut().zip(stamps) {
-                    message.timestamp = ms;
+                for (located, ms) in zone_messages.iter_mut().zip(stamps) {
+                    located.message.timestamp = ms;
                 }
             }
             messages.extend(zone_messages);
@@ -655,6 +716,73 @@ mod tests {
         let (messages, skipped) = records.read(&sessions[0]).unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(skipped, 1);
+    }
+
+    #[test]
+    fn a_range_of_message_positions_locates_the_byte_past_its_last_line() {
+        let fs = store();
+        let line = |text: &str, kind: &str| {
+            format!(r#"{{"type":"user","message":{{"role":"user","content":"{text}"}},"amx":{{"v":1,"origin":{{"kind":"{kind}"}}}}}}"#)
+        };
+        let signed = |text: &str| {
+            String::from_utf8(crate::backend::transcript::origin_sig::sign_line(UID, line(text, "user").as_bytes(), 1)).unwrap()
+        };
+        let tool_only = format!(r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"tool_use","name":"Bash","input":{{"command":"ls"}}}}]}},"session_id":"s1"}}"#);
+        let tool_result = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"output"}]}}"#.to_string();
+        let lines = vec![
+            init("s1", "/w"),
+            signed("person"),
+            assistant("s1", "answer"),
+            tool_only,
+            typed("unsigned"),
+            tool_result,
+            assistant("s1", "last answer"),
+        ];
+        append(&fs, &zone(), &lines);
+        let records = AgentRecords::new(Some(fs));
+        let starts: Vec<u64> = {
+            let mut at = 0u64;
+            lines
+                .iter()
+                .map(|l| {
+                    let here = at;
+                    at += l.len() as u64 + 1;
+                    here
+                })
+                .collect()
+        };
+
+        let whole = records.locate_messages(UID, "s1", 0, 4).unwrap().unwrap();
+        assert_eq!((whole.zone.as_str(), whole.end), (zone().as_str(), starts[6] + lines[6].len() as u64 + 1));
+        let at_the_tool_call = records.locate_messages(UID, "s1", 2, 2).unwrap().unwrap();
+        assert_eq!(at_the_tool_call.end, starts[3] + lines[3].len() as u64 + 1);
+        assert_eq!(records.locate_messages(UID, "s1", 5, 5).unwrap().is_none(), true, "past the last message");
+        assert!(records.locate_messages(UID, "s1", 4, 3).unwrap().is_none(), "a reversed range");
+        assert!(records.locate_messages(UID, "nope", 0, 0).unwrap().is_none(), "an unknown session");
+    }
+
+    #[test]
+    fn a_range_names_the_zone_its_last_message_is_in_when_a_session_spans_an_archive() {
+        let fs = store();
+        let archive = format!("agent:{UID}:archive:1790000000000");
+        append(&fs, &archive, &[init("s1", "/w"), assistant("s1", "archived answer")]);
+        append(&fs, &zone(), &[assistant("s1", "current answer")]);
+        let records = AgentRecords::new(Some(fs.clone()));
+        let (sessions, _) = records.sessions_of(UID);
+        let session = sessions.iter().find(|s| s.session_id == "s1").unwrap();
+        assert_eq!(session.ranges.len(), 2);
+
+        let both = records.locate_messages(UID, "s1", 0, 1).unwrap().unwrap();
+        assert_eq!(
+            both,
+            MessageRange { zone: zone(), end: fs.stat(&zone(), OUTPUT_FILE).unwrap().unwrap().size as u64 },
+            "the last message is in the current conversation"
+        );
+        let archived = records.locate_messages(UID, "s1", 0, 0).unwrap().unwrap();
+        assert_eq!(
+            archived,
+            MessageRange { zone: archive.clone(), end: fs.stat(&archive, OUTPUT_FILE).unwrap().unwrap().size as u64 }
+        );
     }
 
     #[test]

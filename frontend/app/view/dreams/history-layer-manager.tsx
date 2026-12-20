@@ -14,6 +14,8 @@ import { formatLocale, t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { useAgentDefinitions } from "@/app/view/agent/components/agent-definition-hooks";
+import { makeHistoryAt } from "@/app/view/agent/history/history-start-at";
+import { openOrFocusHistoryTab } from "@/app/view/agent/open-history-tab";
 import { countText } from "./dream-metrics-model";
 import { errorText } from "./dreams-model";
 import { blockerOf, entriesOf, kindLabelKey, parseLayer, rangeText, topicName, type HistoryAnswer, type HistoryEntry, type HistoryPass } from "./history-layer-model";
@@ -27,8 +29,41 @@ const when = (ms: number): string => (ms > 0 ? new Date(ms).toLocaleString(forma
 /** The first characters of a session's id: enough to tell sessions apart in a line. */
 const shortSession = (id: string): string => id.slice(0, 8);
 
-function EntryLine(props: { entry: HistoryEntry; topic: string }): JSX.Element {
+function EntryLine(props: {
+    entry: HistoryEntry;
+    topic: string;
+    blockId: string;
+    agentId: string;
+    agentName: string;
+    provider?: string;
+}): JSX.Element {
     const e = () => props.entry;
+    const [opening, setOpening] = createSignal(false);
+    const [openFailed, setOpenFailed] = createSignal<string | null>(null);
+    const open = async () => {
+        if (!props.blockId) return;
+        setOpening(true);
+        setOpenFailed(null);
+        try {
+            const loc = await RpcApi.HistoryEntryLocationCommand(TabRpcClient, {
+                definition_id: props.agentId,
+                session_id: e().session_id,
+                first_pos: e().first_pos,
+                last_pos: e().last_pos,
+            });
+            await openOrFocusHistoryTab({
+                currentBlockId: props.blockId,
+                agentId: props.agentId,
+                provider: props.provider,
+                agentName: props.agentName,
+                at: makeHistoryAt({ at_byte: loc.at_byte, ...(loc.zone ? { zone: loc.zone } : {}) }),
+            });
+        } catch (err) {
+            setOpenFailed(errorText(err));
+        } finally {
+            setOpening(false);
+        }
+    };
     return (
         <li class="history-entry">
             <div class="history-entry-head">
@@ -41,6 +76,16 @@ function EntryLine(props: { entry: HistoryEntry; topic: string }): JSX.Element {
             <p class="history-entry-text">{e().text}</p>
             <blockquote class="history-quote">{e().quote}</blockquote>
             <span class="history-link">{t("memory.history.link", { range: rangeText(e()), session: shortSession(e().session_id) })}</span>
+            <Show when={props.blockId}>
+                <Button variant="link" density="compact" busy={opening()} onClick={() => void open()}>
+                    {t("history.agents.openConversation")}
+                </Button>
+            </Show>
+            <Show when={openFailed()}>
+                <span class="history-failed" role="status">
+                    {t("memory.history.openFailed", { error: openFailed() })}
+                </span>
+            </Show>
         </li>
     );
 }
@@ -103,7 +148,17 @@ function Ask(props: { answer: HistoryAnswer; failed: string | null; later: boole
 }
 
 /** What the layer holds: the topic index beside the entries, and the passes under them. */
-function Layer(props: { answer: HistoryAnswer; shown: HistoryEntry[]; topic: string | null; quiet: boolean; onTopic: (id: string | null) => void }): JSX.Element {
+function Layer(props: {
+    answer: HistoryAnswer;
+    shown: HistoryEntry[];
+    topic: string | null;
+    quiet: boolean;
+    blockId: string;
+    agentId: string;
+    agentName: string;
+    provider?: string;
+    onTopic: (id: string | null) => void;
+}): JSX.Element {
     const a = () => props.answer;
     return (
         <>
@@ -130,7 +185,18 @@ function Layer(props: { answer: HistoryAnswer; shown: HistoryEntry[]; topic: str
                         </For>
                     </ul>
                     <ul class="history-entries">
-                        <For each={props.shown}>{(e) => <EntryLine entry={e} topic={topicName(a(), e.topic_id)} />}</For>
+                        <For each={props.shown}>
+                            {(e) => (
+                                <EntryLine
+                                    entry={e}
+                                    topic={topicName(a(), e.topic_id)}
+                                    blockId={props.blockId}
+                                    agentId={props.agentId}
+                                    agentName={props.agentName}
+                                    provider={props.provider}
+                                />
+                            )}
+                        </For>
                     </ul>
                 </div>
             </Show>
@@ -165,7 +231,7 @@ function createHistoryLayerState() {
     const mine = createMemo(() =>
         agents()
             .filter((a) => a.is_seeded === 0)
-            .map((a) => ({ id: a.id, name: a.name || a.slug || a.id }))
+            .map((a) => ({ id: a.id, name: a.name || a.slug || a.id, provider: a.provider }))
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
     );
     const [agentId, setAgentId] = createSignal("");
@@ -236,7 +302,7 @@ function createHistoryLayerState() {
     };
 }
 
-export function HistoryLayerManager(props: { embedded?: boolean } = {}): JSX.Element {
+export function HistoryLayerManager(props: { embedded?: boolean; paneBlockId?: string } = {}): JSX.Element {
     const {
         mine,
         agentId,
@@ -257,6 +323,8 @@ export function HistoryLayerManager(props: { embedded?: boolean } = {}): JSX.Ele
         turnOnLessons,
         shown,
     } = createHistoryLayerState();
+
+    const selectedAgent = () => mine().find((a) => a.id === agentId());
 
     const controls = (embedded: boolean) => (
         <>
@@ -303,7 +371,19 @@ export function HistoryLayerManager(props: { embedded?: boolean } = {}): JSX.Ele
                 <EmptyState icon="comments">{t("memory.history.noAgents")}</EmptyState>
             </Show>
             <Show when={answer()}>
-                {(a) => <Layer answer={a()} shown={shown()} topic={topic()} quiet={!loading() && !error()} onTopic={setTopic} />}
+                {(a) => (
+                    <Layer
+                        answer={a()}
+                        shown={shown()}
+                        topic={topic()}
+                        quiet={!loading() && !error()}
+                        blockId={props.paneBlockId ?? ""}
+                        agentId={agentId()}
+                        agentName={selectedAgent()?.name ?? agentId()}
+                        provider={selectedAgent()?.provider}
+                        onTopic={setTopic}
+                    />
+                )}
             </Show>
         </>
     );

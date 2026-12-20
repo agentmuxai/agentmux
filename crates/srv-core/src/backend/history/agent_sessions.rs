@@ -33,4 +33,25 @@ impl HistoryService {
             .collect();
         crate::backend::rpc_types::HistoryAgentSessions { sessions, problems }
     }
+
+    /// Where a Memory → History entry's inclusive message range ends in the
+    /// record, as the Agent History view's position: the archive holding its
+    /// last message (empty for the current conversation) and the byte just
+    /// past it. `None` when the session or either position is not in the record.
+    pub fn entry_location(
+        &self,
+        uid: &str,
+        session_id: &str,
+        first_pos: u32,
+        last_pos: u32,
+    ) -> Result<Option<crate::backend::rpc_types::HistoryEntryLocation>, String> {
+        let found = self
+            .records
+            .locate_messages(uid, session_id, first_pos, last_pos)
+            .map_err(|e| format!("history.entry_location: {e}"))?;
+        Ok(found.map(|range| crate::backend::rpc_types::HistoryEntryLocation {
+            zone: if range.zone.ends_with(":current") { String::new() } else { range.zone },
+            at_byte: range.end,
+        }))
+    }
 }

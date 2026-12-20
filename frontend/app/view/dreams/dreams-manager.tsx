@@ -570,7 +570,7 @@ export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } 
                     mounted={groups.isMounted("history")}
                     onToggle={() => groups.toggle("history")}
                 >
-                    {() => <HistoryLayerManager embedded />}
+                    {() => <HistoryLayerManager embedded paneBlockId={props.pane?.blockId} />}
                 </DreamsGroup>
                 <DreamsGroup
                     id="metrics"

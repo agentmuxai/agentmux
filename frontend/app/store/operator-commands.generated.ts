@@ -287,6 +287,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "hidenamedagent",
     "history.agent_sessions",
     "history.agents",
+    "history.entry_location",
     "history.locate",
     "history.reclaim",
     "history.usage",

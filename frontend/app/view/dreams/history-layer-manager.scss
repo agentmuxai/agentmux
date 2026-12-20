@@ -141,6 +141,10 @@
     font-weight: 600;
 }
 
+.history-link {
+    margin-inline-end: var(--space-2);
+}
+
 .history-entry-when,
 .history-link,
 .history-pass-when,

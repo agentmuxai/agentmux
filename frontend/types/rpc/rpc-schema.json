@@ -5402,6 +5402,25 @@
     }
   },
   {
+    "command": "history.entry_location",
+    "request": "agentmux_srv_core::backend::rpc_types::history::HistoryEntryLocationReq",
+    "requestName": "HistoryEntryLocationReq",
+    "requestTs": {
+      "imports": [
+        "HistoryEntryLocationReq"
+      ],
+      "name": "HistoryEntryLocationReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::history::HistoryEntryLocation",
+    "responseName": "HistoryEntryLocation",
+    "responseTs": {
+      "imports": [
+        "HistoryEntryLocation"
+      ],
+      "name": "HistoryEntryLocation"
+    }
+  },
+  {
     "command": "history.locate",
     "request": "agentmux_srv_core::backend::rpc_types::history::HistoryLocateReq",
     "requestName": "HistoryLocateReq",

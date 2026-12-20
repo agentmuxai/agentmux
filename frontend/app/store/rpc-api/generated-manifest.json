@@ -1942,6 +1942,10 @@
             "method": "HistoryAgentSessionsCommand"
         },
         {
+            "command": "history.entry_location",
+            "method": "HistoryEntryLocationCommand"
+        },
+        {
             "command": "audit.query",
             "method": "AuditQueryCommand"
         },
