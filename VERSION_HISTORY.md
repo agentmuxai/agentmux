@@ -1,5 +1,156 @@
 # AgentMux Version History
 
+## 0.60.88 — 2026-12-19
+
+- Omarchy: an agent running Omarchy's own Claude Code, Codex or Grok starts through the account command Omarchy keeps and uses the login the person already has, with no config folder of AgentMux's
+- Connectors, Assistants shows the connector's own address, mcp.<zone>, to give an assistant
+- Vault: a linked entry now switches to its own Vault and clears the list filter and Expiring-soon narrowing before its row is shown and marked
+- Assistants: each row counts reads and changes per tool
+- Add local agy Vertex spend estimates and reservations
+- The status bar backend panel shows how long srv has been up, including on a browser host
+- The version panel hides Upgrade when AgentMux Cloud updates this server
+- Keep Vault approval cards alive when a waiting call times out
+- Exempt backslash-escaped PowerShell environment references from terminal secret warnings.
+- Keep web workspace activity alive during silent turns and commands
+- The Assistants section says when the brief changed and why it was not served.
+- Enforce agy Vertex monthly spend estimates
+- Add local Vertex billing guardrails in Settings
+- Terminal secrets warning quote scan follows the outer shell's quoting rules
+- Close a deleted agent's panes and drop its registration at once
+- CI: time-box Windows jobs at about twice their normal run and retry checkouts and git fetches
+- Account chip: Sign in again waits out the turn instead of restarting the agent mid-turn
+- Muse workspace .mcp.json rewrite now holds the directory write lock across read and rewrite
+- Persist agy Vertex spend ledger
+- Swarm row and Atlas show a provider-busy hold as Provider busy until its reset
+- An adopted Muse or Grok account keeps a template launch's other bindings
+- Spawn-gate account adoption now tells open panels the links and accounts changed
+- Muse: a refused session start no longer drops a newer model given while it was in flight
+- Clicking a waiting agent in the status bar shows its open pane, and opens the agent when that pane is gone
+- Muse: a model-refusal notice no longer claims a default fallback when the retry asks for the chosen model
+- Keep instance deletion unconditional when the local row is absent
+- Hide sign-in buttons on a channel belonging to another gateway; a gateway record written after start is picked up by the status
+- Signing out on a channel belonging to another gateway clears that gateway's sign-in too
+- Jekt sequence numbers survive upgrading a store that predates the per-message table
+- CI: restore broad checkout and fetch retry scope
+- CI: retry artifact uploads once and keep diagnostic upload failures non-fatal
+- fix(connectors): pluralize one read/change in the Assistants tally, share its activity read with the Activity panel, and read it again when the section is shown again or Refresh is pressed
+- Fix late Vault approval attribution
+- Browser refs: replacing a reference drops its old recovery query when the new node has none
+- Launcher upgrade hand-off: start the usable app before the failure dialog
+- Browser re-find: match against the snapshot-prepared tree so clickable elements can be re-found
+- Show a quiet workspace banner while running work holds the idle stop.
+- Remove unused Path import from cli_uninstall tests
+- Drop the unused ControlClient recorder field
+- Remove dead judge test hook and stray blank lines
+- Restore comments on launcher IPC dispatch
+- Decode legacy CF_TEXT clipboard data with the system ANSI code page
+- Remove unused imports and stale comments from the knip cleanup
+- Remove stale comment and extra blank lines from type-export cleanup
+- Remove dead frontend declarations left by value-export cleanup
+- Remove dead bundleSummary translation keys
+- Do not claim a frame retry missed when the retry was skipped
+- Make the palette destination coverage guard test real open commands
+- fix(keysvc): verify caller metadata belongs to its mapped image
+- LAN discovery module declarations each on their own line
+- Status bar: slotDropAt drops its unread waiting parameter; stale bell comments fixed
+- check-shared-paths header names the resolvers the gate actually matches
+- CI merge-queue spec: the queue also takes cef from the entry diff
+- srv logs when Windows refuses a process mitigation policy at startup
+- Memory list tool accepts a float limit like it accepts a float since
+- Prompt cards: remove the dead input.countdown class entry
+- a late Always on a Vault request saves the standing grant
+- Global dream passes no longer promote an existing personal or removed entry when an add names it
+- fix(assistants): refresh the cloud pause note and show it only while paused
+- fix(assistants): sentence-case the brief reason and end it with a period
+- Backend status tip and compact uptime are translated, and the tip derives the live duration at hover
+- Fix Pollination proposals list dropping waiting proposals behind newer non-lesson Global dreams
+- fix(jekt): record refusals with no reason, take only live outbox entries as room, give back conversation numbers of unmade messages, and correct the ordering doc
+- fix(swarm): offer Check now only for quota holds, not provider-busy holds
+- Remove stale channel-isolation comments and the deleted adoption ratchet exception
+- Muse sandbox store: a quiet poll's failed read no longer erases a known setup_required
+- Make the assistant mail refused-send test able to fail
+- Global Memory list limit caps non-system entries so system rows do not spend it
+- fix(sign-in): launch hand-chosen agy routes as chosen, count only whole shown addresses as page accounts, and adopt a sole login on its launch when its template has no links
+- fix(statusbar): label and open parked and no-pane agents from the agents panel
+- Notification history: a row srv keeps refusing is dropped after bounded attempts; dismissed flash errors are marked read
+- chore(statusbar): remove dead summary text exports and placeholder item
+- Durable go-to-agent surfaces srv's refusal; panel act() catches failures; pane-target watch tracks only pane ids
+- fix(launcher): say whether the previous app version was started in the failure dialog
+- Terminal secrets: a dollar form at the second dollar of $$ is not a placeholder
+- Sync loop: note a restore whenever records were taken back and the hold released, not only on a synced round
+- Allow host-signed external service calls.
+- Remove dead caller facts code and correct the mitigation policy comment.
+- Make Vault notices compare activity across the full entry history, preserve host-specific dismissals, surface storage errors, and reset legacy host dismissals that cannot identify a host.
+- a payment pass covers a test Pay only on the same page
+- Agents move: count the archive reserve and memory files in the dry-run history note
+- Make the Windows job respawn test deterministic by starting its child suspended
+- Backend uptime tip: use a monotonic clock for sample age and freeze while offline
+- Vertex spend is counted against the project the launch environment names (quota project, then cloud project), so an override bills where Google bills it
+- Fix Vault review section scoping and availability.
+- Clean up copied channel-import secrets on rollback
+- Fix Vault review follow-ups
+- a timed-out Vault ask leaves the card until it is answered
+- In-session search indexes the scalar values tool result panels display
+- Pollination prompt omits the give note when no targets fit and documents when offers are placed
+- Memory list tool ignores a negative limit instead of asking for zero entries
+- CI: retry checkout in the CLI hook contract workflow and detect four-space job indentation
+- Supervisor: give back a judge admission when the call never runs
+- Check-shared-paths header lists the resolvers, scope field and host coordination check it enforces
+- Notifications attention click discards its delayed fallback after a newer selection
+- Supervisor: let a stuck turn be assessed again after a superseded look
+- Remove unused Memory section tooltip strings
+- Remove review-history narration from the cross-window drag Escape comment
+- Supervisor: recover a stuck turn cancelled before it answered
+- Assistants Activity re-reads stale shared activity and follows Refresh while open
+- A Vertex prompt that cannot be sent is queued for the next flush and reported as queued instead of sent, and a provider-busy refusal releases its spend reservation
+- Test migration of legacy Vault notice dismissals.
+- Attention clicks: a newer click wins over an older one's metadata load
+- The Vertex settings panel labels the connected account as the service account it authenticates as, not the billing owner
+- A late Always checks the Vault entry revision on every grant
+- Terminal secrets scan: comments state the dollar-pair rule without claiming one meaning for $$ across shells
+- Terminal secrets scan: the $$ skip accounts for dollar-run parity and escaping
+- Refuse personal MuxBus sign-in in Web workspaces
+- Apply staged Headless updates automatically after a delay
+- Write the Vertex monthly cap and confirmation reset in one settings update
+- Preserve Vault burst context at the notice window boundary.
+- docs(release skill): upgrade test after publish and a release-failed checklist
+- Memory list returns metadata only and accepts query/changed_since filters
+- Preview wheel skids start at preview edges without dead spots.
+- Tasks: a holder whose lease expired can complete, submit or re-claim its own task
+- Trust the rotated skills catalog signing key
+- A seat lead or the super seat can search a stopped agent's history
+- Signing out says it also ends the sign-in of any other window of the channel, including one still running on the gateway this channel's sign-in belongs to
+- Record each search of another agent's history in the Audit trail
+- A retired or deleted agent pauses its scheduled jobs with a reason, and leaders or retired agents jobs can be managed
+- Preview wheel skid re-arms on a new notched gesture after the gesture-end gap
+- style: drop an extra blank line in the titlebar context menu
+- LAN: when a lookup for an agent misses, the last-known address of the host that listed it is probed directly (at most once a minute per host), so a peer that stopped announcing is found again if it is still running; a peer is logged once when it goes stale.
+- Web workspaces: tests for the sign-in refusal, and one plain sentence where GitHub needs an AgentMux Cloud sign-in
+- Drone transform: avoid copying the whole item for each path lookup
+- Drone Notify block: output says the notification was requested, not that it was shown
+- Factory flow step 1: a counted stage strip on the Kanban, from a new kanban.stage-counts endpoint that counts without reading the whole board
+- Floating pane workspace: update the stale resize-cursor comment
+- Status bar history popover: merge the duplicate i18n import
+- Browser API act.rs: remove a stray blank line
+- LAN: a directed probe that finds a peer which restarted on a different port now counts as found, so the lookup that triggered the probe retries against the peer's new endpoint instead of reporting a miss.
+- Factory flow step 2: a Factory pane with the live stage graph, gates and counted strip; clicking a stage opens the Kanban showing only it
+- Setup names the AgentMux that still runs from the install folder and stops with nothing changed, instead of failing with access denied
+- Hermes Agent can run on the Bedrock route, on the models that answer Chat Completions (Amazon Ergo and DeepSeek V3.2)
+- style(keysvc): apply rustfmt to the keysvc crate (formatting only)
+- Memory History: long entry lines wrap at 200% zoom and the entry pill is not cut in narrow panes
+- Remove the dead browser navigation question kind, its host push and banner
+- Browser hand-off: the agent is told how Done was pressed (seconds since the card, whether the page changed)
+- My Agents Switch to existing: show and focus the pane, reopen parked, report a missing pane beside Open here
+- Let the person undo a History pass from its pass row
+- Linux: focus_window activates the target window with the click timestamp and xdg activation
+- Factory flow step 3: per-block run status on the Drone canvas (running, waiting, waiting on a person, needs attention, loop pass), and a Factory stage linked to the Drone that automates it where the graph names one
+- My Agents: report when a parked agent's window could not be brought to the front when reopening it
+- Factory pane: gate detail follows the selected gate, gate button names the stage it opens, multi-source stage median marked approximate
+- Drone: a terminated run's persisted statuses reconcile only while it is still the active run
+- Factory pane: narrow panes stack the detail panel below the graph instead of cutting off
+- Installer tests: keep the real agentmux:// handler out of generated test installers
+- An edited Vault entry gets no grant and no success history line
+
 ## 0.60.87 — 2026-12-18
 
 - Show when AgentMux runs without the shared folder and name its holder
