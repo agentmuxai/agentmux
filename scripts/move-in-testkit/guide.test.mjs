@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { classifyCard, decideCardAnswer, GuideActor } from "./lib/guide-actor.mjs";
+import { CdpGuideUi } from "./lib/guide-ui.mjs";
 import { classifyGuideText, createPersonaResponder, scriptedReply, buildPersonaPrompt } from "./lib/persona-model.mjs";
 import { loadPersonaPolicy, loadPersonaText } from "./lib/persona.mjs";
 import { SetupError, agentmuxDataDir } from "./lib/profile.mjs";
@@ -423,6 +424,12 @@ describe("move-in-testkit guide actor beats", () => {
         expect(ui.reopened).toBe(true);
         expect(ui.sent.some((t) => /I'm back/.test(t))).toBe(true);
         expect(result.undo.secondNoop).toBe(true);
+    });
+
+    it("normalises runner platform names for guide shortcuts and the embedded panel UI", () => {
+        expect(new CdpGuideUi({}, { platform: "macos" }).platform).toBe("darwin");
+        expect(new CdpGuideUi({}, { platform: "windows" }).platform).toBe("win32");
+        expect(new CdpGuideUi({}, { platform: "linux" }).platform).toBe("linux");
     });
 
     it("propagates a fatal restart failure and treats only undone:false as a clean second undo no-op", async () => {

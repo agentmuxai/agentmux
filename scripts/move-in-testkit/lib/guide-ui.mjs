@@ -17,11 +17,12 @@ const SLEEP = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export class CdpGuideUi {
     constructor(driver, { platform = process.platform, guideName = "Nell", setupTimeoutMs = 30000, clock = () => Date.now() } = {}) {
         this.driver = driver;
-        this.platform = platform;
+        // Accept either the runner's names (windows/macos/linux) or Node's process.platform values.
+        this.platform = platform === "macos" ? "darwin" : platform === "windows" ? "win32" : platform;
         this.guideName = guideName;
         this.setupTimeoutMs = setupTimeoutMs;
         this.clock = clock;
-        this.panel = new PanelUi(driver, { platform });
+        this.panel = new PanelUi(driver, { platform: this.platform });
     }
 
     setDriver(driver) {
