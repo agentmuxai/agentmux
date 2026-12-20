@@ -30,7 +30,9 @@ begin
 end;
 
 // The processes that run from a file under the install folder, as `<process id>|<path>` lines; False when the question could not
-// be asked (setup then goes on as it did before).
+// be asked (setup then goes on as it did before). The file is written as UTF-8 (with the byte order mark Windows PowerShell adds and
+// Inno reads) because a path with a letter outside ASCII (a typographic apostrophe, an accented user name) would otherwise come
+// back as `?` and never match the install folder.
 function ListRunningPaths(var Lines: TArrayOfString): Boolean;
 var
   OutFile, PsDir, PsOut, Params: String;
@@ -44,7 +46,7 @@ begin
   PsOut := PsQuote(OutFile);
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference = ''Stop''; $d = ''' + PsDir +
     '''; $p = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { [string]$_.ProcessId + ''|'' + $_.ExecutablePath }); Set-Content -LiteralPath ''' +
-    PsOut + ''' -Value $p -Encoding ASCII"';
+    PsOut + ''' -Value $p -Encoding UTF8"';
   Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
   if not Started then
   begin
