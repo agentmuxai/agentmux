@@ -33,8 +33,8 @@ fn board(state: &AppState, slug: &str) -> crate::backend::storage::work_boards::
     state.work_store.work_board_resolve(Some(slug), now_ms()).unwrap()
 }
 
-#[test]
-fn a_patch_is_one_change_set_that_moves_the_stage_set_and_the_record() {
+#[tokio::test]
+async fn a_patch_is_one_change_set_that_moves_the_stage_set_and_the_record() {
     let state = test_state();
     let tess = Actor::agent("tess");
     let (slug, _) = make(&state, &tess, "software", "Ship it");
@@ -68,8 +68,8 @@ fn a_patch_is_one_change_set_that_moves_the_stage_set_and_the_record() {
     assert_eq!(stages::parse_stored(&after.stages).unwrap().stages.len(), 4);
 }
 
-#[test]
-fn a_change_with_a_stale_stage_revision_is_refused() {
+#[tokio::test]
+async fn a_change_with_a_stale_stage_revision_is_refused() {
     let state = test_state();
     let tess = Actor::agent("tess");
     let (slug, _) = make(&state, &tess, "blank", "Plain");
@@ -78,8 +78,8 @@ fn a_change_with_a_stale_stage_revision_is_refused() {
     assert_eq!(board(&state, &slug).name, "Plain");
 }
 
-#[test]
-fn undo_puts_the_previous_stage_set_back_and_a_later_change_goes_with_it() {
+#[tokio::test]
+async fn undo_puts_the_previous_stage_set_back_and_a_later_change_goes_with_it() {
     let state = test_state();
     let tess = Actor::agent("tess");
     let (slug, _) = make(&state, &tess, "blank", "Plain");
@@ -110,8 +110,8 @@ fn undo_puts_the_previous_stage_set_back_and_a_later_change_goes_with_it() {
     assert_eq!(led["changes"][2]["undoable"], true);
 }
 
-#[test]
-fn undoing_the_creation_restores_the_default_stages_and_archives_the_board() {
+#[tokio::test]
+async fn undoing_the_creation_restores_the_default_stages_and_archives_the_board() {
     let state = test_state();
     let tess = Actor::agent("tess");
     let (slug, created) = make(&state, &tess, "research", "Reports");
@@ -158,8 +158,8 @@ async fn an_undo_that_would_remove_a_used_agent_is_refused_with_the_safe_part() 
     assert_eq!(board(&state, &slug).name, "Plain");
 }
 
-#[test]
-fn retire_archives_the_board_and_undo_brings_it_back() {
+#[tokio::test]
+async fn retire_archives_the_board_and_undo_brings_it_back() {
     let state = test_state();
     let tess = Actor::agent("tess");
     let (slug, _) = make(&state, &tess, "support", "Help desk");
@@ -172,8 +172,8 @@ fn retire_archives_the_board_and_undo_brings_it_back() {
     assert!(!board(&state, &slug).archived);
 }
 
-#[test]
-fn an_exported_plan_makes_the_same_factory_again() {
+#[tokio::test]
+async fn an_exported_plan_makes_the_same_factory_again() {
     let state = test_state();
     let tess = Actor::agent("tess");
     let (slug, _) = make(&state, &tess, "software", "Original");
@@ -193,8 +193,8 @@ fn an_exported_plan_makes_the_same_factory_again() {
     assert_eq!(stages::parse_stored(&board(&state, &slug).stages).unwrap(), stages::parse_stored(&board(&state, &copy_slug).stages).unwrap());
 }
 
-#[test]
-fn an_ordinary_board_has_no_factory_to_change_retire_undo_or_export() {
+#[tokio::test]
+async fn an_ordinary_board_has_no_factory_to_change_retire_undo_or_export() {
     let state = test_state();
     let tess = Actor::agent("tess");
     for err in [
@@ -208,8 +208,8 @@ fn an_ordinary_board_has_no_factory_to_change_retire_undo_or_export() {
     let _ = BoardRequest::default();
 }
 
-#[test]
-fn an_agent_the_board_hides_from_it_cannot_change_the_factory() {
+#[tokio::test]
+async fn an_agent_the_board_hides_from_it_cannot_change_the_factory() {
     let state = test_state();
     let owner = Actor::agent("tess");
     let req = CreateRequest { template: Some("blank".into()), agents: Some(vec!["tess".into()]), staff: Some("none".into()), ..Default::default() };

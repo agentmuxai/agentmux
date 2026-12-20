@@ -21,8 +21,8 @@ fn boards(state: &crate::server::AppState) -> usize {
     state.work_store.work_boards_list(true, now_ms()).unwrap().len()
 }
 
-#[test]
-fn the_template_list_has_every_built_in_with_its_stages_and_staffing() {
+#[tokio::test]
+async fn the_template_list_has_every_built_in_with_its_stages_and_staffing() {
     let list = templates();
     let all = list["templates"].as_array().unwrap();
     let ids: Vec<&str> = all.iter().map(|t| t["id"].as_str().unwrap()).collect();
@@ -37,16 +37,16 @@ fn the_template_list_has_every_built_in_with_its_stages_and_staffing() {
     assert_eq!(legacy["preview"], true);
 }
 
-#[test]
-fn one_template_comes_back_whole_and_an_unknown_one_is_refused_by_name() {
+#[tokio::test]
+async fn one_template_comes_back_whole_and_an_unknown_one_is_refused_by_name() {
     let one = template("research").unwrap();
     assert_eq!(one["template"]["id"], "research");
     let err = template("nope").unwrap_err().text();
     assert!(err.contains("no template \"nope\"") && err.contains("software"), "{err}");
 }
 
-#[test]
-fn every_built_in_template_creates_a_board_with_its_stages_graph_and_seats() {
+#[tokio::test]
+async fn every_built_in_template_creates_a_board_with_its_stages_graph_and_seats() {
     let state = test_state();
     let tess = Actor::agent("tess");
     for id in builtin::ids() {
@@ -75,8 +75,8 @@ fn every_built_in_template_creates_a_board_with_its_stages_graph_and_seats() {
     }
 }
 
-#[test]
-fn a_broken_plan_is_refused_with_its_reasons_and_writes_nothing() {
+#[tokio::test]
+async fn a_broken_plan_is_refused_with_its_reasons_and_writes_nothing() {
     let state = test_state();
     let before = boards(&state);
     let mut plan = serde_json::to_value(builtin::get("software").unwrap()).unwrap();
@@ -91,8 +91,8 @@ fn a_broken_plan_is_refused_with_its_reasons_and_writes_nothing() {
     assert!(state.work_store.factory_records_list().unwrap().is_empty());
 }
 
-#[test]
-fn a_call_must_name_a_template_or_a_plan_and_not_both_and_staff_create_waits() {
+#[tokio::test]
+async fn a_call_must_name_a_template_or_a_plan_and_not_both_and_staff_create_waits() {
     let state = test_state();
     let tess = Actor::agent("tess");
     assert!(create(&state, &tess, CreateRequest::default()).unwrap_err().message.contains("template id"));
@@ -105,8 +105,8 @@ fn a_call_must_name_a_template_or_a_plan_and_not_both_and_staff_create_waits() {
     assert_eq!(state.work_store.factory_records_list().unwrap().len(), 0);
 }
 
-#[test]
-fn staff_none_suggests_no_seats_and_the_operator_is_recorded_as_the_operator() {
+#[tokio::test]
+async fn staff_none_suggests_no_seats_and_the_operator_is_recorded_as_the_operator() {
     let state = test_state();
     let req = CreateRequest { staff: Some("none".into()), ..by_template("software", "Mine") };
     let out = create(&state, &Actor::operator(), req).unwrap();
@@ -121,8 +121,8 @@ fn staff_none_suggests_no_seats_and_the_operator_is_recorded_as_the_operator() {
     assert_eq!(led["factory"]["template"], "software");
 }
 
-#[test]
-fn a_board_that_sees_only_some_agents_keeps_the_ledger_from_the_others() {
+#[tokio::test]
+async fn a_board_that_sees_only_some_agents_keeps_the_ledger_from_the_others() {
     let state = test_state();
     let req = CreateRequest { agents: Some(vec!["tess".into()]), ..by_template("blank", "Private") };
     let out = create(&state, &Actor::agent("tess"), req).unwrap();
@@ -132,8 +132,8 @@ fn a_board_that_sees_only_some_agents_keeps_the_ledger_from_the_others() {
     assert!(err.contains("no board named"), "{err}");
 }
 
-#[test]
-fn a_taken_slug_is_refused_before_a_second_record_is_written() {
+#[tokio::test]
+async fn a_taken_slug_is_refused_before_a_second_record_is_written() {
     let state = test_state();
     let tess = Actor::agent("tess");
     let first = CreateRequest { slug: Some("ops".into()), ..by_template("blank", "Ops") };
