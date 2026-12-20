@@ -727,9 +727,9 @@
 }
 
 .drone-node-label {
-    // The name under the emoji, wrapping at spaces (never mid-word); a long name takes more
-    // of the tile's height rather than running off it. The kind stays in the tooltip.
-    overflow-wrap: normal;
+    // The name under the emoji, wrapping at spaces and breaking a long unbroken word (an id or a path)
+    // inside the tile rather than running off it and covering neighbouring nodes. The kind stays in the tooltip.
+    overflow-wrap: anywhere;
     word-break: normal;
 }
 
