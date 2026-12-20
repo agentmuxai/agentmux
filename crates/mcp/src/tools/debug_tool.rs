@@ -30,7 +30,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 /// What srv is sent: the caller, and the arguments the actions take. Nothing in it says which window or pane to read: srv takes the caller's own.
 fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
-    for key in ["attach_id", "reason", "levels", "groups", "minutes"] {
+    for key in ["attach_id", "reason", "levels", "groups", "minutes", "windows"] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }
@@ -54,9 +54,9 @@ mod tests {
 
     #[test]
     fn the_caller_is_the_agent_and_only_the_known_arguments_go_to_srv() {
-        let args = json!({ "action": "observe", "attach_id": "a1", "groups": ["frames"], "agent_id": "someone-else", "block": "b9", "window": "w1", "minutes": 20, "reason": "task 5" });
+        let args = json!({ "action": "observe", "attach_id": "a1", "groups": ["frames"], "agent_id": "someone-else", "block": "b9", "window": "w1", "windows": "own", "minutes": 20, "reason": "task 5" });
         let body = body_of("agent-one", &args);
-        assert_eq!(body, json!({ "agent_id": "agent-one", "attach_id": "a1", "groups": ["frames"], "minutes": 20, "reason": "task 5" }));
+        assert_eq!(body, json!({ "agent_id": "agent-one", "attach_id": "a1", "groups": ["frames"], "windows": "own", "minutes": 20, "reason": "task 5" }));
     }
 
     #[tokio::test]
