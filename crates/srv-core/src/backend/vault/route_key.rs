@@ -62,6 +62,31 @@ pub fn for_route(store: &Store, label_prefix: &str, agent: &str, route: &str) ->
 /// credential store).
 pub fn for_use(store: &Store, label_prefix: &str, agent: &str, target: &str, used: &str) -> Result<RouteKey, String> {
     let row = entry_for(store, label_prefix)?;
+    open(store, row, agent, target, used)
+}
+
+/// The `api-key` entry a runner names by its whole label (case does not matter): any other kind of entry is refused, and
+/// the refusal names the label and the kind, never a value.
+pub fn named_entry(store: &Store, label: &str) -> Result<crate::backend::storage::vault::VaultRow, String> {
+    let row = store
+        .vault_list()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|r| r.label.eq_ignore_ascii_case(label.trim()))
+        .ok_or_else(|| format!("the Vault has no entry labelled \"{label}\""))?;
+    if row.kind != "api-key" {
+        return Err(format!("the Vault entry \"{label}\" is a {}, not an api-key", row.kind));
+    }
+    Ok(row)
+}
+
+/// The value of the entry a runner names (see `named_entry`), with the use recorded under `agent` as `used`.
+pub fn for_named(store: &Store, label: &str, agent: &str, target: &str, used: &str) -> Result<RouteKey, String> {
+    let row = named_entry(store, label)?;
+    open(store, row, agent, target, used)
+}
+
+fn open(store: &Store, row: crate::backend::storage::vault::VaultRow, agent: &str, target: &str, used: &str) -> Result<RouteKey, String> {
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
     let key = seal::key(false)?;
     let parts = seal::open(&key, &row.id, &row.sealed)?;
@@ -102,5 +127,22 @@ mod tests {
         assert!(!due("rk-agent", "openrouter", t + 1_000));
         assert!(due("rk-other", "openrouter", t + 1_000), "another agent has its own line");
         assert!(due("rk-agent", "openrouter", t + RECORD_EVERY_MS));
+    }
+
+    #[test]
+    fn a_named_entry_must_be_an_api_key() {
+        crate::backend::vault::seal::use_test_key();
+        let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
+        let note: crate::backend::vault::NewEntry = serde_json::from_value(serde_json::json!({ "kind": "note", "label": "Dream key", "parts": { "text": "not-a-key-value" } })).unwrap();
+        crate::backend::vault::create(&store, note).unwrap();
+        let why = for_named(&store, "dream key", "rk-named", "openrouter", USED).unwrap_err();
+        assert!(why.contains("is a note, not an api-key"), "{why}");
+        assert!(!why.contains("not-a-key-value"), "a refusal never carries a value: {why}");
+        assert!(for_named(&store, "nothing", "rk-named", "openrouter", USED).unwrap_err().contains("no entry labelled"));
+        let key: crate::backend::vault::NewEntry = serde_json::from_value(serde_json::json!({ "kind": "api-key", "label": "Dream key 2", "parts": { "value": "sk-named" } })).unwrap();
+        crate::backend::vault::create(&store, key).unwrap();
+        let got = for_named(&store, "dream KEY 2", "rk-named", "openrouter", "used by Dreams").unwrap();
+        assert_eq!((&**got.value, got.label.as_str()), ("sk-named", "Dream key 2"));
     }
 }

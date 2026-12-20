@@ -14,6 +14,9 @@ use axum::http::{header, HeaderMap};
 use serde_json::{json, Value};
 use std::time::Duration;
 
+/// The activity line of a use of a named Vault entry.
+const DREAMS_USED: &str = "sent to a model route by a runner";
+
 /// The longest one call may take, from sending it to the last byte of the answer.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -28,6 +31,9 @@ pub(crate) struct OneShot<'a> {
     pub max_tokens: u32,
     /// The agent (its id) whose daily cap applies and whose spend this is.
     pub agent: &'a str,
+    /// The label of the Vault `api-key` entry whose key the call is made with. `None`: the route's own key. An entry of
+    /// any other kind is refused, and the use is recorded in the entry's history under `agent`.
+    pub key_label: Option<&'a str>,
 }
 
 #[derive(Debug)]
@@ -58,7 +64,7 @@ pub(crate) async fn ask_once(state: &AppState, req: OneShot<'_>) -> Result<Answe
     if let Some(hit) = cap::reached(&state.mstore, &settings, &grant, agentmux_common::time::now_ms()) {
         return Err(cap::refusal_text(&hit));
     }
-    let key = key_of(state, route, req.agent).await?;
+    let key = key_of(state, route, req.agent, req.key_label).await?;
     let call = Call { route, model, region: bedrock::region(&settings), profile: bedrock::profile(&settings) };
     let message = call.send(&key, &req).await?;
     answer_from(&grant, &call, &message)
@@ -70,9 +76,14 @@ fn grant_for(state: &AppState, route: &catalog::Route, agent: &str) -> token::Gr
     token::Grant { agent: agent.to_string(), def_id, route: route.id.to_string(), account: String::new(), peer: None }
 }
 
-async fn key_of(state: &AppState, route: &'static catalog::Route, agent: &str) -> Result<zeroize::Zeroizing<String>, String> {
-    let (store, agent) = (state.identity_store.clone(), agent.to_string());
-    match tokio::task::spawn_blocking(move || crate::backend::vault::route_key::for_route(&store, route.key_label, &agent, route.id)).await {
+async fn key_of(state: &AppState, route: &'static catalog::Route, agent: &str, label: Option<&str>) -> Result<zeroize::Zeroizing<String>, String> {
+    use crate::backend::vault::route_key;
+    let (store, agent, label) = (state.identity_store.clone(), agent.to_string(), label.map(str::to_string));
+    let found = tokio::task::spawn_blocking(move || match label {
+        Some(label) => route_key::for_named(&store, &label, &agent, route.id, DREAMS_USED),
+        None => route_key::for_route(&store, route.key_label, &agent, route.id),
+    });
+    match found.await {
         Ok(Ok(key)) => Ok(key.value),
         Ok(Err(why)) => Err(format!("{} has no usable key: {why}", route.label)),
         Err(_) => Err("the key lookup failed".to_string()),

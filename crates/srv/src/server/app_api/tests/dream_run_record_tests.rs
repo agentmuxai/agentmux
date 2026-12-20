@@ -32,10 +32,23 @@ fn the_cli_proposer_is_the_claude_harness_on_the_agents_own_account_at_the_provi
 #[test]
 fn the_route_proposer_and_the_checker_are_models_on_the_private_cloud_route() {
     let p = proposer(&extra(&[]), Via::Bedrock, "anthropic.claude-haiku-5-5");
-    assert_eq!((p.role, p.kind, p.route, p.credential_kind, p.privacy_level), ("proposer", "route", "bedrock", "vault", "private"));
+    assert_eq!((p.role, p.kind, p.route.as_str(), p.credential_kind, p.privacy_level), ("proposer", "route", "bedrock", "vault", "private"));
     assert_eq!(p.maker, "anthropic");
     let c = checker(&extra(&[]), "openai.gpt-oss-120b-1:0");
-    assert_eq!((c.role, c.runner_id, c.maker.as_str()), ("checker", "bedrock-check", "openai"));
+    assert_eq!((c.role, c.runner_id.as_str(), c.maker.as_str()), ("checker", "bedrock-check", "openai"));
+}
+
+#[test]
+fn a_route_runner_on_any_route_keeps_the_route_the_entrys_label_and_the_routes_level_but_no_value() {
+    let (_dir, s) = store();
+    let model = crate::backend::model_gateway::catalog::route("openrouter").unwrap().default_model;
+    let runner = route_runner(&extra(&[]), &RouteRunner { role: role::PROPOSER, id: "or-free", route: "openrouter", model, key_label: Some("Dreams spare key") });
+    assert_eq!((runner.route.as_str(), runner.credential_kind, runner.privacy_level), ("openrouter", "vault", "limited"));
+    record(&s, "d1", 1, &runner, NOW, NOW + 10, &Ok(ModelAnswer { account_id: "openrouter".into(), ..answer(Some(0.0)) }));
+    let row = &s.dream_runs_of("d1").unwrap()[0];
+    assert_eq!((row.route.as_str(), row.vault_label.as_str(), row.runner_id.as_str(), row.account_stable_id.as_str()), ("openrouter", "Dreams spare key", "or-free", "openrouter"));
+    let own = route_runner(&extra(&[]), &RouteRunner { role: role::PROPOSER, id: "or-own", route: "openrouter", model, key_label: None });
+    assert!(own.vault_label.is_empty(), "the route's own key is named by no label");
 }
 
 #[test]

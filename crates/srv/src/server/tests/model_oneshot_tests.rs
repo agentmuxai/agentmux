@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use super::model_gateway_tests::{Seen, UPSTREAM_IN_USE};
 use crate::backend::model_gateway::{catalog, spend};
 use crate::backend::vault::{self, NewEntry};
+use crate::server::app_api::dream_run::{ask_route, RouteCall};
 use crate::server::model_oneshot::{ask_once, OneShot};
 use crate::server::tests::test_state;
 use crate::server::AppState;
@@ -55,7 +56,7 @@ fn state_with_key() -> AppState {
 }
 
 fn ask<'a>(model: &'a str, agent: &'a str) -> OneShot<'a> {
-    OneShot { route: "bedrock", model, system: "You check one change.", prompt: "Keep this line?", max_tokens: 500, agent }
+    OneShot { route: "bedrock", model, system: "You check one change.", prompt: "Keep this line?", max_tokens: 500, agent, key_label: None }
 }
 
 #[tokio::test]
@@ -109,4 +110,83 @@ async fn what_cannot_be_asked_or_is_refused_is_said_in_words() {
     let throttled = ask_once(&state, ask("anthropic.claude-haiku-5-5", "oneshot-refused")).await.unwrap_err();
     assert!(throttled.contains("throttled") && !throttled.contains(KEY), "{throttled}");
     assert_eq!(spend::today("oneshot-refused", agentmux_common::time::now_ms()).requests, 0);
+}
+
+const OTHER_KEY: &str = "named-test-key-1111";
+
+fn add(state: &AppState, kind: &str, label: &str, part: &str, value: &str) {
+    let entry: NewEntry = serde_json::from_value(json!({ "kind": kind, "label": label, "parts": { part: value } })).unwrap();
+    vault::create(&state.identity_store, entry).unwrap();
+}
+
+#[tokio::test]
+async fn a_named_vault_key_is_the_one_the_call_goes_up_with() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = state_with_key();
+    add(&state, "api-key", "Dreams spare key", "value", OTHER_KEY);
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone(), StatusCode::OK).await);
+
+    let asked = OneShot { key_label: Some("dreams spare KEY"), ..ask("anthropic.claude-haiku-5-5", "oneshot-named") };
+    let answer = ask_once(&state, asked).await.unwrap();
+
+    assert_eq!(answer.text, "Keep it.");
+    assert_eq!(seen.lock().unwrap().x_api_key.as_deref(), Some(OTHER_KEY), "the named entry, not the route's own key");
+    assert_eq!(spend::today("oneshot-named", agentmux_common::time::now_ms()).requests, 1, "the route's caps and spend still count it");
+}
+
+#[tokio::test]
+async fn an_entry_that_is_not_an_api_key_is_refused_and_nothing_is_sent() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = state_with_key();
+    add(&state, "note", "Dreams note", "text", "not-a-key-0000");
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone(), StatusCode::OK).await);
+
+    let wrong = ask_once(&state, OneShot { key_label: Some("Dreams note"), ..ask("anthropic.claude-haiku-5-5", "oneshot-wrong") }).await.unwrap_err();
+    let missing = ask_once(&state, OneShot { key_label: Some("No such entry"), ..ask("anthropic.claude-haiku-5-5", "oneshot-wrong") }).await.unwrap_err();
+
+    assert!(wrong.contains("is a note, not an api-key") && !wrong.contains("not-a-key-0000") && !wrong.contains(KEY), "{wrong}");
+    assert!(missing.contains("no entry labelled"), "{missing}");
+    assert!(seen.lock().unwrap().path.is_empty(), "no request was made on either refusal");
+}
+
+#[tokio::test]
+async fn a_route_other_than_bedrock_is_asked_with_its_own_key_as_a_bearer() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    crate::backend::vault::seal::use_test_key();
+    add(&state, "api-key", "OpenRouter API key", "value", OTHER_KEY);
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone(), StatusCode::OK).await);
+    let model = catalog::route("openrouter").unwrap().default_model;
+
+    let asked = OneShot { route: "openrouter", model, ..ask(model, "oneshot-openrouter") };
+    let answer = ask_once(&state, asked).await.unwrap();
+
+    assert_eq!(answer.text, "Keep it.");
+    let seen = seen.lock().unwrap();
+    assert_eq!((seen.path.as_str(), seen.authorization.as_deref()), ("/v1/messages", Some(&format!("Bearer {OTHER_KEY}")[..])));
+}
+
+#[tokio::test]
+async fn a_dream_runner_call_on_a_named_key_is_counted_to_the_agent_and_carries_no_value() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = state_with_key();
+    add(&state, "api-key", "Dreams spare key", "value", OTHER_KEY);
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone(), StatusCode::OK).await);
+    let call = RouteCall { route: "bedrock", model: "anthropic.claude-haiku-5-5", key_label: Some("Dreams spare key"), agent: "oneshot-dream" };
+
+    let answer = ask_route(&state, &call, "Notes to read".to_string()).await.unwrap();
+
+    assert_eq!((answer.account_id.as_str(), answer.input_tokens, answer.output_tokens), ("bedrock", 400, 100));
+    assert!(answer.cost_usd.is_some_and(|c| c > 0.0), "a route's price is known");
+    assert_eq!(seen.lock().unwrap().x_api_key.as_deref(), Some(OTHER_KEY));
+    assert_eq!(spend::today("oneshot-dream", agentmux_common::time::now_ms()).requests, 1);
+
+    let wrong = RouteCall { key_label: Some("No such entry"), agent: "oneshot-dream-2", ..call };
+    let failed = ask_route(&state, &wrong, "Notes to read".to_string()).await.unwrap_err();
+    assert!(failed.reason.contains("no entry labelled") && !failed.reason.contains(OTHER_KEY), "{}", failed.reason);
+    assert!(!failed.skip && failed.spent.is_none());
 }
