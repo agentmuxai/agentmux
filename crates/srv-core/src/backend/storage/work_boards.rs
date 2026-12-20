@@ -429,6 +429,22 @@ fn next_stages(board: &Board, edit: &BoardEdit) -> Result<(String, i64), BoardEr
     Ok((text, board.stages_rev + 1))
 }
 
+/// One board's size: how many of its tasks are not finished, and how many it holds in all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSize {
+    pub is_default: bool,
+    pub archived: bool,
+    pub open: i64,
+    pub total: i64,
+}
+
+/// The sizes of every board, and how many tasks are on no board yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSizes {
+    pub boards: Vec<BoardSize>,
+    pub unboarded: i64,
+}
+
 fn check_tier(tier: &str) -> Result<String, BoardError> {
     match tier.trim() {
         "" | "local" => Ok("local".into()),
@@ -463,6 +479,35 @@ impl Store {
             Ok(b)
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// The size of each board, as counts only and without changing anything (no pending delete is finished, no task is
+    /// numbered): default first, as `work_boards_list` orders them. Read by Debug attach's `state` group.
+    pub fn work_boards_sizes(&self) -> Result<BoardSizes, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = format!(
+            "SELECT b.is_default, b.archived,
+                    (SELECT COUNT(*) FROM db_work_cards c JOIN db_work_queue q ON q.id = c.work_id
+                      WHERE c.board_id = b.id AND q.state NOT IN ('{done}', '{cancelled}', '{failed}')),
+                    (SELECT COUNT(*) FROM db_work_cards c WHERE c.board_id = b.id)
+               FROM db_boards b
+              ORDER BY b.is_default DESC, b.created_at ASC, b.slug ASC",
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let boards = stmt
+            .query_map([], |r| Ok(BoardSize { is_default: r.get(0)?, archived: r.get(1)?, open: r.get(2)?, total: r.get(3)? }))?
+            .collect::<Result<Vec<_>, _>>()?;
+        // A task on no board: with no card, or with a card an older build wrote without a board (`board_id` empty or not a board).
+        let unboarded: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_work_queue q
+              WHERE NOT EXISTS (SELECT 1 FROM db_work_cards c JOIN db_boards b ON b.id = c.board_id WHERE c.work_id = q.id)",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(BoardSizes { boards, unboarded })
     }
 
     /// Tasks in `state` (all when empty) on the boards `board_ids`, newest-updated first.

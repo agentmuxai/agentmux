@@ -1,6 +1,6 @@
 # Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux
 
-**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740 and its follow-ups (all windows, per-command counters, the off switch, srv state sizes); profile (1b) is built; tasks per board, the typed chip event and the probe window (1c) remain.
+**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740 and its follow-ups (all windows, per-command counters, the off switch, srv state sizes); profile (1b) is built; the typed chip event and the probe window (1c) remain.
 **Date:** 2026-12-19. Repository: agentmux. Owner: the performance seat.
 **Related:** `SPEC_CEF_CDP_IN_PROCESS_AND_DEBUG_PORT_OPT_IN_2026_09_25.md` (the in-process CDP transport this builds on),
 `SPEC_AGENT_UI_AUTOMATION_CLICK_SCREENSHOT_2026_08_18.md` (pane scoping), `SPEC_PERFORMANCE_INSTRUMENTATION_AND_OPTIMIZATION.md`,
@@ -273,7 +273,7 @@ What PR #10740 ships, and where it differs from the sections above:
 - **Windows.** Observe reads every window of AgentMux's own (top-level windows and floaters, at most 8, never an approval window or a browser pane) and answers `windows: [{ window, own_pane_here, snapshot | error }]`, a window named by its place in the list; `windows: "own"` reads only the one that holds the agent's pane. The `page` group says which window is visible and focused.
 - **Chip.** `agentmux:debug-attach` in the status bar: who, the minutes left, one click to Stop. Each window reads the state every
   4 seconds while it is in view (a typed event would need generated bindings; it is the follow-up that removes the poll).
-- **Not in this slice.** Tasks per board and the page's store collections (10.4), the probe window, and the typed event that
+- **Not in this slice.** The page's store collections (10.4), the probe window, and the typed event that
   replaces the chip's poll. (Per-command counters: 10.2. The switch in Settings: `debug:attach:enabled` and `debug:attach:blocked`, which
   refuse and end attaches. The profile: 10.3.)
 
@@ -308,7 +308,11 @@ What PR #10740 ships, and where it differs from the sections above:
   operating system has given srv (resident and private bytes, threads, handles), what srv has allocated and not freed, and the count and
   estimated bytes of the structures that grow with use, largest first (the broker's kept events by name, the dock snapshots, the
   frame cache, the subagent events), with how long the census took. Counts and bytes of fixed, named structures; never content.
-- **Not yet:** tasks per board (a count query that does not load the tasks) and the page-side store collections by item count.
+- **Tasks per board** (`state.tasks`): for each board, by position with the default first (never the board's name), whether it is the default
+  and whether it is archived, how many tasks are not finished and how many it holds in all, and how many tasks are on no board yet. It is
+  one count query per board (`Store::work_boards_sizes`), which loads no task and, unlike the list the Kanban reads, changes nothing (it
+  finishes no pending delete and numbers no task).
+- **Not yet:** the page-side store collections by item count.
 
 ## 11. Questions for the operator
 

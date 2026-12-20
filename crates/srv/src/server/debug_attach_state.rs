@@ -17,10 +17,28 @@ const LISTED: usize = 15;
 
 /// One reading, on the blocking pool (the census walks each structure under its own lock; the answer says how long it took).
 pub(super) async fn sizes(state: &AppState) -> Value {
-    let (broker, dock) = (state.broker.clone(), state.dock_snapshots.clone());
-    match tokio::task::spawn_blocking(move || mem_census::collect(&broker, &dock)).await {
-        Ok(report) => shape(&report),
+    let (broker, dock, work) = (state.broker.clone(), state.dock_snapshots.clone(), state.work_store.clone());
+    match tokio::task::spawn_blocking(move || {
+        let mut out = shape(&mem_census::collect(&broker, &dock));
+        out["tasks"] = tasks_per_board(&work);
+        out
+    })
+    .await
+    {
+        Ok(out) => out,
         Err(_) => json!({ "available": false, "message": "the census did not finish" }),
+    }
+}
+
+/// The task counts of each board, by position (the default first): never a board's name or a task's words. One count query
+/// per board, with no task loaded.
+fn tasks_per_board(work: &crate::backend::storage::store::Store) -> Value {
+    match work.work_boards_sizes() {
+        Ok(s) => json!({
+            "boards": s.boards.iter().map(|b| json!({ "default": b.is_default, "archived": b.archived, "open": b.open, "total": b.total })).collect::<Vec<_>>(),
+            "unboarded": s.unboarded,
+        }),
+        Err(_) => json!({ "available": false }),
     }
 }
 
