@@ -238,19 +238,24 @@
 }
 
 .factory-template-option__name {
-    display: inline-flex;
+    // Block-level flex stretched to the row: an inline-flex name shrink-wraps to its widest
+    // unbreakable piece (the Preview pill), which at 168px/200% is wider than the row itself.
+    display: flex;
+    align-self: stretch;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
     font-weight: 600;
     min-width: 0;
+    max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
 }
 
-// The Preview pill is one line by design; in a pane too narrow for it whole, it yields instead of
-// widening the row past the list.
+// The Preview pill is one line by design; in a pane too narrow for it whole, it shrinks and clips
+// instead of widening the row past the list.
 .factory-template-option__name .ui-pill {
+    flex: 0 1 auto;
     min-width: 0;
 }
 
