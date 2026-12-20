@@ -677,6 +677,18 @@
     // applied. Empty: none.
     // "dreams:reviewfirst": [],
 
+    // Which agents the automatic Dreams (the nightly pass and the pass after a compaction) dream.
+    // Each group says which agents it includes and which it leaves out, by clauses that name
+    // agent ids, a provider, a model (a leading "!" means not), a seat word, native or
+    // container, a host, or a privacy level (private, trusted, limited), or all agents. An
+    // agent in more than one group goes to the group that names it most closely (ids, then any
+    // other clause, then all), and to the one listed first on a tie. Empty or unset: every
+    // agent dreams, as before. A dream you ask for yourself ignores the groups.
+    // "dreams:groups": [{ "id": "muse", "name": "Muse agents", "selector": { "include": [{ "provider": "muse" }], "exclude": [{ "ids": ["klon"] }] } }],
+
+    // Agents that never dream on their own, whatever the groups say. List an agent by its id.
+    // "dreams:never": [],
+
     // Let agents offer a note to the agent whose area it matches, and let that agent keep,
     // merge or decline it in its next Dreams pass. A kept note is written by AgentMux under a
     // line saying which agent reported it and that this agent has not checked it, and it is

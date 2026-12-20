@@ -239,6 +239,12 @@ pub(crate) fn queue_dream_scoped(
     if agent.is_seeded != 0 {
         return Err(format!("{L}: {} is a template, not an agent with a memory", agent.name));
     }
+    // A dream the person asked for is theirs to ask; the schedule's own triggers keep to the groups they set.
+    if trigger_kind != trigger::PERSON {
+        if let Some(why) = super::dream_scope::refusal(state, &agent) {
+            return Err(format!("{L}: {why}"));
+        }
+    }
     let open = state
         .id_store
         .dream_list(Some(memory_kind::PERSONAL), Some(&agent.id), None, 50)
