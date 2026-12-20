@@ -24,7 +24,7 @@ const ALLOWED_FIELDS = new Set([
     // ipc
     "ipc", "long_tasks", "long_tasks_last_5s", "interactions", "kind", "ipc_slowest_by_p95", "command", "p50_ms", "max_ms",
     // page
-    "page", "dom_nodes", "js_heap_used_bytes", "js_heap_total_bytes", "visible", "focused", "uptime_ms",
+    "page", "collections", "owners", "items", "largest_owner_items", "dom_nodes", "js_heap_used_bytes", "js_heap_total_bytes", "visible", "focused", "uptime_ms",
     // the fixed classes a count may be keyed by (frame causes, stall causes)
     "forced-layout", "ws-message", "frame-callback", "script", "render", "other-task", "late-frame", "other", "unknown",
     // the typing surfaces
