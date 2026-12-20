@@ -21,6 +21,7 @@ The shipped binaries include or link against, among others:
 - xterm.js — MIT
 - CodeMirror 6 — MIT
 - SolidJS — MIT
+- ELK layout engine (elkjs 0.12.2, unmodified) — EPL-2.0 option. Source: https://github.com/kieler/elkjs; full licence text in `THIRD_PARTY_NOTICES.txt`
 - unbash — ISC, Copyright (c) Lars Kappert (parses a Bash command so the agent pane can lay it out for reading)
 - [Font Awesome Free](https://fontawesome.com) 6.7.2 — icons CC BY 4.0, fonts
   SIL OFL 1.1, CSS MIT. Copyright Fonticons, Inc. Shipped as web fonts in

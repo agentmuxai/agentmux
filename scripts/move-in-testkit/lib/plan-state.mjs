@@ -33,24 +33,73 @@ export function readJsonFile(file) {
     }
 }
 
+/**
+ * Find the folder that holds `move-in/` under an AgentMux data root. Installed builds keep data under
+ * `channels/<ch>/versions/<v>/data/`; older/dev layouts keep it at the root. Searches the tree for the
+ * `move-in` folder (a `last.json` or a plan folder inside) and falls back to the root.
+ */
+export function findMoveInRoot(dataRoot) {
+    const root = path.resolve(dataRoot);
+    if (!fs.existsSync(root)) return root;
+    const isMoveInDir = (dir) => {
+        try {
+            if (!fs.statSync(dir).isDirectory()) return false;
+            if (fs.existsSync(path.join(dir, "last.json"))) return true;
+            return fs.readdirSync(dir, { withFileTypes: true }).some((e) => e.isDirectory());
+        } catch {
+            return false;
+        }
+    };
+    if (isMoveInDir(path.join(root, "move-in"))) return root;
+    let found = null;
+    const walk = (dir, depth) => {
+        if (found || depth < 0) return;
+        let entries;
+        try {
+            entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch {
+            return;
+        }
+        for (const entry of entries) {
+            if (!entry.isDirectory()) continue;
+            const full = path.join(dir, entry.name);
+            if (entry.name === "move-in" && isMoveInDir(full)) {
+                found = dir;
+                return;
+            }
+            if (["node_modules", "cef-cache", "cache", "snapshots", "backups", "logs", "shell"].includes(entry.name)) continue;
+            walk(full, depth - 1);
+        }
+    };
+    walk(root, 6);
+    return found ?? root;
+}
+
+export function planRootOf(dataDir) {
+    return findMoveInRoot(dataDir);
+}
+
 export function readLastPlanId(dataDir) {
-    const last = readJsonFile(path.join(path.resolve(dataDir), "move-in", "last.json"));
+    const root = findMoveInRoot(dataDir);
+    const last = readJsonFile(path.join(root, "move-in", "last.json"));
     return typeof last.value?.planId === "string" ? last.value.planId : null;
 }
 
 export function planDirOf(dataDir, planId) {
-    return path.join(path.resolve(dataDir), "move-in", planId);
+    return path.join(findMoveInRoot(dataDir), "move-in", planId);
 }
 
 /** Read a plan folder: every known JSON file plus ongoing state; secrets only when asked. */
 export function readPlanState(dataDir, { planId = null, includeSecrets = false } = {}) {
+    const root = findMoveInRoot(dataDir);
     const id = planId ?? readLastPlanId(dataDir);
     const state = {
         dataDir: path.resolve(dataDir),
+        planRoot: root,
         planId: id,
-        planDir: id ? planDirOf(dataDir, id) : null,
-        last: readJsonFile(path.join(path.resolve(dataDir), "move-in", "last.json")).value,
-        ongoing: readJsonFile(path.join(path.resolve(dataDir), "move-in", "ongoing.json")).value,
+        planDir: id ? path.join(root, "move-in", id) : null,
+        last: readJsonFile(path.join(root, "move-in", "last.json")).value,
+        ongoing: readJsonFile(path.join(root, "move-in", "ongoing.json")).value,
         files: {},
         errors: {},
     };

@@ -35,8 +35,8 @@ fn an_adapter_that_ignores_the_account_folder_or_skips_permissions_is_caught() {
 #[test]
 fn a_harness_with_no_verified_adapter_is_not_offered_and_says_why() {
     assert_eq!(adapter_for("claude").unwrap().harness, "claude");
-    let e = adapter_for("muse").err().unwrap();
-    assert!(e.contains("cannot be run without tools") && e.contains("muse"), "{e}");
+    let e = adapter_for("codex").err().unwrap();
+    assert!(e.contains("cannot be run without tools") && e.contains("codex"), "{e}");
     assert!(adapter_for("nothing-we-know").err().unwrap().contains("no Dreams adapter"));
 }
 

@@ -3,7 +3,7 @@
 #
 #   scripts/package-server.sh --os <linux|macos|windows> --arch <x64|arm64> --bin-dir <dir> --web-dir <dir> --out <dir> [--version X.Y.Z] [--app-dir <dir>]
 #
-# --bin-dir holds the four built programs (agentmux, agentmux-srv, agentmux-mcp, agentmux-bashwrap; .exe on Windows), e.g. target/release;
+# --bin-dir holds the five built programs (agentmux, agentmux-srv, agentmux-mcp, agentmux-bashwrap, agentmux-tray; .exe on Windows), e.g. target/release;
 # --app-dir (macOS only) is the signed "AgentMux Headless.app" the package carries beside bin/ (the app macOS's Local Network answer is kept for);
 # --web-dir is the web UI build (node scripts/build-web.mjs, dist/web). It writes
 #   <out>/agentmux-headless-<version>-<os>-<arch>.tar.gz (on Windows, x64 only: a .zip, scripts/zip-deterministic.mjs)
@@ -59,7 +59,7 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$TOP/bin" "$OUT"
 
-for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap; do
+for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap agentmux-tray; do
     [ -f "$BIN_DIR/$prog$EXE" ] || die "$BIN_DIR/$prog$EXE is not built"
     install -m 0755 "$BIN_DIR/$prog$EXE" "$STAGE/$TOP/bin/$prog$EXE"
 done

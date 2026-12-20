@@ -508,6 +508,16 @@ describe("AgentCard tags", () => {
         expect(onLaunch).toHaveBeenCalledTimes(1);
     });
 
+    it("a press on the empty part of the chip row still opens the card", () => {
+        const onLaunch = vi.fn();
+        const { container } = renderTags("opencode", { onLaunch });
+        const row = container.querySelector(".agent-card-tags") as HTMLElement;
+        fireEvent.click(row);
+        fireEvent.keyDown(row, { key: "Enter" });
+        fireEvent.keyDown(row, { key: " " });
+        expect(onLaunch).toHaveBeenCalledTimes(3);
+    });
+
     it("keeps the removed hand-rolled ribbon and badge classes gone", () => {
         const { container } = renderTags("opencode", { installed: false });
         expect(container.querySelector(".agent-card-install-ribbon")).toBeNull();

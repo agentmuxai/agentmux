@@ -31,7 +31,7 @@
  * docs/specs/SPEC_AMBIENT_SWARM_SUMMARY_HARDENING_2026_10_02.md section 5.4.
  */
 
-import { readSwarmSummary } from "./activitySummary";
+import { readSwarmSummary, TITLE_SHOWN_MAX_MS } from "./activitySummary";
 import { META_AWAITING_BROWSER, META_AWAITING_CONFIRM, rankAgentStatus, type AgentStatus } from "./agent-status";
 import { isUsableTitle } from "./ambient-title";
 import { META_TITLE_AT } from "./meta-keys";
@@ -213,9 +213,12 @@ export const FRESH_STATUS_MS = 60 * 60_000;
  * is not the agent's word, so it does not count here, and neither does an old line.
  */
 export function readPaneSummary(meta: Record<string, unknown> | undefined, now: number = Date.now()): string | null {
-    const title = readSwarmSummary(meta);
+    const title = readSwarmSummary(meta, now);
     const phrase = readLivePhrase(meta, now);
     if (!phrase || phrase.source !== "declared" || phrase.setAt === undefined) return title;
+    // No title to show (none yet, or one too old to trust): the agent's own line, up to a day old,
+    // is better than an empty row.
+    if (title === null && (phrase.ageMs ?? Infinity) <= TITLE_SHOWN_MAX_MS) return phrase.text;
     if ((phrase.ageMs ?? Infinity) > FRESH_STATUS_MS) return title;
     const titleAt = meta?.[META_TITLE_AT];
     const titleIsNewer = title !== null && typeof titleAt === "number" && titleAt >= phrase.setAt;

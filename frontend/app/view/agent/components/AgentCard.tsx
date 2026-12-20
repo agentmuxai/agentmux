@@ -241,8 +241,10 @@ function claimDefaultFocus(props: AgentCardProps, el: CardState["el"]): void {
 }
 
 // A press on a chip (to read its tooltip) is the chip's own, not the card's: it must not
-// open or close the creation panel.
-const onChip = (e: Event) => e.target instanceof Element && e.target.closest(".agent-card-tags") !== null;
+// open or close the creation panel. The chip row is stretched to the card, so the empty
+// part of that row is the card's, and a press there still opens it.
+const onChip = (e: Event) =>
+    e.target instanceof Element && e.target.closest(".agent-card-tags .ui-tag") !== null;
 
 function handleCardClick(s: CardState, e: MouseEvent) {
     const { props } = s;

@@ -71,7 +71,7 @@ for tarball in ${tarballs[@]+"${tarballs[@]}"}; do
         done
         [ "$ok" = yes ] || fail "$prog is not a notarized Developer ID program to Gatekeeper after five tries"
     done
-    [ "$found" -ge 4 ] || fail "$name has $found programs in bin/, not the four of a Headless package"
+    [ "$found" -ge 5 ] || fail "$name has $found programs in bin/, not the five of a Headless package"
     # The app that stands for AgentMux Headless in the Local Network list, when the package carries it: signed by our team with
     # its fixed identifier and the hardened runtime, stapled, and a notarized Developer ID app to Gatekeeper.
     for app in "$dir"/*/"AgentMux Headless.app"; do
