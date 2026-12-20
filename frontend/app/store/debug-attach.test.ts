@@ -1,5 +1,6 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
+// @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { minutesLeft, parseState } from "./debug-attach";
