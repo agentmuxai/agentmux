@@ -9060,6 +9060,7 @@
     "factory.offer.notNow": "Not now",
     "factory.offer.stopped": "No agent is running. Start one, then pick a type.",
     "factory.offer.start": "Start an agent",
+    "factory.offer.sendFailed": "That did not reach the agent. Try again.",
     "factory.closePicker": "Close the template picker",
     "factory.dismissCreatedNote": "Dismiss",
     "factory.ledger": "History",

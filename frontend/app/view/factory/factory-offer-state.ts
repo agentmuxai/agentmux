@@ -85,15 +85,15 @@ export async function persistFactoryOfferDismiss(): Promise<void> {
     setSettingPref("factory:offer", factoryOfferDismissRecord(release));
 }
 
-/** Sends the brief for `templateId` to the open agent pane. The id is the only variable. */
-export function sendFactoryOffer(blockId: string, templateId: string): void {
+/** Sends the brief for `templateId` to the open agent pane. The id is the only variable. Resolves when the pane has it. */
+export function sendFactoryOffer(blockId: string, templateId: string): Promise<void> {
     const message = factoryOfferBrief(templateId);
-    void RpcApi.AgentInputCommand(TabRpcClient, { blockid: blockId, message });
+    return Promise.resolve(RpcApi.AgentInputCommand(TabRpcClient, { blockid: blockId, message })).then(() => undefined);
 }
 
 /** Starts an agent pane through the existing new-pane flow. Does not mark the offer chosen. */
-export function startFactoryOfferAgent(): void {
-    void import("@/app/store/palette-open-pane").then(({ openPane }) => openPane({ meta: { view: "agent" } }, true));
+export function startFactoryOfferAgent(): Promise<unknown> {
+    return import("@/app/store/palette-open-pane").then(({ openPane }) => openPane({ meta: { view: "agent" } }, true));
 }
 
 /** Opens the factory docs page. */

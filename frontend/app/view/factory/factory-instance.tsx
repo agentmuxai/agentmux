@@ -363,13 +363,21 @@ function useFactoryNewMeta(ctx: PaneTabHostContext, setShowNew: (show: boolean) 
     });
 }
 
-/** Follows a one-shot `factory:setup` in the pane's meta (the palette's "Set up a factory"): clears it, then shows the types. */
-function useFactorySetupMeta(ctx: PaneTabHostContext, setShowSetup: (show: boolean) => void): void {
+/** Follows a one-shot `factory:setup` in the pane's meta (the palette's "Set up a factory"): clears it, then shows the types. A later board hides that list. */
+function useFactorySetupMeta(ctx: PaneTabHostContext, slug: () => string | null, setShowSetup: (show: boolean) => void): void {
     createEffect(() => {
         if (ctx.meta()?.["factory:setup"]) {
             void ctx.setMeta({ "factory:setup": null });
             setShowSetup(true);
         }
+    });
+    // The first board, filled in when the list arrives, is not a switch. The next one is.
+    let board = untrack(slug);
+    createEffect(() => {
+        const next = slug();
+        const prev = board;
+        board = next;
+        if (prev !== null && next !== prev) setShowSetup(false);
     });
 }
 
@@ -446,6 +454,7 @@ function useFactoryActions(deps: {
     setBoards: (boards: KanbanBoardInfo[]) => void;
     setSelected: (selected: Selection | null) => void;
     setShowNew: (show: boolean) => void;
+    setShowSetup: (show: boolean) => void;
     setCreatedNote: (note: string | null) => void;
     setLedger: (ledger: FactoryLedgerData | null) => void;
     setLedgerTick: (pick: (n: number) => number) => void;
@@ -474,6 +483,7 @@ function useFactoryActions(deps: {
     // one-line summary where the person can read it before the ledger section below explains more.
     const onFactoryCreated = (boardSlug: string, summary: string) => {
         deps.setShowNew(false);
+        deps.setShowSetup(false);
         setUndoError(null);
         deps.setLedger(null);
         deps.setCreatedNote(summary);
@@ -560,7 +570,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
 
     useFactoryBoardMeta(ctx, slug, setSlug, setSelected);
     useFactoryNewMeta(ctx, setShowNew);
-    useFactorySetupMeta(ctx, setShowSetup);
+    useFactorySetupMeta(ctx, slug, setShowSetup);
 
     const { stages, model, now, chain, needsNode, selectedNode, selectedGate, gateAfterNode } = useFactorySelection(boards, slug, counts, selected);
     const { openStageInKanban, onFactoryCreated, onUndoChange, undoError, switchBoard } = useFactoryActions({
@@ -570,6 +580,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setBoards,
         setSelected,
         setShowNew,
+        setShowSetup,
         setCreatedNote,
         setLedger,
         setLedgerTick,

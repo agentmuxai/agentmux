@@ -5,7 +5,7 @@
 // (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §5).
 // The card is inline. It is never a dialog. A pick reports only the template id.
 //
-// reactive-coverage: one-shot the open agent panes are read when the offer mounts; the next mount reads them again.
+// reactive-coverage: one-shot the open agent panes are read when the offer mounts, after Start, and when a type is picked.
 
 import { createSignal, onMount, Show } from "solid-js";
 
@@ -34,20 +34,24 @@ import "./factory-offer.scss";
 function useFactoryOfferAgent() {
     const [status, setStatus] = createSignal<"ready" | "stopped" | "unknown">("unknown");
     const [blockId, setBlockId] = createSignal<string | null>(null);
-    onMount(() => {
-        void Promise.resolve()
+    const refresh = (): Promise<{ status: "ready" | "stopped"; blockId: string | null }> =>
+        Promise.resolve()
             .then(() => RpcApi.AgentOpenPanesCommand(TabRpcClient, {}))
             .then((res) => {
                 const target = factoryOfferTarget(res.panes);
                 setBlockId(target.blockId);
                 setStatus(target.status);
+                return target;
             })
             .catch(() => {
                 setBlockId(null);
                 setStatus("stopped");
+                return { status: "stopped" as const, blockId: null };
             });
+    onMount(() => {
+        void refresh();
     });
-    return { status, blockId };
+    return { status, blockId, refresh };
 }
 
 /** The type list, shared by the one-time card and the always-reachable places. */
@@ -73,6 +77,7 @@ export function FactoryOfferCard(props: {
     onDismiss: () => void;
     onStart: () => void;
     onDocs: () => void;
+    sendError?: boolean;
 }) {
     return (
         <section class="factory-offer" data-agent={props.agent} data-mode={props.mode} aria-label={t("factory.offer.title")}>
@@ -81,6 +86,9 @@ export function FactoryOfferCard(props: {
                 <p class="factory-offer__line">{t("factory.offer.line")}</p>
             </Show>
             <FactoryOfferTypes templates={props.templates} failed={props.failed} onPick={props.onPick} />
+            <Show when={props.sendError}>
+                <p class="factory-offer__error" role="alert">{t("factory.offer.sendFailed")}</p>
+            </Show>
             <Show when={props.agent === "stopped"}>
                 <p class="factory-offer__stopped">{t("factory.offer.stopped")}</p>
                 <Button variant="link" onClick={() => props.onStart()}>
@@ -105,11 +113,18 @@ export function FactoryOfferCard(props: {
 export function FactoryOfferLive(props: { mode: "card" | "reach" }) {
     const { templates, failed } = useFactoryTemplates();
     const agent = useFactoryOfferAgent();
+    const [sendError, setSendError] = createSignal(false);
     const pick = (id: string) => {
-        const blockId = agent.blockId();
-        if (agent.status() !== "ready" || blockId === null) return;
-        chooseFactoryOffer();
-        sendFactoryOffer(blockId, id);
+        setSendError(false);
+        void agent.refresh().then((target) => {
+            if (target.status !== "ready" || target.blockId === null) return;
+            return sendFactoryOffer(target.blockId, id).then(
+                () => {
+                    if (props.mode === "card") chooseFactoryOffer();
+                },
+                () => setSendError(true),
+            );
+        });
     };
     return (
         <FactoryOfferCard
@@ -117,9 +132,15 @@ export function FactoryOfferLive(props: { mode: "card" | "reach" }) {
             templates={templates()}
             failed={failed()}
             agent={agent.status()}
+            sendError={sendError()}
             onPick={pick}
             onDismiss={() => void persistFactoryOfferDismiss()}
-            onStart={() => startFactoryOfferAgent()}
+            onStart={() => {
+                void startFactoryOfferAgent().then(
+                    () => agent.refresh(),
+                    () => undefined,
+                );
+            }}
             onDocs={() => void openFactoryOfferDocs()}
         />
     );

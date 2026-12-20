@@ -201,7 +201,7 @@ describe("the live offer", () => {
         const view = render(() => <FactoryOfferLive mode="card" />);
         await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
         clickNamed(view.container, ".factory-template-option", "Software");
-        expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen");
+        await vi.waitFor(() => expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen"));
         expect(h.input).toHaveBeenCalledTimes(1);
         expect(h.input.mock.calls[0][1]).toEqual({ blockid: "blk", message: factoryOfferBrief("software") });
         const message = String(h.input.mock.calls[0][1].message);
@@ -218,6 +218,50 @@ describe("the live offer", () => {
         expect(h.set).not.toHaveBeenCalled();
         clickNamed(view.container, "button", "Start an agent");
         await vi.waitFor(() => expect(h.openPane).toHaveBeenCalledWith({ meta: { view: "agent" } }, true));
+        expect(h.set).not.toHaveBeenCalled();
+    });
+
+    it("reads the panes again after Start, so a type can be sent once an agent is running", async () => {
+        let running = false;
+        h.templates.mockResolvedValue({ templates: [template("software", "Software")] });
+        h.panes.mockImplementation(() =>
+            Promise.resolve({
+                panes: running ? [{ block_id: "blk", agent_id: "lead", tab_id: "t", tab_name: "Lead", window_ids: [] }] : [],
+            }),
+        );
+        h.openPane.mockImplementation(() => {
+            running = true;
+            return Promise.resolve();
+        });
+        h.input.mockResolvedValue(undefined);
+        const view = render(() => <FactoryOfferLive mode="card" />);
+        await vi.waitFor(() => expect(view.container.textContent).toContain("No agent is running"));
+        clickNamed(view.container, "button", "Start an agent");
+        await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
+        clickNamed(view.container, ".factory-template-option", "Software");
+        await vi.waitFor(() => expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen"));
+        expect(h.input).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the card unseen when the brief does not arrive, and says so", async () => {
+        h.templates.mockResolvedValue({ templates: [template("software", "Software")] });
+        h.panes.mockResolvedValue({ panes: [{ block_id: "blk", agent_id: "lead", tab_id: "t", tab_name: "Lead", window_ids: [] }] });
+        h.input.mockRejectedValue(new Error("closed"));
+        const view = render(() => <FactoryOfferLive mode="card" />);
+        await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
+        clickNamed(view.container, ".factory-template-option", "Software");
+        await vi.waitFor(() => expect(view.container.textContent).toContain("That did not reach the agent. Try again."));
+        expect(h.set).not.toHaveBeenCalled();
+    });
+
+    it("sends from the always-reachable list without changing the one-time record", async () => {
+        h.templates.mockResolvedValue({ templates: [template("software", "Software")] });
+        h.panes.mockResolvedValue({ panes: [{ block_id: "blk", agent_id: "lead", tab_id: "t", tab_name: "Lead", window_ids: [] }] });
+        h.input.mockResolvedValue(undefined);
+        const view = render(() => <FactoryOfferLive mode="reach" />);
+        await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
+        clickNamed(view.container, ".factory-template-option", "Software");
+        await vi.waitFor(() => expect(h.input).toHaveBeenCalledTimes(1));
         expect(h.set).not.toHaveBeenCalled();
     });
 });
