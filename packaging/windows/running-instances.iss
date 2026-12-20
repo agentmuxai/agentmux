@@ -60,7 +60,9 @@ begin
   end;
   if not LoadStringsFromFile(OutFile, Lines) then
   begin
-    Log('running programs: could not look (no result file); going on');
+    // An empty result file (no program matched) has no lines to load; only a missing file is a failed look.
+    if not FileExists(OutFile) then
+      Log('running programs: could not look (no result file); going on');
     Exit;
   end;
   for I := 0 to GetArrayLength(Lines) - 1 do
