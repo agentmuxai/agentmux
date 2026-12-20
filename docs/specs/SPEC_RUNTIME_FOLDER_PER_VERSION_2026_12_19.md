@@ -124,7 +124,7 @@ bundle (CEF is inside the bundle), and on Linux a `.deb` or `.rpm` is replaced b
 file beside the old one; on both, deleting or replacing a file a process has open leaves that process its own copy. The version skew
 (a running old version loading a replaced file later) can happen there too, and the shared-framework-in-bundle layout means a running
 old version keeps the old bundle's inodes until it exits. **Recommendation: no layout change on macOS or Linux.** The build includes one
-real run on each (Clare on macOS, Maricon on Linux): an upgrade while a second instance runs an older version, reported as pass or fail
+real run on each (the macOS tester and the Linux tester): an upgrade while a second instance runs an older version, reported as pass or fail
 with what the old instance did, so this paragraph is checked and not assumed.
 
 ## 8. Migrating an install that has the flat layout
