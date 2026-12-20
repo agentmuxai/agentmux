@@ -737,7 +737,7 @@ pub(super) async fn handle_reactive_agents(
 ///
 /// Reachable with the broadcast `lan_key` (`lan_or_full_auth_middleware`), so
 /// its output is public to anyone on the local network. **Do not extend it**
-/// without the owner's decision.
+/// without the owner's decision. `instance_id` and `hostname` are allowed: discovery already publishes them.
 ///
 /// Built by [`crate::backend::lan::discovery::agent_names_body`], which lists
 /// the fields and the decision behind each.
@@ -747,7 +747,7 @@ pub(super) async fn handle_reactive_agent_names(
     let settings = state.config_watcher.get_full_config();
     let agents = state.reactive_handler.list_agents();
     let account_of_block = crate::identity::stable_account::stable_id_of_block(&state.mstore, &state.id_store, &state.identity_store);
-    Json(crate::backend::lan::discovery::agent_names_body(&state.mstore, &settings.settings, &agents, account_of_block))
+    Json(state.lan_discovery.agent_names_body(&state.mstore, &settings.settings, &agents, account_of_block))
 }
 
 #[derive(serde::Deserialize)]
