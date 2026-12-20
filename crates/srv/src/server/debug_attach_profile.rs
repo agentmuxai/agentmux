@@ -237,7 +237,12 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
             audit(state, l, Some(Ended::Regression));
         }
     }
-    let reduced = host(state, &block, "stop", window.as_deref()).await.map_err(|e| Refusal::new("profile_failed", format!("the window did not return the profile: {e}")))?;
+    let mut reduced = host(state, &block, "stop", window.as_deref()).await.map_err(|e| Refusal::new("profile_failed", format!("the window did not return the profile: {e}")))?;
+    // The fuller call tree goes to a file in the attach's own folder, and the answer names the path.
+    let raw_file = match reduced.as_object_mut().and_then(|o| o.remove("raw")) {
+        Some(tree) => super::raw::write(&lease.id, tree).await,
+        None => None,
+    };
     let why = match early {
         Some(Early::PersonTyping) => Some("the person started typing in this window"),
         Some(Early::Regression) => Some("the page got slower while it was profiled, so the profile stopped and the attach ended"),
@@ -253,7 +258,8 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
         "stopped_early": why,
         "detached": early == Some(Early::Regression),
         "profile": reduced,
-        "note": "self time per function, sampled every 1 ms in the window that holds your pane; compare with an observe taken before and after",
+        "raw_file": raw_file.map(|p| p.display().to_string()),
+        "note": "self time per function, sampled every 1 ms in the window that holds your pane; raw_file is the fuller call tree (names, self time and samples only, kept a day); compare with an observe taken before and after",
     }))
 }
 

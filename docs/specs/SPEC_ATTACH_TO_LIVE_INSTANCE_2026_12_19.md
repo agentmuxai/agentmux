@@ -310,7 +310,12 @@ What PR #10740 ships, and where it differs from the sections above:
   tenth of memory free, read the way the Dreams read it before they take a turn (`host_under_load`). A running profile looks each second and
   ends early, answering what it sampled with `stopped_early`, when the machine has stayed busy for 10 looks in a row. The attach stays: it
   is the machine, not the page, that was busy. The check before the start reads the processor over a quarter second of its own, never over the time since the last profile.
-- **Not yet:** the trace, the heap sampling profile, and the raw profile written to a file.
+- **Raw file.** Besides the top twenty, the host reduces the profile to its call tree, names only (`raw_tree` in `attach_profile.rs`): every node that
+  spent time itself (4,000 at most, the largest first) and the callers above them, each with its parent, function and file name, self time and
+  samples; no line, column, address or argument. srv writes it as `profile-<time>.json` in a folder named by the attach under the instance's data
+  folder (`debug-attach/`, `debug_attach_raw.rs`) and answers `raw_file`, the path, for a local agent to read; a folder not written for a day is
+  removed when the next profile is written, and a write that fails leaves `raw_file` null with the profile's answer complete.
+- **Not yet:** the trace and the heap sampling profile.
 
 ## 10.4 Instance state sizes as built
 
