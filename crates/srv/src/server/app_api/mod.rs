@@ -217,6 +217,7 @@ mod kanban_audit;
 mod kanban_tokens;
 mod kanban_rollup;
 mod kanban_counts;
+pub(crate) mod factory_gates;
 mod jobs;
 mod jobs_edit;
 pub(crate) mod connectivity;

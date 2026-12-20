@@ -6,7 +6,7 @@
 // several sources is one node summing them; a source no stage takes draws no node. Pure, with its tests.
 
 import type { KanbanStage } from "../kanban/kanban-stages";
-import type { KanbanFactoryGraph, KanbanStageCounts } from "../kanban/kanban-types";
+import type { KanbanFactoryGraph, KanbanGateMark, KanbanStageCounts } from "../kanban/kanban-types";
 
 /** The built-in graph, for an older srv that sends none: the same definition srv ships (§3). */
 export const DEFAULT_FACTORY_GRAPH: KanbanFactoryGraph = {
@@ -24,8 +24,8 @@ export const DEFAULT_FACTORY_GRAPH: KanbanFactoryGraph = {
         { id: "checks", after: "progress", tracked: true },
         { id: "review", after: "progress", tracked: true },
         { id: "merge-queue", after: "review", tracked: true },
-        { id: "look-check", after: "merged", tracked: false },
-        { id: "operator-word", after: "merged", tracked: false },
+        { id: "look-check", after: "merged", tracked: false, who: "agent", resets_on: "new_head", needs: "marks" },
+        { id: "operator-word", after: "merged", tracked: false, who: "person", resets_on: "none", needs: "marks" },
     ],
 };
 
@@ -47,9 +47,18 @@ export interface FactoryNode {
 export interface FactoryGate {
     id: string;
     afterNodeId: string;
+    /** Counted by the app, or marked by agents (a gate that needs marks is tracked once it has one). */
     tracked: boolean;
     /** How many wait at it, or null for a rule-only gate. */
     count: number | null;
+    /** Whether agents' marks make it tracked (not the app's own computation). */
+    marked: boolean;
+    /** Of `count`, the tasks whose mark says the gate failed. */
+    failing: number;
+    /** The newest marks, newest first (a marked gate only). */
+    recent: KanbanGateMark[];
+    /** The graph's own name for the gate, for one the app has no words for. */
+    label: string | null;
 }
 
 export interface FactoryModel {
@@ -100,7 +109,7 @@ export function factoryNodes(graph: KanbanFactoryGraph, counts: KanbanStageCount
 
 /** The gates `graph` draws over `nodes`, each after its node's group (after the next drawn node when its own is not drawn). */
 export function factoryGates(graph: KanbanFactoryGraph, counts: KanbanStageCounts | null, nodes: readonly FactoryNode[]): FactoryGate[] {
-    const waiting = new Map((counts?.gates ?? []).map((g) => [g.id, g.count]));
+    const live = new Map((counts?.gates ?? []).map((g) => [g.id, g]));
     const nodeOf = (source: string) => nodes.find((n) => n.sources.includes(source));
     const out: FactoryGate[] = [];
     for (const gate of graph.gates) {
@@ -110,7 +119,19 @@ export function factoryGates(graph: KanbanFactoryGraph, counts: KanbanStageCount
             node = nodes.find((n) => graph.nodes.findIndex((g) => g.stage === n.sources[0]) > at);
         }
         if (!node) continue;
-        out.push({ id: gate.id, afterNodeId: node.id, tracked: gate.tracked, count: gate.tracked ? (waiting.get(gate.id) ?? 0) : null });
+        const entry = live.get(gate.id);
+        const marked = entry?.source === "marked";
+        const tracked = gate.tracked || marked;
+        out.push({
+            id: gate.id,
+            afterNodeId: node.id,
+            tracked,
+            count: tracked ? (entry?.count ?? 0) : null,
+            marked,
+            failing: marked ? (entry?.failing ?? 0) : 0,
+            recent: marked ? (entry?.recent ?? []) : [],
+            label: gate.label ?? null,
+        });
     }
     return out;
 }

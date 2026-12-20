@@ -227,6 +227,8 @@ pub(crate) async fn send_back_task(
             record(state, &t.item.id, by.actor, by.kind, "sent_back", &m.from, &m.to, &by.body(reason));
         }
     }
+    // Sending a task back undoes its factory gate marks (the store does it): tell the watchers of a gate that was the last failure.
+    super::factory_gates::after_send_back_notes(state.work_store.clone(), t.item.id.clone());
     Ok(json!({ "ok": true }))
 }
 

@@ -22,9 +22,11 @@ use crate::backend::kanban::FINISHED_WINDOW_MS;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::*;
 use crate::backend::storage::work_board::BoardTask;
+use crate::backend::storage::work_boards::Board;
 use crate::backend::storage::work_queue::{work_state, WorkItem};
 use crate::server::app_api::kanban::holder_of;
 
+use super::factory_gates;
 use super::AppState;
 
 /// The stage sources, in flow order: the columns a board's stage set takes from.
@@ -202,16 +204,27 @@ fn graph_json() -> Value {
         flow("review", "merged"),
         flow("merged", "released"),
     ];
-    let gate = |id: &'static str, after: &'static str, tracked: bool| json!({ "id": id, "after": after, "tracked": tracked });
+    // A gate says who may mark it (`who`: `computed` by the app, `agent`, or `person`, which needs the person's own quoted
+    // words), whether a new pull request head undoes a mark (`resets_on`) and whether it needs a `passed` mark (`needs`)
+    // (the Factory MuxAPI spec 2.3). A gate that needs marks stays "rule only" until
+    // its first mark, then is tracked.
+    let gate = |id: &'static str, label: &'static str, after: &'static str, tracked: bool, who: &'static str, resets_on: &'static str, needs: &'static str| {
+        json!({ "id": id, "label": label, "after": after, "tracked": tracked, "who": who, "resets_on": resets_on, "needs": needs })
+    };
     let gates = vec![
-        gate("spec-approval", "specd", true),
-        gate("checks", "progress", true),
-        gate("review", "progress", true),
-        gate("merge-queue", "review", true),
-        gate("look-check", "merged", false),
-        gate("operator-word", "merged", false),
+        gate("spec-approval", "Spec approval", "specd", true, "computed", "none", "computed"),
+        gate("checks", "Checks", "progress", true, "computed", "none", "computed"),
+        gate("review", "Review", "progress", true, "computed", "none", "computed"),
+        gate("merge-queue", "Merge queue", "review", true, "computed", "none", "computed"),
+        gate("look-check", "Look check", "merged", false, "agent", "new_head", "marks"),
+        gate("operator-word", "Operator's word", "merged", false, "person", "none", "marks"),
     ];
     json!({ "nodes": nodes, "edges": edges, "gates": gates })
+}
+
+/// The graph a board draws and its gates follow. Every board has the built-in one until a factory record gives it another.
+pub(crate) fn graph_for_board(_board: &Board) -> Value {
+    graph_json()
 }
 
 /// The holder state `agent_json` would carry for `item`: its registration's live state, or gone.
@@ -250,13 +263,25 @@ async fn stage_counts(state: &AppState, data: &Value) -> Result<Value, String> {
                 })
             })
             .collect();
-        let gates: Vec<Value> = gate_counts(&tasks).iter().map(|(id, count)| json!({ "id": id, "count": count })).collect();
+        let graph = board.as_ref().map_or_else(graph_json, graph_for_board);
+        let mut gates: Vec<Value> = gate_counts(&tasks).iter().map(|(id, count)| json!({ "id": id, "count": count })).collect();
+        // The gates that need marks: tracked once an agent has marked one, counting the tasks at the stage with no counted pass.
+        let placed: Vec<(&BoardTask, &'static str)> = tasks
+            .iter()
+            .zip(&holders)
+            .map(|(t, h)| (t, column_of(t, *h)))
+            .filter(|(t, source)| !(*source == "merged" && t.item.state == work_state::CANCELLED))
+            .collect();
+        let marks = work.factory_gate_marks(board.as_ref().map(|b| b.id.as_str()), None).map_err(|e| e.to_string())?;
+        let marked = factory_gates::marked_gate_entries(&factory_gates::rules_of(&graph), &marks, &placed, now);
+        gates.retain(|g| !marked.iter().any(|m| m["id"] == g["id"]));
+        gates.extend(marked);
         Ok(json!({
             "board": board.map_or("all".to_string(), |b| b.slug),
             "now": now,
             "stages": stages,
             "gates": gates,
-            "graph": graph_json(),
+            "graph": graph,
         }))
     })
     .await
@@ -395,6 +420,11 @@ mod tests {
         assert_eq!(nodes[0]["stage"], "backlog");
         let gates = graph["gates"].as_array().expect("gates");
         assert_eq!(gates.len(), 6);
+        // Who may mark each gate, and whether a new head undoes a mark.
+        let rule = |i: usize| (gates[i]["who"].as_str().unwrap(), gates[i]["resets_on"].as_str().unwrap(), gates[i]["needs"].as_str().unwrap());
+        assert_eq!(rule(1), ("computed", "none", "computed"));
+        assert_eq!(rule(4), ("agent", "new_head", "marks"));
+        assert_eq!(rule(5), ("person", "none", "marks"));
         // The look-check and operator-word gates are rules only: untracked, with no count anywhere.
         assert_eq!(gates[4]["id"], "look-check");
         assert_eq!(gates[4]["tracked"], false);
