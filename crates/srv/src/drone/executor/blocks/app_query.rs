@@ -238,16 +238,20 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
             Ok(Query::Tasks(TaskFilter { holder: resolved("holder"), state: resolved("state"), pr: resolved("pr"), idle_days, limit }))
         }
         "lan_peers" => Ok(Query::LanPeers),
-        "jobs" => {
-            let job = text("job");
-            if job.contains("{{") {
-                return Err("app query: `job` must name a job, not a {{reference}}".to_string());
+        "runs" | "jobs" => {
+            // `runs` is the name now; `jobs` keeps working silently for existing graphs.
+            let name = match text("trigger") {
+                "" => text("job"),
+                t => t,
+            };
+            if name.contains("{{") {
+                return Err("app query: `trigger` must name a drone or trigger, not a {{reference}}".to_string());
             }
             let limit = match node.data.get("limit").and_then(|v| v.as_u64()) {
                 Some(n) => (n as usize).clamp(1, MAX_RUNS),
                 None => DEFAULT_RUNS,
             };
-            Ok(Query::Jobs(JobsFilter { job: job.to_string(), limit }))
+            Ok(Query::Jobs(JobsFilter { job: name.to_string(), limit }))
         }
         "memory" => {
             let entry = text("entry");
@@ -272,7 +276,7 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
             Ok(Query::Presence(filter))
         }
         "" => Err("app query block missing `query`".to_string()),
-        other => Err(format!("app query: unknown query {other:?}; this AgentMux has muxbus, agents, agent, tasks, lan_peers, jobs, memory and presence")),
+        other => Err(format!("app query: unknown query {other:?}; this AgentMux has muxbus, agents, agent, tasks, lan_peers, runs, memory and presence")),
     }
 }
 
@@ -402,16 +406,48 @@ pub(crate) fn lan_peers_answer(peers: &[crate::backend::lan::discovery::LanInsta
 
 /// One run, for the graph: what happened and when, with the summary cut.
 fn run_row(r: &crate::backend::storage::job_runs::JobRun) -> Value {
+    let source = if r.job_source == crate::backend::jobs::SOURCE_CLOUD {
+        "cloud"
+    } else if r.job_source == crate::backend::jobs::SOURCE_DRONE {
+        if r.triggered_by.is_empty() || r.triggered_by == crate::backend::jobs::BY_OPERATOR {
+            "manual"
+        } else {
+            "agent"
+        }
+    } else {
+        match r.trigger.as_str() {
+            "manual" => "manual",
+            "catch_up" => "catch_up",
+            "retry" => "retry",
+            _ => "trigger",
+        }
+    };
+    let result = match r.state.as_str() {
+        "skipped" | "missed" | "pending" | "lost" => r.state.as_str(),
+        "scheduled" | "running" => "running",
+        "finished" if r.outcome == "failed" || (!r.infra.is_empty() && r.infra != "ok") => "failed",
+        "finished" => "done",
+        _ => r.state.as_str(),
+    };
+    let drone_run_id = r.links.get("drone_run_id").and_then(Value::as_str).filter(|s| !s.is_empty());
     let mut row = json!({
         "id": r.id,
-        "job_id": r.job_id,
-        "job": r.job_name,
+        "drone_id": r.job_id,
+        "drone": r.job_name,
         "state": r.state,
+        "result": result,
         "outcome": r.outcome,
+        "source": source,
         "trigger": r.trigger,
         "summary": r.summary.chars().take(RUN_SUMMARY_CHARS).collect::<String>(),
         "started_ms": r.started_at_ms,
     });
+    if let Some(id) = drone_run_id {
+        row["drone_run_id"] = json!(id);
+    }
+    if r.links.is_object() && r.links.as_object().is_some_and(|m| !m.is_empty()) {
+        row["links"] = r.links.clone();
+    }
     if let Some(end) = r.ended_at_ms {
         row["ended_ms"] = json!(end);
     }
@@ -421,8 +457,9 @@ fn run_row(r: &crate::backend::storage::job_runs::JobRun) -> Value {
     row
 }
 
-/// `jobs`: the named job's newest runs, or the newest run of every job, newest first, cut to the limit. A job is
-/// whatever the run ledger has runs of (scheduled, Drone and cloud jobs alike), and a scheduled job with no run yet.
+/// `runs`: the named drone's/trigger's newest runs, or the newest run of every drone, newest first, cut to the limit.
+/// `jobs` is the legacy alias of the query and its filter. A run can be from a trigger, a drone by hand or an agent,
+/// or a cloud reporter.
 pub(crate) fn jobs_answer(jobs: &crate::backend::storage::store::Store, ledger: &crate::backend::storage::store::Store, f: &JobsFilter) -> Result<Value, String> {
     let read = |e: crate::backend::storage::StoreError| format!("app query: couldn't read the runs: {e}");
     if f.job.is_empty() {
@@ -430,7 +467,7 @@ pub(crate) fn jobs_answer(jobs: &crate::backend::storage::store::Store, ledger: 
         return Ok(json!({ "found": true, "count": rows.len(), "runs": rows }));
     }
     let mut ids = ledger.job_ids_named(&f.job).map_err(read)?;
-    for job in jobs.cron_list().map_err(|e| format!("app query: couldn't read the jobs: {e}"))? {
+    for job in jobs.cron_list().map_err(|e| format!("app query: couldn't read the triggers: {e}"))? {
         if (job.id == f.job || job.name == f.job) && !ids.contains(&job.id) {
             ids.push(job.id);
         }
@@ -513,7 +550,7 @@ mod tests {
         let s = ExecutionScope::new();
         assert_eq!(plan(&node(json!({ "query": "muxbus" })), &s).unwrap(), Query::MuxBus);
         let err = plan(&node(json!({ "query": "weather" })), &s).unwrap_err();
-        assert!(err.contains("muxbus, agents, agent, tasks, lan_peers, jobs, memory and presence"), "{err}");
+        assert!(err.contains("muxbus, agents, agent, tasks, lan_peers, runs, memory and presence"), "{err}");
         assert!(plan(&node(json!({})), &s).is_err());
     }
 
@@ -812,6 +849,8 @@ mod tests {
     fn the_job_is_named_in_the_graph_and_never_by_a_reference_and_the_run_limit_is_capped() {
         let s = ExecutionScope::new();
         assert_eq!(plan(&node(json!({ "query": "jobs", "job": " Nightly ", "limit": 9999 })), &s).unwrap(), Query::Jobs(JobsFilter { job: "Nightly".to_string(), limit: MAX_RUNS }));
+        assert_eq!(plan(&node(json!({ "query": "runs", "trigger": " Nightly ", "limit": 9999 })), &s).unwrap(), Query::Jobs(JobsFilter { job: "Nightly".to_string(), limit: MAX_RUNS }));
+        assert_eq!(plan(&node(json!({ "query": "runs" })), &s).unwrap(), Query::Jobs(JobsFilter { job: String::new(), limit: DEFAULT_RUNS }));
         assert_eq!(plan(&node(json!({ "query": "jobs" })), &s).unwrap(), Query::Jobs(JobsFilter { job: String::new(), limit: DEFAULT_RUNS }));
         assert!(plan(&node(json!({ "query": "jobs", "job": "{{trigger.job}}" })), &s).unwrap_err().contains("not a {{reference}}"));
         assert_eq!(plan(&node(json!({ "query": "lan_peers" })), &s).unwrap(), Query::LanPeers);

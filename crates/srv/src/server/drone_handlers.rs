@@ -671,7 +671,7 @@ pub struct ResolveRunResp {
 /// window only. An agent's call, and a connection that has proved nothing, is refused whatever it carries,
 /// including the output a `skip` would give the step.
 pub(crate) fn resolve_drone_run_as(ctx: &RpcContext, cmd: ResolveRunReq) -> Result<ResolveRunResp, String> {
-    ctx.operator_only("only the person answers a run that needs attention: ask the person (a run that waits is shown in the Drone pane and the Jobs tab)")?;
+    ctx.operator_only("only the person answers a run that needs attention: ask the person (a run that waits is shown in the Drone pane and Runs)")?;
     resolve_drone_run(cmd)
 }
 
