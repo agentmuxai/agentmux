@@ -684,6 +684,16 @@
     // on. Off by default.
     // "pollination:enabled": false,
 
+    // Let agents attach, read-only, to this AgentMux with the Debug tool and read its timings,
+    // re-run counts, stalls and process load while you work (numbers only; a chip in the status
+    // bar shows each attach and ends it). Turn it off to refuse every attach and end the ones
+    // running. On by default.
+    // "debug:attach:enabled": true,
+
+    // Agents that may not attach with the Debug tool, by id; the rest may, while
+    // debug:attach:enabled is on. An attach this agent holds ends at once. Empty: none.
+    // "debug:attach:blocked": [],
+
     // Let Dreams turn what the history layer found into lessons for an agent's memory notes: a
     // nightly pass reads the few messages the history entries stand on and proposes a note only
     // for something that recurred, a mistake not to repeat or a standing preference you stated.

@@ -1361,6 +1361,21 @@
           "description": "Let agents offer a note to the agent whose area it matches, and let that agent keep, merge or decline it in its next Dreams pass. A kept note is written by AgentMux under a line saying which agent reported it and that this agent has not checked it, and it is never passed on again. Nothing is deleted from the agent that offered it. Needs Dreams on. Off by default.",
           "x-section": "Agents"
         },
+        "debug:attach:enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let agents attach, read-only, to this AgentMux with the Debug tool and read its timings, re-run counts, stalls and process load while you work (numbers only; a chip in the status bar shows each attach and ends it). Turn it off to refuse every attach and end the ones running. On by default.",
+          "x-section": "Agents"
+        },
+        "debug:attach:blocked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents that may not attach with the Debug tool, by id; the rest may, while debug:attach:enabled is on. An attach this agent holds ends at once. Empty: none.",
+          "x-section": "Agents"
+        },
         "dreams:lessons": {
           "type": "boolean",
           "default": false,

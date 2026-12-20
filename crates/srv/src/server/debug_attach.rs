@@ -42,6 +42,9 @@ const PAGE_GROUPS: &[&str] = &["frames", "typing", "census", "ipc", "page"];
 /// (`backend::rpc::command_stats`, counted from when the first attach began).
 const SRV_GROUPS: &[&str] = &["processes", "commands"];
 const AUDIT_ACTION: &str = "debug_attach";
+/// The settings that switch attaches off: all of them (default on), and the agents (by id) that may not attach.
+const SETTING_ENABLED: &str = "debug:attach:enabled";
+const SETTING_BLOCKED: &str = "debug:attach:blocked";
 /// The longest reason the audit line keeps.
 const REASON_MAX: usize = 200;
 
@@ -78,6 +81,8 @@ enum Ended {
     Stopped,
     /// The agent's pane closed or the agent stopped.
     AgentGone,
+    /// The person switched attaches off in Settings (for everyone, or for this agent).
+    Switched,
 }
 
 impl Ended {
@@ -87,7 +92,44 @@ impl Ended {
             Ended::Detached => "the agent detached",
             Ended::Stopped => "stopped by the person",
             Ended::AgentGone => "the agent's pane closed or the agent stopped",
+            Ended::Switched => "attaches were switched off in Settings",
         }
+    }
+}
+
+/// The person's switch for attaches (Settings): off for everyone, or for the agents named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Switch {
+    enabled: bool,
+    blocked: Vec<String>,
+}
+
+impl Switch {
+    fn from_extra(extra: &std::collections::HashMap<String, Value>) -> Self {
+        let blocked = extra
+            .get(SETTING_BLOCKED)
+            .and_then(Value::as_array)
+            .map(|ids| ids.iter().filter_map(Value::as_str).map(|id| id.trim().to_lowercase()).filter(|id| !id.is_empty()).collect())
+            .unwrap_or_default();
+        Switch { enabled: extra.get(SETTING_ENABLED).and_then(Value::as_bool).unwrap_or(true), blocked }
+    }
+
+    fn of(state: &AppState) -> Self {
+        Self::from_extra(&state.config_watcher.get_settings().extra)
+    }
+
+    /// Whether the agent `slug` may hold an attach now.
+    fn allows(&self, slug: &str) -> bool {
+        self.enabled && !self.blocked.iter().any(|b| b.eq_ignore_ascii_case(slug))
+    }
+
+    /// What an agent is told when it may not: it is the person's choice, so it carries on without.
+    fn refusal(&self, slug: &str) -> Option<Refusal> {
+        if self.allows(slug) {
+            return None;
+        }
+        let who = if self.enabled { "for you" } else { "for every agent" };
+        Some(Refusal::new("switched_off", format!("the person switched Debug attach off {who} in Settings: carry on without it (read the logs and the code), and do not ask them to turn it back on unless the task needs it")))
     }
 }
 
@@ -175,6 +217,14 @@ impl Leases {
         gone
     }
 
+    /// Takes out the attaches of agents the switch no longer allows.
+    fn end_switched(&mut self, switch: &Switch) -> Vec<Lease> {
+        let (kept, gone): (Vec<Lease>, Vec<Lease>) = std::mem::take(&mut self.list).into_iter().partition(|l| switch.allows(&l.slug));
+        self.list = kept;
+        self.count_commands();
+        gone
+    }
+
     /// The reply path counts its commands while anyone is attached, and not otherwise (nothing is kept when nobody reads it).
     fn count_commands(&self) {
         crate::backend::rpc::command_stats::set_on(!self.list.is_empty());
@@ -229,6 +279,11 @@ fn expire_now(state: &AppState) {
     let expired = leases().expire(Instant::now());
     for l in &expired {
         audit(state, l, Some(Ended::Expired));
+    }
+    // The person's switch is read each time, so turning attaches off in Settings ends them within the watcher's 5 seconds.
+    let switched = leases().end_switched(&Switch::of(state));
+    for l in &switched {
+        audit(state, l, Some(Ended::Switched));
     }
 }
 
@@ -291,6 +346,9 @@ fn levels_asked(body: &Value) -> Result<Vec<&'static str>, Refusal> {
 }
 
 fn attach(state: &AppState, who: &Who, body: &Value) -> Response {
+    if let Some(r) = Switch::of(state).refusal(&who.slug) {
+        return r.into_response();
+    }
     if let Err(r) = levels_asked(body) {
         return r.into_response();
     }
@@ -354,6 +412,9 @@ fn groups_asked(body: &Value) -> Result<(Vec<String>, Vec<&'static str>), Refusa
 }
 
 async fn observe(state: &AppState, who: &Who, body: &Value) -> Response {
+    if let Some(r) = Switch::of(state).refusal(&who.slug) {
+        return r.into_response();
+    }
     let (page_groups, srv_groups) = match groups_asked(body) {
         Ok(g) => g,
         Err(r) => return r.into_response(),
@@ -503,6 +564,35 @@ mod tests {
         assert_eq!(groups_asked(&json!({ "groups": ["commands", "census"] })).unwrap(), (vec!["census".to_string()], vec!["commands"]));
         assert_eq!(groups_asked(&json!({ "groups": ["page"] })).unwrap(), (vec!["page".to_string()], vec![]));
         assert_eq!(groups_asked(&json!({ "groups": ["secrets"] })).unwrap_err().error, "not_found");
+    }
+
+    #[test]
+    fn the_switch_is_on_unless_the_person_turns_it_off_for_everyone_or_for_an_agent() {
+        let extra = |v: Value| v.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect::<std::collections::HashMap<_, _>>();
+        let on = Switch::from_extra(&extra(json!({})));
+        assert!(on.allows("a") && on.refusal("a").is_none());
+        let off = Switch::from_extra(&extra(json!({ "debug:attach:enabled": false })));
+        assert!(!off.allows("a"));
+        assert_eq!(off.refusal("a").unwrap().error, "switched_off");
+        assert!(off.refusal("a").unwrap().message.contains("every agent"));
+        let one = Switch::from_extra(&extra(json!({ "debug:attach:blocked": [" Agent-B ", "", 7] })));
+        assert!(one.allows("a") && !one.allows("agent-b") && !one.allows("AGENT-B"));
+        assert!(one.refusal("agent-b").unwrap().message.contains("for you"));
+        assert!(Switch::from_extra(&extra(json!({ "debug:attach:enabled": "no" }))).enabled, "only a real false turns it off");
+    }
+
+    #[test]
+    fn switching_attaches_off_ends_the_attaches_it_covers() {
+        let (mut all, now) = (empty(), Instant::now());
+        all.grant(&who("a"), "", None, now, 0, "x".into()).unwrap();
+        all.grant(&who("b"), "", None, now, 0, "y".into()).unwrap();
+        let only_b = Switch { enabled: true, blocked: vec!["b".into()] };
+        let gone = all.end_switched(&only_b);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].slug, "b");
+        assert!(all.of("uid-a").is_some());
+        assert_eq!(all.end_switched(&Switch { enabled: false, blocked: vec![] }).len(), 1);
+        assert!(all.list.is_empty());
     }
 
     #[test]
