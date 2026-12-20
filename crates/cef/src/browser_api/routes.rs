@@ -857,9 +857,6 @@ pub struct OwnedPanesReq {
     /// Each limited pane's site list (allowed-origins spec §6).
     #[serde(default)]
     pub allowed: std::collections::HashMap<String, Vec<String>>,
-    /// The panes srv is asking the person about a navigation.
-    #[serde(default)]
-    pub asking: Vec<String>,
     /// The panes srv has confirmed are not limited: an early copy of a list
     /// the host holds for one is stale and goes.
     #[serde(default)]
@@ -905,8 +902,6 @@ pub async fn owned_panes(
     crate::client::jsdialog::set_handoff(&state, req.handoff);
     crate::client::agent_downloads::set_workdirs(req.download_workdirs);
     crate::client::allowed_origins::replace_lists_confirmed(&state.site_limits, req.allowed, &req.unlimited);
-    // A pane whose question is over reports its attempts again.
-    state.site_limits.reports.lock().retain(|p| req.asking.contains(p));
     if let Some(jars) = req.jars {
         crate::browser_pane::identity::retain_jars(&jars.into_iter().collect());
     }

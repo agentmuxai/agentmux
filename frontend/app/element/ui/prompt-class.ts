@@ -53,7 +53,6 @@ export const PROMPT_ICON_PCT = 70;
 export const PROMPT_CARDS = {
     "browser.handoff": "your-turn",
     "browser.take": "allow",
-    "browser.navigation": "allow",
     "browser.notice": "notice",
     "browser.notice.frame": "notice",
     "browser.notice.blocked": "blocked",
