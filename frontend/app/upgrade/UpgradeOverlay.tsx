@@ -12,9 +12,11 @@ import { t } from "@/app/i18n/i18n";
 import { Button } from "@/app/element/ui";
 import { appUpdate, clearStaleRestarting, loadAppUpdate, releaseDownload } from "@/app/store/app-update";
 import {
+    actOnProbeVersion,
     actOnServer,
     actOnVersion,
     dismissUpgradeNote,
+    probeVersion,
     pulseClock,
     RECONNECT_GRACE_MS,
     refreshOnFreshServer,
@@ -166,6 +168,10 @@ const UpgradeOverlay = (): JSX.Element => {
             void loadAppUpdate();
         })
     );
+    // A socket that never reconnects can still learn the new version from the public health probe and reload itself once.
+    createEffect(() => {
+        actOnProbeVersion(probeVersion(), srvLinkDown(), () => getApi().reloadWindow());
+    });
     // A dropped socket shows no cover for the first few seconds: wake the view once the grace is over.
     createEffect(() => {
         if (!srvLinkDown()) return;

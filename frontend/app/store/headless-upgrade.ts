@@ -127,6 +127,21 @@ export function actOnVersion(serverVersion: string | undefined, reload: () => vo
 }
 
 /**
+ * A socket that never reconnects cannot report the new version in `srvinfo`: when the connection is down and the public
+ * health probe answers a changed version, reload this page once by the same guard (`actOnVersion`). A probe answer of
+ * this page's own version does not reload, so a page whose sign-in ended cannot loop.
+ */
+export function actOnProbeVersion(serverVersion: string | undefined, linkDown: boolean, reload: () => void): VersionAction {
+    if (!linkDown || serverVersion === undefined) return "none";
+    return actOnVersion(serverVersion, reload);
+}
+
+/** The version the last public health probe answered, if any. */
+export function probeVersion(): string | undefined {
+    return probe()?.version ?? undefined;
+}
+
+/**
  * How far the restart has gone, given what the server's status says (`state`: the release's download state) and whether the
  * connection is down. Only forward: a status of `restarting` moves `asked` on, and a lost connection moves `restarting` on.
  * A lost connection while the server is still waiting for agents (`asked`) is only a lost connection.
@@ -255,13 +270,16 @@ export function upgradeView(state: string | undefined, reason: string | null): V
         answering,
     };
     const kind = info?.serverKind ?? "";
+    const linkDown = srvLinkDown();
+    const probeV = probe()?.version ?? undefined;
+    const candidate = serverVersion ?? (linkDown ? probeV : undefined);
     const mismatch =
-        kind === "headless" && serverVersion !== undefined && versionAction(serverVersion, UI_VERSION, readVersionReloadAttempt()) === "mismatch"
-            ? serverVersion
+        kind === "headless" && candidate !== undefined && versionAction(candidate, UI_VERSION, readVersionReloadAttempt()) === "mismatch"
+            ? candidate
             : null;
     const linkAt = srvLinkDownAt();
     const linkDownMs = linkAt === null ? 0 : Math.max(0, now - linkAt);
-    return viewOf(s, outcome, state, srvLinkDown(), reason, waited, info?.platform ?? "", mismatch, kind, linkDownMs);
+    return viewOf(s, outcome, state, linkDown, reason, waited, info?.platform ?? "", mismatch, kind, linkDownMs);
 }
 
 /** Move the clock the reconnect grace is judged by (for the timeout that wakes a page while no cover runs yet). */

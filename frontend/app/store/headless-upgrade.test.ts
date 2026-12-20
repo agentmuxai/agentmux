@@ -8,6 +8,7 @@ import { createEffect, createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acceptAppUpdate, appUpdate, clearStaleRestarting, type AppUpdateStatus } from "./app-update";
 import {
+    actOnProbeVersion,
     actOnServer,
     actOnVersion,
     clearUpgradeStarted,
@@ -472,6 +473,38 @@ describe("a page reloads itself once when the server version changes", () => {
         const reload = vi.fn();
         expect(actOnVersion("0.60.55", reload)).toBe("none");
         expect(reload).not.toHaveBeenCalled();
+    });
+});
+
+describe("a page whose socket never reconnects reloads from the public health probe", () => {
+    beforeEach(() => {
+        window.sessionStorage.clear();
+        clearUpgradeStarted();
+        onSrvInfo({ version: UI_VERSION, serverKind: "headless" });
+    });
+    afterEach(() => {
+        clearUpgradeStarted();
+        window.sessionStorage.clear();
+        noteSrvConnectionOpened();
+    });
+
+    it("reloads once when the probe answers a changed version while the link is down, and once only", () => {
+        const reload = vi.fn();
+        expect(actOnProbeVersion("0.60.99", false, reload)).toBe("none");
+        expect(reload).not.toHaveBeenCalled();
+        expect(actOnProbeVersion("0.60.99", true, reload)).toBe("reload");
+        expect(reload).toHaveBeenCalledTimes(1);
+        expect(readVersionReloadAttempt()).toBe("0.60.99");
+        expect(actOnProbeVersion("0.60.99", true, reload)).toBe("mismatch");
+        expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not reload when the probe answers this page's own version, so a signed-out page cannot loop", () => {
+        const reload = vi.fn();
+        expect(actOnProbeVersion(UI_VERSION, true, reload)).toBe("none");
+        expect(actOnProbeVersion(UI_VERSION, true, reload)).toBe("none");
+        expect(reload).not.toHaveBeenCalled();
+        expect(readVersionReloadAttempt()).toBeNull();
     });
 });
 

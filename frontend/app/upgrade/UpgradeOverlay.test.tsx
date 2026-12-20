@@ -18,9 +18,11 @@ vi.mock("@/app/store/app-update", () => ({
 vi.mock("@/app/store/srv-info", () => ({ freshSrvVersion: () => undefined, srvLinkDown: () => false }));
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ reloadWindow }) }));
 vi.mock("@/app/store/headless-upgrade", () => ({
+    actOnProbeVersion: () => "none",
     actOnServer: () => null,
     actOnVersion: () => "none",
     dismissUpgradeNote: () => {},
+    probeVersion: () => undefined,
     pulseClock: () => {},
     RECONNECT_GRACE_MS: 5_000,
     refreshOnFreshServer: () => {},
