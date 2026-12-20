@@ -341,7 +341,7 @@
             }
 
             // The corner ribbon wraps at spaces so its words stay inside the card.
-            // A wide card is not narrow, so it keeps the one-line ribbon.
+            // Words stay whole. A wide card is not narrow, so it keeps the one-line ribbon.
             .ui-tag--ribbon {
                 // A flex row does not wrap its label. Block layout does, at spaces,
                 // and the max width keeps the words inside the card.
@@ -349,12 +349,23 @@
                 width: max-content;
                 max-width: calc(100% - var(--space-2));
                 white-space: normal;
-                overflow-wrap: break-word;
+                overflow-wrap: normal;
+                hyphens: none;
                 text-align: right;
             }
 
+            // A card with no chips has nothing under the caption to hold the ribbon down.
+            // A reserved line is too short once the label wraps to three or four lines at
+            // 200%, and the ribbon then covers the title. The ribbon's own height is the room.
             &:not(.agent-card--has-tags) {
-                padding-bottom: calc(var(--agent-card-ribbon-room) + var(--space-4));
+                padding-bottom: var(--space-4);
+
+                .ui-tag--ribbon {
+                    position: static;
+                    align-self: flex-end;
+                    max-width: 100%;
+                    margin-top: var(--space-2);
+                }
             }
         }
 
