@@ -129,6 +129,50 @@ pub fn spawn(host: Arc<dyn TrayHost>) -> Result<(TrayHandle, mpsc::Receiver<Stri
     }
 }
 
+/// Rebuild the menu, tooltip and icon from the host's current state.
+fn refresh_ui(
+    host: &dyn TrayHost,
+    tray: &tray_icon::TrayIcon,
+    running: bool,
+    items: &mut Vec<(muda::MenuId, String)>,
+) {
+    match build_menu(host, running) {
+        Ok((menu, ids)) => {
+            tray.set_menu(Some(Box::new(menu)));
+            *items = ids;
+        }
+        Err(e) => host.log(&format!("tray: menu rebuild failed: {e}")),
+    }
+    let _ = tray.set_tooltip(Some(host.tooltip(running).full()));
+    let _ = tray.set_icon(Some(icon(host)));
+}
+
+/// Status poller off the tray thread (blocking I/O must not stall the pump):
+/// nudges the pump via a thread message when the answer changes.
+fn spawn_status_poller(host: Arc<dyn TrayHost>, tray_thread: u32, running: bool) {
+    std::thread::Builder::new()
+        .name("agentmux-tray-status".into())
+        .spawn(move || {
+            let mut last = running;
+            loop {
+                std::thread::sleep(crate::STATUS_POLL);
+                let now = host.reachable();
+                if now != last {
+                    last = now;
+                    unsafe {
+                        windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                            tray_thread,
+                            WM_AGENTMUX_REFRESH,
+                            0,
+                            0,
+                        );
+                    }
+                }
+            }
+        })
+        .ok();
+}
+
 /// Create the icon and pump messages until the process ends.
 fn run(
     host: Arc<dyn TrayHost>,
@@ -139,7 +183,6 @@ fn run(
     use muda::MenuEvent;
     use tray_icon::{TrayIconBuilder, TrayIconEvent};
 
-    // Start from the REAL state, not an assumption.
     let mut running = host.reachable();
     let (menu, mut items) = build_menu(host.as_ref(), running)?;
     let tray = TrayIconBuilder::new()
@@ -154,39 +197,8 @@ fn run(
         thread_id.store(GetCurrentThreadId(), Ordering::SeqCst);
     }
     let _ = ready.send(Ok(()));
-
-    // Status poller: off the tray thread (blocking I/O must not stall the
-    // pump), nudges the pump via a thread message when the answer changes.
-    let tray_thread = thread_id.load(Ordering::SeqCst);
-    {
-        let poll_host = host.clone();
-        std::thread::Builder::new()
-            .name("agentmux-tray-status".into())
-            .spawn(move || {
-                let mut last = running;
-                loop {
-                    std::thread::sleep(crate::STATUS_POLL);
-                    let now = poll_host.reachable();
-                    if now != last {
-                        last = now;
-                        unsafe {
-                            windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
-                                tray_thread,
-                                WM_AGENTMUX_REFRESH,
-                                0,
-                                0,
-                            );
-                        }
-                    }
-                }
-            })
-            .ok();
-    }
-
-    host.log(&format!(
-        "tray: icon created (service_reachable={}); entering message pump",
-        running
-    ));
+    spawn_status_poller(host.clone(), thread_id.load(Ordering::SeqCst), running);
+    host.log(&format!("tray: icon created (service_reachable={}); entering message pump", running));
 
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -198,24 +210,14 @@ fn run(
             if got == 0 || got == -1 {
                 break;
             }
-
             if msg.message == WM_AGENTMUX_REFRESH {
                 running = host.reachable();
-                match build_menu(host.as_ref(), running) {
-                    Ok((menu, ids)) => {
-                        tray.set_menu(Some(Box::new(menu)));
-                        items = ids;
-                    }
-                    Err(e) => host.log(&format!("tray: menu rebuild failed: {e}")),
-                }
-                let _ = tray.set_tooltip(Some(host.tooltip(running).full()));
-                let _ = tray.set_icon(Some(icon(host.as_ref())));
+                refresh_ui(host.as_ref(), &tray, running, &mut items);
                 continue;
             }
 
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
-
             while let Ok(ev) = MenuEvent::receiver().try_recv() {
                 if let Some(id) = items.iter().find(|(item_id, _)| *item_id == ev.id).map(|(_, id)| id.clone()) {
                     if tx.send(id).is_err() {
