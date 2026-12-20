@@ -316,7 +316,7 @@ fn every_current_table_and_column_is_there_after_an_upgrade_from_nothing() {
         ("db_work_closed", &["work_id", "how", "at"]),
         ("db_factory_gate_marks", &["board", "gate", "work_id", "state", "by_agent", "at", "note", "evidence", "head_key", "quote_person", "quote_text", "quote_at"]),
         ("db_factory_gate_history", &["id", "board", "gate", "work_id", "event", "by_agent", "at", "note", "evidence", "attested"]),
-        ("db_factory_watches", &["board", "agent", "on_events", "minutes", "wake", "created_at"]),
+        ("db_factory_watches", &["board", "agent", "agent_uid", "on_events", "minutes", "wake", "created_at"]),
         ("db_kanban_schema", &["id", "version"]),
     ];
     for (table, want) in expected {

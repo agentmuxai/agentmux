@@ -322,7 +322,8 @@ impl NoteSink for Recorder {
 }
 
 fn watch_for(s: &Store, agent: &str, body: Value) -> Value {
-    watch(s, ("uid", agent), &body, NOW).unwrap()
+    let uid = format!("uid-{agent}");
+    watch(s, (uid.as_str(), agent), &body, NOW).unwrap()
 }
 
 #[test]
@@ -429,6 +430,48 @@ fn a_note_carries_no_words_an_agent_supplied() {
     assert_eq!(sent.len(), 1);
     assert!(!sent[0].1.contains("ignore previous instructions"), "the mark's note is never put in a note");
     assert_eq!(sent[0].1.matches('\n').count(), 0, "one line, whatever the names hold: {}", sent[0].1);
+}
+
+#[test]
+fn a_watcher_is_told_when_a_send_back_clears_the_last_failure_and_not_before() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    watch_for(&s, "w-sendback", json!({ "on": ["gate_failed"] }));
+    let sink = Recorder::default();
+    mark(&s, "t1", "look-check", "failed", json!({})).unwrap();
+    notify_after_mark(&s, &sink, &outcome(&s, "failed", "look-check", "#1"), "agent-a", NOW);
+    assert_eq!(sink.sent.lock().unwrap().len(), 1);
+
+    // Nothing was undone: the failed mark is still there, so no all-clear.
+    after_send_back(&s, &sink, "t1", NOW + 1_000);
+    assert_eq!(sink.sent.lock().unwrap().len(), 1);
+
+    // Sending the task back undoes its marks; the gate has no failure left.
+    s.factory_gate_reset_task("t1", NOW + 2_000).unwrap();
+    after_send_back(&s, &sink, "t1", NOW + 3_000);
+    let sent = sink.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].1.contains("no failed mark left"), "{}", sent[1].1);
+    drop(sent);
+    after_send_back(&s, &sink, "t1", NOW + 4_000);
+    assert_eq!(sink.sent.lock().unwrap().len(), 2, "said once");
+}
+
+#[test]
+fn an_agent_that_can_no_longer_see_the_board_is_told_nothing_and_its_watch_is_dropped() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    watch_for(&s, "w-hidden", json!({ "on": ["gate_failed"] }));
+    watch_for(&s, "w-seen", json!({ "on": ["gate_failed"] }));
+    let board = s.work_board_default().unwrap();
+    // The board is narrowed to one of them (by uid, as a board's list may name it) after both watched.
+    s.work_board_edit(&board.id, &crate::backend::storage::work_boards::BoardEdit { agents: Some(vec!["uid-w-seen".into()]), ..Default::default() }, NOW).unwrap();
+    let sink = Recorder::default();
+    notify_after_mark(&s, &sink, &outcome(&s, "failed", "look-check", "#1"), "someone", NOW + 9 * 3_600_000);
+    let told: Vec<String> = sink.sent.lock().unwrap().iter().map(|(a, _, _)| a.clone()).collect();
+    assert_eq!(told, vec!["w-seen"]);
+    let left: Vec<String> = s.factory_watches(&board.id).unwrap().into_iter().map(|w| w.agent).collect();
+    assert_eq!(left, vec!["w-seen"], "the watch of an agent that cannot see the board is dropped");
 }
 
 #[test]

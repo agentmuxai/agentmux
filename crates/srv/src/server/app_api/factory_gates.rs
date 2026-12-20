@@ -352,7 +352,7 @@ pub(crate) fn watch(store: &Store, who: (&str, &str), body: &Value, now: i64) ->
     };
     let wake = body.get("wake").and_then(Value::as_bool).unwrap_or(false);
     store
-        .factory_watch_set(&FactoryWatch { board: board.id.clone(), agent: who.1.to_string(), on: on.clone(), minutes, wake, created_at: now })
+        .factory_watch_set(&FactoryWatch { board: board.id.clone(), agent: who.1.to_string(), agent_uid: who.0.to_string(), on: on.clone(), minutes, wake, created_at: now })
         .map_err(|e| format!("factory: {e}"))?;
     let note = if wake {
         "told by a message that starts a turn, at most once an hour per stage or gate, and once more when it clears"
@@ -446,7 +446,14 @@ pub(crate) struct Telling<'a> {
 /// that cannot be reached any more is dropped.
 pub(crate) fn tell_watchers(store: &Store, sink: &dyn NoteSink, t: &Telling<'_>, now: i64) {
     let Ok(watches) = store.factory_watches(t.board_id) else { return };
+    let board = store.work_board_resolve(Some(t.board_id), now).ok();
     for w in watches.iter().filter(|w| w.agent != t.actor && w.on.iter().any(|o| o == t.kind)) {
+        // A board's agent list can change after a watch was made: an agent that can no longer see the board is told nothing, and
+        // its watch is dropped.
+        if board.as_ref().is_some_and(|b| !b.visible_to(&w.agent, &w.agent_uid)) {
+            let _ = store.factory_watch_remove(t.board_id, &w.agent);
+            continue;
+        }
         let send = {
             let mut c = coalescer();
             if t.problem {
@@ -502,6 +509,31 @@ fn notify_after_mark(store: &Store, sink: &dyn NoteSink, out: &MarkOutcome, acto
         );
         tell_watchers(store, sink, &Telling { board_id: &out.board_id, kind: "gate_failed", key: &key, problem: false, text: &text, actor }, now);
     }
+}
+
+/// A task was sent back and its marks were undone: a gate whose last failed mark that was is back to normal for its watchers. Safe
+/// to call for any send-back: a watcher is told only after a problem note it was sent, and once.
+pub(crate) fn after_send_back(store: &Store, sink: &dyn NoteSink, task_id: &str, now: i64) {
+    let Ok(Some((board, _))) = store.work_task_board(task_id) else { return };
+    let graph = super::kanban_counts::graph_for_board(&board);
+    let Ok(marks) = store.factory_gate_marks(Some(&board.id), None) else { return };
+    for rule in rules_of(&graph).iter().filter(|r| r.needs_marks && r.who != GateWho::Computed) {
+        if marks.iter().any(|m| m.gate == rule.id && m.state == mark_state::FAILED) {
+            continue;
+        }
+        let text = format!(
+            "[AgentMux] Factory gate \"{}\" has no failed mark left (board {}).",
+            quote_in_system_note(&gate_label(&graph, &rule.id)),
+            quote_in_system_note(&board.slug),
+        );
+        let key = format!("gate:{}", rule.id);
+        tell_watchers(store, sink, &Telling { board_id: &board.id, kind: "gate_failed", key: &key, problem: false, text: &text, actor: "" }, now);
+    }
+}
+
+/// [`after_send_back`] with the agents' own notes, off the async task.
+pub(crate) fn after_send_back_notes(store: std::sync::Arc<Store>, task_id: String) {
+    let _ = tokio::task::spawn_blocking(move || after_send_back(&store, &AgentNotes, &task_id, now_ms()));
 }
 
 // ---- the actions, for the Factory tool's route ----

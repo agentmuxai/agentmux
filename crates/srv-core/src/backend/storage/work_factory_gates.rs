@@ -178,6 +178,8 @@ pub struct NewMark {
 pub struct FactoryWatch {
     pub board: String,
     pub agent: String,
+    /// The agent's UID when the request proved it: a board's agent list may name it instead of the slug.
+    pub agent_uid: String,
     /// Any of `over_limit`, `age_limit`, `gate_failed`, `gate_waiting_over`.
     pub on: Vec<String>,
     /// For `gate_waiting_over`: how long a task may wait.
@@ -352,9 +354,10 @@ impl Store {
     pub fn factory_watch_set(&self, w: &FactoryWatch) -> Result<(), StoreError> {
         let conn = self.conn().lock().unwrap();
         conn.execute(
-            "INSERT INTO db_factory_watches (board, agent, on_events, minutes, wake, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(board, agent) DO UPDATE SET on_events = excluded.on_events, minutes = excluded.minutes, wake = excluded.wake",
-            params![w.board, w.agent, w.on.join(","), w.minutes, w.wake, w.created_at],
+            "INSERT INTO db_factory_watches (board, agent, agent_uid, on_events, minutes, wake, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(board, agent) DO UPDATE SET agent_uid = excluded.agent_uid, on_events = excluded.on_events,
+                 minutes = excluded.minutes, wake = excluded.wake",
+            params![w.board, w.agent, w.agent_uid, w.on.join(","), w.minutes, w.wake, w.created_at],
         )?;
         Ok(())
     }
@@ -368,16 +371,18 @@ impl Store {
     /// The watches of `board`.
     pub fn factory_watches(&self, board: &str) -> Result<Vec<FactoryWatch>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        let mut stmt = conn.prepare("SELECT board, agent, on_events, minutes, wake, created_at FROM db_factory_watches WHERE board = ?1 ORDER BY agent")?;
+        let mut stmt =
+            conn.prepare("SELECT board, agent, agent_uid, on_events, minutes, wake, created_at FROM db_factory_watches WHERE board = ?1 ORDER BY agent")?;
         let rows = stmt.query_map(params![board], |r| {
-            let on: String = r.get(2)?;
+            let on: String = r.get(3)?;
             Ok(FactoryWatch {
                 board: r.get(0)?,
                 agent: r.get(1)?,
+                agent_uid: r.get(2)?,
                 on: on.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect(),
-                minutes: r.get(3)?,
-                wake: r.get::<_, i64>(4)? != 0,
-                created_at: r.get(5)?,
+                minutes: r.get(4)?,
+                wake: r.get::<_, i64>(5)? != 0,
+                created_at: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

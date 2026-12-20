@@ -206,7 +206,7 @@ fn marks_of_tasks_no_longer_queued_are_pruned() {
 // ---- watches ----
 
 fn watch(agent: &str, on: &[&str]) -> FactoryWatch {
-    FactoryWatch { board: "b1".into(), agent: agent.into(), on: on.iter().map(|s| s.to_string()).collect(), minutes: None, wake: false, created_at: 9 }
+    FactoryWatch { board: "b1".into(), agent: agent.into(), agent_uid: format!("uid-{agent}"), on: on.iter().map(|s| s.to_string()).collect(), minutes: None, wake: false, created_at: 9 }
 }
 
 #[test]

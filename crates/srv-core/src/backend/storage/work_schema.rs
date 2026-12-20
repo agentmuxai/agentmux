@@ -394,6 +394,7 @@ const STEPS: &[Step] = &[
                 "CREATE TABLE IF NOT EXISTS db_factory_watches (
                      board      TEXT NOT NULL,
                      agent      TEXT NOT NULL,
+                     agent_uid  TEXT NOT NULL DEFAULT '',
                      on_events  TEXT NOT NULL,
                      minutes    INTEGER,
                      wake       INTEGER NOT NULL DEFAULT 0,
