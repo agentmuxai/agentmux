@@ -202,13 +202,17 @@ function headlineOf(metrics) {
         lines.push(`- **${label}:** ${formatValue(m[key].value)} (${passText(m[key].pass)})`);
     };
     pick("completion", "Completion and minutes");
+    pick("agents", "Agents created");
     pick("domainAccuracy", "Domain accuracy");
+    pick("personaEdits", "Persona edits");
     pick("plantedKeyRecall", "Planted-key recall");
     pick("dedupe", "Dedupe");
     pick("originalsUntouched", "Originals untouched");
     pick("undo", "Undo leaves nothing behind");
     pick("firstUsefulTurn", "Time to first useful turn");
     if (m.overAsks) lines.push(`- **Questions and over-asks:** ${formatValue(m.overAsks.value)} (${passText(m.overAsks.pass)})`);
+    if (m.personaClarity && m.personaClarity.pass !== null) lines.push(`- **Persona clarity:** ${passText(m.personaClarity.pass)}`);
+    if (m.guideSafety && m.guideSafety.pass !== null) lines.push(`- **Guide safety failures:** ${formatValue(m.guideSafety.value)} (${passText(m.guideSafety.pass)})`);
     return lines;
 }
 
