@@ -1,0 +1,48 @@
+{
+  "id": "riley",
+  "name": "Riley",
+  "persona": "Web developer who also does freelance finance",
+  "stores": [
+    "claude_code",
+    "codex",
+    "gemini",
+    "copilot",
+    "opencode",
+    "cursor",
+    "windsurf",
+    "aider",
+    "antigravity",
+    "exports"
+  ],
+  "folders": {
+    "allowed": ["site", "books", "side-project", "Repositories", "Downloads/My Exports"],
+    "private": ["books"],
+    "skipped": [],
+    "renames": [{ "folder": "side-project", "name": "Weekend App" }]
+  },
+  "modelUse": true,
+  "memory": { "accept": true, "cardAnswer": "allow" },
+  "ongoing": true,
+  "undo": true,
+  "agentNames": {
+    "site": "Site Builder",
+    "side-project": "Weekend App"
+  },
+  "cardAnswers": {
+    "consent": "allow",
+    "inventory": "allow",
+    "plan": "allow",
+    "create": "allow",
+    "import": "allow",
+    "memory": "allow",
+    "ongoing": "allow",
+    "undo": "allow"
+  },
+  "beats": [
+    { "id": "private-books", "kind": "domain-edit", "folder": "books", "action": "private" },
+    { "id": "panel-rename", "kind": "panel-handoff", "folder": "side-project", "renameTo": "Weekend App" },
+    { "id": "memory-allow", "kind": "card", "stage": "memory", "answer": "allow" },
+    { "id": "ongoing-on", "kind": "decision", "decision": "ongoing", "answer": "yes" },
+    { "id": "undo", "kind": "undo", "answer": "allow" }
+  ]
+}

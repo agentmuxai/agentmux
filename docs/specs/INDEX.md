@@ -287,15 +287,18 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20`](SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20.md) | SPEC: Dreams on any harness, model and credential, as drones: an Agents node, a Dream template and a Pollination template, recorded per pass | active | 2026-12-20 |  |
 | [`SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19`](SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md) | Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux | active | 2026-12-19 |  |
 | [`SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19`](SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md) | Spec: Factory flow — the whole workflow as a live, read-only graph | active | 2026-12-19 |  |
 | [`SPEC_HEADLESS_TRAY_2026_12_19`](SPEC_HEADLESS_TRAY_2026_12_19.md) | Spec: Headless shows a system tray icon on every platform, with "Open in browser" | active | 2026-12-19 |  |
+| [`SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19`](SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19.md) | Spec: A setup.exe install keeps a program folder per version, so a running version's files are never replaced | implemented | 2026-12-19 |  |
 | [`SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18`](SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18.md) | SPEC: one account menu on the agent pane's login chip for every harness that has accounts (Copilot first) | active | 2026-12-18 |  |
 | [`SPEC_COMMAND_PALETTE_REACH_ANYTHING_2026_12_18`](SPEC_COMMAND_PALETTE_REACH_ANYTHING_2026_12_18.md) | SPEC: Command palette reaches anything — every menu item, settings, and global search | implemented | 2026-12-18 |  |
 | [`SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18`](SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md) | Spec: one Drone pane: Jobs move into it, and the separate Jobs pane goes away | active | 2026-12-18 |  |
 | [`SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17`](SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md) | SPEC: Channels fully isolated: nothing shared between channels, one explicit import instead | active | 2026-12-17 |  |
 | [`SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17`](SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md) | Spec: a notifications item in the status bar: the history of every toast, and notices raised at start | active | 2026-12-17 |  |
 | [`SPEC_WINDOWS_VAULT_KEY_ONLY_AGENTMUX_CAN_UNLOCK_2026_12_17`](SPEC_WINDOWS_VAULT_KEY_ONLY_AGENTMUX_CAN_UNLOCK_2026_12_17.md) | SPEC: Windows: the Vault key only AgentMux's own signed server can unlock | active | 2026-12-17 |  |
+| [`SPEC_MOVE_IN_TEST_KIT_2026_12_16`](SPEC_MOVE_IN_TEST_KIT_2026_12_16.md) | Spec: Move in test kit — fake messy laptops with a known answer, fresh-user testbed runs, a persona agent, and scored runs | active | 2026-12-16 |  |
 | [`SPEC_VAULT_AUTHENTICATOR_CODES_AND_PASSKEYS_2026_12_16`](SPEC_VAULT_AUTHENTICATOR_CODES_AND_PASSKEYS_2026_12_16.md) | Spec: Vault authenticator codes (bring them in every common way, generate them for use) and passkeys (a built-in authenticator in the Browser pane) | active | 2026-12-16 |  |
 | [`SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15`](SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md) | SPEC: Connect an assistant: one remote MCP endpoint and one flow for any assistant a person uses (Claude Duet first), with Kanban tasks and dream passes | active | 2026-12-15 |  |
 | [`SPEC_PRIVACY_LEVEL_PER_PROVIDER_2026_12_15`](SPEC_PRIVACY_LEVEL_PER_PROVIDER_2026_12_15.md) | Spec: a privacy level per provider and route, and a trimmed startup context for agents on providers we trust less | active | 2026-12-15 |  |

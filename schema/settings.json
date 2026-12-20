@@ -1355,6 +1355,25 @@
           "description": "Agents whose Dreams passes wait for you even when Dreams apply on their own (the mode above): each of these agents' passes runs both checks and then waits with the checker's verdicts shown. List an agent by its id; it is set in Dreams, under how a dream is applied. Empty: none.",
           "x-section": "Agents"
         },
+        "dreams:groups": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "default": [],
+          "description": "Which agents the automatic Dreams (the nightly pass and the pass after a compaction) cover. Each group is { \"id\", \"name\", \"selector\": { \"include\": [...], \"exclude\": [...] } }; a clause names agent ids, a provider, a model (a leading ! means not), a seat word, a runtime (native or container), a host, a privacy level (private, trusted, limited), or all. An agent goes to the group that names it most closely (ids, then any other clause, then all), and to the one listed first on a tie. Empty: every agent dreams. A dream you queue yourself ignores the groups.",
+          "x-example": [{ "id": "muse", "name": "Muse agents", "selector": { "include": [{ "provider": "muse" }], "exclude": [{ "ids": ["klon"] }] } }],
+          "x-section": "Agents"
+        },
+        "dreams:never": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents, by id, that never dream on their own, whatever the groups say.",
+          "x-section": "Agents"
+        },
         "pollination:enabled": {
           "type": "boolean",
           "default": false,

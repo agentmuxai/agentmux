@@ -51,14 +51,17 @@ fn stands_for(stored: &str) -> &str {
 }
 
 /// What an open of `view` asks of the pane the window already has: the filter keys of the Kanban (`kanban:waits`,
-/// and `kanban:open`, the card to show), which a redirected open of Reviews carries. Nothing for any other view, and
-/// nothing for a Kanban open that names none, so a plain open leaves the pane as the person left it.
+/// and `kanban:open`, the card to show), which a redirected open of Reviews carries, and `factory:board`, the board
+/// a Factory open names. Nothing for any other view, and nothing for an open that names none of them, so a plain
+/// open leaves the pane as the person left it.
 fn reuse_patch(view: &str, meta: &MetaMapType) -> Option<serde_json::Value> {
-    if view != "kanban" {
-        return None;
-    }
+    let keys: &[&str] = match view {
+        "kanban" => &["kanban:waits", "kanban:open"],
+        "factory" => &["factory:board"],
+        _ => return None,
+    };
     let patch: serde_json::Map<String, serde_json::Value> =
-        ["kanban:waits", "kanban:open"].iter().filter_map(|k| meta.get(*k).map(|v| (k.to_string(), v.clone()))).collect();
+        keys.iter().filter_map(|k| meta.get(*k).map(|v| (k.to_string(), v.clone()))).collect();
     (!patch.is_empty()).then_some(serde_json::Value::Object(patch))
 }
 
@@ -273,6 +276,27 @@ mod tests {
         // A plain Kanban open afterwards leaves what the person (or the last ask) set.
         open_pane(&state, open("kanban", &tab)).await.unwrap();
         assert_eq!(waits(&state), (Some(serde_json::json!("open")), Some(serde_json::json!("work#7"))));
+    }
+
+    #[tokio::test]
+    async fn an_open_of_factory_gives_the_pane_already_open_its_board() {
+        let state = test_state();
+        let tab = window(&state, "one").await;
+        let mut first_open = open("factory", &tab);
+        first_open.meta.as_mut().unwrap().insert("factory:board".to_string(), serde_json::json!("alpha"));
+        let first = open_pane(&state, first_open).await.unwrap();
+        let board = |state: &AppState| state.mstore.get::<Block>(&first.block_id).unwrap().unwrap().meta.get("factory:board").cloned();
+        assert_eq!(board(&state), Some(serde_json::json!("alpha")), "the first open stores the board it names");
+        // The window already has the Factory pane, on alpha. Asking for beta brings that pane back, on beta.
+        let mut ask = open("factory", &tab);
+        ask.meta.as_mut().unwrap().insert("factory:board".to_string(), serde_json::json!("beta"));
+        let again = open_pane(&state, ask).await.unwrap();
+        assert_eq!((again.block_id.as_str(), again.created), (first.block_id.as_str(), false));
+        assert_eq!(board(&state), Some(serde_json::json!("beta")));
+        // A plain Factory open afterwards leaves what the last ask set.
+        open_pane(&state, open("factory", &tab)).await.unwrap();
+        assert_eq!(board(&state), Some(serde_json::json!("beta")));
+        assert_eq!(panes(&state, &tab), 1, "one Factory pane, not a second");
     }
 
     /// srv can't read the frontend's list at run time, so a test keeps its copy equal.

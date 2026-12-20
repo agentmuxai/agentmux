@@ -677,6 +677,18 @@
     // applied. Empty: none.
     // "dreams:reviewfirst": [],
 
+    // Which agents the automatic Dreams (the nightly pass and the pass after a compaction)
+    // cover. Each group is { "id", "name", "selector": { "include": [...], "exclude": [...] }
+    // }; a clause names agent ids, a provider, a model (a leading ! means not), a seat word, a
+    // runtime (native or container), a host, a privacy level (private, trusted, limited), or
+    // all. An agent goes to the group that names it most closely (ids, then any other clause,
+    // then all), and to the one listed first on a tie. Empty: every agent dreams. A dream you
+    // queue yourself ignores the groups.
+    // "dreams:groups": [],
+
+    // Agents, by id, that never dream on their own, whatever the groups say.
+    // "dreams:never": [],
+
     // Let agents offer a note to the agent whose area it matches, and let that agent keep,
     // merge or decline it in its next Dreams pass. A kept note is written by AgentMux under a
     // line saying which agent reported it and that this agent has not checked it, and it is
