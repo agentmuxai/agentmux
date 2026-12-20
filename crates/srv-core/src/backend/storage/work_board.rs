@@ -1085,7 +1085,9 @@ impl Store {
 
     /// Undo [`Store::work_start_for`] when the task couldn't be delivered: it
     /// waits again as it did before (`state`, `target_agent`, its UID), and
-    /// the attempt it was given is taken back. Only while that claim stands.
+    /// the attempt it was given is taken back. The group aim that start
+    /// cleared stays empty; the caller writes it back with
+    /// [`Store::work_restore_group`]. Only while that claim stands.
     pub fn work_unstart(
         &self,
         work_id: &str,
@@ -1106,6 +1108,22 @@ impl Store {
                 c = work_state::CLAIMED
             ),
             params![work_id, agent, attempt, state, target_agent, target_uid, now_ms],
+        )? > 0)
+    }
+
+    /// Put back the group aim [`Store::work_start_for`] cleared, after
+    /// [`Store::work_unstart`] has returned the task to waiting. Only while
+    /// nobody holds it.
+    pub fn work_restore_group(&self, work_id: &str, group: &str, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(
+            &format!(
+                "UPDATE db_work_queue SET target_group = ?2, updated_at = ?3
+                  WHERE id = ?1 AND claimed_by = '' AND state IN ('{open}', '{held}')",
+                open = work_state::OPEN,
+                held = work_state::HELD,
+            ),
+            params![work_id, group, now_ms],
         )? > 0)
     }
 

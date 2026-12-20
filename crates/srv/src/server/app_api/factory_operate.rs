@@ -72,6 +72,7 @@ struct Undo {
     was: String,
     was_agent: String,
     was_uid: String,
+    was_group: String,
 }
 
 // ---- the pure choices ----
@@ -558,12 +559,13 @@ fn assign_next(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &s
     let was = task.item.state.clone();
     let was_agent = task.item.target_agent.clone();
     let was_uid = task.item.target_agent_uid.clone();
+    let was_group = task.item.target_group.clone();
     let row = store.work_start_for(&task.item.id, &id, &uid, now, LEASE_MS).map_err(store_err)?.ok_or("REFUSED: the task is no longer waiting")?;
     record_task(store, &task.item.id, who.1, "factory_assign", &was, &row.state, &id, now)?;
     let answer = json!({"started": true, "task": task.card.task_ref, "agent": id, "from": stage, "to": to, "by": who.1});
     Ok(Started {
         answer,
-        undo: Some(Undo { id: task.item.id.clone(), agent: id, uid, attempt: row.attempts, was, was_agent, was_uid }),
+        undo: Some(Undo { id: task.item.id.clone(), agent: id, uid, attempt: row.attempts, was, was_agent, was_uid, was_group }),
     })
 }
 
@@ -639,14 +641,18 @@ async fn put_back(state: &AppState, actor: &str, undo: &Undo, why: &str) -> Resu
     let agent = undo.agent.clone();
     let undo = undo.clone();
     let actor = actor.to_string();
-    let _ = tokio::task::spawn_blocking(move || {
-        let now = now_ms();
-        let _ = store.work_unstart(&undo.id, &undo.agent, undo.attempt, &undo.was, &undo.was_agent, &undo.was_uid, now);
-        let _ = record_task(&store, &undo.id, &actor, "factory_assign_failed", work_state::CLAIMED, &undo.was, &format!("couldn't reach {}", undo.agent), now);
-    })
-    .await;
+    let _ = tokio::task::spawn_blocking(move || undo_start(&store, &undo, &actor, now_ms())).await;
     crate::server::work_queue::publish_changed(state);
     Err(format!("couldn't reach {agent}: {why}"))
+}
+
+/// Take back a start whose note did not arrive, and put the group aim back.
+fn undo_start(store: &Store, undo: &Undo, actor: &str, now: i64) {
+    let back = store.work_unstart(&undo.id, &undo.agent, undo.attempt, &undo.was, &undo.was_agent, &undo.was_uid, now).unwrap_or(false);
+    if back && !undo.was_group.is_empty() {
+        let _ = store.work_restore_group(&undo.id, &undo.was_group, now);
+    }
+    let _ = record_task(store, &undo.id, actor, "factory_assign_failed", work_state::CLAIMED, &undo.was, &format!("couldn't reach {}", undo.agent), now);
 }
 
 async fn deliver(state: &AppState, who: (&str, &str), started: Started) -> Result<Value, String> {

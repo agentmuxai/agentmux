@@ -366,6 +366,28 @@ fn assign_next_keeps_a_group_aim_unless_the_agent_is_in_it() {
 }
 
 #[test]
+fn a_failed_note_puts_the_group_aim_back() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
+    add_to(&s, "painted", "build", "", "", "painters");
+    let mut member = cand("bee", "builder", "", "idle", 0);
+    member.groups = vec!["painters".into()];
+    let started = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[member], NOW).unwrap();
+    let held = s.work_queue_get("painted").unwrap().unwrap();
+    assert_eq!(held.state, work_state::CLAIMED);
+    assert_eq!(held.target_group, "");
+    let undo = started.undo.unwrap();
+    assert_eq!(undo.was_group, "painters");
+    undo_start(&s, &undo, "agent-a", NOW);
+    let back = s.work_queue_get("painted").unwrap().unwrap();
+    assert_eq!(back.state, work_state::OPEN);
+    assert_eq!(back.target_group, "painters");
+    assert_eq!(back.claimed_by, "");
+    assert_eq!(back.attempts, 0);
+}
+
+#[test]
 fn assign_next_says_why_when_the_aimed_agent_is_not_free() {
     let (s, _d) = store();
     let b = board(&s);
