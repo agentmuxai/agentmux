@@ -158,7 +158,7 @@ The canonical list is [`crates/srv-core/src/config/widgets.json`](crates/srv-cor
 | Widget | Icon | View | What it is |
 |--------|------|------|-------------|
 | **Kanban** | table-columns | `kanban` | What every agent is working on, what waits for them, and what needs you |
-| **Factory pane** | industry | `factory` | Your board's stages as one graph, with the count in each and the gates between them |
+| **Factory** | industry | `factory` | Your board's stages as one graph, with the count in each and the gates between them |
 | **Terminal** | terminal | `term` | Terminal with xterm.js and a real PTY |
 | **Editor** | file-code | `editor` | Code editor with syntax highlighting; images and video open here too and update live as the file changes on disk |
 | **Messengers** | comments | — | A group: Discord, Slack, Telegram, WhatsApp and Teams, each a browser pane on the app's web client |
