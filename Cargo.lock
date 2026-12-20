@@ -500,6 +500,7 @@ dependencies = [
  "serde_json",
  "tray-icon",
  "windows-sys 0.59.0",
+ "x11rb",
 ]
 
 [[package]]

@@ -19,6 +19,12 @@ pub fn macos_session_ok(aqua: bool, ssh: bool) -> bool {
     aqua && !ssh
 }
 
+/// A `SessionGetInfo` answer counts as graphic access only when the call succeeded
+/// (`errSecSuccess`) and the documented `sessionHasGraphicAccess` bit (0x10) is set.
+pub fn macos_graphic_access(status: i32, attributes: u32) -> bool {
+    status == 0 && (attributes & 0x0010) != 0
+}
+
 /// A Linux StatusNotifier item needs a display server and a session bus.
 pub fn linux_session_ok(display: bool, wayland: bool, bus: bool) -> bool {
     (display || wayland) && bus
@@ -54,9 +60,10 @@ pub fn desktop_session() -> bool {
     {
         let ssh = std::env::var_os("SSH_CONNECTION").is_some_and(|v| !v.is_empty())
             || std::env::var_os("SSH_TTY").is_some_and(|v| !v.is_empty());
-        let aqua = std::env::var_os("SECURITYSESSIONID").is_some_and(|v| !v.is_empty())
-            || std::env::var_os("__CF_USER_TEXT_ENCODING").is_some_and(|v| !v.is_empty());
-        macos_session_ok(aqua, ssh)
+        // Ask the OS for this process's security-session attributes rather than environment
+        // markers: CoreFoundation sets `__CF_USER_TEXT_ENCODING` in every process it loads, so an
+        // env check would treat a non-GUI session as Aqua.
+        macos_session_ok(macos_graphic_session(), ssh)
     }
     #[cfg(target_os = "linux")]
     {
@@ -69,6 +76,23 @@ pub fn desktop_session() -> bool {
     {
         false
     }
+}
+
+/// Whether this process's security session has window-server access, asked from the OS
+/// (`SessionGetInfo(callerSecuritySession, ...)` in Security.framework). A real sshd login or a
+/// launch daemon gets its own session without `sessionHasGraphicAccess`; the SSH environment
+/// variables are still checked separately because an Aqua process can carry them.
+#[cfg(target_os = "macos")]
+fn macos_graphic_session() -> bool {
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        fn SessionGetInfo(session: u32, session_id: *mut u32, attributes: *mut u32) -> i32;
+    }
+    const CALLER_SECURITY_SESSION: u32 = u32::MAX;
+    let mut session_id = 0u32;
+    let mut attributes = 0u32;
+    let status = unsafe { SessionGetInfo(CALLER_SECURITY_SESSION, &mut session_id, &mut attributes) };
+    macos_graphic_access(status, attributes)
 }
 
 #[cfg(target_os = "windows")]
@@ -118,6 +142,15 @@ mod tests {
         assert!(macos_session_ok(true, false));
         assert!(!macos_session_ok(true, true), "over SSH");
         assert!(!macos_session_ok(false, false), "no window server");
+    }
+
+    #[test]
+    fn macos_graphic_access_requires_success_and_the_graphic_bit() {
+        assert!(macos_graphic_access(0, 0x6030), "a real Aqua session's attributes");
+        assert!(macos_graphic_access(0, 0x0010));
+        assert!(!macos_graphic_access(0, 0x0020), "TTY without graphic access");
+        assert!(!macos_graphic_access(0, 0), "no attributes");
+        assert!(!macos_graphic_access(-60500, 0x0010), "errSessionInvalidId fails closed");
     }
 
     #[test]
