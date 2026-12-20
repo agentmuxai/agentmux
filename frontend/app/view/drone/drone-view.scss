@@ -710,26 +710,19 @@
 }
 
 // A selected node's fields, floating beside its tile (over the canvas, never in the tile's
-// footprint). Flipped to the tile's left near the stage's right edge.
+// footprint). Positioned by JS (editorPlacement in drone-view.tsx), clamped into the visible
+// canvas: beside the tile, or docked full-width at its bottom in a narrow pane. The width
+// here is the beside-the-tile width; the inline style carries the used width and the height
+// cap (visible-canvas flow pixels, never a percentage of the tile).
 .drone-node-editor {
     position: absolute;
-    top: 0;
-    left: calc(100% + 12px);
     width: 248px;
-    // Capped against the viewport, not the tile: a percentage here would resolve against
-    // the tile's own height and bury most fields behind the overlay's scrollbar.
-    max-height: min(70vh, 480px);
     overflow-y: auto;
     background: var(--main-bg-color);
     border: 1px solid var(--accent-color);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
     cursor: default;
     user-select: text;
-
-    &--flip {
-        left: auto;
-        right: calc(100% + 12px);
-    }
 }
 
 .drone-node-header {

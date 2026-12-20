@@ -15,6 +15,7 @@ import { DroneJobsSection } from "./drone-jobs-section";
 import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
 import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
+import { EDITOR_W, editorOverlayStyle } from "./drone-node-editor-placement";
 
 export { nodeSummary };
 import type { DroneViewModel } from "./drone-model";
@@ -631,15 +632,10 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
     const selected = () => m.selectedAtom() === n.id;
     const runStatus = () => m.blockStatusAtom()[n.id];
     const loopIteration = () => m.loopIterationsAtom()[n.id];
-    // The editor overlay opens beside the tile; near the stage's right edge it flips to
-    // the tile's left instead, so the fields stay on the visible canvas.
-    const editorLeft = () => {
-        const cs = m.canvasSizeAtom();
-        const vp = m.viewportAtom();
-        if (cs.w <= 0) return true;
-        const visibleRight = (cs.w - vp.x) / vp.zoom;
-        return n.position.x + TILE_W + 12 + EDITOR_W <= visibleRight;
-    };
+    // The editor overlay's place: beside the tile, clamped into the visible canvas
+    // (docked full-width at its bottom in a narrow pane) — see drone-node-editor-placement.ts.
+    const editorStyle = () =>
+        editorOverlayStyle({ node: n.position, tileW: TILE_W, editorW: EDITOR_W, canvas: m.canvasSizeAtom(), viewport: m.viewportAtom() });
     return (
         <div
             class="drone-node"
@@ -672,11 +668,7 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
             <NodeStatusBadge status={runStatus()} iteration={loopIteration()} />
             <div class="drone-node-summary">{nodeSummary(n)}</div>
             <Show when={selected()}>
-                <div
-                    class="drone-node-editor nowheel"
-                    classList={{ "drone-node-editor--flip": !editorLeft() }}
-                    onPointerDown={(e) => e.stopPropagation()}
-                >
+                <div class="drone-node-editor nowheel" style={editorStyle()} onPointerDown={(e) => e.stopPropagation()}>
                     <NodeFields model={m} node={n} />
                 </div>
             </Show>
@@ -815,8 +807,6 @@ export function runCopyEntries(r: { id: string; output: string; error?: string |
 // The one tile width, in flow pixels; `.drone-node`'s CSS width is this same value.
 export const TILE_W = 144;
 
-// The editor overlay's width: the node's fields at a readable measure, beside the tile.
-const EDITOR_W = 248;
 
 /** Vertical offset (px, node-relative) of port `idx` of `count`. */
 function portOffsetY(count: number, idx: number): number {

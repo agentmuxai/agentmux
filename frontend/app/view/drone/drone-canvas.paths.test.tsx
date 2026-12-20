@@ -627,6 +627,71 @@ describe("wiring one port to another", () => {
         expect(preview(q)).toBe("M 144 26 C 184 26, 104 26, 144 26");
     });
 
+    it("opens the editor beside the tile when the canvas has room", () => {
+        const { m, q } = mount();
+        m.setCanvasSize({ w: 800, h: 600 });
+        m.setViewport({ x: 0, y: 0, zoom: 1 });
+        const a = m.addNode("api", { x: 0, y: 0 });
+        m.setSelected(a.id);
+        const style = q(".drone-node-editor")!.style;
+        // Tile-relative: TILE_W (144) + the 12px gap; the cap is the 480px editor maximum.
+        expect(style.left).toBe("156px");
+        expect(style.top).toBe("0px");
+        expect(style.width).toBe("248px");
+        expect(style.maxHeight).toBe("480px");
+    });
+
+    it("flips the editor to the tile's left when the right side runs out", () => {
+        const { m, q } = mount();
+        m.setCanvasSize({ w: 800, h: 600 });
+        m.setViewport({ x: 0, y: 0, zoom: 1 });
+        const a = m.addNode("api", { x: 700, y: 0 });
+        m.setSelected(a.id);
+        const style = q(".drone-node-editor")!.style;
+        expect(style.left).toBe("-260px"); // 12px gap + the 248px editor, left of the tile
+        expect(style.width).toBe("248px");
+    });
+
+    it("clamps the editor into the canvas when neither side of the tile fits", () => {
+        const { m, q } = mount();
+        // Exactly tile + gap + editor wide: a tile mid-canvas leaves room on neither side.
+        m.setCanvasSize({ w: 404, h: 600 });
+        m.setViewport({ x: 0, y: 0, zoom: 1 });
+        const a = m.addNode("api", { x: 130, y: 0 });
+        m.setSelected(a.id);
+        const style = q(".drone-node-editor")!.style;
+        // Clamped to the right edge: flow x 156 (= 404 - 248), i.e. 26px right of the tile.
+        expect(style.left).toBe("26px");
+        expect(style.width).toBe("248px");
+    });
+
+    it("docks the editor full-width at the bottom of a narrow canvas", () => {
+        const { m, q } = mount();
+        // A 363px pane cannot fit tile + gap + editor (404px) side by side.
+        m.setCanvasSize({ w: 363, h: 500 });
+        m.setViewport({ x: 0, y: 0, zoom: 1 });
+        const a = m.addNode("api", { x: 0, y: 0 });
+        m.setSelected(a.id);
+        const style = q(".drone-node-editor")!.style;
+        expect(style.left).toBe("0px");
+        expect(style.width).toBe("363px");
+        // Docked at the bottom of the visible canvas, capped at 360px tall.
+        expect(style.top).toBe("140px");
+        expect(style.maxHeight).toBe("360px");
+    });
+
+    it("keeps the editor inside a short canvas at 200%", () => {
+        const { m, q } = mount();
+        m.setCanvasSize({ w: 1600, h: 256 });
+        m.setViewport({ x: 0, y: 0, zoom: 2 });
+        const a = m.addNode("api", { x: 0, y: 100 });
+        m.setSelected(a.id);
+        const style = q(".drone-node-editor")!.style;
+        // The visible canvas is 128 flow px tall: the editor is capped to it and starts at its top.
+        expect(style.maxHeight).toBe("128px");
+        expect(style.top).toBe("-100px");
+    });
+
     it("joins the port under the pointer on release, and the preview goes", () => {
         const { m, q, a, b, outPort, inPort, hit } = wired();
         down(outPort, 0, 0);
