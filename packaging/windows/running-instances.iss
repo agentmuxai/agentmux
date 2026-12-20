@@ -80,7 +80,9 @@ begin
       Path := Copy(Lines[I], P + 1, Length(Lines[I]));
       Name := ExtractFileName(Path);
       // The root launcher (the agentmux.exe in the install folder), or anything in this version's own folder; not another version's folder.
-      IsProgram := ((CompareText(Name, 'agentmux.exe') = 0) and (CompareText(ExtractFilePath(Path), Dir) = 0)) or
+      // The launcher counts only when it could not be moved aside: a moved one keeps running from its renamed file (and may still
+      // be reported under its old name), and nothing of it is replaced.
+      IsProgram := ((LauncherAside = '') and (CompareText(Name, 'agentmux.exe') = 0) and (CompareText(ExtractFilePath(Path), Dir) = 0)) or
         (CompareText(Copy(Path, 1, Length(VersionDir)), VersionDir) = 0);
       if IsProgram then
       begin
