@@ -4,8 +4,9 @@
 /**
  * The narrow Kanban's bar of section links, measured in a real browser (kanban-section-bar.tsx): it stays at the top of the
  * list while the list scrolls, wraps to more lines when its links do not fit, never scrolls the list sideways, and the
- * sections' own sticky heads sit under it, not behind it. Compiles the real `kanban.scss`, the bar's styles and the shared
- * coloured section. The bar's height is put in `--kanban-bar-h` the way the component does. It skips, rather than fails, on
+ * sections' own sticky heads sit under it, not behind it. The stage strip above the bar is measured the same way:
+ * a phrase wraps between words, and a short word stays whole. Compiles the real `kanban.scss`, the bar's styles, the
+ * strip's styles and the shared coloured section. The bar's height is put in `--kanban-bar-h` the way the component does. It skips, rather than fails, on
  * a machine with no usable browser (layout-browser.ts findBrowser).
  */
 
@@ -18,7 +19,9 @@ import { stageNameBreaks } from "./kanban-stage-name";
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
-const css = [join(__dirname, "kanban.scss"), join(__dirname, "kanban-section-bar.scss")].map((f) => sass.compile(f).css).join("\n");
+const css = [join(__dirname, "kanban.scss"), join(__dirname, "kanban-section-bar.scss"), join(__dirname, "kanban-stage-strip.scss")]
+    .map((f) => sass.compile(f).css)
+    .join("\n");
 
 const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#333;--main-bg-color:#222;
 --font-sans:Arial,sans-serif;--text-2xs:10px;--text-xs:11px;--text-sm:12px;--text-base:13px;--text-xl:18px;--text-2xl:20px;--leading-tight:1.2;
@@ -35,8 +38,21 @@ function breakClass(base: string, name: string): string {
     return stageNameBreaks(name) ? `${base} ${base}--break` : base;
 }
 
-/** A narrow list `width` px wide: the bar, then one section per name, each tall enough to scroll the list. */
-function pane(id: string, width: number, zoom: number, names: string[] = NAMES): string {
+/** One stage cell per name, the way the strip renders them: name, then count. */
+function strip(names: string[]): string {
+    const cells = names.map((n, i) => {
+        const arrow = i > 0 ? `<span class="kanban-stage-strip__arrow">→</span>` : "";
+        return (
+            `${arrow}<button type="button" class="ui-button kanban-stage-strip__stage">` +
+            `<span class="${breakClass("kanban-stage-strip__name", n)}">${n}</span>` +
+            `<span class="kanban-stage-strip__count">${i + 3}</span></button>`
+        );
+    }).join("");
+    return `<div class="kanban-stage-strip">${cells}</div>`;
+}
+
+/** A narrow list `width` px wide: the strip, the bar, then one section per name, each tall enough to scroll the list. */
+function pane(id: string, width: number, zoom: number, names: string[] = NAMES, stripNames?: string[]): string {
     const links = names.map(
         (n, i) =>
             `<a class="kanban-section-bar__link" href="#s${i}"><span class="${breakClass("kanban-section-bar__name", n)}">${n}</span><span class="kanban-section-bar__count">${i + 3}</span></a>`
@@ -49,6 +65,7 @@ function pane(id: string, width: number, zoom: number, names: string[] = NAMES):
     return (
         `<div class="pane" style="zoom:${zoom}"><div class="kanban-container" id="${id}" style="width:${width / zoom}px;height:${360 / zoom}px">` +
         `<div class="kanban" style="display:flex;flex-direction:column;height:100%"><div class="kanban-board">` +
+        `${stripNames ? strip(stripNames) : ""}` +
         `<nav class="kanban-section-bar"><div class="kanban-section-bar__links">${links}</div><button class="ui-button kanban-section-bar__all">Collapse all</button></nav>` +
         `${sections}</div></div></div></div>`
     );
@@ -135,7 +152,20 @@ for (const c of document.querySelectorAll('.kanban-container')) {
     const edge = n.closest('.kanban-section-bar__link').getBoundingClientRect().right;
     return Math.max(0, ...[...range.getClientRects()].map((r) => r.right - edge));
   }));
-  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), namePastChip, linksSideways, buttonPast: past(button), broken, maxLabelLines, buttonLines, buttonOverlap, buttonSpill, textPast, textPastWhat };
+  const pastCell = (n) => {
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const edge = n.closest('.kanban-stage-strip__stage').getBoundingClientRect().right;
+    return Math.max(0, ...[...range.getClientRects()].map((r) => r.right - edge));
+  };
+  const stripNames = [...c.querySelectorAll('.kanban-stage-strip__name')];
+  const stripBroken = stripNames.flatMap((el) => brokenWords(el).map((w) => el.className + ':' + w));
+  const phrases = stripNames.filter((n) => /\\s/.test(n.textContent));
+  const stripPast = Math.max(0, ...phrases.map(pastCell));
+  const ready = stripNames.find((n) => n.textContent === 'Ready to merge');
+  const readyLines = ready ? lineCount(ready) : 0;
+  const readyPast = ready ? pastCell(ready) : 0;
+  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), namePastChip, linksSideways, buttonPast: past(button), broken, stripBroken, stripPast, readyLines, readyPast, maxLabelLines, buttonLines, buttonOverlap, buttonSpill, textPast, textPastWhat };
   board.scrollTop = 400;
   const boardRect = board.getBoundingClientRect(), barRect = bar.getBoundingClientRect();
   const barAfter = bar.getBoundingClientRect();
@@ -167,6 +197,10 @@ interface Measured {
     linksSideways: number;
     buttonPast: number;
     broken: string[];
+    stripBroken: string[];
+    stripPast: number;
+    readyLines: number;
+    readyPast: number;
     maxLabelLines: number;
     buttonLines: number;
     buttonOverlap: number;
@@ -185,13 +219,15 @@ beforeAll(async () => {
     if (!BROWSER) return;
     const longName = [...NAMES, "AwaitingImplementation"];
     const html = [
-        ...[...CASES, ...NARROW].map(([w, z]) => pane(`w${w}z${z}`, w, z)),
-        ...NARROW.map(([w, z]) => pane(`long${w}z${z}`, w, z, longName)),
-        pane("wide168z2", 168, 2, longName),
+        ...CASES.map(([w, z]) => pane(`w${w}z${z}`, w, z)),
+        ...NARROW.map(([w, z]) => pane(`w${w}z${z}`, w, z, NAMES, NAMES)),
+        ...NARROW.map(([w, z]) => pane(`long${w}z${z}`, w, z, longName, longName)),
+        pane("wide168z2", 168, 2, longName, longName),
+        pane("strip168z2", 168, 2, NAMES, [...NAMES, "Ready to merge", "AwaitingImplementation"]),
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
-        `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}\n#wide168z2 .kanban-section-bar__name,#wide168z2 .kanban-column__label{font-family:"Arial Black","Arial Bold",Impact,sans-serif}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
+        `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}\n#wide168z2 .kanban-section-bar__name,#wide168z2 .kanban-column__label,#wide168z2 .kanban-stage-strip__name{font-family:"Arial Black","Arial Bold",Impact,sans-serif}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
         { width: 700, height: 2400 }
     );
 }, 90_000);
@@ -235,6 +271,8 @@ describe.skipIf(!BROWSER)("Kanban section bar", () => {
             expect(m.buttonPast, `Collapse all past the pane at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
             // A short label breaks only between words. One letter per line, or "Backl/og", fails here.
             expect(m.broken, `words split mid-word at ${w}px, zoom ${z}`).toEqual([]);
+            expect(m.stripBroken, `strip names split mid-word at ${w}px, zoom ${z}`).toEqual([]);
+            expect(m.stripPast, `a strip phrase past its cell at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
             expect(m.maxLabelLines, `column label lines at ${w}px, zoom ${z}`).toBeLessThanOrEqual(4);
             expect(m.buttonLines, `Collapse all lines at ${w}px, zoom ${z}`).toBeLessThanOrEqual(2);
             expect(m.buttonOverlap, `Collapse all over the next section at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
@@ -245,7 +283,7 @@ describe.skipIf(!BROWSER)("Kanban section bar", () => {
     it("breaks a long unbroken stage name inside the chip and the column", () => {
         for (const [w, z] of NARROW) {
             const m = measured[`long${w}z${z}`];
-            const ordinary = m.broken.filter((part) => !part.includes("AwaitingImplementation"));
+            const ordinary = [...m.broken, ...m.stripBroken].filter((part) => !part.includes("AwaitingImplementation"));
             expect(m.sideways, `list sideways at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
             expect(m.linksSideways, `section bar sideways at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
             expect(m.namePastChip, `name past its chip at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
@@ -253,15 +291,28 @@ describe.skipIf(!BROWSER)("Kanban section bar", () => {
             expect(ordinary, `short names split mid-word at ${w}px, zoom ${z}`).toEqual([]);
             if (w === 168 && z === 2) {
                 expect(m.broken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
+                expect(m.stripBroken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
             }
         }
     });
 
     it("keeps a short name whole on a wide face at 168 px / 200%", () => {
         const m = measured.wide168z2;
-        const ordinary = m.broken.filter((part) => !part.includes("AwaitingImplementation"));
-        expect(ordinary, `short names split on a wide face (${m.broken.join(", ")})`).toEqual([]);
+        const ordinary = [...m.broken, ...m.stripBroken].filter((part) => !part.includes("AwaitingImplementation"));
+        expect(ordinary, `short names split on a wide face (${ordinary.join(", ")})`).toEqual([]);
         expect(m.broken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
+        expect(m.stripBroken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
         expect(m.linksSideways, "section bar scrolls sideways").toBeLessThanOrEqual(1);
+    });
+
+    it("wraps a stage-strip phrase between words at 168 px / 200%", () => {
+        const m = measured.strip168z2;
+        const ordinary = m.stripBroken.filter((part) => !part.includes("AwaitingImplementation"));
+        expect(m.readyLines, "Ready to merge stays on one line").toBeGreaterThan(1);
+        expect(m.readyPast, "Ready to merge past its cell").toBeLessThanOrEqual(1);
+        expect(m.stripPast, "a strip phrase past its cell").toBeLessThanOrEqual(1);
+        expect(ordinary, `short strip names split (${ordinary.join(", ")})`).toEqual([]);
+        expect(m.stripBroken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
+        expect(m.sideways, "list scrolls sideways").toBeLessThanOrEqual(1);
     });
 });

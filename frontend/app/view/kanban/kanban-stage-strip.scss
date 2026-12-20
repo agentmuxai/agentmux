@@ -52,17 +52,16 @@
 }
 
 .kanban-stage-strip__name {
-    // A short name stays whole and does not shrink. `anywhere` on the cell turned "Backlog" into
-    // one letter per line at 168 px / 200%. `--break` is a word longer than a normal stage word,
-    // and that word may split inside the cell.
-    flex: none;
+    // Shrink so a phrase wraps between words ("Ready to merge" at 168 px / 200%), and stop at the
+    // longest word so "Backlog" stays whole. `anywhere` is not used. `--break` is a word longer
+    // than a normal stage word, and that word may split inside the cell.
+    flex: 0 1 auto;
     white-space: normal;
     overflow: visible;
     overflow-wrap: normal;
     word-break: normal;
 
     &--break {
-        flex: 0 1 auto;
         min-width: 0;
         overflow-wrap: break-word;
     }
