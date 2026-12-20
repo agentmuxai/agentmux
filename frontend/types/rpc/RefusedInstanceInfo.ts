@@ -4,4 +4,8 @@ export type RefusedInstanceInfo = {
 /**
  * The install, as `host~id8`.
  */
-instance: string, last_seen_at: number, count: number, };
+instance: string, last_seen_at: number, count: number, 
+/**
+ * Always `another_install_speaks`: the pin is the first install the account listed for the name, and this one is another.
+ */
+cause?: string, };
