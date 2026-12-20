@@ -59,6 +59,7 @@ describe("a link's place is the pane's own meta (R14)", () => {
         // The Factory pane's board, and its template picker (the widget bar's "New factory").
         ["agentmux://factory/board/work", { view: "factory", "factory:board": "work" }],
         ["agentmux://factory/new", { view: "factory", "factory:new": "1" }],
+        ["agentmux://factory/setup", { view: "factory", "factory:setup": "1" }],
     ];
     it.each(rows)("%s", (link, meta) => {
         expect(plan(link).meta).toEqual(meta);
@@ -66,6 +67,7 @@ describe("a link's place is the pane's own meta (R14)", () => {
 
     it("merges only the place into a pane that is already open", () => {
         expect(plan("agentmux://factory/new").focusMeta).toEqual({ "factory:new": "1" });
+        expect(plan("agentmux://factory/setup").focusMeta).toEqual({ "factory:setup": "1" });
         expect(plan("agentmux://vault/cards").focusMeta).toEqual({ "vault:section": "cards" });
         expect(plan("agentmux://history").focusMeta).toEqual({ "audit:section": "conversations" });
         expect(plan("agentmux://drone/drones").focusMeta).toEqual({ "drone:section": "drones" });

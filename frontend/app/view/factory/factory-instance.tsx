@@ -30,6 +30,7 @@ import type { KanbanBoardInfo, KanbanStageCounts } from "../kanban/kanban-types"
 
 import { DEFAULT_FACTORY_GRAPH, factoryModel, type FactoryGate, type FactoryNode } from "./factory-graph";
 import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
+import { FactoryOfferReach } from "./factory-offer";
 
 import "./factory.scss";
 
@@ -362,6 +363,16 @@ function useFactoryNewMeta(ctx: PaneTabHostContext, setShowNew: (show: boolean) 
     });
 }
 
+/** Follows a one-shot `factory:setup` in the pane's meta (the palette's "Set up a factory"): clears it, then shows the types. */
+function useFactorySetupMeta(ctx: PaneTabHostContext, setShowSetup: (show: boolean) => void): void {
+    createEffect(() => {
+        if (ctx.meta()?.["factory:setup"]) {
+            void ctx.setMeta({ "factory:setup": null });
+            setShowSetup(true);
+        }
+    });
+}
+
 /** Follows `factory:board` in the pane's meta, so a deep link or a reused open of an already-open pane switches its board. */
 function useFactoryBoardMeta(
     ctx: PaneTabHostContext,
@@ -535,6 +546,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [narrow, setNarrow] = createSignal(false);
     const [changed, setChanged] = createSignal(0);
     const [showNew, setShowNew] = createSignal(false);
+    const [showSetup, setShowSetup] = createSignal(false);
     const [ledger, setLedger] = createSignal<FactoryLedgerData | null>(null);
     const [ledgerTick, setLedgerTick] = createSignal(0);
     const [createdNote, setCreatedNote] = createSignal<string | null>(null);
@@ -548,6 +560,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
 
     useFactoryBoardMeta(ctx, slug, setSlug, setSelected);
     useFactoryNewMeta(ctx, setShowNew);
+    useFactorySetupMeta(ctx, setShowSetup);
 
     const { stages, model, now, chain, needsNode, selectedNode, selectedGate, gateAfterNode } = useFactorySelection(boards, slug, counts, selected);
     const { openStageInKanban, onFactoryCreated, onUndoChange, undoError, switchBoard } = useFactoryActions({
@@ -583,6 +596,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
             <Show when={showNew()}>
                 <FactoryNewPanel onCreated={onFactoryCreated} onClose={() => setShowNew(false)} />
             </Show>
+            <FactoryOfferReach ledger={ledger()} creating={showNew()} forced={showSetup()} />
             <FactoryCreatedNote note={createdNote()} onDismiss={() => setCreatedNote(null)} />
             <KanbanStageStrip
                 stages={stages()}

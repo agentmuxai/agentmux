@@ -512,6 +512,13 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                     segments: [
                         "new"
                     ]
+                },
+                {
+                    id: "setup",
+                    labelKey: "deeplinks.places.factory.setup",
+                    segments: [
+                        "setup"
+                    ]
                 }
             ]
         },

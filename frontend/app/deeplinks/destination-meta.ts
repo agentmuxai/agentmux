@@ -44,6 +44,8 @@ export const DEST_META = {
     factoryBoard: "factory:board",
     /** One-shot: open the Factory pane at its template picker. */
     factoryNew: "factory:new",
+    /** One-shot: open the Factory pane on the always-reachable type list. */
+    factorySetup: "factory:setup",
     auditAgent: "audit:agent",
     auditSound: "audit:sound",
     auditMessage: "audit:message",
@@ -136,6 +138,7 @@ function boardViewMeta(link: ParsedDeepLink, focus: Record<string, unknown>): vo
     if (link.view === "factory") {
         if (link.place === "board") focus[DEST_META.factoryBoard] = str(v.board);
         if (link.place === "new") focus[DEST_META.factoryNew] = "1";
+        if (link.place === "setup") focus[DEST_META.factorySetup] = "1";
         return;
     }
     if (link.place === "task") focus[DEST_META.kanbanOpen] = str(v.task);
