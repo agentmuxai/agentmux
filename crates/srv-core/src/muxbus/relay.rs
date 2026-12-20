@@ -251,6 +251,10 @@ pub enum RelayOutcome {
         /// when the relay says. `Some(false)` is a likely
         /// typo: the relay accepts any name.
         target_in_account: Option<bool>,
+        /// The delivery window the relay declared for the message, in
+        /// seconds, when its answer carries one: how long it keeps the
+        /// message before dropping it unpicked-up.
+        delivery_ttl_seconds: Option<i64>,
     },
     /// AgentMux Cloud refused it for a limit (a free allowance spent, free capacity paused, too many starts): the plain-words answer for
     /// the sender (`cloud_limits`). Nothing was sent; trying again before the time it names does not help.
@@ -270,6 +274,7 @@ fn relay_body(
     files: Option<&[agentmux_common::jekt_files::CloudFile]>,
     jekt_tier: Option<&crate::backend::reactive::types::JektTier>,
     expires_at_ms: Option<i64>,
+    idempotency_key: Option<&str>,
 ) -> serde_json::Value {
     let mut body = serde_json::json!({
         "target_agent": target_agent,
@@ -305,7 +310,22 @@ fn relay_body(
             obj.insert("ttl_seconds".to_string(), serde_json::json!(ttl));
         }
     }
+    // The sender's idempotency key for this message: a submit retried after an ambiguous
+    // outcome (the same message sent again) is answered with the row the first submit stored
+    // instead of storing a second copy. The origin message id: unique per message, and the
+    // same across a resend of that message.
+    if let (Some(key), Some(obj)) = (idempotency_key, body.as_object_mut()) {
+        obj.insert("idempotency_key".to_string(), serde_json::json!(key));
+    }
     body
+}
+
+/// The idempotency key to relay a message under: its origin message id when the relay route
+/// would take it (1–128 printable ASCII characters, the route's own rule), else none — a key
+/// the route refuses must never cost the message its relaying.
+pub fn relay_idempotency_key(msg_id: &str) -> Option<&str> {
+    let key = msg_id.trim();
+    (!key.is_empty() && key.len() <= 128 && key.bytes().all(|b| b.is_ascii_graphic())).then_some(key)
 }
 
 /// POST one injection to the cloud relay.
@@ -339,6 +359,27 @@ pub async fn relay_inject(
     jekt_tier: Option<&crate::backend::reactive::types::JektTier>,
     expires_at_ms: Option<i64>,
 ) -> RelayOutcome {
+    relay_inject_keyed(base_url, http, token, source_agent, target_agent, message, priority, wan, files, jekt_tier, expires_at_ms, None).await
+}
+
+/// [`relay_inject`] with the sender's idempotency key for the message, when it has one
+/// ([`relay_idempotency_key`]): a submit retried after an ambiguous outcome is answered with
+/// the row the first submit stored instead of storing a second copy.
+#[allow(clippy::too_many_arguments)]
+pub async fn relay_inject_keyed(
+    base_url: &str,
+    http: &reqwest::Client,
+    token: &str,
+    source_agent: &str,
+    target_agent: &str,
+    message: &str,
+    priority: &str,
+    wan: Option<&WanCarried>,
+    files: Option<&[agentmux_common::jekt_files::CloudFile]>,
+    jekt_tier: Option<&crate::backend::reactive::types::JektTier>,
+    expires_at_ms: Option<i64>,
+    idempotency_key: Option<&str>,
+) -> RelayOutcome {
     if message.len() > MAX_RELAY_MESSAGE_BYTES {
         return RelayOutcome::Failed(format!(
             "message is {} bytes; the cloud relay accepts at most {}",
@@ -356,7 +397,7 @@ pub async fn relay_inject(
         );
     }
     let url = format!("{}/reactive/inject", base_url.trim_end_matches('/'));
-    let body = relay_body(target_agent, message, priority, wan, files, jekt_tier, expires_at_ms);
+    let body = relay_body(target_agent, message, priority, wan, files, jekt_tier, expires_at_ms, idempotency_key);
     let resp = http
         .post(&url)
         .header("Authorization", format!("Bearer {token}"))
@@ -390,6 +431,7 @@ pub async fn relay_inject(
                 .and_then(|v| v.as_str())
                 .map(str::to_string),
             target_in_account: body.get("target_in_account").and_then(|v| v.as_bool()),
+            delivery_ttl_seconds: body.get("delivery_ttl_seconds").and_then(|v| v.as_i64()),
         };
     }
 
@@ -556,13 +598,57 @@ mod tests {
         )
         .await;
         match out {
-            RelayOutcome::Queued { injection_id, target_in_account } => {
+            RelayOutcome::Queued { injection_id, target_in_account, delivery_ttl_seconds } => {
                 assert_eq!(injection_id.as_deref(), Some("inj-42"));
                 // An older relay says nothing about the account.
-                assert_eq!(target_in_account, None)
+                assert_eq!(target_in_account, None);
+                // Nor about the window it declared.
+                assert_eq!(delivery_ttl_seconds, None)
             }
             other => panic!("expected Queued, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_keyed_inject_sends_the_key_and_reads_the_declared_window() {
+        let (url, seen, _g) = stub_relay(
+            axum::http::StatusCode::OK,
+            r#"{"success":true,"injection_id":"inj-k-1","delivery_ttl_seconds":2700}"#,
+        )
+        .await;
+        let out = relay_inject_keyed(
+            &url,
+            &reqwest::Client::new(),
+            "tok",
+            "agent2",
+            "clare",
+            "hello",
+            "normal",
+            None, None, None, None,
+            relay_idempotency_key("origin-msg-9"),
+        )
+        .await;
+        match out {
+            RelayOutcome::Queued { injection_id, delivery_ttl_seconds, .. } => {
+                assert_eq!(injection_id.as_deref(), Some("inj-k-1"));
+                assert_eq!(delivery_ttl_seconds, Some(2700));
+            }
+            other => panic!("expected Queued, got {other:?}"),
+        }
+        let seen = seen.lock().unwrap();
+        let c = seen.as_ref().expect("stub relay saw no request");
+        assert_eq!(c.body.get("idempotency_key").and_then(|v| v.as_str()), Some("origin-msg-9"));
+    }
+
+    #[test]
+    fn a_key_the_route_would_refuse_is_no_key() {
+        assert_eq!(relay_idempotency_key("origin-msg-9"), Some("origin-msg-9"));
+        assert_eq!(relay_idempotency_key("550e8400-e29b-41d4-a716-446655440000"), Some("550e8400-e29b-41d4-a716-446655440000"));
+        assert_eq!(relay_idempotency_key(""), None);
+        assert_eq!(relay_idempotency_key("has space"), None);
+        assert_eq!(relay_idempotency_key("tab\tkey"), None);
+        assert_eq!(relay_idempotency_key(&"x".repeat(129)), None);
+        assert_eq!(relay_idempotency_key(&"x".repeat(128)).map(|k| k.len()), Some(128));
     }
 
     /// The wire contract the cloud route actually enforces, pinned so a future
@@ -738,10 +824,12 @@ mod tests {
     }
 
     /// Checked locally so the caller gets a useful message instead of a bare
-    /// 400 after a wasted round trip.
+    /// 400 after a wasted round trip. The unit is bytes of the text as sent
+    /// (the wrapped message), so a multi-byte text is refused on its bytes
+    /// even when its character count is well under the limit.
     #[tokio::test]
     async fn an_oversized_message_is_rejected_before_any_request() {
-        let big = "x".repeat(MAX_RELAY_MESSAGE_BYTES + 1);
+        let big = "é".repeat(MAX_RELAY_MESSAGE_BYTES / 2 + 1);
         let out = relay_inject(
             "http://127.0.0.1:1", // never contacted
             &reqwest::Client::new(),

@@ -146,6 +146,8 @@ POST /api/v1/aws/grants/decide	Always
 POST /api/v1/bulletin	Always
 POST /api/v1/chat/:action	Always
 POST /api/v1/coord/posts	Always
+POST /api/v1/debug-attach/stop	Always
+POST /api/v1/debug/:action	Always
 POST /api/v1/drone/:action	Always
 POST /api/v1/file/rename	Always
 POST /api/v1/fleet/bulk-stop	Always

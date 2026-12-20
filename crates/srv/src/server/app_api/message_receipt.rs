@@ -29,11 +29,29 @@ pub(crate) fn answer(sender: &str, msgid: &str) -> Result<Value, Refusal> {
     }
     match crate::backend::jekt_receipts::status(sender, msgid) {
         Some(s) => Ok(json!({ "msgid": msgid, "to": s.to, "state": s.state, "reason": s.reason, "at": s.at, "attempts": s.attempts, "next_attempt_at": s.next_at })),
-        None => Ok(json!({
-            "msgid": msgid,
-            "state": "unknown",
-            "note": "this machine has no Jekt v2 message with that id from you: it went as version 1, it is older than this machine remembers, or it was not yours",
-        })),
+        // A message queued at the cloud relay has no Jekt v2 receipt: the relay watch knows it
+        // by either id (the injection id the send answered with, or the origin message id) and
+        // says only what it can honestly say — still queued (`sent`), or its window passed
+        // unconfirmed (`gave up`); never accepted or delivered.
+        None => match crate::muxbus::relay_watch::receipt_of(sender, msgid) {
+            Some(r) => Ok(json!({
+                "msgid": msgid,
+                "to": r.to,
+                "state": r.state,
+                "injection_id": r.injection_id,
+                "origin_msgid": r.msgid,
+                "note": if r.state == "gave up" {
+                    "queued at the cloud relay and its window passed with no word from the target: treat it as not received"
+                } else {
+                    "queued at the cloud relay, unconfirmed: no receipt has come back"
+                },
+            })),
+            None => Ok(json!({
+                "msgid": msgid,
+                "state": "unknown",
+                "note": "this machine has no Jekt v2 message with that id from you: it went as version 1, it is older than this machine remembers, or it was not yours",
+            })),
+        },
     }
 }
 
@@ -52,6 +70,16 @@ pub(crate) async fn handle_message_receipt(State(state): State<AppState>, caller
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relay_queued_message_is_found_by_either_id_for_its_sender_only() {
+        crate::muxbus::relay_watch::seed_for_test("beeb", "parlo", "inj-k-receipt-1", Some("origin-receipt-1"));
+        for asked in ["inj-k-receipt-1", "origin-receipt-1"] {
+            let told = answer("beeb", asked).unwrap();
+            assert_eq!((told["state"].as_str(), told["to"].as_str(), told["injection_id"].as_str()), (Some("sent"), Some("parlo"), Some("inj-k-receipt-1")), "{asked}: {told}");
+            assert_eq!(answer("korp", asked).unwrap()["state"], "unknown", "another agent is told nothing of it");
+        }
+    }
 
     #[test]
     fn a_message_is_told_to_its_sender_only_and_an_unknown_one_says_so() {

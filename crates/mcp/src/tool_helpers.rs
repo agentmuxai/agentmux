@@ -398,12 +398,17 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
     // counts once it has run while signed in, so one of the sender's own
     // that hasn't yet still gets `false` and can still receive it (Codex
     // P2 on #4249): a hint, never "only another account".
+    // The window the relay declared for this message, when its answer carries one: what the
+    // promise below says. An older relay declares none, and the standing 30 minutes applies.
+    let window = relay_window_words(result);
     let not_yours = if result.get("target_in_account").and_then(|v| v.as_bool()) == Some(false) {
-        " No agent of that name has signed in from your account yet, so check the spelling. \
-         It is still delivered if one of your agents with that name signs in within 30 \
-         minutes, or if another account has an agent with that name."
+        format!(
+            " No agent of that name has signed in from your account yet, so check the spelling. \
+             It is still delivered if one of your agents with that name signs in within {window}, \
+             or if another account has an agent with that name."
+        )
     } else {
-        ""
+        String::new()
     };
     // What srv could see when it queued the message: the target runs on no LAN peer (or it would
     // have been delivered there), so only an install of the sender's elsewhere can pick it up.
@@ -433,15 +438,26 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
         many => format!(" Did you mean one of: {}? They are agents on this machine.", many.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(", ")),
     };
     Ok(format!(
-        "QUEUED for {to} via the cloud relay (unconfirmed, expires in 30 min) — not confirmed \
+        "QUEUED for {to} via the cloud relay (unconfirmed, expires in {window}) — not confirmed \
          yet, and it may already have arrived: do not send it again now. The relay accepted \
-         it; their AgentMux picks it up when it next syncs, and the relay drops it after 30 \
-         minutes if nothing does (which is what happens if that instance stays offline). If {to} has not written \
+         it; their AgentMux picks it up when it next syncs, and the relay drops it after {window} \
+         if nothing does (which is what happens if that instance stays offline). If {to} has not written \
          to you by then, you get a note that it was never confirmed, and that is the time to \
          send it again. You get this same result for an agent name that \
          does not exist anywhere, so check the spelling against Agents list if you \
          expected local delivery.{kept}{meant}{nowhere_near}{not_yours}{id}"
     ))
+}
+
+/// How long the relay keeps a queued message, in the words the queued answer promises: the
+/// answer's declared `delivery_ttl_seconds` when it carries one (whole hours said as hours,
+/// anything else rounded up to minutes), else the standing 30 minutes.
+pub(crate) fn relay_window_words(result: &Value) -> String {
+    match result.get("delivery_ttl_seconds").and_then(|v| v.as_i64()).filter(|s| *s > 0) {
+        Some(secs) if secs >= 3600 && secs % 3600 == 0 => format!("{} h", secs / 3600),
+        Some(secs) => format!("{} min", (secs + 59) / 60),
+        None => "30 min".to_string(),
+    }
 }
 
 /// The reply to `held: true`: srv kept the message and says why and until when.

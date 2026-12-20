@@ -128,7 +128,7 @@ describe("drawing", () => {
     });
 
     it("the menu-bar glyph is black ink on transparent, 36 x 36, with one thickness and one gap", () => {
-        const img = decode(out("crates/launcher/resources/menubar-template.png"));
+        const img = decode(out("crates/tray/resources/menubar-template.png"));
         expect([img.w, img.h]).toEqual([36, 36]);
         expect(img.at(0, 0)[3]).toBe(0);
         expect(img.at(4, 4)).toEqual([0, 0, 0, 255]);

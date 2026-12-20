@@ -422,6 +422,47 @@ async fn a_release_the_relay_refuses_does_not_stop_the_next_one() {
     assert_eq!(body_of(&asked, "POST /reactive/release").len(), 2);
 }
 
+#[test]
+fn only_a_busy_receiver_or_an_uncertified_sender_key_is_a_transient_envelope_refusal() {
+    use super::transient_refusal;
+    assert!(transient_refusal("busy"), "a full dedup store clears as entries age out");
+    assert!(transient_refusal("not_certified"), "the key directory may publish the key in between pulls");
+    for code in ["malformed", "signature_invalid", "expired", "too_old", "replayed", "unknown_recipient", "unsupported_body", "not_permitted"] {
+        assert!(!transient_refusal(code), "{code} is a property of the message, permanent for this copy");
+    }
+}
+
+#[tokio::test]
+async fn a_permanently_bad_envelope_stays_claimed_and_is_not_reoffered() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    let junk = format!("{}not json", crate::backend::jekt_v2::PREFIX);
+    let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": junk }]));
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    assert_eq!(lines(&asked), ["POST /reactive/ack"], "claimed, not delivered, and NOT released for another pull");
+    assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
+}
+
+#[tokio::test]
+async fn an_envelope_refused_transiently_gives_its_claim_back_to_pending() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    // A service envelope whose sender key this install has not certified yet: the key directory
+    // may publish it by the next pull, so the claim goes back instead of stranding as delivered.
+    let wire = serde_json::json!({ "envelope": { "service": "svc-that-does-not-exist-50707", "from": { "key": "no-such-key" } } });
+    let message = format!("{}{wire}", crate::backend::jekt_v2::PREFIX);
+    let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": message }]));
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"], "claimed, refused transiently, released for a later pull");
+    assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
+}
+
 #[tokio::test]
 async fn a_manifest_the_cloud_limits_refuse_is_delivered_and_the_claim_kept() {
     let agent = agent_name();
