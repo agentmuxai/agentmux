@@ -24,9 +24,9 @@ Author: Lazo, 2026-12-20. Read against main at `0ddc63e4f7`.
 
 The diagnosis comes first, and the gap is fixed at its source. What the code allows is below. The build's first step (section 9, PR 1) records the cause of every refusal, so the list is confirmed from the fleet's own refusals and not guessed.
 
-### 3.1 What a computer with two installs shows (read-only, 2026-12-20)
+### 3.1 Two installs of one computer
 
-- A computer can hold two installs with separate identities (a stable install and a headless one). Agents run by one install have also been run by the other: the agent definitions and the per-name LAN keys are shared by the data home (`agent_lan_keys::aligned_name_key`, `host_lan_keys`), the WAN agent keys and the install identity are not (`wan.db` is per install). Both installs say the same host name.
+- AgentMux can be installed more than once on one computer (a stable install and a headless one, say), each with its own install identity. An agent can be run by either: the agent definitions and the per-name LAN keys are shared by the data home (`agent_lan_keys::aligned_name_key`, `host_lan_keys`), the WAN agent keys and the install identity are not (`wan.db` is per install). Both installs report the same host name.
 - A split shows on the **peers'** side: a peer that pinned a name while one install ran it later sees the other install speaking for it, and the pin is bound to the first. That is cause 1 of section 3.2. The build's step 1 records the cause of every refusal (section 9), so the count by cause is measured, not assumed.
 - A computer whose install identity changed shows up in the same way: its older install identity is no longer running and cannot vouch for, or hand over to, the new one.
 
