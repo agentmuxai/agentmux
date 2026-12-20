@@ -247,8 +247,12 @@ pub(in crate::backend::reactive) fn is_cryptographically_verified(req: &Injectio
     // forcing, above; a WAN verdict with no instance relaxes nothing.
     // (see https://docs.agentmux.ai/internals/jekt-protocol/)
     let any_failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || req.wan_check().failed();
+    // A host-tier signature proves the sender only where `jekt_trust` reads it: on the host and channel tiers. On a LAN or WAN
+    // delivery the label ignores it (`network-claimed`), so the stop rule must too, or the marker says nothing was checked
+    // while `ESCALATE=none` says the sender is proven.
+    let host_signature_counts = matches!(delivery_tier, "host" | "channel");
     !any_failed
-        && (req.sig_verified == Some(true)
+        && ((host_signature_counts && req.sig_verified == Some(true))
         || req.reagent_verified == Some(true)
         || req.lan_verified == Some(true)
         || req.channel_verified == Some(true)
