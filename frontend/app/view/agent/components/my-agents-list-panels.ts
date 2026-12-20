@@ -299,24 +299,26 @@ async function handleLogin(s: RowPanelsState, row: RecentSessionRow): Promise<vo
     setSwitchState(s, id, { busy: true, error: null });
     try {
         const runtime = s.props.runtimeOf?.(id);
-        const fresh = s.props.resolveOpenDefinitions ? await s.props.resolveOpenDefinitions().catch(() => null) : null;
-        const openBlock = fresh?.get(id) ?? openMap(s).get(id);
-        const blockId = openBlock ?? runtime?.block_id;
-        if (blockId && s.props.onSwitchToExisting) {
-            if (fresh?.has(id)) s.setFreshOpen(fresh);
-            const outcome: SwitchToExistingResult | void = await s.props.onSwitchToExisting(blockId);
-            if (outcome && outcome.ok === false) {
-                setSwitchState(s, id, { busy: false, error: outcome.message });
+        if (runtime?.state !== "signed_out") {
+            // Not the signed-out action: show its existing pane as Switch does.
+            const fresh = s.props.resolveOpenDefinitions ? await s.props.resolveOpenDefinitions().catch(() => null) : null;
+            const blockId = fresh?.get(id) ?? openMap(s).get(id) ?? runtime?.block_id;
+            if (blockId && s.props.onSwitchToExisting) {
+                if (fresh?.has(id)) s.setFreshOpen(fresh);
+                const outcome: SwitchToExistingResult | void = await s.props.onSwitchToExisting(blockId);
+                if (outcome && outcome.ok === false) {
+                    setSwitchState(s, id, { busy: false, error: outcome.message });
+                    return;
+                }
+                setSwitchState(s, id, { busy: false, error: null });
+                closePanels(s);
                 return;
             }
-            setSwitchState(s, id, { busy: false, error: null });
-            closePanels(s);
-            return;
         }
         setSwitchState(s, id, { busy: false, error: null });
         closePanels(s);
-        // No pane to show (or no handler to show it): open the agent here; its sign-in panel is in the pane.
-        if (s.props.onAttach) s.props.onAttach(row);
+        // A signed-out agent opens (attaches/starts) rather than just revealing: its pane shows the sign-in panel.
+        if (s.props.onAttach) await Promise.resolve(s.props.onAttach(row));
         else s.props.onReattach(row);
     } catch (e) {
         const reason = e instanceof Error ? e.message : String(e);

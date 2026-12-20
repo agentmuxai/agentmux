@@ -50,6 +50,13 @@ describe("attachRunningAgent", () => {
         expect(h.open).not.toHaveBeenCalled();
     });
 
+    it("opens (starts/revives) a signed-out agent instead of revealing its pane alone", async () => {
+        h.meta = { "agent:id": "def-1" };
+        await attachRunningAgent(row, { block_id: "blk-1", state: "signed_out" });
+        expect(h.reveal).not.toHaveBeenCalled();
+        expect(h.open).toHaveBeenCalledWith({ agent_id: "def-1", name: "Tessa" });
+    });
+
     it("opens it in the active tab when its block is parked", async () => {
         h.meta = { "agent:parked": true };
         await attachRunningAgent(row, { block_id: "blk-1" });

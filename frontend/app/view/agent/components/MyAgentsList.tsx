@@ -147,7 +147,7 @@ export interface MyAgentsListProps {
      * Called when the user clicks an agent that runs with no pane shown anywhere: it attaches to the
      * process that is running, where `onReattach` would start another one.
      */
-    onAttach?: (row: RecentSessionRow) => void;
+    onAttach?: (row: RecentSessionRow) => void | Promise<void>;
 }
 
 export const MyAgentsList = (props: MyAgentsListProps): JSX.Element => {

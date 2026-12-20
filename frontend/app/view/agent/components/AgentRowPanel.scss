@@ -34,6 +34,10 @@
     color: var(--secondary-text-color);
 }
 
+.agent-row-panel-note.agent-row-panel-error {
+    color: var(--error-color);
+}
+
 // A panel's actions: the same wrapping row of buttons the New Agent panel ends with.
 .agent-row-panel-actions {
     display: flex;

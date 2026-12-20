@@ -203,6 +203,19 @@ describe("focusComposerWhenReady (launch path)", () => {
         expect(document.activeElement).toBe(outside);
     });
 
+    it("stops when the window loses focus, so a launch in the background never pulls focus back", () => {
+        const { ta, content } = makeBlock("blk");
+        content.setAttribute("inert", "");
+        focusComposerWhenReady(ta, "blk");
+        vi.advanceTimersByTime(200);
+        expect(document.activeElement).not.toBe(ta);
+        // Another window now has the keys; the launch finishes mounting here without taking focus back.
+        window.dispatchEvent(new Event("blur"));
+        content.removeAttribute("inert");
+        vi.advanceTimersByTime(1000);
+        expect(document.activeElement).not.toBe(ta);
+    });
+
     it("stops trying after the launch window", () => {
         const { ta, content } = makeBlock("blk");
         content.setAttribute("inert", "");

@@ -122,6 +122,10 @@ function launchFocusReadiness(ta: HTMLTextAreaElement, blockId: string): Readine
 export function focusComposerWhenReady(ta: HTMLTextAreaElement, blockId: string): () => void {
     const deadline = Date.now() + LAUNCH_FOCUS_WINDOW_MS;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const cancel = (): void => {
+        if (timer != null) clearTimeout(timer);
+        timer = null;
+    };
     const attempt = (): void => {
         timer = null;
         const readiness = launchFocusReadiness(ta, blockId);
@@ -129,9 +133,13 @@ export function focusComposerWhenReady(ta: HTMLTextAreaElement, blockId: string)
         if (readiness === "focus" && focusComposer(ta) && document.activeElement === ta) return;
         if (Date.now() < deadline) timer = setTimeout(attempt, LAUNCH_FOCUS_POLL_MS);
     };
+    // A launch focus request may outlive the window being in front (a launch in another window, or the person
+    // switching windows during it). Never keep asking for focus in a background window: a DOM focus request there
+    // can pull the window back and take focus from the pane the person switched to.
+    if (typeof window !== "undefined") window.addEventListener("blur", cancel);
     attempt();
     return () => {
-        if (timer != null) clearTimeout(timer);
-        timer = null;
+        cancel();
+        if (typeof window !== "undefined") window.removeEventListener("blur", cancel);
     };
 }
