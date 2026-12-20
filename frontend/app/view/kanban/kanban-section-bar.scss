@@ -19,6 +19,10 @@
     flex-direction: column;
     gap: var(--space-1);
     min-width: 0;
+    // Never wider than its grid area, for the same reason as the stage strip beside it: a flex
+    // column's max-content must not push the board past the pane at 200% zoom in a narrow pane.
+    max-width: 100%;
+    overflow-x: hidden;
     padding: var(--space-1) 0;
     background: var(--main-bg-color);
     border-bottom: 1px solid var(--border-color);

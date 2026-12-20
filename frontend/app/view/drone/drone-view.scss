@@ -359,15 +359,18 @@
     pointer-events: none;
 }
 
-// The Trigger card: a strip above the canvas, so it never covers a node. One line; a long list scrolls sideways.
+// The Trigger card: a strip above the canvas, so it never covers a node. It wraps in a narrow pane (its rows
+// drop below each other) instead of scrolling sideways past the pane's edge; a long row still scrolls inside
+// itself only when one item alone is wider than the pane, which the item caps below prevent.
 .drone-trigger {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 14px;
+    gap: 4px 14px;
     flex: none;
+    max-width: 100%;
+    min-width: 0;
     padding: 4px 8px;
-    overflow-x: auto;
     background: var(--main-bg-color);
     border-bottom: 1px solid var(--border-color);
     font-size: var(--text-sm);
@@ -383,9 +386,27 @@
 .drone-trigger-row,
 .drone-trigger-agents {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     gap: 6px;
+
+    // The agents select sizes to its longest option in a browser: cap it at the row (the same cap the bar's
+    // "Open…" select has), so a long placeholder cannot push the row past the pane's edge.
+    > select {
+        min-width: 0;
+        max-width: min(100%, 16em);
+        text-overflow: ellipsis;
+    }
+
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
 }
 
 .drone-approval {
@@ -437,12 +458,21 @@
     min-width: 0;
 }
 
-.drone-trigger-kind,
-.drone-trigger-note {
+.drone-trigger-kind {
     flex: none;
     margin: 0;
     color: var(--secondary-text-color);
     white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+// The “no agent…/no job…” lines under the strip: plain wrapped text (they are <p>s in the strip's flow, not
+// nowrap chips), so they break onto their own lines inside the pane instead of running past its edge.
+.drone-trigger-note {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--secondary-text-color);
     min-width: 0;
     overflow-wrap: anywhere;
 }
