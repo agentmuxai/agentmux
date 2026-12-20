@@ -621,6 +621,22 @@ impl RunLedger {
         self.run_changed(run_id);
     }
 
+    /// A one-step Message drone delivered to a pane: remember the pane and the agent that took it so the agent can
+    /// report the run, without following a turn (the drone run is already done).
+    pub fn note_receiver(&self, run_id: &str, block_id: &str) {
+        if block_id.is_empty() {
+            return;
+        }
+        let pane = self.pane(block_id);
+        let receiver = [pane.agent_uid.as_str(), registered_uid(block_id).as_deref().unwrap_or("")]
+            .into_iter()
+            .find(|u| !u.is_empty())
+            .unwrap_or("");
+        if let Err(e) = self.store.job_run_set_receiver(run_id, receiver, block_id) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't note a message run's receiver");
+        }
+    }
+
     /// A job's `drone` action with `run_on` started a run on another machine: the job's row runs from `now` (so its timeout
     /// applies) and links to the remote run. The row is closed by whoever follows that run.
     pub fn run_on_attached(&self, run_id: &str, host: &str, remote_run: &str, now: i64) {
