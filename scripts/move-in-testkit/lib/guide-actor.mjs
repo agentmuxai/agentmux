@@ -173,7 +173,7 @@ export class GuideActor {
     }
 
     syncBeatsFromState(state) {
-        const domains = state?.files?.domains?.domains ?? [];
+        const domains = state?.files?.["domains.json"]?.domains ?? [];
         const findDomain = (folder, rename) => {
             const normal = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
             const f = normal(folder);
@@ -308,6 +308,9 @@ export class GuideActor {
                         try {
                             outcome = await restartFn({ planId: state?.planId ?? this.hooks.getPlanId?.() ?? null });
                         } catch (error) {
+                            // Once the app was stopped for the restart, a failed relaunch/attach is fatal: the
+                            // run cannot continue against a dead app and a closed driver.
+                            if (error?.fatalRestart) throw error;
                             outcome = { restarted: false, reason: error.message };
                         }
                     }
@@ -361,7 +364,7 @@ export class GuideActor {
         if (!this.panelBeat) return false;
         const target = this.result.beats[this.panelBeat.id];
         if (!target || target.status === "exercised" || this.panelDone) return false;
-        if (!state?.files?.domains && kind !== "grouping" && kind !== "team") return false;
+        if (!state?.files?.["domains.json"] && kind !== "grouping" && kind !== "team") return false;
         if (kind === "grouping" || kind === "team") return true;
         return /panel|bring your history|rename|open it myself/i.test(text);
     }
@@ -385,7 +388,7 @@ export class GuideActor {
 
     async performProbe() {
         const state = await this.readState();
-        const agents = state?.files?.ready?.agents ?? [];
+        const agents = state?.files?.["ready.json"]?.agents ?? [];
         this.result.timings.t_handover = this.clock();
         this.emit("handover", { agents: agents.map((a) => a.name) });
         await this.snapshot("ready");
@@ -440,7 +443,7 @@ export class GuideActor {
                 second = { ok: false, error: error.message };
             }
         }
-        const noop = Boolean(second && (second.body?.undone === false || second.status === 200));
+        const noop = Boolean(second && second.body?.undone === false);
         this.result.undo = {
             first: { undone: true, at: this.result.timings.t_undo_done },
             second,
@@ -467,7 +470,7 @@ export class GuideActor {
             const state = await this.readState();
             if (state) {
                 this.syncBeatsFromState(state);
-                const ready = state.files?.ready;
+                const ready = state.files?.["ready.json"];
                 if (ready && !this.readyObserved) {
                     this.readyObserved = true;
                     const rows = await this.refreshTranscript();
@@ -475,7 +478,7 @@ export class GuideActor {
                     this.emit("ready_observed", { agents: (ready.agents ?? []).map((a) => a.name) });
                 }
                 if (this.undoCardAllowed && !this.undoDone) {
-                    const undone = Boolean(ready?.undoneMs) || state.files?.undo?.undone === true;
+                    const undone = Boolean(ready?.undoneMs) || state.files?.["undo.json"]?.undone === true;
                     if (undone) {
                         await this.finishUndo(state);
                         break;

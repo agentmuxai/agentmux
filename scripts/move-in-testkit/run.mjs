@@ -422,33 +422,41 @@ export async function runTest(rawOptions = {}, deps = {}) {
                 }
                 addEvent("restart_stop", { planId });
                 try {
-                    driver?.close?.();
-                } catch {
-                    // ignore
+                    try {
+                        driver?.close?.();
+                    } catch {
+                        // ignore
+                    }
+                    await (deps.stopRecordedPids ?? stopRecordedPids)(outDir, {
+                        platform: platform === "windows" ? "win32" : platform === "macos" ? "darwin" : "linux",
+                        terminate: deps.terminatePid ?? terminatePid,
+                    });
+                    const restartSince = clock();
+                    const restartLog = path.join(outDir, "logs", "launch-restart.log");
+                    const respawned = await spawnFn(launchPlan, { logPath: restartLog });
+                    if (respawned?.pid) recordPidFn(outDir, respawned.pid, { kind: "launcher-restart" });
+                    const newDiscovery = await waitDiscoveryFn({
+                        root: dataDir,
+                        sinceMs: restartSince,
+                        timeoutMs: options.launchTimeoutMs ?? 120000,
+                        alive: deps.isPidAlive ?? isPidAlive,
+                    });
+                    if (newDiscovery?.hostPid) recordPidFn(outDir, newDiscovery.hostPid, { kind: "host-restart" });
+                    const newTargets = await waitCdpFn({ port: newDiscovery.debugPort, timeoutMs: options.cdpTimeoutMs ?? 60000 });
+                    const newOwnership = verifyCdpOwnership(newTargets, newDiscovery);
+                    if (!newOwnership.ok) throw new Error(newOwnership.reason || "relaunched app did not pass ownership check");
+                    const newDriver = await connectFn({ port: newDiscovery.debugPort });
+                    driver = newDriver;
+                    discovery = newDiscovery;
+                    addEvent("restart_launched", { debugPort: newDiscovery.debugPort, hostPid: newDiscovery.hostPid });
+                    return { restarted: true, driver: newDriver, discovery: newDiscovery };
+                } catch (error) {
+                    // Past this point the app was stopped and the driver closed; a relaunch or attach failure
+                    // is fatal, not a beat that was not exercised.
+                    const fatal = new Error(`restart mid-import failed after stopping the app: ${error?.message ?? error}`);
+                    fatal.fatalRestart = true;
+                    throw fatal;
                 }
-                await (deps.stopRecordedPids ?? stopRecordedPids)(outDir, {
-                    platform: platform === "windows" ? "win32" : platform === "macos" ? "darwin" : "linux",
-                    terminate: deps.terminatePid ?? terminatePid,
-                });
-                const restartSince = clock();
-                const restartLog = path.join(outDir, "logs", "launch-restart.log");
-                const respawned = await spawnFn(launchPlan, { logPath: restartLog });
-                if (respawned?.pid) recordPidFn(outDir, respawned.pid, { kind: "launcher-restart" });
-                const newDiscovery = await waitDiscoveryFn({
-                    root: dataDir,
-                    sinceMs: restartSince,
-                    timeoutMs: options.launchTimeoutMs ?? 120000,
-                    alive: deps.isPidAlive ?? isPidAlive,
-                });
-                if (newDiscovery?.hostPid) recordPidFn(outDir, newDiscovery.hostPid, { kind: "host-restart" });
-                const newTargets = await waitCdpFn({ port: newDiscovery.debugPort, timeoutMs: options.cdpTimeoutMs ?? 60000 });
-                const newOwnership = verifyCdpOwnership(newTargets, newDiscovery);
-                if (!newOwnership.ok) return { restarted: false, reason: newOwnership.reason };
-                const newDriver = await connectFn({ port: newDiscovery.debugPort });
-                driver = newDriver;
-                discovery = newDiscovery;
-                addEvent("restart_launched", { debugPort: newDiscovery.debugPort, hostPid: newDiscovery.hostPid });
-                return { restarted: true, driver: newDriver, discovery: newDiscovery };
             });
         let actor = deps.actor;
         if (!actor) {
@@ -560,7 +568,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
         const usage = {
             guide: nullUsage(options.actor === "panel" ? "panel mode: no guide model" : "not reported"),
             memory: nullUsage("memory pass usage not reported by the build"),
-            persona: nullUsage(options.actor === "panel" ? "scripted panel actor" : "not reported"),
+            persona: actorResult?.persona?.usage ?? nullUsage(options.actor === "panel" ? "scripted panel actor" : "not reported"),
             judge: nullUsage(options.actor === "panel" ? "no judge in panel mode" : "not reported"),
         };
         writeJson(path.join(outDir, "usage.json"), usage);
