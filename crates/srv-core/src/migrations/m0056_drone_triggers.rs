@@ -274,6 +274,19 @@ fn migrate(shared: &std::path::Path, _channel_store: Option<&std::path::Path>) -
                     updated_at: now_ms,
                 };
                 store.drone_upsert(&drone).map_err(|e| format!("drone_triggers: one-step drone: {e}"))?;
+                // Keep the old job's agent ownership on the one-step drone (person-made jobs stay person-made).
+                let slug = job.created_by.trim().to_ascii_lowercase();
+                if !job.created_by_uid.trim().is_empty() && !slug.is_empty() && slug != "operator" && slug != "scheduler" {
+                    store
+                        .conn()
+                        .lock()
+                        .unwrap()
+                        .execute(
+                            "INSERT OR IGNORE INTO db_drone_access (drone_id, agent, kind, set_at, set_by) VALUES (?1, ?2, 'owner', ?3, 'migration')",
+                            rusqlite::params![new_id, slug, now_ms],
+                        )
+                        .map_err(|e| format!("drone_triggers: one-step owner: {e}"))?;
+                }
                 let mut updated = job.clone();
                 updated.action_kind = "drone".to_string();
                 updated.action = json!({ "kind": "drone", "drone_id": new_id });

@@ -103,6 +103,13 @@ fn jobs_move_into_drone_triggers_and_one_step_drones_with_nothing_lost() {
             assert_eq!(made.triggers().len(), 1);
             assert_eq!(made.triggers()[0].id, id);
             assert_eq!(made.graph.nodes[0].data["kind"], kind, "{id}");
+            let (agent, access_kind): (String, String) = store
+                .conn()
+                .lock()
+                .unwrap()
+                .query_row("SELECT agent, kind FROM db_drone_access WHERE drone_id = ?1", [&drone_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            assert_eq!((agent.as_str(), access_kind.as_str()), ("sevi", "owner"), "the old job's agent owns its one-step drone");
             // The old job id is the trigger id.
             assert_eq!(row.id, id);
         }
