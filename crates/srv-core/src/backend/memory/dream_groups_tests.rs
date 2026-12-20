@@ -159,6 +159,8 @@ fn a_value_that_is_not_usable_is_refused_whole_with_the_reason() {
     assert!(refused(json!([{ "id": "g", "selector": { "include": [{ "privacy": "secret" }] } }])).contains("private, trusted or limited"));
     assert!(refused(json!([{ "id": "g", "selector": { "include": [{ "runtime": "vm" }] } }])).contains("native or container"));
     assert!(refused(json!([{ "id": "g", "selector": { "include": [{ "ids": [" "] }] } }])).contains("blank id"));
+    assert!(refused(json!([{ "id": "g", "selector": { "include": [{ "model": "!" }] } }])).contains("blank after"));
+    assert!(refused(json!([{ "id": "g", "selector": { "include": [{ "model": " ! " }] } }])).contains("blank after"));
 }
 
 #[test]

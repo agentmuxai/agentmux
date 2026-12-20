@@ -205,6 +205,11 @@ pub(crate) async fn tick(state: &AppState, round: &Settings, now_ms: i64) {
         if open || turn_taken(&agent.id, today.day) {
             continue;
         }
+        // A history pass sends the agent's session text to a model, so it keeps to the dream groups too.
+        if let Some(why) = super::dream_scope::refusal(state, agent) {
+            tracing::debug!(agent = %agent.id, "dream history: skipped: {why}");
+            continue;
+        }
         match run_history(state, &agent.id, now_ms).await {
             Ok(Run::Ended(end)) => {
                 tracing::info!(agent = %agent.id, ?end, "dream history: pass ended");

@@ -110,6 +110,9 @@ impl Clause {
                 return Err(format!("`{name}` is blank"));
             }
         }
+        if self.model.as_deref().is_some_and(|m| m.trim().strip_prefix('!').is_some_and(|rest| rest.trim().is_empty())) {
+            return Err("`model` is blank after the `!`".to_string());
+        }
         Ok(())
     }
 
