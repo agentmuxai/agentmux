@@ -7,7 +7,17 @@
 
 use super::*;
 
-const ACTIONS: &[&str] = &["attach", "status", "observe", "detach"];
+const ACTIONS: &[&str] = &["attach", "status", "observe", "profile", "detach"];
+
+/// How long the call waits for srv. An observe reads up to eight windows (srv waits 25 s for them) and a profile runs up to 30 s,
+/// both past the client's usual 10 s; the rest answer from memory.
+fn wait_for(action: &str) -> Option<std::time::Duration> {
+    match action {
+        "observe" => Some(std::time::Duration::from_secs(30)),
+        "profile" => Some(std::time::Duration::from_secs(55)),
+        _ => None,
+    }
+}
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     match name {
@@ -20,7 +30,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
             let self_id = std::env::var("AGENTMUX_AGENT_ID").ok().filter(|s| !s.is_empty()).ok_or_else(|| anyhow::anyhow!("AGENTMUX_AGENT_ID is not set"))?;
             let body = body_of(&self_id, arguments);
             let url = format!("{}/api/v1/debug/{action}", cx.local_url.trim_end_matches('/'));
-            let reply = crate::srv_http::srv_post_json(cx.client, &url, cx.auth_key, &body, &format!("Debug {action}")).await?;
+            let reply = crate::srv_http::srv_post_json_within(cx.client, &url, cx.auth_key, &body, &format!("Debug {action}"), wait_for(action)).await?;
             Ok(serde_json::to_string_pretty(&reply).unwrap_or_default())
         }
         _ => Err(not_in_family()),
@@ -30,7 +40,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 /// What srv is sent: the caller, and the arguments the actions take. Nothing in it says which window or pane to read: srv takes the caller's own.
 fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
-    for key in ["attach_id", "reason", "levels", "groups", "minutes", "windows"] {
+    for key in ["attach_id", "reason", "levels", "groups", "minutes", "windows", "seconds"] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }
@@ -54,9 +64,16 @@ mod tests {
 
     #[test]
     fn the_caller_is_the_agent_and_only_the_known_arguments_go_to_srv() {
-        let args = json!({ "action": "observe", "attach_id": "a1", "groups": ["frames"], "agent_id": "someone-else", "block": "b9", "window": "w1", "windows": "own", "minutes": 20, "reason": "task 5" });
+        let args = json!({ "action": "observe", "attach_id": "a1", "groups": ["frames"], "agent_id": "someone-else", "block": "b9", "window": "w1", "windows": "own", "minutes": 20, "seconds": 8, "reason": "task 5" });
         let body = body_of("agent-one", &args);
-        assert_eq!(body, json!({ "agent_id": "agent-one", "attach_id": "a1", "groups": ["frames"], "windows": "own", "minutes": 20, "reason": "task 5" }));
+        assert_eq!(body, json!({ "agent_id": "agent-one", "attach_id": "a1", "groups": ["frames"], "windows": "own", "minutes": 20, "seconds": 8, "reason": "task 5" }));
+    }
+
+    #[test]
+    fn observe_and_profile_wait_longer_than_the_clients_usual_ten_seconds() {
+        assert!(wait_for("observe").unwrap() > std::time::Duration::from_secs(25));
+        assert!(wait_for("profile").unwrap() > std::time::Duration::from_secs(40));
+        assert_eq!(wait_for("status"), None);
     }
 
     #[tokio::test]
