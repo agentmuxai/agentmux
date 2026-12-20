@@ -33,15 +33,15 @@ export class CdpGuideUi {
     async findGuideTab({ timeoutMs = 0 } = {}) {
         const deadline = Date.now() + timeoutMs;
         for (;;) {
-            const tab = await this.driver.evaluate(`(() => {
-                const label = ${JSON.stringify(this.guideName)};
-                const wsTabs = [...document.querySelectorAll(".tab[data-tab-id]")];
-                const ws = wsTabs.find((el) => (el.innerText || "").includes(label));
-                if (ws) return { tabId: ws.getAttribute("data-tab-id"), label: (ws.innerText || "").trim(), workspace: true };
-                const paneTabs = [...document.querySelectorAll(".pane-tab[data-tab-id]")];
-                const hit = paneTabs.find((el) => (el.innerText || "").includes(label));
-                return hit ? { tabId: hit.getAttribute("data-tab-id"), label: (hit.innerText || "").trim(), workspace: false } : null;
-            })()`);
+            const tab = await this.driver.call(
+                `(label) => {
+                    const ws = [...document.querySelectorAll(".tab[data-tab-id]")].find((el) => (el.innerText || "").includes(label));
+                    if (ws) return { tabId: ws.getAttribute("data-tab-id"), label: (ws.innerText || "").trim(), workspace: true };
+                    const hit = [...document.querySelectorAll(".pane-tab[data-tab-id]")].find((el) => (el.innerText || "").includes(label));
+                    return hit ? { tabId: hit.getAttribute("data-tab-id"), label: (hit.innerText || "").trim(), workspace: false } : null;
+                }`,
+                [this.guideName]
+            );
             if (tab) return tab;
             if (Date.now() >= deadline) return null;
             await SLEEP(250);
@@ -59,11 +59,13 @@ export class CdpGuideUi {
             // the visible agent pane yet.
             const info = await this.guidePaneInfo();
             if (!info || info.name !== this.guideName || !info.visible) {
-                const paneTab = await this.driver.evaluate(`(() => {
-                    const tabs = [...document.querySelectorAll(".pane-tab[data-tab-id]")];
-                    const hit = tabs.find((el) => (el.innerText || "").includes(${JSON.stringify(this.guideName)}));
-                    return hit ? hit.getAttribute("data-tab-id") : null;
-                })()`);
+                const paneTab = await this.driver.call(
+                    `(label) => {
+                        const hit = [...document.querySelectorAll(".pane-tab[data-tab-id]")].find((el) => (el.innerText || "").includes(label));
+                        return hit ? hit.getAttribute("data-tab-id") : null;
+                    }`,
+                    [this.guideName]
+                );
                 if (paneTab) await this.driver.click(`.pane-tab[data-tab-id="${cssAttr(paneTab)}"]`).catch(() => {});
             }
         }
@@ -223,14 +225,16 @@ export class CdpGuideUi {
 
     async answerCard(choice) {
         const sel = choice === "stop" ? '[data-testid="agent-notice-stop"]' : '[data-testid="agent-notice-allow"]';
-        const visible = await this.driver.evaluate(`(() => {
-            const cards = [...document.querySelectorAll('[data-testid="agent-notice-card"]')].filter((el) => el.offsetParent !== null);
-            const el = cards.find((c) => c.getAttribute("data-notice-kind") === "move_in") ?? cards[0];
-            if (!el) return false;
-            const btn = el.querySelector(${JSON.stringify(sel)});
-            if (!btn || btn.disabled) return false;
-            return true;
-        })()`);
+        const visible = await this.driver.call(
+            `(sel) => {
+                const cards = [...document.querySelectorAll('[data-testid="agent-notice-card"]')].filter((el) => el.offsetParent !== null);
+                const el = cards.find((c) => c.getAttribute("data-notice-kind") === "move_in") ?? cards[0];
+                if (!el) return false;
+                const btn = el.querySelector(sel);
+                return Boolean(btn) && !btn.disabled;
+            }`,
+            [sel]
+        );
         if (!visible) throw new Error(`no visible notice card with a ${choice} button`);
         await this.driver.click(sel);
         return { at: this.clock(), choice };
@@ -239,9 +243,10 @@ export class CdpGuideUi {
     async waitForCardGone(id, { timeoutMs = 45000 } = {}) {
         const deadline = Date.now() + timeoutMs;
         while (Date.now() < deadline) {
-            const present = await this.driver.evaluate(`(() => {
-                return [...document.querySelectorAll('[data-testid="agent-notice-card"]')].some((el) => el.getAttribute("data-notice-id") === ${JSON.stringify(id)} && el.offsetParent !== null);
-            })()`);
+            const present = await this.driver.call(
+                `(id) => [...document.querySelectorAll('[data-testid="agent-notice-card"]')].some((el) => el.getAttribute("data-notice-id") === id && el.offsetParent !== null)`,
+                [id]
+            );
             if (!present) return { gone: true, at: this.clock() };
             await SLEEP(300);
         }
@@ -314,24 +319,28 @@ export class CdpGuideUi {
     async openAgentTab(name) {
         // Move in creates each agent in its own workspace tab (.tab[data-tab-id]); activate that workspace
         // tab first, then its pane pill when present.
-        const found = await this.driver.evaluate(`(() => {
-            const label = ${JSON.stringify(name)};
-            const ws = [...document.querySelectorAll(".tab[data-tab-id]")].find((el) => (el.innerText || "").includes(label));
-            const pane = [...document.querySelectorAll(".pane-tab[data-tab-id]")].find((el) => (el.innerText || "").includes(label));
-            return {
-                workspaceTabId: ws ? ws.getAttribute("data-tab-id") : null,
-                paneTabId: pane ? pane.getAttribute("data-tab-id") : null,
-            };
-        })()`);
+        const found = await this.driver.call(
+            `(label) => {
+                const ws = [...document.querySelectorAll(".tab[data-tab-id]")].find((el) => (el.innerText || "").includes(label));
+                const pane = [...document.querySelectorAll(".pane-tab[data-tab-id]")].find((el) => (el.innerText || "").includes(label));
+                return {
+                    workspaceTabId: ws ? ws.getAttribute("data-tab-id") : null,
+                    paneTabId: pane ? pane.getAttribute("data-tab-id") : null,
+                };
+            }`,
+            [name]
+        );
         if (!found?.workspaceTabId && !found?.paneTabId) throw new Error(`no tab for created agent ${name}`);
         if (found.workspaceTabId) {
             await this.driver.click(`.tab[data-tab-id="${cssAttr(found.workspaceTabId)}"]`);
             await SLEEP(200);
-            const paneTab = await this.driver.evaluate(`(() => {
-                const tabs = [...document.querySelectorAll(".pane-tab[data-tab-id]")];
-                const hit = tabs.find((el) => (el.innerText || "").includes(${JSON.stringify(name)}));
-                return hit ? hit.getAttribute("data-tab-id") : null;
-            })()`);
+            const paneTab = await this.driver.call(
+                `(label) => {
+                    const hit = [...document.querySelectorAll(".pane-tab[data-tab-id]")].find((el) => (el.innerText || "").includes(label));
+                    return hit ? hit.getAttribute("data-tab-id") : null;
+                }`,
+                [name]
+            );
             if (paneTab) await this.driver.click(`.pane-tab[data-tab-id="${cssAttr(paneTab)}"]`).catch(() => {});
         } else if (found.paneTabId) {
             await this.driver.click(`.pane-tab[data-tab-id="${cssAttr(found.paneTabId)}"]`);
@@ -376,21 +385,24 @@ export class CdpGuideUi {
     }
 
     async secondUndo(planId) {
-        return this.driver.evaluate(`(async () => {
-            const headers = { "Content-Type": "application/json" };
-            const api = window.api || {};
-            const key = api.getAuthKey && api.getAuthKey();
-            const session = api.getSessionToken && api.getSessionToken();
-            if (key) headers["X-AuthKey"] = key;
-            if (session) headers["X-AM-Session"] = session;
-            const res = await fetch("/api/v1/move-in/undo", {
-                method: "POST",
-                headers,
-                body: JSON.stringify({ planId: ${JSON.stringify(planId)}, keepAgents: false, keepRecord: false }),
-            });
-            const json = await res.json().catch(() => null);
-            return { status: res.status, ok: Boolean(res.ok && json && json.ok), body: json };
-        })()`);
+        return this.driver.call(
+            `async (planId) => {
+                const headers = { "Content-Type": "application/json" };
+                const api = window.api || {};
+                const key = api.getAuthKey && api.getAuthKey();
+                const session = api.getSessionToken && api.getSessionToken();
+                if (key) headers["X-AuthKey"] = key;
+                if (session) headers["X-AM-Session"] = session;
+                const res = await fetch("/api/v1/move-in/undo", {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({ planId, keepAgents: false, keepRecord: false }),
+                });
+                const json = await res.json().catch(() => null);
+                return { status: res.status, ok: Boolean(res.ok && json && json.ok), body: json };
+            }`,
+            [planId]
+        );
     }
 
     async screenshot(filePath) {
