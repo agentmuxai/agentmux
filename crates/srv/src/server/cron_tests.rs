@@ -14,6 +14,7 @@ use tower::ServiceExt;
 
 use crate::backend::jobs::RunLedger;
 use crate::backend::storage::agents::test_agent_def;
+use crate::backend::storage::drone_store::DroneStore;
 use crate::server::AppState;
 
 /// A state whose cron store and run ledger are its (identity-schema) test
@@ -306,7 +307,13 @@ async fn a_definition_is_created_with_its_time_zone_and_listed_on_both_routes() 
     let id = v["job"]["id"].as_str().unwrap().to_string();
     state.cron_scheduler.cancel_job(&id);
     assert_eq!((v["job"]["tz"].as_str(), v["job"]["trigger_kind"].as_str()), (Some("America/New_York"), Some("cron")));
-    assert_eq!(v["job"]["definition"]["action"]["to"], "uid-jobs-owner");
+    assert_eq!(v["trigger_id"], id.as_str(), "the trigger keeps the old job id");
+    assert_eq!(v["job"]["action_kind"], "drone", "a prompt is a one-step drone now");
+    let drone_id = v["drone_id"].as_str().unwrap();
+    let drone = state.id_store.drone_get(drone_id).unwrap().unwrap();
+    assert_eq!(drone.triggers()[0].id, id);
+    let msg = drone.graph.nodes.iter().find(|n| n.data["kind"] == "message").expect("its one step is a Message block");
+    assert_eq!((msg.data["to"].as_str(), msg.data["body"].as_str()), (Some("uid-jobs-owner"), Some("check the docs")));
     let job = state.mstore.cron_get(&id).unwrap().unwrap();
     assert_eq!((job.target.as_str(), job.target_uid.as_str()), ("jobs-owner", "uid-jobs-owner"), "a UID names its agent");
     assert_eq!(job.created_by, "jobs-owner");
@@ -427,7 +434,7 @@ async fn agents_create_their_own_message_jobs_and_containers_do_the_same_but_for
         let (status, v) = send(&state, Method::POST, Some(&boxed), "/agentmux/jobs", Some(definition(action.clone()))).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{v}");
         let why = v["error"].as_str().unwrap();
-        assert!(why.contains("on the host") && why.contains("message or task job") && why.contains("your leader"), "{why}");
+        assert!(why.contains("on the host") && why.contains("one-step prompt or task drone") && why.contains("your leader"), "{why}");
         // The same edit onto its own message job.
         let (status, v) = send(&state, Method::PATCH, Some(&boxed), &uri, Some(action)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{v}");
@@ -639,7 +646,7 @@ async fn a_spawn_job_is_created_and_run_only_through_the_host() {
     let edit = json!({ "action": { "kind": "spawn", "leader": "uid-jobs-owner", "brief": "go" } });
     let (status, _) = send(&state, Method::PATCH, Some(&owner), &format!("/agentmux/jobs/{plain}"), Some(edit)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(state.mstore.cron_get(&plain).unwrap().unwrap().action_kind, "message");
+    assert_eq!(state.mstore.cron_get(&plain).unwrap().unwrap().action_kind, "drone");
 
     // The host runs one now, subject to the same policy.
     let (status, v) = host(&state, Some("host-ipc-token"), json!({ "action": "create", "definition": spawn_definition("uid-jobs-owner") })).await;
@@ -753,7 +760,7 @@ async fn a_drone_action_runs_the_drone_and_closes_the_jobs_row_when_it_ends() {
     job.action = json!({ "kind": "drone", "drone_id": spending.id });
     let crate::backend::jobs::Begin::Run(spend_run) = ledger.begin_cron(&job, "manual", None, "operator") else { panic!("no ledger row") };
     let ActionOutcome::Failed(why) = crate::server::job_actions::run_action(&state, job, &spend_run).await else { panic!() };
-    assert!(why.contains("made by an agent doesn't run yet"), "{why}");
+    assert!(why.contains("a drone an agent made doesn't run yet"), "{why}");
     assert!(state.mstore.drone_runs_for(&spending.id, 10).unwrap().is_empty(), "nothing ran");
 }
 
@@ -949,7 +956,7 @@ async fn schedule_create_validates_an_agents_drone_job_up_front() {
     let (status, v) = send(&state, Method::POST, Some(&owner), "/agentmux/jobs", Some(make(&spending.id))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
     let why = v["error"].as_str().unwrap();
-    assert!(why.contains("made by an agent doesn't run yet") && why.contains("Agent step") && why.contains("Jobs tab"), "{why}");
+    assert!(why.contains("a drone an agent made doesn't run yet") && why.contains("Agent step") && why.contains("Drones tab"), "{why}");
     assert_eq!(saved_jobs(), before, "no job was saved");
 
     // A spawn step starts a worker, which spends: refused the same way.

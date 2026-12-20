@@ -19,13 +19,13 @@ pub(crate) async fn cron_set_enabled(
         .map_err(|e| anyhow::anyhow!("cron {action} request failed: {e}"))?;
     let status = resp.status();
     if status.as_u16() == 404 {
-        return Ok(format!("Job '{id}' not found"));
+        return Ok(format!("Trigger '{id}' not found"));
     }
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
         anyhow::bail!("Cron{} failed: HTTP {status} — {text}", if action == "pause" { "Pause" } else { "Resume" });
     }
-    Ok(format!("Cron job {id} {}", if action == "pause" { "paused" } else { "resumed" }))
+    Ok(format!("Trigger {id} {}", if action == "pause" { "paused" } else { "resumed" }))
 }
 
 /// Parse a loop interval string into a `Duration`. Accepts a number with an
