@@ -24,7 +24,28 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn generate_fixture(root: &Path, platform: &str, persona: &str, scan_only: bool) -> (PathBuf, PathBuf, PathBuf, Value) {
+/// The generator needs Node 22.15+ (`node:sqlite` and `zlib.zstdCompressSync`). The Rust test legs run with
+/// whatever Node the image ships; skip with a clear message rather than panic when it is missing or older.
+fn node_supports_generator() -> Result<bool, String> {
+    let probe = "const [a,b]=process.versions.node.split('.').map(Number); process.exit((a>22||(a===22&&b>=15))?0:3)";
+    match Command::new("node").arg("-e").arg(probe).status() {
+        Ok(status) if status.success() => Ok(true),
+        Ok(status) if status.code() == Some(3) => Ok(false),
+        Ok(status) => Err(format!("node version probe failed with {status}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("could not run node: {e}")),
+    }
+}
+
+fn generate_fixture(root: &Path, platform: &str, persona: &str, scan_only: bool) -> Option<(PathBuf, PathBuf, PathBuf, Value)> {
+    match node_supports_generator() {
+        Ok(true) => {}
+        Ok(false) => {
+            eprintln!("skipping Move in fixture conformance: node with node:sqlite and zlib.zstdCompressSync (22.15+) is not on PATH");
+            return None;
+        }
+        Err(e) => panic!("Move in fixture conformance cannot check node: {e}"),
+    }
     let fixture = root.join("fixture");
     let profile_home = root.join("profile").join("home");
     let profile_appdata = root.join("profile").join("appdata");
@@ -169,7 +190,9 @@ fn display_name(key: &str) -> String {
 
 fn run_fixture_conformance(platform: &str, persona: &str) {
     let tmp = tempfile::tempdir().unwrap();
-    let (fixture, home, appdata, gt) = generate_fixture(tmp.path(), platform, persona, false);
+    let Some((fixture, home, appdata, gt)) = generate_fixture(tmp.path(), platform, persona, false) else {
+        return;
+    };
     let before = stage_fixture(&fixture, &gt);
     let os = Os::of(platform).unwrap();
     let request = inventory::Request {
@@ -552,7 +575,9 @@ fn every_generated_fixture_matches_the_real_move_in_code() {
 #[test]
 fn the_scan_only_fixture_reports_a_corrupt_database_without_crashing() {
     let tmp = tempfile::tempdir().unwrap();
-    let (fixture, home, appdata, gt) = generate_fixture(tmp.path(), "linux", "riley", true);
+    let Some((fixture, home, appdata, gt)) = generate_fixture(tmp.path(), "linux", "riley", true) else {
+        return;
+    };
     let _before = stage_fixture(&fixture, &gt);
     let inv = inventory::scan(&inventory::Request {
         home: Home {

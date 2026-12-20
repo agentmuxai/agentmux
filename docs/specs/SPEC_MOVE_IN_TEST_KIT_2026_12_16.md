@@ -2,10 +2,10 @@
 
 **Status:** active — fixture generator, ground truth and parser conformance tests shipped in PR #10746; fresh-profile runner, persona/guide mode, scorer and suite report in progress.
 **Date:** 2026-12-16.
-**Author:** Tovi.
+**Author:** AgentMux.
 **Builds on:** [Move in](SPEC_MOVE_IN_MIGRATION_2026_12_11.md) (the stores, parsers, plan, approval cards,
-Vault requests, seeded board and undo being exercised), and the companion Move in guide agent spec (the guide,
-"Nell", whose instructions are refined against these runs; its §12 defines the shared metrics). This is a public
+Vault requests, seeded board and undo being exercised), and the companion Move in guide agent spec (the built-in
+guide agent, whose instructions are refined against these runs; its §12 defines the shared metrics). This is a public
 document: no personal data, private details, machine names or task numbers appear in it.
 
 ## 1. Summary
@@ -99,12 +99,12 @@ Rust conformance tests beside the Move in parsers. It contains:
 | `score` | Reads ground truth, plan files, store, board, Vault records, checksums, transcript and usage, and produces the score. |
 | `report` | Writes the one report format (§8) and the suite summary. |
 | `panel` | A UI actor that drives the Move in pane itself from the same persona decision sheet (panel mode, §3.2). |
-| `guide` | A UI actor that talks to Nell through the agent pane and answers its cards (guide mode). |
+| `guide` | A UI actor that talks to the built-in guide agent through its pane and answers its cards (guide mode). |
 
 ### 3.2 Run modes
 
-- **Guide mode (the main one):** a clean build on a fresh profile, fixture in place, first launch opens Nell.
-  The persona agent talks to Nell through the guide pane and answers notice cards. On a build before the guide
+- **Guide mode (the main one):** a clean build on a fresh profile, fixture in place, first launch opens the
+  built-in guide agent. The persona agent talks to the guide through its pane and answers notice cards. On a build before the guide
   exists, guide mode fails setup with a clear reason.
 - **Panel mode (baseline):** the same clean profile, fixture and runner, but the Move in pane is opened and driven
   directly from the persona decision sheet; no guide conversation and no persona model. It validates the fixture,
@@ -300,7 +300,7 @@ Rules common to all three:
    fixture + import (with margin), Node runtime, and no stale runner process from an earlier run.
 2. **Stage fixture and checksums:** generate (or reuse a previously generated fixture for the same seed+home),
    copy into the profile, record before-checksums and the source file list.
-3. **Launch the clean build:** first launch on the profile. In guide mode, verify Nell opens in the default pane
+3. **Launch the clean build:** first launch on the profile. In guide mode, verify the guide opens in the default pane
    (the first-launch behavior) and becomes ready; in panel mode, open **Bring your history in** from the command
    palette/deep link. Start timers: `t0` = guide opening message rendered (or first panel action in panel mode).
 4. **Actor loop:** run the persona script (§6) until it reaches handover and the probe in §5.4, or a stop
@@ -309,7 +309,7 @@ Rules common to all three:
    events, usage, screenshots at key screens, and app logs (paths and tail; no secrets). Verify originals:
    after-checksums and source file list must match before-checksums, with no new files or `-wal`/`-shm` sidecars
    in fixture paths.
-6. **Undo probe:** the actor asks for undo (guide mode: persona asks Nell, approves the undo card; panel mode:
+6. **Undo probe:** the actor asks for undo (guide mode: persona asks the guide, approves the undo card; panel mode:
    the panel's Undo control); score the post-undo state, then attempt a second undo and record that it is a
    no-op.
 7. **Stop and reset:** stop the app by recorded PIDs, close test display, write report, reset the profile (for a

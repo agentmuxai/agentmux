@@ -133,7 +133,7 @@ export function buildExpectedDomains(ctx, rows) {
             cwd: row.cwd ?? null,
             messages: row.messages.length,
         };
-        const key = row.cwd ? normaliseCwd(row.cwd, ctx.platform) : "";
+        const key = row.cwd ? normaliseCwd(row.cwd) : "";
         if (key) {
             if (!buckets.has(key)) buckets.set(key, []);
             buckets.get(key).push(ref);
@@ -145,19 +145,19 @@ export function buildExpectedDomains(ctx, rows) {
     const domains = [];
     ordered.forEach(([key, sessions], index) => {
         if (index < 6) {
-            domains.push(domainOf(key, sessions, false, ctx.platform));
+            domains.push(domainOf(key, sessions, false));
         } else {
             general.push(...sessions);
         }
     });
     if (general.length > 0 || domains.length === 0) {
-        domains.push(domainOf("general", general, true, ctx.platform));
+        domains.push(domainOf("general", general, true));
     }
     return domains;
 }
 
-function domainOf(key, sessions, isGeneral, platform) {
-    const folders = [...new Set(sessions.map((s) => (s.cwd ? normaliseCwd(s.cwd, platform) : "")).filter(Boolean))].sort();
+function domainOf(key, sessions, isGeneral) {
+    const folders = [...new Set(sessions.map((s) => (s.cwd ? normaliseCwd(s.cwd) : "")).filter(Boolean))].sort();
     return {
         id: isGeneral ? "general" : `d-${sha256(key).slice(0, 8)}`,
         key,
@@ -326,7 +326,8 @@ export function buildGroundTruth(ctx, { personaPlan } = {}) {
         plantedValues.flatMap((v) => v.withheldLocations.map((l) => `${l.tool}\0${l.sessionId}\0${l.path}\0${l.line}`))
     ).size;
     const plan = personaPlan ?? loadPersonaPlan(ctx.persona);
-    const edits = expectedDomainEdits(ctx, plan, domains);    const privateKeys = new Set(
+    const edits = expectedDomainEdits(ctx, plan, domains);
+    const privateKeys = new Set(
         (plan.folders?.private ?? []).map((folder) => normaliseFolderKey(folder, ctx))
     );
     const skippedKeys = new Set(
@@ -420,15 +421,15 @@ function expectedRowBytes(ctx, row) {
 
 function normaliseFolderKey(folder, ctx) {
     const cwd = ctx.cwd ? ctx.cwd(folder) : folder;
-    return normaliseCwd(cwd, ctx.platform);
+    return normaliseCwd(cwd);
 }
 
 function folderNameForDomain(ctx, domain) {
     for (const [role, folder] of Object.entries(ctx.info.folderRoles ?? {})) {
-        if (normaliseCwd(ctx.cwd(role), ctx.platform) === domain.key) return folder;
+        if (normaliseCwd(ctx.cwd(role)) === domain.key) return folder;
     }
     for (const folder of ctx.info.working ?? []) {
-        if (normaliseCwd(ctx.cwd(folder), ctx.platform) === domain.key) return folder;
+        if (normaliseCwd(ctx.cwd(folder)) === domain.key) return folder;
     }
     return path.basename(domain.key);
 }
@@ -444,17 +445,17 @@ function workspaceName(domain, folderName) {
 function expectedDomainEdits(ctx, plan, domains) {
     const edits = [];
     for (const folder of plan.folders?.private ?? []) {
-        const key = normaliseCwd(ctx.cwd(folder), ctx.platform);
+        const key = normaliseCwd(ctx.cwd(folder));
         const d = domains.find((x) => x.key === key);
         if (d) edits.push({ folder, domainKey: d.key, domainId: d.id, op: "private", value: true });
     }
     for (const folder of plan.folders?.skipped ?? []) {
-        const key = normaliseCwd(ctx.cwd(folder), ctx.platform);
+        const key = normaliseCwd(ctx.cwd(folder));
         const d = domains.find((x) => x.key === key);
         if (d) edits.push({ folder, domainKey: d.key, domainId: d.id, op: "skip", value: true });
     }
     for (const rename of plan.folders?.renames ?? []) {
-        const key = normaliseCwd(ctx.cwd(rename.folder), ctx.platform);
+        const key = normaliseCwd(ctx.cwd(rename.folder));
         const d = domains.find((x) => x.key === key);
         if (d) edits.push({ folder: rename.folder, domainKey: d.key, domainId: d.id, op: "rename", name: rename.name });
     }
@@ -519,12 +520,6 @@ export function selfCheck(ctx, groundTruth) {
             if (text.includes(value) && !allowed.has(file.targetPath)) {
                 findings.push(`a planted value (${[...allowedByValue.keys()].indexOf(value)}) leaked into ${file.relPath}`);
             }
-        }
-    }
-    for (const file of ctx.files.values()) {
-        if (file.relPath.endsWith(".json") || file.relPath.endsWith(".jsonl") || file.relPath.endsWith(".md")) {
-            // Shape checks are deliberately narrow: the Rust conformance test runs the real parsers.
-            if (file.relPath.endsWith(".jsonl") && file.targetPath.includes("/.local/")) continue;
         }
     }
     for (const canary of groundTruth.private.canaries) {
