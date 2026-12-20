@@ -248,6 +248,12 @@
     overflow-wrap: anywhere;
 }
 
+// The Preview pill is one line by design; in a pane too narrow for it whole, it yields instead of
+// widening the row past the list.
+.factory-template-option__name .ui-pill {
+    min-width: 0;
+}
+
 .factory-template-option__purpose {
     color: var(--secondary-text-color);
     min-width: 0;

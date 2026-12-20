@@ -46,7 +46,7 @@ function ledger(overrides: Partial<FactoryLedgerData> = {}): FactoryLedgerData {
         board: { id: "b1", slug: "sw", name: "SW" },
         factory: { template: "software", version: 1, rev: 1 },
         changes: [
-            { id: "c2", actor: "deke", actor_kind: "agent", at: 1_700_000_000_000, kind: "change", summary: "Renamed Building", undone: false, undoable: true },
+            { id: "c2", actor: "builder", actor_kind: "agent", at: 1_700_000_000_000, kind: "change", summary: "Renamed Building", undone: false, undoable: true },
             // The server's own record of a console click: kind "operator", empty actor name.
             { id: "c1", actor: "", actor_kind: "operator", at: 1_699_000_000_000, kind: "create", summary: "Made by you: board, 2 stages", undone: true, undoable: false },
         ],
@@ -87,7 +87,7 @@ describe("the ledger list", () => {
         const view = render(() => <FactoryLedgerList data={ledger()} />);
         expect(view.container.textContent).toContain("From the software template, version 1");
         expect(view.container.textContent).toContain("Renamed Building");
-        expect(view.container.textContent).toContain("deke");
+        expect(view.container.textContent).toContain("builder");
         expect(view.container.textContent).toContain("Made by you: board, 2 stages");
         expect(view.container.textContent).toContain("You");
         expect(view.container.textContent).toContain("undone");

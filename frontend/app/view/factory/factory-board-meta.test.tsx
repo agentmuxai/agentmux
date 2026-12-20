@@ -28,7 +28,7 @@ vi.mock("@/app/store/rpc-api", () => ({
                 ? Promise.resolve({
                       board: { id: "a", slug: "alpha", name: "Alpha" },
                       factory: { template: "software", version: 1, rev: 1 },
-                      changes: [{ id: "c1", actor: "deke", actor_kind: "agent", at: 1_700_000_000_000, kind: "create", summary: "Alpha made", undone: false, undoable: true }],
+                      changes: [{ id: "c1", actor: "builder", actor_kind: "agent", at: 1_700_000_000_000, kind: "create", summary: "Alpha made", undone: false, undoable: true }],
                   })
                 : new Promise(() => undefined),
     },

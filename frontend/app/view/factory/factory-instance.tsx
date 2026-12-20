@@ -477,10 +477,16 @@ function useFactoryActions(deps: {
             .then((res) => {
                 deps.setCreatedNote(res.summary);
                 if (!res.archived) {
+                    // The undo may have reverted stage names or grouping: refetch the board list the
+                    // graph derives its stages from, not only the ledger.
+                    void refreshBoards();
                     deps.setLedgerTick((n) => n + 1);
                     return undefined;
                 }
                 return refreshBoards().then((list) => {
+                    // The person may have switched boards while the undo was in flight; their choice
+                    // stands, and only the pane still showing the undone board falls back.
+                    if (deps.slug() !== board) return;
                     const live = liveBoards(list?.boards);
                     const next =
                         (list?.default_board && live.some((b) => b.slug === list.default_board) ? list.default_board : undefined) ??
