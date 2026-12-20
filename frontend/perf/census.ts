@@ -43,6 +43,53 @@ interface Census {
     sampling(on: boolean): void;
     /** The window's line, or null when no key was typed and the page was quiet; starts the next window. */
     flush(panes: number): string | null;
+    /** The window so far and the last whole one, as numbers; changes nothing (an attached agent reads it). */
+    peek(panes: number): CensusPeek;
+}
+
+/** One census row as numbers. */
+export interface CensusRowStats {
+    group: string;
+    name: string;
+    count: number;
+    /** Per typing key (per key typed in the sample, for `mut`); null when no key was typed. */
+    per_key: number | null;
+    /** More than once per key for each pane open (the line's SUSPECT). */
+    suspect: boolean;
+}
+
+/** One census window as numbers: the `TOP` rows by count. */
+export interface CensusWindowStats {
+    keys: number;
+    sampled_keys: number;
+    panes: number;
+    /** Whether DOM changes were counted in the window (they are for the first seconds of each). */
+    mutations_sampled: boolean;
+    rows: CensusRowStats[];
+}
+
+/** What `peek` answers: the window in progress, how long it has run, and the one before it (null until the first minute). */
+export interface CensusPeek {
+    current: CensusWindowStats;
+    current_ms: number;
+    previous: CensusWindowStats | null;
+}
+
+/** The census rows of a window as numbers: what `formatCensus` writes, ranked the same way. */
+export function censusStats(rows: readonly Row[], keys: number, sampledKeys: number, panes: number, sampled: boolean): CensusWindowStats {
+    const perPane = Math.max(1, panes);
+    const top = [...rows].sort((a, b) => b.n - a.n).slice(0, TOP);
+    return {
+        keys,
+        sampled_keys: sampledKeys,
+        panes,
+        mutations_sampled: sampled,
+        rows: top.map((r) => {
+            const k = r.group === "mut" ? sampledKeys : keys;
+            const rate = k > 0 ? r.n / k : null;
+            return { group: r.group, name: r.name, count: r.n, per_key: rate === null ? null : Math.round(rate * 100) / 100, suspect: rate !== null && rate / perPane > 1 };
+        }),
+    };
 }
 
 /** An element as the census names it: its tag and first class. Never an id, text or attribute value. */
@@ -82,7 +129,16 @@ export function createCensus(): Census {
     let inSample = false;
     let sampled = false;
     let mutations = 0;
+    let windowStart = performance.now();
+    let previous: CensusWindowStats | null = null;
     return {
+        peek(panes) {
+            return {
+                current: censusStats([...counts.values()], keys, sampledKeys, panes, sampled),
+                current_ms: Math.round(performance.now() - windowStart),
+                previous,
+            };
+        },
         count(group, name, n = 1) {
             const id = `${group}\u0000${name}`;
             let row = counts.get(id);
@@ -112,6 +168,8 @@ export function createCensus(): Census {
         flush(panes) {
             const worth = keys > 0 || mutations >= IDLE_MUTATIONS_MIN;
             const line = worth ? formatCensus([...counts.values()], keys, sampledKeys, panes, sampled) : null;
+            previous = censusStats([...counts.values()], keys, sampledKeys, panes, sampled);
+            windowStart = performance.now();
             counts = new Map();
             keys = 0;
             sampledKeys = 0;
