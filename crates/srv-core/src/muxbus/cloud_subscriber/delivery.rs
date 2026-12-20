@@ -257,6 +257,14 @@ fn open_or_leave(agent_id: &str, body: &mut PendingResp) -> bool {
     left > 0 && body.injections.is_empty()
 }
 
+/// Whether an envelope refusal can clear by a later pull, so its claim goes back to pending:
+/// the receiver's dedup store was full (`busy` — a state of the receiver, not a verdict on the
+/// message), or the sender's key is not certified here yet (`not_certified` — the key directory
+/// may publish it in between). Every other refusal is a property of the message itself.
+fn transient_refusal(code: &str) -> bool {
+    matches!(code, "busy" | "not_certified")
+}
+
 /// A claimed message checked and made into the request it is delivered as. `None` when it is not delivered: a second
 /// copy of a signed notice, a review or CI notice already overtaken (added to `set_aside`), a Jekt v2 envelope that
 /// failed a check, or files that could not be fetched (its claim is given back).
@@ -284,7 +292,17 @@ async fn prepare(
     let opened = match steps::open_envelope(inj, target, &checked) {
         Ok(opened) => opened,
         Err(why) => {
-            tracing::warn!(injection_id = %inj.id, source = ?inj.source_agent, code = why.code(), "cloud_subscriber: a Jekt v2 envelope did not check out; not delivered");
+            let code = why.code();
+            tracing::warn!(injection_id = %inj.id, source = ?inj.source_agent, code, "cloud_subscriber: a Jekt v2 envelope did not check out; not delivered");
+            // The claim already told the relay "delivered". A refusal that can clear by a later
+            // pull (`transient_refusal`) gives the claim back to pending; a permanent one — a bad
+            // signature, the wrong recipient, a replay, a body this install cannot open — stays
+            // claimed and undelivered: releasing it would re-offer it on every pull until its
+            // window ends, to the same refusal. No refusal receipt can be made for it here: the
+            // envelope never opened, so there is no opened `due` (msg, hash, digest) to sign over.
+            if transient_refusal(code) {
+                release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
+            }
             return None;
         }
     };
