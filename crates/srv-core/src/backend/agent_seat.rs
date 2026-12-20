@@ -9,8 +9,8 @@
 //! or by an agent through `Agents set_seat` (`app_api/agent_seats.rs`). This module holds what reads and writes have in common:
 //! the validation of a new seat (§2), the effective seat of a spawned worker
 //! that has none of its own, and the summary shown in MuxAPI's `Agents list`,
-//! a LAN peer's agent list and My Agents (§4, §5). Seats inform; nothing is
-//! refused because of one.
+//! a LAN peer's agent list and My Agents (§4, §5). Seats inform, with one
+//! exception: they decide who may change another agent's seat ([`may_change_seat`]).
 
 use std::collections::HashSet;
 
@@ -183,6 +183,70 @@ pub fn super_holder(mstore: &Store, defs: &[AgentDefinition]) -> Option<String> 
         .filter(|d| d.is_seeded == 0)
         .find(|d| mstore.agent_seat_get(&d.id).is_some_and(|s| s.role == SUPER_ROLE))
         .map(|d| d.id.clone())
+}
+
+/// The role of a leader.
+pub const LEADER_ROLE: &str = "leader";
+
+/// Who asks to change a seat through `Agents set_seat`.
+#[derive(Debug, Clone, Copy)]
+pub enum SeatCaller<'a> {
+    /// An agent on this machine, by uid.
+    Agent(&'a str),
+    /// An agent on another machine, `slug@machine`, with the role its own machine lists for it, when it lists one.
+    Remote { who: &'a str, role: Option<&'a str> },
+}
+
+/// Whether the caller may change the seat of agent `target_id`, to `new_role` (`None`: clear the seat). The rule (#50773):
+///
+/// - An agent may set its own seat, but not give itself the leader role, and it takes the super seat only when nobody holds it.
+/// - Another agent's seat is changed only by its current lead, by a leader, or by the super agent. (A person's own window sets
+///   seats through `agent.setSeat`, which does not come here.)
+/// - The super seat moves only from its holder: nobody else names another agent super, or takes the seat from the holder.
+///
+/// `Err` is the refusal, saying why and whom to ask.
+pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCaller<'_>, target_id: &str, new_role: Option<&str>) -> Result<(), String> {
+    let holder = super_holder(mstore, defs);
+    let caller_uid = match caller {
+        SeatCaller::Agent(uid) => Some(uid),
+        SeatCaller::Remote { .. } => None,
+    };
+    let itself = caller_uid == Some(target_id);
+    let is_holder = holder.as_deref().is_some() && holder.as_deref() == caller_uid;
+    let ask = "ask the agent's lead or a leader to change it";
+    if new_role == Some(SUPER_ROLE) {
+        if let Some(h) = holder.as_deref().filter(|h| *h != target_id) {
+            if !is_holder {
+                let name = defs.iter().find(|d| d.id == h).map_or(h, |d| d.name.as_str());
+                return Err(format!("only the super agent ({name}) or the person can move the super seat; ask them"));
+            }
+        }
+    }
+    if holder.as_deref() == Some(target_id) && new_role != Some(SUPER_ROLE) && !itself {
+        return Err("the super seat moves only from its holder: ask the super agent or the person".to_string());
+    }
+    if itself {
+        let was_leader = mstore.agent_seat_get(target_id).is_some_and(|s| s.role == LEADER_ROLE);
+        if new_role == Some(LEADER_ROLE) && !was_leader {
+            return Err("an agent does not give itself the leader role: ask a leader, the super agent or the person".to_string());
+        }
+        return Ok(());
+    }
+    let target_lead = effective_seat_by_id(mstore, target_id).and_then(|s| s.lead);
+    let led = match (caller, target_lead.as_deref()) {
+        (SeatCaller::Agent(uid), Some(lead)) => crate::backend::ack_policy::canon(mstore, lead) == crate::backend::ack_policy::canon(mstore, uid),
+        (SeatCaller::Remote { who, .. }, Some(lead)) => lead.eq_ignore_ascii_case(who),
+        _ => false,
+    };
+    let role = match caller {
+        SeatCaller::Agent(uid) => effective_seat_by_id(mstore, uid).map(|s| s.role),
+        SeatCaller::Remote { role, .. } => role.map(str::to_string),
+    };
+    if led || role.as_deref().is_some_and(|r| r == LEADER_ROLE || r == SUPER_ROLE) {
+        return Ok(());
+    }
+    let name = defs.iter().find(|d| d.id == target_id).map_or(target_id, |d| d.name.as_str());
+    Err(format!("only {name}, its lead, a leader or the super agent can change its seat: {ask}"))
 }
 
 /// Give every definition in `defs` (as `agent_def_list` returns them) its
