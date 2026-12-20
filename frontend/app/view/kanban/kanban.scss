@@ -191,6 +191,11 @@ $kanban-narrow: 760px;
     // Qualified by the board: these come before the base rules below and must win over them.
     .kanban-board .kanban-column {
         min-height: auto;
+        // The track is already `minmax(0, 1fr)`. A column's own minimum is still its content, so a
+        // large section name at 200% zoom in a 168px pane stuck out past the pane. Shrink to the
+        // track; the name wraps inside it.
+        min-width: 0;
+        max-width: 100%;
     }
 
     .kanban-board .kanban-column__list {
@@ -202,6 +207,8 @@ $kanban-narrow: 760px;
         @include color-section.sticky-head;
         // Under the bar of section links, when the list has one (kanban-section-bar.tsx sets its height).
         top: var(--kanban-bar-h, 0px);
+        min-width: 0;
+        max-width: 100%;
     }
 
     // A link of the bar brings a section's header to the top, under the bar.
@@ -216,9 +223,17 @@ $kanban-narrow: 760px;
         // The size is a setting (Kanban in Settings; kanban-board.tsx sets the variable on the board).
         font-size: var(--kanban-heading-size);
         line-height: var(--leading-tight);
+        // The shared label is one line, and that line set the column's width (22 to 87 px past a
+        // 168px pane at 200% zoom). The words wrap inside the column; the count drops to the next
+        // row of the head when the name takes the width.
+        min-width: 0;
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
 
-        // The stage's dot grows with the label.
+        // The stage's dot grows with the label and stays on the first line.
         &::before {
+            flex: none;
             width: 0.5em;
             height: 0.5em;
         }

@@ -49,8 +49,13 @@
 .kanban-section-bar__link {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: var(--space-1);
+    // A chip never wider than the bar, and never clipped: a long name wraps inside it.
     max-width: 100%;
+    min-width: 0;
+    height: auto;
+    white-space: normal;
     padding: 0 var(--space-2);
     border: 1px solid transparent;
     border-radius: var(--radius-full);
@@ -85,10 +90,11 @@
 }
 
 .kanban-section-bar__name {
+    // Whole, always: "Needs you" and "In Research" were cut to 44 px in a 168px pane at 200% zoom.
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
 }
 
 .kanban-section-bar__count {
@@ -96,7 +102,16 @@
     font-variant-numeric: tabular-nums;
 }
 
-.kanban-section-bar__all {
-    flex: none;
+// The shared button is nowrap and does not shrink (`flex: none` kept "Collapse all" 4 px past a
+// 168px pane at 200% zoom). It stays on its own row, shrinks to the pane, and wraps its words.
+.ui-button.kanban-section-bar__all {
+    flex: 0 1 auto;
     align-self: flex-start;
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }

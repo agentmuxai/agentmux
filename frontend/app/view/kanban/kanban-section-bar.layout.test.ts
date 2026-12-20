@@ -20,10 +20,11 @@ if (!BROWSER) console.info(NO_BROWSER_HINT);
 const css = [join(__dirname, "kanban.scss"), join(__dirname, "kanban-section-bar.scss")].map((f) => sass.compile(f).css).join("\n");
 
 const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#333;--main-bg-color:#222;
---font-sans:Arial,sans-serif;--text-2xs:10px;--text-xs:11px;--text-sm:12px;--text-base:13px;--text-2xl:20px;--leading-tight:1.2;
+--font-sans:Arial,sans-serif;--text-2xs:10px;--text-xs:11px;--text-sm:12px;--text-base:13px;--text-xl:18px;--text-2xl:20px;--leading-tight:1.2;
 --space-1:4px;--space-2:8px;--space-3:12px;--radius-full:999px;--radius-sm:3px;--z-tab-name:3;--kanban-stage:#4a90d9;
 --duration-quick:0s}
-body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}.pane{margin:6px 0}`;
+body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}.pane{margin:6px 0}
+.ui-button{display:inline-flex;box-sizing:border-box;white-space:nowrap;min-height:28px;padding:4px 8px}`;
 
 const NAMES = ["Needs you", "Backlog", "In Research", "Spec'd", "In progress", "Review", "Merged", "Released"];
 
@@ -41,7 +42,7 @@ function pane(id: string, width: number, zoom: number): string {
     return (
         `<div class="pane" style="zoom:${zoom}"><div class="kanban-container" id="${id}" style="width:${width / zoom}px;height:${360 / zoom}px">` +
         `<div class="kanban" style="display:flex;flex-direction:column;height:100%"><div class="kanban-board">` +
-        `<nav class="kanban-section-bar"><div class="kanban-section-bar__links">${links}</div><button class="kanban-section-bar__all">Collapse all</button></nav>` +
+        `<nav class="kanban-section-bar"><div class="kanban-section-bar__links">${links}</div><button class="ui-button kanban-section-bar__all">Collapse all</button></nav>` +
         `${sections}</div></div></div></div>`
     );
 }
@@ -53,6 +54,14 @@ const CASES: Array<[number, number]> = [
     [300, 1.5],
 ];
 
+/** The widths and zooms a narrow pane is checked at: 168 and 260 px, at 100% and 200%. */
+const NARROW: Array<[number, number]> = [
+    [168, 1],
+    [168, 2],
+    [260, 1],
+    [260, 2],
+];
+
 const MEASURE = `
 const result = {};
 for (const c of document.querySelectorAll('.kanban-container')) {
@@ -60,7 +69,10 @@ for (const c of document.querySelectorAll('.kanban-container')) {
   const bar = c.querySelector('.kanban-section-bar');
   const link = c.querySelector('.kanban-section-bar__link');
   board.style.setProperty('--kanban-bar-h', bar.offsetHeight + 'px');
-  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height };
+  const boardRight = board.getBoundingClientRect().right;
+  const past = (el) => el.getBoundingClientRect().right - boardRight;
+  const cut = (sel) => [...c.querySelectorAll(sel)].filter((n) => n.scrollWidth - n.clientWidth > 1).length;
+  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), buttonPast: past(c.querySelector('.kanban-section-bar__all')) };
   board.scrollTop = 400;
   const boardRect = board.getBoundingClientRect(), barRect = bar.getBoundingClientRect();
   const barAfter = bar.getBoundingClientRect();
@@ -84,6 +96,11 @@ interface Measured {
     barTop: number;
     barHeight: number;
     linkHeight: number;
+    nameCut: number;
+    labelCut: number;
+    namePast: number;
+    labelPast: number;
+    buttonPast: number;
     scrolled: boolean;
     barTopAfter: number;
     headGap: number;
@@ -94,7 +111,7 @@ let measured: Record<string, Measured> = {};
 
 beforeAll(async () => {
     if (!BROWSER) return;
-    const html = CASES.map(([w, z]) => pane(`w${w}z${z}`, w, z)).join("");
+    const html = [...CASES, ...NARROW].map(([w, z]) => pane(`w${w}z${z}`, w, z)).join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
@@ -127,5 +144,17 @@ describe.skipIf(!BROWSER)("Kanban section bar", () => {
 
     it("keeps a section's stuck head just under it, not behind it", () => {
         for (const [w, z] of CASES) expect(Math.abs(measured[`w${w}z${z}`].headGap), `head's top against the bar's bottom at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+    });
+
+    it("wraps names, labels and Collapse all inside 168 and 260 px panes", () => {
+        for (const [w, z] of NARROW) {
+            const m = measured[`w${w}z${z}`];
+            expect(m.sideways, `list sideways at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+            expect(m.nameCut, `section names clipped at ${w}px, zoom ${z}`).toBe(0);
+            expect(m.labelCut, `column labels clipped at ${w}px, zoom ${z}`).toBeLessThanOrEqual(0);
+            expect(m.namePast, `section name past the pane at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+            expect(m.labelPast, `column label past the pane at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+            expect(m.buttonPast, `Collapse all past the pane at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+        }
     });
 });
