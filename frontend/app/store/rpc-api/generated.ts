@@ -2306,6 +2306,45 @@ export const GeneratedApi = {
   }> {
     return client.rpcCall("factory.ledger", data, opts);
   },
+  // command "factory.line"
+  FactoryLineCommand(
+    client: RpcClient,
+    data: { board?: string },
+    opts?: RpcOpts
+  ): Promise<{
+    board: string;
+    template: string | null;
+    rev: number | null;
+    stages: {
+      id: string;
+      name: string;
+      count: number;
+      held: number;
+      state: string;
+      oldest_age_s?: number;
+      wip?: number;
+      age_limit_s?: number;
+      others?: number;
+      seat?: string;
+      holders?: { agent: string; count: number }[];
+    }[];
+    gates: { id: string; label: string; after: string; tracked: boolean; waiting: number; failing: number }[];
+    over: string[];
+    failing_gates: string[];
+  }> {
+    return client.rpcCall("factory.line", data, opts);
+  },
+  // command "factory.bottlenecks"
+  FactoryBottlenecksCommand(
+    client: RpcClient,
+    data: { board?: string; limit?: number },
+    opts?: RpcOpts
+  ): Promise<{
+    over: string[];
+    stuck: { task: string; stage: string | null; age_s: number; holder: string | null; why: string }[];
+  }> {
+    return client.rpcCall("factory.bottlenecks", data, opts);
+  },
   // command "factory.change"
   FactoryChangeCommand(
     client: RpcClient,

@@ -529,6 +529,8 @@ pub const COMMAND_FACTORY_RETIRE: &str = "factory.retire";
 pub const COMMAND_FACTORY_UNDO: &str = "factory.undo";
 pub const COMMAND_FACTORY_EXPORT: &str = "factory.export";
 pub const COMMAND_FACTORY_LEDGER: &str = "factory.ledger";
+pub const COMMAND_FACTORY_LINE: &str = "factory.line";
+pub const COMMAND_FACTORY_BOTTLENECKS: &str = "factory.bottlenecks";
 /// The Warden Jobs tab (docs/specs/SPEC_JOBS_AND_TEMPLATES_2026_10_24.md
 /// §3.3): every job, one job's runs, and Run now / Pause / Resume / Delete /
 /// Pause all.
