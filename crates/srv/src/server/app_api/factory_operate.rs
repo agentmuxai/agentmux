@@ -614,7 +614,14 @@ fn assign_next(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &s
     })
 }
 
-fn candidate(defs: &crate::registry::DefinitionStore, work: &Store, mstore: &Store, reg: AgentRegistration) -> SeatCandidate {
+fn candidate(
+    defs: &crate::registry::DefinitionStore,
+    work: &Store,
+    mstore: &Store,
+    net: &crate::connectivity::ConnectivityStatus,
+    now: i64,
+    reg: AgentRegistration,
+) -> SeatCandidate {
     // A definition file is named by the agent's uid, not its slug.
     let uid = reg.uid.unwrap_or_default();
     let seat = (!uid.is_empty())
@@ -622,16 +629,37 @@ fn candidate(defs: &crate::registry::DefinitionStore, work: &Store, mstore: &Sto
         .flatten()
         .and_then(|r| r.data.seat)
         .unwrap_or_default();
-    let state = crate::backend::agent_state::current_state(mstore, &reg.block_id).map(|s| s.as_str().to_string()).unwrap_or_else(|| "gone".into());
+    let state = readiness(mstore, &reg.block_id, net, now);
     let held = work.work_queue_claimed_by(&reg.agent_id, &uid).map(|v| v.len() as i64).unwrap_or(i64::MAX);
     let groups = groups_of(mstore, Some(reg.block_id.as_str())).unwrap_or_default();
     SeatCandidate { id: reg.agent_id, uid, qualifier: seat.qualifier.unwrap_or_default(), area: seat.area.unwrap_or_default(), held, state, groups }
 }
 
+/// Whether this agent can take a task, in the words `assign_next` already uses. Limited and signed out stay
+/// those words. Only an idle agent a message would reach is idle; one whose model API is offline is not.
+fn readiness(mstore: &Store, block_id: &str, net: &crate::connectivity::ConnectivityStatus, now: i64) -> String {
+    use crate::backend::agent_availability::Availability;
+    use crate::backend::agent_status::{decide, Decision, Intent};
+    let block = mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten();
+    let now_ms = u64::try_from(now).unwrap_or(0);
+    let status = super::super::availability_view::status_of(mstore, Some(block_id), block.as_ref(), net, now_ms);
+    let message = Intent::Message { urgent: false, routine: false, cold_after_ms: None };
+    let reached = matches!(decide(&status, message, || false), Decision::Deliver);
+    let word = match status.availability {
+        Availability::Limited { .. } | Availability::Refused { .. } => "limited",
+        Availability::SignedOut { .. } => "signed_out",
+        Availability::Idle { .. } if reached => "idle",
+        _ => "working",
+    };
+    word.to_string()
+}
+
 fn gather(state: &AppState) -> Vec<SeatCandidate> {
     let Some(dir) = crate::registry::resolve_shared_definitions_dir() else { return Vec::new() };
     let Ok(defs) = crate::registry::DefinitionStore::open(dir) else { return Vec::new() };
-    state.reactive_handler.list_agents().into_iter().map(|reg| candidate(&defs, &state.work_store, &state.mstore, reg)).collect()
+    let net = crate::connectivity::status();
+    let now = now_ms();
+    state.reactive_handler.list_agents().into_iter().map(|reg| candidate(&defs, &state.work_store, &state.mstore, &net, now, reg)).collect()
 }
 
 fn quiet(answer: Value) -> Started {
