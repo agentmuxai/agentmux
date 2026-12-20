@@ -211,8 +211,21 @@ fn a_patch_that_is_not_understood_is_refused_with_reasons() {
         (json!({ "stages": "no" }), "stages:"),
         (json!({ "limits": { "ghost": { "wip": 1 } } }), "there is no stage \"ghost\""),
         (json!({ "limits": { "progress": { "speed": 1 } } }), "\"speed\" is not"),
+        (json!({ "limits": { "progress": { "wip": "3" } } }), "wip is a whole number"),
+        (json!({ "limits": { "progress": { "enforce": "true" } } }), "enforce is true or false"),
     ] {
         let why = p.patched(&patch).unwrap_err().join(" | ");
         assert!(why.contains(part), "{patch}: {why}");
     }
+}
+
+#[test]
+fn a_padded_stage_id_keeps_its_limits_in_the_record() {
+    let mut p = software();
+    p.stages[3].id = "progress ".into();
+    p.stages[3].wip = Some(2);
+    assert!(validate(&p).is_empty(), "{:?}", validate(&p));
+    let rec = p.record_json();
+    let progress = rec["stages"].as_array().unwrap().iter().find(|s| s["id"] == "progress").expect("the id is trimmed like the board's");
+    assert_eq!(progress["wip"], 2);
 }

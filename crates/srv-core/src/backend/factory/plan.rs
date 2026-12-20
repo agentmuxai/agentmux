@@ -233,7 +233,7 @@ impl Plan {
         let stages: Vec<Value> = self
             .stages
             .iter()
-            .map(|s| json!({ "id": s.id, "seat": s.seat, "wip": s.wip, "age_limit_s": s.age_limit_s, "enforce": s.enforce }))
+            .map(|s| json!({ "id": s.id.trim(), "seat": s.seat, "wip": s.wip, "age_limit_s": s.age_limit_s, "enforce": s.enforce }))
             .collect();
         let mut doc = match old {
             Value::Object(_) => old.clone(),
@@ -364,12 +364,8 @@ impl Plan {
                             continue;
                         };
                         for (k, v) in l {
-                            match k.as_str() {
-                                "seat" => stage.seat = v.as_str().map(String::from),
-                                "wip" => stage.wip = v.as_i64(),
-                                "age_limit_s" => stage.age_limit_s = v.as_i64(),
-                                "enforce" => stage.enforce = v.as_bool().unwrap_or(false),
-                                other => why.push(format!("limits: \"{other}\" is not seat, wip, age_limit_s or enforce")),
+                            if let Err(reason) = set_limit(stage, k, v) {
+                                why.push(format!("limits: \"{id}\": {reason}"));
                             }
                         }
                     }
@@ -378,6 +374,20 @@ impl Plan {
         }
         if why.is_empty() { Ok(next) } else { Err(why) }
     }
+}
+
+/// Set one limit of a stage from a patch value. A null clears it; a value of the wrong type is refused, never
+/// turned into a clear.
+fn set_limit(stage: &mut PlanStage, key: &str, v: &Value) -> Result<(), String> {
+    let wrong = |want: &str| format!("{key} is {want}, or null to clear it");
+    match key {
+        "seat" => stage.seat = if v.is_null() { None } else { Some(v.as_str().ok_or_else(|| wrong("a seat name"))?.to_string()) },
+        "wip" => stage.wip = if v.is_null() { None } else { Some(v.as_i64().ok_or_else(|| wrong("a whole number"))?) },
+        "age_limit_s" => stage.age_limit_s = if v.is_null() { None } else { Some(v.as_i64().ok_or_else(|| wrong("a whole number of seconds"))?) },
+        "enforce" => stage.enforce = if v.is_null() { false } else { v.as_bool().ok_or_else(|| wrong("true or false"))? },
+        other => return Err(format!("\"{other}\" is not seat, wip, age_limit_s or enforce")),
+    }
+    Ok(())
 }
 
 /// Every rule of §3.1, each broken one as a sentence for the person or agent who sent the plan. Empty means
@@ -393,13 +403,17 @@ pub fn validate(plan: &Plan) -> Vec<String> {
     } else if name.chars().count() > MAX_NAME {
         why.push(format!("the name is at most {MAX_NAME} characters"));
     }
-
     // Stages: exactly the Kanban's own rules.
-    for reason in stages::validate(&plan.stage_set()) {
-        why.push(reason);
-    }
+    why.extend(stages::validate(&plan.stage_set()));
+    let seats = check_workers(plan, &mut why);
+    check_stage_limits(plan, &seats, &mut why);
+    check_edges(plan, &mut why);
+    check_gates(plan, &mut why);
+    why
+}
 
-    // Workers (seats).
+/// The plan's workers (seats): how many, how each is named, none twice. Returns the seat names.
+fn check_workers<'a>(plan: &'a Plan, why: &mut Vec<String>) -> HashSet<&'a str> {
     if plan.workers.len() > MAX_WORKERS {
         why.push(format!("a plan staffs at most {MAX_WORKERS} seats"));
     }
@@ -415,8 +429,11 @@ pub fn validate(plan: &Plan) -> Vec<String> {
             why.push(at("its harness is at most 40 characters and its suggested model at most 80".to_string()));
         }
     }
+    seats
+}
 
-    // Stage limits and seats.
+/// Each stage's seat (one of the workers) and limits.
+fn check_stage_limits(plan: &Plan, seats: &HashSet<&str>, why: &mut Vec<String>) {
     for (i, s) in plan.stages.iter().enumerate() {
         let at = |what: String| format!("stage {}: {what}", i + 1);
         if let Some(seat) = s.seat.as_deref() {
@@ -424,19 +441,17 @@ pub fn validate(plan: &Plan) -> Vec<String> {
                 why.push(at(format!("its seat \"{seat}\" is not one of the plan's workers")));
             }
         }
-        if let Some(w) = s.wip {
-            if w < 1 {
-                why.push(at("its work-in-progress limit is at least 1".to_string()));
-            }
+        if s.wip.is_some_and(|w| w < 1) {
+            why.push(at("its work-in-progress limit is at least 1".to_string()));
         }
-        if let Some(a) = s.age_limit_s {
-            if a < 60 {
-                why.push(at("its age limit is at least 60 seconds".to_string()));
-            }
+        if s.age_limit_s.is_some_and(|a| a < 60) {
+            why.push(at("its age limit is at least 60 seconds".to_string()));
         }
     }
+}
 
-    // Edges.
+/// Each edge joins two sources and has a known kind.
+fn check_edges(plan: &Plan, why: &mut Vec<String>) {
     for (i, e) in plan.edges.iter().enumerate() {
         let at = |what: String| format!("edge {}: {what}", i + 1);
         for end in [&e.from, &e.to] {
@@ -448,8 +463,10 @@ pub fn validate(plan: &Plan) -> Vec<String> {
             why.push(at(format!("its kind \"{}\" is not one of {}", e.kind, EDGE_KINDS.join(", "))));
         }
     }
+}
 
-    // Gates.
+/// The gates: how many, a unique id and label, a source to come after, and a consistent who, needs and resets_on.
+fn check_gates(plan: &Plan, why: &mut Vec<String>) {
     if plan.gates.len() > MAX_GATES {
         why.push(format!("a plan has at most {MAX_GATES} gates"));
     }
@@ -468,14 +485,10 @@ pub fn validate(plan: &Plan) -> Vec<String> {
         if !SOURCES.contains(&g.after.as_str()) {
             why.push(at(format!("\"{}\" is not a source to come after (the sources are {})", g.after, SOURCES.join(", "))));
         }
-        if !WHO.contains(&g.who.as_str()) {
-            why.push(at(format!("who \"{}\" is not one of {}", g.who, WHO.join(", "))));
-        }
-        if !NEEDS.contains(&g.needs.as_str()) {
-            why.push(at(format!("needs \"{}\" is not one of {}", g.needs, NEEDS.join(", "))));
-        }
-        if !RESETS_ON.contains(&g.resets_on.as_str()) {
-            why.push(at(format!("resets_on \"{}\" is not one of {}", g.resets_on, RESETS_ON.join(", "))));
+        for (value, allowed, field) in [(&g.who, &WHO[..], "who"), (&g.needs, &NEEDS[..], "needs"), (&g.resets_on, &RESETS_ON[..], "resets_on")] {
+            if !allowed.contains(&value.as_str()) {
+                why.push(at(format!("{field} \"{value}\" is not one of {}", allowed.join(", "))));
+            }
         }
         if g.needs == "computed" && !COMPUTED_GATES.contains(&g.id.as_str()) {
             why.push(at(format!("\"{}\" is not a gate the Kanban computes (those are {}); use needs \"marks\"", g.id, COMPUTED_GATES.join(", "))));
@@ -487,7 +500,6 @@ pub fn validate(plan: &Plan) -> Vec<String> {
             why.push(at("a gate that waits on a mark is attested by an \"agent\" or a \"person\"".to_string()));
         }
     }
-    why
 }
 
 #[cfg(test)]
