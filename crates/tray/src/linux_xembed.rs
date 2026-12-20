@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use x11rb::connection::{Connection, RequestConnection};
+use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeGCAux, ClientMessageData, ClientMessageEvent, ColormapAlloc, ConnectionExt as _,
     CreateGCAux, CreateWindowAux, EventMask, GrabMode, ImageFormat, PropMode, Rectangle, Screen, Visualid,
