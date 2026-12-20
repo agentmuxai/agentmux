@@ -103,25 +103,37 @@ fn past_keeping(w: &Watched, now_ms: u64) -> bool {
 }
 
 impl Book {
-    fn add(&mut self, w: Watched) {
+    /// Add `w`, returning the ids of entries given way (swept past keeping, or evicted at the
+    /// cap): the caller forgets those in the store, or a restart would put them back.
+    fn add(&mut self, w: Watched) -> Vec<String> {
+        let mut gone = Vec::new();
         let now = agentmux_common::time::now_ms_u64();
-        self.entries.retain(|e| !past_keeping(e, now));
+        self.entries.retain(|e| {
+            let drop = past_keeping(e, now);
+            if drop {
+                gone.push(e.id.clone());
+            }
+            !drop
+        });
         // The same injection watched twice (a resend the relay answered with the row it already
         // had) replaces its entry instead of doubling it.
         if let Some(existing) = self.entries.iter_mut().find(|e| e.id == w.id) {
             *existing = w;
-            return;
+            return gone;
         }
         while self.entries.len() >= MAX_WATCHED {
             let drop_at = self.entries.iter().position(|e| e.ended).or(Some(0));
             match drop_at {
                 Some(i) => {
-                    self.entries.remove(i);
+                    if let Some(evicted) = self.entries.remove(i) {
+                        gone.push(evicted.id);
+                    }
                 }
                 None => break,
             }
         }
         self.entries.push_back(w);
+        gone
     }
 
     /// The target wrote to the sender: it is reachable, so nothing live it was sent is reported.
@@ -240,7 +252,10 @@ async fn retry_note(handler: &'static ReactiveHandler, id: &str) {
     loop {
         tokio::time::sleep(Duration::from_secs(30)).await;
         let now = agentmux_common::time::now_ms_u64();
-        match book().get(id) {
+        // Bound first: the guard drops at the semicolon. Matching on `book().get(id)` directly
+        // would hold it for the whole match, and `try_note` locks the (non-reentrant) book again.
+        let entry = book().get(id);
+        match entry {
             Some(w) if w.noted || past_keeping(&w, now) => return,
             Some(_) => {
                 if try_note(handler, id) {
@@ -290,6 +305,15 @@ pub fn attach_store(store: std::sync::Arc<Store>, handler: &'static ReactiveHand
         .filter_map(|json| serde_json::from_str::<Watched>(json).ok())
         .collect();
     restored.sort_by_key(|w| w.queued_ms);
+    // The book is capped: keep the newest MAX_WATCHED (the tail of the oldest-first sort) and
+    // forget the rest in the store, or the next restart would put them back.
+    if restored.len() > MAX_WATCHED {
+        let excess = restored.len() - MAX_WATCHED;
+        let dropped: Vec<String> = restored.drain(..excess).map(|w| w.id).collect();
+        for id in &dropped {
+            forget(id);
+        }
+    }
     for w in &mut restored {
         // Rows kept before `ended_ms` existed ended at their window's end.
         if w.ended && w.ended_ms == 0 {
@@ -326,7 +350,12 @@ pub fn watch(handler: &'static ReactiveHandler, from: &str, to: &str, id: &str, 
         ended_ms: 0,
         noted: false,
     };
-    book().add(w.clone());
+    // Bound first so the book guard drops before `forget` (which touches the store, not the
+    // book, but the pattern keeps lock scope obvious).
+    let given_way = book().add(w.clone());
+    for id in &given_way {
+        forget(id);
+    }
     keep(&w);
     arm(handler, w);
 }
@@ -335,8 +364,9 @@ pub fn watch(handler: &'static ReactiveHandler, from: &str, to: &str, id: &str, 
 /// is reachable and that one is no longer watched.
 pub fn heard_from(sender: Option<&str>, receiver: &str) {
     if let Some(sender) = sender.filter(|s| !s.is_empty()) {
-        for id in book().heard_from(sender, receiver) {
-            forget(&id);
+        let gone = book().heard_from(sender, receiver);
+        for id in &gone {
+            forget(id);
         }
     }
 }
@@ -367,7 +397,7 @@ pub fn receipt_of(sender: &str, any_id: &str) -> Option<RelayReceipt> {
 /// Seed a watched message for tests.
 #[cfg(any(test, feature = "test-support"))]
 pub fn seed_for_test(from: &str, to: &str, id: &str, msgid: Option<&str>) {
-    book().add(Watched {
+    let _ = book().add(Watched {
         id: id.to_string(),
         msgid: msgid.map(str::to_string),
         from: from.to_string(),
@@ -447,12 +477,14 @@ mod tests {
         assert_eq!(b.entries.len(), MAX_WATCHED);
         // The oldest ended entry gives way first, not the oldest live one.
         b.end("inj-3");
-        b.add(w("inj-new", "a", "b"));
+        let given_way = b.add(w("inj-new", "a", "b"));
+        assert_eq!(given_way, vec!["inj-3".to_string()], "the evicted id is returned for the store");
         assert!(b.live("inj-3").is_none(), "ended and given way");
         assert!(b.live("inj-0").is_some(), "the oldest live entry is kept");
         assert!(b.live("inj-new").is_some());
         // With nothing ended, the oldest overall gives way.
-        b.add(w("inj-newer", "a", "b"));
+        let given_way = b.add(w("inj-newer", "a", "b"));
+        assert_eq!(given_way, vec!["inj-0".to_string()]);
         assert!(b.live("inj-0").is_none());
         assert_eq!(b.entries.len(), MAX_WATCHED);
     }
@@ -481,7 +513,8 @@ mod tests {
             entry.ended_ms = now - KEEP_ENDED_MS - 1;
         }
         assert!(b.find("agent2-5", "inj-kept").is_none(), "past keeping: no longer answered");
-        b.add(w("inj-next", "agent2-5", "lazo"));
+        let given_way = b.add(w("inj-next", "agent2-5", "lazo"));
+        assert_eq!(given_way, vec!["inj-kept".to_string()], "the swept id is returned for the store");
         assert!(b.get("inj-kept").is_none(), "swept on the next add");
         assert!(b.find("agent2-5", "inj-next").is_some());
     }
