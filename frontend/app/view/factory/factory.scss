@@ -150,3 +150,9 @@
 .factory--narrow .factory-detail {
     flex-basis: auto;
 }
+
+// In the narrow column the main axis is vertical, so the graph's zero basis above would size its
+// height (collapsing it); the automatic basis restores its content height there.
+.factory--narrow .factory-graph {
+    flex-basis: auto;
+}
