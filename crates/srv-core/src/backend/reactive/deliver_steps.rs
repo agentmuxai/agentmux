@@ -222,8 +222,9 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     TierDecision { effective_tier, requires_stop }
 }
 
-/// Whether this message's sender is verified on some tier, with no failed verdict anywhere.
-pub(in crate::backend::reactive) fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
+/// Whether this message's sender is verified on some tier, with no failed verdict anywhere. The one reading of it: the stop rule
+/// (`decide_tier`) and the files rule (`srv` `jekt_files::sender_verified`) both ask this.
+pub fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
     // Whether TIER=sensitive should actually STOP the receiving agent and
     // require human confirmation, vs. just carry the tag for visual
     // indication (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md,
@@ -247,8 +248,12 @@ pub(in crate::backend::reactive) fn is_cryptographically_verified(req: &Injectio
     // forcing, above; a WAN verdict with no instance relaxes nothing.
     // (see https://docs.agentmux.ai/internals/jekt-protocol/)
     let any_failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || req.wan_check().failed();
+    // A host-tier signature proves the sender only where `jekt_trust` reads it: on the host and channel tiers. On a LAN or WAN
+    // delivery the label ignores it (`network-claimed`), so the stop rule must too, or the marker says nothing was checked
+    // while `ESCALATE=none` says the sender is proven.
+    let host_signature_counts = matches!(delivery_tier, "host" | "channel");
     !any_failed
-        && (req.sig_verified == Some(true)
+        && ((host_signature_counts && req.sig_verified == Some(true))
         || req.reagent_verified == Some(true)
         || req.lan_verified == Some(true)
         || req.channel_verified == Some(true)
