@@ -29,8 +29,12 @@ body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}.pane{margin
 
 const NAMES = ["Needs you", "Backlog", "In Research", "Spec'd", "In progress", "Review", "Merged", "Released"];
 
-/** A narrow list `width` px wide: the bar, then eight sections each tall enough to scroll the list. */
-function pane(id: string, width: number, zoom: number): string {
+/**
+ * A narrow list. The default shell matches the older fixture (container width already divided by zoom).
+ * `real` is the pane itself: `zoom` on `.kanban-pane`, the container at 100% of that pane, which is how
+ * the board is zoomed.
+ */
+function pane(id: string, width: number, zoom: number, real = false): string {
     const links = NAMES.map(
         (n, i) =>
             `<a class="kanban-section-bar__link" href="#s${i}"><span class="kanban-section-bar__name">${n}</span><span class="kanban-section-bar__count">${i + 3}</span></a>`
@@ -40,12 +44,14 @@ function pane(id: string, width: number, zoom: number): string {
             `<section class="kanban-column" data-stage-id="s${i}"><div class="kanban-column__head"><span class="kanban-column__label"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i>${n}</span><span class="kanban-column__count">${i + 3}</span></div>` +
             `<div class="kanban-column__list"><div style="height:140px">cards</div></div></section>`
     ).join("");
-    return (
-        `<div class="pane" style="zoom:${zoom}"><div class="kanban-container" id="${id}" style="width:${width / zoom}px;height:${360 / zoom}px">` +
+    const inner =
         `<div class="kanban" style="display:flex;flex-direction:column;height:100%"><div class="kanban-board">` +
         `<nav class="kanban-section-bar"><div class="kanban-section-bar__links">${links}</div><button class="ui-button kanban-section-bar__all">Collapse all</button></nav>` +
-        `${sections}</div></div></div></div>`
-    );
+        `${sections}</div></div>`;
+    const shell = real
+        ? `<div class="slot" style="width:${width}px;height:400px;overflow:hidden"><div class="kanban-pane" style="width:100%;height:100%;zoom:${zoom};font-family:'Segoe UI',Arial,sans-serif"><div class="kanban-container" id="${id}" style="height:100%">`
+        : `<div class="pane" style="zoom:${zoom}"><div class="kanban-container" id="${id}" style="width:${width / zoom}px;height:${360 / zoom}px">`;
+    return `${shell}${inner}</div></div>${real ? "</div>" : ""}`;
 }
 
 const CASES: Array<[number, number]> = [
@@ -121,7 +127,11 @@ for (const c of document.querySelectorAll('.kanban-container')) {
     const over = textPastOf(el);
     if (over > textPast) { textPast = over; textPastWhat = el.className + ' ' + el.textContent.trim(); }
   }
-  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), buttonPast: past(button), broken, maxLabelLines, buttonLines, buttonOverlap, buttonSpill, textPast, textPastWhat };
+  const label = c.querySelector('.kanban-column__label');
+  const column = c.querySelector('.kanban-column');
+  const slot = c.closest('.slot');
+  const slotPast = slot ? Math.max(0, ...readable.map((el) => { const range = document.createRange(); range.selectNodeContents(el); return Math.max(0, ...[...range.getClientRects()].map((r) => r.right - slot.getBoundingClientRect().right)); })) : 0;
+  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), buttonPast: past(button), broken, maxLabelLines, buttonLines, buttonOverlap, buttonSpill, textPast, textPastWhat, fontSize: parseFloat(getComputedStyle(label).fontSize), boxCss: c.offsetWidth, boxRect: Math.round(c.getBoundingClientRect().width), colCss: column.offsetWidth, slotPast };
   board.scrollTop = 400;
   const boardRect = board.getBoundingClientRect(), barRect = bar.getBoundingClientRect();
   const barAfter = bar.getBoundingClientRect();
@@ -157,6 +167,11 @@ interface Measured {
     buttonSpill: number;
     textPast: number;
     textPastWhat: string;
+    fontSize: number;
+    boxCss: number;
+    boxRect: number;
+    colCss: number;
+    slotPast: number;
     scrolled: boolean;
     barTopAfter: number;
     headGap: number;
@@ -167,10 +182,11 @@ let measured: Record<string, Measured> = {};
 
 beforeAll(async () => {
     if (!BROWSER) return;
-    const html = [...CASES, ...NARROW].map(([w, z]) => pane(`w${w}z${z}`, w, z)).join("");
+    const html = [...CASES, ...NARROW].map(([w, z]) => pane(`w${w}z${z}`, w, z)).join("") + pane("real168z2", 168, 2, true) + pane("real260z2", 260, 2, true);
+    const wide = `#real168z2 .kanban-column__label{font-family:"Arial Black","Arial Bold",sans-serif}`;
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
-        `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
+        `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}\n${wide}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
         { width: 700, height: 2400 }
     );
 }, 90_000);
@@ -218,6 +234,18 @@ describe.skipIf(!BROWSER)("Kanban section bar", () => {
             expect(m.buttonLines, `Collapse all lines at ${w}px, zoom ${z}`).toBeLessThanOrEqual(2);
             expect(m.buttonOverlap, `Collapse all over the next section at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
             expect(m.buttonSpill, `Collapse all text outside its box at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+        }
+    });
+
+    it("keeps whole words inside a pane that is zoomed the way the board is", () => {
+        for (const id of ["w168z2", "real168z2", "real260z2"]) {
+            const m = measured[id];
+            expect(m.textPast, `${id} text past the pane (${m.textPastWhat})`).toBeLessThanOrEqual(1);
+            expect(m.slotPast, `${id} text past the pane slot (${m.textPastWhat})`).toBeLessThanOrEqual(1);
+            expect(m.broken, `${id} words split`).toEqual([]);
+            expect(m.sideways, `${id} sideways`).toBeLessThanOrEqual(1);
+            if (id === "real168z2") expect(m.fontSize, "heading in a 168px pane at 200%").toBeLessThanOrEqual(12);
+            if (id === "real260z2") expect(m.fontSize, "heading in a 260px pane at 200%").toBe(18);
         }
     });
 });

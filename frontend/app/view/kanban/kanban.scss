@@ -221,8 +221,7 @@ $kanban-narrow: 760px;
     // label and count rules come later in this file.
     .kanban-board .kanban-column__label {
         // The size is a setting (Kanban in Settings; kanban-board.tsx sets the variable on the board).
-        // In a 168px pane at 200% the column is 84px and an 18px "Research" was 6px past it.
-        // Cap the heading to the column so that word stays whole and inside; a wider pane keeps the setting.
+        // A very narrow column caps this further, below.
         font-size: min(var(--kanban-heading-size), 16cqw);
         line-height: var(--leading-tight);
         // A short name stays whole words. `overflow-wrap: anywhere` turned "Backlog" and "Needs you"
@@ -266,6 +265,25 @@ $kanban-narrow: 760px;
     // In lanes the lane header leads; two sticky levels would overlap on a short pane.
     .kanban-lanes .kanban-column__head {
         position: static;
+    }
+}
+
+// A 168px pane at 200% zoom is about an 84px column. An 18px "Research" or "Backlog" is wider
+// than that column on a wide face, and the pane clips the end of the word. Cap the heading and
+// give it the column's width. A wider pane (260px at 200%) keeps the heading setting.
+@container kanban (max-width: 100px) {
+    .kanban-board .kanban-column__head {
+        padding-left: var(--space-1);
+        padding-right: var(--space-1);
+    }
+
+    .kanban-board .kanban-column__label {
+        font-size: min(var(--kanban-heading-size), 12px);
+
+        // The chevron takes its own line, so the name starts at the left of the column.
+        i {
+            display: block;
+        }
     }
 }
 
