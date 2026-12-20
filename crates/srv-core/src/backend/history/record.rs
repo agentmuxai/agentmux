@@ -57,7 +57,7 @@ struct Run {
 }
 
 /// A message read from a session, with where its line sits in the record.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct LocatedMessage {
     pub message: HistoryMessage,
     /// The zone the line is in.

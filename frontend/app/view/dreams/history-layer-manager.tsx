@@ -77,7 +77,7 @@ function EntryLine(props: {
             <blockquote class="history-quote">{e().quote}</blockquote>
             <span class="history-link">{t("memory.history.link", { range: rangeText(e()), session: shortSession(e().session_id) })}</span>
             <Show when={props.blockId}>
-                <Button variant="link" density="compact" busy={opening()} onClick={() => void open()}>
+                <Button variant="link" density="compact" busy={opening()} onClick={open}>
                     {t("history.agents.openConversation")}
                 </Button>
             </Show>
