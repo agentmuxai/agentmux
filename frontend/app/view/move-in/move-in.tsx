@@ -404,8 +404,13 @@ function InventoryPanel(props: {
 }): JSX.Element {
     const summary = () => props.inventory.summary;
     return (
-        <section class="move-in-panel" aria-labelledby="move-in-inventory-title">
+        <section class="move-in-panel" aria-labelledby="move-in-inventory-title" data-testid="move-in-inventory">
             <h2 id="move-in-inventory-title">{t("moveIn.inventory")}</h2>
+            <Show when={props.inventory.problems.length > 0}>
+                <p class="move-in-muted" data-testid="move-in-inventory-problems">
+                    {t("moveIn.problems", { count: String(props.inventory.problems.length) })}
+                </p>
+            </Show>
             <p class="move-in-total">
                 {t("moveIn.total", {
                     sessions: String(summary().sessions),
@@ -469,7 +474,7 @@ function InventoryPanel(props: {
             </Show>
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <div class="move-in-actions">
-                <Button onClick={props.onAgain}>{t("moveIn.again")}</Button>
+                <Button onClick={props.onAgain} data-testid="move-in-again">{t("moveIn.again")}</Button>
             </div>
         </section>
     );
@@ -863,7 +868,7 @@ function DomainsPanel(props: {
         if (props.domains.state()) props.onEdited();
     };
     return (
-        <div class="move-in-domains">
+        <div class="move-in-domains" data-testid="move-in-domains">
             <h2>{t("moveIn.domains.title")}</h2>
             <Show when={props.domains.error()}>
                 <p class="move-in-error" role="alert">
@@ -876,7 +881,7 @@ function DomainsPanel(props: {
                     <>
                         <p class="move-in-muted">{t("moveIn.domains.hint")}</p>
                         <div class="move-in-actions">
-                            <Button tone="accent" pending="lock" disabled={props.domains.busy()} onClick={build}>
+                            <Button tone="accent" pending="lock" disabled={props.domains.busy()} onClick={build} data-testid="move-in-group">
                                 {props.domains.busy() ? t("moveIn.domains.reading") : t("moveIn.domains.run")}
                             </Button>
                         </div>
@@ -908,12 +913,21 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
         else setName(props.domain.name);
     };
     return (
-        <div classList={{ "move-in-domain": true, "move-in-domain-skipped": props.domain.skipped }}>
+        <div
+            classList={{ "move-in-domain": true, "move-in-domain-skipped": props.domain.skipped }}
+            data-testid="move-in-domain-row"
+            data-domain-id={props.domain.id}
+            data-domain-name={props.domain.name}
+            data-domain-private={props.domain.private ? "true" : "false"}
+            data-domain-skipped={props.domain.skipped ? "true" : "false"}
+            data-domain-folders={props.domain.folders.join("\n")}
+        >
             <TextInput
                 class="move-in-domain-name"
                 value={name()}
                 title={name()}
                 aria-label={t("moveIn.domains.rename")}
+                data-testid="move-in-domain-name"
                 onInput={(e) => setName(e.currentTarget.value)}
                 onBlur={() => void save()}
                 onKeyDown={(e) => {
@@ -934,6 +948,7 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
                     <input
                         type="checkbox"
                         checked={!props.domain.skipped}
+                        data-testid="move-in-domain-include"
                         onChange={(e) => {
                             const input = e.currentTarget;
                             void props.onEdit({ op: "skip", id: props.domain.id, value: !input.checked }).then((ok) => {
@@ -947,6 +962,7 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
                     <input
                         type="checkbox"
                         checked={props.domain.private}
+                        data-testid="move-in-domain-private-toggle"
                         onChange={(e) => {
                             const input = e.currentTarget;
                             void props.onEdit({ op: "private", id: props.domain.id, value: input.checked }).then((ok) => {
@@ -967,7 +983,7 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
 /** The team proposal (§9): one agent per included domain, reviewed and chosen before anything is created. */
 function TeamPanel(props: { team: ReturnType<typeof useTeam> }): JSX.Element {
     return (
-        <div class="move-in-team">
+        <div class="move-in-team" data-testid="move-in-team">
             <h2>{t("moveIn.team.title")}</h2>
             <Show when={props.team.error()}>
                 <p class="move-in-error" role="alert">
@@ -980,7 +996,7 @@ function TeamPanel(props: { team: ReturnType<typeof useTeam> }): JSX.Element {
                     <>
                         <p class="move-in-muted">{t("moveIn.team.hint")}</p>
                         <div class="move-in-actions">
-                            <Button tone="accent" pending="lock" disabled={props.team.busy()} onClick={props.team.build}>
+                            <Button tone="accent" pending="lock" disabled={props.team.busy()} onClick={props.team.build} data-testid="move-in-propose-team">
                                 {props.team.busy() ? t("moveIn.team.reading") : t("moveIn.team.run")}
                             </Button>
                         </div>
@@ -1011,7 +1027,7 @@ function ReadyUndo(props: { ready: ReturnType<typeof useReady> }): JSX.Element {
             when={props.ready.confirming()}
             fallback={
                 <div class="move-in-actions">
-                    <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.setConfirming(true)}>
+                    <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.setConfirming(true)} data-testid="move-in-undo">
                         {t("moveIn.ready.undo")}
                     </Button>
                 </div>
@@ -1023,13 +1039,13 @@ function ReadyUndo(props: { ready: ReturnType<typeof useReady> }): JSX.Element {
                 <span>{t("moveIn.ready.undoKeepRecord")}</span>
             </label>
             <div class="move-in-actions">
-                <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.undo(false, keepRecord())}>
+                <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.undo(false, keepRecord())} data-testid="move-in-undo-confirm-remove">
                     {t("moveIn.ready.undoRemove")}
                 </Button>
-                <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true, keepRecord())}>
+                <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true, keepRecord())} data-testid="move-in-undo-confirm-keep">
                     {t("moveIn.ready.undoKeep")}
                 </Button>
-                <Button tone="quiet" onClick={() => props.ready.setConfirming(false)}>
+                <Button tone="quiet" onClick={() => props.ready.setConfirming(false)} data-testid="move-in-undo-cancel">
                     {t("moveIn.ready.cancel")}
                 </Button>
             </div>
@@ -1045,13 +1061,14 @@ function CreatedAgentRow(props: {
     onOpen: () => void;
 }): JSX.Element {
     return (
-        <li>
+        <li data-testid="move-in-created-agent" data-agent-name={props.agent.name} data-definition-id={props.agent.definitionId} data-proposed-id={props.agent.proposedId}>
             <span class="move-in-created-name">{props.agent.name}</span>
             <Tag tone="accent">{props.agent.provider}</Tag>
             <Button
                 tone="accent"
                 disabled={props.busy}
                 onClick={() => (props.tab ? showTab(props.tab.workspaceId, props.tab.tabId) : props.onOpen())}
+                data-testid="move-in-created-agent-open"
             >
                 {props.tab ? t("moveIn.ready.show") : t("moveIn.ready.open")}
             </Button>
@@ -1083,7 +1100,7 @@ function ReadyPanel(props: {
     const remaining = () => Math.max(0, approved() - made().length);
     const undone = () => props.ready.state()?.undoneMs != null;
     return (
-        <div class="move-in-ready">
+        <div class="move-in-ready" data-testid="move-in-ready" data-undone={undone() ? "true" : "false"}>
             <h2>{t("moveIn.ready.title")}</h2>
             <Show when={props.ready.undoResult()}>
                 {(result) => (
@@ -1098,7 +1115,7 @@ function ReadyPanel(props: {
             <Show when={!undone()} fallback={<p class="move-in-muted">{t("moveIn.ready.undone")}</p>}>
                 <p class="move-in-muted">{t("moveIn.ready.hint")}</p>
                 <div class="move-in-actions">
-                    <Button tone="accent" pending="lock" disabled={props.ready.busy() || remaining() === 0} onClick={props.ready.make}>
+                    <Button tone="accent" pending="lock" disabled={props.ready.busy() || remaining() === 0} onClick={props.ready.make} data-testid="move-in-create-agents">
                         {props.ready.busy() ? t("moveIn.ready.creating") : t("moveIn.ready.create", { count: remaining() })}
                     </Button>
                 </div>
@@ -1159,7 +1176,7 @@ function DreamingPanel(props: { dreaming: ReturnType<typeof useDreaming> }): JSX
     const active = () => jobs().some(dreamActive);
     const route = () => props.dreaming.state()?.route;
     return (
-        <div class="move-in-dreams">
+        <div class="move-in-dreams" data-testid="move-in-dreaming">
             <h2>{t("moveIn.dream.title")}</h2>
             <p class="move-in-muted">{t("moveIn.dream.hint")}</p>
             <Show when={route()}>
@@ -1179,6 +1196,7 @@ function DreamingPanel(props: { dreaming: ReturnType<typeof useDreaming> }): JSX
                         pending="lock"
                         disabled={props.dreaming.busy() || active() || !jobs().some((job) => job.canRun)}
                         onClick={() => props.dreaming.start("")}
+                        data-testid="move-in-dream-all"
                     >
                         {active() ? t("moveIn.dream.running") : t("moveIn.dream.runAll")}
                     </Button>
@@ -1254,7 +1272,7 @@ function DreamJobRow(props: { job: DreamJob; dreaming: ReturnType<typeof useDrea
         return t("moveIn.dream.cost", { low: e.costLowUsd.toFixed(2), high: e.costHighUsd.toFixed(2) });
     };
     return (
-        <li classList={{ "move-in-dream-job": true, "move-in-dream-job-private": props.job.private }}>
+        <li classList={{ "move-in-dream-job": true, "move-in-dream-job-private": props.job.private }} data-testid="move-in-dream-job" data-proposed-id={props.job.proposedId} data-job-state={props.job.state}>
             <div class="move-in-dream-head">
                 <span class="move-in-created-name">{props.job.agentName}</span>
                 <Tag tone={dreamTone(props.job.state)} icon={dreamIcon(props.job.state)}>
@@ -1325,11 +1343,20 @@ function TeamRow(props: { agent: ProposedAgent; onEdit: (edit: TeamEdit) => Prom
         if (!(await props.onEdit({ op: "name", id: props.agent.id, name: next }))) setName(props.agent.name);
     };
     return (
-        <div classList={{ "move-in-agent": true, "move-in-agent-skipped": !props.agent.included }}>
+        <div
+            classList={{ "move-in-agent": true, "move-in-agent-skipped": !props.agent.included }}
+            data-testid="move-in-team-row"
+            data-proposed-id={props.agent.id}
+            data-agent-name={props.agent.name}
+            data-agent-included={props.agent.included ? "true" : "false"}
+            data-agent-private={props.agent.private ? "true" : "false"}
+            data-agent-workspace={props.agent.workspace}
+        >
             <label class="move-in-agent-flag">
                 <input
                     type="checkbox"
                     checked={props.agent.included}
+                    data-testid="move-in-team-include"
                     onChange={(e) => {
                         const input = e.currentTarget;
                         void props.onEdit({ op: "include", id: props.agent.id, value: input.checked }).then((ok) => {
@@ -1344,6 +1371,7 @@ function TeamRow(props: { agent: ProposedAgent; onEdit: (edit: TeamEdit) => Prom
                 value={name()}
                 title={name()}
                 aria-label={t("moveIn.team.rename")}
+                data-testid="move-in-team-name"
                 onInput={(e) => setName(e.currentTarget.value)}
                 onBlur={() => void save()}
                 onKeyDown={(e) => {
@@ -1377,7 +1405,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
     const panel = usePanel(props.ctx);
 
     return (
-        <div class="move-in" tabIndex={0}>
+        <div class="move-in" tabIndex={0} data-testid="move-in-pane">
             <header class="move-in-header">
                 <h1>{t("deeplinks.views.moveIn")}</h1>
                 <p>{t("moveIn.subtitle")}</p>
