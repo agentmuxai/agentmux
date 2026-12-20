@@ -222,8 +222,9 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     TierDecision { effective_tier, requires_stop }
 }
 
-/// Whether this message's sender is verified on some tier, with no failed verdict anywhere.
-pub(in crate::backend::reactive) fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
+/// Whether this message's sender is verified on some tier, with no failed verdict anywhere. The one reading of it: the stop rule
+/// (`decide_tier`) and the files rule (`srv` `jekt_files::sender_verified`) both ask this.
+pub fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
     // Whether TIER=sensitive should actually STOP the receiving agent and
     // require human confirmation, vs. just carry the tag for visual
     // indication (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md,

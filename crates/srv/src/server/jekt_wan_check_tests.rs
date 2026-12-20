@@ -41,9 +41,10 @@ fn files_are_withheld_for_the_same_wan_verdicts() {
 
 #[test]
 fn the_sender_is_proven_for_a_message_by_the_same_wan_verdicts() {
-    every_case(|_, verified, status, req| {
-        let earlier = verified != Some(false) && verified == Some(true) && matches!(status, Some(WanInstanceStatus::Approved | WanInstanceStatus::New));
-        assert_eq!(sender_verified(req), earlier, "{verified:?} {status:?}");
+    every_case(|tier, verified, status, req| {
+        // A WAN verdict proves the sender on the WAN tier only, as the stop rule reads it (`is_cryptographically_verified`).
+        let earlier = tier == "wan" && verified == Some(true) && matches!(status, Some(WanInstanceStatus::Approved | WanInstanceStatus::New));
+        assert_eq!(sender_verified(req), earlier, "{tier} {verified:?} {status:?}");
     });
 }
 
