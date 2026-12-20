@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::backend::storage::dreams::{memory_kind, trigger, Dream, OpCheck};
+use crate::backend::storage::dreams::{memory_kind, trigger, Dream, DreamOp, OpCheck};
 use serde_json::json;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -67,6 +67,23 @@ fn the_checkers_counts_are_the_operations_it_agreed_refused_and_left_unchecked()
     let (_dir, s) = store();
     s.dream_insert(&Dream::queued("d1", memory_kind::PERSONAL, "a", trigger::NIGHTLY, NOW)).unwrap();
     record(&s, "d1", 1, &checker(&extra(&[]), "openai.gpt-oss-120b-1:0"), NOW, NOW + 1, &Ok(answer(Some(0.01))));
+    let op = |id: &str, seq: i64| DreamOp {
+        id: id.into(),
+        dream_id: "d1".into(),
+        seq,
+        op: "edit".into(),
+        filename: "a.md".into(),
+        merged_from: "[]".into(),
+        base_hash: String::new(),
+        base_text: String::new(),
+        new_text: "x".into(),
+        reason: String::new(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: String::new(),
+        merged_bases: "[]".into(),
+    };
+    s.dream_ops_insert("d1", &[op("o1", 0), op("o2", 1)]).unwrap();
     s.dream_checks_insert("d1", &[OpCheck::approved("o1", "[]", "m"), OpCheck::approved("o2", "[]", "m")]).unwrap();
     set_checker_verdict(&s, "d1");
     let v: Value = serde_json::from_str(&s.dream_runs_of("d1").unwrap()[0].verdict).unwrap();
