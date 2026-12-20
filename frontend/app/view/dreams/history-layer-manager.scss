@@ -14,6 +14,25 @@
     padding-inline: 0;
 }
 
+// The layer's own blocker notice (“Blocked”): its shared prompt head is inline with flex: 0 0 auto and
+// nowrap, which pinned the label beside a long body and ran past the notice at 200% zoom in a narrow pane.
+// Inside History only, let the notice itself wrap: the head stays on one line (icon + whole word) whenever
+// it fits, and the body — given a 12em basis — drops whole underneath it at full width when there is no
+// room beside it, instead of being squeezed into a column. At normal widths nothing wraps: exactly as before.
+.history-manager .ui-notice {
+    flex-wrap: wrap;
+
+    .prompt-frame__head--inline {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+
+    .ui-notice-body {
+        flex: 1 1 12em;
+        min-width: 0;
+    }
+}
+
 .history-header--embedded {
     display: flex;
     flex-wrap: wrap;
@@ -177,6 +196,20 @@
     gap: var(--space-2);
     padding: var(--space-1) var(--space-1-5);
     border-bottom: 1px solid var(--border-color);
+
+    // The pass line's words wrap on their own line in a narrow pane instead of running past the edge (only the
+    // timestamp and token count wrapped before); the failed/held pills wrap inside themselves, as on an entry.
+    > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .ui-pill {
+        flex: none;
+        white-space: normal;
+        overflow: visible;
+        overflow-wrap: anywhere;
+    }
 }
 
 // The undo question takes the row's full width below its facts, so the row stays readable in a narrow or zoomed pane.

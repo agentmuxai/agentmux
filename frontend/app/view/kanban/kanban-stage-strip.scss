@@ -16,19 +16,32 @@
     align-items: center;
     gap: var(--space-1);
     min-width: 0;
+    // Never wider than its grid area. (The area itself is pane-sized now — the narrow board's
+    // column is `minmax(0, 1fr)` in kanban.scss — so this cap is the pane's width, and the cells
+    // wrap onto more rows below it instead of being cut.)
+    max-width: 100%;
     padding: var(--space-1) 0;
 }
 
 .kanban-stage-strip__arrow {
     color: var(--secondary-text-color);
-    flex: 0 0 auto;
+    flex: none;
 }
 
 .kanban-stage-strip__stage {
     display: inline-flex;
     align-items: baseline;
-    gap: var(--space-2);
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    // A stage cell never wider than the strip, and never clipped: the shared button is nowrap with a
+    // min-height, which on a wider font (macOS) cut a wrapped cell's last line instead of growing.
+    // Let the cell grow and its words wrap whole (name, count, oldest) inside the strip.
+    max-width: 100%;
     min-width: 0;
+    min-height: 0;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
     padding: var(--space-1) var(--space-2);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
@@ -39,16 +52,22 @@
 }
 
 .kanban-stage-strip__name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    // Whole, always: a long stage name wraps inside its cell instead of ellipsising.
+    min-width: 0;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
 }
 
 .kanban-stage-strip__count {
     font-weight: 600;
+    flex: none;
 }
 
 .kanban-stage-strip__oldest {
     color: var(--secondary-text-color);
-    white-space: nowrap;
+    min-width: 0;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
 }
