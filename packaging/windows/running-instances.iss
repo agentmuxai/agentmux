@@ -44,9 +44,9 @@ begin
   DeleteFile(OutFile);
   PsDir := PsQuote(Dir);
   PsOut := PsQuote(OutFile);
-  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$d = ''' + PsDir +
-    '''; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { [string]$_.ProcessId + ''|'' + $_.ExecutablePath } | Set-Content -LiteralPath ''' +
-    PsOut + ''' -Encoding ASCII"';
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference = ''Stop''; $d = ''' + PsDir +
+    '''; $p = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { [string]$_.ProcessId + ''|'' + $_.ExecutablePath }); Set-Content -LiteralPath ''' +
+    PsOut + ''' -Value $p -Encoding ASCII"';
   Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
   if not Started then
   begin
