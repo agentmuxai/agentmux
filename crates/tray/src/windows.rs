@@ -12,7 +12,7 @@
 //! The thread communicates outward through an `mpsc::Sender<String>` of action
 //! ids; its only other contact with the host is the `TrayHost` callbacks.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 
@@ -148,8 +148,9 @@ fn refresh_ui(
 }
 
 /// Status poller off the tray thread (blocking I/O must not stall the pump):
-/// nudges the pump via a thread message when the answer changes.
-fn spawn_status_poller(host: Arc<dyn TrayHost>, tray_thread: u32, running: bool) {
+/// caches the observed state for the pump and nudges it via a thread message
+/// when the answer changes.
+fn spawn_status_poller(host: Arc<dyn TrayHost>, tray_thread: u32, running: bool, running_now: Arc<AtomicBool>) {
     std::thread::Builder::new()
         .name("agentmux-tray-status".into())
         .spawn(move || {
@@ -157,6 +158,7 @@ fn spawn_status_poller(host: Arc<dyn TrayHost>, tray_thread: u32, running: bool)
             loop {
                 std::thread::sleep(crate::STATUS_POLL);
                 let now = host.reachable();
+                running_now.store(now, Ordering::SeqCst);
                 if now != last {
                     last = now;
                     unsafe {
@@ -183,7 +185,8 @@ fn run(
     use muda::MenuEvent;
     use tray_icon::{TrayIconBuilder, TrayIconEvent};
 
-    let mut running = host.reachable();
+    let running_now = Arc::new(AtomicBool::new(host.reachable()));
+    let mut running = running_now.load(Ordering::SeqCst);
     let (menu, mut items) = build_menu(host.as_ref(), running)?;
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
@@ -197,7 +200,7 @@ fn run(
         thread_id.store(GetCurrentThreadId(), Ordering::SeqCst);
     }
     let _ = ready.send(Ok(()));
-    spawn_status_poller(host.clone(), thread_id.load(Ordering::SeqCst), running);
+    spawn_status_poller(host.clone(), thread_id.load(Ordering::SeqCst), running, running_now.clone());
     host.log(&format!("tray: icon created (service_reachable={}); entering message pump", running));
 
     unsafe {
@@ -211,7 +214,7 @@ fn run(
                 break;
             }
             if msg.message == WM_AGENTMUX_REFRESH {
-                running = host.reachable();
+                running = running_now.load(Ordering::SeqCst);
                 refresh_ui(host.as_ref(), &tray, running, &mut items);
                 continue;
             }

@@ -3,7 +3,7 @@
 **Status:** active — approved 2026-12-20 (task #50708); implementation under task #50709.
 **Author:** Sevi@narko. **Date:** 2026-12-19. **Task:** Spec #50708; build #50709.
 
-> **Operator, 2026-12-19:** "the headless should show the systray icon, on all platforms. You would have a shortcut, open in browser."
+**Requirement:** Headless shows a system tray icon on every platform, with an "Open in browser" shortcut.
 
 ## 0. Summary
 

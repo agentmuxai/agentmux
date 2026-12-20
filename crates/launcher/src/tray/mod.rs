@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use agentmux_common::time::now_ms;
 use agentmux_tray::{IconSource, MenuEntry, Tooltip, TrayHost};
 
@@ -137,6 +138,7 @@ pub fn forward_tray_cmd(data_dir: &Path, dir_hash: &str, cmd: &str) {
     }
 }
 
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
 fn action_id_for_notify(action: &notify_menu::NotifyMenuAction) -> String {
     use notify_menu::{NotifyMenuAction, PauseChoice};
     match action {
@@ -167,6 +169,7 @@ fn parse_notify_action(id: &str) -> Option<notify_menu::NotifyMenuAction> {
     None
 }
 
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
 fn notify_entry_to_menu(entry: notify_menu::NotifyMenuEntry) -> MenuEntry {
     use notify_menu::NotifyMenuEntry;
     match entry {
@@ -303,9 +306,13 @@ struct DesktopHost {
 impl TrayHost for DesktopHost {
     fn menu(&self, running: bool) -> Vec<MenuEntry> {
         let mut out = Vec::new();
-        let nstate = notify_menu::get();
-        for entry in notify_menu::menu(&nstate, now_ms()) {
-            out.push(notify_entry_to_menu(entry));
+        // The notification hub has a presenter only on Windows and Linux; macOS keeps the plain menu model.
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            let nstate = notify_menu::get();
+            for entry in notify_menu::menu(&nstate, now_ms()) {
+                out.push(notify_entry_to_menu(entry));
+            }
         }
         for entry in menu_model(running, crate::start_at_login::current()) {
             out.push(MenuEntry::Item {
@@ -319,10 +326,11 @@ impl TrayHost for DesktopHost {
     }
 
     fn tooltip(&self, _running: bool) -> Tooltip {
-        Tooltip {
-            title: tooltip(),
-            description: notify_menu::tooltip_suffix(&notify_menu::get(), now_ms()).unwrap_or_default(),
-        }
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let description = notify_menu::tooltip_suffix(&notify_menu::get(), now_ms()).unwrap_or_default();
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let description = String::new();
+        Tooltip { title: tooltip(), description }
     }
 
     fn icon(&self) -> IconSource {
@@ -354,15 +362,25 @@ impl TrayHost for DesktopHost {
     }
 
     fn primary_action(&self) -> String {
-        let nstate = notify_menu::get();
-        match nstate.attention.first() {
-            Some(first) => action_id_for_notify(&notify_menu::NotifyMenuAction::Open(first.id.clone())),
-            None => TrayAction::OpenWindow.action_id().to_string(),
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            let nstate = notify_menu::get();
+            if let Some(first) = nstate.attention.first() {
+                return action_id_for_notify(&notify_menu::NotifyMenuAction::Open(first.id.clone()));
+            }
         }
+        TrayAction::OpenWindow.action_id().to_string()
     }
 
     fn needs_attention(&self) -> bool {
-        !notify_menu::get().attention.is_empty()
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            !notify_menu::get().attention.is_empty()
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            false
+        }
     }
 
     fn login_start(&self) -> bool {
