@@ -11,9 +11,9 @@
 //! under `--approval-mode never` and under `untrusted`; with the adapter's flags (the `empty` preset) it did not, and the run
 //! had no `tool.` event. So `--approval-mode` is no gate (it neither refuses nor asks in `muse exec`: its help only lists
 //! `untrusted|on-request|never`), and the `--disable-*` flags are not relied on. The call runs in an empty scratch folder that
-//! is removed afterwards, so a tool that did run could reach nothing of the machine's; and the runner test, which asks for a
-//! tool call and fails on any, is repeated every 14 days and after every Muse update, which is what notices a preset that
-//! changes.
+//! is removed afterwards, so a tool that did run could reach nothing of the machine's; and an autonomous pass needs a runner test
+//! no older than 14 days, which asks for a tool call and fails on any: that is what would notice a preset that changed. The
+//! binary is pinned (`providers/muse.rs`), so a Muse update is a deliberate change that repeats this check.
 //!
 //! Two things in the output are the adapter's to handle: a reminder pass re-runs the answer, so the terminal text holds the
 //! answer twice and only its first JSON value is the answer; and the usage event reports the tokens of every model call.
