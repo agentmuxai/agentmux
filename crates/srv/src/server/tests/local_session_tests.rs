@@ -237,10 +237,70 @@ fn an_open_socket_counts_as_use_and_an_idle_one_expires() {
     let grant = signed_in(&store, now);
     let id = SessionId::of_cookie(&grant.cookie);
     let hour = |n: u64| secs(n * 3600);
+    assert!(store.keep_alive(id, now + hour(11)));
+    assert!(store.is_live(id, now + hour(22)), "the keepalive at hour 11 slid the limit");
+    assert!(!store.keep_alive(id, now + hour(35)));
+    assert!(!store.keep_alive(SessionId::of_cookie("another cookie"), now), "a cookie that was never granted");
+}
+
+#[test]
+fn a_sockets_keepalive_renews_only_its_own_session() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let (a, b) = (signed_in(&store, now), signed_in(&store, now));
+    let (ida, idb) = (SessionId::of_cookie(&a.cookie), SessionId::of_cookie(&b.cookie));
+    let hour = |n: u64| secs(n * 3600);
+    // A's own socket keeps A alive. B was not used, so B ends at its 12-hour idle limit.
+    assert!(store.keep_alive(ida, now + hour(11)));
+    assert!(!store.keep_alive(SessionId::of_cookie("another cookie"), now + hour(11)));
+    assert!(!store.is_live(idb, now + hour(12) + secs(1)), "B's own idle limit was not slid by A's keepalive");
+    assert!(store.is_live(ida, now + hour(12) + secs(1)), "A's own keepalive slid A's idle limit");
+    // A keepalive of the ended session cannot bring it back.
+    assert!(!store.keep_alive(idb, now + hour(12) + secs(2)));
+}
+
+#[test]
+fn a_liveness_recheck_alone_does_not_renew_a_session() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let g = signed_in(&store, now);
+    let id = SessionId::of_cookie(&g.cookie);
+    let hour = |n: u64| secs(n * 3600);
+    // The re-check at hour 11 only asks; it does not count as use, so the session still ends at hour 12.
     assert!(store.is_live(id, now + hour(11)));
-    assert!(store.is_live(id, now + hour(22)), "the check at hour 11 slid the limit");
-    assert!(!store.is_live(id, now + hour(35)));
-    assert!(!store.is_live(SessionId::of_cookie("another cookie"), now), "a cookie that was never granted");
+    assert!(!store.is_live(id, now + hour(12) + secs(1)));
+}
+
+#[test]
+fn a_revoked_session_does_not_count_as_use() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let (a, b) = (signed_in(&store, now), signed_in(&store, now));
+    let (ida, idb) = (SessionId::of_cookie(&a.cookie), SessionId::of_cookie(&b.cookie));
+    let hour = |n: u64| secs(n * 3600);
+    assert!(store.revoke(ida, now + hour(1)));
+    assert!(!store.keep_alive(ida, now + hour(2)), "a revoked session is not kept alive by its socket");
+    assert!(!store.is_live(ida, now + hour(2)));
+    assert_eq!(store.session_count(now + hour(2)), 1);
+    assert!(store.keep_alive(idb, now + hour(11)), "the other session's own keepalive still works");
+    assert!(store.is_live(idb, now + hour(12)));
+}
+
+#[test]
+fn a_sockets_keepalive_never_extends_the_weeks_limit() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let g = signed_in(&store, now);
+    let id = SessionId::of_cookie(&g.cookie);
+    let hour = |n: u64| secs(n * 3600);
+    let mut at = 0;
+    while at + 11 <= 7 * 24 {
+        at += 11;
+        assert!(store.keep_alive(id, now + hour(at)), "hour {at}");
+    }
+    assert!(store.is_live(id, now + SESSION_MAX_LIFE), "up to the limit");
+    assert!(!store.keep_alive(id, now + SESSION_MAX_LIFE + secs(1)), "a socket never extends the week");
+    assert_eq!(store.session_count(now + SESSION_MAX_LIFE + secs(1)), 0);
 }
 
 #[test]
