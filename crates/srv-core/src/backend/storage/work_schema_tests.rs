@@ -128,6 +128,9 @@ fn the_oldest_released_shape_upgrades_with_its_rows_and_the_api_reads_them() {
         "db_work_weight",
         "db_work_waste",
         "db_work_closed",
+        "db_factory_gate_marks",
+        "db_factory_gate_history",
+        "db_factory_watches",
     ] {
         assert!(table_exists(&conn, table).unwrap(), "{table} is missing after the upgrade");
     }
@@ -241,7 +244,16 @@ fn a_middle_released_shape_keeps_every_row_and_field_it_had() {
         ["|0", "|0"]
     );
     // And the tables a later release added are here, empty.
-    for table in ["db_work_card_prs", "db_work_pr_unmatched", "db_work_spend", "db_work_spend_calls", "db_work_closed"] {
+    for table in [
+        "db_work_card_prs",
+        "db_work_pr_unmatched",
+        "db_work_spend",
+        "db_work_spend_calls",
+        "db_work_closed",
+        "db_factory_gate_marks",
+        "db_factory_gate_history",
+        "db_factory_watches",
+    ] {
         assert!(table_exists(&conn, table).unwrap(), "{table} is missing after the upgrade");
     }
 }
@@ -302,6 +314,9 @@ fn every_current_table_and_column_is_there_after_an_upgrade_from_nothing() {
         ("db_work_weight", &["work_id", "tool", "calls", "total", "largest"]),
         ("db_work_waste", &["work_id", "name", "n"]),
         ("db_work_closed", &["work_id", "how", "at"]),
+        ("db_factory_gate_marks", &["board", "gate", "work_id", "state", "by_agent", "at", "note", "evidence", "head_key", "quote_person", "quote_text", "quote_at"]),
+        ("db_factory_gate_history", &["id", "board", "gate", "work_id", "event", "by_agent", "at", "note", "evidence", "attested"]),
+        ("db_factory_watches", &["board", "agent", "on_events", "minutes", "wake", "created_at"]),
         ("db_kanban_schema", &["id", "version"]),
     ];
     for (table, want) in expected {
@@ -323,6 +338,8 @@ fn every_current_table_and_column_is_there_after_an_upgrade_from_nothing() {
         "idx_ids_board_events_board",
         "idx_work_card_prs_pr",
         "idx_ids_work_spend_calls_at",
+        "idx_factory_gate_marks_work",
+        "idx_factory_gate_history_gate",
     ] {
         assert!(indexes.iter().any(|i| i == index), "{index} is missing");
     }
