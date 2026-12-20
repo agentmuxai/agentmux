@@ -131,6 +131,8 @@ fn the_oldest_released_shape_upgrades_with_its_rows_and_the_api_reads_them() {
         "db_factory_gate_marks",
         "db_factory_gate_history",
         "db_factory_watches",
+        "db_factory_records",
+        "db_factory_changes",
     ] {
         assert!(table_exists(&conn, table).unwrap(), "{table} is missing after the upgrade");
     }
@@ -253,6 +255,8 @@ fn a_middle_released_shape_keeps_every_row_and_field_it_had() {
         "db_factory_gate_marks",
         "db_factory_gate_history",
         "db_factory_watches",
+        "db_factory_records",
+        "db_factory_changes",
     ] {
         assert!(table_exists(&conn, table).unwrap(), "{table} is missing after the upgrade");
     }
@@ -317,6 +321,8 @@ fn every_current_table_and_column_is_there_after_an_upgrade_from_nothing() {
         ("db_factory_gate_marks", &["board", "gate", "work_id", "state", "by_agent", "at", "note", "evidence", "head_key", "quote_person", "quote_text", "quote_at"]),
         ("db_factory_gate_history", &["id", "board", "gate", "work_id", "event", "by_agent", "at", "note", "evidence", "attested"]),
         ("db_factory_watches", &["board", "agent", "agent_uid", "on_events", "minutes", "wake", "created_at"]),
+        ("db_factory_records", &["board_id", "template", "template_version", "record", "rev", "created_by", "created_at", "updated_at"]),
+        ("db_factory_changes", &["id", "board_id", "at", "actor", "actor_kind", "kind", "summary", "patch", "previous", "undone_by"]),
         ("db_kanban_schema", &["id", "version"]),
     ];
     for (table, want) in expected {

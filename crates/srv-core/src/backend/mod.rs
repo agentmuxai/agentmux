@@ -83,6 +83,7 @@ pub mod background_task_pid;
 pub mod background_task_sweep;
 pub mod desktop_gate;
 pub mod dock_snapshot;
+pub mod factory;
 pub mod fleet_feed;
 pub mod fleet_source;
 pub mod conn_info;

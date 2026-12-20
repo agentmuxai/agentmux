@@ -515,7 +515,7 @@ fn notify_after_mark(store: &Store, sink: &dyn NoteSink, out: &MarkOutcome, acto
 /// to call for any send-back: a watcher is told only after a problem note it was sent, and once.
 pub(crate) fn after_send_back(store: &Store, sink: &dyn NoteSink, task_id: &str, now: i64) {
     let Ok(Some((board, _))) = store.work_task_board(task_id) else { return };
-    let graph = super::kanban_counts::graph_for_board(&board);
+    let graph = super::kanban_counts::graph_of(store, &board);
     let Ok(marks) = store.factory_gate_marks(Some(&board.id), None) else { return };
     for rule in rules_of(&graph).iter().filter(|r| r.needs_marks && r.who != GateWho::Computed) {
         if marks.iter().any(|m| m.gate == rule.id && m.state == mark_state::FAILED) {
@@ -550,8 +550,8 @@ pub(crate) async fn act(state: &AppState, who: (&str, &str), action: &str, body:
         let who = (uid.as_str(), slug.as_str());
         let now = now_ms();
         match action.as_str() {
-            "gate_mark" => gate_mark(&store, &super::kanban_counts::graph_for_board, who, &body, now).map(|o| (o.answer.clone(), Some(o))),
-            "gate_clear" => gate_clear(&store, &super::kanban_counts::graph_for_board, who, &body, now).map(|o| (o.answer.clone(), Some(o))),
+            "gate_mark" => gate_mark(&store, &|b| super::kanban_counts::graph_of(&store, b), who, &body, now).map(|o| (o.answer.clone(), Some(o))),
+            "gate_clear" => gate_clear(&store, &|b| super::kanban_counts::graph_of(&store, b), who, &body, now).map(|o| (o.answer.clone(), Some(o))),
             "watch" => watch(&store, who, &body, now).map(|v| (v, None)),
             _ => unwatch(&store, who, &body, now).map(|v| (v, None)),
         }
