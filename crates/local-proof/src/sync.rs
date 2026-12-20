@@ -36,6 +36,9 @@ pub struct LoopbackClient {
     key: String,
     origin: String,
     channel: Mutex<Client>,
+    /// Held from signing a request through reading its proved answer, so two threads never send
+    /// sequence numbers out of order (srv admits each number once, strictly rising).
+    request_lock: Mutex<()>,
     patience: Duration,
 }
 
@@ -58,6 +61,7 @@ impl LoopbackClient {
             key: key.to_string(),
             origin,
             channel: Mutex::new(channel),
+            request_lock: Mutex::new(()),
             patience,
         })
     }
@@ -77,10 +81,14 @@ impl LoopbackClient {
         hello(self.port, &self.bound, &self.base, &self.key, self.patience)
     }
 
-    /// One signed POST, sent once, with the answer's proof checked before it is used.
+    /// One signed POST, sent once, with the answer's proof checked before it is used. Requests are
+    /// serialized so sequence numbers arrive at srv in order; a refused request (for example an
+    /// expired 5-minute channel or one replaced by other callers' hellos) begins a fresh channel
+    /// once and is tried again.
     pub fn post(&self, path: &str, body: &Value) -> Result<Value, String> {
+        let _request = self.request_lock.lock().unwrap_or_else(|e| e.into_inner());
         let bytes = serde_json::to_vec(body).map_err(|e| e.to_string())?;
-        let mut begun_again = false;
+        let mut reconnected = false;
         loop {
             let signed = self.channel.lock().unwrap_or_else(|e| e.into_inner()).sign("POST", path, &bytes);
             let response = http_request(
@@ -98,10 +106,8 @@ impl LoopbackClient {
             )
             .map_err(|_| format!("could not reach srv at {} (is it running, and is that its web port?)", self.base))?;
             if !(200..300).contains(&response.status) {
-                // The first request on a channel can find it replaced when other callers' hellos filled
-                // srv's table between this one and the request: begin once more, then give up.
-                if signed.seq == 1 && !begun_again {
-                    begun_again = true;
+                if !reconnected {
+                    reconnected = true;
                     let fresh = self.hello()?;
                     *self.channel.lock().unwrap_or_else(|e| e.into_inner()) = fresh;
                     continue;
@@ -299,19 +305,14 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
-    /// A tiny HTTP server for one test: answers `body` to every request, records what arrived.
-    fn serve_once(body: &'static [u8], chunked: bool) -> (u16, Arc<Mutex<Vec<u8>>>) {
+    /// A tiny HTTP server for one test: reads one whole request and answers `body`.
+    fn serve_once(body: &'static [u8], chunked: bool) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let seen2 = seen.clone();
         std::thread::spawn(move || {
             if let Ok((mut conn, _)) = listener.accept() {
-                let mut buf = [0u8; 4096];
-                let n = conn.read(&mut buf).unwrap_or(0);
-                seen2.lock().unwrap().extend_from_slice(&buf[..n]);
+                let _ = read_http_request(&mut conn);
                 let response = if chunked {
                     let mut r = format!("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n", body.len()).into_bytes();
                     r.extend_from_slice(body);
@@ -325,18 +326,15 @@ mod tests {
                 let _ = conn.write_all(&response);
             }
         });
-        (port, seen)
+        port
     }
 
     #[test]
     fn reads_content_length_and_chunked_bodies() {
-        let (port, seen) = serve_once(br#"{"ok":true}"#, false);
+        let port = serve_once(br#"{"ok":true}"#, false);
         let v = get_json(port, "/health", Duration::from_secs(2)).unwrap();
         assert_eq!(v["ok"], true);
-        let request = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
-        assert!(request.starts_with("GET /health HTTP/1.1\r\nHost: 127.0.0.1:"), "{request}");
-
-        let (port, _) = serve_once(br#"{"ok":true}"#, true);
+        let port = serve_once(br#"{"ok":true}"#, true);
         let v = get_json(port, "/health", Duration::from_secs(2)).unwrap();
         assert_eq!(v["ok"], true);
     }
@@ -344,36 +342,48 @@ mod tests {
     #[test]
     fn a_post_sends_its_body_and_json_type() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port2 = listener.local_addr().unwrap().port();
-        let seen2 = Arc::new(Mutex::new(Vec::new()));
-        let seen3 = seen2.clone();
-        let got = Arc::new(AtomicBool::new(false));
-        let got2 = got.clone();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(None));
+        let seen2 = seen.clone();
         std::thread::spawn(move || {
             if let Ok((mut conn, _)) = listener.accept() {
-                let mut buf = [0u8; 4096];
-                let n = conn.read(&mut buf).unwrap_or(0);
-                seen3.lock().unwrap().extend_from_slice(&buf[..n]);
-                got2.store(true, Ordering::SeqCst);
+                let request = read_http_request(&mut conn);
+                *seen2.lock().unwrap() = Some(request);
                 let _ = conn.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}");
             }
         });
-        let response = http_request(port2, "POST", "/auth/hello", &[("content-type".into(), "application/json".into())], b"{}", Duration::from_secs(2)).unwrap();
+        let response = http_request(port, "POST", "/auth/hello", &[("content-type".into(), "application/json".into())], b"{}", Duration::from_secs(2)).unwrap();
         assert_eq!(response.status, 200);
-        assert!(got.load(Ordering::SeqCst));
-        let request = String::from_utf8_lossy(&seen2.lock().unwrap()).to_string();
-        assert!(request.contains("content-length: 2\r\n") && request.ends_with("\r\n\r\n{}"), "{request}");
+        let (method, path, headers, body) = seen.lock().unwrap().take().unwrap();
+        assert_eq!((method.as_str(), path.as_str(), body.as_slice()), ("POST", "/auth/hello", &b"{}"[..]));
+        assert_eq!(headers.get("content-type").map(String::as_str), Some("application/json"));
+        assert_eq!(headers.get("content-length").map(String::as_str), Some("2"));
     }
 
     #[test]
     fn connect_refuses_a_listener_that_does_not_prove_the_key() {
-        let (port, seen) = serve_once(br#"{"channel":"x"}"#, false);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(None));
+        let seen2 = seen.clone();
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = listener.accept() {
+                let request = read_http_request(&mut conn);
+                *seen2.lock().unwrap() = Some(request);
+                let body = br#"{"channel":"x"}"#;
+                let response = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
+                let _ = conn.write_all(response.as_bytes());
+                let _ = conn.write_all(body);
+            }
+        });
         let err = LoopbackClient::connect_with(port, "the-key", Duration::from_secs(2)).err().unwrap();
         assert!(err.contains("did not prove"), "{err}");
-        let sent = String::from_utf8_lossy(&seen.lock().unwrap()).to_lowercase();
-        assert!(sent.contains("post /auth/hello"), "{sent}");
+        let (method, path, headers, body) = seen.lock().unwrap().take().unwrap();
+        assert_eq!((method.as_str(), path.as_str()), ("POST", "/auth/hello"));
+        let sent = format!("{} {} {:?} {}", method, path, headers, String::from_utf8_lossy(&body)).to_lowercase();
         assert!(!sent.contains("the-key"), "the key reached the listener: {sent}");
-        assert!(!sent.contains("x-am-proof") && !sent.contains("x-am-channel"), "{sent}");
+        assert!(!headers.keys().any(|k| k == crate::CHANNEL_HEADER || k == crate::PROOF_HEADER || k == "x-authkey"), "{headers:?}");
+        assert!(!headers.keys().any(|k| k == crate::SEQ_HEADER), "nothing but the hello was sent: {headers:?}");
     }
 
     fn read_http_request(conn: &mut TcpStream) -> (String, String, HashMap<String, String>, Vec<u8>) {
@@ -478,6 +488,97 @@ mod tests {
         assert_eq!(client.entry("code-1").unwrap(), Entry::Entered("kela-mivo".into()));
         assert!(client.answer("code-1", true).unwrap());
         assert_eq!(server.join().unwrap(), vec![true]);
+    }
+
+    fn serve_hello_and_refuse_first_request(listener: TcpListener, key: &'static str, port: u16) -> std::thread::JoinHandle<usize> {
+        std::thread::spawn(move || {
+            let channels = crate::Channels::default();
+            let bound = format!("127.0.0.1:{port}");
+            let mut hellos = 0;
+            let mut refused = false;
+            for _ in 0..4 {
+                let (mut conn, _) = listener.accept().unwrap();
+                let (_method, path, headers, body) = read_http_request(&mut conn);
+                if path == "/auth/hello" {
+                    hellos += 1;
+                    let v: Value = serde_json::from_slice(&body).unwrap();
+                    let nonce = v["nonce"].as_str().unwrap();
+                    let h = channels.hello(key.as_bytes(), nonce, &bound, "", Instant::now()).unwrap();
+                    let bytes = serde_json::to_vec(&json!({ "channel": h.channel, "nonce": h.nonce, "declared": "", "proof": h.proof })).unwrap();
+                    write_http(&mut conn, 200, &bytes, None);
+                    continue;
+                }
+                if !refused {
+                    refused = true;
+                    write_http(&mut conn, 403, b"not accepted", None);
+                    continue;
+                }
+                let hdr = |n: &str| headers.get(n).map(String::as_str).unwrap_or("");
+                let seq = hdr(crate::SEQ_HEADER).parse::<u64>().unwrap_or(0);
+                let a = channels.admit(hdr(crate::CHANNEL_HEADER), seq, "POST", &path, &body, hdr(crate::PROOF_HEADER), Instant::now());
+                let Some(a) = a else {
+                    write_http(&mut conn, 403, b"not accepted", None);
+                    continue;
+                };
+                let bytes = serde_json::to_vec(&json!({ "code": "code-1" })).unwrap();
+                let proof = crate::response_proof(&a.key, a.seq, 200, &bytes);
+                write_http(&mut conn, 200, &bytes, Some(&proof));
+            }
+            hellos
+        })
+    }
+
+    #[test]
+    fn a_refused_request_begins_a_fresh_channel_once_and_is_tried_again() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = serve_hello_and_refuse_first_request(listener, "the-key-for-this-test", port);
+        let client = LoopbackClient::connect_with(port, "the-key-for-this-test", Duration::from_secs(2)).unwrap();
+        assert_eq!(client.mint_code().unwrap(), "code-1");
+        assert_eq!(server.join().unwrap(), 2, "one hello at connect and one when the request was refused");
+    }
+
+    #[test]
+    fn requests_from_two_threads_keep_their_sequence_numbers_in_order() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let key = "the-key-for-this-test";
+        let server = std::thread::spawn(move || {
+            let channels = crate::Channels::default();
+            let bound = format!("127.0.0.1:{port}");
+            let mut seqs = Vec::new();
+            for n in 0..5 {
+                let (mut conn, _) = listener.accept().unwrap();
+                let (_method, path, headers, body) = read_http_request(&mut conn);
+                if path == "/auth/hello" {
+                    let v: Value = serde_json::from_slice(&body).unwrap();
+                    let nonce = v["nonce"].as_str().unwrap();
+                    let h = channels.hello(key.as_bytes(), nonce, &bound, "", Instant::now()).unwrap();
+                    let bytes = serde_json::to_vec(&json!({ "channel": h.channel, "nonce": h.nonce, "declared": "", "proof": h.proof })).unwrap();
+                    write_http(&mut conn, 200, &bytes, None);
+                    continue;
+                }
+                let hdr = |n: &str| headers.get(n).map(String::as_str).unwrap_or("");
+                let seq = hdr(crate::SEQ_HEADER).parse::<u64>().unwrap_or(0);
+                let Some(a) = channels.admit(hdr(crate::CHANNEL_HEADER), seq, "POST", &path, &body, hdr(crate::PROOF_HEADER), Instant::now()) else {
+                    write_http(&mut conn, 403, b"not accepted", None);
+                    continue;
+                };
+                seqs.push(a.seq);
+                let bytes = serde_json::to_vec(&json!({ "code": format!("c{n}") })).unwrap();
+                let proof = crate::response_proof(&a.key, a.seq, 200, &bytes);
+                write_http(&mut conn, 200, &bytes, Some(&proof));
+            }
+            seqs
+        });
+        let client = Arc::new(LoopbackClient::connect_with(port, key, Duration::from_secs(2)).unwrap());
+        let (c1, c2) = (client.clone(), client.clone());
+        let t1 = std::thread::spawn(move || (0..2).map(|_| c1.mint_code()).collect::<Vec<_>>());
+        let t2 = std::thread::spawn(move || (0..2).map(|_| c2.mint_code()).collect::<Vec<_>>());
+        let r1 = t1.join().unwrap();
+        let r2 = t2.join().unwrap();
+        assert!(r1.iter().chain(r2.iter()).all(|r| r.is_ok()), "{r1:?} {r2:?}");
+        assert_eq!(server.join().unwrap(), vec![1, 2, 3, 4], "requests arrive in the order they were signed");
     }
 
     #[test]
