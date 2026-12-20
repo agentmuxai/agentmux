@@ -66,9 +66,9 @@ describe("groups asked for", () => {
 describe("the frames group", () => {
     it("reports the last minute's frames by cause and the latest one by one", () => {
         const url = "https://app.example/assets/index-abc.js?token=SECRET_QUERY#frag";
-        const rec = recordOf(frame({ scripts: [{ duration: 90, invokerType: "event-listener", invoker: "DIV#SECRET_ID.onclick", sourceURL: url, sourceFunctionName: "onKey", sourceCharPosition: 12 }] }));
+        const rec = recordOf(frame({ startTime: 99_000, renderStart: 99_100, styleAndLayoutStart: 99_110, scripts: [{ duration: 90, invokerType: "event-listener", invoker: "DIV#SECRET_ID.onclick", sourceURL: url, sourceFunctionName: "onKey", sourceCharPosition: 12 }] }));
         const old = { ...rec, at: 1 };
-        const out = framesGroup(1200, [old, rec]);
+        const out = framesGroup(99_500, [old, rec]);
         expect(out.count).toBe(1);
         expect(out.latest[0].slowest_scripts).toEqual([{ duration_ms: 90, invoker_type: "event-listener", function: "onKey", file: "index-abc.js" }]);
         const text = JSON.stringify(out);
