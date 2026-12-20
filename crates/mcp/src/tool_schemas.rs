@@ -921,6 +921,28 @@ pub(crate) const DEBUG_TOOL: &str = r#"{
   }
 }"#;
 
+pub(crate) const FACTORY_TOOL: &str = r#"{
+  "name": "Factory",
+  "description": "Factory: the gates of the person's Factory (the Kanban's flow of stages and gates). Every call takes an action. gate_mark: record that a task passed or failed a gate that an agent or a person decides (task, gate, state passed or failed; note and evidence, short, are shown beside the mark). A gate AgentMux computes itself (checks, review, merge queue) is never marked. A gate that needs a person's word counts a passed mark only with quote_of: the number after TS= of a message the person typed to you; AgentMux copies the words from its own record, you never give them, and a mark without a quote is kept as not attested and not counted. A quote older than the gate's window (24 hours) is not counted. A mark of a gate that resets on a new head is undone when the task's pull request gets a new head, and sending a task back undoes its marks. Every mark is recorded as you. gate_clear: put a gate back to waiting for a task (task, gate). watch: be told when a gate has a failed mark or a task waits too long at a gate (on: any of over_limit, age_limit, gate_failed, gate_waiting_over; minutes for gate_waiting_over, default 60; wake true starts a turn, default the note comes with your next message); at most one note per gate per hour, and one more when it clears; a later watch replaces the earlier one. unwatch: stop. board: a board's id or slug (default the default board).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {"type": "string", "enum": ["gate_mark", "gate_clear", "watch", "unwatch"], "description": "What to do"},
+      "board": {"type": "string", "description": "A board's id or slug (default: the default board)"},
+      "task": {"type": "string", "description": "gate_mark, gate_clear: the task's # or ref"},
+      "gate": {"type": "string", "description": "gate_mark, gate_clear: the gate's id, as the Factory graph shows it (for example look-check, operator-word)"},
+      "state": {"type": "string", "enum": ["passed", "failed"], "description": "gate_mark: the verdict"},
+      "note": {"type": "string", "description": "gate_mark: a short note shown beside the mark (at most 300 characters)"},
+      "evidence": {"type": "string", "description": "gate_mark: where the proof is, such as a link (at most 500 characters)"},
+      "quote_of": {"type": "string", "description": "gate_mark of a gate that needs a person's word: the number after TS= of a message the person typed to you"},
+      "on": {"type": "array", "items": {"type": "string", "enum": ["over_limit", "age_limit", "gate_failed", "gate_waiting_over"]}, "description": "watch: the events to be told of"},
+      "minutes": {"type": "integer", "description": "watch: how long a task may wait at a gate before gate_waiting_over (1 to 10080, default 60)"},
+      "wake": {"type": "boolean", "description": "watch: tell by a message that starts a turn (default false: the note comes with your next message)"}
+    },
+    "required": ["action"]
+  }
+}"#;
+
 pub(crate) const ASSISTANTS_TOOL: &str = r#"{
   "name": "Assistants",
   "description": "The assistants the person has connected to their AgentMux (Claude, ChatGPT, Gemini and others, each working on a board of its own): see them, and make one do less. Every call takes an action. list: each connected assistant with its id, name, status (active or paused), the scopes it holds, when it was last used and the scopes an agent has asked for. pause, resume: stop its calls without ending the connection, or let them through again (id). revoke: end the connection at once; any task it held goes back to the board (id). scopes: set what it may do to the list you give, which may only take scopes away (id, scopes: the ones to keep, from tasks, tasks:write, memory:own, memory:brief, message:leader, status); a wider list is refused, because giving an assistant more is the person's consent, as it is on the page they connected it from. ask_scopes: ask for more (id, scopes: the ones it lacks); nothing changes, the request shows on that connection's row in Connectors, Assistants, where the person allows or dismisses it. Each change is recorded as you.",
@@ -1084,6 +1106,7 @@ pub(crate) const ADVERTISED: &[&str] = &[
     SUPERVISOR_TOOL,
     ASSISTANTS_TOOL,
     DEBUG_TOOL,
+    FACTORY_TOOL,
 ];
 
 /// [`ADVERTISED`] parsed for the `tools/list` answer.
