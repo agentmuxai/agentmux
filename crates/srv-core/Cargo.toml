@@ -284,3 +284,7 @@ agentmux-tmux-testkit = { path = "../tmux-testkit" }
 # objc2-foundation alone is enough.
 [package.metadata.cargo-machete]
 ignored = ["objc2"]
+
+# `cfg(kani)` is set only by `cargo kani` (backend/reactive/trust_proofs.rs).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
