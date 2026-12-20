@@ -67,6 +67,10 @@ interface FrameRecord {
 }
 
 const frames: FrameRecord[] = [];
+/** The long-frame time the record has seen since it started (never trimmed): srv takes the difference of two looks to get a rate. */
+let everMs = 0;
+/** When the record began: before that the page kept nothing, so a minute that reaches back past it is shorter than a minute. */
+let recordStart = 0;
 let ringStop: (() => void) | null = null;
 
 const fileOf = (url: string): string => url.split(/[?#]/)[0].split("/").pop() ?? "";
@@ -95,14 +99,17 @@ export function recordOf(frame: LongFrame): FrameRecord {
 /** Keeps the long frames of the last minutes, so a snapshot can say what stalled lately, not only what stalls now. */
 export function startFrameRecord(): (() => void) | null {
     if (ringStop) return ringStop;
+    recordStart = typeof performance !== "undefined" ? performance.now() : 0;
     const unsubscribe = subscribeLongFrames((frame) => {
         frames.push(recordOf(frame));
+        everMs += frame.duration;
         const cutoff = frame.startTime - FRAME_KEEP_MS;
         while (frames.length > FRAME_KEEP_MAX || (frames.length > 0 && frames[0].at < cutoff)) frames.shift();
     });
     ringStop = () => {
         unsubscribe();
         frames.length = 0;
+        everMs = 0;
         ringStop = null;
     };
     return ringStop;
@@ -113,10 +120,14 @@ const r1 = (n: number): number => Math.round(n * 10) / 10;
 /** The frames group: the last minute's long frames in total and by cause, and the latest ones one by one. */
 export function framesGroup(now: number, list: readonly FrameRecord[] = frames) {
     const recent = list.filter((f) => f.at >= now - FRAME_WINDOW_MS);
+    // The time the list really covers: not the whole minute when the record began later, or when it is full and has dropped older frames.
+    const from = Math.max(now - FRAME_WINDOW_MS, recordStart, list.length >= FRAME_KEEP_MAX ? list[0].at : 0);
+    const covered = Math.max(1000, Math.min(FRAME_WINDOW_MS, Math.round(now - from)));
     const by_cause: Record<string, number> = {};
     for (const f of recent) by_cause[f.cause] = (by_cause[f.cause] ?? 0) + 1;
     return {
-        window_ms: FRAME_WINDOW_MS,
+        window_ms: covered,
+        ever_ms: r1(everMs),
         count: recent.length,
         total_ms: r1(recent.reduce((sum, f) => sum + f.duration, 0)),
         worst_ms: r1(recent.reduce((m, f) => Math.max(m, f.duration), 0)),

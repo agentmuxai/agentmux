@@ -16,7 +16,7 @@ afterEach(() => {
 const ALLOWED_FIELDS = new Set([
     "schema", "taken_at_ms", "groups",
     // frames
-    "frames", "window_ms", "count", "total_ms", "worst_ms", "by_cause", "latest", "ago_ms", "duration_ms", "blocking_ms", "script_ms", "render_ms", "other_ms", "cause", "slowest_scripts", "invoker_type", "function", "file",
+    "frames", "window_ms", "ever_ms", "count", "total_ms", "worst_ms", "by_cause", "latest", "ago_ms", "duration_ms", "blocking_ms", "script_ms", "render_ms", "other_ms", "cause", "slowest_scripts", "invoker_type", "function", "file",
     // typing
     "typing", "running", "current_window_ms", "current", "previous_window", "probe_ms_per_key", "since_last_key_ms", "surface", "keys", "median_ms", "p95_ms", "p99_ms", "stalls_100ms", "stalls_250ms", "stall_causes",
     // census
@@ -74,6 +74,15 @@ describe("the frames group", () => {
         const text = JSON.stringify(out);
         expect(text).not.toContain("SECRET");
         expect(text).not.toContain("https");
+    });
+
+    it("says the time a full list covers, so a rate taken from it is not too low", () => {
+        const rec = recordOf(frame({ startTime: 1 }));
+        const full = Array.from({ length: 600 }, (_, i) => ({ ...rec, at: 50_000 + i * 50, duration: 60 }));
+        const out = framesGroup(80_000, full);
+        expect(out.count).toBe(600);
+        expect(out.window_ms).toBe(30_000);
+        expect(framesGroup(80_000, full.slice(0, 10)).window_ms).toBe(60_000);
     });
 });
 

@@ -299,8 +299,14 @@ What PR #10740 ships, and where it differs from the sections above:
   `retry_after_ms`). During the run the page's typing numbers are read each second: a key ends the run early and the answer carries what
   was sampled (`stopped_early`). The run also ends, and returns nothing, when the attach ends (Stop, the cap, the switch in Settings), and
   is stopped in the window if the caller's request is dropped.
-- **Not yet:** the regression stop on frame-time p95 (the keyboard check stands in for it), a host CPU and memory ceiling, the trace, the
-  heap sampling profile, and the raw profile written to a file.
+- **Regression stop.** Before the run srv reads the page's long frames of the last minute (the frames group, `total_ms` over `window_ms`, which is the time the page's list really covers: shorter than a minute when its record began later or is full) as
+  the baseline, in milliseconds of long frame per second. Each second of the run it reads the page's running total (`ever_ms`, new in the
+  frames group) and takes the rate over the last 5 s. When that rate is above the baseline times 1.2 plus 20 ms a second, the profile stops,
+  the answer carries what was sampled with `stopped_early` naming the cause and `detached: true`, and the attach ends (audited as the page
+  having slowed; it ends before the window is asked for the samples, so a window that cannot answer does not keep it). The 20 ms floor keeps a page that had no long frames from being stopped by one slightly longer; nothing is decided
+  before 5 s of looks exist, and a page that gave no baseline is not stopped. The page records only frames over 50 ms, so this is the
+  long-frame time, not a frame-time p95; the typing p99 half of the spec's baseline is the keyboard check above (a key ends the run).
+- **Not yet:** a host CPU and memory ceiling, the trace, the heap sampling profile, and the raw profile written to a file.
 
 ## 10.4 Instance state sizes as built
 
