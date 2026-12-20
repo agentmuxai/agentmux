@@ -76,6 +76,7 @@ pub(crate) fn build(svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<(Drone
         description: approved.manifest.description.clone(),
         graph: rendered,
         viewport: DroneViewport::default(),
+        triggers: None,
         created_at: 0,
         updated_at: 0,
     };

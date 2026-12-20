@@ -129,6 +129,8 @@ fn drone_trigger(state: &AppState, job: &CronJob, run_id: &str) -> Result<serde_
     }
     fields.insert("kind".to_string(), serde_json::json!(kind));
     fields.insert("job".to_string(), serde_json::json!({ "id": job.id, "name": job.name }));
+    // The preferred alias of `job`: the trigger is the drone's own now; `job` keeps the old shape for existing graphs.
+    fields.insert("trigger".to_string(), serde_json::json!({ "id": job.id, "name": job.name }));
     fields.insert("run_id".to_string(), serde_json::json!(run_id));
     fields.insert("scheduled_for_ms".to_string(), serde_json::json!(run.as_ref().and_then(|r| r.scheduled_for_ms)));
     fields.insert("fired_at_ms".to_string(), serde_json::json!(now_ms()));

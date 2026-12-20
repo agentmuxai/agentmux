@@ -38,7 +38,7 @@ use crate::drone::storage::DroneStore;
 use crate::drone::types::{RunStatus, DroneDefinition, DroneRun};
 use crate::drone::checkpoint::GraphRef;
 use crate::drone::recorder::Persist;
-use crate::drone::versions::{graph_hash, DroneVersionStore, Pin};
+use crate::drone::versions::{graph_hash, revision_of, DroneVersionStore, Pin};
 
 /// Request for `listdrones`, which ignores its payload.
 ///
@@ -150,7 +150,7 @@ pub(crate) fn get_drone_state(state: &AppState, cmd: GetDroneReq) -> Result<Dron
     let drone = state.id_store.drone_get(&cmd.id).map_err(|e| format!("getdronestate: {e}"))?.ok_or_else(|| format!("getdronestate: no drone {}", cmd.id))?;
     let latest = state.id_store.version_list(&cmd.id, 1).ok().and_then(|rows| rows.into_iter().next());
     Ok(DroneStateInfo {
-        revision: crate::drone::versions::revision(&drone.name, &drone.description, &drone.graph),
+        revision: crate::drone::versions::revision_of(&drone),
         saved_by: latest.as_ref().map(|l| l.saved_by.clone()).unwrap_or_default(),
         saved_at: latest.map(|l| l.saved_at).unwrap_or(0),
     })
@@ -216,7 +216,8 @@ pub(crate) fn upsert_drone_as(state: &AppState, mut cmd: DroneDefinition, saved_
     }
     // An agent that makes a drone owns it. A save of a drone that is there already never changes its owner.
     let is_new = !matches!(state.id_store.drone_get(&cmd.id), Ok(Some(_)));
-    // A job that is on keeps firing the graph saved here: it must still pass where the job was turned on.
+    super::drone_triggers::normalize(state, &mut cmd, saved_by)?;
+    // The graph and its enabled triggers must still pass where the trigger was turned on.
     super::drone_turn_on::graph_allowed(state, &cmd)?;
     // The definition and its version are one immediate transaction, so a
     // concurrent save cannot leave the stored definition on a graph newer than
@@ -238,6 +239,11 @@ pub(crate) fn upsert_drone_as(state: &AppState, mut cmd: DroneDefinition, saved_
             tracing::warn!(drone_id = %cmd.id, error = %e, "upsertdrone: the drone was saved but its owner was not");
         }
     }
+    // Reconcile the scheduler's rows with the saved triggers (they are the drone's own; the rows are the engine's).
+    if let Err(e) = super::drone_triggers::sync(state, &cmd) {
+        tracing::warn!(drone_id = %cmd.id, error = %e, "upsertdrone: triggers synced failed");
+        return Err(e);
+    }
     state.broker.publish_event::<crate::backend::mps_events::DronesChanged>(&(), vec![], 0);
     Ok(cmd)
 }
@@ -256,16 +262,8 @@ pub(crate) fn delete_drone_as(state: &AppState, cmd: DeleteDroneReq, by: &str) -
         .id_store
         .drone_delete(&cmd.id)
         .map_err(|e| format!("deletedrone: {e}"))?;
-    // The runs are in this version's store, the definition and its
-    // versions in the shared one, so nothing cascades (m0038).
-    // Definition first, then runs and versions: a run starting
-    // meanwhile either has its row removed here or finds the
-    // definition gone and removes it itself (rundrone). Other
-    // versions keep their own runs.
-    if let Err(e) = state.mstore.drone_runs_delete_for(&cmd.id) {
-        state.broker.publish_event::<crate::backend::mps_events::DronesChanged>(&(), vec![], 0);
-        return Err(format!("deletedrone: the drone was deleted, but removing its run history failed: {e}"));
-    }
+    // Stop and remove the drone's triggers with it. Its run history stays in Runs, marked with the drone gone.
+    super::drone_triggers::remove_for_drone(state, &cmd.id);
     if let Err(e) = state.id_store.versions_delete_for(&cmd.id) {
         state.broker.publish_event::<crate::backend::mps_events::DronesChanged>(&(), vec![], 0);
         return Err(format!("deletedrone: the drone was deleted, but removing its versions failed: {e}"));

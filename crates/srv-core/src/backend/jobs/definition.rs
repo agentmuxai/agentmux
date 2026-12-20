@@ -258,7 +258,8 @@ pub enum Action {
 
 /// Where a drone job runs when it is not here: a LAN peer by name (`host`), or the first peer, by name, with an operating
 /// system (`label`: `os:<windows|macos|linux>`; fleet tags are not there yet). Exactly one of the two.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct RunOn {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub host: String,
@@ -300,8 +301,9 @@ impl Action {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub enum Overlap {
     #[default]
     Skip,
@@ -309,8 +311,9 @@ pub enum Overlap {
     CancelOther,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub enum CatchUp {
     #[default]
     Skip,
@@ -330,7 +333,8 @@ impl CatchUp {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct Policy {
     #[serde(default)]
     pub overlap: Overlap,
@@ -378,7 +382,8 @@ impl Default for Policy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct Caps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_usd: Option<f64>,
@@ -388,7 +393,8 @@ pub struct Caps {
     pub messages_per_day: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct TemplateRef {
     pub id: String,
     pub version: String,
@@ -397,7 +403,8 @@ pub struct TemplateRef {
 }
 
 /// A secret the job's runs use, by Vault entry: never a value (§7).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SecretRef {
     pub name: String,
     pub vault: String,

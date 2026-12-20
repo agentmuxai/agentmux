@@ -529,9 +529,31 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})));
     }
 
-    // Register the new job with the live scheduler.
-    if job.enabled {
-        state.cron_scheduler.schedule_job(&job);
+    // The trigger is the drone's own: attach it to the drone it runs, or turn a prompt/task/spawn job into a one-step
+    // drone with its trigger. The scheduler is registered from the synced trigger.
+    match &def.action {
+        Action::Drone { drone_id, .. } => {
+            let drone_exists = state.id_store.drone_get(drone_id).ok().flatten().is_some();
+            if drone_exists {
+                if let Err(e) = super::drone_triggers::attach_job_trigger(state, drone_id, &job) {
+                    let _ = store.cron_delete(&job.id);
+                    return bad_request(e);
+                }
+            } else if job.enabled {
+                state.cron_scheduler.schedule_job(&job);
+            }
+        }
+        _ => {
+            let saved_by = if job.created_by_uid.is_empty() {
+                job.created_by.clone()
+            } else {
+                format!("agent:{}", job.created_by)
+            };
+            if let Err(e) = super::drone_triggers::make_one_step_from_job(state, &job, &saved_by) {
+                let _ = store.cron_delete(&job.id);
+                return bad_request(e);
+            }
+        }
     }
     publish_cron_changed(state);
 
@@ -895,6 +917,9 @@ pub(super) async fn handle_cron_delete(
 
     match store.cron_delete(&id) {
         Ok(true) => {
+            if let Err(e) = super::drone_triggers::detach_row_from_drone(&state, &job) {
+                tracing::warn!(id = %id, error = %e, "schedule.delete: the row was deleted, but its drone's trigger list was not updated");
+            }
             audit_job_action(&state, caller.as_deref(), &job, "schedule.delete", true, None);
             publish_cron_changed(&state);
             (StatusCode::OK, Json(json!({"ok": true})))
@@ -1009,7 +1034,14 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))),
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
     }
-    if edited.enabled {
+    if edited.action_kind == crate::backend::jobs::definition::action_kind::DRONE {
+        if let Err(e) = super::drone_triggers::sync_row_to_drone(state, &edited) {
+            tracing::warn!(id = %id, error = %e, "schedule edit: the row was saved, but its drone's trigger list was not updated");
+        }
+        if !edited.enabled {
+            state.cron_scheduler.cancel_job(id);
+        }
+    } else if edited.enabled {
         state.cron_scheduler.schedule_job(&edited);
     } else {
         state.cron_scheduler.cancel_job(id);
@@ -1062,6 +1094,7 @@ fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: 
         }
     }
 
+    super::drone_triggers::set_trigger_enabled(state, id, enabled, "");
     if enabled {
         if let Ok(Some(job)) = store.cron_get(id) {
             state.cron_scheduler.schedule_job(&job);
