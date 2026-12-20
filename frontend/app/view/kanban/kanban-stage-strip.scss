@@ -16,24 +16,23 @@
     align-items: center;
     gap: var(--space-1);
     min-width: 0;
-    // Never wider than its grid area: the strip is a flex item of the board's grid, and a flex
-    // container's max-content (every stage cell on one line) must not push the area — and with it
-    // the whole board — past the pane at 200% zoom in a narrow pane. The wrap then happens inside
-    // the strip, and each cell caps at the strip's width below.
+    // Never wider than its grid area. (The area itself is pane-sized now — the narrow board's
+    // column is `minmax(0, 1fr)` in kanban.scss — so this cap is the pane's width, and the cells
+    // wrap onto more rows below it instead of being cut.)
     max-width: 100%;
-    overflow: hidden;
     padding: var(--space-1) 0;
 }
 
 .kanban-stage-strip__arrow {
     color: var(--secondary-text-color);
-    flex: 0 0 auto;
+    flex: none;
 }
 
 .kanban-stage-strip__stage {
     display: inline-flex;
     align-items: baseline;
-    gap: var(--space-2);
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
     // A stage cell never wider than the strip: at 200% zoom in a pane of a few hundred pixels a long stage
     // name (and its oldest-age text) shrink inside the cell instead of the cell sticking out of the pane.
     // The cell itself wraps to its own line first (the strip wraps), so this only bites inside one cell.
@@ -49,9 +48,7 @@
 }
 
 .kanban-stage-strip__name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    // Whole, always: a long stage name wraps inside its cell instead of ellipsising.
     min-width: 0;
     overflow-wrap: anywhere;
 }

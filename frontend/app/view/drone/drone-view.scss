@@ -360,8 +360,7 @@
 }
 
 // The Trigger card: a strip above the canvas, so it never covers a node. It wraps in a narrow pane (its rows
-// drop below each other) instead of scrolling sideways past the pane's edge; a long row still scrolls inside
-// itself only when one item alone is wider than the pane, which the item caps below prevent.
+// drop below each other and a row's label sits above its control) instead of running past the pane's edge.
 .drone-trigger {
     display: flex;
     flex-wrap: wrap;
@@ -407,6 +406,26 @@
         overflow-wrap: anywhere;
         text-align: center;
     }
+
+    // A label that does not fit beside its control drops above it (full row width) instead of squeezing
+    // the control — or itself — past the edge. Wide panes keep label-beside-control.
+    > .drone-trigger-name {
+        flex: 0 1 auto;
+    }
+}
+
+// Narrow strip: each row's label takes its own line above its control, whole.
+.drone-trigger {
+    container-type: inline-size;
+}
+
+@container (max-width: 420px) {
+    .drone-trigger-row,
+    .drone-trigger-agents {
+        > .drone-trigger-name {
+            flex-basis: 100%;
+        }
+    }
 }
 
 .drone-approval {
@@ -450,12 +469,14 @@
     margin-top: 6px;
 }
 
-.drone-trigger-name {
+.drone-trigger-name,
+.drone-trigger-agents .drone-trigger-name {
+    // A row's label wraps whole (its row puts it above its control when it does not fit beside it) instead
+    // of being ellipsised to a stub at 200% zoom. The job-name spans keep their tooltip (`tip(job.job_name)`)
+    // and still cap at 16em; below that cap they wrap instead of truncating.
     max-width: 16em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .drone-trigger-kind {

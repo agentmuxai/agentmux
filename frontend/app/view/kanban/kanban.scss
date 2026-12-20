@@ -175,7 +175,12 @@ $kanban-narrow: 760px;
 // first; empty sections are a header line, Merged and Released folded until opened (§8).
 @container kanban (max-width: #{$kanban-narrow}) {
     .kanban-board {
-        grid-template-columns: 1fr;
+        // One column, sized to the pane — not to its content. A plain `1fr` is `minmax(auto, 1fr)`,
+        // whose auto minimum is the widest item's max-content (the stage strip's one-line width),
+        // which at 200% zoom in a 168px pane measured 267px and pushed the whole board past the
+        // pane. `minmax(0, 1fr)` lets the column shrink to the pane; the strip and bar then wrap
+        // inside it instead of overflowing.
+        grid-template-columns: minmax(0, 1fr);
         align-content: start;
         overflow-x: visible;
         overflow-y: auto;

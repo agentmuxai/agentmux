@@ -29,6 +29,19 @@
         overflow-wrap: anywhere;
         text-align: center;
     }
+
+    // The window segmented control (7/30/90 days) joins its options with -1px margins: at 200% zoom its
+    // last option measured 2px past the pane even though it wraps. Cap the control at the toolbar and let
+    // each option shrink/wrap inside it.
+    > .ui-segmented {
+        max-width: 100%;
+        min-width: 0;
+
+        > .ui-segmented-option {
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+    }
 }
 
 .metrics-scroll {
