@@ -271,6 +271,16 @@ async fn retry_note(handler: &'static ReactiveHandler, id: &str) {
 /// Kept ended before the note is held, so a restart in between still knows it ended; while
 /// unnoted, the note is retried — the sender may not be registered yet (at startup).
 fn expire(handler: &'static ReactiveHandler, id: &str) {
+    // A resend replaced this entry (same injection id, fresh `queued_ms` and timer) while the
+    // first watch's timer was still running: that stale timer must not end the fresh entry at
+    // the old entry's due time. Not yet due: re-arm for the entry's own due time and stop.
+    let now = agentmux_common::time::now_ms_u64();
+    if let Some(live) = book().live(id) {
+        if now < live.due_ms() {
+            arm(handler, live);
+            return;
+        }
+    }
     let Some(w) = book().end(id) else { return };
     keep(&w);
     if !try_note(handler, id) {
@@ -537,6 +547,30 @@ mod tests {
         assert!(try_note(handler, "inj-retry-1"));
         assert!(book().get("inj-retry-1").unwrap().noted);
         assert!(try_note(handler, "inj-retry-1"), "already noted: nothing held twice");
+    }
+
+    #[tokio::test]
+    async fn a_stale_timer_does_not_end_a_resent_entry_early() {
+        seed_for_test("watch-stale-sender", "lazo", "inj-stale-1", None);
+        // The resend's entry: queued just now, so its window (the fallback) is far from due.
+        {
+            let mut guard = book();
+            let entry = guard.entries.iter_mut().find(|w| w.id == "inj-stale-1").expect("seeded");
+            entry.queued_ms = agentmux_common::time::now_ms_u64();
+        }
+        let handler: &'static ReactiveHandler = Box::leak(Box::new(ReactiveHandler::new()));
+        // The first watch's timer fires at the old due time: the fresh entry must stay live.
+        expire(handler, "inj-stale-1");
+        assert!(book().live("inj-stale-1").is_some(), "a stale timer ends nothing");
+        // Once the entry's own window has passed, expire ends it as usual.
+        {
+            let mut guard = book();
+            let entry = guard.entries.iter_mut().find(|w| w.id == "inj-stale-1").expect("still watched");
+            entry.queued_ms = 1;
+        }
+        expire(handler, "inj-stale-1");
+        assert!(book().live("inj-stale-1").is_none(), "due entry ends");
+        assert!(book().get("inj-stale-1").expect("kept").ended);
     }
 
     #[test]
