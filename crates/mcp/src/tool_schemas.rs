@@ -923,33 +923,167 @@ pub(crate) const DEBUG_TOOL: &str = r#"{
 
 pub(crate) const FACTORY_TOOL: &str = r#"{
   "name": "Factory",
-  "description": "Factory: set up and run the person's Factory, a board whose stages and gates say how work flows. Every call takes an action; everything you change is recorded as you, never as the person. templates: the built-in templates, one line each. template (id): one template whole, the plan you edit and send back. create (template, or plan; name; slug; agents: who sees the board, empty for all; staff none or suggest, default suggest): validate the plan, make the board, set its stages and write the record; a plan that breaks a rule is refused with every reason and nothing is written; the answer has a change_set. change (board, patch, stages_rev): one change set; a stages_rev that is no longer current is refused. undo (board, change_set): reverse that change set and every one after it. retire (board): archive the board, reversibly. ledger (board): the change sets, newest first. export (board): the plan as it stands. gate_mark: record that a task passed or failed a gate that an agent or a person decides (task, gate, state passed or failed; note and evidence, short, are shown beside the mark). A gate AgentMux computes itself (checks, review, merge queue) is never marked. A gate that needs a person's word counts a passed mark only with quote_of: the number after TS= of a message the person typed to you; AgentMux copies the words from its own record, you never give them, and a mark without a quote is kept as not attested and not counted. A quote older than the gate's window (24 hours) is not counted. A mark of a gate that resets on a new head is undone when the task's pull request gets a new head, and sending a task back undoes its marks. Every mark is recorded as you. gate_clear: put a gate back to waiting for a task (task, gate). watch: be told when a gate has a failed mark or a task waits too long at a gate (on: any of over_limit, age_limit, gate_failed, gate_waiting_over; minutes for gate_waiting_over, default 60; wake true starts a turn, default the note comes with your next message); at most one note per gate per hour, and one more when it clears; a later watch replaces the earlier one. unwatch: stop. board: a board's id or slug (default the default board).",
+  "description": "Factory: set up and run the person's Factory, a board whose stages and gates say how work flows. Every call takes an action; everything you change is recorded as you, never as the person. templates: the built-in templates, one line each. template (id): one template whole, the plan you edit and send back. create (template, or plan; name; slug; agents: who sees the board, empty for all; staff none or suggest, default suggest): validate the plan, make the board, set its stages and write the record; a plan that breaks a rule is refused with every reason and nothing is written; the answer has a change_set. change (board, patch, stages_rev): one change set; a stages_rev that is no longer current is refused. undo (board, change_set): reverse that change set and every one after it. retire (board): archive the board, reversibly. ledger (board): the change sets, newest first. export (board): the plan as it stands. gate_mark: record that a task passed or failed a gate that an agent or a person decides (task, gate, state passed or failed; note and evidence, short, are shown beside the mark). A gate AgentMux computes itself (checks, review, merge queue) is never marked. A gate that needs a person's word counts a passed mark only with quote_of: the number after TS= of a message the person typed to you; AgentMux copies the words from its own record, you never give them, and a mark without a quote is kept as not attested and not counted. A quote older than the gate's window (24 hours) is not counted. A mark of a gate that resets on a new head is undone when the task's pull request gets a new head, and sending a task back undoes its marks. Every mark is recorded as you. gate_clear: put a gate back to waiting for a task (task, gate). watch: be told when a gate has a failed mark or a task waits too long at a gate (on: any of over_limit, age_limit, gate_failed, gate_waiting_over; minutes for gate_waiting_over, default 60; wake true starts a turn, default the note comes with your next message); at most one note per gate per hour, and one more when it clears; a later watch replaces the earlier one. unwatch: stop. advance: move a task to its next stage once the gates on the way have passed (task). A waiting or failing gate is named, with who can pass it. A task aimed at another agent, or at a group you are not in, is not taken. It does not merge a pull request or release a task. wip: set a stage's limit (stage, limit a number or null, enforce, age_limit_s) and, with seat, the qualifier or area assign_next matches. A limit write leaves the seat, and a seat write leaves the limit. enforce false, the default, is advisory. enforce true refuses advance and assign_next once the stage is full, and refuses a limit below the tasks already there. hold_stage: skip every task sitting in that stage on a claim until release_stage (stage, reason). assign_next: start the next waiting task on an idle agent of the stage's seat (stage) who can see the board and is in the group the task names, tell that agent, and say why when none is free. A gate on the way refuses it. If the agent cannot be reached the task waits again. A task aimed at another agent is refused. An aimed agent that is not free is the same not-free answer. Every one of these is recorded as you. board: a board's id or slug (default the default board).",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "action": {"type": "string", "enum": ["templates", "template", "create", "change", "retire", "undo", "ledger", "export", "gate_mark", "gate_clear", "watch", "unwatch"], "description": "What to do"},
-      "board": {"type": "string", "description": "A board's id or slug (default: the default board)"},
-      "id": {"type": "string", "description": "template: a template id from templates"},
-      "template": {"type": "string", "description": "create: a template id (or give plan)"},
-      "plan": {"type": "object", "description": "create: a plan in the shape template returns (or give template)"},
-      "name": {"type": "string", "description": "create: the factory's and its board's name (default the template's)"},
-      "slug": {"type": "string", "description": "create: the board's slug (made from the name when absent)"},
-      "agents": {"type": "array", "items": {"type": "string"}, "description": "create: the agents that see the board (empty for all)"},
-      "staff": {"type": "string", "enum": ["none", "suggest"], "description": "create: suggest (default) records and returns the suggested seats; none leaves them out"},
-      "patch": {"type": "object", "description": "change: what to change, in the plan's shape (name, stages, limits, gates)"},
-      "stages_rev": {"type": "integer", "description": "change: the stages_rev you read; a different one is refused"},
-      "change_set": {"type": "string", "description": "undo: a change set's id from ledger"},
-      "task": {"type": "string", "description": "gate_mark, gate_clear: the task's # or ref"},
-      "gate": {"type": "string", "description": "gate_mark, gate_clear: the gate's id, as the Factory graph shows it (for example look-check, operator-word)"},
-      "state": {"type": "string", "enum": ["passed", "failed"], "description": "gate_mark: the verdict"},
-      "note": {"type": "string", "description": "gate_mark: a short note shown beside the mark (at most 300 characters)"},
-      "evidence": {"type": "string", "description": "gate_mark: where the proof is, such as a link (at most 500 characters)"},
-      "quote_of": {"type": "string", "description": "gate_mark of a gate that needs a person's word: the number after TS= of a message the person typed to you"},
-      "on": {"type": "array", "items": {"type": "string", "enum": ["over_limit", "age_limit", "gate_failed", "gate_waiting_over"]}, "description": "watch: the events to be told of"},
-      "minutes": {"type": "integer", "description": "watch: how long a task may wait at a gate before gate_waiting_over (1 to 10080, default 60)"},
-      "wake": {"type": "boolean", "description": "watch: tell by a message that starts a turn (default false: the note comes with your next message)"}
+      "action": {
+        "type": "string",
+        "enum": [
+          "templates",
+          "template",
+          "create",
+          "change",
+          "retire",
+          "undo",
+          "ledger",
+          "export",
+          "gate_mark",
+          "gate_clear",
+          "watch",
+          "unwatch",
+          "advance",
+          "wip",
+          "hold_stage",
+          "release_stage",
+          "assign_next"
+        ],
+        "description": "What to do"
+      },
+      "board": {
+        "type": "string",
+        "description": "A board's id or slug (default: the default board)"
+      },
+      "id": {
+        "type": "string",
+        "description": "template: a template id from templates"
+      },
+      "template": {
+        "type": "string",
+        "description": "create: a template id (or give plan)"
+      },
+      "plan": {
+        "type": "object",
+        "description": "create: a plan in the shape template returns (or give template)"
+      },
+      "name": {
+        "type": "string",
+        "description": "create: the factory's and its board's name (default the template's)"
+      },
+      "slug": {
+        "type": "string",
+        "description": "create: the board's slug (made from the name when absent)"
+      },
+      "agents": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "create: the agents that see the board (empty for all)"
+      },
+      "staff": {
+        "type": "string",
+        "enum": [
+          "none",
+          "suggest"
+        ],
+        "description": "create: suggest (default) records and returns the suggested seats; none leaves them out"
+      },
+      "patch": {
+        "type": "object",
+        "description": "change: what to change, in the plan's shape (name, stages, limits, gates)"
+      },
+      "stages_rev": {
+        "type": "integer",
+        "description": "change: the stages_rev you read; a different one is refused"
+      },
+      "change_set": {
+        "type": "string",
+        "description": "undo: a change set's id from ledger"
+      },
+      "task": {
+        "type": "string",
+        "description": "advance, gate_mark, gate_clear: the task's # or ref"
+      },
+      "stage": {
+        "type": "string",
+        "description": "wip, hold_stage, release_stage, assign_next: the stage's id"
+      },
+      "limit": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "description": "wip: the most tasks the stage holds, or null for no numeric limit"
+      },
+      "enforce": {
+        "type": "boolean",
+        "description": "wip: true refuses advance and assign_next once the stage is full (default false, advisory)"
+      },
+      "age_limit_s": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "description": "wip: how old a task in the stage may be, in seconds, or null for none"
+      },
+      "reason": {
+        "type": "string",
+        "description": "hold_stage: why the stage is held (required, at most 300 characters)"
+      },
+      "seat": {
+        "type": "string",
+        "description": "wip: the stage's seat, a qualifier or area assign_next matches. A limit write leaves it, and this write leaves the limit"
+      },
+      "gate": {
+        "type": "string",
+        "description": "gate_mark, gate_clear: the gate's id, as the Factory graph shows it (for example look-check, operator-word)"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "passed",
+          "failed"
+        ],
+        "description": "gate_mark: the verdict"
+      },
+      "note": {
+        "type": "string",
+        "description": "gate_mark: a short note shown beside the mark (at most 300 characters)"
+      },
+      "evidence": {
+        "type": "string",
+        "description": "gate_mark: where the proof is, such as a link (at most 500 characters)"
+      },
+      "quote_of": {
+        "type": "string",
+        "description": "gate_mark of a gate that needs a person's word: the number after TS= of a message the person typed to you"
+      },
+      "on": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "over_limit",
+            "age_limit",
+            "gate_failed",
+            "gate_waiting_over"
+          ]
+        },
+        "description": "watch: the events to be told of"
+      },
+      "minutes": {
+        "type": "integer",
+        "description": "watch: how long a task may wait at a gate before gate_waiting_over (1 to 10080, default 60)"
+      },
+      "wake": {
+        "type": "boolean",
+        "description": "watch: tell by a message that starts a turn (default false: the note comes with your next message)"
+      }
     },
-    "required": ["action"]
+    "required": [
+      "action"
+    ]
   }
 }"#;
 
