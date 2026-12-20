@@ -15,8 +15,8 @@ use std::time::Duration;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeGCAux, ClientMessageData, ClientMessageEvent, ColormapAlloc, ConnectionExt as _,
-    CreateGCAux, CreateWindowAux, EventMask, GrabMode, ImageFormat, PropMode, Rectangle, Screen, Visualid,
-    Window, WindowClass,
+    CreateGCAux, CreateWindowAux, EventMask, GrabMode, GrabStatus, ImageFormat, PropMode, Rectangle, Screen,
+    Visualid, Window, WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -342,6 +342,17 @@ fn rgb_pixel(rgb: [u8; 3]) -> u32 {
     ((rgb[0] as u32) << 16) | ((rgb[1] as u32) << 8) | rgb[2] as u32
 }
 
+/// The system-tray protocol's dock message: the event window is the selection owner (the
+/// manager), and `data.l[2]` is the icon window to embed.
+fn dock_message(owner: Window, icon: Window, opcode: Atom) -> ClientMessageEvent {
+    ClientMessageEvent::new(
+        32,
+        owner,
+        opcode,
+        ClientMessageData::from([CURRENT_TIME, SYSTEM_TRAY_REQUEST_DOCK, icon, 0, 0]),
+    )
+}
+
 struct Atoms {
     opcode: Atom,
     xembed_info: Atom,
@@ -497,12 +508,7 @@ impl XEmbed {
         let (conn, screen, owner, atoms) = open_tray()?;
         let icon = setup_icon(&conn, &screen, owner, &atoms, host.as_ref())?;
         let menu = setup_menu(&conn, screen.root)?;
-        let dock = ClientMessageEvent::new(
-            32,
-            icon.window,
-            atoms.opcode,
-            ClientMessageData::from([CURRENT_TIME, SYSTEM_TRAY_REQUEST_DOCK, icon.window, 0, 0]),
-        );
+        let dock = dock_message(owner, icon.window, atoms.opcode);
         conn.send_event(false, owner, EventMask::NO_EVENT, dock).map_err(conn_err)?;
         conn.flush().map_err(conn_err)?;
         let escape = escape_keycode(&conn);
@@ -606,16 +612,37 @@ impl XEmbed {
         }
     }
 
-    fn grab_popup(&self, window: Window) {
+    /// Grab pointer and keyboard for a popup. A refused grab is fatal for the popup: without it
+    /// there is no outside-click or Escape delivery, and `wait_for_event` would block with no
+    /// dismissal path.
+    fn grab_popup(&self, window: Window) -> bool {
         let mask = EventMask::BUTTON_PRESS
             | EventMask::BUTTON_RELEASE
             | EventMask::POINTER_MOTION
             | EventMask::EXPOSURE
             | EventMask::LEAVE_WINDOW
             | EventMask::KEY_PRESS;
-        let _ = self.conn.grab_pointer(false, window, mask, GrabMode::ASYNC, GrabMode::ASYNC, NONE, NONE, CURRENT_TIME);
-        let _ = self.conn.grab_keyboard(false, window, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC);
+        let pointer = self
+            .conn
+            .grab_pointer(false, window, mask, GrabMode::ASYNC, GrabMode::ASYNC, NONE, NONE, CURRENT_TIME)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|reply| reply.status == GrabStatus::SUCCESS);
+        if !pointer {
+            let _ = self.conn.flush();
+            return false;
+        }
+        let keyboard = self
+            .conn
+            .grab_keyboard(false, window, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|reply| reply.status == GrabStatus::SUCCESS);
+        if !keyboard {
+            let _ = self.conn.ungrab_pointer(CURRENT_TIME);
+        }
         let _ = self.conn.flush();
+        keyboard
     }
 
     fn run_popup(&mut self, rows: Vec<Row>, x: i16, y: i16, parent: Option<PopupRect>) -> PopupOutcome {
@@ -677,7 +704,11 @@ impl XEmbed {
         let popup = Popup { window, x, y, width, height, rows, tops, hover: None };
         let _ = self.conn.map_window(window);
         let _ = self.conn.flush();
-        self.grab_popup(window);
+        if !self.grab_popup(window) {
+            let _ = self.conn.destroy_window(window);
+            let _ = self.conn.flush();
+            return None;
+        }
         Some(popup)
     }
 
@@ -771,8 +802,11 @@ impl XEmbed {
             PopupOutcome::Dismissed => {
                 popup.hover = None;
                 self.draw_popup(popup);
-                self.grab_popup(popup.window);
-                None
+                if self.grab_popup(popup.window) {
+                    None
+                } else {
+                    Some(PopupOutcome::CloseAll)
+                }
             }
             other => Some(other),
         }
@@ -846,6 +880,15 @@ impl XEmbed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dock_message_addresses_the_manager_and_names_the_icon_window() {
+        let msg = dock_message(0x1111, 0x2222, 0x3333);
+        assert_eq!(msg.format, 32);
+        assert_eq!(msg.window, 0x1111, "the event window is the selection-owner manager");
+        assert_eq!(msg.type_, 0x3333);
+        assert_eq!(msg.data.as_data32(), [CURRENT_TIME, SYSTEM_TRAY_REQUEST_DOCK, 0x2222, 0, 0]);
+    }
 
     #[test]
     fn labels_are_ascii_for_the_x11_core_font_and_keep_state_markers() {
