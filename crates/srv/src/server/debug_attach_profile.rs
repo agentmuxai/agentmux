@@ -184,6 +184,12 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
         audit_note(state, &lease, "profile dropped: the attach ended during it");
         return Err(Refusal::new("not_attached", "the attach ended during the profile (Stop, the cap, or the switch in Settings): nothing is returned"));
     }
+    // The safety action comes first: the attach ends even when the window cannot return what it sampled.
+    if early == Some(Early::Regression) {
+        for l in &leases().end(Some(&who.uid)) {
+            audit(state, l, Some(Ended::Regression));
+        }
+    }
     let reduced = host(state, &block, "stop", window.as_deref()).await.map_err(|e| Refusal::new("profile_failed", format!("the window did not return the profile: {e}")))?;
     let why = match early {
         Some(Early::PersonTyping) => Some("the person started typing in this window"),
@@ -191,12 +197,6 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
         _ => None,
     };
     audit_note(state, &lease, &format!("profile ended after {} s{}", began.elapsed().as_secs(), why.map_or(String::new(), |w| format!(" ({w})"))));
-    if early == Some(Early::Regression) {
-        let gone = leases().end(Some(&who.uid));
-        for l in &gone {
-            audit(state, l, Some(Ended::Regression));
-        }
-    }
     Ok(json!({
         "ok": true,
         "attach_id": lease.id,

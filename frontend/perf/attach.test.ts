@@ -75,6 +75,15 @@ describe("the frames group", () => {
         expect(text).not.toContain("SECRET");
         expect(text).not.toContain("https");
     });
+
+    it("says the time a full list covers, so a rate taken from it is not too low", () => {
+        const rec = recordOf(frame({ startTime: 1 }));
+        const full = Array.from({ length: 600 }, (_, i) => ({ ...rec, at: 50_000 + i * 50, duration: 60 }));
+        const out = framesGroup(80_000, full);
+        expect(out.count).toBe(600);
+        expect(out.window_ms).toBe(30_000);
+        expect(framesGroup(80_000, full.slice(0, 10)).window_ms).toBe(60_000);
+    });
 });
 
 describe("the typing and census groups", () => {

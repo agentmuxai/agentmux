@@ -32,4 +32,13 @@ describe("the frames group's running total", () => {
         expect(framesGroup(10, []).ever_ms).toBe(0);
         again?.();
     });
+
+    it("covers only the time since the record began when that is under a minute", () => {
+        const t0 = performance.now();
+        const stop = startFrameRecord();
+        const w = framesGroup(t0 + 5_000, []).window_ms;
+        expect(w).toBeGreaterThan(4_000);
+        expect(w).toBeLessThanOrEqual(5_000);
+        stop?.();
+    });
 });
