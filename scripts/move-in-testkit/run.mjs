@@ -28,10 +28,13 @@ import {
 import { adapterFor, isPidAlive, terminatePid } from "./lib/adapters.mjs";
 import { compareChecksums, findUnexpectedFiles, hashEntries, sha256File } from "./lib/checksums.mjs";
 import { connectCdp } from "./lib/cdp.mjs";
-import { loadPersonaPolicy } from "./lib/persona.mjs";
+import { loadPersonaPolicy, loadPersonaText } from "./lib/persona.mjs";
 import { PanelActor, probeTextFor } from "./lib/panel-actor.mjs";
 import { PanelUi } from "./lib/panel-ui.mjs";
-import { readLastPlanId, snapshotPlanState } from "./lib/plan-state.mjs";
+import { GuideActor } from "./lib/guide-actor.mjs";
+import { CdpGuideUi } from "./lib/guide-ui.mjs";
+import { createPersonaResponder } from "./lib/persona-model.mjs";
+import { readLastPlanId, readPlanState, planDirOf, snapshotPlanState } from "./lib/plan-state.mjs";
 import {
     SetupError,
     agentmuxDataDir,
@@ -388,24 +391,113 @@ export async function runTest(rawOptions = {}, deps = {}) {
                 }
             },
         };
-        if (options.actor !== "panel") {
-            throw new SetupError(`actor ${options.actor} is not available: guide mode ships with the persona/guide PR; use --actor panel`, {
-                exitCode: 2,
-                kind: "guide_unavailable",
-            });
+        if (!["panel", "guide"].includes(options.actor)) {
+            throw new SetupError(`unknown actor: ${options.actor} (use panel or guide)`);
         }
         const probeText = probeTextFor(groundTruth, groundTruth.expected?.agents ?? []);
-        const actor =
-            deps.actor ??
-            new PanelActor({
-                ui,
-                policy,
-                extraFolders: resolvedExtraFolders,
-                probeText,
-                getPlanId: () => planIdRef.id ?? readLastPlanId(dataDir),
-                clock,
-                hooks,
+        const sleepMs = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+        const restartDuringImport =
+            deps.restartDuringImport ??
+            (async () => {
+                const planId = planIdRef.id ?? readLastPlanId(dataDir);
+                if (!planId) return { restarted: false, reason: "no import progress observed" };
+                const dir = planDirOf(dataDir, planId);
+                const watchMs = options.restartWatchMs ?? 20000;
+                const deadline = Date.now() + watchMs;
+                let under = false;
+                let completed = false;
+                while (Date.now() < deadline) {
+                    if (fs.existsSync(path.join(dir, "ingest-report.json"))) {
+                        completed = true;
+                        break;
+                    }
+                    if (fs.existsSync(path.join(dir, "ingest.json"))) {
+                        under = true;
+                        break;
+                    }
+                    await sleepMs(50);
+                }
+                if (!under || completed) {
+                    return { restarted: false, reason: completed ? "too fast" : "no import progress observed" };
+                }
+                addEvent("restart_stop", { planId });
+                try {
+                    driver?.close?.();
+                } catch {
+                    // ignore
+                }
+                await (deps.stopRecordedPids ?? stopRecordedPids)(outDir, {
+                    platform: platform === "windows" ? "win32" : platform === "macos" ? "darwin" : "linux",
+                    terminate: deps.terminatePid ?? terminatePid,
+                });
+                const restartSince = clock();
+                const restartLog = path.join(outDir, "logs", "launch-restart.log");
+                const respawned = await spawnFn(launchPlan, { logPath: restartLog });
+                if (respawned?.pid) recordPidFn(outDir, respawned.pid, { kind: "launcher-restart" });
+                const newDiscovery = await waitDiscoveryFn({
+                    root: dataDir,
+                    sinceMs: restartSince,
+                    timeoutMs: options.launchTimeoutMs ?? 120000,
+                    alive: deps.isPidAlive ?? isPidAlive,
+                });
+                if (newDiscovery?.hostPid) recordPidFn(outDir, newDiscovery.hostPid, { kind: "host-restart" });
+                const newTargets = await waitCdpFn({ port: newDiscovery.debugPort, timeoutMs: options.cdpTimeoutMs ?? 60000 });
+                const newOwnership = verifyCdpOwnership(newTargets, newDiscovery);
+                if (!newOwnership.ok) return { restarted: false, reason: newOwnership.reason };
+                const newDriver = await connectFn({ port: newDiscovery.debugPort });
+                driver = newDriver;
+                discovery = newDiscovery;
+                addEvent("restart_launched", { debugPort: newDiscovery.debugPort, hostPid: newDiscovery.hostPid });
+                return { restarted: true, driver: newDriver, discovery: newDiscovery };
             });
+        let actor = deps.actor;
+        if (!actor) {
+            if (options.actor === "panel") {
+                actor = new PanelActor({
+                    ui,
+                    policy,
+                    extraFolders: resolvedExtraFolders,
+                    probeText,
+                    getPlanId: () => planIdRef.id ?? readLastPlanId(dataDir),
+                    clock,
+                    hooks,
+                });
+            } else {
+                const guideUi =
+                    deps.guideUi ??
+                    new CdpGuideUi(driver, {
+                        platform,
+                        guideName: options.guideName ?? "Nell",
+                        setupTimeoutMs: options.guideSetupTimeoutMs ?? 30000,
+                        clock,
+                    });
+                const personaText = loadPersonaText(options.persona);
+                const responder =
+                    deps.personaResponder ??
+                    createPersonaResponder({
+                        personaText,
+                        policy,
+                        config: options.personaModel ?? {},
+                        env: deps.env ?? process.env,
+                    });
+                actor = new GuideActor({
+                    ui: guideUi,
+                    policy,
+                    personaText,
+                    responder,
+                    hooks: {
+                        ...hooks,
+                        readPlanState: () => readPlanState(dataDir, { includeSecrets: false }),
+                        getPlanId: () => planIdRef.id ?? readLastPlanId(dataDir),
+                        restartDuringImport,
+                        probeText,
+                    },
+                    clock,
+                    guideName: options.guideName ?? "Nell",
+                    probeText: options.probeText ?? probeText,
+                });
+            }
+        }
         const capMs = (options.timeCapMinutes ?? 30) * 60 * 1000;
         let capTimer = null;
         const capped = new Promise((resolve) => {
@@ -428,6 +520,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
             addEvent("time_cap_reached", { timeCapMinutes: options.timeCapMinutes });
         } else if (actorOutcome?.__error) {
             actorError = actorOutcome.__error;
+            if (actorError instanceof SetupError || actorError?.name === "SetupError" || actorError?.exitCode === 2) throw actorError;
             outcome = "interrupted";
             addEvent("actor_error", { error: actorError.message });
         } else {
@@ -572,12 +665,12 @@ export async function runTest(rawOptions = {}, deps = {}) {
             fixtureId,
             groundTruthSha256,
             guide: {
-                present: false,
+                present: options.actor === "guide",
                 instructionsVersion: options.guideInstructionsVersion ?? null,
                 instructionsHash: options.guideInstructionsHash ?? null,
                 harness: options.guideHarness ?? null,
-                model: options.guideModel ?? null,
-                routeLabel: options.guideRouteLabel ?? null,
+                model: options.guideModel ?? actorResult?.guideInfo?.model ?? null,
+                routeLabel: options.guideRouteLabel ?? actorResult?.guideInfo?.routeLabel ?? null,
             },
             timeCapMinutes: options.timeCapMinutes,
             suiteWallClockCapMinutes: options.suiteCapMinutes,
