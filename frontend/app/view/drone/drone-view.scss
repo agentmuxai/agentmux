@@ -712,7 +712,7 @@
 }
 
 // A selected node's fields, floating beside its tile (over the canvas, never in the tile's
-// footprint). Positioned by JS (editorPlacement in drone-view.tsx), clamped into the visible
+// footprint). Positioned by JS (editorOverlayStyle in drone-node-editor-placement.ts), clamped into the visible
 // canvas: beside the tile, or docked full-width at its bottom in a narrow pane. The width
 // here is the beside-the-tile width; the inline style carries the used width and the height
 // cap (visible-canvas flow pixels, never a percentage of the tile).

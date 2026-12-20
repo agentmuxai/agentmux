@@ -807,7 +807,6 @@ export function runCopyEntries(r: { id: string; output: string; error?: string |
 // The one tile width, in flow pixels; `.drone-node`'s CSS width is this same value.
 export const TILE_W = 144;
 
-
 /** Vertical offset (px, node-relative) of port `idx` of `count`. */
 function portOffsetY(count: number, idx: number): number {
     return 26 + (idx - (count - 1) / 2) * 20;
