@@ -1138,6 +1138,25 @@
     }
   },
   {
+    "command": "agent:memory:history_undo_pass",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandHistoryUndoPassData",
+    "requestName": "CommandHistoryUndoPassData",
+    "requestTs": {
+      "imports": [
+        "CommandHistoryUndoPassData"
+      ],
+      "name": "CommandHistoryUndoPassData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::HistoryUndoPassResult",
+    "responseName": "HistoryUndoPassResult",
+    "responseTs": {
+      "imports": [
+        "HistoryUndoPassResult"
+      ],
+      "name": "HistoryUndoPassResult"
+    }
+  },
+  {
     "command": "agent:memory:list",
     "request": "agentmux_srv_core::backend::rpc_types::native_memory::CommandNativeMemoryListData",
     "requestName": "CommandNativeMemoryListData",

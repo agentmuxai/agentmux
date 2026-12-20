@@ -178,3 +178,9 @@
     padding: var(--space-1) var(--space-1-5);
     border-bottom: 1px solid var(--border-color);
 }
+
+// The undo question takes the row's full width below its facts, so the row stays readable in a narrow or zoomed pane.
+.history-pass-undo {
+    flex: 1 0 100%;
+    margin-top: var(--space-1);
+}

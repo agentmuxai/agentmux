@@ -1339,6 +1339,10 @@
             "method": "HistoryLayerCommand"
         },
         {
+            "command": "agent:memory:history_undo_pass",
+            "method": "HistoryUndoPassCommand"
+        },
+        {
             "command": "agent:memory:dream_get",
             "method": "DreamGetCommand"
         },

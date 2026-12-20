@@ -106,6 +106,22 @@ pub struct CommandHistoryLayerData {
     pub topic: Option<String>,
 }
 
+/// `agent:memory:history_undo_pass`: undo one pass of an agent's history as a whole (SPEC_DREAMS_V2 §5.7). Window only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandHistoryUndoPassData {
+    pub agent_id: String,
+    pub pass_id: String,
+}
+
+/// What `agent:memory:history_undo_pass` changed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HistoryUndoPassResult {
+    /// How many entry versions this pass wrote were marked undone.
+    pub undone: usize,
+}
+
 /// `agent:memory:dreams_metrics`: the snapshots of the last `days` days (7, 30 or 90; anything else is 30). `refresh` takes them
 /// again first. The answer is `AgentMoveAnswer`'s object: `{ today, days, taken_at_ms, agents: [{ id, name }], snapshots: [...] }`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]

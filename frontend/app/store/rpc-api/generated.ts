@@ -264,6 +264,7 @@ import type { CommandGlobalMemorySectionsData } from "@/types/rpc/CommandGlobalM
 import type { CommandGlobalMemorySetReachData } from "@/types/rpc/CommandGlobalMemorySetReachData";
 import type { CommandHideNamedAgentData } from "@/types/rpc/CommandHideNamedAgentData";
 import type { CommandHistoryLayerData } from "@/types/rpc/CommandHistoryLayerData";
+import type { CommandHistoryUndoPassData } from "@/types/rpc/CommandHistoryUndoPassData";
 import type { CommandImportAgentDefinitionsData } from "@/types/rpc/CommandImportAgentDefinitionsData";
 import type { CommandImportAgentFromClawData } from "@/types/rpc/CommandImportAgentFromClawData";
 import type { CommandInputDraftData } from "@/types/rpc/CommandInputDraftData";
@@ -493,6 +494,7 @@ import type { HistoryLocateReq } from "@/types/rpc/HistoryLocateReq";
 import type { HistoryLocation } from "@/types/rpc/HistoryLocation";
 import type { HistoryReclaim } from "@/types/rpc/HistoryReclaim";
 import type { HistoryReclaimReq } from "@/types/rpc/HistoryReclaimReq";
+import type { HistoryUndoPassResult } from "@/types/rpc/HistoryUndoPassResult";
 import type { HistoryUsage } from "@/types/rpc/HistoryUsage";
 import type { HistoryUsageReq } from "@/types/rpc/HistoryUsageReq";
 import type { HostPanelFacts } from "@/types/rpc/HostPanelFacts";
@@ -2585,6 +2587,14 @@ export const GeneratedApi = {
   // command "agent:memory:history_layer"
   HistoryLayerCommand(client: RpcClient, data: CommandHistoryLayerData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
     return client.rpcCall("agent:memory:history_layer", data, opts);
+  },
+  // command "agent:memory:history_undo_pass"
+  HistoryUndoPassCommand(
+    client: RpcClient,
+    data: CommandHistoryUndoPassData,
+    opts?: RpcOpts
+  ): Promise<HistoryUndoPassResult> {
+    return client.rpcCall("agent:memory:history_undo_pass", data, opts);
   },
   // command "agent:memory:dream_get"
   DreamGetCommand(client: RpcClient, data: CommandDreamGetData, opts?: RpcOpts): Promise<DreamGetResult> {

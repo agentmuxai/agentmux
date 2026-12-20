@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    AgentMoveAnswer, CommandDreamsMetricsData, CommandPollinationData, COMMAND_POLLINATION, CommandHistoryLayerData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
-    DreamDecisionResult, DreamGetResult, DreamNowResult, DreamOpView, DreamsListResult, RpcContext, COMMAND_DREAMS_LIST,
+    AgentMoveAnswer, CommandDreamsMetricsData, CommandPollinationData, COMMAND_POLLINATION, CommandHistoryLayerData, CommandHistoryUndoPassData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, COMMAND_HISTORY_UNDO_PASS, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
+    DreamDecisionResult, DreamGetResult, DreamNowResult, DreamOpView, DreamsListResult, HistoryUndoPassResult, RpcContext, COMMAND_DREAMS_LIST,
     COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
 };
 use crate::backend::storage::dreams::trigger;
@@ -55,6 +55,13 @@ fn history_layer(state: &AppState, ctx: &RpcContext, cmd: CommandHistoryLayerDat
     ctx.operator_only(WHY)?;
     let answer = super::app_api::dream_history::layer(state, &cmd.agent_id, cmd.topic.as_deref())?;
     Ok(AgentMoveAnswer { answer })
+}
+
+/// Undo one pass of an agent's history (`agent:memory:history_undo_pass`). It writes only the history layer, so it runs inline.
+fn history_undo_pass(state: &AppState, ctx: &RpcContext, cmd: CommandHistoryUndoPassData) -> Result<HistoryUndoPassResult, String> {
+    ctx.operator_only(WHY)?;
+    let undone = super::app_api::dream_history::undo_pass(state, &cmd.agent_id, &cmd.pass_id, agentmux_common::time::now_ms())?;
+    Ok(HistoryUndoPassResult { undone })
 }
 
 /// The snapshots behind the metrics view (`app_api::dream_metrics`). It reads the memory folders when they are old, so it runs off the async threads.
@@ -181,6 +188,11 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move { history_layer(&s, &ctx, cmd) }
     });
     let s = state.clone();
+    engine.register_typed(COMMAND_HISTORY_UNDO_PASS, move |cmd: CommandHistoryUndoPassData, ctx| {
+        let s = s.clone();
+        async move { history_undo_pass(&s, &ctx, cmd) }
+    });
+    let s = state.clone();
     engine.register_typed(COMMAND_DREAM_GET, move |cmd: CommandDreamGetData, ctx| {
         let s = s.clone();
         async move { dream_get(&s, &ctx, cmd) }
@@ -224,6 +236,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 mod tests {
     use super::*;
     use crate::backend::storage::dreams::{memory_kind, op, trigger, Dream, DreamOp};
+    use crate::backend::storage::history_layer::{kind, Entry};
     use crate::server::tests::test_state;
 
     fn put(state: &AppState, id: &str, agent: &str, at: i64) {
@@ -246,6 +259,52 @@ mod tests {
             let e = dream_get(&state, &ctx, CommandDreamGetData { id: "d1".into() }).unwrap_err();
             assert!(e.starts_with("FORBIDDEN"), "{e}");
         }
+    }
+
+    /// Undo is the one write of the history layer: only the window may do it, and only for a real agent.
+    #[tokio::test]
+    async fn only_the_window_may_undo_a_history_pass() {
+        let state = test_state();
+        let mut agent = crate::backend::storage::agents::test_agent_def("a", "Agent", "claude", "agent", 1, "");
+        state.mstore.agent_def_insert(&mut agent).unwrap();
+        let mut tpl = crate::backend::storage::agents::test_agent_def("tpl", "Template", "claude", "agent", 1, "");
+        tpl.is_seeded = 1;
+        state.mstore.agent_def_insert(&mut tpl).unwrap();
+        let put_entry = |id: &str, pass: &str, at: i64| {
+            state.id_store.history_entry_put(&Entry {
+                agent_id: "a".into(),
+                id: id.into(),
+                topic_id: "t1".into(),
+                kind: kind::FACT.into(),
+                text: format!("written by {pass}"),
+                session_id: "s1".into(),
+                first_pos: 0,
+                last_pos: 0,
+                quote: "word for word".into(),
+                pass_id: pass.into(),
+                created_at_ms: at,
+                ..Default::default()
+            }).unwrap();
+        };
+        put_entry("e1", "p1", 1);
+        put_entry("e1", "p2", 2);
+        put_entry("e2", "p2", 3);
+
+        let cmd = CommandHistoryUndoPassData { agent_id: "a".into(), pass_id: "p2".into() };
+        for ctx in [
+            RpcContext { agent_id: "a".into(), operator_proven: true, ..Default::default() },
+            RpcContext::default(),
+        ] {
+            let e = history_undo_pass(&state, &ctx, cmd.clone()).unwrap_err();
+            assert!(e.starts_with("FORBIDDEN"), "{e}");
+        }
+        assert_eq!(history_undo_pass(&state, &RpcContext::operator_for_tests(), cmd.clone()).unwrap().undone, 2);
+        assert_eq!(state.id_store.history_entries("a", None).unwrap().len(), 1);
+        assert_eq!(history_undo_pass(&state, &RpcContext::operator_for_tests(), cmd).unwrap().undone, 0, "undoing twice changes nothing");
+        let e = history_undo_pass(&state, &RpcContext::operator_for_tests(), CommandHistoryUndoPassData { agent_id: "tpl".into(), pass_id: "p1".into() }).unwrap_err();
+        assert!(e.contains("template"), "{e}");
+        let e = history_undo_pass(&state, &RpcContext::operator_for_tests(), CommandHistoryUndoPassData { agent_id: "nobody".into(), pass_id: "p1".into() }).unwrap_err();
+        assert!(e.contains("no agent"), "{e}");
     }
 
     #[tokio::test]

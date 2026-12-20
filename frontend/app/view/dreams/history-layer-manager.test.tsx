@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Memory → History: an agent's entries with the words they stand on and where they were said, the topic filter, the passes,
-// and the one place the person is asked whether conversations may be read. Opening it only reads.
+// and the one place the person is asked whether conversations may be read. Opening it only reads. Undo is the one write.
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const rpc = vi.hoisted(() => ({ HistoryLayerCommand: vi.fn(), SetConfigCommand: vi.fn() }));
+const rpc = vi.hoisted(() => ({ HistoryLayerCommand: vi.fn(), HistoryUndoPassCommand: vi.fn(), SetConfigCommand: vi.fn() }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/view/agent/components/agent-definition-hooks", () => ({
@@ -48,6 +48,7 @@ function reply(over: Record<string, unknown> = {}) {
 
 beforeEach(() => {
     rpc.HistoryLayerCommand.mockReset().mockResolvedValue(reply());
+    rpc.HistoryUndoPassCommand.mockReset().mockResolvedValue({ undone: 2 });
     rpc.SetConfigCommand.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => cleanup());
@@ -93,6 +94,36 @@ describe("Memory → History", () => {
         const line = texts(".history-pass")[0] ?? "";
         expect(line).toContain("2 of 3 parts read, 2 entries kept, 1 dropped");
         expect(line).toContain("1 failed");
+    });
+
+    it("undoes a pass only from the in-pane confirmation, then reads the layer again", async () => {
+        render(() => <HistoryLayerManager />);
+        fireEvent.click(await screen.findByText("Undo this pass"));
+        expect(rpc.HistoryUndoPassCommand).not.toHaveBeenCalled();
+        expect(screen.getByText("Undo this pass?")).toBeTruthy();
+        expect(screen.getByText(/Nothing is deleted/)).toBeTruthy();
+        const panel = document.querySelector(".ui-confirm-panel");
+        expect(panel?.getAttribute("role")).toBe("group");
+        expect(panel?.closest(".history-pass")).not.toBeNull();
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
+        fireEvent.click(screen.getByText("Undo pass"));
+        await waitFor(() => expect(rpc.HistoryUndoPassCommand).toHaveBeenCalledWith({}, { agent_id: "b", pass_id: "p1" }));
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(document.querySelector(".ui-confirm-panel")).toBeNull());
+    });
+
+    it("keeps the undo question and its failure in the pass row, and Keep it cancels", async () => {
+        render(() => <HistoryLayerManager />);
+        fireEvent.click(await screen.findByText("Undo this pass"));
+        fireEvent.click(screen.getByText("Keep it"));
+        expect(document.querySelector(".ui-confirm-panel")).toBeNull();
+        expect(rpc.HistoryUndoPassCommand).not.toHaveBeenCalled();
+        rpc.HistoryUndoPassCommand.mockRejectedValue(new Error("history is locked"));
+        fireEvent.click(screen.getByText("Undo this pass"));
+        fireEvent.click(screen.getByText("Undo pass"));
+        expect(await screen.findByText(/Could not undo the pass: history is locked/)).toBeTruthy();
+        expect(document.querySelector(".ui-confirm-panel")).not.toBeNull();
+        expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(1);
     });
 
     it("asks once, in the pane, when history is off, and turns it on without a window", async () => {
