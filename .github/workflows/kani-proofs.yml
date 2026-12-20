@@ -1,7 +1,8 @@
 # owner: platform (AgentY's seat)
 name: Kani proofs
 
-# Machine-checked proofs (Kani) for how a Jekt's trust, tier and stop are decided: crates/srv-core/src/backend/reactive/trust_proofs.rs.
+# Machine-checked proofs (Kani) for how a Jekt's trust, tier and stop are decided (crates/srv-core/src/backend/reactive/trust_proofs.rs)
+# and for the privacy floor of the dream runner selection (crates/srv-core/src/backend/memory/dream_select_proofs.rs).
 # Opt-in: it runs by hand (Actions > Kani proofs > Run workflow), on a pull request that touches the code the proofs read, and
 # once a week on main (which also saves the build cache the pull request runs restore).
 # Not a required check. Linux only: Kani does not run on Windows.
@@ -17,6 +18,9 @@ on:
       - "crates/srv-core/src/backend/reactive/sanitize.rs"
       - "crates/srv-core/src/backend/reactive/types.rs"
       - "crates/srv-core/src/backend/message_origin.rs"
+      - "crates/srv-core/src/backend/memory/dream_select_proofs.rs"
+      - "crates/srv-core/src/backend/memory/dream_select.rs"
+      - "crates/srv-core/src/privacy.rs"
       - ".github/workflows/kani-proofs.yml"
 
 concurrency:
