@@ -474,6 +474,42 @@ jobs:
           mkdir -p "$OUT"
           REQUIRE_REMOTE_HELPERS=1 STRIP_MAPS=1 RELEASE_CHANNEL=stable bash scripts/package.sh "$OUT"
 
+      # The in-app upgrade checks the root launcher's version resource, so the built launcher must carry the
+      # release version (X.Y.Z or X.Y.Z.0) in its Windows version resource and be a GUI program (PE subsystem 2):
+      # a console build would make that check fail on every upgrade.
+      - name: Verify the built launcher's version resource
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.mode.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $portableDir = Get-ChildItem "$env:OUT" -Directory -Filter "agentmux-*-x64-portable" |
+                         Sort-Object LastWriteTime -Descending |
+                         Select-Object -First 1 -ExpandProperty FullName
+          if (-not $portableDir) { throw "portable dir not found in $env:OUT" }
+          $exe = Join-Path $portableDir "agentmux.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "built launcher not found: $exe" }
+          $version = $env:VERSION
+          if (-not $version) { throw "no release version was resolved for this build" }
+          $got = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
+          if ($got -ne $version -and $got -ne "$version.0") {
+            throw "agentmux.exe version resource is '$got', expected '$version' or '$version.0': $exe"
+          }
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          if ($bytes.Length -lt 0x40 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+            throw "agentmux.exe is not a PE file: $exe"
+          }
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          if ($pe -lt 0 -or ($pe + 24 + 70) -gt $bytes.Length) { throw "agentmux.exe has no valid PE header: $exe" }
+          if ($bytes[$pe] -ne 0x50 -or $bytes[$pe + 1] -ne 0x45 -or $bytes[$pe + 2] -ne 0 -or $bytes[$pe + 3] -ne 0) {
+            throw "agentmux.exe has no valid PE header: $exe"
+          }
+          $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 24 + 68)
+          if ($subsystem -ne 2) {
+            throw "agentmux.exe is not a GUI program (PE subsystem $subsystem, expected 2): $exe"
+          }
+          Write-Host "launcher check: agentmux.exe FileVersion=$got, PE subsystem=$subsystem (Windows GUI)"
+
       # A signed run builds the installer in `sign`, from the signed portable; the portable archive made here goes there.
       - name: Name the digest of the unsigned portable
         id: portable
