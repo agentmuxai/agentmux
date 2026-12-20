@@ -33,6 +33,7 @@
 //! account works clears its panes' "signed out" ([`after_sign_in`]).
 
 mod accounts;
+pub(crate) mod clear_stale;
 pub mod failover;
 mod login_expiry;
 mod login_recheck;
