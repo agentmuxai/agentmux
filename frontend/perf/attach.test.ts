@@ -16,7 +16,7 @@ afterEach(() => {
 const ALLOWED_FIELDS = new Set([
     "schema", "taken_at_ms", "groups",
     // frames
-    "frames", "window_ms", "count", "total_ms", "worst_ms", "by_cause", "latest", "ago_ms", "duration_ms", "blocking_ms", "script_ms", "render_ms", "other_ms", "cause", "slowest_scripts", "invoker_type", "function", "file",
+    "frames", "window_ms", "ever_ms", "count", "total_ms", "worst_ms", "by_cause", "latest", "ago_ms", "duration_ms", "blocking_ms", "script_ms", "render_ms", "other_ms", "cause", "slowest_scripts", "invoker_type", "function", "file",
     // typing
     "typing", "running", "current_window_ms", "current", "previous_window", "probe_ms_per_key", "since_last_key_ms", "surface", "keys", "median_ms", "p95_ms", "p99_ms", "stalls_100ms", "stalls_250ms", "stall_causes",
     // census

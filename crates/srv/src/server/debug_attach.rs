@@ -86,6 +86,8 @@ enum Ended {
     AgentGone,
     /// The person switched attaches off in Settings (for everyone, or for this agent).
     Switched,
+    /// The page got slower while a profile ran (`debug_attach_profile.rs`): the profile was stopped and the attach ended.
+    Regression,
 }
 
 impl Ended {
@@ -96,6 +98,7 @@ impl Ended {
             Ended::Stopped => "stopped by the person",
             Ended::AgentGone => "the agent's pane closed or the agent stopped",
             Ended::Switched => "attaches were switched off in Settings",
+            Ended::Regression => "the page slowed while it was profiled",
         }
     }
 }

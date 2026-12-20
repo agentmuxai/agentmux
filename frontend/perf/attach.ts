@@ -67,6 +67,8 @@ interface FrameRecord {
 }
 
 const frames: FrameRecord[] = [];
+/** The long-frame time the record has seen since it started (never trimmed): srv takes the difference of two looks to get a rate. */
+let everMs = 0;
 let ringStop: (() => void) | null = null;
 
 const fileOf = (url: string): string => url.split(/[?#]/)[0].split("/").pop() ?? "";
@@ -97,12 +99,14 @@ export function startFrameRecord(): (() => void) | null {
     if (ringStop) return ringStop;
     const unsubscribe = subscribeLongFrames((frame) => {
         frames.push(recordOf(frame));
+        everMs += frame.duration;
         const cutoff = frame.startTime - FRAME_KEEP_MS;
         while (frames.length > FRAME_KEEP_MAX || (frames.length > 0 && frames[0].at < cutoff)) frames.shift();
     });
     ringStop = () => {
         unsubscribe();
         frames.length = 0;
+        everMs = 0;
         ringStop = null;
     };
     return ringStop;
@@ -117,6 +121,7 @@ export function framesGroup(now: number, list: readonly FrameRecord[] = frames) 
     for (const f of recent) by_cause[f.cause] = (by_cause[f.cause] ?? 0) + 1;
     return {
         window_ms: FRAME_WINDOW_MS,
+        ever_ms: r1(everMs),
         count: recent.length,
         total_ms: r1(recent.reduce((sum, f) => sum + f.duration, 0)),
         worst_ms: r1(recent.reduce((m, f) => Math.max(m, f.duration), 0)),

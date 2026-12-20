@@ -9,6 +9,8 @@
 //! - one profile at a time on the instance;
 //! - not while the person is typing: refused when a key was pressed in the last 3 s, and ended early (with what was sampled) when
 //!   one is pressed during the run, because a profile costs the page a few percent and the person's keystroke is what is protected;
+//! - the regression stop: the long-frame time of the person's page in the last 5 s is read each second, and when it is more than 20%
+//!   (and 20 ms a second) above what it was in the minute before, the profile stops, returns what it sampled, and the attach ends;
 //! - at most 30 s, and it ends with the attach (Stop, the cap, the switch in Settings) or when the caller's request is dropped.
 //!
 //! A profile that the host could not stop is dropped, never left running in the person's window.
@@ -20,7 +22,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
-use super::{expire_now, leases, page_snapshot, text, AppState, Refusal, Switch, Who, AUDIT_ACTION};
+use super::{audit, expire_now, leases, page_snapshot, text, AppState, Ended, Refusal, Switch, Who, AUDIT_ACTION};
 
 const DEFAULT_SECONDS: u64 = 10;
 const MIN_SECONDS: u64 = 2;
@@ -33,6 +35,11 @@ const KEY_SLACK_MS: u64 = 300;
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 /// How long the host may take to start or stop (a stalled page).
 const HOST_WAIT: Duration = Duration::from_secs(12);
+/// The regression stop: long-frame time per second over the last `REGRESS_SPAN_S` seconds must stay under the baseline times
+/// `REGRESS_RATIO` plus `REGRESS_FLOOR_MS` (so a page that had no long frames is not stopped by one that is only a little longer).
+const REGRESS_SPAN_S: f64 = 5.0;
+const REGRESS_RATIO: f64 = 1.2;
+const REGRESS_FLOOR_MS: f64 = 20.0;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -82,10 +89,49 @@ fn typed_in_the_gap(since_last_key_ms: Option<u64>, gap_ms: u64) -> bool {
     since_last_key_ms.is_some_and(|since| since < gap_ms + KEY_SLACK_MS)
 }
 
-/// How long since the person last typed in the agent's own window, from the page's typing numbers.
-async fn since_last_key(state: &AppState, uid: &str) -> Option<u64> {
-    let (page, _) = page_snapshot(state, uid, &["typing".to_string()], false).await;
-    page["windows"][0]["snapshot"]["typing"]["since_last_key_ms"].as_u64()
+/// What one look at the agent's own window shows: how long since the person last typed, the long-frame time the page has seen in
+/// all (`ever_ms`, a running total) and how much of the last minute it was (`minute_ms`, over `minute_s` seconds).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Look {
+    since_last_key_ms: Option<u64>,
+    ever_ms: Option<f64>,
+    minute_ms: Option<f64>,
+    minute_s: Option<f64>,
+}
+
+impl Look {
+    fn of(page: &Value) -> Look {
+        let snap = &page["windows"][0]["snapshot"];
+        Look {
+            since_last_key_ms: snap["typing"]["since_last_key_ms"].as_u64(),
+            ever_ms: snap["frames"]["ever_ms"].as_f64(),
+            minute_ms: snap["frames"]["total_ms"].as_f64(),
+            minute_s: snap["frames"]["window_ms"].as_f64().map(|ms| ms / 1000.0),
+        }
+    }
+
+    /// The long-frame time per second over the minute before the profile: the bar the run is held to.
+    fn baseline_ms_per_s(&self) -> Option<f64> {
+        match (self.minute_ms, self.minute_s) {
+            (Some(ms), Some(s)) if s > 0.0 => Some(ms / s),
+            _ => None,
+        }
+    }
+}
+
+async fn look(state: &AppState, uid: &str) -> Look {
+    let (page, _) = page_snapshot(state, uid, &["typing".to_string(), "frames".to_string()], false).await;
+    Look::of(&page)
+}
+
+/// Whether the page has run slower than the baseline for the last `REGRESS_SPAN_S` seconds. `looks` are (seconds since the run began,
+/// the page's running long-frame total in ms), oldest first. Nothing is decided before a span of looks exists, and a page with no
+/// baseline to compare to is not stopped.
+fn regressed(baseline_ms_per_s: Option<f64>, looks: &[(f64, f64)]) -> bool {
+    let (Some(baseline), Some(&(t_now, ms_now))) = (baseline_ms_per_s, looks.last()) else { return false };
+    let Some(&(t_then, ms_then)) = looks.iter().rev().find(|(t, _)| t_now - t >= REGRESS_SPAN_S) else { return false };
+    let rate = (ms_now - ms_then) / (t_now - t_then);
+    rate > baseline * REGRESS_RATIO + REGRESS_FLOOR_MS
 }
 
 fn audit_note(state: &AppState, l: &super::Lease, note: &str) {
@@ -120,7 +166,8 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
         Ok(Some(o)) => o.block.oid.clone(),
         _ => return Err(Refusal::new("no_window", "you have no pane in a window, so there is no page to profile")),
     };
-    if let Err(wait_ms) = quiet_for(since_last_key(state, &who.uid).await, QUIET_BEFORE_MS) {
+    let before = look(state, &who.uid).await;
+    if let Err(wait_ms) = quiet_for(before.since_last_key_ms, QUIET_BEFORE_MS) {
         return Err(Refusal { error: "busy", message: "the person is typing in your window: a profile waits until they stop".into(), retry_after_ms: Some(wait_ms + 1) });
     }
     // Armed before the start is sent: a start whose answer never arrives may still have begun, and dropping this stops it.
@@ -130,7 +177,7 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
     running.started = Some((state.clone(), block.clone(), window.clone()));
     audit_note(state, &lease, &format!("profile started for up to {seconds} s"));
     let began = Instant::now();
-    let early = watch_run(state, &who.uid, &lease.id, seconds).await;
+    let early = watch_run(state, &who.uid, &lease.id, seconds, before.baseline_ms_per_s()).await;
     running.started = None;
     if early == Some(Early::AttachEnded) {
         let _ = host(state, &block, "abort", window.as_deref()).await;
@@ -138,13 +185,25 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
         return Err(Refusal::new("not_attached", "the attach ended during the profile (Stop, the cap, or the switch in Settings): nothing is returned"));
     }
     let reduced = host(state, &block, "stop", window.as_deref()).await.map_err(|e| Refusal::new("profile_failed", format!("the window did not return the profile: {e}")))?;
-    audit_note(state, &lease, &format!("profile ended after {} s{}", began.elapsed().as_secs(), early.map_or("", |_| " (the person started typing)")));
+    let why = match early {
+        Some(Early::PersonTyping) => Some("the person started typing in this window"),
+        Some(Early::Regression) => Some("the page got slower while it was profiled, so the profile stopped and the attach ended"),
+        _ => None,
+    };
+    audit_note(state, &lease, &format!("profile ended after {} s{}", began.elapsed().as_secs(), why.map_or(String::new(), |w| format!(" ({w})"))));
+    if early == Some(Early::Regression) {
+        let gone = leases().end(Some(&who.uid));
+        for l in &gone {
+            audit(state, l, Some(Ended::Regression));
+        }
+    }
     Ok(json!({
         "ok": true,
         "attach_id": lease.id,
         "seconds_asked": seconds,
         "seconds_run": (began.elapsed().as_millis() as f64 / 100.0).round() / 10.0,
-        "stopped_early": early.map(|_| "the person started typing in this window"),
+        "stopped_early": why,
+        "detached": early == Some(Early::Regression),
         "profile": reduced,
         "note": "self time per function, sampled every 1 ms in the window that holds your pane; compare with an observe taken before and after",
     }))
@@ -154,11 +213,13 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
 enum Early {
     PersonTyping,
     AttachEnded,
+    Regression,
 }
 
-/// Waits out the run, checking each second that the attach still stands and the person is not typing.
-async fn watch_run(state: &AppState, uid: &str, lease_id: &str, seconds: u64) -> Option<Early> {
+/// Waits out the run, checking each second that the attach still stands, the person is not typing and the page is not slower.
+async fn watch_run(state: &AppState, uid: &str, lease_id: &str, seconds: u64, baseline: Option<f64>) -> Option<Early> {
     let began = Instant::now();
+    let mut looks: Vec<(f64, f64)> = Vec::new();
     let cap = Duration::from_secs(seconds);
     // The time of the last look at the keyboard: the one before the profile began (the quiet check) is this call's own start.
     let mut last_look = began;
@@ -169,11 +230,17 @@ async fn watch_run(state: &AppState, uid: &str, lease_id: &str, seconds: u64) ->
             return Some(Early::AttachEnded);
         }
         let looked = Instant::now();
-        let since = since_last_key(state, uid).await;
-        if typed_in_the_gap(since, looked.duration_since(last_look).as_millis() as u64) {
+        let seen = look(state, uid).await;
+        if typed_in_the_gap(seen.since_last_key_ms, looked.duration_since(last_look).as_millis() as u64) {
             return Some(Early::PersonTyping);
         }
         last_look = looked;
+        if let Some(ms) = seen.ever_ms {
+            looks.push((looked.duration_since(began).as_secs_f64(), ms));
+            if regressed(baseline, &looks) {
+                return Some(Early::Regression);
+            }
+        }
     }
     None
 }
@@ -196,6 +263,45 @@ mod tests {
         assert!(typed_in_the_gap(Some(1_200), 1_000));
         assert!(!typed_in_the_gap(Some(5_000), 1_000));
         assert!(!typed_in_the_gap(None, 1_000));
+    }
+
+    fn looks(per_second: &[f64]) -> Vec<(f64, f64)> {
+        let mut total = 0.0;
+        per_second.iter().enumerate().map(|(i, ms)| { total += ms; (i as f64, total) }).collect()
+    }
+
+    #[test]
+    fn a_page_that_stays_near_its_baseline_is_not_stopped() {
+        // Baseline 10 ms a second, so the bar is 10 * 1.2 + 20 = 32: a steady 30 ms a second is under it.
+        assert!(!regressed(Some(10.0), &looks(&[30.0; 8])));
+        assert!(!regressed(Some(10.0), &looks(&[0.0; 8])));
+    }
+
+    #[test]
+    fn a_page_over_the_bar_for_five_seconds_is_stopped_and_not_before() {
+        // A look at second 0 and one at second 5 are the first pair a rate can be taken from.
+        let slow = looks(&[0.0, 80.0, 80.0, 80.0, 80.0, 80.0, 80.0]);
+        assert!(!regressed(Some(10.0), &slow[..5]), "only 4 s of looks: nothing decided");
+        assert!(regressed(Some(10.0), &slow[..6]));
+        assert!(regressed(Some(10.0), &slow));
+    }
+
+    #[test]
+    fn one_long_frame_that_passes_is_not_a_regression_and_a_page_with_no_baseline_is_never_stopped() {
+        // A 100 ms frame at one second, then calm: the last 5 s average falls back under the bar.
+        assert!(!regressed(Some(0.0), &looks(&[0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])));
+        assert!(!regressed(None, &looks(&[500.0; 8])));
+        assert!(!regressed(Some(0.0), &[]));
+    }
+
+    #[test]
+    fn a_look_reads_the_page_numbers_and_the_baseline_from_the_last_minute() {
+        let page = json!({ "windows": [{ "snapshot": { "typing": { "since_last_key_ms": 4000 }, "frames": { "window_ms": 60000, "total_ms": 600.0, "ever_ms": 9000.0 } } }] });
+        let l = Look::of(&page);
+        assert_eq!(l.since_last_key_ms, Some(4000));
+        assert_eq!(l.ever_ms, Some(9000.0));
+        assert_eq!(l.baseline_ms_per_s(), Some(10.0));
+        assert_eq!(Look::of(&json!({})).baseline_ms_per_s(), None);
     }
 
     #[test]
