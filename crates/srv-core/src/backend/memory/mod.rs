@@ -21,6 +21,7 @@ pub mod dream_prompt;
 pub mod dream_proposal;
 pub mod dream_record;
 pub mod dream_runner;
+pub mod dream_runners;
 pub mod dream_schedule;
 pub mod fit;
 pub mod fleet;
