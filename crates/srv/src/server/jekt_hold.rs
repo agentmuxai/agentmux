@@ -364,6 +364,7 @@ async fn hold_with_reason(
             return Some(serde_json::to_value(&resp).unwrap_or_default());
         }
     }
+    if let Some(refused) = super::jekt_terms::refuse_hold_of_action(req) { return Some(refused); }
     let target_uid = outcome.target_uid.clone();
     let mstore = state.mstore.clone();
     let (outcome, duplicate_of) = tokio::task::spawn_blocking(move || keep_once(&mstore, reason, &outcome)).await.ok()?;

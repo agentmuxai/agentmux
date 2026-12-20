@@ -1,6 +1,6 @@
 # Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux
 
-**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740 and its follow-ups (all windows, per-command counters, the off switch, srv state sizes); profile (1b) is built; the probe window (1c) remains, with the profile's regression stop; the chip is told by the typed event `debug:attach:changed`.
+**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740 and its follow-ups (all windows, per-command counters, the off switch, srv state sizes); profile (1b) is built; the probe window (1c) remains; the profile stops on a regression and the chip is told by the typed event `debug:attach:changed`.
 **Date:** 2026-12-19. Repository: agentmux. Owner: the performance seat.
 **Related:** `SPEC_CEF_CDP_IN_PROCESS_AND_DEBUG_PORT_OPT_IN_2026_09_25.md` (the in-process CDP transport this builds on),
 `SPEC_AGENT_UI_AUTOMATION_CLICK_SCREENSHOT_2026_08_18.md` (pane scoping), `SPEC_PERFORMANCE_INSTRUMENTATION_AND_OPTIMIZATION.md`,
@@ -274,7 +274,7 @@ What PR #10740 ships, and where it differs from the sections above:
 - **Chip.** `agentmux:debug-attach` in the status bar: who, the minutes left, one click to Stop. Each window reads the state when srv
   sends the typed event `debug:attach:changed` (no payload; sent when an attach begins or ends, from the one place each is audited),
   and once a minute while in view so a missed event is put right.
-- **Not in this slice.** The page's store collections (10.4) and the probe window. (Per-command counters: 10.2. The switch in Settings: `debug:attach:enabled` and `debug:attach:blocked`, which
+- **Not in this slice.** The probe window. (Per-command counters: 10.2. The switch in Settings: `debug:attach:enabled` and `debug:attach:blocked`, which
   refuse and end attaches. The profile: 10.3.)
 
 ## 10.2 Per-command counters as built
@@ -299,8 +299,18 @@ What PR #10740 ships, and where it differs from the sections above:
   `retry_after_ms`). During the run the page's typing numbers are read each second: a key ends the run early and the answer carries what
   was sampled (`stopped_early`). The run also ends, and returns nothing, when the attach ends (Stop, the cap, the switch in Settings), and
   is stopped in the window if the caller's request is dropped.
-- **Not yet:** the regression stop on frame-time p95 (the keyboard check stands in for it), a host CPU and memory ceiling, the trace, the
-  heap sampling profile, and the raw profile written to a file.
+- **Regression stop.** Before the run srv reads the page's long frames of the last minute (the frames group, `total_ms` over `window_ms`, which is the time the page's list really covers: shorter than a minute when its record began later or is full) as
+  the baseline, in milliseconds of long frame per second. Each second of the run it reads the page's running total (`ever_ms`, new in the
+  frames group) and takes the rate over the last 5 s. When that rate is above the baseline times 1.2 plus 20 ms a second, the profile stops,
+  the answer carries what was sampled with `stopped_early` naming the cause and `detached: true`, and the attach ends (audited as the page
+  having slowed; it ends before the window is asked for the samples, so a window that cannot answer does not keep it). The 20 ms floor keeps a page that had no long frames from being stopped by one slightly longer; nothing is decided
+  before 5 s of looks exist, and a page that gave no baseline is not stopped. The page records only frames over 50 ms, so this is the
+  long-frame time, not a frame-time p95; the typing p99 half of the spec's baseline is the keyboard check above (a key ends the run).
+- **Machine ceiling.** A profile is not started while the machine is busy (`busy`, retry in 10 s): processor use at the bar, or less than a
+  tenth of memory free, read the way the Dreams read it before they take a turn (`host_under_load`). A running profile looks each second and
+  ends early, answering what it sampled with `stopped_early`, when the machine has stayed busy for 10 looks in a row. The attach stays: it
+  is the machine, not the page, that was busy. The check before the start reads the processor over a quarter second of its own, never over the time since the last profile.
+- **Not yet:** the trace, the heap sampling profile, and the raw profile written to a file.
 
 ## 10.4 Instance state sizes as built
 
@@ -312,7 +322,10 @@ What PR #10740 ships, and where it differs from the sections above:
   and whether it is archived, how many tasks are not finished and how many it holds in all, and how many tasks are on no board yet. It is
   one count query per board (`Store::work_boards_sizes`), which loads no task and, unlike the list the Kanban reads, changes nothing (it
   finishes no pending delete and numbers no task).
-- **Not yet:** the page-side store collections by item count.
+- **Page collections** (`page.collections` in observe, `frontend/perf/attach-collections.ts`): a store that grows with use registers a fixed name and a
+  reader, and the page group lists them largest first with `owners` (panes or blocks that hold items), `items` and `largest_owner_items`: counts only,
+  never a key, an id or a value. Registered so far: `agent_documents` (the transcript nodes each pane keeps) and `block_atom_cache` (the derived values
+  cached per block). A store is added by one `registerCollection` call; a reader that throws is left out.
 
 ## 11. Questions for the operator
 

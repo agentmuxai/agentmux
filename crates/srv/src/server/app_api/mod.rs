@@ -217,8 +217,10 @@ mod kanban_audit;
 mod kanban_tokens;
 mod kanban_rollup;
 mod kanban_counts;
+pub(crate) mod factory_actions;
 pub(crate) mod factory_edit;
 pub(crate) mod factory_gates;
+pub(crate) mod factory_line;
 pub(crate) mod factory_setup;
 pub(crate) mod factory_operate;
 mod jobs;
@@ -278,6 +280,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     shells::register(engine, state);
     kanban::register(engine, state);
     factory_setup::register(engine, state);
+    factory_line::register(engine, state);
     host_facts::register(engine, state);
     jobs::register(engine, state);
     jobs_edit::register(engine, state);

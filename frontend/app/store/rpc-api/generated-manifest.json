@@ -1077,6 +1077,18 @@
             "returns": "{ board: { id: string; slug: string; name: string }; factory: { template: string; version: number; rev: number } | null; changes: { id: string; actor: string; actor_kind: string; at: number; kind: string; summary: string; undone: boolean; undoable: boolean }[] }"
         },
         {
+            "command": "factory.line",
+            "method": "FactoryLineCommand",
+            "dataType": "{ board?: string }",
+            "returns": "{ board: string; template: string | null; rev: number | null; stages: { id: string; name: string; count: number; held: number; state: string; oldest_age_s?: number; wip?: number; age_limit_s?: number; others?: number; seat?: string; holders?: { agent: string; count: number }[] }[]; gates: { id: string; label: string; after: string; tracked: boolean; waiting: number; failing: number }[]; over: string[]; failing_gates: string[] }"
+        },
+        {
+            "command": "factory.bottlenecks",
+            "method": "FactoryBottlenecksCommand",
+            "dataType": "{ board?: string; limit?: number }",
+            "returns": "{ over: string[]; stuck: { task: string; stage: string | null; age_s: number; holder: string | null; why: string }[] }"
+        },
+        {
             "command": "factory.change",
             "method": "FactoryChangeCommand",
             "dataType": "{ board: string; patch: Record<string, unknown>; stages_rev?: number }",

@@ -1,14 +1,14 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The routes of the `Factory` tool (the Factory MuxAPI spec): an agent marks and clears the gates of the Factory's flow,
-//! watches them, and moves a task when those gates have passed.
+//! The routes of the `Factory` tool (the Factory MuxAPI spec): an agent sets up, changes, retires and undoes a factory, marks
+//! and clears the gates of its flow, watches them, and moves a task when those gates have passed.
 //!
 //!   POST /api/v1/factory/{action}  { agent_id, ... }
 //!
 //! The agent's token decides who acts; the body's `agent_id` must be a name that agent answers to. Every mark and every move is
-//! recorded as that agent, never as the person. Gate actions are in `app_api/factory_gates.rs`. Operate actions (`advance`,
-//! `wip`, `hold_stage`, `release_stage`, `assign_next`) are in `app_api/factory_operate.rs`.
+//! recorded as that agent, never as the person. Gate actions are in `app_api/factory_gates.rs`, setup in `app_api/factory_actions.rs`,
+//! and operate (`advance`, `wip`, `hold_stage`, `release_stage`, `assign_next`) in `app_api/factory_operate.rs`.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -40,7 +40,10 @@ pub(crate) async fn handle_factory(
     };
     let done = match super::app_api::factory_gates::act(&state, (&uid, &slug), &action, &body).await {
         Some(r) => Some(r),
-        None => super::app_api::factory_operate::act(&state, (&uid, &slug), &action, &body).await,
+        None => match super::app_api::factory_actions::act(&state, (&uid, &slug), &action, &body).await {
+            Some(r) => Some(r),
+            None => super::app_api::factory_operate::act(&state, (&uid, &slug), &action, &body).await,
+        },
     };
     match done {
         None => (StatusCode::NOT_FOUND, Json(json!({ "error": format!("NOT_FOUND: Factory has no action `{action}`") }))).into_response(),
