@@ -152,12 +152,42 @@ describe("the Linux rehearsal's case waits fit inside its jobs' time limit", () 
         expect(jobBlock("upgrade-rehearsal")).toMatch(/^    timeout-minutes: 45$/m);
         const check = readFileSync(join(ROOT, ".github/workflows/headless-upgrade-check.yml"), "utf8").replace(/\r\n/g, "\n");
         expect(check.slice(check.search(/^  rehearsal:\n/m))).toMatch(/^    timeout-minutes: 45$/m);
+
+describe("release-core.yml: the Windows upgrade rehearsal before publish", () => {
+    const windows = jobBlock("upgrade-rehearsal-windows");
+    const publish = jobBlock("publish");
+    const needsOf = (block) => block.match(/^    needs: \[([^\]]*)\]/m)?.[1].split(",").map((n) => n.trim()) ?? [];
+
+    it("waits for a successful sign-release, runs on a hosted Windows runner, and publish waits for it", () => {
+        expect(needsOf(windows)).toEqual(expect.arrayContaining(["gate", "sign-release"]));
+        expect(windows).toMatch(/^    if: .*needs\.sign-release\.result == 'success'/m);
+        expect(windows).toMatch(/^    runs-on: windows-latest$/m);
+        expect(windows).toMatch(/^    timeout-minutes: 30$/m);
+        expect(needsOf(publish)).toContain("upgrade-rehearsal-windows");
+        expect(condition(publish)).toContain("(needs.upgrade-rehearsal-windows.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal-windows.result == 'skipped'))");
+    });
+
+    it("reads only: no environment, no token, no secret, and not a need of sign-release", () => {
+        const perms = windows.match(/^    permissions:\n((?:      .*\n)+)/m)?.[1].trim().split("\n").map((l) => l.trim());
+        expect(perms).toEqual(["contents: read"]);
+        expect(windows).not.toMatch(/^    environment:/m);
+        expect(windows).not.toContain("id-token");
+        expect(windows).not.toContain("secrets.");
+        expect(needsOf(jobBlock("sign-release"))).not.toContain("upgrade-rehearsal-windows");
+    });
+
+    it("takes the Windows package from its own artifact only, and checks it against the signed manifest that publish checks every file against", () => {
+        expect(windows).toContain("pattern: server-package-windows-*");
+        expect(windows).toContain("release-manifest.mjs verify --dir release-manifest");
+        expect(windows).toContain("scripts/upgrade-rehearsal/check-package.mjs release-manifest");
+        expect(publish).toContain("release-manifest.mjs verify --dir release-manifest");
+        expect(publish).toContain("--files dist-flat");
     });
 });
 
 describe("headless-upgrade-check.yml: the pull-request rehearsal never runs under a release's own call", () => {
     const check = readFileSync(join(ROOT, ".github/workflows/headless-upgrade-check.yml"), "utf8").replace(/\r\n/g, "\n");
-    const block = check.slice(check.search(/^  rehearsal:\n/m));
+    const block = check.slice(check.search(/^  rehearsal:\n/m), check.search(/^  rehearsal-windows:\n/m));
 
     it("is told apart from the post-publish call by report-only, which a called workflow sees whatever the caller's event", () => {
         expect(block).toMatch(/^    if: \$\{\{ inputs\.report-only != true && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/m);

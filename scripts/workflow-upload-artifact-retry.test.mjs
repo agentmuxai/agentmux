@@ -23,8 +23,8 @@ const DIAGNOSTIC_UPLOADS = new Map([
     ["docs-stale-sweep.yml", /^docs-stale-sweep$/],
     ["memory-soak.yml", /^memory-soak-/],
     ["perf-regression.yml", /^perf-regression-/],
-    ["release-core.yml", /^(suite-resource-trace-|upgrade-rehearsal-log$)/],
-    ["headless-upgrade-check.yml", /^upgrade-rehearsal-log$/],
+    ["release-core.yml", /^(suite-resource-trace-|upgrade-rehearsal-log$|upgrade-rehearsal-windows-log$)/],
+    ["headless-upgrade-check.yml", /^upgrade-rehearsal(-windows)?-log$/],
     ["typing-stress.yml", /^typing-stress-/],
     ["weekly-web-links.yml", /^web-link-report$/],
 ]);
