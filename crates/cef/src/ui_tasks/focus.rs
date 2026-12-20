@@ -128,6 +128,15 @@ pub(crate) fn focus_on_ui(state: &Arc<AppState>, label: &str) -> FocusOutcome {
         out.restored = true;
     }
     window.activate();
+    #[cfg(target_os = "linux")]
+    {
+        // On X11/XWayland follow CEF's application activation with a pager activation carrying the
+        // click's timestamp; on native Wayland this is a no-op (CEF's activate used xdg-activation).
+        let xid = window.window_handle() as u32;
+        if let Err(e) = super::linux_activate::activate(xid) {
+            tracing::warn!(label = %label, error = %e, "[focus_window] X11 activation failed");
+        }
+    }
     out.raised = true;
     out
 }
@@ -281,6 +290,18 @@ pub(crate) fn focus_window_blocking(state: &Arc<AppState>, label: &str) -> serde
         }
         _ => false,
     };
+    match outcome {
+        Some(o) => tracing::info!(
+            label = %label,
+            found = o.found,
+            raised = o.raised,
+            restored = o.restored,
+            moved = o.moved,
+            foreground,
+            "[focus_window] result"
+        ),
+        None => tracing::info!(label = %label, foreground, "[focus_window] result: no UI answer"),
+    }
     report(outcome, foreground)
 }
 
