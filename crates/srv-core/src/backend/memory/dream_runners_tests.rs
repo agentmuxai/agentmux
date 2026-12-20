@@ -48,6 +48,14 @@ fn a_runner_that_could_not_be_called_is_refused_with_the_reason() {
     assert!(why(json!({ "id": "x", "kind": "route", "route": "openrouter", "model": model, "credential": { "kind": "vault" }, "caps": { "pass_usd": -1.0 } })).contains("pass_usd"));
     assert!(why(json!({ "id": "x", "kind": "route", "route": "openrouter", "model": model, "credential": { "kind": "vault" }, "caps": { "max_input_tokens": 0 } })).contains("max_input_tokens"));
     assert!(why(json!({ "id": "x", "kind": "route", "route": "openrouter", "model": model, "credential": { "kind": "vault" }, "colour": "red" })).contains("colour"), "an unknown field is not ignored");
+    let vault = |credential: Value| why(json!({ "id": "x", "kind": "route", "route": "openrouter", "model": model, "credential": credential }));
+    assert!(vault(json!({ "kind": "vault", "lable": "Spare key" })).contains("lable"), "a misspelled label must not select the route's own key");
+    assert!(vault(json!({ "kind": "vault", "id": "acct" })).contains("no id"));
+    assert!(vault(json!({ "kind": "bank" })).contains("own, account or vault"));
+    let harness = |credential: Value| why(json!({ "id": "x", "kind": "harness", "harness": "claude", "model": "m", "credential": credential }));
+    assert!(harness(json!({ "kind": "own", "label": "x" })).contains("no label"));
+    assert!(harness(json!({ "kind": "account", "ids": "acct" })).contains("ids"));
+    assert!(harness(json!({ "kind": "account" })).contains("names no account"));
 }
 
 fn group(extra: Value) -> Value {

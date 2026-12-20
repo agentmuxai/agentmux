@@ -22,7 +22,7 @@ pub enum Kind {
 }
 
 /// Whose credential a runner uses.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Credential {
     /// The dreamed agent's own harness and account.
@@ -32,6 +32,41 @@ pub enum Credential {
     Account { id: String },
     /// A Vault `api-key` entry by its label; without one, the route's own key.
     Vault { label: Option<String> },
+}
+
+/// A credential as written: read strictly, because a misspelled field must never be taken for no field (a `lable` would pick
+/// the route's own key instead of the entry meant).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialWire {
+    kind: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for Credential {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Credential::try_from(CredentialWire::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
+
+impl TryFrom<CredentialWire> for Credential {
+    type Error = String;
+
+    fn try_from(w: CredentialWire) -> Result<Self, String> {
+        let only = |name: &str, extra: &[(&str, bool)]| match extra.iter().find(|(_, set)| *set) {
+            Some((field, _)) => Err(format!("a {name} credential has no {field}")),
+            None => Ok(()),
+        };
+        match w.kind.as_str() {
+            "own" => only("own", &[("id", w.id.is_some()), ("label", w.label.is_some())]).map(|()| Credential::Own),
+            "account" => only("account", &[("label", w.label.is_some())]).and_then(|()| w.id.ok_or_else(|| "an account credential names no account (id)".to_string())).map(|id| Credential::Account { id }),
+            "vault" => only("vault", &[("id", w.id.is_some())]).map(|()| Credential::Vault { label: w.label }),
+            other => Err(format!("a credential is own, account or vault, not {other:?}")),
+        }
+    }
 }
 
 /// What one pass, one agent's day and one night may spend on a runner, and how much of the notes it may be given. A cap left
