@@ -158,7 +158,6 @@ The canonical list is [`crates/srv-core/src/config/widgets.json`](crates/srv-cor
 | Widget | Icon | View | What it is |
 |--------|------|------|-------------|
 | **Kanban** | table-columns | `kanban` | What every agent is working on, what waits for them, and what needs you |
-| **Factory** | industry | `factory` | Your board's stages as one graph, with the count in each and the gates between them |
 | **Terminal** | terminal | `term` | Terminal with xterm.js and a real PTY |
 | **Editor** | file-code | `editor` | Code editor with syntax highlighting; images and video open here too and update live as the file changes on disk |
 | **Messengers** | comments | — | A group: Discord, Slack, Telegram, WhatsApp and Teams, each a browser pane on the app's web client |
@@ -170,6 +169,7 @@ The canonical list is [`crates/srv-core/src/config/widgets.json`](crates/srv-cor
 | **Audit** | list-check | `audit` | Sections: Events (what agents did: every jekt, fleet and pane action, and what they did with your secrets), Conversations, Typed and Storage (where history is kept) |
 | **Atlas** | map | `atlas` | Every agent on every machine, as a map |
 | **Reviews** | code-pull-request | `reviews` | Every task's pull request and review state |
+| **Factory** | industry | `factory` | Your board's stages as one graph, with the count in each and the gates between them |
 
 **Jobs** (what runs by itself: scheduled jobs, their runs and what they cost) live in the **Drone** pane's Jobs section, its default view: open the Drone pane and choose **Jobs** at its top. See [Drone](https://docs.agentmux.ai/drone/).
 
