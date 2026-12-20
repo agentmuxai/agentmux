@@ -170,7 +170,8 @@ try {
   function Unpack([string]$zip, [string]$dest) {
     if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
     New-Item -ItemType Directory -Path $dest | Out-Null
-    & tar.exe -xf $zip -C $dest
+    # Windows' own bsdtar reads a .zip; the `tar` first on a Git Bash PATH is GNU tar, which does not.
+    & (Join-Path $env:SystemRoot 'System32\tar.exe') -xf $zip -C $dest
     if ($LASTEXITCODE -ne 0) { throw "could not unpack $zip" }
   }
   function Install-Previous {
