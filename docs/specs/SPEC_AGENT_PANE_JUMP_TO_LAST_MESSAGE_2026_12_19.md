@@ -1,6 +1,6 @@
 # Spec: jump between the person's messages in an agent pane
 
-**Status:** proposed — approved; build in progress in the PR that adds this spec.
+**Status:** active — approved; implementation in PR #10736, awaiting look checks and merge.
 **Area:** agent pane
 **Date:** 2026-12-19.
 **Scope:** frontend agent pane, one small PR: a changeset, a look check on macOS and Linux, and auto-merge.
