@@ -434,6 +434,17 @@ describe("move-in-testkit guide actor beats", () => {
         expect(result.undo.secondNoop).toBe(true);
     });
 
+    it("stops on a wall-clock deadline rather than an iteration count", async () => {
+        const clock = makeClock();
+        const actor = new GuideActor({
+            ui: new FakeGuideUi({ clock }),
+            policy: loadPersonaPolicy("riley", "default"),
+            clock,
+            maxWaitMs: 1,
+        });
+        await expect(actor.run()).rejects.toThrow(/guide conversation exceeded/);
+    });
+
     it("normalises runner platform names for guide shortcuts and the embedded panel UI", () => {
         expect(new CdpGuideUi({}, { platform: "macos" }).platform).toBe("darwin");
         expect(new CdpGuideUi({}, { platform: "windows" }).platform).toBe("win32");
