@@ -23,6 +23,9 @@ use crate::state::AppState;
 const MAX_WINDOWS: usize = 8;
 /// The longest a window's error is kept in the answer.
 const ERROR_MAX: usize = 160;
+/// The longest one window may take: a slow or hung window becomes an `error` entry and the others still answer. Eight windows at
+/// this are within the 25 s srv waits (`debug_attach.rs`).
+const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The groups the page's snapshot has; any other name is dropped before the page is touched.
 const GROUPS: &[&str] = &["frames", "typing", "census", "ipc", "page"];
@@ -73,7 +76,8 @@ async fn observe_windows(state: &Arc<AppState>, block_id: &str, expr: &str, all:
     let mut windows = Vec::new();
     for (i, label) in labels.iter().enumerate() {
         let mut cdp = CdpSession::attach(state, label);
-        windows.push(match eval(&mut cdp, expr).await {
+        let read = tokio::time::timeout(WINDOW_WAIT, eval(&mut cdp, expr)).await.unwrap_or_else(|_| Err("this window did not answer in time".to_string()));
+        windows.push(match read {
             Ok(v) => json!({ "window": i, "own_pane_here": i == 0, "snapshot": v }),
             Err(e) => json!({ "window": i, "own_pane_here": i == 0, "error": e.chars().take(ERROR_MAX).collect::<String>() }),
         });

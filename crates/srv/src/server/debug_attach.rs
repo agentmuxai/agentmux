@@ -360,9 +360,9 @@ async fn observe(state: &AppState, who: &Who, body: &Value) -> Response {
         // Every window of the instance by default; `windows: "own"` reads only the one that holds the agent's pane.
         let all = text(body, "windows") != "own";
         let (page, error) = page_snapshot(state, &lease.uid, &page_groups, all).await;
-        out["windows"] = page["windows"].clone();
-        if let Some(e) = error {
-            out["windows_error"] = json!(e);
+        match error {
+            Some(e) => out["windows_error"] = json!(e),
+            None => out["windows"] = page["windows"].clone(),
         }
     }
     if with_processes {
@@ -378,7 +378,7 @@ async fn page_snapshot(state: &AppState, uid: &str, groups: &[String], all: bool
         Ok(Some(o)) => o.block.oid.clone(),
         _ => return (Value::Null, Some("you have no pane in a window, so there is no page to read".into())),
     };
-    match super::ui_handlers::proxy_value(state, "attach_observe", json!({ "block_id": block, "groups": groups, "all": all }), Duration::from_secs(5)).await {
+    match super::ui_handlers::proxy_value(state, "attach_observe", json!({ "block_id": block, "groups": groups, "all": all }), Duration::from_secs(25)).await {
         Ok(v) => (v, None),
         Err((_, e)) => (Value::Null, Some(e.chars().take(160).collect())),
     }
