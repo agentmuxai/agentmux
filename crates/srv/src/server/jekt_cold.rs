@@ -247,6 +247,22 @@ pub(crate) async fn hold_assistant_message(state: &AppState, req: &InjectionRequ
     hold_decision_for(state, super::ReactiveAuthVia::FullAuthKey, req, true).await
 }
 
+/// Whether the cold hold lets `req` through without judging it, saying why in the log: a message it does not take (`outside_the_hold`),
+/// or a sensitive action, which is not a routine message: the person's words ride only its delivery and are not kept with a held one.
+fn delivered_without_the_hold(auth_via: super::ReactiveAuthVia, req: &InjectionRequest, assistant: bool) -> bool {
+    if !assistant {
+        if let Some(why) = outside_the_hold(auth_via, req) {
+            delivered_because(req, &why);
+            return true;
+        }
+    }
+    if super::jekt_terms::refuse_hold_of_action(req).is_some() {
+        delivered_because(req, "it asks for a sensitive action, which goes now with the person's words and is not kept for later");
+        return true;
+    }
+    false
+}
+
 /// [`hold_decision`]; `assistant` for a message of an outside assistant that [`waits_as_assistant_message`] has taken.
 async fn hold_decision_for(
     state: &AppState,
@@ -259,15 +275,7 @@ async fn hold_decision_for(
     // message an agent sends itself (its own loops and reminders). Every other one is let through
     // with its reason in the log, since a hold that does not say why it let a message by cannot be
     // checked (#2257). An outside assistant's message is judged by `waits_as_assistant_message` instead.
-    if !assistant {
-        if let Some(why) = outside_the_hold(auth_via, req) {
-            delivered_because(req, &why);
-            return None;
-        }
-    }
-    // A sensitive action is not a routine message: the person's words ride only its delivery and are not kept with a held one.
-    if super::jekt_terms::refuse_hold_of_action(req).is_some() {
-        delivered_because(req, "it asks for a sensitive action, which goes now with the person's words and is not kept for later");
+    if delivered_without_the_hold(auth_via, req, assistant) {
         return None;
     }
     let request_id = req.request_id.clone().filter(|id| !id.is_empty())?;
