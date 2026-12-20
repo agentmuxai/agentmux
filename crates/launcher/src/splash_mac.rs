@@ -669,7 +669,7 @@ impl Splash {
         // `run_until_dismissed` pumps for the process lifetime and ticks the
         // tray each iteration. Declared here, before `main` spawns the
         // supervisor thread, so the tray's `spawn` can rely on it.
-        crate::tray::macos::mark_main_pump_available();
+        agentmux_tray::macos::mark_main_pump_available();
         // Up: an "Updating to <version>" window of the upgrade that started this launcher has done its job.
         crate::updating_window::signal_new_splash();
         Splash {
@@ -925,15 +925,10 @@ unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
     send_void(pool, sel(b"drain\0"));
 }
 
-/// One tray iteration inside its own autorelease pool. The manual pump here
-/// (unlike a real `-[NSApplication run]`) establishes no per-iteration pool,
-/// and the tray's `set_tooltip`/`set_text` allocate autoreleased AppKit
-/// objects — same reason `update_stage_fields` wraps itself.
-unsafe fn tray_tick() {
-    let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
-    let pool = send(pool, sel(b"init\0"));
-    crate::tray::macos::pump_tick();
-    send_void(pool, sel(b"drain\0"));
+/// One tray iteration inside its own autorelease pool (the shared crate owns
+/// the pool and the tray tick).
+fn tray_tick() {
+    agentmux_tray::macos::tray_tick();
 }
 
 // -----------------------------------------------------------------------------
@@ -952,17 +947,9 @@ unsafe fn tray_tick() {
 /// single tile), install the reopen delegate, and declare the pump. MUST run
 /// on the main thread, BEFORE the supervisor thread is spawned.
 pub fn prepare_headless_app() {
-    unsafe {
-        let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
-        let pool = send(pool, sel(b"init\0"));
-        let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
-        // NSApplicationActivationPolicyAccessory == 1.
-        send_void_i64(app, sel(b"setActivationPolicy:\0"), 1);
-        install_reopen_handler();
-        send_void(app, sel(b"finishLaunching\0"));
-        send_void(pool, sel(b"drain\0"));
-    }
-    crate::tray::macos::mark_main_pump_available();
+    // The shared crate creates the accessory app and declares the pump; the
+    // launcher installs its reopen delegate before it finishes launching.
+    agentmux_tray::macos::prepare_accessory_app(|| unsafe { install_reopen_handler() });
     // No splash to wait for here: the app is up, so an "Updating to <version>" window can go.
     crate::updating_window::signal_new_splash();
     crate::log("headless AppKit pump prepared (menu-bar item on, splash disabled)");
@@ -971,13 +958,7 @@ pub fn prepare_headless_app() {
 /// Pump `NSApplication` on the main thread until the supervisor thread exits
 /// the process. Same cadence as `run_until_dismissed`'s post-splash loop.
 pub fn pump_forever() -> ! {
-    loop {
-        unsafe {
-            pump_app_events(0.2);
-            tray_tick();
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    agentmux_tray::macos::pump_forever()
 }
 
 /// Pump the launcher's `NSApplication` event loop for up to `seconds` on the main
@@ -990,34 +971,7 @@ pub fn pump_forever() -> ! {
 /// `nextEventMatchingMask:`, so we don't need the returned event for reopen — we
 /// still forward any returned UI event to keep the splash window responsive.
 unsafe fn pump_app_events(seconds: f64) {
-    let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
-    if app.is_null() {
-        return;
-    }
-    let until: id = {
-        let f: extern "C" fn(id, SEL, f64) -> id =
-            std::mem::transmute(objc_msgSend as *const ());
-        f(
-            class(b"NSDate\0"),
-            sel(b"dateWithTimeIntervalSinceNow:\0"),
-            seconds,
-        )
-    };
-    // NSEventMaskAny == NSUIntegerMax; dequeue: YES. Blocks until an event or
-    // `until`; the AE port is serviced during that wait.
-    let next: extern "C" fn(id, SEL, u64, id, CFStringRef, u8) -> id =
-        std::mem::transmute(objc_msgSend as *const ());
-    let evt = next(
-        app,
-        sel(b"nextEventMatchingMask:untilDate:inMode:dequeue:\0"),
-        u64::MAX,
-        until,
-        kCFRunLoopDefaultMode,
-        1,
-    );
-    if !evt.is_null() {
-        send_void_id(app, sel(b"sendEvent:\0"), evt);
-    }
+    agentmux_tray::macos::pump_app_events(seconds);
 }
 
 /// Render `window`'s content view to a PNG at `path` (offscreen — no Screen
