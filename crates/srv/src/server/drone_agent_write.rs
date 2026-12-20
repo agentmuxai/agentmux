@@ -170,19 +170,21 @@ fn check_enabled_triggers(state: &AppState, who: (&str, &str), drone: &mut Drone
         }
     }
     let origin = crate::server::job_caps::Origin { from_host: false, confirm_no_cost: false, confirm_turn_on: false };
-    for t in drone.triggers.as_mut().map(|v| v.as_mut()).into_iter().flatten() {
-        if !t.enabled || t.kind == "manual" {
-            continue;
-        }
-        let mut def = t.to_job_definition(&drone.id);
-        if def.owner.trim().is_empty() {
-            def.owner = t.created_by_uid.clone();
-        }
-        match crate::server::job_caps::apply_rules(state, &mut def, None, origin) {
-            Ok(_) => t.policy = def.policy,
-            Err((status, axum::Json(v))) => {
-                let why = v.get("error").and_then(Value::as_str).unwrap_or("the spending caps refuse this trigger");
-                return Err(format!("{}: {why}", if status.is_client_error() { "FORBIDDEN" } else { "CONFLICT" }));
+    if let Some(list) = drone.triggers.as_mut() {
+        for t in list.iter_mut() {
+            if !t.enabled || t.kind == "manual" {
+                continue;
+            }
+            let mut def = t.to_job_definition(&drone.id);
+            if def.owner.trim().is_empty() {
+                def.owner = t.created_by_uid.clone();
+            }
+            match crate::server::job_caps::apply_rules(state, &mut def, None, origin) {
+                Ok(_) => t.policy = def.policy,
+                Err((status, axum::Json(v))) => {
+                    let why = v.get("error").and_then(Value::as_str).unwrap_or("the spending caps refuse this trigger");
+                    return Err(format!("{}: {why}", if status.is_client_error() { "FORBIDDEN" } else { "CONFLICT" }));
+                }
             }
         }
     }
