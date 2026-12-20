@@ -70,6 +70,7 @@ const measure = (id) => {
   const r = ribbon.getBoundingClientRect();
   const tagBox = tags ? tags.getBoundingClientRect() : null;
   const cs = getComputedStyle(ribbon);
+  const csCard = getComputedStyle(card);
   return {
     hasText: !!textNode,
     whiteSpace: cs.whiteSpace,
@@ -84,12 +85,14 @@ const measure = (id) => {
     overTitle: tit.bottom - r.top,
     overTags: tagBox ? tagBox.bottom - r.top : 0,
     label: ribbon.getAttribute("aria-label"),
+    contentWidth: card.clientWidth - parseFloat(csCard.paddingLeft) - parseFloat(csCard.paddingRight),
   };
 };
 const result = {
   wide: measure("wide"),
   pane250: measure("pane250"),
   wrap: measure("wrap"),
+  zoom250: measure("zoom250"),
   tight: measure("tight"),
   chips: measure("chips"),
   zoomed: measure("zoomed"),
@@ -114,9 +117,10 @@ interface Box {
     overTitle: number;
     overTags: number;
     label: string | null;
+    contentWidth: number;
 }
 
-let measured: { wide: Box; pane250: Box; wrap: Box; tight: Box; chips: Box; zoomed: Box };
+let measured: { wide: Box; pane250: Box; wrap: Box; zoom250: Box; tight: Box; chips: Box; zoomed: Box };
 
 beforeAll(async () => {
     if (!BROWSER) return;
@@ -124,6 +128,7 @@ beforeAll(async () => {
         card("wide", 420, false, false),
         card("pane250", 250, true, false),
         card("wrap", 200, true, false, 2),
+        card("zoom250", 250, true, false, 2),
         card("tight", 80, true, false, 1, true),
         card("chips", 80, true, true),
     ].join("");
@@ -147,7 +152,7 @@ describe("the install ribbon on a New Agent card", () => {
 
     it("wraps inside a narrow card, clear of the caption, with the words whole", () => {
         if (!BROWSER) return;
-        for (const box of [measured.pane250, measured.wrap]) {
+        for (const box of [measured.pane250, measured.wrap, measured.zoom250]) {
             expect(box.hasText).toBe(true);
             expect(box.whiteSpace).toBe("normal");
             expect(box.overflowWrap).toBe("normal");
@@ -160,6 +165,10 @@ describe("the install ribbon on a New Agent card", () => {
             expect(box.overTitle).toBeLessThanOrEqual(1);
         }
         expect(measured.wrap.lineCount).toBeGreaterThan(1);
+        // 44px sits between the 168px pane, where the word runs past, and the 200px pane, where it fits.
+        expect(measured.zoomed.contentWidth).toBeLessThan(44);
+        expect(measured.wrap.contentWidth).toBeGreaterThanOrEqual(44);
+        expect(measured.zoom250.contentWidth).toBeGreaterThanOrEqual(44);
     });
 
     it("shows the icon alone on a card the words do not fit, inside the card", () => {

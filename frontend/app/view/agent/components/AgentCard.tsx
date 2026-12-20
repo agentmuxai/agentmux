@@ -98,11 +98,12 @@ interface AgentCardProps {
 const NARROW_CARD_PX = 300;
 
 /**
- * Below this content width the install words do not fit on a card with no chips
- * (about 114px of border box: the 200% pane at 168px). The card shows the icon
- * alone. Wider narrow cards still show the words, wrapped.
+ * Below this content width the install words do not fit.
+ * At 200% a 168px pane measures about 35px of card content and the word runs
+ * past the edge. A 200px pane measures about 51px and the words fit. The icon
+ * replaces the words only under 44px. Wider cards still wrap them.
  */
-const RIBBON_ICON_PX = 100;
+const RIBBON_ICON_PX = 44;
 
 /** What a card's parts share: its props, the tags it shows, whether it is narrow, and its element. */
 interface CardState {
@@ -197,7 +198,7 @@ export function chipSlots(narrow: boolean): number {
     return narrow ? 2 : 3;
 }
 
-/** The install ribbon is the icon alone when the card's content is under 100px. */
+/** The install ribbon is the icon alone when the card's content is under 44px. */
 export function installRibbonIsIcon(contentWidth: number): boolean {
     return contentWidth < RIBBON_ICON_PX;
 }

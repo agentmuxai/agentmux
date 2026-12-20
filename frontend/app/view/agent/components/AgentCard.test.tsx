@@ -426,8 +426,9 @@ describe("AgentCard tags", () => {
     });
 
     it("shows the install icon alone below the width the words fit, and the words again above it", () => {
-        expect(installRibbonIsIcon(88)).toBe(true);
-        expect(installRibbonIsIcon(100)).toBe(false);
+        expect(installRibbonIsIcon(35)).toBe(true);
+        expect(installRibbonIsIcon(44)).toBe(false);
+        expect(installRibbonIsIcon(51)).toBe(false);
         let fire: ((width: number) => void) | undefined;
         vi.stubGlobal(
             "ResizeObserver",
@@ -449,13 +450,13 @@ describe("AgentCard tags", () => {
             expect(container.querySelector(".agent-card--narrow")).not.toBeNull();
             expect(container.querySelector(".agent-card--ribbon-icon")).toBeNull();
             expect(screen.getByText("Click to install")).toBeTruthy();
-            fire!(88);
+            fire!(35);
             expect(container.querySelector(".agent-card--ribbon-icon")).not.toBeNull();
             expect(screen.queryByText("Click to install")).toBeNull();
             expect(ribbon().getAttribute("aria-label")).toBe("Click to install");
             expect(ribbon().getAttribute("title")).toBe("Click to install");
             expect(ribbon().querySelector("i")).not.toBeNull();
-            fire!(120);
+            fire!(51);
             expect(container.querySelector(".agent-card--ribbon-icon")).toBeNull();
             expect(screen.getByText("Click to install")).toBeTruthy();
             expect(ribbon().hasAttribute("aria-label")).toBe(false);
