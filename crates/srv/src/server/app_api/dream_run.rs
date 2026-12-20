@@ -28,6 +28,7 @@ use crate::backend::memory::dream_schedule::{hold, pick, verdict, Candidate, Sig
 use crate::backend::move_in::dream as move_in_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
+use crate::backend::storage::store::Store;
 use crate::server::model_oneshot::{ask_once, family_of, Answer, OneShot};
 
 pub(crate) const SETTING_ENABLED: &str = "dreams:enabled";
@@ -501,38 +502,77 @@ where
         routing,
         global_titles: &global_titles,
     };
+    let extra = state.config_watcher.get_settings().extra;
+    let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let agent = dream.agent_id.clone();
-    let checker = second.map(|s| Checker {
-        proposer_family: s.proposer_family,
-        checker_family: s.checker_family,
-        model: s.model,
-        // A memory the person put back on review first still gets both checks, and then waits for them.
-        autonomous: s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id),
-        call: move |prompt: String| (s.call)(agent, prompt),
+    let has_checker = second.is_some();
+    let checker = second.map(|s| {
+        let (store, dream_id, runner) = (state.id_store.clone(), dream.id.clone(), super::dream_run_record::checker(&extra, &s.model));
+        Checker {
+            proposer_family: s.proposer_family,
+            checker_family: s.checker_family,
+            model: s.model,
+            // A memory the person put back on review first still gets both checks, and then waits for them.
+            autonomous: s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id),
+            call: move |prompt: String| {
+                let asked = (s.call)(agent, prompt);
+                async move {
+                    let started = agentmux_common::time::now_ms();
+                    let result = asked.await;
+                    super::dream_run_record::record(&store, &dream_id, 1, &runner, started, agentmux_common::time::now_ms(), &result);
+                    result
+                }
+            },
+        }
     });
+    let (store, dream_id) = (state.id_store.clone(), dream.id.clone());
     let end = run_with(
         &state.id_store,
         &pass,
         now_ms,
-        move |prompt| async move {
-            if let Some(reason) = unusable {
-                return Err(CallFailed { reason, spent: None, skip: true });
-            }
-            call(route, prompt).await
-        },
+        move |prompt| async move { call_proposer((&store, &dream_id, &proposer_runner), unusable, call, route, prompt).await },
         checker,
     )
     .await?;
-    if let End::Checked { .. } = &end {
-        // The pass passed both checks and no person approves it: apply the approved operations now.
-        match super::dream_exec::dream_apply_checked_impl(state, &dream.id, agentmux_common::time::now_ms()) {
-            Ok(super::dream_exec::Ran::Done { steps }) => tracing::info!(dream = %dream.id, steps, "dream pass: applied"),
-            Ok(super::dream_exec::Ran::Stale(files)) => tracing::info!(dream = %dream.id, ?files, "dream pass: refused, files changed"),
-            Err(e) => tracing::warn!(dream = %dream.id, "dream pass: the apply did not finish: {e}"),
-        }
+    if has_checker {
+        super::dream_run_record::set_checker_verdict(&state.id_store, &dream.id);
     }
+    apply_if_checked(state, &dream.id, &end);
     Ok(end)
+}
+
+/// A pass that passed both checks, with no person to approve it, is applied now.
+fn apply_if_checked(state: &AppState, dream_id: &str, end: &End) {
+    if !matches!(end, End::Checked { .. }) {
+        return;
+    }
+    match super::dream_exec::dream_apply_checked_impl(state, dream_id, agentmux_common::time::now_ms()) {
+        Ok(super::dream_exec::Ran::Done { steps }) => tracing::info!(dream = %dream_id, steps, "dream pass: applied"),
+        Ok(super::dream_exec::Ran::Stale(files)) => tracing::info!(dream = %dream_id, ?files, "dream pass: refused, files changed"),
+        Err(e) => tracing::warn!(dream = %dream_id, "dream pass: the apply did not finish: {e}"),
+    }
+}
+
+/// The proposer's call, with its attempt kept on record whether it ran, was skipped or failed.
+async fn call_proposer<C, Fut>(
+    (store, dream_id, runner): (&Store, &str, &super::dream_run_record::Runner),
+    unusable: Option<String>,
+    call: C,
+    route: Call,
+    prompt: String,
+) -> Result<ModelAnswer, CallFailed>
+where
+    C: FnOnce(Call, String) -> Fut,
+    Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
+{
+    let started = agentmux_common::time::now_ms();
+    let result = match unusable {
+        Some(reason) => Err(CallFailed { reason, spent: None, skip: true }),
+        None => call(route, prompt).await,
+    };
+    super::dream_run_record::record(store, dream_id, 1, runner, started, agentmux_common::time::now_ms(), &result);
+    result
 }
 
 /// Serializes the Move in background runner: a click queues passes and this drains them one at a time in order.
