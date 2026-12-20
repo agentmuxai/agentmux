@@ -157,18 +157,20 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
 }
 
 #[tokio::test]
-async fn a_drone_a_job_that_is_on_runs_or_that_is_running_is_not_deleted() {
+async fn a_drone_with_a_run_going_is_not_deleted_and_its_triggers_go_with_it() {
     let mut state = crate::server::tests::test_state();
     crate::server::cron::use_test_store_for_jobs(&mut state);
     let held = call(&state, "create", json!({ "name": "Has a job", "graph": plain("a") })).await.unwrap();
     let running = call(&state, "create", json!({ "name": "Is running", "graph": plain("b") })).await.unwrap();
     let free = call(&state, "create", json!({ "name": "Free", "graph": plain("c") })).await.unwrap();
 
+    // A trigger row on a drone does not block deleting it: triggers go with their drone.
     let mut job = crate::backend::cron::test_job("jw-1", "nightly", "t", "uid-t", "uid-c");
     job.action = json!({ "kind": "drone", "drone_id": held["drone_id"] });
     state.mstore.cron_create(&job).unwrap();
-    let err = call(&state, "delete", json!({ "drone_id": held["drone_id"], "expected_revision": held["revision"] })).await.unwrap_err();
-    assert!(err.starts_with("CONFLICT") && err.contains("job that is on") && err.contains("jw-1"), "{err}");
+    let gone = call(&state, "delete", json!({ "drone_id": held["drone_id"], "expected_revision": held["revision"] })).await.unwrap();
+    assert_eq!(gone["deleted"], true);
+    assert!(state.mstore.cron_get("jw-1").unwrap().is_none(), "the trigger row goes too");
 
     insert_run_placeholder(&state, "run-1", running["drone_id"].as_str().unwrap(), 1).unwrap();
     let err = call(&state, "delete", json!({ "drone_id": running["drone_id"], "expected_revision": running["revision"] })).await.unwrap_err();

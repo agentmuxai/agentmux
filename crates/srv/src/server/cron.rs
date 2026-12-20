@@ -122,6 +122,9 @@ pub struct CronJobView {
     pub over_cap: Option<String>,
     /// The whole job definition (§5.1).
     pub definition: JobDefinition,
+    /// The drone whose trigger this row is ("" for a row with no drone, e.g. a missing-drone history row).
+    pub drone_id: String,
+    pub drone_name: String,
 }
 
 fn to_view(job: &CronJob) -> CronJobView {
@@ -155,6 +158,8 @@ fn to_view(job: &CronJob) -> CronJobView {
         last_miss_reason: job.last_miss_reason.clone(),
         over_cap: None,
         definition,
+        drone_id: String::new(),
+        drone_name: String::new(),
     }
 }
 
@@ -300,7 +305,7 @@ fn audit_job_action(state: &AppState, caller: Option<&Caller>, job: &CronJob, ac
 /// What a container agent is told for a job whose runs start things on the
 /// host (§7): the only jobs it can't have, as it can't start or run anything
 /// there. It says why and what to do instead.
-const CONTAINER_HOST_JOB: &str = "a container agent can't schedule a job that starts workers or runs a Drone, because its runs start things on the host: schedule a message or task job instead, or ask your leader to create this one";
+const CONTAINER_HOST_JOB: &str = "a container agent can't schedule a trigger that starts workers or runs a Drone, because its runs start things on the host: schedule a one-step prompt or task drone instead, or ask your leader to create this one";
 
 fn forbidden(why: impl Into<String>) -> Answer {
     (StatusCode::FORBIDDEN, Json(json!({"error": why.into()})))
@@ -532,6 +537,7 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
 
     // The trigger is the drone's own: attach it to the drone it runs, or turn a prompt/task/spawn job into a one-step
     // drone with its trigger. The scheduler is registered from the synced trigger.
+    let mut linked_drone: Option<String> = None;
     match &def.action {
         Action::Drone { drone_id, .. } => {
             let drone_exists = state.id_store.drone_get(drone_id).ok().flatten().is_some();
@@ -543,18 +549,38 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
             } else if job.enabled {
                 state.cron_scheduler.schedule_job(&job);
             }
+            linked_drone = Some(drone_id.clone());
         }
         _ => {
-            // Prompt, task and spawn jobs stay on the old action path until the MuxAPI/one-step-drones PR turns them into
-            // drones; the migration already converted the stored ones.
-            if job.enabled {
-                state.cron_scheduler.schedule_job(&job);
+            // Everything that runs by itself is a drone (SPEC_DRONES_OWN_TRIGGERS_RUNS §3.3): a prompt, task or spawn
+            // job becomes a one-step drone with its trigger (trigger id = this job id).
+            let saved_by = if job.created_by_uid.is_empty() {
+                if job.created_by.trim().is_empty() { "operator".to_string() } else { job.created_by.clone() }
+            } else {
+                format!("agent:{}", job.created_by)
+            };
+            match super::drone_triggers::make_one_step_from_job(state, &job, &saved_by) {
+                Ok(id) => linked_drone = Some(id),
+                Err(e) => {
+                    let _ = store.cron_delete(&job.id);
+                    return bad_request(e);
+                }
+            }
+            if let Ok(Some(updated)) = store.cron_get(&job.id) {
+                job = updated;
             }
         }
     }
     publish_cron_changed(state);
 
-    (StatusCode::CREATED, Json(json!({"job": to_view(&job), "notes": notes})))
+    let mut body = json!({"job": to_view(&job), "notes": notes});
+    if let Some(id) = linked_drone {
+        let name = state.id_store.drone_get(&id).ok().flatten().map(|d| d.name).unwrap_or_default();
+        body["drone_id"] = json!(id);
+        body["drone_name"] = json!(name);
+    }
+    body["trigger_id"] = json!(job.id);
+    (StatusCode::CREATED, Json(body))
 }
 
 pub(super) async fn handle_cron_list(
@@ -567,11 +593,22 @@ pub(super) async fn handle_cron_list(
     match store.cron_list() {
         Ok(jobs) => {
             let ledger = state.cron_scheduler.runs().cloned();
+            let drones: std::collections::HashMap<String, String> = state
+                .id_store
+                .drone_list()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| (d.id.clone(), d.name.clone()))
+                .collect();
             let (views, paused_all) = tokio::task::spawn_blocking(move || {
                 let views = jobs
                     .iter()
                     .map(|job| {
                         let mut view = to_view(job);
+                        if let Some(drone_id) = job.action.get("drone_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                            view.drone_id = drone_id.to_string();
+                            view.drone_name = drones.get(drone_id).cloned().unwrap_or_default();
+                        }
                         view.last_run = ledger.as_ref().and_then(|l| l.store().job_run_last(&job.id).ok().flatten());
                         view.over_cap = ledger.as_ref().and_then(|l| l.over_cap_today(job)).map(str::to_string);
                         view
@@ -664,11 +701,45 @@ pub(super) async fn handle_cron_runs(
         Err(e) => return e,
     };
     let limit = q.limit.unwrap_or(20).clamp(1, RUNS_MAX);
-    match tokio::task::spawn_blocking(move || ledger.store().job_runs_for_job(&id, limit, q.before)).await {
+    // A one-step drone's history is its trigger's runs plus its own by-hand/agent runs (ledger job_id = drone id).
+    let one_step_drone = crate::server::cron::jobs_store(&state)
+        .and_then(|store| store.cron_get(&id).ok().flatten())
+        .and_then(|row| row.action.get("drone_id").and_then(Value::as_str).map(str::to_string))
+        .filter(|drone_id| {
+            state
+                .id_store
+                .drone_get(drone_id)
+                .ok()
+                .flatten()
+                .is_some_and(|d| d.triggers().len() == 1 && d.triggers()[0].id == id)
+        });
+    match tokio::task::spawn_blocking(move || {
+        let mut runs = ledger.store().job_runs_for_job(&id, limit, q.before).map_err(|e| e.to_string())?;
+        if let Some(drone_id) = one_step_drone {
+            let more = ledger.store().job_runs_for_job(&drone_id, limit, q.before).unwrap_or_default();
+            runs.extend(more.into_iter().filter(|r| r.job_source == jobs::SOURCE_DRONE));
+            runs.sort_by(|a, b| b.started_at_ms.cmp(&a.started_at_ms));
+            runs.truncate(limit as usize);
+        }
+        Ok::<_, String>(runs)
+    })
+    .await
+    {
         Ok(Ok(runs)) => (StatusCode::OK, Json(json!({"runs": runs}))),
         Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
     }
+}
+
+/// Old job id -> (trigger id, drone id) from the migration alias table.
+fn alias_of(state: &AppState, old_id: &str) -> Option<(String, String)> {
+    let conn = state.id_store.conn().lock().unwrap();
+    conn.query_row(
+        "SELECT trigger_id, drone_id FROM db_drone_trigger_aliases WHERE old_job_id = ?1",
+        rusqlite::params![old_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    )
+    .ok()
 }
 
 pub(super) async fn handle_cron_run_now(
@@ -680,15 +751,35 @@ pub(super) async fn handle_cron_run_now(
         Ok(store) => store,
         Err(e) => return e,
     };
+    let mut id = id;
     let job = match store.cron_get(&id) {
         Ok(Some(job)) => job,
-        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))),
+        Ok(None) => match alias_of(&state, &id) {
+            Some((trigger_id, drone_id)) if !trigger_id.is_empty() => {
+                id = trigger_id;
+                match store.cron_get(&id) {
+                    Ok(Some(job)) => job,
+                    _ => return (StatusCode::NOT_FOUND, Json(json!({"error": "trigger not found"}))),
+                }
+            }
+            Some((_, drone_id)) if !drone_id.is_empty() => {
+                // A manual job folded into its drone's By hand: Run now runs the drone by hand.
+                let triggered_by = caller.as_deref().and_then(Caller::uid).map(str::to_string);
+                let input = json!({ "kind": "manual", "run_id": uuid::Uuid::new_v4().to_string(), "fired_at_ms": agentmux_common::time::now_ms() });
+                let cmd = crate::server::drone_handlers::RunDroneReq { drone_id, input: Some(input) };
+                return match crate::server::drone_handlers::start_drone_run_as(&state, cmd, triggered_by.as_deref()).await {
+                    Ok(resp) => (StatusCode::OK, Json(json!({ "run_id": resp.run_id, "outcome": "delivered" }))),
+                    Err(e) => (StatusCode::CONFLICT, Json(json!({ "error": e }))),
+                };
+            }
+            _ => return (StatusCode::NOT_FOUND, Json(json!({"error": "trigger not found"}))),
+        },
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
     };
     if !may_act_on(&state, caller.as_deref(), &job) {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({"error": "only the agent that created this job, or the operator, can run it now"})),
+            Json(json!({"error": "only the agent that created this trigger, or the operator, can run it now"})),
         );
     }
     if starts_on_the_host(&job.action_kind) && matches!(who(&state, caller.as_deref()), Who::Agent { container: true, .. }) {
@@ -731,7 +822,7 @@ pub(crate) async fn handle_host_jobs(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     if !super::ui_handlers::from_host(&state, &headers).await {
-        return forbidden("only the AgentMux host can create, change or run a job that starts workers, or raise a spending cap").into_response();
+        return forbidden("only the AgentMux host can create, change or run a trigger that starts workers, or raise a spending cap").into_response();
     }
     let origin = Origin {
         from_host: true,
@@ -752,7 +843,7 @@ pub(crate) async fn handle_host_jobs(
             };
             match store.cron_get(id) {
                 Ok(Some(job)) => run_job_now(&state, &job, jobs::BY_OPERATOR).await.into_response(),
-                Ok(None) => (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))).into_response(),
+                Ok(None) => (StatusCode::NOT_FOUND, Json(json!({"error": "trigger not found"}))).into_response(),
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
             }
         }
@@ -894,7 +985,7 @@ fn job_for_change(
     match store.cron_get(id) {
         Ok(Some(job)) if may_change_job(caller, &job) || super::cron_authority::may_change(state, caller, &job) => Ok((store, job)),
         Ok(Some(_)) => Err(forbidden(super::cron_authority::REFUSED)),
-        Ok(None) => Err((StatusCode::NOT_FOUND, Json(json!({"error": "job not found"})))),
+        Ok(None) => Err((StatusCode::NOT_FOUND, Json(json!({"error": "trigger not found"})))),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})))),
     }
 }
@@ -963,7 +1054,7 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
     }
     let Some(fields) = body.as_object() else { return bad_request("an edit is a JSON object of job fields") };
     if job.action_kind == "spawn" && !origin.from_host {
-        return forbidden("a spawn job can be paused, resumed or deleted here; to change it, delete it and create it again from the Jobs tab");
+        return forbidden("a spawn trigger can be paused, resumed or deleted here; to change it, delete it and create it again from the drone's When to run editor");
     }
     if !may_edit_job(caller, &job) {
         return forbidden("an agent can edit only a job it created or owns");
@@ -1028,7 +1119,7 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
     }
     match store.cron_update_definition(&edited) {
         Ok(true) => {}
-        Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))),
+        Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({"error": "trigger not found"}))),
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
     }
     if edited.action_kind == crate::backend::jobs::definition::action_kind::DRONE {
