@@ -259,6 +259,7 @@ pub enum Action {
 /// Where a drone job runs when it is not here: a LAN peer by name (`host`), or the first peer, by name, with an operating
 /// system (`label`: `os:<windows|macos|linux>`; fleet tags are not there yet). Exactly one of the two.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "TriggerRunOn")]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct RunOn {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -303,6 +304,7 @@ impl Action {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(rename = "TriggerOverlap")]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub enum Overlap {
     #[default]
@@ -313,6 +315,7 @@ pub enum Overlap {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(rename = "TriggerCatchUp")]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub enum CatchUp {
     #[default]
@@ -334,6 +337,7 @@ impl CatchUp {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "TriggerPolicy")]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct Policy {
     #[serde(default)]
@@ -383,6 +387,7 @@ impl Default for Policy {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "TriggerCaps")]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct Caps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -394,6 +399,7 @@ pub struct Caps {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "TriggerTemplateRef")]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct TemplateRef {
     pub id: String,
@@ -404,6 +410,7 @@ pub struct TemplateRef {
 
 /// A secret the job's runs use, by Vault entry: never a value (§7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "TriggerSecretRef")]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SecretRef {
     pub name: String,

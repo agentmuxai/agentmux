@@ -98,6 +98,7 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
 
 /// The one-step drone of a job that did not run a drone: its first action that is message, task or spawn. The job's row
 /// stays as the scheduler row of the new trigger (the trigger id is the old job id), now pointing at the new drone.
+#[allow(dead_code)]
 pub(crate) fn make_one_step_from_job(state: &AppState, job: &CronJob, saved_by: &str) -> Result<String, String> {
     let graph = one_step_graph(job);
     let now = now_ms();

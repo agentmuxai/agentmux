@@ -544,14 +544,10 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
             }
         }
         _ => {
-            let saved_by = if job.created_by_uid.is_empty() {
-                job.created_by.clone()
-            } else {
-                format!("agent:{}", job.created_by)
-            };
-            if let Err(e) = super::drone_triggers::make_one_step_from_job(state, &job, &saved_by) {
-                let _ = store.cron_delete(&job.id);
-                return bad_request(e);
+            // Prompt, task and spawn jobs stay on the old action path until the MuxAPI/one-step-drones PR turns them into
+            // drones; the migration already converted the stored ones.
+            if job.enabled {
+                state.cron_scheduler.schedule_job(&job);
             }
         }
     }

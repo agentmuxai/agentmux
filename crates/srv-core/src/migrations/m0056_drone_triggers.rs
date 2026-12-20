@@ -239,7 +239,7 @@ fn migrate(shared: &std::path::Path, _channel_store: Option<&std::path::Path>) -
                     if job.action_kind != "drone" || job.action.get("drone_id").and_then(Value::as_str) != Some(drone_id.as_str()) {
                         let mut updated = job.clone();
                         updated.action_kind = "drone".to_string();
-                        updated.action = json!({ "kind": "drone", "drone_id": drone_id, "run_on": trigger.run_on });
+                        updated.action = json!({ "kind": "drone", "drone_id": drone_id, "run_on": trigger.run_on.clone() });
                         store.cron_update_definition(&updated).map_err(|e| format!("drone_triggers: update row: {e}"))?;
                     }
                     alias(&store.conn().lock().unwrap(), &job.id, &trigger.id, &drone_id, now_ms)?;
