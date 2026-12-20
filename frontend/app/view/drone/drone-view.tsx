@@ -616,7 +616,13 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
         m.requestAutoLayout(wrapWidth, { width: TILE_W, height: TILE_H });
     });
     createEffect(() => {
-        if (!fitForStructureKey || !m.derivedPositionsAtom() || m.layoutModeAtom() !== "auto") return;
+        // Read both signals before any guard: short-circuiting past them leaves this effect
+        // subscribed to nothing (plain variables are not tracked) and it never runs again —
+        // which is why Manual -> Auto switches in an already-mounted canvas did not fit,
+        // while opening in Auto (where the layout effect set the flag first) did.
+        const derived = m.derivedPositionsAtom();
+        const mode = m.layoutModeAtom();
+        if (!fitForStructureKey || !derived || mode !== "auto") return;
         const graph = m.draftAtom().graph;
         const currentKey = `${graph.nodes.map((n) => n.id).join(",")}|${graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",")}`;
         if (currentKey !== fitForStructureKey) return;
