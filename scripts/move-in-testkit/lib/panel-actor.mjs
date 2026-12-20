@@ -298,7 +298,7 @@ export class PanelActor {
             } catch (error) {
                 second = { ok: false, error: error.message };
             }
-            const noop = Boolean(second && (second.body?.undone === false || second.status === 200));
+            const noop = Boolean(second && second.body?.undone === false);
             this.result.undo = {
                 first,
                 second,

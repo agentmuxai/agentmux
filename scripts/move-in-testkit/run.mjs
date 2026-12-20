@@ -624,7 +624,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
             // best-effort cleanup
         }
         try {
-            if (!options.keepProfile && staged) {
+            if (!options.keepProfile && (staged || fs.existsSync(path.join(outDir, "recorded.json")))) {
                 (deps.resetProfile ?? resetProfile)({
                     runDir: outDir,
                     expect: [dataDir],

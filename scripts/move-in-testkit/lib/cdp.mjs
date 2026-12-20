@@ -238,7 +238,8 @@ export class CdpClient {
                 return { isText, selected };
             })()`);
             if (!selection.isText || !selection.selected) {
-                await this.keyCombo(platform === "darwin" ? "meta+a" : "ctrl+a");
+                const isMac = platform === "darwin" || platform === "macos";
+                await this.keyCombo(isMac ? "meta+a" : "ctrl+a");
             }
         }
         await this.insertText(text);

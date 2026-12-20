@@ -406,11 +406,6 @@ function InventoryPanel(props: {
     return (
         <section class="move-in-panel" aria-labelledby="move-in-inventory-title" data-testid="move-in-inventory">
             <h2 id="move-in-inventory-title">{t("moveIn.inventory")}</h2>
-            <Show when={props.inventory.problems.length > 0}>
-                <p class="move-in-muted" data-testid="move-in-inventory-problems">
-                    {t("moveIn.problems", { count: String(props.inventory.problems.length) })}
-                </p>
-            </Show>
             <p class="move-in-total">
                 {t("moveIn.total", {
                     sessions: String(summary().sessions),

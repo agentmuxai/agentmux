@@ -118,7 +118,7 @@ export function ConsentPanel(props: {
 export function ProblemsList(props: { problems: Problem[] }): JSX.Element {
     return (
         <Show when={props.problems.length > 0}>
-            <details class="move-in-problems">
+            <details class="move-in-problems" data-testid="move-in-inventory-problems">
                 <summary>{t("moveIn.problems", { count: String(props.problems.length) })}</summary>
                 <ul>
                     <For each={props.problems.slice(0, 200)}>

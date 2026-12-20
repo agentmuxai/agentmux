@@ -15,6 +15,7 @@ import { compareChecksums, findUnexpectedFiles, hashEntries } from "./lib/checks
 import { launchEnv, launchPlan, resolveBuild } from "./lib/adapters.mjs";
 import { readPlanState, snapshotPlanState, readHostSecrets, planDirOf } from "./lib/plan-state.mjs";
 import { PanelActor, probeTextFor } from "./lib/panel-actor.mjs";
+import { PanelUi } from "./lib/panel-ui.mjs";
 import { loadPersonaPolicy } from "./lib/persona.mjs";
 import { agentmuxDataDir, preflightFreshProfile, resetProfile, stageFixture } from "./lib/profile.mjs";
 import { buildRunReport, renderRunReport, writeRunReport, sanitizeText } from "./lib/report.mjs";
@@ -198,6 +199,20 @@ describe("move-in-testkit checksums, staging, reset and plan state", () => {
         const cmp = compareChecksums(before, changed, process.platform === "win32" ? "win32" : process.platform);
         expect(cmp.same).toBe(false);
         expect(cmp.changed).toHaveLength(1);
+        // A deleted source file is reported as missing, not thrown as a run setup error.
+        const missingTarget = path.join(home, "deleted-by-app.txt");
+        fs.writeFileSync(missingTarget, "source");
+        const withDeleted = [...before, { targetPath: missingTarget }];
+        const hashedDeleted = hashEntries(withDeleted, process.platform === "win32" ? "win32" : process.platform);
+        fs.rmSync(missingTarget);
+        const missingCmp = compareChecksums(
+            withDeleted,
+            hashEntries(withDeleted, process.platform === "win32" ? "win32" : process.platform),
+            process.platform === "win32" ? "win32" : process.platform
+        );
+        expect(missingCmp.same).toBe(false);
+        expect(missingCmp.missing.some((m) => m.path === missingTarget)).toBe(true);
+        expect(hashedDeleted.length).toBe(withDeleted.length);
         const lastTarget = before[0].targetPath;
         fs.writeFileSync(`${lastTarget}-wal`, "sidecar");
         const extra = findUnexpectedFiles(before, process.platform === "win32" ? "win32" : process.platform);
@@ -439,6 +454,18 @@ describe("move-in-testkit panel actor decision sheet", () => {
         expect(result.beats["memory-allow"].status).toBe("not_applicable");
     });
 
+    it("normalises macOS platform names for panel shortcuts and only treats a real undone:false as a second-undo no-op", async () => {
+        expect(new PanelUi({}, { platform: "macos" }).platform).toBe("darwin");
+        expect(new PanelUi({}, { platform: "windows" }).platform).toBe("win32");
+        const policy = loadPersonaPolicy("riley", "default");
+        const ui = makeFakeUi(policy);
+        ui.secondUndo = async () => ({ status: 200, ok: true, body: { ok: true, undone: true } });
+        const actor = new PanelActor({ ui, policy, extraFolders: [], getPlanId: () => "p1" });
+        const result = await actor.run();
+        expect(result.undo.secondNoop).toBe(false);
+        expect(result.undo.note).toMatch(/not a clean no-op/);
+    });
+
     it("plays Alex's skip/model-off/no-ongoing decisions and the decline-memory variant does not start passes", async () => {
         for (const [persona, variant] of [
             ["alex", "default"],
@@ -659,6 +686,46 @@ describe("move-in-testkit runner lifecycle", () => {
         expect(result.report.outcome).toBe("setup_error");
         expect(fs.existsSync(agentmuxDataDir(home))).toBe(false);
         expect(fs.readdirSync(home)).toEqual([]);
+        expect(fs.existsSync(path.join(out, "report.json"))).toBe(true);
+    });
+
+    it("resets a partly staged fixture when recorded.json exists even if staging threw before returning", async () => {
+        const { root, home, appdata, out } = await makeProfile();
+        const dataDir = agentmuxDataDir(home);
+        const { deps } = fakeDeps({
+            stageFixture: ({ runDir }) => {
+                fs.mkdirSync(path.join(dataDir, "partial"), { recursive: true });
+                fs.writeFileSync(path.join(dataDir, "partial", "leftover"), "partial");
+                fs.writeFileSync(
+                    path.join(runDir, "recorded.json"),
+                    JSON.stringify({
+                        version: 1,
+                        home,
+                        appdata,
+                        createdPaths: [],
+                        dataDirCreatedByApp: dataDir,
+                    })
+                );
+                throw Object.assign(new Error("disk full while staging"), { name: "SetupError", exitCode: 2 });
+            },
+        });
+        const result = await runTest(
+            {
+                platform: HOST_PLATFORM,
+                persona: "riley",
+                variant: "default",
+                actor: "panel",
+                build: path.join(root, "fake-build"),
+                out,
+                home,
+                appdata,
+                seed: 5,
+            },
+            deps
+        );
+        expect(result.exitCode).toBe(2);
+        expect(result.report.outcome).toBe("setup_error");
+        expect(fs.existsSync(dataDir)).toBe(false);
         expect(fs.existsSync(path.join(out, "report.json"))).toBe(true);
     });
 });

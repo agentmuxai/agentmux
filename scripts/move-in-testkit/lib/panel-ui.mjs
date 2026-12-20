@@ -34,7 +34,8 @@ export const SELECTORS = {
 export class PanelUi {
     constructor(driver, { platform = process.platform } = {}) {
         this.driver = driver;
-        this.platform = platform;
+        // Accept either the runner's names (windows/macos/linux) or Node's process.platform values.
+        this.platform = platform === "macos" ? "darwin" : platform === "windows" ? "win32" : platform;
         this.screenshots = {};
     }
 

@@ -43,17 +43,24 @@ export function pathKey(p, platform = process.platform) {
  * Each entry needs `targetPath` (or `path`); root/relPath are preserved for reports.
  */
 export function hashEntries(entries, platform = process.platform) {
-    return entries.map((entry) => {
+    const out = [];
+    for (const entry of entries) {
         const targetPath = entry.targetPath ?? entry.path;
-        const stat = fs.statSync(targetPath);
-        return {
-            ...(entry.root !== undefined ? { root: entry.root } : {}),
-            ...(entry.relPath !== undefined ? { relPath: entry.relPath } : {}),
-            targetPath,
-            bytes: stat.size,
-            sha256: sha256File(targetPath),
-        };
-    });
+        try {
+            const stat = fs.statSync(targetPath);
+            out.push({
+                ...(entry.root !== undefined ? { root: entry.root } : {}),
+                ...(entry.relPath !== undefined ? { relPath: entry.relPath } : {}),
+                targetPath,
+                bytes: stat.size,
+                sha256: sha256File(targetPath),
+            });
+        } catch {
+            // A file the app deleted or moved is omitted so compareChecksums reports it in `missing` instead
+            // of turning the originals-touched finding into a run_failed setup error.
+        }
+    }
+    return out;
 }
 
 /**
