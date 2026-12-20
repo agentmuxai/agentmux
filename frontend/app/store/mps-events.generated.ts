@@ -191,6 +191,7 @@ export type MuxEventPayloads = {
   "container-status": ContainerStatus;
   controllerstatus: BlockControllerRuntimeStatus;
   cron_changed: null;
+  "debug:attach:changed": null;
   "deeplink:open": DeepLinkOpenEvent;
   "dispatch:activity": DispatchActivityEvent;
   "dispatch:updated": DispatchUpdatedEvent;
@@ -351,6 +352,7 @@ export const TYPED_MUX_EVENTS = [
   "container-status",
   "controllerstatus",
   "cron_changed",
+  "debug:attach:changed",
   "deeplink:open",
   "dispatch:activity",
   "dispatch:updated",
@@ -459,6 +461,7 @@ const NO_PAYLOAD_MUX_EVENTS: ReadonlySet<string> = new Set([
   "browsergrants:changed",
   "browserprofiles:changed",
   "cron_changed",
+  "debug:attach:changed",
   "dreams:changed",
   "drones:changed",
   "history:sessions:changed",

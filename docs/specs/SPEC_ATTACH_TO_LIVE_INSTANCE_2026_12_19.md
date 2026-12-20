@@ -1,6 +1,6 @@
 # Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux
 
-**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740 and its follow-ups (all windows, per-command counters, the off switch, srv state sizes); profile (1b) is built; the typed chip event and the probe window (1c) remain.
+**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740 and its follow-ups (all windows, per-command counters, the off switch, srv state sizes); profile (1b) is built; the probe window (1c) remains, with the profile's regression stop; the chip is told by the typed event `debug:attach:changed`.
 **Date:** 2026-12-19. Repository: agentmux. Owner: the performance seat.
 **Related:** `SPEC_CEF_CDP_IN_PROCESS_AND_DEBUG_PORT_OPT_IN_2026_09_25.md` (the in-process CDP transport this builds on),
 `SPEC_AGENT_UI_AUTOMATION_CLICK_SCREENSHOT_2026_08_18.md` (pane scoping), `SPEC_PERFORMANCE_INSTRUMENTATION_AND_OPTIMIZATION.md`,
@@ -271,10 +271,10 @@ What PR #10740 ships, and where it differs from the sections above:
   in progress and the last whole one as numbers. A test plants markers in text, ids, titles, attributes and URLs and fails on any
   field outside an allow-list.
 - **Windows.** Observe reads every window of AgentMux's own (top-level windows and floaters, at most 8, never an approval window or a browser pane) and answers `windows: [{ window, own_pane_here, snapshot | error }]`, a window named by its place in the list; `windows: "own"` reads only the one that holds the agent's pane. The `page` group says which window is visible and focused.
-- **Chip.** `agentmux:debug-attach` in the status bar: who, the minutes left, one click to Stop. Each window reads the state every
-  4 seconds while it is in view (a typed event would need generated bindings; it is the follow-up that removes the poll).
-- **Not in this slice.** The page's store collections (10.4), the probe window, and the typed event that
-  replaces the chip's poll. (Per-command counters: 10.2. The switch in Settings: `debug:attach:enabled` and `debug:attach:blocked`, which
+- **Chip.** `agentmux:debug-attach` in the status bar: who, the minutes left, one click to Stop. Each window reads the state when srv
+  sends the typed event `debug:attach:changed` (no payload; sent when an attach begins or ends, from the one place each is audited),
+  and once a minute while in view so a missed event is put right.
+- **Not in this slice.** The page's store collections (10.4) and the probe window. (Per-command counters: 10.2. The switch in Settings: `debug:attach:enabled` and `debug:attach:blocked`, which
   refuse and end attaches. The profile: 10.3.)
 
 ## 10.2 Per-command counters as built
