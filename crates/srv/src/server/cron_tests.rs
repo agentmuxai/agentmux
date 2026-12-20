@@ -669,22 +669,41 @@ async fn an_agent_creates_its_own_task_job_and_the_task_goes_on_the_board() {
     }));
     let (status, v) = send(&state, Method::POST, Some(&owner), "/agentmux/jobs", Some(task)).await;
     assert_eq!(status, StatusCode::CREATED, "{v}");
-    let id = v["job"]["id"].as_str().unwrap().to_string();
+    let id = v["trigger_id"].as_str().unwrap().to_string();
     state.cron_scheduler.cancel_job(&id);
-    assert_eq!(v["job"]["action_kind"], "task");
+    assert_eq!(v["job"]["action_kind"], "drone", "a task is a one-step drone now");
+    let drone_id = v["drone_id"].as_str().unwrap();
+    let drone = state.id_store.drone_get(drone_id).unwrap().unwrap();
+    let step = drone.graph.nodes.iter().find(|n| n.id == "act").expect("the Task step");
+    assert_eq!(step.data["kind"], "task");
+    assert_eq!((step.data["title"].as_str(), step.data["target"].as_str()), (Some("Review the docs"), Some("uid-jobs-other")));
 
     crate::server::job_actions::install(&state);
     let (status, v) = send(&state, Method::POST, Some(&owner), &format!("/agentmux/jobs/{id}/run"), Some(json!({}))).await;
     assert_eq!(status, StatusCode::OK, "{v}");
     assert_eq!(v["outcome"], "delivered", "{v}");
-    let run = state.identity_store.job_run_get(v["run_id"].as_str().unwrap()).unwrap().unwrap();
-    assert_eq!((run.state.as_str(), run.outcome.as_str()), ("finished", "ok"));
-    let num = run.links["kanban_task"].as_i64().unwrap();
+    let ledger_id = v["run_id"].as_str().unwrap().to_string();
+    let mut done = None;
+    for _ in 0..200 {
+        if let Some(run) = state.identity_store.job_run_get(&ledger_id).unwrap() {
+            if run.state == "finished" {
+                let drone_run_id = run.links["drone_run_id"].as_str().expect("linked to the drone run").to_string();
+                if let Some(dr) = state.identity_store.drone_run_get(&drone_run_id).unwrap() {
+                    if dr.status == "done" {
+                        done = Some((run, dr));
+                        break;
+                    }
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let (_run, drone_run) = done.expect("the one-step task drone finished");
+    let out = &drone_run.block_states["act"].output;
+    let num = out.as_ref().unwrap()["task"].as_i64().unwrap();
     let task = state.identity_store.work_board_get(&num.to_string()).unwrap().expect("the task is on the board");
     assert_eq!((task.item.title.as_str(), task.item.target_agent_uid.as_str(), task.item.target_agent.as_str()), ("Review the docs", "uid-jobs-other", "jobs-other"));
-    assert_eq!((task.card.review_required, task.card.filed_by.as_str()), (false, "jobs"));
-    let history = state.identity_store.work_events(&task.item.id, 10).unwrap();
-    assert!(history[0].body.contains(&run.id) && history[0].body.contains(&id), "{}", history[0].body);
+    assert_eq!((task.card.review_required, task.card.filed_by.as_str()), (false, "drone"));
 }
 
 /// A spawn run never starts for a job an agent made, whatever put it in the
