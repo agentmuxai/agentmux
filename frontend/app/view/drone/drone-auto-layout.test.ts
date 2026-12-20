@@ -205,9 +205,9 @@ describe("tidy up", () => {
 
 describe("switching Auto to Manual", () => {
     it("on a position-less graph keeps the derived layout instead of piling tiles at the origin", async () => {
-        // muxreview P1 on #10818: this graph opened in Auto because every stored position
-        // is 0,0. Dropping the derived positions without baking left Manual drawing the
-        // stored positions — every tile at the origin, the layout on screen lost.
+        // This graph opened in Auto because every stored position is 0,0, so it has no
+        // stored layout to fall back to: switching to Manual must bake the derived
+        // positions, not drop them (Manual would draw every tile at the origin).
         model.requestAutoLayout(800, { width: 144, height: 76 });
         await flush();
         model.setLayoutMode("manual");
