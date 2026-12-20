@@ -7,6 +7,7 @@
 // touching the global god-module.
 
 import { createMemo, createRoot } from "solid-js";
+import { registerCollection } from "@/perf/attach-collections";
 import { deepCompareReturnPrev, getPrefixedSettings } from "@/util/util";
 import { fullConfigAtom, settingsAtom } from "./config-signals";
 import * as MOS from "./mos";
@@ -35,6 +36,17 @@ function addBlockAtomDisposer(blockId: string, dispose: () => void) {
     }
     disposers.push(dispose);
 }
+
+// What an attached agent reads of the page's size: the blocks that cache derived values and how many each holds (counts only).
+registerCollection("block_atom_cache", () => {
+    let items = 0;
+    let largest = 0;
+    for (const bc of blockAtomCache.values()) {
+        items += bc.size;
+        if (bc.size > largest) largest = bc.size;
+    }
+    return { owners: blockAtomCache.size, items, largest_owner_items: largest };
+});
 
 export function cleanupBlockAtomCache(blockId: string) {
     blockAtomCache.delete(blockId);

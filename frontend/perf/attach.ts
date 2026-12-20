@@ -14,6 +14,7 @@
  * what holds the names to that, and a test plants markers in the page and checks none reaches the answer.
  */
 
+import { readCollections } from "./attach-collections";
 import { census, type CensusPeek } from "./census";
 import { classifyFrame, splitFrame, subscribeLongFrames, type FrameCause, type LongFrame } from "./long-frames";
 import { perfStore } from "./store";
@@ -186,6 +187,7 @@ export function pageGroup() {
         panes: document.querySelectorAll('[data-role="pane"]').length,
         js_heap_used_bytes: mem?.usedJSHeapSize ?? null,
         js_heap_total_bytes: mem?.totalJSHeapSize ?? null,
+        collections: readCollections().map((c) => ({ ...c, name: tidy(c.name) })),
         visible: document.visibilityState === "visible",
         focused: document.hasFocus(),
         uptime_ms: Math.round(performance.now()),

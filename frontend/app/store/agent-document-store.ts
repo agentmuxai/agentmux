@@ -23,6 +23,7 @@ import type { DocumentNode, ToolLogChunk } from "../agent-model/types";
 import { markDispatch } from "../agent-model/perf-probe";
 import { RpcApi } from "./rpc-api";
 import { TabRpcClient } from "./rpc-util";
+import { registerCollection } from "@/perf/attach-collections";
 import { update } from "./agent-document/reducer";
 import {
     AgentDocumentCommand,
@@ -414,6 +415,18 @@ export function snapshot(blockId: string): AgentDocumentState | null {
 export function getNodeIdSet(blockId: string): Set<string> {
     return slots.get(blockId)?.state.nodeIdSet ?? new Set<string>();
 }
+
+// What an attached agent reads of the page's size: how many panes keep a transcript and how many nodes they hold (counts only).
+registerCollection("agent_documents", () => {
+    let items = 0;
+    let largest = 0;
+    for (const slot of slots.values()) {
+        const n = slot.state.nodes.length;
+        items += n;
+        if (n > largest) largest = n;
+    }
+    return { owners: slots.size, items, largest_owner_items: largest };
+});
 
 /** Test/dev helper — wipe all slots. Never call in production. */
 export function __resetAllSlots(): void {
