@@ -78,7 +78,7 @@ fn generate_fixture(root: &Path, platform: &str, persona: &str, scan_only: bool)
     );
     let ground_truth: Value =
         serde_json::from_str(&fs::read_to_string(fixture.join("ground-truth.json")).unwrap()).unwrap();
-    (fixture, profile_home, profile_appdata, ground_truth)
+    Some((fixture, profile_home, profile_appdata, ground_truth))
 }
 
 fn sha256(data: &[u8]) -> String {
