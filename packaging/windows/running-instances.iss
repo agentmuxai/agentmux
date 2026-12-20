@@ -1,17 +1,14 @@
 // Included into [Code] of agentmux.iss.
 //
-// Setup replaces files that every version shares: the root launcher agentmux.exe and the runtime\ files whose names carry no
-// version (libcef.dll, the .pak files, the other CEF libraries). The AgentMux channels keep their data apart, but they run
-// from this one program folder, so a staging build still running an older version holds those files open while a stable
-// setup tries to replace them, and Windows answers the copy with a bare "access denied". After Windows' own Restart Manager
-// has had its turn (it closes what it can), and before anything is copied, setup looks for programs that still run from this
-// folder and say so: the person gets a Retry/Cancel box naming them; a silent setup (the in-app update) logs one
-// `AGENTMUX_RUNNING:` line, which the updater shows, and stops with nothing changed.
+// A setup install keeps one folder per version (runtime\<version>\), so setup never replaces a file that a running version uses.
+// The one file every version shares is the root launcher, agentmux.exe, and a running executable cannot be overwritten (it can be
+// renamed: MoveLauncherAside in agentmux.iss does that). When the rename is refused, copying the new launcher over the running one
+// would fail with a bare "access denied", so setup looks for the program that holds it and says so: the person gets a Retry/Cancel
+// box naming it; a silent setup (the in-app update) logs one `AGENTMUX_RUNNING:` line, which the updater shows, and stops with
+// nothing changed.
 //
-// Only a program that can hold a shared file counts: the root launcher and the host (agentmux-<version>.exe, which also runs
-// the CEF subprocesses). The server (agentmux-srv-...) loads none of the shared files, and its own name carries the version,
-// so setup never replaces it and it does not block. A program whose path Windows will not show to setup (an elevated one,
-// when setup is not) is not seen, and setup goes on as it did before.
+// Only the root launcher counts: a host or a server in a version folder (runtime\<version>\) is not replaced by this setup. A
+// program whose path Windows will not show to setup (an elevated one, when setup is not) is not seen, and setup goes on as before.
 
 const
   // How long a silent setup waits for programs that are on their way out (the old version's host after its launcher exited).
@@ -20,7 +17,7 @@ const
 // The file names of the programs of this folder that run now, as `name (process N)` lines, separated by ', '; '' for none.
 function RunningFromInstall: String;
 var
-  Dir, OutFile, PsDir, PsOut, Params, Name, Digit: String;
+  Dir, OutFile, PsDir, PsOut, Params, Name: String;
   Lines: TArrayOfString;
   Code, I, P: Integer;
   IsProgram: Boolean;
@@ -49,11 +46,8 @@ begin
     if P >= 2 then
     begin
       Name := ExtractFileName(Copy(Lines[I], P + 1, Length(Lines[I])));
-      // The root launcher, or a host: agentmux.exe, agentmux-<digit...>.exe. Not the server, not a helper.
-      Digit := Copy(Name, 10, 1);
-      IsProgram := CompareText(Name, 'agentmux.exe') = 0;
-      if (not IsProgram) and (CompareText(Copy(Name, 1, 9), 'agentmux-') = 0) and (Digit >= '0') and (Digit <= '9') then
-        IsProgram := True;
+      // The root launcher only: `{app}\\agentmux.exe`, not a host or a server in a version folder.
+      IsProgram := (CompareText(Name, 'agentmux.exe') = 0) and (CompareText(ExtractFilePath(Copy(Lines[I], P + 1, Length(Lines[I]))), Dir) = 0);
       if IsProgram then
       begin
         if Result <> '' then
@@ -96,7 +90,7 @@ begin
     if Running = '' then
       Exit;
     Said := 'AgentMux is running from the folder setup is installing into: ' + Running + '. It is another AgentMux window or ' +
-      'channel (for example the staging build) that is still using files this setup replaces. Close it, then choose Retry.';
+      'channel (for example the staging build) that is still using the launcher this setup replaces. Close it, then choose Retry.';
     Log('AGENTMUX_RUNNING: ' + Said);
     if SuppressibleMsgBox(Said, mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
       Abort;

@@ -609,8 +609,8 @@ fn handoff_result_path(handoff_dir: &Path) -> PathBuf {
 /// The hidden PowerShell that upgrades a `setup.exe` install: wait for this
 /// launcher (its pid) to exit so its files can be replaced, run the installer
 /// silently with `/LOG` under the updating folder, verify that the new
-/// `runtime/agentmux-<version>.exe`, `runtime/frontend/index.html` and the
-/// root launcher's version exist, write `result.txt`, then start AgentMux again.
+/// `runtime/<version>/agentmux-<version>.exe`, `runtime/<version>/frontend/index.html`
+/// and the root launcher's version exist, write `result.txt`, then start AgentMux again.
 ///
 /// The installer sits in the user's own data folder, which any process of
 /// theirs can write, and on an all-users install Windows runs it elevated.
@@ -638,8 +638,10 @@ fn installer_script(
     debug_assert!(crate::updating_window::valid_version(version));
     let installer_arg = ps_quote(installer);
     let restart = ps_quote(&own_dir.join("agentmux.exe"));
-    let new_host = ps_quote(&own_dir.join("runtime").join(format!("agentmux-{version}.exe")));
-    let frontend = ps_quote(&own_dir.join("runtime").join("frontend").join("index.html"));
+    // A setup install keeps each version in `runtime/<version>/`.
+    let version_dir = own_dir.join("runtime").join(version);
+    let new_host = ps_quote(&version_dir.join(format!("agentmux-{version}.exe")));
+    let frontend = ps_quote(&version_dir.join("frontend").join("index.html"));
     let handoff = ps_quote(handoff_dir);
     let marker = ps_quote(&crate::updating_window::failed_marker(handoff_dir));
     let result = ps_quote(&handoff_result_path(handoff_dir));
