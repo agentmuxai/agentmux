@@ -243,6 +243,11 @@
                     "id": "board",
                     "label": "deeplinks.places.kanban.board",
                     "segments": ["board", { "var": "board", "kind": "slug" }]
+                },
+                {
+                    "id": "new",
+                    "label": "deeplinks.places.factory.new",
+                    "segments": ["new"]
                 }
             ]
         },

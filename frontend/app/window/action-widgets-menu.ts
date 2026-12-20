@@ -13,7 +13,7 @@
  */
 
 import { hostHas } from "@/util/host-caps";
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { openDestination } from "@/app/deeplinks/open";
 import { openViewInNewTab } from "@/app/tab/tab-presets";
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -50,15 +50,15 @@ export function buildWidgetOpenActions(
         icon: MENU_ICON.open,
         run: () => fireAndForget(async () => openViewInNewTab(view, blockMeta)),
     };
-    // Setting up a factory starts in the Factory pane, at its template picker: the one-shot
-    // `factory:new` meta opens the picker there and is cleared on arrival.
+    // Setting up a factory starts in the Factory pane, at its template picker: the factory/new
+    // place carries the one-shot `factory:new` meta there, cleared on arrival.
     const head: WidgetOpenAction[] =
         view === "factory"
             ? [
                   {
                       label: t("factory.newFactory"),
                       icon: MENU_ICON.add,
-                      run: () => fireAndForget(async () => openOrFocusPaneByView("factory", widgetDef?.blockdef, { "factory:new": "1" })),
+                      run: () => fireAndForget(async () => openDestination({ view: "factory", place: "new" }, { source: { kind: "person", via: "click" } })),
                   },
               ]
             : [];

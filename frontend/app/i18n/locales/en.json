@@ -5965,6 +5965,7 @@
     "deeplinks.places.memory.bundles": "Instruction sets",
     "deeplinks.places.kanban.task": "Task",
     "deeplinks.places.kanban.board": "Board",
+    "deeplinks.places.factory.new": "New factory",
     "deeplinks.places.kanban.pulls": "Open pull requests",
     "deeplinks.places.kanban.stage": "Stage",
     "deeplinks.places.swarm.supervisor": "Supervisor",
