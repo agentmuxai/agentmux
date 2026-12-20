@@ -340,7 +340,7 @@ fn leftovers(shared: &std::path::Path) -> Result<usize, String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
     use crate::backend::storage::cron::CronJob;
 
