@@ -184,7 +184,9 @@ fn book() -> std::sync::MutexGuard<'static, Book> {
 fn keep(w: &Watched) {
     let Some(store) = STORE.get() else { return };
     let now = agentmux_common::time::now_secs();
-    let ended_at = w.ended.then_some(now);
+    // The store's sweep clock is when the entry ended, not this write: a late-noted row must
+    // not outstay the book's keep period.
+    let ended_at = w.ended.then_some(if w.ended_ms == 0 { now } else { (w.ended_ms / 1000) as i64 });
     if let Ok(json) = serde_json::to_string(w) {
         let _ = store.relay_watch_put(&w.id, w.msgid.as_deref(), ended_at, &json, now);
     }
@@ -229,15 +231,23 @@ fn try_note(handler: &'static ReactiveHandler, id: &str) -> bool {
     }
 }
 
-/// Try to note the ended entry `id` until it is held or the entry is gone.
+/// Try to note the ended entry `id` until it is held, the entry is gone, or its keep period
+/// runs out (a sender that never registers is not polled forever).
 async fn retry_note(handler: &'static ReactiveHandler, id: &str) {
     if try_note(handler, id) {
         return;
     }
     loop {
         tokio::time::sleep(Duration::from_secs(30)).await;
-        if book().get(id).is_none() || try_note(handler, id) {
-            return;
+        let now = agentmux_common::time::now_ms_u64();
+        match book().get(id) {
+            Some(w) if w.noted || past_keeping(&w, now) => return,
+            Some(_) => {
+                if try_note(handler, id) {
+                    return;
+                }
+            }
+            None => return,
         }
     }
 }
