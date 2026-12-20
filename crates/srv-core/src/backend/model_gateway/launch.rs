@@ -464,13 +464,16 @@ mod tests {
     }
 
     #[test]
-    fn hermes_is_pointed_at_openrouters_chat_completions_with_the_token_and_no_other_key() {
+    fn hermes_is_pointed_at_the_gateways_chat_completions_with_the_token_and_no_other_key() {
         let (route, model) = catalog::validate("hermes", "openrouter", "").unwrap();
         let env: HashMap<_, _> = env_for_hermes(route, model, "amxg_t", "http://127.0.0.1:1234/").into_iter().collect();
         assert_eq!(env["OPENAI_BASE_URL"], format!("http://127.0.0.1:1234{PATH_PREFIX}openrouter/v1"));
         assert_eq!((env["OPENAI_API_KEY"].as_str(), env["HERMES_MODEL"].as_str()), ("amxg_t", model.id));
         assert_eq!(env["OPENROUTER_API_KEY"], "");
-        assert!(catalog::validate("hermes", "bedrock", "").unwrap_err().contains("serves claude"), "Bedrock has no Chat Completions path yet");
+        let (bedrock, ergo) = catalog::validate("hermes", "bedrock", "").unwrap();
+        let env: HashMap<_, _> = env_for_hermes(bedrock, ergo, "amxg_t", "http://127.0.0.1:1234/").into_iter().collect();
+        assert_eq!(env["OPENAI_BASE_URL"], "http://127.0.0.1:1234/api/v1/model/bedrock/v1");
+        assert_eq!((env["HERMES_MODEL"].as_str(), env["OPENAI_API_KEY"].as_str()), ("amazon.ergo-1.0", "amxg_t"));
     }
 
     #[test]

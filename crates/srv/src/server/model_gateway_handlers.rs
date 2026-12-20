@@ -179,16 +179,10 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     let region = bedrock::region(&settings);
     let profile = bedrock::profile(&settings);
     let (bytes, model) = match chosen {
-        // The model that goes upstream is the one the request names when the route serves it, and it is the one that is counted:
-        // Bedrock reports no charge, so what an agent's cap sees is this model's price. A model that does not speak Messages is
-        // reached through Chat Completions, with the adapter in between.
-        Some(m) if route.id == bedrock::ROUTE_ID => {
-            let (served, forwarded) = bedrock_chat::served(route, m, &bytes);
-            if bedrock::wire_of(forwarded) == bedrock::Wire::Chat {
-                return bedrock_chat::forward(&grant, route, forwarded, profile, &region, &key, &bytes).await;
-            }
-            (bedrock::with_profile_model(&served, profile), forwarded)
-        }
+        Some(m) if route.id == bedrock::ROUTE_ID => match bedrock_chat::dispatch(&grant, route, m, &tail, profile, &region, &key, &bytes).await {
+            Ok(sent) => sent,
+            Err(answered) => return answered,
+        },
         Some(m) => body_for(route, &tail, m, &bytes),
         None => {
             let model = catalog::key_route_price(&super::model_gateway_key::requested_model(&bytes));
