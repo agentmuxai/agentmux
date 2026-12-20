@@ -686,10 +686,11 @@
 
 .drone-node {
     position: absolute;
-    // A roughly square tile at rest: the kind's emoji on top, its name under it, then the
-    // summary — every node the same width, so a canvas of steps reads as units. A selected
-    // node (its fields open) takes the wider width below.
-    width: 9rem;
+    // The one fixed tile every node is: the kind's emoji on top, its name under it, then the
+    // summary — every node the same width, so a canvas of steps reads as units and layout
+    // never measures a node (TILE_W in drone-view.tsx is this same width). A selected node's
+    // fields open as an overlay beside the tile (`.drone-node-editor`), never widening it.
+    width: 144px;
     background: var(--main-bg-color);
     border: 1px solid var(--border-color);
     border-radius: 0;
@@ -701,9 +702,33 @@
         cursor: grabbing;
     }
     &--selected {
-        width: 248px;
+        // Above its neighbours so the editor overlay paints over them, not under.
+        z-index: var(--z-drone-banner);
         border-color: var(--accent-color);
         box-shadow: 0 0 0 1px var(--accent-color);
+    }
+}
+
+// A selected node's fields, floating beside its tile (over the canvas, never in the tile's
+// footprint). Flipped to the tile's left near the stage's right edge.
+.drone-node-editor {
+    position: absolute;
+    top: 0;
+    left: calc(100% + 12px);
+    width: 248px;
+    // Capped against the viewport, not the tile: a percentage here would resolve against
+    // the tile's own height and bury most fields behind the overlay's scrollbar.
+    max-height: min(70vh, 480px);
+    overflow-y: auto;
+    background: var(--main-bg-color);
+    border: 1px solid var(--accent-color);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    cursor: default;
+    user-select: text;
+
+    &--flip {
+        left: auto;
+        right: calc(100% + 12px);
     }
 }
 
@@ -773,7 +798,8 @@
     }
 }
 
-// Summary shown when the node is unselected: centred under the name, wrapping at spaces up to three lines.
+// The summary always shown in the tile (selected or not; the fields open beside it): centred
+// under the name, wrapping at spaces up to three lines.
 .drone-node-summary {
     padding: 5px 8px;
     font-size: var(--text-xs);
@@ -787,13 +813,12 @@
     overflow: hidden;
 }
 
-// Inline field stack shown when the node is selected.
+// The selected node's field stack, inside its editor overlay panel.
 .drone-node-fields {
     display: flex;
     flex-direction: column;
     gap: 1px;
-    padding: 4px 0 4px;
-    border-top: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+    padding: 8px;
 }
 
 // What a node reads of the trigger: typed, or outside text (underlined, and said in words).
