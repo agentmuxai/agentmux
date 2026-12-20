@@ -554,10 +554,11 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
         _ => {
             // Everything that runs by itself is a drone (SPEC_DRONES_OWN_TRIGGERS_RUNS §3.3): a prompt, task or spawn
             // job becomes a one-step drone with its trigger (trigger id = this job id).
-            let saved_by = if job.created_by_uid.is_empty() {
-                if job.created_by.trim().is_empty() { "operator".to_string() } else { job.created_by.clone() }
+            let by = if !job.created_by.trim().is_empty() { job.created_by.trim() } else { job.created_by_uid.trim() };
+            let saved_by = if by.is_empty() || by.eq_ignore_ascii_case("operator") || by.eq_ignore_ascii_case("scheduler") {
+                "operator".to_string()
             } else {
-                format!("agent:{}", job.created_by)
+                format!("agent:{by}")
             };
             match super::drone_triggers::make_one_step_from_job(state, &job, &saved_by) {
                 Ok(id) => linked_drone = Some(id),
