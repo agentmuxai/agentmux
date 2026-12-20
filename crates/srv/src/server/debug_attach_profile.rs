@@ -44,6 +44,8 @@ const REGRESS_RATIO: f64 = 1.2;
 const REGRESS_FLOOR_MS: f64 = 20.0;
 /// The machine is busy for this many looks in a row (one a second) before a running profile is ended.
 const BUSY_FOR_LOOKS: usize = 10;
+/// The time the check before a profile reads the processor over (sysinfo needs 200 ms between two reads to give a figure).
+const ADMISSION_SAMPLE: Duration = Duration::from_millis(250);
 /// How long to wait before trying again when the machine was busy at the start.
 const BUSY_RETRY_MS: u64 = 10_000;
 
@@ -140,11 +142,14 @@ fn regressed(baseline_ms_per_s: Option<f64>, looks: &[(f64, f64)]) -> bool {
     rate > baseline * REGRESS_RATIO + REGRESS_FLOOR_MS
 }
 
-/// Whether the machine is too busy to be profiled now: the same read and the same bar the Dreams use to wait their turn. The first read
-/// after srv starts has no processor figure yet and counts as not busy.
+/// The machine's processor and memory reader. The processor figure is the use between two refreshes, so a read is only as current as
+/// the refresh before it.
+static SYSTEM: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
+
+/// Whether the machine is too busy to be profiled: the same read and the same bar the Dreams use to wait their turn, over the time
+/// since the last refresh. Refreshing is what starts the next interval.
 fn machine_busy() -> bool {
     use crate::backend::memory::dream_schedule::host_under_load;
-    static SYSTEM: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
     match SYSTEM.lock() {
         Ok(mut guard) => {
             let sys = guard.get_or_insert_with(sysinfo::System::new);
@@ -154,6 +159,18 @@ fn machine_busy() -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// The machine's load over the last quarter second, for the check before a profile starts: a read that averaged over the time since
+/// the previous profile (an hour, perhaps) would miss a machine that became busy a minute ago.
+async fn machine_busy_now() -> bool {
+    tokio::task::spawn_blocking(|| {
+        machine_busy();
+        std::thread::sleep(ADMISSION_SAMPLE);
+        machine_busy()
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Whether the last `need` looks were all busy (and there are that many).
@@ -193,7 +210,7 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
         Ok(Some(o)) => o.block.oid.clone(),
         _ => return Err(Refusal::new("no_window", "you have no pane in a window, so there is no page to profile")),
     };
-    if machine_busy() {
+    if machine_busy_now().await {
         return Err(Refusal { error: "busy", message: "the machine is busy (processor or free memory): a profile would only add to it, so try again in a few seconds".into(), retry_after_ms: Some(BUSY_RETRY_MS) });
     }
     let before = look(state, &who.uid).await;

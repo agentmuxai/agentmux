@@ -309,7 +309,7 @@ What PR #10740 ships, and where it differs from the sections above:
 - **Machine ceiling.** A profile is not started while the machine is busy (`busy`, retry in 10 s): processor use at the bar, or less than a
   tenth of memory free, read the way the Dreams read it before they take a turn (`host_under_load`). A running profile looks each second and
   ends early, answering what it sampled with `stopped_early`, when the machine has stayed busy for 10 looks in a row. The attach stays: it
-  is the machine, not the page, that was busy. The first read after srv starts has no processor figure yet and counts as not busy.
+  is the machine, not the page, that was busy. The check before the start reads the processor over a quarter second of its own, never over the time since the last profile.
 - **Not yet:** the trace, the heap sampling profile, and the raw profile written to a file.
 
 ## 10.4 Instance state sizes as built
