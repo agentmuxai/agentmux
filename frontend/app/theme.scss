@@ -797,6 +797,7 @@
     --z-drone-banner:       5;   // the Drone canvas's error banner
     --z-drone-run-panel:    8;   // the Drone run panel
     --z-drone-controls:     12;  // the Drone zoom controls, over the run-log overlay so they stay reachable
+    --z-drone-editor:       16;  // the selected tile and its editor overlay, over the zoom controls so a docked editor is never painted under them
     --z-shutdown-overlay:   30;  // the agent pane's shutdown overlay over its content
     --z-address-suggestions: 40; // the browser pane's address suggestions over the page
     --z-node-peek:          50;  // the agent pane's node peek over the transcript
