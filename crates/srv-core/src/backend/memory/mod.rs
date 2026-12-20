@@ -17,6 +17,7 @@ pub mod dream_index;
 pub mod dream_invariants;
 pub mod dream_metrics;
 pub mod dream_model;
+pub mod dream_muse;
 pub mod dream_prompt;
 pub mod dream_proposal;
 pub mod dream_record;
