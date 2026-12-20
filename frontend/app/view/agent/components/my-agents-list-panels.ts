@@ -311,17 +311,21 @@ async function handleLogin(s: RowPanelsState, row: RecentSessionRow): Promise<vo
     setSwitchState(s, id, { busy: true, error: null });
     try {
         const runtime = s.props.runtimeOf?.(id);
-        if (runtime?.state !== "signed_out") {
-            // Not the signed-out action: show its existing pane as Switch does.
-            const fresh = s.props.resolveOpenDefinitions ? await s.props.resolveOpenDefinitions().catch(() => null) : null;
-            const blockId = fresh?.get(id) ?? openMap(s).get(id) ?? runtime?.block_id;
-            if (blockId && s.props.onSwitchToExisting) {
-                if (fresh?.has(id)) s.setFreshOpen(fresh);
-                const outcome: SwitchToExistingResult | void = await s.props.onSwitchToExisting(blockId);
-                if (outcome && outcome.ok === false) {
-                    setSwitchState(s, id, { busy: false, error: stillOnActionsView(s, id) ? outcome.message : null });
-                    return;
-                }
+        const signedOut = runtime?.state === "signed_out";
+        const fresh = s.props.resolveOpenDefinitions ? await s.props.resolveOpenDefinitions().catch(() => null) : null;
+        const blockId = fresh?.get(id) ?? openMap(s).get(id) ?? runtime?.block_id;
+        // A signed-out agent is opened (attaches/starts) rather than just revealed: its pane shows the sign-in
+        // panel. Unless its pane is in another window: then bring that window to the front first, as Switch does,
+        // before opening it, so the sign-in shows there.
+        const elsewhere = s.props.openLocations?.().get(id)?.here === false;
+        if (blockId && s.props.onSwitchToExisting && (!signedOut || elsewhere)) {
+            if (fresh?.has(id)) s.setFreshOpen(fresh);
+            const outcome: SwitchToExistingResult | void = await s.props.onSwitchToExisting(blockId);
+            if (outcome && outcome.ok === false) {
+                setSwitchState(s, id, { busy: false, error: stillOnActionsView(s, id) ? outcome.message : null });
+                return;
+            }
+            if (!signedOut) {
                 const current = stillOnActionsView(s, id);
                 setSwitchState(s, id, { busy: false, error: null });
                 if (current) closePanels(s);
@@ -330,7 +334,6 @@ async function handleLogin(s: RowPanelsState, row: RecentSessionRow): Promise<vo
         }
         setSwitchState(s, id, { busy: false, error: null });
         closePanels(s);
-        // A signed-out agent opens (attaches/starts) rather than just revealing: its pane shows the sign-in panel.
         if (s.props.onAttach) await Promise.resolve(s.props.onAttach(row));
         else s.props.onReattach(row);
     } catch (e) {
