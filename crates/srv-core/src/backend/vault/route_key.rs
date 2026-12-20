@@ -65,9 +65,24 @@ pub fn for_use(store: &Store, label_prefix: &str, agent: &str, target: &str, use
     open(store, row, agent, target, used)
 }
 
-/// The `api-key` entry a runner names by its whole label (case does not matter): any other kind of entry is refused, and
-/// the refusal names the label and the kind, never a value.
-pub fn named_entry(store: &Store, label: &str) -> Result<crate::backend::storage::vault::VaultRow, String> {
+/// The tag that binds an `api-key` entry to a model route: `route:<route id>`.
+pub fn route_tag(route_id: &str) -> String {
+    format!("route:{route_id}")
+}
+
+/// Whether the entry is bound to the route: it carries the route's tag, or its label starts with the route's own key label (the
+/// name the route's own key goes by).
+fn bound_to(row: &crate::backend::storage::vault::VaultRow, route_id: &str, route_key_label: &str) -> bool {
+    let tags: Vec<String> = serde_json::from_str(&row.tags).unwrap_or_default();
+    let tag = route_tag(route_id);
+    tags.iter().any(|t| t.trim().eq_ignore_ascii_case(&tag))
+        || (!route_key_label.is_empty() && row.label.to_lowercase().starts_with(&route_key_label.to_lowercase()))
+}
+
+/// The `api-key` entry a runner names by its whole label (case does not matter), for use on the route `route_id`. An entry of
+/// any other kind is refused, and so is one not bound to that route: a key saved for another service is never sent to a model
+/// provider because a setting named it. Each refusal names the label and the reason, never a value.
+pub fn named_entry(store: &Store, label: &str, route_id: &str, route_key_label: &str) -> Result<crate::backend::storage::vault::VaultRow, String> {
     let row = store
         .vault_list()
         .map_err(|e| e.to_string())?
@@ -77,13 +92,16 @@ pub fn named_entry(store: &Store, label: &str) -> Result<crate::backend::storage
     if row.kind != "api-key" {
         return Err(format!("the Vault entry \"{label}\" is a {}, not an api-key", row.kind));
     }
+    if !bound_to(&row, route_id, route_key_label) {
+        return Err(format!("the Vault entry \"{label}\" is not bound to the {route_id} route: give it the tag {} first", route_tag(route_id)));
+    }
     Ok(row)
 }
 
 /// The value of the entry a runner names (see `named_entry`), with the use recorded under `agent` as `used`.
-pub fn for_named(store: &Store, label: &str, agent: &str, target: &str, used: &str) -> Result<RouteKey, String> {
-    let row = named_entry(store, label)?;
-    open(store, row, agent, target, used)
+pub fn for_named(store: &Store, label: &str, route_id: &str, route_key_label: &str, agent: &str, used: &str) -> Result<RouteKey, String> {
+    let row = named_entry(store, label, route_id, route_key_label)?;
+    open(store, row, agent, route_id, used)
 }
 
 fn open(store: &Store, row: crate::backend::storage::vault::VaultRow, agent: &str, target: &str, used: &str) -> Result<RouteKey, String> {
@@ -129,20 +147,41 @@ mod tests {
         assert!(due("rk-agent", "openrouter", t + RECORD_EVERY_MS));
     }
 
+    fn entry(store: &Store, kind: &str, label: &str, tags: &[&str], part: &str, value: &str) {
+        let e: crate::backend::vault::NewEntry = serde_json::from_value(serde_json::json!({ "kind": kind, "label": label, "tags": tags, "parts": { part: value } })).unwrap();
+        crate::backend::vault::create(store, e).unwrap();
+    }
+
     #[test]
-    fn a_named_entry_must_be_an_api_key() {
+    fn a_named_entry_must_be_an_api_key_bound_to_the_route() {
         crate::backend::vault::seal::use_test_key();
         let store = Store::open_in_memory().unwrap();
         store.apply_identity_schema_for_tests().unwrap();
-        let note: crate::backend::vault::NewEntry = serde_json::from_value(serde_json::json!({ "kind": "note", "label": "Dream key", "parts": { "text": "not-a-key-value" } })).unwrap();
-        crate::backend::vault::create(&store, note).unwrap();
-        let why = for_named(&store, "dream key", "rk-named", "openrouter", USED).unwrap_err();
-        assert!(why.contains("is a note, not an api-key"), "{why}");
-        assert!(!why.contains("not-a-key-value"), "a refusal never carries a value: {why}");
-        assert!(for_named(&store, "nothing", "rk-named", "openrouter", USED).unwrap_err().contains("no entry labelled"));
-        let key: crate::backend::vault::NewEntry = serde_json::from_value(serde_json::json!({ "kind": "api-key", "label": "Dream key 2", "parts": { "value": "sk-named" } })).unwrap();
-        crate::backend::vault::create(&store, key).unwrap();
-        let got = for_named(&store, "dream KEY 2", "rk-named", "openrouter", "used by Dreams").unwrap();
-        assert_eq!((&**got.value, got.label.as_str()), ("sk-named", "Dream key 2"));
+        entry(&store, "note", "Dream key", &["route:openrouter"], "text", "not-a-key-value");
+        let why = for_named(&store, "dream key", "openrouter", "OpenRouter API key", "rk-named", USED).unwrap_err();
+        assert!(why.contains("is a note, not an api-key") && !why.contains("not-a-key-value"), "{why}");
+        assert!(for_named(&store, "nothing", "openrouter", "OpenRouter API key", "rk-named", USED).unwrap_err().contains("no entry labelled"));
+
+        entry(&store, "api-key", "Dream key 2", &["Route:OpenRouter"], "value", "sk-tagged");
+        let got = for_named(&store, "dream KEY 2", "openrouter", "OpenRouter API key", "rk-named", "used by Dreams").unwrap();
+        assert_eq!((&**got.value, got.label.as_str()), ("sk-tagged", "Dream key 2"), "the route's tag binds it, in any case");
+
+        entry(&store, "api-key", "OpenRouter API key (spare)", &[], "value", "sk-labelled");
+        assert_eq!(&**for_named(&store, "openrouter api key (spare)", "openrouter", "OpenRouter API key", "rk-named", USED).unwrap().value, "sk-labelled", "a label like the route's own key's binds it");
+    }
+
+    #[test]
+    fn a_valid_key_saved_for_another_service_or_route_is_refused_for_this_route() {
+        crate::backend::vault::seal::use_test_key();
+        let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
+        entry(&store, "api-key", "Payments key", &[], "value", "sk-pay-0000");
+        entry(&store, "api-key", "Other route key", &["route:bedrock"], "value", "sk-bedrock-0000");
+        for label in ["Payments key", "Other route key"] {
+            let why = for_named(&store, label, "openrouter", "OpenRouter API key", "rk-named", USED).unwrap_err();
+            assert!(why.contains("is not bound to the openrouter route") && why.contains("route:openrouter"), "{why}");
+            assert!(!why.contains("sk-pay-0000") && !why.contains("sk-bedrock-0000"), "no value in a refusal: {why}");
+        }
+        assert!(for_named(&store, "Other route key", "bedrock", "", "rk-named", USED).is_ok(), "it is bound to the route its tag names");
     }
 }

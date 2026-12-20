@@ -32,7 +32,8 @@ pub(crate) struct OneShot<'a> {
     /// The agent (its id) whose daily cap applies and whose spend this is.
     pub agent: &'a str,
     /// The label of the Vault `api-key` entry whose key the call is made with. `None`: the route's own key. An entry of
-    /// any other kind is refused, and the use is recorded in the entry's history under `agent`.
+    /// any other kind, or one not bound to the route (tagged `route:<id>`, or labelled like the route's own key), is refused,
+    /// and the use is recorded in the entry's history under `agent`.
     pub key_label: Option<&'a str>,
 }
 
@@ -80,7 +81,7 @@ async fn key_of(state: &AppState, route: &'static catalog::Route, agent: &str, l
     use crate::backend::vault::route_key;
     let (store, agent, label) = (state.identity_store.clone(), agent.to_string(), label.map(str::to_string));
     let found = tokio::task::spawn_blocking(move || match label {
-        Some(label) => route_key::for_named(&store, &label, &agent, route.id, DREAMS_USED),
+        Some(label) => route_key::for_named(&store, &label, route.id, route.key_label, &agent, DREAMS_USED),
         None => route_key::for_route(&store, route.key_label, &agent, route.id),
     });
     match found.await {

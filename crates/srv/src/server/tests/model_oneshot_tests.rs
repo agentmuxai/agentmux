@@ -121,7 +121,11 @@ async fn what_cannot_be_asked_or_is_refused_is_said_in_words() {
 const OTHER_KEY: &str = "named-test-key-1111";
 
 fn add(state: &AppState, kind: &str, label: &str, part: &str, value: &str) {
-    let entry: NewEntry = serde_json::from_value(json!({ "kind": kind, "label": label, "parts": { part: value } })).unwrap();
+    add_tagged(state, kind, label, &[], part, value);
+}
+
+fn add_tagged(state: &AppState, kind: &str, label: &str, tags: &[&str], part: &str, value: &str) {
+    let entry: NewEntry = serde_json::from_value(json!({ "kind": kind, "label": label, "tags": tags, "parts": { part: value } })).unwrap();
     vault::create(&state.identity_store, entry).unwrap();
 }
 
@@ -129,7 +133,7 @@ fn add(state: &AppState, kind: &str, label: &str, part: &str, value: &str) {
 async fn a_named_vault_key_is_the_one_the_call_goes_up_with() {
     let _upstream = UPSTREAM_IN_USE.lock().await;
     let state = state_with_key();
-    add(&state, "api-key", "Dreams spare key", "value", OTHER_KEY);
+    add_tagged(&state, "api-key", "Dreams spare key", &["route:bedrock"], "value", OTHER_KEY);
     let seen = Arc::new(Mutex::new(Seen::default()));
     *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone(), StatusCode::OK).await);
 
@@ -179,7 +183,7 @@ async fn a_route_other_than_bedrock_is_asked_with_its_own_key_as_a_bearer() {
 async fn a_dream_runner_call_on_a_named_key_is_counted_to_the_agent_and_carries_no_value() {
     let _upstream = UPSTREAM_IN_USE.lock().await;
     let state = state_with_key();
-    add(&state, "api-key", "Dreams spare key", "value", OTHER_KEY);
+    add_tagged(&state, "api-key", "Dreams spare key", &["route:bedrock"], "value", OTHER_KEY);
     let seen = Arc::new(Mutex::new(Seen::default()));
     *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone(), StatusCode::OK).await);
     let call = RouteCall { route: "bedrock", model: "anthropic.claude-haiku-5-5", key_label: Some("Dreams spare key"), agent: "oneshot-dream" };
@@ -201,7 +205,7 @@ async fn a_dream_runner_call_on_a_named_key_is_counted_to_the_agent_and_carries_
 async fn a_route_runner_test_passes_on_the_passs_shape_and_counted_tokens_and_fails_on_anything_else() {
     let _upstream = UPSTREAM_IN_USE.lock().await;
     let state = state_with_key();
-    add(&state, "api-key", "Dreams spare key", "value", OTHER_KEY);
+    add_tagged(&state, "api-key", "Dreams spare key", &["route:bedrock"], "value", OTHER_KEY);
     let call = RouteCall { route: "bedrock", model: "anthropic.claude-haiku-5-5", key_label: Some("Dreams spare key"), agent: "oneshot-test" };
 
     let seen = Arc::new(Mutex::new(Seen::default()));
@@ -218,4 +222,21 @@ async fn a_route_runner_test_passes_on_the_passs_shape_and_counted_tokens_and_fa
     *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream_saying(seen, StatusCode::TOO_MANY_REQUESTS, "").await);
     let refused = test_route_runner(&state, &RouteCall { agent: "oneshot-test-2", ..call }).await;
     assert!(refused.failures.iter().any(|f| f.starts_with("the call failed")) && refused.failures.iter().all(|f| !f.contains(OTHER_KEY)), "{:?}", refused.failures);
+}
+
+#[tokio::test]
+async fn a_key_saved_for_another_service_is_not_sent_to_the_route_and_nothing_is_sent() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = state_with_key();
+    add(&state, "api-key", "Payments key", "value", OTHER_KEY);
+    add_tagged(&state, "api-key", "OpenRouter spare", &["route:openrouter"], "value", OTHER_KEY);
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone(), StatusCode::OK).await);
+
+    for label in ["Payments key", "OpenRouter spare"] {
+        let asked = OneShot { key_label: Some(label), ..ask("anthropic.claude-haiku-5-5", "oneshot-unbound") };
+        let why = ask_once(&state, asked).await.unwrap_err();
+        assert!(why.contains("is not bound to the bedrock route") && !why.contains(OTHER_KEY), "{why}");
+    }
+    assert!(seen.lock().unwrap().path.is_empty(), "no request was made: the key never leaves");
 }
