@@ -52,11 +52,20 @@
 }
 
 .kanban-stage-strip__name {
-    // Whole, always: a long stage name wraps inside its cell instead of ellipsising.
-    min-width: 0;
+    // A short name stays whole and does not shrink. `anywhere` on the cell turned "Backlog" into
+    // one letter per line at 168 px / 200%. `--break` is a word longer than a normal stage word,
+    // and that word may split inside the cell.
+    flex: none;
     white-space: normal;
     overflow: visible;
-    overflow-wrap: anywhere;
+    overflow-wrap: normal;
+    word-break: normal;
+
+    &--break {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow-wrap: break-word;
+    }
 }
 
 .kanban-stage-strip__count {

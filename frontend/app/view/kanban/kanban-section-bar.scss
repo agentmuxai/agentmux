@@ -90,15 +90,19 @@
 }
 
 .kanban-section-bar__name {
-    // A short name breaks only between words. A name with no spaces, up to 24 characters, breaks
-    // inside the chip instead of widening it. `overflow-wrap: anywhere` is not used: it splits
-    // "Backlog" into one letter per line. The link wraps, so the count drops under the name.
-    min-width: 0;
+    // A short name breaks only between words and keeps its own width. Breaking every name at
+    // 168 px / 200% turned "Backlog" into "Backl/og". A word longer than a normal stage word
+    // carries `--break` and may split inside the chip. `anywhere` is not used.
     max-width: 100%;
     white-space: normal;
     overflow: visible;
-    overflow-wrap: break-word;
+    overflow-wrap: normal;
     word-break: normal;
+
+    &--break {
+        min-width: 0;
+        overflow-wrap: break-word;
+    }
 }
 
 .kanban-section-bar__count {

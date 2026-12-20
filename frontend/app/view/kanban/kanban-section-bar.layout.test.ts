@@ -13,6 +13,7 @@ import { join } from "node:path";
 import * as sass from "sass";
 import { beforeAll, describe, expect, it } from "vitest";
 import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
+import { stageNameBreaks } from "./kanban-stage-name";
 
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
@@ -29,15 +30,20 @@ body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}.pane{margin
 
 const NAMES = ["Needs you", "Backlog", "In Research", "Spec'd", "In progress", "Review", "Merged", "Released"];
 
+/** The `--break` class the components add when a stage word is too long to stay whole. */
+function breakClass(base: string, name: string): string {
+    return stageNameBreaks(name) ? `${base} ${base}--break` : base;
+}
+
 /** A narrow list `width` px wide: the bar, then one section per name, each tall enough to scroll the list. */
 function pane(id: string, width: number, zoom: number, names: string[] = NAMES): string {
     const links = names.map(
         (n, i) =>
-            `<a class="kanban-section-bar__link" href="#s${i}"><span class="kanban-section-bar__name">${n}</span><span class="kanban-section-bar__count">${i + 3}</span></a>`
+            `<a class="kanban-section-bar__link" href="#s${i}"><span class="${breakClass("kanban-section-bar__name", n)}">${n}</span><span class="kanban-section-bar__count">${i + 3}</span></a>`
     ).join("");
     const sections = names.map(
         (n, i) =>
-            `<section class="kanban-column" data-stage-id="s${i}"><div class="kanban-column__head"><span class="kanban-column__label"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i>${n}</span><span class="kanban-column__count">${i + 3}</span></div>` +
+            `<section class="kanban-column" data-stage-id="s${i}"><div class="kanban-column__head"><span class="${breakClass("kanban-column__label", n)}"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i>${n}</span><span class="kanban-column__count">${i + 3}</span></div>` +
             `<div class="kanban-column__list"><div style="height:140px">cards</div></div></section>`
     ).join("");
     return (
@@ -181,10 +187,11 @@ beforeAll(async () => {
     const html = [
         ...[...CASES, ...NARROW].map(([w, z]) => pane(`w${w}z${z}`, w, z)),
         ...NARROW.map(([w, z]) => pane(`long${w}z${z}`, w, z, longName)),
+        pane("wide168z2", 168, 2, longName),
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
-        `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
+        `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}\n#wide168z2 .kanban-section-bar__name,#wide168z2 .kanban-column__label{font-family:"Arial Black","Arial Bold",Impact,sans-serif}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
         { width: 700, height: 2400 }
     );
 }, 90_000);
@@ -248,5 +255,13 @@ describe.skipIf(!BROWSER)("Kanban section bar", () => {
                 expect(m.broken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
             }
         }
+    });
+
+    it("keeps a short name whole on a wide face at 168 px / 200%", () => {
+        const m = measured.wide168z2;
+        const ordinary = m.broken.filter((part) => !part.includes("AwaitingImplementation"));
+        expect(ordinary, `short names split on a wide face (${m.broken.join(", ")})`).toEqual([]);
+        expect(m.broken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
+        expect(m.linksSideways, "section bar scrolls sideways").toBeLessThanOrEqual(1);
     });
 });
