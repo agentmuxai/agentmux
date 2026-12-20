@@ -166,6 +166,7 @@ async fn a_drone_with_a_run_going_is_not_deleted_and_its_triggers_go_with_it() {
 
     // A trigger row on a drone does not block deleting it: triggers go with their drone.
     let mut job = crate::backend::cron::test_job("jw-1", "nightly", "t", "uid-t", "uid-c");
+    job.action_kind = "drone".into();
     job.action = json!({ "kind": "drone", "drone_id": held["drone_id"] });
     state.mstore.cron_create(&job).unwrap();
     let gone = call(&state, "delete", json!({ "drone_id": held["drone_id"], "expected_revision": held["revision"] })).await.unwrap();
