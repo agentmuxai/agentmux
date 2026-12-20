@@ -51,6 +51,10 @@ SetupIconFile={#IconFile}
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName} {#AppVersion}
 WizardStyle=modern
+; Setup never closes a running AgentMux: each version has its own folder and the one shared file, the root launcher, is
+; renamed aside (MoveLauncherAside), so a running version, of any channel, goes on running and starts the new one next time.
+; The Restart Manager's close would only end a person's running AgentMux for nothing.
+CloseApplications=no
 Compression=lzma2/max
 SolidCompression=yes
 
@@ -61,25 +65,20 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 Name: "lanfirewall"; Description: "Allow &LAN access (asks for administrator permission)"; GroupDescription: "Network:"; Flags: unchecked
 
 [Files]
-; agentmux.exe (root launcher) + the whole runtime\ tree. Deliberately NOT shipping
-; the portable marker / seed data\ / README.txt (→ installed-mode data dir).
+; agentmux.exe (root launcher) + this version's own folder, runtime\<version>\ (the host, the server, the CEF files, tools\ and
+; frontend\). One folder per version: a running version's files are never replaced, so another channel or window on an older
+; version no longer makes this setup fail (SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19.md). Deliberately NOT shipping the seed
+; data\ / README.txt (-> installed-mode data dir).
 Source: "{#SourceDir}\agentmux.exe"; DestDir: "{app}"; Flags: ignoreversion
-; runtime\ except the frontend, which has its own entry below so the old frontend stays until the new one is whole.
-Source: "{#SourceDir}\runtime\*"; DestDir: "{app}\runtime"; Excludes: "\frontend\*"; Flags: ignoreversion recursesubdirs createallsubdirs
-; The frontend is one folder shared by every version, and each build names its bundles by content hash, so an upgrade that
-; only added files left every earlier version's bundles behind (several 3 MB entry bundles, about 330 MB after a few dozen
-; upgrades). Setup copies this version's frontend beside the old one (frontend.next) and SwapFrontend in [Code] replaces
-; the old frontend only after the copy is complete, so an aborted install leaves the old frontend usable.
-Source: "{#SourceDir}\runtime\frontend\*"; DestDir: "{app}\runtime\frontend.next"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\runtime\*"; DestDir: "{app}\runtime\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Ship the icon so shortcuts reference a stable file (independent of exe icon embedding).
 Source: "{#IconFile}"; DestDir: "{app}"; DestName: "agentmux.ico"; Flags: ignoreversion
 
 [UninstallDelete]
-; The frontend is swapped into place by [Code], so its files are recorded under frontend.next in the uninstall log;
-; remove the frontend folder itself (and any swap leftovers) on uninstall.
-Type: filesandordirs; Name: "{app}\runtime\frontend"
-Type: filesandordirs; Name: "{app}\runtime\frontend.next"
-Type: filesandordirs; Name: "{app}\runtime\frontend.old"
+; The version folders of earlier setups, whatever pruning left, the flat layout's files and the old launchers moved aside are
+; not all in this install's file list: remove the whole runtime folder and the launchers set aside (`agentmux.exe.old-*`).
+Type: filesandordirs; Name: "{app}\runtime"
+Type: files; Name: "{app}\agentmux.exe.old-*"
 
 [Icons]
 ; /NOICONS means no Start Menu folder. Setup only honours that switch itself on the program group page,
@@ -113,11 +112,11 @@ Filename: "{app}\{#AppExe}"; Parameters: "--remove-lan-firewall"; Flags: runhidd
 
 [Code]
 var
-  InstallStarted: Boolean;
-  FrontendSwapFailed: Boolean;
+  { The old root launcher, moved aside so the new one can be copied while it runs; '' when none was. }
+  LauncherAside: String;
 
-#include "prune-old-versions.iss"
 #include "running-instances.iss"
+#include "prune-old-versions.iss"
 
 // True when setup was started with /NOICONS (winget or a script may pass it).
 function NoIconsRequested: Boolean;
@@ -130,166 +129,127 @@ begin
       Result := True;
 end;
 
-// Copy FromDir's files and subdirectories into ToDir. With SkipTopIndex, index.html at FromDir's root is left for
-// last, so a copy that fails leaves the old index.html pointing at its own assets.
-function CopyTree(const FromDir, ToDir: String; SkipTopIndex: Boolean): Boolean;
+// The root launcher is the one file every version shares, and a running executable cannot be overwritten but can be renamed:
+// move it aside (agentmux.exe.old-<its version>) so the new one is copied beside it, and the old launcher goes on running from
+// its own file. A launcher moved aside that is not running is deleted at the end of setup, a running one by the launcher's next
+// start or the next setup. Returns False when the rename is refused, which (with a running launcher) is what
+// running-instances.iss then names.
+function MoveLauncherAside: Boolean;
 var
-  Find: TFindRec;
-  Src, Dst: String;
+  Launcher, Version, Aside: String;
+  N: Integer;
 begin
-  Result := ForceDirectories(ToDir);
-  if Result then
+  Result := True;
+  Launcher := ExpandConstant('{app}\{#AppExe}');
+  if not FileExists(Launcher) then
+    Exit;
+  if not GetVersionNumbersString(Launcher, Version) then
+    Version := '0';
+  Aside := Launcher + '.old-' + Version;
+  N := 0;
+  while FileExists(Aside) do
   begin
-    if FindFirst(FromDir + '\*', Find) then
-    begin
-      try
-        repeat
-          if (Find.Name <> '.') and (Find.Name <> '..') then
-          begin
-            Src := FromDir + '\' + Find.Name;
-            Dst := ToDir + '\' + Find.Name;
-            if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-            begin
-              if not CopyTree(Src, Dst, False) then
-                Result := False;
-            end
-            else if (not SkipTopIndex) or (CompareText(Find.Name, 'index.html') <> 0) then
-            begin
-              if not FileCopy(Src, Dst, False) then
-              begin
-                Log('frontend: could not copy ' + Src + ' to ' + Dst);
-                Result := False;
-              end;
-            end;
-          end;
-        until not FindNext(Find);
-      finally
-        FindClose(Find);
-      end;
-    end;
+    N := N + 1;
+    Aside := Launcher + '.old-' + Version + '-' + IntToStr(N);
   end;
-end;
-
-// If an earlier setup stopped between moving the old frontend aside and moving the new one into place, put the old
-// frontend back before this setup touches anything.
-procedure RestoreFrontendIfMissing;
-var
-  RuntimeDir, Frontend, Old: String;
-begin
-  RuntimeDir := ExpandConstant('{app}\runtime');
-  Frontend := RuntimeDir + '\frontend';
-  Old := RuntimeDir + '\frontend.old';
-  if (not FileExists(Frontend + '\index.html')) and FileExists(Old + '\index.html') then
+  if RenameFile(Launcher, Aside) then
   begin
-    if DirExists(Frontend) then
-      DelTree(Frontend, True, True, True);
-    if not DirExists(Frontend) then
-      if RenameFile(Old, Frontend) then
-        Log('frontend: restored the previous frontend from frontend.old');
-  end;
-end;
-
-// Replace the old frontend with the complete new one that setup copied to frontend.next. The old folder stays untouched
-// until frontend.next has index.html, and is put back if moving the new one into place fails. If the old folder cannot be
-// moved aside (a process has it open or as its working directory), copy the new files over it instead, index.html last.
-// Setup fails (non-zero) rather than leaving an incomplete frontend in place.
-procedure SwapFrontend(const RuntimeDir: String);
-var
-  Frontend, Next, Old: String;
-  Fallback: Boolean;
-begin
-  Frontend := RuntimeDir + '\frontend';
-  Next := RuntimeDir + '\frontend.next';
-  Old := RuntimeDir + '\frontend.old';
-  if not FileExists(Next + '\index.html') then
-  begin
-    Log('frontend: the new frontend at ' + Next + ' is incomplete; keeping the current frontend');
-    FrontendSwapFailed := True;
-    RaiseException('The new frontend was not installed completely (' + Next + '\index.html is missing). Setup did not replace the existing frontend.');
-  end;
-  if DirExists(Old) then
-    if not DelTree(Old, True, True, True) then
-      Log('frontend: could not remove the old swap folder at ' + Old);
-  Fallback := False;
-  if DirExists(Frontend) then
-  begin
-    if not RenameFile(Frontend, Old) then
-    begin
-      Log('frontend: could not move the existing frontend aside (' + Frontend + ' -> ' + Old + '); copying the new frontend over it');
-      Fallback := True;
-    end;
-  end;
-  if Fallback then
-  begin
-    if (not CopyTree(Next, Frontend, True)) or (not FileCopy(Next + '\index.html', Frontend + '\index.html', False)) then
-    begin
-      Log('frontend: could not copy the new frontend over ' + Frontend);
-      FrontendSwapFailed := True;
-      RaiseException('Could not replace the frontend (' + Frontend + ').');
-    end;
-    DelTree(Next, True, True, True);
-    Log('frontend: copied the new frontend over ' + Frontend);
+    LauncherAside := Aside;
+    Log('launcher: moved ' + Launcher + ' aside to ' + Aside);
   end
   else
   begin
-    if not RenameFile(Next, Frontend) then
-    begin
-      if DirExists(Old) and not DirExists(Frontend) then
-        if not RenameFile(Old, Frontend) then
-          Log('frontend: could not restore the previous frontend (' + Old + ' -> ' + Frontend + ')');
-      Log('frontend: could not move the new frontend into place (' + Next + ' -> ' + Frontend + ')');
-      FrontendSwapFailed := True;
-      RaiseException('Could not move the new frontend into place (' + Next + ' -> ' + Frontend + ').');
-    end;
-    if DirExists(Old) then
-      if not DelTree(Old, True, True, True) then
-        Log('frontend: could not remove the previous frontend at ' + Old);
-    Log('frontend: installed the new frontend at ' + Frontend);
+    Log('launcher: could not move ' + Launcher + ' aside (a running launcher holds it?)');
+    Result := False;
   end;
 end;
 
-procedure DeinitializeSetup;
+// An install that comes from the flat layout is upgraded by the OLD launcher's hand-off script (the running launcher's own, which
+// this setup cannot change). It verifies the upgrade by looking for runtime\agentmux-<version>.exe and runtime\frontend\index.html
+// at the flat paths; the old frontend is still there, and the host is in this version's folder, so without a file at the flat
+// path the upgrade ends in a false "update failed" although the app comes back. Leave a hard link (a copy where the volume has
+// no hard links) to the host at the flat path, only when the install still has the flat frontend. It is one more name for the
+// same file: the launcher runs the version folder, and the prune treats the link as the flat file of this version, so it goes
+// with the flat layout (spec section 8).
+procedure PlaceTransitionLink;
+var
+  Runtime, Name, Flat, InFolder: String;
+  Code: Integer;
 begin
-  if InstallStarted then
-    RestoreFrontendIfMissing;
-end;
-
-// A swap failure raises an exception from CurStepChanged(ssPostInstall), which Inno Setup logs and continues from;
-// return a nonzero exit code so a silent upgrade reports failure instead of success.
-function GetCustomSetupExitCode: Integer;
-begin
-  if FrontendSwapFailed then
-    Result := 4
+  Runtime := ExpandConstant('{app}\runtime');
+  if not FileExists(Runtime + '\frontend\index.html') then
+    Exit;
+  Name := 'agentmux-{#AppVersion}.exe';
+  Flat := Runtime + '\' + Name;
+  InFolder := Runtime + '\{#AppVersion}\' + Name;
+  if FileExists(Flat) or (not FileExists(InFolder)) then
+    Exit;
+  if Exec(ExpandConstant('{cmd}'), '/c mklink /H "' + Flat + '" "' + InFolder + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) and FileExists(Flat) then
+    Log('transition: linked ' + Flat + ' to ' + InFolder)
+  else if FileCopy(InFolder, Flat, False) then
+    Log('transition: copied ' + InFolder + ' to ' + Flat + ' (no hard link)')
   else
-    Result := 0;
+    Log('transition: could not place ' + Flat + '; the old launcher will report a failed update although the app starts');
 end;
 
-// Every earlier version's agentmux-<v>.exe, agentmux-<v>.dll and agentmux-srv-<v>-windows.<arch>.exe stays in runtime\
-// after an upgrade (a running old version's files are never overwritten), about 95 MB a version. The launcher prunes
-// them too, but only ten minutes into a run and only when it can delete (an all-users install under Program Files runs it
-// unelevated and every removal is refused), so setup does it once its own files are in place, for a per-user and an
-// all-users install alike. It keeps this version and the newest older one (the way back); a file in use is skipped and
-// setup never fails on it.
+// Removes every agentmux.exe.old-* the earlier setups set aside and that is not running (a running one cannot be deleted).
+procedure RemoveOldLaunchers;
+var
+  Find: TFindRec;
+  App: String;
+begin
+  App := ExpandConstant('{app}');
+  if FindFirst(App + '\{#AppExe}.old-*', Find) then
+  begin
+    try
+      repeat
+        if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+          if not DeleteFile(App + '\' + Find.Name) then
+            Log('launcher: ' + Find.Name + ' is still running; the next setup or launcher start removes it');
+      until not FindNext(Find);
+    finally
+      FindClose(Find);
+    end;
+  end;
+end;
+
+// If setup stops after the launcher was moved aside and before the new one is in place, put the old one back: shortcuts and
+// the login entry point at it.
+procedure DeinitializeSetup;
+var
+  Launcher: String;
+begin
+  if LauncherAside <> '' then
+  begin
+    Launcher := ExpandConstant('{app}\{#AppExe}');
+    if (not FileExists(Launcher)) and FileExists(LauncherAside) then
+      if RenameFile(LauncherAside, Launcher) then
+        Log('launcher: restored the previous launcher');
+  end;
+end;
+
+// Every earlier version keeps its own folder, runtime\<v>\ (about 555 MB), after an upgrade: a running old version's files are
+// never overwritten. The launcher prunes them too, but only ten minutes into a run and only when it can delete (an all-users
+// install under Program Files runs it unelevated and every removal is refused), so setup does it once its own files are in
+// place, for a per-user and an all-users install alike. It keeps this version and the newest older one (the way back), in
+// either layout; a folder or a file in use is skipped and setup never fails on it.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  RuntimeDir, Next: String;
+  RuntimeDir: String;
 begin
   RuntimeDir := ExpandConstant('{app}\runtime');
   if CurStep = ssInstall then
   begin
-    // Before any file is copied: a program of this folder that still runs (another channel) would make the copy fail with
-    // "access denied"; say which one, and stop with nothing changed (running-instances.iss).
+    // Before any file is copied: move the running launcher aside (it cannot be overwritten, only renamed). Then, if a program still
+    // holds the launcher (the rename was refused) or runs from this version's own folder (the same version installed again while it
+    // runs), say which one and stop with nothing changed (running-instances.iss).
+    MoveLauncherAside;
     StopIfAgentMuxRuns;
-    InstallStarted := True;
-    // A previous attempt that stopped while copying its frontend leaves frontend.next behind; start this copy clean.
-    Next := RuntimeDir + '\frontend.next';
-    if DirExists(Next) then
-      DelTree(Next, True, True, True);
-    RestoreFrontendIfMissing;
   end
   else if CurStep = ssPostInstall then
   begin
-    SwapFrontend(RuntimeDir);
+    PlaceTransitionLink;
     PruneOldVersions(RuntimeDir, '{#AppVersion}');
+    RemoveOldLaunchers;
   end;
 end;

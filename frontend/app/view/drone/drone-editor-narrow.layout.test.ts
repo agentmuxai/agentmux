@@ -1,0 +1,212 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The Drone editor in a narrow pane, measured in a real browser. At 200% the bar and the trigger
+ * strip are CSS-zoomed and wrap, and the stage used to be overflow: hidden with no floor, so the
+ * strip and the canvas were cut off with no way to scroll to them. The editor scrolls and the
+ * stage keeps a floor and grows with the strip, so the editor pane is the only scroller. The strip
+ * is not height-capped. A pane of 370px and up at 100% keeps the strip on one line and does not scroll.
+ *
+ * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
+ */
+
+import { join } from "node:path";
+import * as sass from "sass";
+import { beforeAll, describe, expect, it } from "vitest";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "../agent/components/layout-browser";
+
+const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
+
+const css = sass.compile(join(__dirname, "drone-view.scss")).css;
+
+const TOKENS = `:root{
+  --main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#444;
+  --main-bg-color:#111;--error-bg:#3a1d1d;--error-text-color:#eb755d;--warning-text-color:#e0b000;
+  --success-text-color:#58c142;--hover-bg-color:#333;--tint-3:rgba(255,255,255,.08);
+  --text-2xs:10px;--text-xs:11px;--text-sm:12px;--text-base:13px;--text-md:14px;
+  --font-sans:Arial,sans-serif;--font-mono:Consolas,monospace;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:20px;
+  --z-drone-banner:2;--z-drone-controls:3;--z-drone-run-panel:4;--z-over-badge:5;
+}
+body{margin:0;background:#000;color:#ddd;font:13px Arial,sans-serif}
+button,input{font:12px Arial,sans-serif}
+.case{position:relative;overflow:hidden;margin:0 0 8px}`;
+
+const chips = ["Agent", "Ask", "API", "Message", "Task", "Wait", "Condition", "Note"]
+    .map(
+        (label) =>
+            `<button type="button" class="ui-button drone-chip"><span class="drone-chip-emoji">◆</span><span class="drone-chip-label">${label}</span></button>`
+    )
+    .join("");
+
+const actions = ["Drones", "New", "Templates", "Save", "Run"]
+    .map((label) => `<button type="button" class="ui-button drone-btn">${label}</button>`)
+    .join("");
+
+const jobs = ["Nightly digest", "Retry failed runs", "Page the on-call", "Archive old runs"]
+    .map(
+        (name) =>
+            `<div class="drone-trigger-row"><span class="drone-trigger-name">${name}</span><span class="drone-trigger-kind">file change</span><button type="button" class="ui-button drone-btn">Open job</button></div>`
+    )
+    .join("");
+
+function editor(id: string, width: number, height: number, zoom: number): string {
+    return `<div class="case" id="${id}" style="width:${width}px;height:${height}px"><div class="drone-pane"><div class="ui-tabbed-pane-panel drone-tab-panel" style="flex:1 1 auto;min-height:0"><div class="drone-section-pane"><div class="drone-drones-pane" data-editor>
+<header class="drone-bar" style="zoom:${zoom}"><input class="drone-bar-name" value="Nightly digest"><div class="drone-bar-types">${chips}</div><div class="drone-bar-actions">${actions}</div></header>
+<div class="drone-stage"><section class="drone-trigger" style="zoom:${zoom}"><h3 class="drone-trigger-title">Trigger</h3><div class="drone-trigger-row"><span class="drone-trigger-name">By hand</span><button type="button" class="ui-button drone-btn">Run</button></div>${jobs}<p class="drone-trigger-note">No job runs this drone on its own.</p></section><div class="drone-stage-body"><div class="drone-canvas"></div></div></div>
+</div></div></div></div></div>`;
+}
+
+/** Pane sizes as the person sees them, then the pane zoom on the bar and the trigger strip. */
+const CASES = [
+    { id: "wide-100", width: 960, height: 720, zoom: 1, row: true },
+    { id: "w520-100", width: 520, height: 640, zoom: 1, row: true },
+    { id: "w370-100", width: 370, height: 640, zoom: 1, row: true },
+    { id: "n168-100", width: 168, height: 640, zoom: 1, row: false },
+    { id: "n260-100", width: 260, height: 640, zoom: 1, row: false },
+    { id: "n168-200", width: 168, height: 640, zoom: 2, row: false },
+    { id: "n260-200", width: 260, height: 640, zoom: 2, row: false },
+    { id: "short-200", width: 260, height: 400, zoom: 2, row: false },
+];
+
+const MEASURE = `
+const reveal = (el) => {
+  for (let i = 0; i < 4; i++) {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const oy = getComputedStyle(p).overflowY;
+      if (oy !== "auto" && oy !== "scroll") continue;
+      const er = el.getBoundingClientRect();
+      const pr = p.getBoundingClientRect();
+      if (er.top < pr.top) p.scrollTop -= pr.top - er.top;
+      else if (er.bottom > pr.bottom) p.scrollTop += er.bottom - pr.bottom;
+    }
+  }
+};
+// The pane is the scroller that has to reach the canvas. An inner stage scroller does not count:
+// on macOS that scroller shrank to the stage floor and the rest stayed clipped.
+const revealIn = (scroller, el) => {
+  scroller.scrollTop = 0;
+  for (let i = 0; i < 4; i++) {
+    const er = el.getBoundingClientRect();
+    const pr = scroller.getBoundingClientRect();
+    if (er.top < pr.top) scroller.scrollTop -= pr.top - er.top;
+    else if (er.bottom > pr.bottom) scroller.scrollTop += er.bottom - pr.bottom;
+  }
+};
+const seen = (el) => {
+  let r = el.getBoundingClientRect();
+  let box = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const cs = getComputedStyle(p);
+    if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
+    const b = p.getBoundingClientRect();
+    box = { left: Math.max(box.left, b.left), right: Math.min(box.right, b.right), top: Math.max(box.top, b.top), bottom: Math.min(box.bottom, b.bottom) };
+  }
+  return { width: Math.max(0, box.right - box.left), height: Math.max(0, box.bottom - box.top), fullH: r.height, fullW: r.width, right: r.right };
+};
+const result = {};
+for (const pane of document.querySelectorAll(".case")) {
+  const editor = pane.querySelector("[data-editor]");
+  const stage = pane.querySelector(".drone-stage");
+  const trigger = pane.querySelector(".drone-trigger");
+  const canvas = pane.querySelector(".drone-canvas");
+  const last = trigger.querySelector("button:last-of-type");
+  const kind = trigger.querySelector(".drone-trigger-kind");
+  const paneBox = pane.getBoundingClientRect();
+  reveal(trigger);
+  const triggerSeen = seen(trigger);
+  reveal(last);
+  const lastSeen = seen(last);
+  reveal(canvas);
+  const canvasSeen = seen(canvas);
+  revealIn(editor, last);
+  const editorLastSeen = seen(last);
+  revealIn(editor, canvas);
+  const editorCanvasSeen = seen(canvas);
+  result[pane.id] = {
+    editorOverflow: getComputedStyle(editor).overflowY,
+    stageOverflow: getComputedStyle(stage).overflowY,
+    editorClientH: editor.clientHeight,
+    editorSlack: editor.scrollHeight - editor.clientHeight,
+    stageSlack: stage.scrollHeight - stage.clientHeight,
+    triggerSlack: trigger.scrollHeight - trigger.clientHeight,
+    triggerH: trigger.getBoundingClientRect().height,
+    stageH: stage.getBoundingClientRect().height,
+    canvasH: canvas.getBoundingClientRect().height,
+    triggerSeen, lastSeen, canvasSeen, editorLastSeen, editorCanvasSeen,
+    pastPane: Math.max(0, trigger.getBoundingClientRect().right - paneBox.right, canvas.getBoundingClientRect().right - paneBox.right, kind.getBoundingClientRect().right - paneBox.right),
+  };
+}
+const out = document.createElement("pre"); out.id = "result"; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
+
+interface Seen {
+    width: number;
+    height: number;
+    fullH: number;
+    fullW: number;
+    right: number;
+}
+interface Measured {
+    editorOverflow: string;
+    stageOverflow: string;
+    editorClientH: number;
+    editorSlack: number;
+    stageSlack: number;
+    triggerSlack: number;
+    triggerH: number;
+    stageH: number;
+    canvasH: number;
+    triggerSeen: Seen;
+    lastSeen: Seen;
+    canvasSeen: Seen;
+    editorLastSeen: Seen;
+    editorCanvasSeen: Seen;
+    pastPane: number;
+}
+
+let measured: Record<string, Measured> = {};
+
+beforeAll(async () => {
+    if (!BROWSER) return;
+    const html = CASES.map((c) => editor(c.id, c.width, c.height, c.zoom)).join("");
+    measured = await measureInBrowser<Record<string, Measured>>(
+        BROWSER,
+        `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
+        { width: 1100, height: 4200 }
+    );
+}, 90_000);
+
+describe.skipIf(!BROWSER)("Drone editor in a narrow pane", () => {
+    for (const c of CASES) {
+        if (!c.row) continue;
+        it(`keeps one trigger line and does not scroll at ${c.width}px / 100%`, () => {
+            const m = measured[c.id];
+            expect(m.editorClientH, JSON.stringify(m)).toBeGreaterThan(400);
+            expect(m.editorSlack, JSON.stringify(m)).toBeLessThanOrEqual(1);
+            expect(m.stageSlack, JSON.stringify(m)).toBeLessThanOrEqual(1);
+            expect(m.triggerSlack, JSON.stringify(m)).toBeLessThanOrEqual(1);
+            expect(m.triggerH, JSON.stringify(m)).toBeLessThan(56);
+            expect(m.canvasH, JSON.stringify(m)).toBeGreaterThan(200);
+        });
+    }
+
+    for (const c of CASES) {
+        if (c.row) continue;
+        it(`keeps the whole trigger and the canvas reachable at ${c.width}×${c.height}px / ${c.zoom * 100}%`, () => {
+            const m = measured[c.id];
+            expect(m.editorOverflow, JSON.stringify(m)).toBe("auto");
+            expect(m.stageOverflow, JSON.stringify(m)).toBe("visible");
+            expect(m.editorClientH, JSON.stringify(m)).toBeGreaterThan(100);
+            expect(m.stageSlack, JSON.stringify(m)).toBeLessThanOrEqual(1);
+            // The stage box includes the strip and the canvas. A 12rem floor alone clips both.
+            expect(m.stageH, JSON.stringify(m)).toBeGreaterThanOrEqual(m.triggerH + m.canvasH - 4);
+            expect(m.triggerSlack, JSON.stringify(m)).toBeLessThanOrEqual(1);
+            expect(m.triggerH, JSON.stringify(m)).toBeGreaterThan(56);
+            expect(m.canvasH, JSON.stringify(m)).toBeGreaterThanOrEqual(48);
+            expect(m.editorLastSeen.height, JSON.stringify(m)).toBeGreaterThanOrEqual(m.editorLastSeen.fullH - 2);
+            expect(m.editorCanvasSeen.height, JSON.stringify(m)).toBeGreaterThanOrEqual(m.canvasH - 2);
+            expect(m.pastPane, JSON.stringify(m)).toBeLessThanOrEqual(1);
+        });
+    }
+});

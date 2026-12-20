@@ -285,7 +285,13 @@ async fn run_fleet_broadcast(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
                     succeeded.push(target);
                 }
                 Ok(Sent::Held(reason)) => held.push(json!({ "id": target, "held": reason })),
-                Ok(Sent::Queued(request_id)) => queued.push(json!({ "id": target, "request_id": request_id })),
+                Ok(Sent::Queued(request_id, ttl)) => {
+                    let mut entry = json!({ "id": target, "request_id": request_id });
+                    if let Some(secs) = ttl.filter(|s| *s > 0) {
+                        entry["delivery_ttl_seconds"] = json!(secs);
+                    }
+                    queued.push(entry);
+                }
                 Err(error) => failed.push(json!({ "id": target, "error": error })),
             }
         }
@@ -393,7 +399,8 @@ async fn post_jekt(client: &reqwest::Client, url: &str, auth_key: &str, req: &In
         // leaves it out because "queued is not delivered".
         if result.get("block_id").and_then(|v| v.as_str()).is_none() {
             let id = result.get("request_id").and_then(|v| v.as_str()).unwrap_or_default();
-            return Ok(Sent::Queued(id.to_string()));
+            let ttl = result.get("delivery_ttl_seconds").and_then(|v| v.as_i64());
+            return Ok(Sent::Queued(id.to_string(), ttl));
         }
         Ok(Sent::Delivered(result.get("files_delivered").and_then(Value::as_u64), files_note(&result).map(str::to_string)))
     } else if let Some(reason) = crate::tool_helpers::held_until_active(&result) {
@@ -412,10 +419,12 @@ async fn post_jekt(client: &reqwest::Client, url: &str, auth_key: &str, req: &In
 fn broadcast_report(succeeded: Vec<String>, failed: Vec<Value>, held: Vec<Value>, queued: Vec<Value>, sent_names: &[String], files_short: Vec<Value>) -> String {
     let mut result = json!({ "succeeded": succeeded, "failed": failed });
     if !queued.is_empty() {
+        // The window the relay declared, when any entry carries one; the standing 30 minutes otherwise.
+        let window = queued.iter().find(|e| e.get("delivery_ttl_seconds").is_some()).map(crate::tool_helpers::relay_window_words).unwrap_or_else(|| "30 min".to_string());
         result["queued_unconfirmed"] = json!(queued);
-        result["queued_unconfirmed_note"] = json!(
-            "queued_unconfirmed: queued at the cloud relay and not confirmed yet; it may already have arrived, so do not send it again now. The relay drops it after 30 minutes if nothing picks it up; if the target has not answered by then, check it is running and addressable (Agents list) and send it again"
-        );
+        result["queued_unconfirmed_note"] = json!(format!(
+            "queued_unconfirmed: queued at the cloud relay and not confirmed yet; it may already have arrived, so do not send it again now. The relay drops it after {window} if nothing picks it up; if the target has not answered by then, check it is running and addressable (Agents list) and send it again"
+        ));
     }
     if !held.is_empty() {
         result["held"] = json!(held);
@@ -499,8 +508,9 @@ enum Sent {
     Delivered(Option<u64>, Option<String>),
     /// Kept until the agent is next active (`idle` or `quota`), not lost.
     Held(&'static str),
-    /// Only queued at the cloud relay: no receiver has seen it, and it is dropped after 30 minutes.
-    Queued(String),
+    /// Only queued at the cloud relay: no receiver has seen it, and it is dropped when the
+    /// window the relay declared (`delivery_ttl_seconds`, when it declared one) runs out.
+    Queued(String, Option<i64>),
 }
 
 #[cfg(test)]
