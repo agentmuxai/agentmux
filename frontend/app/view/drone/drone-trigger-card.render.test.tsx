@@ -23,7 +23,7 @@ vi.mock("./open-drone", () => ({ openDroneJob: (...a: unknown[]) => (openDroneJo
 
 import { DroneViewModel } from "./drone-model";
 import { DroneView } from "./drone-view";
-import { triggerKindLabel } from "./drone-trigger-card";
+import { triggerKindIcon, triggerKindLabel } from "./drone-trigger-card";
 
 let model: DroneViewModel | null = null;
 
@@ -52,35 +52,48 @@ function mount(jobs: { job_id: string; job_name: string; trigger: string }[]) {
     return render(() => <DroneView model={model!} />);
 }
 
-const rows = (root: HTMLElement) => [...root.querySelectorAll(".drone-trigger-row")].map((r) => r.textContent?.replace(/\s+/g, " ").trim());
+const tiles = (root: HTMLElement) => [...root.querySelectorAll(".drone-trigger-tile")].map((r) => r.textContent?.replace(/\s+/g, " ").trim());
 
 describe("the Trigger card", () => {
     it("offers a run by hand with no job, and is not a node of the graph", () => {
         const { container } = mount([]);
         expect(container.querySelector(".drone-trigger-title")?.textContent).toBe("Trigger");
-        expect(rows(container)).toEqual(["By hand▶ Run"]);
+        expect(tiles(container)).toEqual(["By hand▶ Run"]);
         expect(model!.draftAtom().graph.nodes).toHaveLength(0);
     });
 
-    it("lists each job that runs the drone with how it is triggered", () => {
+    it("lists each start that runs the drone as a tile with how it is triggered", () => {
         const { container } = mount([
             { job_id: "a", job_name: "Nightly", trigger: "timer" },
             { job_id: "b", job_name: "Issues", trigger: "poll" },
             { job_id: "c", job_name: "Odd", trigger: "something_new" },
         ]);
-        expect(rows(container)).toEqual(["By hand▶ Run", "NightlytimerOpen job", "IssuespollOpen job", "Oddsomething_newOpen job"]);
+        expect(tiles(container)).toEqual(["By hand▶ Run", "Nightlytimer", "Issuespoll", "Oddsomething_new"]);
     });
 
-    it("opens that job in this pane's Jobs view from a job's row", () => {
+    it("gives each tile its kind's icon, and the by-hand tile a hand", () => {
+        const { container } = mount([
+            { job_id: "a", job_name: "Nightly", trigger: "timer" },
+            { job_id: "b", job_name: "Issues", trigger: "poll" },
+            { job_id: "c", job_name: "Odd", trigger: "something_new" },
+        ]);
+        const icons = [...container.querySelectorAll(".drone-trigger-tile-icon")].map((i) => i.className);
+        expect(icons[0]).toContain("fa-hand");
+        expect(icons[1]).toContain("fa-clock");
+        expect(icons[2]).toContain("fa-arrows-rotate");
+        expect(icons[3]).toContain("fa-circle-dot");
+    });
+
+    it("opens a start's settings in this pane's Jobs view from its tile", () => {
         const { container } = mount([{ job_id: "a", job_name: "Nightly", trigger: "timer" }]);
-        const open = [...container.querySelectorAll(".drone-trigger button")].find((b) => b.textContent === "Open job")!;
-        fireEvent.click(open);
+        const tile = [...container.querySelectorAll(".drone-trigger-tile")].find((b) => b.textContent?.includes("Nightly"))!;
+        fireEvent.click(tile);
         expect(openDroneJob).toHaveBeenCalledWith("a", "drone-test-block");
     });
 
     it("keeps its Run in step with the bar's: off when the drone cannot run", () => {
         const { container } = mount([]);
-        const run = container.querySelector(".drone-trigger button") as HTMLButtonElement;
+        const run = container.querySelector(".drone-trigger-tile") as HTMLButtonElement;
         expect(run.disabled).toBe(!model!.validate().ok || model!.runningAtom());
     });
 
@@ -88,5 +101,15 @@ describe("the Trigger card", () => {
         expect(triggerKindLabel("file_watch")).toBe("file change");
         expect(triggerKindLabel("webhook_local")).toBe("local webhook");
         expect(triggerKindLabel("future_kind")).toBe("future_kind");
+    });
+
+    it("icons every kind it knows, and an unknown kind gets the neutral dot", () => {
+        expect(triggerKindIcon("timer")).toBe("clock");
+        expect(triggerKindIcon("webhook_local")).toBe("link");
+        expect(triggerKindIcon("file_watch")).toBe("eye");
+        expect(triggerKindIcon("poll")).toBe("arrows-rotate");
+        expect(triggerKindIcon("app_event")).toBe("bell");
+        expect(triggerKindIcon("expect")).toBe("circle-question");
+        expect(triggerKindIcon("future_kind")).toBe("circle-dot");
     });
 });
