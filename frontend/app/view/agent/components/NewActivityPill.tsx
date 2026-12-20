@@ -13,7 +13,7 @@ import { t } from "@/app/i18n/i18n";
 export const NewActivityPill = (props: { visible: Accessor<boolean>; onJump: () => void }): JSX.Element => (
     <Show when={props.visible()}>
         <Button tone="accent" icon="arrow-down" class="agent-new-activity-pill" onClick={() => props.onJump()}>
-            {t("newActivity.pill")}
+            <span class="agent-new-activity-pill-label">{t("newActivity.pill")}</span>
         </Button>
     </Show>
 );

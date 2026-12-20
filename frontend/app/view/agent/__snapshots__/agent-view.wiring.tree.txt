@@ -10,7 +10,8 @@
         <div.agent-document-scroll-region>
           <HistoryLoadingRow {"readiness":"<object>"}>
           <AgentDocumentView {"blockId":"\"blk-12345678\"","documentNodes":"<fn>","documentStateAtom":"<object>","followingRef":"<fn>","hasOlderHistory":"<fn>","highlightNodeId":"<fn>","layoutView":"<fn>","loadingOlder":"<fn>","newActivityRef":"<fn>","onAgentErrorLogin":"<fn>","onLoadOlder":"<fn>","onOpenHistory":"<fn>","registerHistoryReadyCallback":"<fn>","scrollCommand":"<fn>","scrollToBottomRef":"<fn>","zoomFactor":"<fn>"}>
-          <NewActivityPill {"onJump":"<fn>","visible":"<fn>"}>
+          <div.agent-transcript-actions>
+            <NewActivityPill {"onJump":"<fn>","visible":"<fn>"}>
         <AgentBottomPanels {"agentId":"\"korp\"","agentName":"\"Korp\"","authProviderId":"\"claude\"","backgroundTasksAtom":"<fn>","block":"<fn>","blockId":"\"blk-12345678\"","failureRow":"<fn>","log":"<fn>","offline":"<object>","onAnswer":"<fn>","onCancel":"<fn>","onDecide":"<fn>","onStop":"<fn>","paneModel":"<object>","pendingDecisions":"<fn>","pendingMessages":"<fn>","pendingQuestions":"<fn>","providerId":"\"claude\"","status":"<object>","unavailable":"<object>","workingRowLoading":"<fn>","workingRowVisible":"<fn>"}>
         <AgentPreparingRow {"enabled":"<fn>","nodes":"<fn>"}>
         <AgentModelUndoneCard {"card":"<fn>","onCompactThenSwitch":"<fn>","onDismiss":"<fn>"}>

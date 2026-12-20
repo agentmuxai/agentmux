@@ -1,0 +1,60 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
+
+afterEach(cleanup);
+
+describe("JumpToLastMessageButton", () => {
+    it("is an icon-only button with an accessible label, tooltip and the previous action", () => {
+        const onClick = vi.fn();
+        const { container } = render(() => <JumpToLastMessageButton onClick={onClick} />);
+        const button = container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        expect(button).not.toBeNull();
+        expect(button.textContent).toBe("");
+        expect(button.getAttribute("aria-label")).toBe("Jump to your last message");
+        expect(button.getAttribute("data-hover-tip")).toContain("Jump to your last message");
+        fireEvent.click(button);
+        expect(onClick).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps focus where it was on a pointer press and still activates from the keyboard", () => {
+        const input = document.createElement("input");
+        document.body.appendChild(input);
+        input.focus();
+        const onClick = vi.fn();
+        const { container } = render(() => <JumpToLastMessageButton onClick={onClick} />);
+        const button = container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        button.dispatchEvent(down);
+        expect(down.defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(input);
+        button.focus();
+        fireEvent.click(button);
+        expect(onClick).toHaveBeenCalledTimes(1);
+        input.remove();
+    });
+
+    it("prevents the mouse-down default for mouse pointers so a click does not move focus, but not for touch/pen", () => {
+        const onClick = vi.fn();
+        const { container } = render(() => <JumpToLastMessageButton onClick={onClick} />);
+        const button = container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        const mouse = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        button.dispatchEvent(mouse);
+        expect(mouse.defaultPrevented).toBe(true);
+
+        const penDown = new Event("mousedown", { bubbles: true, cancelable: true });
+        Object.defineProperty(penDown, "pointerType", { value: "pen" });
+        button.dispatchEvent(penDown);
+        expect(penDown.defaultPrevented).toBe(false);
+
+        const touchDown = new Event("mousedown", { bubbles: true, cancelable: true });
+        Object.defineProperty(touchDown, "pointerType", { value: "touch" });
+        button.dispatchEvent(touchDown);
+        expect(touchDown.defaultPrevented).toBe(false);
+        fireEvent.click(button);
+        expect(onClick).toHaveBeenCalledTimes(1);
+    });
+});

@@ -109,13 +109,20 @@ function setup() {
     const [nodes, setNodes] = createSignal<DocumentNode[]>([md("a")]);
     const viewState = createAgentViewState(nodes);
     const [docState] = createSignal(emptyDocumentState());
+    let scrollToBottom: ((reason?: string) => void) | undefined;
     const utils = render(() => (
-        <AgentDocumentVirtualList viewState={viewState} documentState={docState} onToggleCollapse={() => {}} onTogglePin={() => {}} />
+        <AgentDocumentVirtualList
+            viewState={viewState}
+            documentState={docState}
+            onToggleCollapse={() => {}}
+            onTogglePin={() => {}}
+            scrollToBottomRef={(fn) => (scrollToBottom = fn)}
+        />
     ));
     const scrollRef = utils.container.querySelector(".agent-document") as HTMLElement;
     const buffer = utils.container.querySelector(".agent-document-streaming-buffer") as HTMLElement;
     const g = makeScrollable(scrollRef, { scrollTop: 0, scrollHeight: 500, clientHeight: 300 });
-    return { viewState, scrollRef, buffer, g, setNodes };
+    return { viewState, scrollRef, buffer, g, setNodes, scrollToBottom: (reason?: string) => scrollToBottom!(reason) };
 }
 
 /** Content grows by `px`: the buffer resizes, the browser runs the RO. */
@@ -187,6 +194,21 @@ describe("pin-to-bottom without forced layout (Phase 1)", () => {
         expect(s.viewState.stickToBottom()).toBe(false);
         grow(s, 500);
         expect(s.g.top).toBe(10);
+    });
+
+    it("a jump to the bottom after a detached scroll still pins with no content change", () => {
+        const s = setup();
+        grow(s, 400); // scrollHeight 900, clientHeight 300: pinned at 600
+        flushRaf();
+        expect(s.g.top).toBe(600);
+        s.scrollRef.dispatchEvent(new Event("pointerdown"));
+        s.g.set({ scrollTop: 100 });
+        s.scrollRef.dispatchEvent(new Event("scroll"));
+        flushRaf();
+        expect(s.viewState.stickToBottom()).toBe(false);
+        s.scrollToBottom("message-next");
+        expect(s.viewState.stickToBottom()).toBe(true);
+        expect(s.g.top).toBe(600);
     });
 });
 

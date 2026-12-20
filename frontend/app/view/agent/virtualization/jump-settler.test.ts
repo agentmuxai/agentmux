@@ -79,6 +79,96 @@ afterEach(() => {
 });
 let cleanupDom = (): void => {};
 
+describe("createJumpSettler with a top alignment", () => {
+    it("puts the target row's top edge at the top at once, clamped to the real bottom, at any zoom", () => {
+        const scroller = document.createElement("div");
+        const row = document.createElement("div");
+        row.dataset.nodeId = "r";
+        row.textContent = "target";
+        scroller.append(row);
+        document.body.append(scroller);
+        Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+        Object.defineProperty(scroller, "scrollHeight", { value: 1000, configurable: true });
+        let top = 0;
+        Object.defineProperty(scroller, "scrollTop", {
+            get: () => top,
+            set: (v: number) => {
+                top = Math.max(0, Math.min(v, 1000 - 400));
+            },
+            configurable: true,
+        });
+        Object.defineProperty(row, "offsetTop", { value: 900, configurable: true });
+        cleanupDom = () => scroller.remove();
+
+        let dispose = (): void => {};
+        createRoot((d) => {
+            dispose = d;
+            const s = {
+                scrollRef: scroller,
+                partition: () => ({ splitIndex: 0 }),
+                input: { windowOpen: () => false, pointerHeld: () => false },
+                settleNode: null as never,
+            };
+            const settler = createJumpSettler(
+                {
+                    viewState: { indexOf: () => 0 },
+                    layoutView: () => null as unknown as LayoutView,
+                    zoomFactor: () => 1.5,
+                },
+                s
+            );
+            settler.start("r", undefined, "top");
+        });
+        // 900 clamps to the true bottom (1000 - 400); no smooth scroll, no bottom spacer.
+        expect(top).toBe(600);
+        expect(row.offsetTop).toBe(900);
+        flush();
+        dispose();
+    });
+
+    it("uses the layout slice's row.start (unzoomed CSS px) for a virtualized head row", () => {
+        const scroller = document.createElement("div");
+        document.body.append(scroller);
+        Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+        Object.defineProperty(scroller, "scrollHeight", { value: 2000, configurable: true });
+        let top = 0;
+        Object.defineProperty(scroller, "scrollTop", {
+            get: () => top,
+            set: (v: number) => {
+                top = Math.max(0, Math.min(v, 2000 - 400));
+            },
+            configurable: true,
+        });
+        cleanupDom = () => scroller.remove();
+        let dispose = (): void => {};
+        createRoot((d) => {
+            dispose = d;
+            const s = {
+                scrollRef: scroller,
+                partition: () => ({ splitIndex: 2 }),
+                input: { windowOpen: () => false, pointerHeld: () => false },
+                settleNode: null as never,
+            };
+            const settler = createJumpSettler(
+                {
+                    viewState: { indexOf: () => 0 },
+                    layoutView: () =>
+                        ({
+                            rows: [{ nodeId: "r", start: 640, height: 120 }],
+                            window: { startIndex: 0, endIndex: 0 },
+                        }) as unknown as LayoutView,
+                    zoomFactor: () => 1,
+                },
+                s
+            );
+            settler.start("r", undefined, "top");
+        });
+        expect(top).toBe(640);
+        flush();
+        dispose();
+    });
+});
+
 describe("createJumpSettler with an occurrence", () => {
     it("aims at the occurrence's text range once the row draws it", () => {
         const scroller = document.createElement("div");

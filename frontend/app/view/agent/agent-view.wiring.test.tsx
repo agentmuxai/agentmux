@@ -151,6 +151,7 @@ vi.mock("./top-band/AgentTopBand", h.comp("AgentTopBand"));
 vi.mock("./components/HistoryLoadingRow", h.comp("HistoryLoadingRow"));
 vi.mock("./components/AgentDocumentView", h.comp("AgentDocumentView"));
 vi.mock("./components/NewActivityPill", h.comp("NewActivityPill"));
+vi.mock("./components/JumpToLastMessageButton", h.comp("JumpToLastMessageButton"));
 vi.mock("./components/AgentBottomPanels", h.comp("AgentBottomPanels"));
 vi.mock("./components/AgentModelUndoneCard", h.comp("AgentModelUndoneCard"));
 vi.mock("./components/AgentPreparingRow", h.comp("AgentPreparingRow"));
