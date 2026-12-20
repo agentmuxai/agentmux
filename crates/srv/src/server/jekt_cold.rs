@@ -265,6 +265,11 @@ async fn hold_decision_for(
             return None;
         }
     }
+    // A sensitive action is not a routine message: the person's words ride only its delivery and are not kept with a held one.
+    if super::jekt_terms::refuse_hold_of_action(req).is_some() {
+        delivered_because(req, "it asks for a sensitive action, which goes now with the person's words and is not kept for later");
+        return None;
+    }
     let request_id = req.request_id.clone().filter(|id| !id.is_empty())?;
     let Some(route) = crate::backend::reactive::sanitize::route_name(&req.target_agent) else {
         delivered_because(req, "its target is not an agent name");
