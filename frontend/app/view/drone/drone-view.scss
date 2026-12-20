@@ -718,6 +718,10 @@
 // cap (visible-canvas flow pixels, never a percentage of the tile).
 .drone-node-editor {
     position: absolute;
+    // Above the tile's own ports, so their dots never paint over the fields when the
+    // editor is docked across the tile (same stacking context; the tile's z-index
+    // already lifts both above the canvas controls).
+    z-index: var(--z-drone-editor);
     width: 248px;
     overflow-y: auto;
     background: var(--main-bg-color);
