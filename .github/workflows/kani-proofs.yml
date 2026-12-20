@@ -38,6 +38,8 @@ jobs:
           bash scripts/ci-apt.sh update
           bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev
       - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.event_name == 'workflow_dispatch' }}
