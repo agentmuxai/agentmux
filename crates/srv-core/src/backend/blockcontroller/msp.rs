@@ -186,6 +186,17 @@ fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mst
     if let Some(said) = &fx.sign_in_refused {
         super::persistent::surface_failure(block_id, &sign_in_failure(said), broker, mstore, event_bus);
     }
+    if let Some((said, resets_at_ms)) = &fx.quota_refused {
+        super::persistent::surface_failure(block_id, &quota_failure(said, *resets_at_ms), broker, mstore, event_bus);
+    }
+}
+
+/// The failure a turn that ran into the plan's quota is: a usage limit with the reset the host gave, so the account is
+/// limited (and a move to one with quota can follow), not signed out and not a throttle to retry.
+fn quota_failure(said: &str, resets_at_ms: Option<u64>) -> crate::agents::failure::AgentFailure {
+    let mut failure = crate::agents::failure::classify(None, None, &format!("Usage limit reached: {said}"), None);
+    failure.resets_at_ms = resets_at_ms;
+    failure
 }
 
 /// The failure a turn that ended `authRequired` is: a refused sign-in, so the pane shows its Sign in panel and the account is

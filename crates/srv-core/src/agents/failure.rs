@@ -214,6 +214,9 @@ fn names_plan_limit(hay: &str) -> bool {
         || hay.contains("session limit")
         || hay.contains("spend limit")
         || hay.contains("out of credits")
+        // Muse Code: "API error 429: Subscription quota exhausted. Your usage window resets at …", which also says
+        // `rate_limit_error`: the plan's window, not a throttle.
+        || hay.contains("quota exhausted")
         // "You've hit your limit", "hit your 5-hour limit", "hit your Opus limit": whatever window it names.
         || names_hit_your_limit(hay)
         || ["5-hour limit", "five-hour limit", "5 hour limit", "daily limit", "monthly limit"].iter().any(|w| hay.contains(w))
@@ -222,7 +225,7 @@ fn names_plan_limit(hay: &str) -> bool {
 /// Whether `hay` (lower-cased) is a refusal for the plan's quota ("Individual quota reached. Please upgrade your subscription"):
 /// it can arrive with a 401/403 status or the word "unauthorized" beside it, and is a usage limit all the same, not a sign-out.
 fn names_quota_refusal(hay: &str) -> bool {
-    hay.contains("quota reached") || hay.contains("individual quota") || hay.contains("upgrade your subscription")
+    hay.contains("quota reached") || hay.contains("individual quota") || hay.contains("quota exhausted") || hay.contains("upgrade your subscription")
 }
 
 /// "hit your <window> limit": the plan's, unless what it names is a rate: "You've hit your rate limit" (or a
