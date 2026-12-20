@@ -91,20 +91,7 @@ try {
   }
   $keyId = ((Get-Content (Join-Path $prev "AgentMux-$From-envelope.json.sig") -TotalCount 1) -split ' ')[0]
   Run-Native node @("$Root\scripts\release-manifest.mjs", 'verify', '--dir', $prev, '--tag', "v$From", '--id', $keyId, '--keys-file', "$Root\crates\common\update-keys.json") | Write-Host
-  $check = @'
-const { createHash } = require("node:crypto");
-const { readFileSync } = require("node:fs");
-const [dir, name, version] = process.argv.slice(1);
-const m = JSON.parse(readFileSync(`${dir}/AgentMux-${version}-manifest.json`, "utf8"));
-const f = m.files.find((x) => x.name === name);
-if (!f) throw new Error(`${name} is not in the signed manifest of v${version}`);
-const bytes = readFileSync(`${dir}/${name}`);
-const got = createHash("sha256").update(bytes).digest("hex");
-if (got !== f.sha256 || bytes.length !== f.size) throw new Error(`${name} is not what v${version} signed (sha256 ${got})`);
-console.log(`${name} is what v${version} signed`);
-'@
-  Set-Content -Path (Join-Path $W 'check-package.js') -Value $check
-  Run-Native node @((Join-Path $W 'check-package.js'), $prev, $prevPkg, $From) | Write-Host
+  Run-Native node @("$Root\scripts\upgrade-rehearsal\check-package.mjs", $prev, (Join-Path $prev $prevPkg)) | Write-Host
 
   # 2. A CA for the three names, made here and thrown away: it can sign for those names only, and nothing keeps its key.
   Write-Host "== a throwaway CA for GitHub's three names"
