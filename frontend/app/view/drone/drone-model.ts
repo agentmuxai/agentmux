@@ -200,7 +200,12 @@ export class DroneViewModel {
 
     setLayoutMode = (mode: DroneLayoutMode): void => {
         this._layoutMode[1](mode);
-        if (mode === "manual") this._derivedPositions[1](null);
+        if (mode === "manual") {
+            // Bump the sequence so a layout still in flight cannot write stale derived
+            // positions back while Manual (they would greet the next Auto, Tidy-ready).
+            this.layoutRequestSeq += 1;
+            this._derivedPositions[1](null);
+        }
     };
 
     /** Forget the derived positions (a different drone was opened): the next Auto request starts clean. */
@@ -219,12 +224,15 @@ export class DroneViewModel {
         const graph = this.draftAtom().graph;
         if (graph.nodes.length === 0 || wrapWidth <= 0) return;
         const seq = ++this.layoutRequestSeq;
-        void layoutGraphInWorker({
-            nodes: graph.nodes.map((n) => ({ id: n.id })),
-            edges: graph.edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
-            tile,
-            wrapWidth,
-        }).then((result) => {
+        void layoutGraphInWorker(
+            {
+                nodes: graph.nodes.map((n) => ({ id: n.id })),
+                edges: graph.edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
+                tile,
+                wrapWidth,
+            },
+            this.blockId
+        ).then((result) => {
             if (seq === this.layoutRequestSeq && result) this._derivedPositions[1](result.positions);
         });
     }
@@ -244,7 +252,7 @@ export class DroneViewModel {
         this.setLayoutMode("manual");
     }
 
-    // Node footprint is one fixed tile size (see TILE_W in drone-view.tsx): layout never
+    // Node footprint is one fixed tile size (see TILE_W in drone-canvas-helpers.ts): layout never
     // measures a node, and selecting a node opens its editor as an overlay that leaves
     // the tile — and so every wire and neighbour — where it was.
 
@@ -476,9 +484,12 @@ export class DroneViewModel {
         try {
             const wf = await RpcApi.GetDroneCommand(TabRpcClient, { id });
             if (wf) {
-                this.setDraft(wf);
+                // Reset the layout state before publishing the graph: setDraft can rerun the
+                // canvas's layout effect synchronously, and that ask must not be invalidated
+                // by a clear landing after it.
                 this.clearDerivedPositions();
                 this.setLayoutMode(defaultLayoutMode(wf.graph.nodes));
+                this.setDraft(wf);
                 this._changed[1](null);
                 void this.markBase(wf);
                 this.setSelected(null);
@@ -498,9 +509,9 @@ export class DroneViewModel {
         this.showCanvas();
         this.base = null;
         this._changed[1](null);
-        this.setDraft(BLANK_DRONE());
         this.clearDerivedPositions();
         this.setLayoutMode("auto");
+        this.setDraft(BLANK_DRONE());
         this.setSelected(null);
         this.setViewport(defaultViewport());
         this.setRuns([]);

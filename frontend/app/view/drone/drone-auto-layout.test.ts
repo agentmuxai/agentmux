@@ -144,6 +144,16 @@ describe("derived positions", () => {
         expect(model.derivedPositionsAtom()).toEqual({ n0: { x: 1000, y: 0 }, n1: { x: 1192, y: 0 }, n2: { x: 1384, y: 0 } });
     });
 
+    it("switching to Manual invalidates a layout still in flight: its late answer writes nothing back", async () => {
+        let resolveAsk: (r: LayoutGraphResult) => void = () => undefined;
+        rpc.layout.mockImplementation(() => new Promise<LayoutGraphResult>((resolve) => (resolveAsk = resolve)));
+        model.requestAutoLayout(800, { width: 144, height: 76 });
+        model.setLayoutMode("manual");
+        resolveAsk(rowLayout({ nodes: [{ id: "n0" }, { id: "n1" }, { id: "n2" }], edges: [], tile: { width: 144, height: 76 }, wrapWidth: 800 }));
+        await flush();
+        expect(model.derivedPositionsAtom()).toBeNull();
+    });
+
     it("a failed ask (null) leaves the previous derived positions standing", async () => {
         model.requestAutoLayout(800, { width: 144, height: 76 });
         await flush();
