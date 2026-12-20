@@ -27,11 +27,14 @@ export interface EditorOverlayInput {
 /** The overlay's tile-relative style: place, used width and height cap, in flow pixels. */
 export function editorOverlayStyle(input: EditorOverlayInput) {
     const { node, tileW, editorW, canvas, viewport } = input;
-    const place = (x: number, y: number, width: number, maxH: number) => ({
+    const place = (x: number, y: number, width: number, maxH: number, anchorBottom = false) => ({
         left: `${x - node.x}px`,
         top: `${y - node.y}px`,
         width: `${width}px`,
         "max-height": `${maxH}px`,
+        // Docked: y is the canvas bottom and the box translates up by its own height,
+        // so short content sits at the bottom instead of floating at the cap box's top.
+        ...(anchorBottom ? { transform: "translateY(-100%)" } : {}),
     });
     const right = node.x + tileW + 12;
     if (canvas.w <= 0 || canvas.h <= 0) return place(right, node.y, editorW, EDITOR_MAX_H);
@@ -42,7 +45,7 @@ export function editorOverlayStyle(input: EditorOverlayInput) {
     const vy1 = (canvas.h - viewport.y) / zoom;
     if (vx1 - vx0 < tileW + 12 + editorW) {
         const dockH = Math.min(vy1 - vy0, EDITOR_DOCK_H);
-        return place(vx0, vy1 - dockH, vx1 - vx0, dockH);
+        return place(vx0, vy1, vx1 - vx0, dockH, true);
     }
     const left = node.x - 12 - editorW;
     let x = right;

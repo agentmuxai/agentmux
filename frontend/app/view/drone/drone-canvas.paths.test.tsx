@@ -675,8 +675,10 @@ describe("wiring one port to another", () => {
         const style = q(".drone-node-editor")!.style;
         expect(style.left).toBe("0px");
         expect(style.width).toBe("363px");
-        // Docked at the bottom of the visible canvas, capped at 360px tall.
-        expect(style.top).toBe("140px");
+        // Docked at the bottom of the visible canvas (top at the canvas bottom, box
+        // translated up by its own height), capped at 360px tall.
+        expect(style.top).toBe("500px");
+        expect(style.transform).toBe("translateY(-100%)");
         expect(style.maxHeight).toBe("360px");
     });
 
