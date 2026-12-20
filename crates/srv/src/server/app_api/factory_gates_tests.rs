@@ -42,9 +42,10 @@ fn add(s: &Store, id: &str) {
     s.work_card_ensure(id, 1).unwrap();
 }
 
-fn set_head(s: &Store, id: &str, head: &str) {
-    let report = PrReport { repo: "o/r".into(), number: 7, state: CardPrState::Open, head: Some(head.into()), opened_at: Some(1), merged_at: None, updated_at: 5 };
-    s.work_card_pr_apply(id, &report, PrSource::Holder, 5).unwrap();
+/// The card's pull request reports `head` as of `seen` (a report that is not newer than the stored one is ignored).
+fn set_head(s: &Store, id: &str, head: &str, seen: i64) {
+    let report = PrReport { repo: "o/r".into(), number: 7, state: CardPrState::Open, head: Some(head.into()), opened_at: Some(1), merged_at: None, updated_at: seen };
+    s.work_card_pr_apply(id, &report, PrSource::Holder, seen).unwrap();
 }
 
 fn graph(_b: &Board) -> Value {
@@ -208,14 +209,14 @@ fn a_quote_on_an_agent_gate_is_not_needed_and_not_stored() {
 fn a_new_head_undoes_a_mark_of_a_gate_that_resets_on_one() {
     let (s, _d) = store();
     add(&s, "t1");
-    set_head(&s, "t1", "aaaaaaaaaaaa1111");
+    set_head(&s, "t1", "aaaaaaaaaaaa1111", 5);
     mark(&s, "t1", "look-check", "passed", json!({})).unwrap();
     let rule = rules_of(&super::super::kanban_counts::graph_for_board(&Board::default())).into_iter().find(|r| r.id == "look-check").unwrap();
     let task = s.work_board_get("t1").unwrap().unwrap();
     let m = s.factory_gate_mark_get(&task.card.board_id, "look-check", "t1").unwrap().unwrap();
     assert_eq!(effective(&m, &rule, &head_key(&task)), Effect::Passed);
 
-    set_head(&s, "t1", "bbbbbbbbbbbb2222");
+    set_head(&s, "t1", "bbbbbbbbbbbb2222", 6);
     let task = s.work_board_get("t1").unwrap().unwrap();
     assert_eq!(effective(&m, &rule, &head_key(&task)), Effect::Reset, "a push to the pull request is a new head");
 }
@@ -264,8 +265,8 @@ fn a_gate_with_no_mark_stays_rule_only_and_one_with_a_mark_is_tracked_with_what_
     assert_eq!(entries.len(), 1);
     let e = &entries[0];
     assert_eq!((e["id"].as_str(), e["tracked"].as_bool(), e["source"].as_str()), (Some("look-check"), Some(true), Some("marked")));
-    // t1 passed; t2 failed; t3 and t4 have no mark yet.
-    assert_eq!((e["waiting"].as_i64(), e["failing"].as_i64(), e["count"].as_i64(), e["passed_recent"].as_i64()), (Some(2), Some(1), Some(3), Some(0)));
+    // t1 passed (just now); t2 failed; t3 and t4 have no mark yet.
+    assert_eq!((e["waiting"].as_i64(), e["failing"].as_i64(), e["count"].as_i64(), e["passed_recent"].as_i64()), (Some(2), Some(1), Some(3), Some(1)));
     let recent = e["recent"].as_array().unwrap();
     assert_eq!(recent.len(), 2);
     assert_eq!(recent[0]["by"], "agent-a");
