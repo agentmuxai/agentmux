@@ -5,7 +5,7 @@
 
 use std::sync::mpsc;
 use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{MenuEntry, Tooltip, TrayHandle};
 
@@ -18,6 +18,10 @@ const NOT_ANSWERING_AFTER: u32 = 2;
 const EXIT_AFTER: u32 = 4;
 /// Polls missed before a server that never answered at startup ends the helper (30 s).
 const STARTUP_EXIT_AFTER: u32 = 6;
+/// An update status poll that was already in flight when Restart to update was clicked can still
+/// show the staged `ready` state: do not release the updating state for this short grace period
+/// unless the poll itself saw `waiting`/`restarting`.
+const UPDATE_CLICK_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PollOutcome {
@@ -44,8 +48,11 @@ struct State {
     /// Set when Restart to update was clicked (the server accepted it, or its request is in flight):
     /// the menu shows the updating line and disables a second update and Stop.
     updating: Option<String>,
+    /// When the click happened, so a status poll from before the click cannot release `updating`
+    /// before the server has had a moment to start the restart.
+    updating_since: Option<Instant>,
     /// Whether the status poll has confirmed the restart is waiting (or restarting) so a later
-    /// `ready` (a cancelled restart) can release the updating state.
+    /// `ready` (a cancelled or failed restart) releases the updating state at once.
     update_waiting_seen: bool,
     pending: Option<Pending>,
     notice: Option<String>,
@@ -71,6 +78,7 @@ impl Shared {
                 status: Status::Starting,
                 update: UpdateStatus::default(),
                 updating: None,
+                updating_since: None,
                 update_waiting_seen: false,
                 pending: None,
                 notice: None,
@@ -169,13 +177,28 @@ impl Shared {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let old = Self::update_line(&st);
         if let Ok(status) = result {
-            if st.updating.is_some() {
-                if status.updating_version().is_some() {
+            let waiting = status.updating_version().map(str::to_string);
+            if let Some(version) = st.updating.clone() {
+                if waiting.as_deref() == Some(version.as_str()) {
                     st.update_waiting_seen = true;
-                } else if st.update_waiting_seen {
-                    // The restart was cancelled from the page: offer the staged update again.
-                    st.updating = None;
-                    st.update_waiting_seen = false;
+                } else {
+                    // The restart was cancelled, or failed before a poll saw it waiting: release
+                    // updating once the poll has confirmed waiting, after the click grace, or at
+                    // once when the poll carries a ready-with-error result (never a pre-click one).
+                    let error = status
+                        .download
+                        .as_ref()
+                        .filter(|d| d.state == "ready" && d.version == version)
+                        .and_then(|d| d.error.clone());
+                    let grace_over = st.updating_since.map_or(true, |t| t.elapsed() >= UPDATE_CLICK_GRACE);
+                    if st.update_waiting_seen || grace_over || error.is_some() {
+                        st.updating = None;
+                        st.updating_since = None;
+                        st.update_waiting_seen = false;
+                        if let Some(error) = error {
+                            st.notice = Some(error);
+                        }
+                    }
                 }
             }
             st.update = status;
@@ -194,6 +217,7 @@ impl Shared {
             return None;
         };
         st.updating = Some(version.clone());
+        st.updating_since = Some(Instant::now());
         st.update_waiting_seen = false;
         st.notice = None;
         Some(version)
@@ -203,6 +227,7 @@ impl Shared {
     pub fn update_failed(&self, notice: String) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.updating = None;
+        st.updating_since = None;
         st.update_waiting_seen = false;
         st.notice = Some(notice);
     }
@@ -459,6 +484,44 @@ mod tests {
         shared.update_failed("this install can't upgrade itself here".into());
         let m = shared.menu_entries();
         assert!(labels(&m).contains(&"this install can\'t upgrade itself here".to_string()));
+        assert!(enabled(&m, RESTART_UPDATE));
+        assert!(enabled(&m, STOP_HEADLESS));
+    }
+
+    #[test]
+    fn a_pre_click_ready_poll_does_not_release_updating_during_the_grace() {
+        let shared = Shared::new(args());
+        shared.apply_health(Ok(Health { status: "ok".into(), working: 0 }));
+        shared.apply_update_status(Ok(update_status(Some(("0.60.89", "ready")), true)));
+        assert_eq!(shared.begin_update().as_deref(), Some("0.60.89"));
+        // A poll that was in flight before the click still says ready.
+        assert!(!shared.apply_update_status(Ok(update_status(Some(("0.60.89", "ready")), true))));
+        let m = shared.menu_entries();
+        assert!(labels(&m).contains(&"Updating to v0.60.89 — waiting for agents".to_string()));
+        assert!(!enabled(&m, STOP_HEADLESS));
+        // After the grace, a ready status releases updating and offers the staged restart again.
+        {
+            let mut st = shared.state.lock().unwrap();
+            st.updating_since = Some(Instant::now() - Duration::from_secs(10));
+        }
+        assert!(shared.apply_update_status(Ok(update_status(Some(("0.60.89", "ready")), true))));
+        let m = shared.menu_entries();
+        assert!(enabled(&m, RESTART_UPDATE));
+        assert!(enabled(&m, STOP_HEADLESS));
+    }
+
+    #[test]
+    fn an_immediate_failed_restart_releases_updating_and_shows_the_download_error() {
+        let shared = Shared::new(args());
+        shared.apply_health(Ok(Health { status: "ok".into(), working: 0 }));
+        shared.apply_update_status(Ok(update_status(Some(("0.60.89", "ready")), true)));
+        assert_eq!(shared.begin_update().as_deref(), Some("0.60.89"));
+        let mut failed = update_status(Some(("0.60.89", "ready")), true);
+        failed.download.as_mut().unwrap().error = Some("The upgrade to 0.60.89 didn't start: disk full".into());
+        // A ready-with-error answer is never a pre-click poll: it releases updating at once.
+        assert!(shared.apply_update_status(Ok(failed)));
+        let m = shared.menu_entries();
+        assert!(labels(&m).contains(&"The upgrade to 0.60.89 didn't start: disk full".to_string()));
         assert!(enabled(&m, RESTART_UPDATE));
         assert!(enabled(&m, STOP_HEADLESS));
     }
