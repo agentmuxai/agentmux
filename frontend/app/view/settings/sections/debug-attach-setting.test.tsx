@@ -31,7 +31,7 @@ afterEach(() => {
 describe("Debug attach in Settings", () => {
     it("is on until the person turns it off, and turning it off writes debug:attach:enabled", () => {
         render(() => <AgentsSection />);
-        expect(screen.getByText("Let agents read this AgentMux's performance")).toBeTruthy();
+        expect(screen.getByText("Debug attach")).toBeTruthy();
         expect(attachSwitch()?.getAttribute("aria-checked")).toBe("true");
         fireEvent.click(attachSwitch()!);
         expect(setConfig).toHaveBeenCalledWith({}, { "debug:attach:enabled": false });
