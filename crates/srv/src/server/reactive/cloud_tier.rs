@@ -90,7 +90,10 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
         Ok(carried) => (Some(carried), ""),
         Err(reason) => (None, reason),
     };
-    let outcome = crate::muxbus::relay::relay_inject(
+    // The origin message id rides as the idempotency key: a submit retried after an ambiguous
+    // outcome (or the same message sent again) is answered with the row this submit stored,
+    // instead of a second copy — and the key is what joins the two ids afterwards.
+    let outcome = crate::muxbus::relay::relay_inject_keyed(
         &crate::muxbus::relay::rest_base_url(),
         &state.http_client,
         &credential.token,
@@ -99,13 +102,14 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
         &wire.message,
         priority,
         carried.as_ref(), req.cloud_files.as_deref(), req.jekt_tier.as_ref(), req.expires_at_ms,
+        crate::muxbus::relay::relay_idempotency_key(&msg_id),
     )
     .await;
 
     match outcome {
-        crate::muxbus::relay::RelayOutcome::Queued { injection_id, target_in_account } => {
+        crate::muxbus::relay::RelayOutcome::Queued { injection_id, target_in_account, delivery_ttl_seconds } => {
             let signing = (carried.is_some(), unsigned_reason);
-            CloudVerdict::Accepted(accepted(state, req, source, priority, injection_id, target_in_account, signing).await)
+            CloudVerdict::Accepted(accepted(state, req, source, priority, injection_id, target_in_account, signing, &msg_id, delivery_ttl_seconds).await)
         }
         crate::muxbus::relay::RelayOutcome::Limited(plain) => {
             tracing::warn!(target = %req.target_agent, "cloud relay refused for a limit");
@@ -162,6 +166,8 @@ async fn accepted(
     injection_id: Option<String>,
     target_in_account: Option<bool>,
     signing: (bool, &str),
+    msg_id: &str,
+    delivery_ttl_seconds: Option<i64>,
 ) -> serde_json::Value {
     let request_id = injection_id.unwrap_or_default();
     tracing::info!(
@@ -196,9 +202,11 @@ async fn accepted(
         priority, req.files_delivery.as_ref(),
     );
     // Watched for the sender's sake: a message nobody picks up is reported, not forgotten
-    // (muxbus::relay_watch). The LAN peers go in the answer: the target is on none of them.
-    crate::muxbus::relay_watch::watch(state.reactive_handler, source, &req.target_agent, &request_id);
+    // (muxbus::relay_watch), for the window the relay declared in its answer. The LAN peers go
+    // in the answer: the target is on none of them.
+    let ttl_ms = delivery_ttl_seconds.filter(|s| *s > 0).map(|s| (s as u64).saturating_mul(1000)).unwrap_or(0);
+    crate::muxbus::relay_watch::watch(state.reactive_handler, source, &req.target_agent, &request_id, Some(msg_id), ttl_ms);
     let peers = state.lan_discovery.get_instances().iter().map(crate::backend::lan::peer_words::describe_peer).collect();
-    let body = crate::server::name_resolution::with_did_you_mean(state, &req.target_agent, crate::muxbus::relay_watch::queued_answer(request_id.clone(), target_in_account, peers, now_unix_secs().max(0) as u64)).await;
+    let body = crate::server::name_resolution::with_did_you_mean(state, &req.target_agent, crate::muxbus::relay_watch::queued_answer(request_id.clone(), target_in_account, peers, delivery_ttl_seconds, now_unix_secs().max(0) as u64)).await;
     flow_notes::queued(state, req, &request_id, body)
 }
