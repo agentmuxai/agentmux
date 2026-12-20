@@ -254,7 +254,7 @@ pub(super) async fn list(state: &AppState, req: RunsListRequest) -> Result<RunsL
                         aliases.insert(old, drone_id);
                     }
                 }
-            }
+            };
         }
         let id_filter: Option<Vec<String>> = req.drone_id.as_ref().map(|did| ids_of_drone(did, &drones, &aliases));
         let raw = ledger
@@ -489,7 +489,7 @@ mod tests {
         state.mstore.job_run_insert(&skipped).unwrap();
         let got = list(&state, RunsListRequest { drone_id: None, source: None, result: Some("skipped".into()), limit: None, before: None }).await.unwrap();
         assert_eq!(got.runs.len(), 1);
-        assert_eq!((got.runs[0].id.as_str(), got.runs[0].has_steps), ("r2", false));
+        assert_eq!((got.runs[0].run.id.as_str(), got.runs[0].has_steps), ("r2", false));
         let got = list(&state, RunsListRequest { drone_id: Some(saved.id.clone()), source: Some("triggers".into()), result: None, limit: None, before: None }).await.unwrap();
         assert_eq!(got.runs.len(), 2, "both rows of that drone's trigger");
     }
