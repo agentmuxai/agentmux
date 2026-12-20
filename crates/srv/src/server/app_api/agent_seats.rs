@@ -206,6 +206,8 @@ fn summary_of(p: &PlannedSeat, actor_uid: &str) -> String {
 }
 
 /// The role an agent on another machine (`slug@machine`) has on its own machine, as that machine lists it to the LAN.
+/// A machine lists its agents by name, and the caller is known by its slug: an agent renamed since is not found, and then it has
+/// no role here (the check refuses, never guesses).
 fn remote_role(state: &AppState, who: &str) -> Option<String> {
     let (slug, machine) = who.rsplit_once('@')?;
     let slug = slug.to_lowercase();

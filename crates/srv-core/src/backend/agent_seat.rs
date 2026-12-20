@@ -230,8 +230,8 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
             _ => {}
         }
     }
-    if holder.as_deref() == Some(target_id) && new_role != Some(SUPER_ROLE) && !itself {
-        return Err("the super seat moves only from its holder: ask the super agent or the person".to_string());
+    if holder.as_deref() == Some(target_id) && !itself {
+        return Err("the super agent's seat is changed only by the super agent or the person: ask them".to_string());
     }
     if itself {
         let was_leader = mstore.agent_seat_get(target_id).is_some_and(|s| s.role == LEADER_ROLE);

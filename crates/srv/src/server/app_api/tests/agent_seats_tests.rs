@@ -371,7 +371,7 @@ async fn the_super_seat_moves_only_from_its_holder_and_a_vacant_one_is_set_only_
     let (status, body) = call(&state, Some(&ldr), json!({ "seats": [{ "agent": a.slug, "seat": { "role": "super" } }] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     // Held by a: a non-holder, a leader included, can neither take it nor name another agent for it, nor move the holder off it.
-    for (caller, agent_to_set, role) in [(&b, &b, "super"), (&ldr, &b, "super"), (&ldr, &a, "worker"), (&b, &a, "worker")] {
+    for (caller, agent_to_set, role) in [(&b, &b, "super"), (&ldr, &b, "super"), (&ldr, &a, "worker"), (&ldr, &a, "super"), (&b, &a, "worker")] {
         let (status, body) = call(&state, Some(caller), json!({ "seats": [{ "agent": agent_to_set.slug, "seat": { "role": role } }] })).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{role} for {}: {body}", agent_to_set.slug);
         assert!(body["error"].as_str().unwrap().contains("super"), "{body}");
