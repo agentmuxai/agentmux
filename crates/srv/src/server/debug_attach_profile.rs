@@ -27,8 +27,8 @@ const MIN_SECONDS: u64 = 2;
 const MAX_SECONDS: u64 = 30;
 /// A profile is not started when a key was pressed more recently than this.
 const QUIET_BEFORE_MS: u64 = 3_000;
-/// A running profile ends early when a key is pressed within this of a check.
-const STOP_IF_KEY_WITHIN_MS: u64 = 1_000;
+/// Slack on top of the time since the previous look, for the page's own delay in answering.
+const KEY_SLACK_MS: u64 = 300;
 /// How often a running profile looks at the lease and at the keyboard.
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 /// How long the host may take to start or stop (a stalled page).
@@ -39,7 +39,8 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// The one profile an instance runs at a time. While it holds a started profile, dropping it (the caller went away) stops that
 /// profile in the window and throws it away.
 struct Running {
-    started: Option<(AppState, String)>,
+    /// The state, the agent's pane, and the window the host started the profile in (known once it answered).
+    started: Option<(AppState, String, Option<String>)>,
 }
 
 impl Running {
@@ -50,18 +51,18 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        if let Some((state, block)) = self.started.take() {
+        if let Some((state, block, window)) = self.started.take() {
             tokio::spawn(async move {
-                let _ = host(&state, &block, "abort").await;
+                let _ = host(&state, &block, "abort", window.as_deref()).await;
             });
         }
         RUNNING.store(false, Ordering::Release);
     }
 }
 
-/// `start`, `stop` or `abort` in the window that holds `block`; the host's answer, or a short reason.
-async fn host(state: &AppState, block: &str, op: &str) -> Result<Value, String> {
-    super::super::ui_handlers::proxy_value(state, "attach_profile", json!({ "block_id": block, "op": op }), HOST_WAIT)
+/// `start` in the window that holds `block`, or `stop` or `abort` in the `window` the start answered; the host's answer, or a short reason.
+async fn host(state: &AppState, block: &str, op: &str, window: Option<&str>) -> Result<Value, String> {
+    super::super::ui_handlers::proxy_value(state, "attach_profile", json!({ "block_id": block, "op": op, "window": window }), HOST_WAIT)
         .await
         .map_err(|(_, e)| e.chars().take(160).collect())
 }
@@ -73,6 +74,12 @@ fn quiet_for(since_last_key_ms: Option<u64>, need_ms: u64) -> Result<(), u64> {
         Some(since) if since < need_ms => Err(need_ms - since),
         _ => Ok(()),
     }
+}
+
+/// Whether a key was pressed since the previous look, `gap_ms` ago: the time since the last key is shorter than the gap (with the page's
+/// delay in answering allowed for). A fixed window shorter than the gap would miss a key pressed just after a look.
+fn typed_in_the_gap(since_last_key_ms: Option<u64>, gap_ms: u64) -> bool {
+    since_last_key_ms.is_some_and(|since| since < gap_ms + KEY_SLACK_MS)
 }
 
 /// How long since the person last typed in the agent's own window, from the page's typing numbers.
@@ -116,18 +123,21 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
     if let Err(wait_ms) = quiet_for(since_last_key(state, &who.uid).await, QUIET_BEFORE_MS) {
         return Err(Refusal { error: "busy", message: "the person is typing in your window: a profile waits until they stop".into(), retry_after_ms: Some(wait_ms + 1) });
     }
-    host(state, &block, "start").await.map_err(|e| Refusal::new("profile_failed", format!("the window did not start a profile: {e}")))?;
-    running.started = Some((state.clone(), block.clone()));
+    // Armed before the start is sent: a start whose answer never arrives may still have begun, and dropping this stops it.
+    running.started = Some((state.clone(), block.clone(), None));
+    let started = host(state, &block, "start", None).await.map_err(|e| Refusal::new("profile_failed", format!("the window did not start a profile: {e}")))?;
+    let window = started["window"].as_str().map(str::to_string);
+    running.started = Some((state.clone(), block.clone(), window.clone()));
     audit_note(state, &lease, &format!("profile started for up to {seconds} s"));
     let began = Instant::now();
     let early = watch_run(state, &who.uid, &lease.id, seconds).await;
     running.started = None;
     if early == Some(Early::AttachEnded) {
-        let _ = host(state, &block, "abort").await;
+        let _ = host(state, &block, "abort", window.as_deref()).await;
         audit_note(state, &lease, "profile dropped: the attach ended during it");
         return Err(Refusal::new("not_attached", "the attach ended during the profile (Stop, the cap, or the switch in Settings): nothing is returned"));
     }
-    let reduced = host(state, &block, "stop").await.map_err(|e| Refusal::new("profile_failed", format!("the window did not return the profile: {e}")))?;
+    let reduced = host(state, &block, "stop", window.as_deref()).await.map_err(|e| Refusal::new("profile_failed", format!("the window did not return the profile: {e}")))?;
     audit_note(state, &lease, &format!("profile ended after {} s{}", began.elapsed().as_secs(), early.map_or("", |_| " (the person started typing)")));
     Ok(json!({
         "ok": true,
@@ -150,15 +160,20 @@ enum Early {
 async fn watch_run(state: &AppState, uid: &str, lease_id: &str, seconds: u64) -> Option<Early> {
     let began = Instant::now();
     let cap = Duration::from_secs(seconds);
+    // The time of the last look at the keyboard: the one before the profile began (the quiet check) is this call's own start.
+    let mut last_look = began;
     while began.elapsed() < cap {
         tokio::time::sleep(CHECK_EVERY.min(cap.saturating_sub(began.elapsed()))).await;
         expire_now(state);
         if leases().by_id(lease_id).is_none() {
             return Some(Early::AttachEnded);
         }
-        if since_last_key(state, uid).await.is_some_and(|ms| ms < STOP_IF_KEY_WITHIN_MS) {
+        let looked = Instant::now();
+        let since = since_last_key(state, uid).await;
+        if typed_in_the_gap(since, looked.duration_since(last_look).as_millis() as u64) {
             return Some(Early::PersonTyping);
         }
+        last_look = looked;
     }
     None
 }
@@ -172,6 +187,15 @@ mod tests {
         assert_eq!(quiet_for(Some(500), QUIET_BEFORE_MS), Err(2_500));
         assert_eq!(quiet_for(Some(3_000), QUIET_BEFORE_MS), Ok(()));
         assert_eq!(quiet_for(None, QUIET_BEFORE_MS), Ok(()), "no key since the page loaded, or no way to tell");
+    }
+
+    #[test]
+    fn a_key_pressed_anywhere_in_the_gap_since_the_last_look_counts() {
+        // Looked 1 s ago: a key 200 ms old or 1.2 s old (just after the last look, answered slowly) is in the gap; one 5 s old is not.
+        assert!(typed_in_the_gap(Some(200), 1_000));
+        assert!(typed_in_the_gap(Some(1_200), 1_000));
+        assert!(!typed_in_the_gap(Some(5_000), 1_000));
+        assert!(!typed_in_the_gap(None, 1_000));
     }
 
     #[test]
