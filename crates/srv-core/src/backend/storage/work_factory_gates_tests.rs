@@ -227,6 +227,6 @@ fn a_watch_is_set_replaced_listed_and_removed() {
 
     assert!(s.factory_watch_remove("b1", "a").unwrap());
     assert!(!s.factory_watch_remove("b1", "a").unwrap());
-    assert_eq!(s.factory_watches_drop_agent("b").unwrap(), 1);
+    assert!(s.factory_watch_remove("b1", "b").unwrap());
     assert!(s.factory_watches("b1").unwrap().is_empty());
 }

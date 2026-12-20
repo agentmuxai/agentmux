@@ -466,14 +466,15 @@ pub(crate) fn tell_watchers(store: &Store, sink: &dyn NoteSink, t: &Telling<'_>,
 }
 
 /// After a mark or a clear: the event, and the notes. A failed mark is a problem for the gate; when no failed mark is left
-/// on the gate, it is back to normal.
-pub(crate) fn after_mark(state: &AppState, out: &MarkOutcome, actor: &str) {
+/// on the gate, it is back to normal. The notes read the store, so they run off the async task.
+pub(crate) async fn after_mark(state: &AppState, out: MarkOutcome, actor: &str) {
     state.broker.publish_event::<crate::backend::mps_events::FactoryGate>(
         &crate::backend::mps_events::FactoryGateEvent { board: out.board.clone(), gate: out.gate.clone(), task: out.task_ref.clone(), state: out.state.clone() },
         vec![],
         0,
     );
-    notify_after_mark(&state.work_store, &AgentNotes, out, actor, now_ms());
+    let (store, actor) = (state.work_store.clone(), actor.to_string());
+    let _ = tokio::task::spawn_blocking(move || notify_after_mark(&store, &AgentNotes, &out, &actor, now_ms())).await;
 }
 
 fn notify_after_mark(store: &Store, sink: &dyn NoteSink, out: &MarkOutcome, actor: &str, now: i64) {
@@ -527,7 +528,7 @@ pub(crate) async fn act(state: &AppState, who: (&str, &str), action: &str, body:
     Some(match done {
         Ok(Ok((answer, outcome))) => {
             if let Some(out) = outcome {
-                after_mark(state, &out, who.1);
+                after_mark(state, out, who.1).await;
             }
             Ok(answer)
         }

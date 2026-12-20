@@ -342,7 +342,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Drop the marks and watches of tasks no longer in the queue. Their history stays.
+    /// Drop the marks of tasks no longer in the queue (the Kanban's own prune calls this). Their history stays.
     pub fn factory_gates_prune(&self) -> Result<usize, StoreError> {
         let conn = self.conn().lock().unwrap();
         Ok(conn.execute("DELETE FROM db_factory_gate_marks WHERE work_id NOT IN (SELECT id FROM db_work_queue)", [])?)
@@ -363,12 +363,6 @@ impl Store {
     pub fn factory_watch_remove(&self, board: &str, agent: &str) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
         Ok(conn.execute("DELETE FROM db_factory_watches WHERE board = ?1 AND agent = ?2", params![board, agent])? > 0)
-    }
-
-    /// Drop every watch of an agent that stopped or was removed.
-    pub fn factory_watches_drop_agent(&self, agent: &str) -> Result<usize, StoreError> {
-        let conn = self.conn().lock().unwrap();
-        Ok(conn.execute("DELETE FROM db_factory_watches WHERE agent = ?1", params![agent])?)
     }
 
     /// The watches of `board`.
