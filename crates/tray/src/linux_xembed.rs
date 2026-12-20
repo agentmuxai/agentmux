@@ -181,6 +181,8 @@ enum PopupOutcome {
     CloseAll,
 }
 
+type PopupRect = (i16, i16, u16, u16);
+
 /// The X core font (`fixed`) is 8-bit: fold the few Unicode punctuation marks the menu model
 /// uses (em/en dashes, ellipsis) to ASCII and everything else to `?`.
 fn normalize_text(s: &str) -> String {
@@ -340,6 +342,136 @@ fn rgb_pixel(rgb: [u8; 3]) -> u32 {
     ((rgb[0] as u32) << 16) | ((rgb[1] as u32) << 8) | rgb[2] as u32
 }
 
+struct Atoms {
+    opcode: Atom,
+    xembed_info: Atom,
+    tray_visual: Atom,
+    net_wm_name: Atom,
+    utf8_string: Atom,
+}
+
+fn open_tray() -> Result<(RustConnection, Screen, Window, Atoms), String> {
+    let (conn, screen_num) = x11rb::connect(None).map_err(|e| format!("X11 connect: {e}"))?;
+    let screen = conn
+        .setup()
+        .roots
+        .get(screen_num)
+        .ok_or_else(|| "X11 screen missing".to_string())?
+        .clone();
+    let selection = intern(&conn, selection_atom_name(screen_num).as_bytes())?;
+    let owner = conn.get_selection_owner(selection).map_err(conn_err)?.reply().map_err(conn_err)?.owner;
+    if owner == NONE {
+        return Err("no X11 system-tray manager owns the selection".to_string());
+    }
+    let atoms = Atoms {
+        opcode: intern(&conn, b"_NET_SYSTEM_TRAY_OPCODE")?,
+        xembed_info: intern(&conn, b"_XEMBED_INFO")?,
+        tray_visual: intern(&conn, b"_NET_SYSTEM_TRAY_VISUAL")?,
+        net_wm_name: intern(&conn, b"_NET_WM_NAME")?,
+        utf8_string: intern(&conn, b"UTF8_STRING")?,
+    };
+    Ok((conn, screen, owner, atoms))
+}
+
+struct IconSetup {
+    window: Window,
+    gc: u32,
+    data: Vec<u8>,
+    depth: u8,
+}
+
+fn setup_icon(
+    conn: &RustConnection,
+    screen: &Screen,
+    owner: Window,
+    atoms: &Atoms,
+    host: &dyn TrayHost,
+) -> Result<IconSetup, String> {
+    let argb_visual = tray_visual_id(conn, owner, atoms.tray_visual).filter(|v| visual_depth(screen, *v) == Some(32));
+    let (depth, visual, colormap) = match argb_visual {
+        Some(v) => {
+            let cmap = conn.generate_id().map_err(conn_err)?;
+            conn.create_colormap(ColormapAlloc::NONE, cmap, screen.root, v).map_err(conn_err)?;
+            (32u8, v, Some(cmap))
+        }
+        None => (screen.root_depth, screen.root_visual, None),
+    };
+    if depth != 32 && screen.root_depth != 24 {
+        return Err(format!("unsupported X11 root depth {}", screen.root_depth));
+    }
+    let (src_rgba, sw, sh) = source_rgba(host.icon());
+    let scaled = scale_rgba(&src_rgba, sw, sh, ICON_SIZE);
+    let data = if depth == 32 {
+        pixels_argb_premultiplied(&scaled)
+    } else {
+        pixels_bgrx_over(&scaled, FLATTEN_BG_RGB)
+    };
+    let bg_pixel = if depth == 32 { 0 } else { rgb_pixel(FLATTEN_BG_RGB) };
+
+    let window = conn.generate_id().map_err(conn_err)?;
+    let mut aux = CreateWindowAux::new().background_pixel(bg_pixel).event_mask(
+        EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE,
+    );
+    if let Some(cmap) = colormap {
+        aux = aux.colormap(cmap).border_pixel(0);
+    }
+    conn.create_window(
+        depth,
+        window,
+        screen.root,
+        0,
+        0,
+        ICON_SIZE as u16,
+        ICON_SIZE as u16,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        visual,
+        &aux,
+    )
+    .map_err(conn_err)?;
+
+    // XEMBED_INFO: protocol version 0, mapped flag set (`_XEMBED_MAPPED`).
+    conn.change_property32(PropMode::REPLACE, window, atoms.xembed_info, atoms.xembed_info, &[0, 1])
+        .map_err(conn_err)?;
+    let title = normalize_text(&host.tooltip(host.reachable()).title);
+    let title_bytes = title.as_bytes();
+    conn.change_property8(PropMode::REPLACE, window, AtomEnum::WM_NAME, AtomEnum::STRING, title_bytes)
+        .map_err(conn_err)?;
+    conn.change_property8(PropMode::REPLACE, window, atoms.net_wm_name, atoms.utf8_string, title_bytes)
+        .map_err(conn_err)?;
+    let gc = conn.generate_id().map_err(conn_err)?;
+    conn.create_gc(gc, window, &CreateGCAux::new().graphics_exposures(0)).map_err(conn_err)?;
+    Ok(IconSetup { window, gc, data, depth })
+}
+
+struct MenuSetup {
+    gc: u32,
+    char_width: i16,
+    font_ascent: i16,
+    font_descent: i16,
+}
+
+fn setup_menu(conn: &RustConnection, root: Window) -> Result<MenuSetup, String> {
+    let font = conn.generate_id().map_err(conn_err)?;
+    conn.open_font(font, b"fixed").map_err(conn_err)?;
+    let info = conn.query_font(font).map_err(conn_err)?.reply().map_err(conn_err)?;
+    let char_width = if info.min_bounds.character_width > 0 { info.min_bounds.character_width } else { 6 };
+    let font_ascent = if info.font_ascent > 0 { info.font_ascent } else { 11 };
+    let font_descent = if info.font_descent > 0 { info.font_descent } else { 3 };
+    let gc = conn.generate_id().map_err(conn_err)?;
+    conn.create_gc(
+        gc,
+        root,
+        &CreateGCAux::new()
+            .font(font)
+            .foreground(MENU_FG)
+            .background(MENU_BG)
+            .graphics_exposures(0),
+    )
+    .map_err(conn_err)?;
+    Ok(MenuSetup { gc, char_width, font_ascent, font_descent })
+}
+
 struct XEmbed {
     conn: RustConnection,
     root: Window,
@@ -362,116 +494,17 @@ struct XEmbed {
 
 impl XEmbed {
     fn start(host: Arc<dyn TrayHost>, tx: mpsc::Sender<String>) -> Result<XEmbed, String> {
-        let (conn, screen_num) = x11rb::connect(None).map_err(|e| format!("X11 connect: {e}"))?;
-        let screen = conn
-            .setup()
-            .roots
-            .get(screen_num)
-            .ok_or_else(|| "X11 screen missing".to_string())?
-            .clone();
-        let selection = intern(&conn, selection_atom_name(screen_num).as_bytes())?;
-        let owner = conn.get_selection_owner(selection).map_err(conn_err)?.reply().map_err(conn_err)?.owner;
-        if owner == NONE {
-            return Err("no X11 system-tray manager owns the selection".to_string());
-        }
-
-        let opcode = intern(&conn, b"_NET_SYSTEM_TRAY_OPCODE")?;
-        let xembed_info = intern(&conn, b"_XEMBED_INFO")?;
-        let tray_visual = intern(&conn, b"_NET_SYSTEM_TRAY_VISUAL")?;
-        let net_wm_name = intern(&conn, b"_NET_WM_NAME")?;
-        let utf8_string = intern(&conn, b"UTF8_STRING")?;
-
-        let argb_visual = tray_visual_id(&conn, owner, tray_visual).filter(|v| visual_depth(&screen, *v) == Some(32));
-        let (icon_depth, icon_visual, icon_colormap) = match argb_visual {
-            Some(v) => {
-                let cmap = conn.generate_id().map_err(conn_err)?;
-                conn.create_colormap(ColormapAlloc::NONE, cmap, screen.root, v).map_err(conn_err)?;
-                (32u8, v, Some(cmap))
-            }
-            None => (screen.root_depth, screen.root_visual, None),
-        };
-        if icon_depth != 32 && screen.root_depth != 24 {
-            return Err(format!("unsupported X11 root depth {}", screen.root_depth));
-        }
-
-        let (src_rgba, sw, sh) = source_rgba(host.icon());
-        let scaled = scale_rgba(&src_rgba, sw, sh, ICON_SIZE);
-        let icon_data = if icon_depth == 32 {
-            pixels_argb_premultiplied(&scaled)
-        } else {
-            pixels_bgrx_over(&scaled, FLATTEN_BG_RGB)
-        };
-        let bg_pixel = if icon_depth == 32 { 0 } else { rgb_pixel(FLATTEN_BG_RGB) };
-
-        let icon_window = conn.generate_id().map_err(conn_err)?;
-        let mut aux = CreateWindowAux::new()
-            .background_pixel(bg_pixel)
-            .event_mask(
-                EventMask::EXPOSURE | EventMask::STRUCTURE_NOTIFY | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE,
-            );
-        if let Some(cmap) = icon_colormap {
-            aux = aux.colormap(cmap).border_pixel(0);
-        }
-        conn.create_window(
-            icon_depth,
-            icon_window,
-            screen.root,
-            0,
-            0,
-            ICON_SIZE as u16,
-            ICON_SIZE as u16,
-            0,
-            WindowClass::INPUT_OUTPUT,
-            icon_visual,
-            &aux,
-        )
-        .map_err(conn_err)?;
-
-        // XEMBED_INFO: protocol version 0, mapped flag set (`_XEMBED_MAPPED`).
-        conn.change_property32(PropMode::REPLACE, icon_window, xembed_info, xembed_info, &[0, 1])
-            .map_err(conn_err)?;
-        let title = normalize_text(&host.tooltip(host.reachable()).title);
-        let title_bytes = title.as_bytes();
-        conn.change_property8(PropMode::REPLACE, icon_window, AtomEnum::WM_NAME, AtomEnum::STRING, title_bytes)
-            .map_err(conn_err)?;
-        conn.change_property8(PropMode::REPLACE, icon_window, net_wm_name, utf8_string, title_bytes)
-            .map_err(conn_err)?;
-
-        let icon_gc = conn.generate_id().map_err(conn_err)?;
-        conn.create_gc(icon_gc, icon_window, &CreateGCAux::new().graphics_exposures(0))
-            .map_err(conn_err)?;
-
-        let font = conn.generate_id().map_err(conn_err)?;
-        conn.open_font(font, b"fixed").map_err(conn_err)?;
-        let font_info = conn.query_font(font).map_err(conn_err)?.reply().map_err(conn_err)?;
-        let char_width = if font_info.min_bounds.character_width > 0 {
-            font_info.min_bounds.character_width
-        } else {
-            6
-        };
-        let font_ascent = if font_info.font_ascent > 0 { font_info.font_ascent } else { 11 };
-        let font_descent = if font_info.font_descent > 0 { font_info.font_descent } else { 3 };
-        let menu_gc = conn.generate_id().map_err(conn_err)?;
-        conn.create_gc(
-            menu_gc,
-            screen.root,
-            &CreateGCAux::new()
-                .font(font)
-                .foreground(MENU_FG)
-                .background(MENU_BG)
-                .graphics_exposures(0),
-        )
-        .map_err(conn_err)?;
-
+        let (conn, screen, owner, atoms) = open_tray()?;
+        let icon = setup_icon(&conn, &screen, owner, &atoms, host.as_ref())?;
+        let menu = setup_menu(&conn, screen.root)?;
         let dock = ClientMessageEvent::new(
             32,
-            icon_window,
-            opcode,
-            ClientMessageData::from([CURRENT_TIME, SYSTEM_TRAY_REQUEST_DOCK, icon_window, 0, 0]),
+            icon.window,
+            atoms.opcode,
+            ClientMessageData::from([CURRENT_TIME, SYSTEM_TRAY_REQUEST_DOCK, icon.window, 0, 0]),
         );
         conn.send_event(false, owner, EventMask::NO_EVENT, dock).map_err(conn_err)?;
         conn.flush().map_err(conn_err)?;
-
         let escape = escape_keycode(&conn);
         host.log("tray: legacy X11 XEmbed icon created");
         Ok(XEmbed {
@@ -481,14 +514,14 @@ impl XEmbed {
             screen_height: screen.height_in_pixels,
             screen_depth: screen.root_depth,
             screen_visual: screen.root_visual,
-            icon_window,
-            icon_gc,
-            icon_data,
-            icon_depth,
-            menu_gc,
-            char_width,
-            font_ascent,
-            font_descent,
+            icon_window: icon.window,
+            icon_gc: icon.gc,
+            icon_data: icon.data,
+            icon_depth: icon.depth,
+            menu_gc: menu.gc,
+            char_width: menu.char_width,
+            font_ascent: menu.font_ascent,
+            font_descent: menu.font_descent,
             escape,
             host,
             tx,
@@ -585,13 +618,25 @@ impl XEmbed {
         let _ = self.conn.flush();
     }
 
-    fn run_popup(
-        &mut self,
-        rows: Vec<Row>,
-        x: i16,
-        y: i16,
-        parent: Option<(i16, i16, u16, u16)>,
-    ) -> PopupOutcome {
+    fn run_popup(&mut self, rows: Vec<Row>, x: i16, y: i16, parent: Option<PopupRect>) -> PopupOutcome {
+        let Some(mut popup) = self.create_popup(rows, x, y) else {
+            return PopupOutcome::CloseAll;
+        };
+        let outcome = loop {
+            match self.conn.wait_for_event() {
+                Ok(ev) => {
+                    if let Some(outcome) = self.popup_event(&mut popup, ev, parent) {
+                        break outcome;
+                    }
+                }
+                Err(_) => break PopupOutcome::CloseAll,
+            }
+        };
+        self.close_popup(popup.window);
+        outcome
+    }
+
+    fn create_popup(&self, rows: Vec<Row>, x: i16, y: i16) -> Option<Popup> {
         let text_widths: Vec<i16> = rows
             .iter()
             .map(|r| (r.label.chars().count() as i16).saturating_mul(self.char_width))
@@ -601,10 +646,7 @@ impl XEmbed {
         let max_y = (self.screen_height as i16 - height as i16).max(0);
         let x = x.clamp(0, max_x);
         let y = y.clamp(0, max_y);
-        let window = match self.conn.generate_id() {
-            Ok(w) => w,
-            Err(_) => return PopupOutcome::CloseAll,
-        };
+        let window = self.conn.generate_id().ok()?;
         let aux = CreateWindowAux::new()
             .background_pixel(MENU_BG)
             .override_redirect(1)
@@ -616,8 +658,7 @@ impl XEmbed {
                     | EventMask::KEY_PRESS
                     | EventMask::LEAVE_WINDOW,
             );
-        if self
-            .conn
+        self.conn
             .create_window(
                 self.screen_depth,
                 window,
@@ -631,105 +672,110 @@ impl XEmbed {
                 self.screen_visual,
                 &aux,
             )
-            .is_err()
-        {
-            return PopupOutcome::CloseAll;
-        }
+            .ok()?;
         let tops = row_tops(&rows);
-        let mut popup = Popup { window, x, y, width, height, rows, tops, hover: None };
+        let popup = Popup { window, x, y, width, height, rows, tops, hover: None };
         let _ = self.conn.map_window(window);
         let _ = self.conn.flush();
         self.grab_popup(window);
+        Some(popup)
+    }
 
-        let outcome = loop {
-            match self.conn.wait_for_event() {
-                Ok(ev) => match ev {
-                    Event::Expose(e) if e.window == window => self.draw_popup(&popup),
-                    Event::MotionNotify(e) if e.event == window => {
-                        let hover = row_at(&popup.rows, &popup.tops, e.event_y).filter(|i| {
-                            matches!(
-                                popup.rows[*i].kind,
-                                RowKind::Item { enabled: true, .. } | RowKind::Submenu { .. }
-                            )
-                        });
-                        if hover != popup.hover {
-                            popup.hover = hover;
-                            self.draw_popup(&popup);
-                        }
-                    }
-                    Event::LeaveNotify(e) if e.event == window => {
-                        if popup.hover.is_some() {
-                            popup.hover = None;
-                            self.draw_popup(&popup);
-                        }
-                    }
-                    Event::ButtonPress(e) if e.event == window => {
-                        let inside = e.event_x >= 0
-                            && e.event_y >= 0
-                            && e.event_x < popup.width as i16
-                            && e.event_y < popup.height as i16;
-                        if !inside {
-                            let in_parent = parent.is_some_and(|(px, py, pw, ph)| {
-                                e.root_x >= px
-                                    && e.root_x < px + pw as i16
-                                    && e.root_y >= py
-                                    && e.root_y < py + ph as i16
-                            });
-                            break if in_parent { PopupOutcome::Dismissed } else { PopupOutcome::CloseAll };
-                        }
-                        if let Some(i) = row_at(&popup.rows, &popup.tops, e.event_y) {
-                            match popup.rows[i].kind.clone() {
-                                RowKind::Item { id, enabled: true } => {
-                                    if !id.is_empty() {
-                                        break PopupOutcome::Action(id);
-                                    }
-                                }
-                                RowKind::Submenu { items } => {
-                                    popup.hover = Some(i);
-                                    self.draw_popup(&popup);
-                                    let sub_rows = build_rows(&items);
-                                    if !sub_rows.is_empty() {
-                                        let sx = popup.x + popup.width as i16 + 2;
-                                        let sy = popup.y + popup.tops[i];
-                                        let bounds = Some((popup.x, popup.y, popup.width, popup.height));
-                                        let _ = self.conn.ungrab_pointer(CURRENT_TIME);
-                                        let _ = self.conn.ungrab_keyboard(CURRENT_TIME);
-                                        let _ = self.conn.flush();
-                                        match self.run_popup(sub_rows, sx, sy, bounds) {
-                                            PopupOutcome::Action(id) => break PopupOutcome::Action(id),
-                                            PopupOutcome::CloseAll => break PopupOutcome::CloseAll,
-                                            PopupOutcome::Dismissed => {
-                                                popup.hover = None;
-                                                self.draw_popup(&popup);
-                                                self.grab_popup(window);
-                                            }
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    Event::KeyPress(e) if e.event == window => {
-                        if self.escape == Some(e.detail) {
-                            let outcome = if parent.is_some() {
-                                PopupOutcome::Dismissed
-                            } else {
-                                PopupOutcome::CloseAll
-                            };
-                            break outcome;
-                        }
-                    }
-                    _ => {}
-                },
-                Err(_) => break PopupOutcome::CloseAll,
-            }
-        };
+    fn close_popup(&self, window: Window) {
         let _ = self.conn.ungrab_pointer(CURRENT_TIME);
         let _ = self.conn.ungrab_keyboard(CURRENT_TIME);
         let _ = self.conn.destroy_window(window);
         let _ = self.conn.flush();
-        outcome
+    }
+
+    fn popup_event(&mut self, popup: &mut Popup, ev: Event, parent: Option<PopupRect>) -> Option<PopupOutcome> {
+        match ev {
+            Event::Expose(e) if e.window == popup.window => self.draw_popup(popup),
+            Event::MotionNotify(e) if e.event == popup.window => self.popup_motion(popup, e.event_y),
+            Event::LeaveNotify(e) if e.event == popup.window => {
+                if popup.hover.is_some() {
+                    popup.hover = None;
+                    self.draw_popup(popup);
+                }
+            }
+            Event::ButtonPress(e) if e.event == popup.window => {
+                return self.popup_click(popup, e.event_x, e.event_y, e.root_x, e.root_y, parent);
+            }
+            Event::KeyPress(e) if e.event == popup.window && self.escape == Some(e.detail) => {
+                return Some(if parent.is_some() {
+                    PopupOutcome::Dismissed
+                } else {
+                    PopupOutcome::CloseAll
+                });
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn popup_motion(&mut self, popup: &mut Popup, y: i16) {
+        let hover = row_at(&popup.rows, &popup.tops, y).filter(|i| {
+            matches!(
+                popup.rows[*i].kind,
+                RowKind::Item { enabled: true, .. } | RowKind::Submenu { .. }
+            )
+        });
+        if hover != popup.hover {
+            popup.hover = hover;
+            self.draw_popup(popup);
+        }
+    }
+
+    fn popup_click(
+        &mut self,
+        popup: &mut Popup,
+        event_x: i16,
+        event_y: i16,
+        root_x: i16,
+        root_y: i16,
+        parent: Option<PopupRect>,
+    ) -> Option<PopupOutcome> {
+        let inside = event_x >= 0 && event_y >= 0 && event_x < popup.width as i16 && event_y < popup.height as i16;
+        if !inside {
+            let in_parent = parent.is_some_and(|(px, py, pw, ph)| {
+                root_x >= px && root_x < px + pw as i16 && root_y >= py && root_y < py + ph as i16
+            });
+            return Some(if in_parent {
+                PopupOutcome::Dismissed
+            } else {
+                PopupOutcome::CloseAll
+            });
+        }
+        let row = row_at(&popup.rows, &popup.tops, event_y)?;
+        match popup.rows[row].kind.clone() {
+            RowKind::Item { id, enabled: true } if !id.is_empty() => Some(PopupOutcome::Action(id)),
+            RowKind::Submenu { items } => self.open_submenu(popup, row, items),
+            _ => None,
+        }
+    }
+
+    fn open_submenu(&mut self, popup: &mut Popup, row: usize, items: Vec<MenuEntry>) -> Option<PopupOutcome> {
+        let sub_rows = build_rows(&items);
+        if sub_rows.is_empty() {
+            return None;
+        }
+        popup.hover = Some(row);
+        self.draw_popup(popup);
+        let sx = popup.x + popup.width as i16 + 2;
+        let sy = popup.y + popup.tops[row];
+        let bounds = Some((popup.x, popup.y, popup.width, popup.height));
+        let _ = self.conn.ungrab_pointer(CURRENT_TIME);
+        let _ = self.conn.ungrab_keyboard(CURRENT_TIME);
+        let _ = self.conn.flush();
+        match self.run_popup(sub_rows, sx, sy, bounds) {
+            PopupOutcome::Dismissed => {
+                popup.hover = None;
+                self.draw_popup(popup);
+                self.grab_popup(popup.window);
+                None
+            }
+            other => Some(other),
+        }
     }
 
     fn baseline(&self, top: i16, height: u16) -> i16 {
