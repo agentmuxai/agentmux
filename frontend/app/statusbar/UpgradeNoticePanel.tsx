@@ -36,7 +36,7 @@ export const UpgradeNoticePanel = (): JSX.Element => {
                     <div class="update-popover-actions">
                         <For each={view().actions}>
                             {(action) => (
-                                <Button density="compact" tone={action.primary ? "accent" : undefined} disabled={action.disabled} onClick={() => void run(action.onClick)}>
+                                <Button density="compact" tone={action.primary ? "accent" : undefined} disabled={action.disabled} onClick={() => run(action.onClick)}>
                                     {action.label}
                                 </Button>
                             )}
