@@ -38,9 +38,10 @@ const WATCH_EVERY: Duration = Duration::from_secs(5);
 const LEVELS: &[&str] = &["observe", "profile"];
 /// The groups an observe may ask for: the page's (frontend/perf/attach.ts) and srv's own.
 const PAGE_GROUPS: &[&str] = &["frames", "typing", "census", "ipc", "page"];
-/// srv's own groups: the processes' load (`debug_attach_processes.rs`) and the per-command counters of the reply path
-/// (`backend::rpc::command_stats`, counted from when the first attach began).
-const SRV_GROUPS: &[&str] = &["processes", "commands"];
+/// srv's own groups: the processes' load (`debug_attach_processes.rs`), the per-command counters of the reply path
+/// (`backend::rpc::command_stats`, counted from when the first attach began) and the sizes of what srv holds
+/// (`debug_attach_state.rs`).
+const SRV_GROUPS: &[&str] = &["processes", "commands", "state"];
 const AUDIT_ACTION: &str = "debug_attach";
 /// The settings that switch attaches off: all of them (default on), and the agents (by id) that may not attach.
 const SETTING_ENABLED: &str = "debug:attach:enabled";
@@ -348,6 +349,8 @@ pub(crate) async fn handle_debug(State(state): State<AppState>, caller: Option<a
 
 #[path = "debug_attach_profile.rs"]
 mod profile;
+#[path = "debug_attach_state.rs"]
+mod state_sizes;
 
 /// The levels named in the body: `observe` (the default, always held) and `profile`; probe comes later.
 fn levels_asked(body: &Value) -> Result<Vec<&'static str>, Refusal> {
@@ -457,6 +460,9 @@ async fn observe(state: &AppState, who: &Who, body: &Value) -> Response {
     }
     if srv_groups.contains(&"processes") {
         out["processes"] = super::debug_attach_processes::sample().await;
+    }
+    if srv_groups.contains(&"state") {
+        out["state"] = state_sizes::sizes(state).await;
     }
     if srv_groups.contains(&"commands") {
         out["commands"] = crate::backend::rpc::command_stats::snapshot().unwrap_or_else(|| json!({ "available": false }));
@@ -590,7 +596,7 @@ mod tests {
 
     #[test]
     fn groups_are_checked_and_split_between_the_page_and_srv() {
-        assert_eq!(groups_asked(&json!({})).unwrap(), (vec![], vec!["processes", "commands"]));
+        assert_eq!(groups_asked(&json!({})).unwrap(), (vec![], vec!["processes", "commands", "state"]));
         assert_eq!(groups_asked(&json!({ "groups": ["frames", "processes"] })).unwrap(), (vec!["frames".to_string()], vec!["processes"]));
         assert_eq!(groups_asked(&json!({ "groups": ["commands", "census"] })).unwrap(), (vec!["census".to_string()], vec!["commands"]));
         assert_eq!(groups_asked(&json!({ "groups": ["page"] })).unwrap(), (vec!["page".to_string()], vec![]));

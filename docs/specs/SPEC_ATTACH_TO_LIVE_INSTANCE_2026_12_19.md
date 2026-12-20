@@ -1,6 +1,6 @@
 # Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux
 
-**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740 and its follow-ups (all windows, per-command counters, the off switch); profile (1b) is built; the instance-state sizes and the probe window (1c) remain.
+**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740 and its follow-ups (all windows, per-command counters, the off switch, srv state sizes); profile (1b) is built; tasks per board, the typed chip event and the probe window (1c) remain.
 **Date:** 2026-12-19. Repository: agentmux. Owner: the performance seat.
 **Related:** `SPEC_CEF_CDP_IN_PROCESS_AND_DEBUG_PORT_OPT_IN_2026_09_25.md` (the in-process CDP transport this builds on),
 `SPEC_AGENT_UI_AUTOMATION_CLICK_SCREENSHOT_2026_08_18.md` (pane scoping), `SPEC_PERFORMANCE_INSTRUMENTATION_AND_OPTIMIZATION.md`,
@@ -273,7 +273,7 @@ What PR #10740 ships, and where it differs from the sections above:
 - **Windows.** Observe reads every window of AgentMux's own (top-level windows and floaters, at most 8, never an approval window or a browser pane) and answers `windows: [{ window, own_pane_here, snapshot | error }]`, a window named by its place in the list; `windows: "own"` reads only the one that holds the agent's pane. The `page` group says which window is visible and focused.
 - **Chip.** `agentmux:debug-attach` in the status bar: who, the minutes left, one click to Stop. Each window reads the state every
   4 seconds while it is in view (a typed event would need generated bindings; it is the follow-up that removes the poll).
-- **Not in this slice.** The instance-state sizes (tasks per board, store collections), the probe window, and the typed event that
+- **Not in this slice.** Tasks per board and the page's store collections (10.4), the probe window, and the typed event that
   replaces the chip's poll. (Per-command counters: 10.2. The switch in Settings: `debug:attach:enabled` and `debug:attach:blocked`, which
   refuse and end attaches. The profile: 10.3.)
 
@@ -301,6 +301,14 @@ What PR #10740 ships, and where it differs from the sections above:
   is stopped in the window if the caller's request is dropped.
 - **Not yet:** the regression stop on frame-time p95 (the keyboard check stands in for it), a host CPU and memory ceiling, the trace, the
   heap sampling profile, and the raw profile written to a file.
+
+## 10.4 Instance state sizes as built
+
+- **Group `state`** of observe, from srv (`crates/srv/src/server/debug_attach_state.rs`): the memory census `muxspect memory` serves: what the
+  operating system has given srv (resident and private bytes, threads, handles), what srv has allocated and not freed, and the count and
+  estimated bytes of the structures that grow with use, largest first (the broker's kept events by name, the dock snapshots, the
+  frame cache, the subagent events), with how long the census took. Counts and bytes of fixed, named structures; never content.
+- **Not yet:** tasks per board (a count query that does not load the tasks) and the page-side store collections by item count.
 
 ## 11. Questions for the operator
 
