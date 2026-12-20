@@ -1,6 +1,6 @@
 # SPEC: Factories that agents set up and run: a Factory MuxAPI, factory templates, and a first-run offer
 
-**Status:** proposed, 2026-12-20. Not committed. Task #50784. Builds on the Factory pane spec
+**Status:** active, 2026-12-20. Task #50784. Approved. Shipped with this file: PR 4, the setup backend (section 8 item 4) as window RPCs. Left: PRs 1 to 3 and 5 of section 8, and the agent route, staffing and seats of PR 4. Builds on the Factory pane spec
 (`docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md`, shipped: counts endpoint, counted strip, Factory pane,
 Drone per-block status).
 

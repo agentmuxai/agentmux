@@ -251,12 +251,14 @@ async fn stage_counts(state: &AppState, data: &Value) -> Result<Value, String> {
             })
             .collect();
         let gates: Vec<Value> = gate_counts(&tasks).iter().map(|(id, count)| json!({ "id": id, "count": count })).collect();
+        // A board with a factory record shows its own graph; every other board keeps the built-in software flow.
+        let graph = board.as_ref().and_then(|b| crate::backend::factory::graph_for_board(&work, &b.id)).unwrap_or_else(graph_json);
         Ok(json!({
             "board": board.map_or("all".to_string(), |b| b.slug),
             "now": now,
             "stages": stages,
             "gates": gates,
-            "graph": graph_json(),
+            "graph": graph,
         }))
     })
     .await
