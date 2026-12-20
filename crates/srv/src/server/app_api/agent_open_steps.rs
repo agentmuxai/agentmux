@@ -630,10 +630,11 @@ pub(super) fn open_controller_type(agent: &AgentDefinition, provider: &providers
     if runtime.kind().is_container() && controller_type == "acp" && crate::backend::container::acp_start::runs_in_container(provider.id) {
         return Ok("acp");
     }
-    // An ACP harness with no container copy (Antigravity, Gemini, Copilot, the DeepSeek Harness) has nothing to run in the
-    // container: the per-turn exec below runs Claude Code's command, which the image has and the harness's is not, so the
-    // agent failed at once with "claude: command not found" and no way to sign in. Say where it runs instead.
-    if runtime.kind().is_container() && controller_type == "acp" {
+    // A harness with no container build (Antigravity, Gemini, Copilot, Codex, ...) has nothing to run in the container: the
+    // per-turn exec below runs Claude Code's command, which the image has and the harness's is not, so the agent failed at once
+    // with "claude: command not found" (or, for Codex, took a first message into a signed-out card and a Working timer that never
+    // ended) and no way to sign in. Say where it runs instead, here, once, for every such harness.
+    if runtime.kind().is_container() && !crate::backend::container::acp_start::has_container_build(provider.id) {
         return Err(format!("{} runs on this computer, not in a container. Set this agent's runtime to Native to run it.", provider.id));
     }
     // Container agents use per-turn docker exec; the subprocess controller

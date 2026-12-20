@@ -281,7 +281,7 @@ function useFactoryCounts(
     });
 }
 
-/** Follows `factory:board` in the pane's meta, so a deep link to an already-open pane switches its board. */
+/** Follows `factory:board` in the pane's meta, so a deep link or a reused open of an already-open pane switches its board. */
 function useFactoryBoardMeta(
     ctx: PaneTabHostContext,
     slug: () => string | null,
