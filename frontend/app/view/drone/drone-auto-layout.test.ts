@@ -202,3 +202,29 @@ describe("tidy up", () => {
         expect(model.draftAtom().graph.nodes.map((n) => ({ ...n.position }))).toEqual([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }]);
     });
 });
+
+describe("switching Auto to Manual", () => {
+    it("on a position-less graph keeps the derived layout instead of piling tiles at the origin", async () => {
+        // muxreview P1 on #10818: this graph opened in Auto because every stored position
+        // is 0,0. Dropping the derived positions without baking left Manual drawing the
+        // stored positions — every tile at the origin, the layout on screen lost.
+        model.requestAutoLayout(800, { width: 144, height: 76 });
+        await flush();
+        model.setLayoutMode("manual");
+        expect(model.derivedPositionsAtom()).toBeNull();
+        expect(model.draftAtom().graph.nodes.map((n) => ({ ...n.position }))).toEqual([{ x: 0, y: 0 }, { x: 192, y: 0 }, { x: 384, y: 0 }]);
+        expect(displayedPosition(model.layoutModeAtom(), model.derivedPositionsAtom(), model.draftAtom().graph.nodes[2])).toEqual({ x: 384, y: 0 });
+    });
+
+    it("on a hand-placed graph leaves the stored positions untouched", async () => {
+        stored = droneWith([{ x: 10, y: 20 }, { x: 300, y: 20 }, { x: 10, y: 140 }]);
+        await model.openDrone("d1");
+        await flush();
+        expect(model.layoutModeAtom()).toBe("manual");
+        model.setLayoutMode("auto");
+        model.requestAutoLayout(800, { width: 144, height: 76 });
+        await flush();
+        model.setLayoutMode("manual");
+        expect(model.draftAtom().graph.nodes.map((n) => ({ ...n.position }))).toEqual([{ x: 10, y: 20 }, { x: 300, y: 20 }, { x: 10, y: 140 }]);
+    });
+});

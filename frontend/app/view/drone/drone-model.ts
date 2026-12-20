@@ -189,9 +189,10 @@ export class DroneViewModel {
     // --- Auto/Manual layout (the wrapping-layout order, PR3): in Auto the canvas draws
     // positions derived by the layout engine (drone-layout-runner) instead of the stored
     // ones. Derived positions are view state only — never written into the draft, so a
-    // resize or zoom re-flow cannot churn the saved graph's content hash. "Tidy up" is the
-    // one explicit bake: it copies the derived positions into the draft and switches to
-    // Manual, like n8n's tidy.
+    // resize or zoom re-flow cannot churn the saved graph's content hash. "Tidy up" bakes
+    // them into the draft and switches to Manual, like n8n's tidy; and switching to Manual
+    // on a graph that stores no positions of its own bakes too, so the toggle cannot pile
+    // every tile at the origin (see setLayoutMode).
     private _layoutMode = createSignal<DroneLayoutMode>("auto");
     layoutModeAtom: Accessor<DroneLayoutMode> = this._layoutMode[0];
     private _derivedPositions = createSignal<Record<string, LayoutPoint> | null>(null);
@@ -199,6 +200,19 @@ export class DroneViewModel {
     private layoutRequestSeq = 0;
 
     setLayoutMode = (mode: DroneLayoutMode): void => {
+        if (
+            mode === "manual" &&
+            this._layoutMode[0]() === "auto" &&
+            this._derivedPositions[0]() &&
+            defaultLayoutMode(this.draftAtom().graph.nodes) === "auto"
+        ) {
+            // A position-less graph (every stored position at the origin — the kind that
+            // opened in Auto) has no stored layout to fall back to, so Manual without a
+            // bake would redraw every tile stacked at 0,0 and lose the layout on screen.
+            // Bake the derived positions first. A hand-placed graph (not all at the
+            // origin) is left untouched: Manual restores its stored layout instead.
+            this.bakeDerivedPositions();
+        }
         this._layoutMode[1](mode);
         if (mode === "manual") {
             // Bump the sequence so a layout still in flight cannot write stale derived
