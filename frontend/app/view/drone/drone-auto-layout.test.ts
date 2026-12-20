@@ -227,4 +227,23 @@ describe("switching Auto to Manual", () => {
         model.setLayoutMode("manual");
         expect(model.draftAtom().graph.nodes.map((n) => ({ ...n.position }))).toEqual([{ x: 10, y: 20 }, { x: 300, y: 20 }, { x: 10, y: 140 }]);
     });
+
+    it("still keeps the layout when a node was added in Auto (its drop position must not defeat the bake)", async () => {
+        // A node added in Auto carries a stored drop position, so "every stored position
+        // at the origin" stops holding mid-session. The bake gate is session state (the
+        // graph opened in Auto), not a re-read of stored positions: Manual keeps the
+        // derived row, added node included, instead of piling the rest at the origin.
+        model.requestAutoLayout(800, { width: 144, height: 76 });
+        await flush();
+        model.addNode("variables", { x: 500, y: 300 });
+        model.requestAutoLayout(800, { width: 144, height: 76 });
+        await flush();
+        model.setLayoutMode("manual");
+        expect(model.draftAtom().graph.nodes.map((n) => ({ ...n.position }))).toEqual([
+            { x: 0, y: 0 },
+            { x: 192, y: 0 },
+            { x: 384, y: 0 },
+            { x: 576, y: 0 },
+        ]);
+    });
 });

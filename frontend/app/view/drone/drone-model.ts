@@ -191,26 +191,32 @@ export class DroneViewModel {
     // ones. Derived positions are view state only — never written into the draft, so a
     // resize or zoom re-flow cannot churn the saved graph's content hash. "Tidy up" bakes
     // them into the draft and switches to Manual, like n8n's tidy; and switching to Manual
-    // on a graph that stores no positions of its own bakes too, so the toggle cannot pile
-    // every tile at the origin (see setLayoutMode).
+    // on a graph that opened in Auto bakes too, so the toggle cannot pile every tile at
+    // the origin (see setLayoutMode).
     private _layoutMode = createSignal<DroneLayoutMode>("auto");
     layoutModeAtom: Accessor<DroneLayoutMode> = this._layoutMode[0];
     private _derivedPositions = createSignal<Record<string, LayoutPoint> | null>(null);
     derivedPositionsAtom: Accessor<Record<string, LayoutPoint> | null> = this._derivedPositions[0];
     private layoutRequestSeq = 0;
+    // Whether this session's stored positions are not a layout of their own: set when a
+    // graph opens in Auto (it stores none), cleared by any bake (which makes the stored
+    // positions the layout) or when a graph opens in Manual. Gates the bake on the
+    // Auto -> Manual switch. Session state, because stored positions change under it
+    // (a node added in Auto carries a drop position) without changing what Manual falls
+    // back to — re-deriving it from the nodes would lose exactly that case.
+    private _openedInAuto = false;
 
     setLayoutMode = (mode: DroneLayoutMode): void => {
         if (
             mode === "manual" &&
             this._layoutMode[0]() === "auto" &&
             this._derivedPositions[0]() &&
-            defaultLayoutMode(this.draftAtom().graph.nodes) === "auto"
+            this._openedInAuto
         ) {
-            // A position-less graph (every stored position at the origin — the kind that
-            // opened in Auto) has no stored layout to fall back to, so Manual without a
-            // bake would redraw every tile stacked at 0,0 and lose the layout on screen.
-            // Bake the derived positions first. A hand-placed graph (not all at the
-            // origin) is left untouched: Manual restores its stored layout instead.
+            // A graph that opened in Auto has no stored layout of its own to fall back
+            // to, so Manual without a bake would redraw its tiles stacked at the origin
+            // and lose the layout on screen. Bake the derived positions first. A graph
+            // that opened in Manual is left untouched: Manual restores its stored layout.
             this.bakeDerivedPositions();
         }
         this._layoutMode[1](mode);
@@ -263,6 +269,8 @@ export class DroneViewModel {
                 }
             })
         );
+        // The stored positions are the layout now; Manual can fall back to them.
+        this._openedInAuto = false;
     }
 
     /** Bake the derived positions into the draft as stored ones and switch to Manual (n8n's "Tidy up"). */
@@ -508,7 +516,9 @@ export class DroneViewModel {
                 // canvas's layout effect synchronously, and that ask must not be invalidated
                 // by a clear landing after it.
                 this.clearDerivedPositions();
-                this.setLayoutMode(defaultLayoutMode(wf.graph.nodes));
+                const openingMode = defaultLayoutMode(wf.graph.nodes);
+                this._openedInAuto = openingMode === "auto";
+                this.setLayoutMode(openingMode);
                 this.setDraft(wf);
                 this._changed[1](null);
                 void this.markBase(wf);
@@ -530,6 +540,7 @@ export class DroneViewModel {
         this.base = null;
         this._changed[1](null);
         this.clearDerivedPositions();
+        this._openedInAuto = true;
         this.setLayoutMode("auto");
         this.setDraft(BLANK_DRONE());
         this.setSelected(null);
