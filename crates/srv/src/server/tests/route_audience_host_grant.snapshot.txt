@@ -227,6 +227,9 @@
 /api/v1/conn/more	open
 /api/v1/containers	open
 /api/v1/coord/posts	open
+/api/v1/debug-attach/state	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/debug-attach/stop	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/debug/x	open
 /api/v1/drone/x	open
 /api/v1/file/rename	open
 /api/v1/fleet/bulk-stop	open

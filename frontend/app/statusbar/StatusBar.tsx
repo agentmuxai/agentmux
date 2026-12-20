@@ -12,6 +12,7 @@ import { DreamsStatus } from "./DreamsStatus";
 import { dreamsPulse } from "./dreams-pulse";
 import { ConnectivityIndicator } from "./ConnectivityIndicator";
 import { BrowserPauseAllStatus } from "./BrowserPauseAllStatus";
+import { DebugAttachStatus } from "./DebugAttachStatus";
 import { FloaterStatus } from "./FloaterStatus";
 import { GpuStatus } from "./GpuStatus";
 import { HostPopover } from "./HostPopover";
@@ -118,6 +119,8 @@ const DROP_AT: Record<string, DropAt | undefined> = {
     // The first to go, at a tier of its own: it comes and goes on its own, so it never takes another readout with it.
     "last-sound": 0,
     "browser-pause-all": 3,
+    // Kept longer than the readouts: while it shows, an agent is reading this instance and the person must be able to see and end it.
+    "debug-attach": 3,
     // A count that asks for the person: kept longer than the readouts, shed before the network indicators.
     chat: 3,
     // Quiet unless a dream runs or a retirement counts down; while one counts down it is kept (slotDropAt), as a countdown has a veto.
@@ -177,6 +180,8 @@ function registerBuiltinStatusBarItems(): void {
         ["dreams", "right", () => <DreamsStatus />],
         ["workspace-stop", "right", () => <WorkspaceStopStatus />],
         ["browser-pause-all", "right", () => <BrowserPauseAllStatus />],
+        // An agent attached read-only to read this instance's timings: shown only while one is, with the person's Stop.
+        ["debug-attach", "right", () => <DebugAttachStatus />],
         ["multi-input", "right", () => <MultiInputStatus />],
         ["history-usage", "right", () => <HistoryUsageIndicator />],
         ["token-usage", "right", () => <TokenUsageIndicator />],
