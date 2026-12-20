@@ -1,6 +1,6 @@
 # Spec: an in-app upgrade on Windows never waits on a person
 
-**Status:** active. Approved 2026-12-20; built in #PRNUM.
+**Status:** active. Approved 2026-12-20; built in #10839.
 Author: Rafe. Date: 2026-12-20.
 Related: `crates/launcher/src/upgrade_restart.rs` (`installer_script`), `crates/launcher/src/updating_window.rs`,
 `crates/srv-core/src/backend/update/handover.rs` (the Headless record and note this reuses), PR #10779 (the root-launcher check).
