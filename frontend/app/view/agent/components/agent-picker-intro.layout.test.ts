@@ -25,12 +25,15 @@ ul{list-style:none}
 .pane{box-sizing:border-box;overflow:hidden}`;
 
 const INTRO = `<div class="agent-picker-templates-intro">
+<div data-testid="agent-templates-hint">
 <p>Your agents work in a <strong>software factory</strong>.</p>
-<ul>
+<ul data-first-list>
 <li>Each card is a <strong>harness</strong>: the machine that does the work (Claude Code, Codex and others).</li>
 <li>Next, you pick the <strong>model</strong>: the brain that drives it.</li>
 </ul>
-<p><strong>AgentMux sets up and keeps its own copy of each harness</strong>, apart from any you installed yourself. To use yours instead, switch on <strong>"Use my own installed harness"</strong> for it in <strong>Toolchain</strong>.</p>
+</div>
+<div data-testid="agent-templates-managed-note">
+<p data-after-list><strong>AgentMux sets up and keeps its own copy of each harness</strong>, apart from any you installed yourself. To use yours instead, switch on <strong>"Use my own installed harness"</strong> for it in <strong>Toolchain</strong>.</p>
 <p>Each agent's <strong>login and settings</strong> are kept in its own folders.</p>
 <p><strong>AgentMux keeps its files in its own folders.</strong> What it does outside them is what you choose or what the installer sets up:</p>
 <ul>
@@ -44,6 +47,7 @@ const INTRO = `<div class="agent-picker-templates-intro">
 <li>A <strong>native agent</strong> works with your account's permissions, like any program you run.</li>
 <li>A <strong>container agent</strong> stays inside its fence and cannot leave it.</li>
 </ul>
+</div>
 </div>`;
 
 function pane(id: string, zoom: number): string {
@@ -55,9 +59,13 @@ const MEASURE = `
 const measure = (id) => {
   const pane = document.getElementById(id);
   const intro = pane.querySelector(".agent-picker-templates-intro");
+  const list = intro.querySelector("[data-first-list]").getBoundingClientRect();
+  const after = intro.querySelector("[data-after-list]").getBoundingClientRect();
+  const zoom = list.width / intro.querySelector("[data-first-list]").offsetWidth || 1;
   return {
     overflow: intro.scrollWidth - intro.clientWidth,
     paneOverflow: pane.scrollWidth - pane.clientWidth,
+    blockGap: (after.top - list.bottom) / zoom,
   };
 };
 const out = document.createElement("pre");
@@ -66,7 +74,7 @@ out.textContent = JSON.stringify({ full: measure("full"), zoomed: measure("zoome
 document.body.appendChild(out);
 `;
 
-let measured: { full: { overflow: number; paneOverflow: number }; zoomed: { overflow: number; paneOverflow: number } };
+let measured: { full: { overflow: number; paneOverflow: number; blockGap: number }; zoomed: { overflow: number; paneOverflow: number; blockGap: number } };
 
 beforeAll(async () => {
     if (!BROWSER) return;
@@ -84,5 +92,8 @@ describe("the New Agent intro in a 360px pane", () => {
         expect(measured.full.paneOverflow).toBeLessThanOrEqual(1);
         expect(measured.zoomed.overflow).toBeLessThanOrEqual(1);
         expect(measured.zoomed.paneOverflow).toBeLessThanOrEqual(1);
+        // The first list and the next paragraph are not siblings. They still keep the block gap.
+        expect(measured.full.blockGap).toBeGreaterThanOrEqual(7);
+        expect(measured.zoomed.blockGap).toBeGreaterThanOrEqual(7);
     });
 });

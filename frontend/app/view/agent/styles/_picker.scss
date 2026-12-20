@@ -105,6 +105,15 @@
         margin-top: var(--space-3);
     }
 
+    // Omarchy's hint and default note. The New Agent intro has its own block;
+    // these two paragraphs keep the quiet one-line style.
+    .agent-picker-templates-hint {
+        width: 100%;
+        font-size: var(--text-xs);
+        color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
+        margin: 0;
+    }
+
     // The intro under the New Agent header (#2594): the same quiet size as the
     // old one-line hint, in short paragraphs and lists. Words wrap at spaces.
     .agent-picker-templates-intro {
@@ -113,6 +122,12 @@
         font-size: var(--text-xs);
         color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
         margin: 0;
+
+        // The first list and the paragraph after it sit in different elements,
+        // so a sibling rule never separates them.
+        > * + * {
+            margin-top: var(--space-2);
+        }
 
         p,
         ul {
