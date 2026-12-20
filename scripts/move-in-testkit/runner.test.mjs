@@ -13,6 +13,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { generateFixture } from "./generate.mjs";
 import { compareChecksums, findUnexpectedFiles, hashEntries } from "./lib/checksums.mjs";
 import { launchEnv, launchPlan, resolveBuild } from "./lib/adapters.mjs";
+import { captureEvidence } from "./lib/evidence.mjs";
 import { readPlanState, snapshotPlanState, readHostSecrets, planDirOf } from "./lib/plan-state.mjs";
 import { PanelActor, probeTextFor } from "./lib/panel-actor.mjs";
 import { PanelUi } from "./lib/panel-ui.mjs";
@@ -241,6 +242,41 @@ describe("move-in-testkit checksums, staging, reset and plan state", () => {
         expect(fs.existsSync(path.join(fixture, "ground-truth.json"))).toBe(true);
         expect(extra.some((p) => p.endsWith("-wal"))).toBe(true); // sidecar lived under a recorded dir now removed
         expect(fs.existsSync(lastTarget)).toBe(false);
+    });
+
+    it("discovers an installed build's versioned data dir plan and captures its store evidence", () => {
+        const root = tempDir();
+        const home = path.join(root, "home");
+        const dataDir = agentmuxDataDir(home);
+        const planRoot = path.join(dataDir, "channels", "stable", "versions", "0.60.87", "data");
+        const planDir = path.join(planRoot, "move-in", "p-installed");
+        fs.mkdirSync(planDir, { recursive: true });
+        fs.writeFileSync(path.join(planRoot, "move-in", "last.json"), JSON.stringify({ planId: "p-installed", createdMs: 1 }));
+        fs.writeFileSync(path.join(planDir, "inventory.json"), JSON.stringify({ planId: "p-installed", sessions: [] }));
+        fs.writeFileSync(path.join(planDir, "secrets.json"), JSON.stringify({ secrets: [{ id: "s1", value: "fake-value" }] }));
+        fs.writeFileSync(path.join(planRoot, "move-in", "ongoing.json"), JSON.stringify({ enabled: true }));
+        const dbFile = path.join(planRoot, "db", "filestore.db");
+        fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+        fs.writeFileSync(dbFile, "sqlite-bytes");
+
+        const state = readPlanState(dataDir, { includeSecrets: true });
+        expect(state.planRoot).toBe(planRoot);
+        expect(state.planId).toBe("p-installed");
+        expect(state.files["inventory.json"].planId).toBe("p-installed");
+        expect(state.ongoing.enabled).toBe(true);
+        expect(state.secrets.secrets[0].value).toBe("fake-value");
+        expect(readHostSecrets(dataDir).secrets[0].value).toBe("fake-value");
+        expect(planDirOf(dataDir, "p-installed")).toBe(planDir);
+
+        const out = path.join(root, "run");
+        const snap = snapshotPlanState({ dataDir, destDir: path.join(out, "snapshots"), label: "inventory" });
+        expect(snap.files).toContain("inventory.json");
+        expect(snap.files).not.toContain("secrets.json");
+        const evidence = captureEvidence({ home, dataDir, runDir: out, label: "captured-pre" });
+        expect(evidence.dbFiles).toContain("db/channels/stable/versions/0.60.87/data/db/filestore.db");
+        expect(evidence.hasPlanSecrets).toBe(true);
+        const capturedSecrets = JSON.parse(fs.readFileSync(path.join(out, "captured-pre", "plan-secrets.json"), "utf8"));
+        expect(capturedSecrets.secrets[0].value).toBe("fake-value");
     });
 });
 

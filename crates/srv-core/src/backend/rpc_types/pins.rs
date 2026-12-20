@@ -99,6 +99,17 @@ pub struct RefusedKeyInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub why: Option<String>,
+    /// Which known reason it was not vouched for, as one word (`no_certificate`, `certificate_invalid`, `certificate_stale`,
+    /// `install_not_trusted`, `install_of_another_person`, `install_revoked`, `bound_to_other_install`, `pin_not_bound`,
+    /// `key_retired`, `other`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cause: Option<String>,
+    /// What the install the pin is bound to says about the name, once it was asked: `holds_refused_key`, `holds_pinned_key`,
+    /// `holds_other_key`, `not_here`, `no_answer` or `no_peer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub host_says: Option<String>,
 }
 
 /// An agent name on a channel and the install pinned to speak for it.
@@ -125,4 +136,8 @@ pub struct RefusedInstanceInfo {
     #[ts(type = "number")]
     pub last_seen_at: i64,
     pub count: u32,
+    /// Always `another_install_speaks`: the pin is the first install the account listed for the name, and this one is another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cause: Option<String>,
 }

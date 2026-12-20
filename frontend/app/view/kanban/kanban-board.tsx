@@ -23,6 +23,7 @@ import { AgentChip, agentStateWords, KanbanCard, UntrackedCard } from "./kanban-
 import { backlogGroups, columnStats, headingSizeOf, rankBetween, rankOf, reviewLoad, type BacklogGroup, type ColumnStats } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
 import { KanbanSectionBar, sectionOrder, useSectionBar, type SectionBarEntry } from "./kanban-section-bar";
+import { stageNameBreaks } from "./kanban-stage-name";
 import {
     defaultStages,
     isFinishedStage,
@@ -436,7 +437,7 @@ function ColumnHead(head: { s: BoardState; stage: KanbanStage; count: number }) 
                 }
             }}
         >
-            <span class="kanban-column__label">
+            <span class="kanban-column__label" classList={{ "kanban-column__label--break": stageNameBreaks(stage.name) }}>
                 <Show when={foldable(stage)}>
                     <i class={`fa-solid fa-chevron-${folded(stage) ? "right" : "down"}`} aria-hidden="true" />
                 </Show>

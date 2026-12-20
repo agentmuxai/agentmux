@@ -1,6 +1,6 @@
 name: build-server-package
 
-# The AgentMux Headless package: the server, the `agentmux` command, the two helper programs agents run, and the built
+# The AgentMux Headless package: the server, the `agentmux` command, the two helper programs agents run, the tray helper, and the built
 # web UI, as one tarball per platform (docs/specs/SPEC_HEADLESS_SERVER_PACKAGE_AND_LOCAL_WEB_UI_2026_11_12.md section 4).
 # Linux x64 and arm64, macOS arm64 and x64, and Windows x64 (a .zip: docs/specs/SPEC_HEADLESS_RENAME_AND_PER_PLATFORM_2026_11_16.md 5.1).
 # release-core.yml calls this and publishes the tarballs with the release;
@@ -353,7 +353,7 @@ jobs:
         if: matrix.os == 'linux'
         env:
           CI_STEP_NAME: server package build
-          CI_ATTEMPT_CMD: cargo build --profile fast-release --locked -p agentmux-srv -p agentmux-mcp -p agentmux-bashwrap
+          CI_ATTEMPT_CMD: cargo build --profile fast-release --locked -p agentmux-srv -p agentmux-mcp -p agentmux-bashwrap -p agentmux-tray
           CI_ATTEMPT1_SECONDS: 2100
           CI_ATTEMPT2_SECONDS: 600
           CI_TRACE_FILE: ${{ runner.temp }}/package-trace.log
@@ -362,14 +362,14 @@ jobs:
 
       - name: Build the programs (macOS)
         if: matrix.os == 'macos'
-        run: cargo build --profile fast-release --locked -p agentmux-srv -p agentmux-mcp -p agentmux-bashwrap
+        run: cargo build --profile fast-release --locked -p agentmux-srv -p agentmux-mcp -p agentmux-bashwrap -p agentmux-tray
 
       # Windows: the same profile and programs as the other legs, on the runner kind the desktop's Windows build uses. The
       # `agentmux` command and `agentmuxw` (the no-console stub the logon task runs) are binaries of agentmux-srv, so
       # `-p agentmux-srv` builds them with the server.
       - name: Build the programs (Windows)
         if: matrix.os == 'windows'
-        run: cargo build --profile fast-release --locked -p agentmux-srv -p agentmux-mcp -p agentmux-bashwrap
+        run: cargo build --profile fast-release --locked -p agentmux-srv -p agentmux-mcp -p agentmux-bashwrap -p agentmux-tray
 
       # A shipped program carries no switch that only a test run of a debug build reads, and nothing of a test-only release source
       # (scripts/check-release-binary-strings.mjs).
@@ -381,7 +381,7 @@ jobs:
           ext=""
           if [ "$RUNNER_OS" = Windows ]; then ext=".exe"; fi
           programs=()
-          for name in agentmux agentmux-srv agentmuxw; do
+          for name in agentmux agentmux-srv agentmuxw agentmux-tray; do
             file="target/fast-release/$name$ext"
             if [ -f "$file" ]; then programs+=("$file"); fi
           done
@@ -407,12 +407,12 @@ jobs:
           LEG: ${{ matrix.os }}_${{ matrix.arch }}
         run: |
           set -euo pipefail
-          # The programs' digest: the four files, by name, each hashed on stdin, and the list hashed. The same text is in the
+          # The programs' digest: the five files, by name, each hashed on stdin, and the list hashed. The same text is in the
           # package, sign-macos and pack-macos jobs (the signing job calls its tools by absolute path).
           programs_digest() {
             local dir="$1" f
-            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv; do [ -f "$dir/$f" ] && [ ! -L "$dir/$f" ] || return 1; done
-            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv; do printf '%s %s\n' "$f" "$(shasum -a 256 < "$dir/$f" | cut -d' ' -f1)"; done | shasum -a 256 | cut -d' ' -f1
+            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv agentmux-tray; do [ -f "$dir/$f" ] && [ ! -L "$dir/$f" ] || return 1; done
+            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv agentmux-tray; do printf '%s %s\n' "$f" "$(shasum -a 256 < "$dir/$f" | cut -d' ' -f1)"; done | shasum -a 256 | cut -d' ' -f1
           }
           echo "programs_${LEG}=$(programs_digest target/fast-release)" >> "$GITHUB_OUTPUT"
 
@@ -428,6 +428,7 @@ jobs:
             target/fast-release/agentmux-srv
             target/fast-release/agentmux-mcp
             target/fast-release/agentmux-bashwrap
+            target/fast-release/agentmux-tray
           if-no-files-found: error
           retention-days: 1
       - name: Wait before retrying Keep the unsigned programs and the web UI for signing (macOS)
@@ -445,6 +446,7 @@ jobs:
             target/fast-release/agentmux-srv
             target/fast-release/agentmux-mcp
             target/fast-release/agentmux-bashwrap
+            target/fast-release/agentmux-tray
           if-no-files-found: error
           retention-days: 1
 
@@ -516,7 +518,7 @@ jobs:
           $tops = @(Get-ChildItem unpacked -Directory)
           if ($tops.Count -ne 1) { throw "the .zip must hold one top folder, it holds $($tops.Count)" }
           $top = $tops[0].FullName
-          foreach ($f in 'bin\agentmux.exe', 'bin\agentmux-srv.exe', 'bin\agentmux-mcp.exe', 'bin\agentmux-bashwrap.exe', 'bin\agentmuxw.exe', 'web\index.html', 'VERSION') {
+          foreach ($f in 'bin\agentmux.exe', 'bin\agentmux-srv.exe', 'bin\agentmux-mcp.exe', 'bin\agentmux-bashwrap.exe', 'bin\agentmux-tray.exe', 'bin\agentmuxw.exe', 'web\index.html', 'VERSION') {
             if (-not (Test-Path (Join-Path $top $f))) { throw "the package has no $f" }
           }
           $bin = Join-Path $top 'bin'
@@ -739,7 +741,7 @@ jobs:
 
   # The only job of this file with the identity token, and it runs nothing of the built ref: no checkout, no build, no
   # repository script. Everything it runs is written in this file, which is main's copy (the role the token is asked for
-  # accepts no other). It gets the four unsigned programs, signs and notarizes them, and passes them on.
+  # accepts no other). It gets the five unsigned programs, signs and notarizes them, and passes them on.
   # The actions this job uses are pinned to a commit (the version is in the comment), since it holds the signing identity.
   sign-macos:
     name: Sign the macOS programs (${{ matrix.arch }})
@@ -772,15 +774,15 @@ jobs:
           WANT: ${{ needs.package.outputs[format('programs_{0}_{1}', matrix.os, matrix.arch)] }}
         run: |
           set -euo pipefail
-          # The programs' digest: the four files, by name, each hashed on stdin, and the list hashed. The same text is in the
+          # The programs' digest: the five files, by name, each hashed on stdin, and the list hashed. The same text is in the
           # package, sign-macos and pack-macos jobs.
           programs_digest() {
             local dir="$1" f
-            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv; do [ -f "$dir/$f" ] && [ ! -L "$dir/$f" ] || return 1; done
-            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv; do printf '%s %s\n' "$f" "$(/usr/bin/shasum -a 256 < "$dir/$f" | /usr/bin/cut -d' ' -f1)"; done | /usr/bin/shasum -a 256 | /usr/bin/cut -d' ' -f1
+            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv agentmux-tray; do [ -f "$dir/$f" ] && [ ! -L "$dir/$f" ] || return 1; done
+            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv agentmux-tray; do printf '%s %s\n' "$f" "$(/usr/bin/shasum -a 256 < "$dir/$f" | /usr/bin/cut -d' ' -f1)"; done | /usr/bin/shasum -a 256 | /usr/bin/cut -d' ' -f1
           }
           [[ "$WANT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the build job reported no digest for the unsigned programs"; exit 1; }
-          [ "$(/usr/bin/find programs -mindepth 1 | /usr/bin/wc -l | /usr/bin/tr -d ' ')" = 4 ] || { echo "::error::the artifact holds more or less than the four programs"; exit 1; }
+          [ "$(/usr/bin/find programs -mindepth 1 | /usr/bin/wc -l | /usr/bin/tr -d ' ')" = 5 ] || { echo "::error::the artifact holds more or less than the five programs"; exit 1; }
           [ "$(programs_digest programs)" = "$WANT" ] || { echo "::error::the programs in the artifact are not the ones the build job made"; exit 1; }
 
       - name: The identity token names build-server-package.yml on main
@@ -872,7 +874,7 @@ jobs:
             --no-validate
           /bin/rm -f "$APPLE_SIGNING_FILE"
 
-      # Hardened runtime and a secure timestamp, as notarization needs. No entitlements: none of the four programs loads
+      # Hardened runtime and a secure timestamp, as notarization needs. No entitlements: none of the five programs loads
       # code that is not its own, generates code at run time, or records audio, which is all the desktop's entitlements allow.
       # agentmux-srv keeps the identifier the desktop's has: a keychain item trusts a program by its designated requirement,
       # identifier included, so another one would ask again.
@@ -886,15 +888,15 @@ jobs:
           /bin/chmod +x programs/*
           SIGN=(/usr/bin/codesign --force --timestamp --options runtime --sign "$CERT" --keychain "$KEYCHAIN_PATH")
           "${SIGN[@]}" --identifier ai.agentmux.srv programs/agentmux-srv
-          for prog in agentmux agentmux-mcp agentmux-bashwrap; do "${SIGN[@]}" "programs/$prog"; done
-          for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap; do /usr/bin/codesign --verify --strict --verbose=2 "programs/$prog"; done
+          for prog in agentmux agentmux-mcp agentmux-bashwrap agentmux-tray; do "${SIGN[@]}" "programs/$prog"; done
+          for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap agentmux-tray; do /usr/bin/codesign --verify --strict --verbose=2 "programs/$prog"; done
 
       # The app that stands for AgentMux Headless in macOS's Local Network list (crates/srv/src/agentmux_cli/launchd_app.rs says
       # why). macOS keeps a person's answer for a program's signing identity and executable, so a service that runs a new
       # agentmux-srv after every upgrade is asked about again each time, with nobody at the screen; the answer is kept for the
       # app the service's file names, which nothing replaces. The app's executable is a launcher (below), with an identifier no program
       # shares, built here from the text below (this job runs nothing of the built ref) and signed by our team with the hardened
-      # runtime. It sits outside `programs/`: that folder holds the four programs the digest was checked against.
+      # runtime. It sits outside `programs/`: that folder holds the five programs the digest was checked against.
       - name: Build and sign the AgentMux Headless app
         shell: bash
         run: |
@@ -1246,7 +1248,7 @@ jobs:
           /usr/bin/codesign --force --timestamp --options runtime --sign "$CERT" --keychain "$KEYCHAIN_PATH" --identifier ai.agentmux.headless "$app"
           /usr/bin/codesign --verify --strict --deep --verbose=2 "$app"
 
-      # Apple's notary service takes a zip, a disk image or an installer, not a bare program: the four go in a zip, which is
+      # Apple's notary service takes a zip, a disk image or an installer, not a bare program: the five go in a zip, which is
       # only the vehicle. A program cannot be stapled, so the ticket stays with Apple and Gatekeeper asks for it when a
       # quarantined copy first runs; the programs are the files that were signed and sent.
       - name: Notarize the programs
@@ -1378,7 +1380,7 @@ jobs:
       # The programs are what the signing job made: it is the only job that can sign for our team, so a program that verifies
       # against our team's Developer ID requirement came from it, whatever name the artifact had. (A digest passed by job output
       # does not work for this: the runner drops an output of a job that holds secrets when the value may contain one, and it
-      # did.) Before any repository script touches them, and the artifact holds the four programs and nothing else.
+      # did.) Before any repository script touches them, and the artifact holds the five programs and nothing else.
       - name: The programs are signed by our team
         shell: bash
         env:
@@ -1386,8 +1388,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::the repository variable APPLE_TEAM_ID is not a team id"; exit 1; }
-          [ "$(find signed -mindepth 1 | wc -l | tr -d ' ')" = 4 ] || { echo "::error::the artifact holds more or less than the four programs"; exit 1; }
-          for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap; do
+          [ "$(find signed -mindepth 1 | wc -l | tr -d ' ')" = 5 ] || { echo "::error::the artifact holds more or less than the five programs"; exit 1; }
+          for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap agentmux-tray; do
             f="signed/$prog"
             [ -f "$f" ] && [ ! -L "$f" ] || { echo "::error::$prog is missing or is not a plain file"; exit 1; }
             # A Developer ID Application certificate of our team; the server also carries the identifier the desktop's has.
@@ -1464,7 +1466,7 @@ jobs:
         run: |
           set -eu
           top=$(ls unpacked)
-          for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap; do
+          for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap agentmux-tray; do
             f="unpacked/$top/bin/$prog"
             info="$(codesign -dvv "$f" 2>&1)"
             echo "$info" | grep -E "Identifier=|Authority=Developer ID Application|TeamIdentifier=|flags="

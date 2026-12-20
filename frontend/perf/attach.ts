@@ -143,6 +143,7 @@ export function typingGroup(peek: TypingPeek | null) {
         current: peek.current,
         previous_window: peek.previous,
         probe_ms_per_key: Math.round(peek.probe_ms_per_key * 1000) / 1000,
+        since_last_key_ms: peek.since_last_key_ms,
     };
 }
 

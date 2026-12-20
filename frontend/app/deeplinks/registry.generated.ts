@@ -477,7 +477,7 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
         {
             id: "factory",
             labelKey: "deeplinks.views.factory",
-            icon: "industry",
+            icon: "custom@factory",
             build: 1,
             effect: "none",
             sensitivity: "public",

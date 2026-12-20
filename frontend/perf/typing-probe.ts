@@ -171,6 +171,8 @@ export interface TypingPeek {
     previous: TypingSurfaceStats[];
     /** The probe's own cost per key in the window in progress. */
     probe_ms_per_key: number;
+    /** How long since the last typing key (any window), or null when none was pressed since the page loaded. A profile reads it to stay out of the person's way. */
+    since_last_key_ms: number | null;
 }
 
 /**
@@ -188,6 +190,7 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
     let stalls: Stall[] = [];
     let cost = 0;
     let keys = 0;
+    let lastKeyAt: number | null = null;
     let windowStart = now();
     let previous: TypingSurfaceStats[] = [];
     const frames: { start: number; end: number; cause: FrameCause }[] = [];
@@ -230,10 +233,17 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
         peek() {
             const causes = causesBySurface();
             const current = [...buckets].map(([surface, b]) => statsOf(surface, b, causes.get(surface)));
-            return { current, current_ms: Math.round(now() - windowStart), previous, probe_ms_per_key: keys > 0 ? cost / keys : 0 };
+            return {
+                current,
+                current_ms: Math.round(now() - windowStart),
+                previous,
+                probe_ms_per_key: keys > 0 ? cost / keys : 0,
+                since_last_key_ms: lastKeyAt === null ? null : Math.max(0, Math.round(now() - lastKeyAt)),
+            };
         },
         key(surface, startTime) {
             keys++;
+            lastKeyAt = now();
             census()?.key();
             pending.push({ surface, startTime });
             if (!scheduled) {

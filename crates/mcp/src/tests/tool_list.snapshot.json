@@ -3950,7 +3950,7 @@
     "name": "Assistants"
   },
   {
-    "description": "Attach read-only to the AgentMux you run in and read its real timings while the person works: for performance work on the live instance, which a test build cannot show. Nothing is changed and nothing is driven; the person sees a chip in the status bar with a Stop button, and the attach ends by itself at its cap. Every call takes an action. attach: reason (the task # and what you measure) and minutes (up to 60, default 30); answers attach_id; one attach per agent, two per instance (cap_reached). observe: attach_id and groups (default all), at most once a second (rate_limited, with retry_after_ms), numbers only, never text, titles or content, from every window of the instance (windows: own for just the one that holds your pane); each window says whether it is visible and focused, so you can tell the one the person is working in. Groups: frames (long frames of the last minute by cause, with the slowest scripts' file and function names), typing (key-to-paint per surface: median, p95, p99, worst, stalls by cause, for the minute so far and the last whole one), census (what ran most, count and per key, SUSPECT when more than once per key per pane; DOM changes by element class), ipc (interaction and IPC timings), page (DOM nodes, JS heap, panes, visible and focused), processes (CPU and memory of the host, srv, each renderer and GPU process, and the rest added together). commands (srv's per-command counters since the first attach began: calls, errors, reply bytes and handler time for the commands that spent the most time, and the largest replies). Compare two observes (before and after) rather than one. status: time left. detach: ends it. profile and probe are not available yet. This reads; to drive the UI use your own task dev build. For performance work do not build a mock or scripted lab: read the live instance.",
+    "description": "Attach read-only to the AgentMux you run in and read its real timings while the person works: for performance work on the live instance, which a test build cannot show. Nothing is changed and nothing is driven; the person sees a chip in the status bar with a Stop button, and the attach ends by itself at its cap. Every call takes an action. attach: reason (the task # and what you measure) and minutes (up to 60, default 30); answers attach_id; one attach per agent, two per instance (cap_reached). observe: attach_id and groups (default all), at most once a second (rate_limited, with retry_after_ms), numbers only, never text, titles or content, from every window of the instance (windows: own for just the one that holds your pane); each window says whether it is visible and focused, so you can tell the one the person is working in. Groups: frames (long frames of the last minute by cause, with the slowest scripts' file and function names), typing (key-to-paint per surface: median, p95, p99, worst, stalls by cause, for the minute so far and the last whole one), census (what ran most, count and per key, SUSPECT when more than once per key per pane; DOM changes by element class), ipc (interaction and IPC timings), page (DOM nodes, JS heap, panes, visible and focused), processes (CPU and memory of the host, srv, each renderer and GPU process, and the rest added together). commands (srv's per-command counters since the first attach began: calls, errors, reply bytes and handler time for the commands that spent the most time, and the largest replies). state (what srv holds: its memory and handles, and the count and estimated bytes of each structure that grows with use, largest first). Compare two observes (before and after) rather than one. status: time left. profile: the CPU profile of the window that holds your pane over `seconds` (2 to 30, default 10), reduced to the functions that spent the most time (self time by function and script file name, with idle, garbage collection and program totals); needs profile in levels when you attach (observe is always held); one at a time on the instance; refused (busy, with retry_after_ms) while the person is typing, and ended early with what was sampled if they start. detach: ends it. probe is not available yet. This reads; to drive the UI use your own task dev build. For performance work do not build a mock or scripted lab: read the live instance.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -3959,6 +3959,7 @@
             "attach",
             "status",
             "observe",
+            "profile",
             "detach"
           ],
           "type": "string"
@@ -3977,7 +3978,19 @@
               "ipc",
               "page",
               "processes",
-              "commands"
+              "commands",
+              "state"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "levels": {
+          "description": "attach: what you may do: observe (always) and profile when you will profile; shown to the person on the chip",
+          "items": {
+            "enum": [
+              "observe",
+              "profile"
             ],
             "type": "string"
           },
@@ -3990,6 +4003,10 @@
         "reason": {
           "description": "attach: the task # and what you measure; it goes to the audit line",
           "type": "string"
+        },
+        "seconds": {
+          "description": "profile: how long to sample, 2 to 30 (default 10)",
+          "type": "integer"
         },
         "windows": {
           "description": "observe: every window (default) or only the one that holds your pane",

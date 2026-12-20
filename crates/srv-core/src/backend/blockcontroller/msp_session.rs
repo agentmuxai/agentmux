@@ -43,6 +43,9 @@ pub(super) struct Effects {
     pub models: Option<Vec<proto::ListedModel>>,
     /// A turn ended `authRequired`: the host's own words for it. The pane is signed out, whatever else says it is not.
     pub sign_in_refused: Option<String>,
+    /// A turn failed on the plan's quota (the host's `quota` object on its error): the host's words and when the window
+    /// resets (unix ms). The account is out of quota, not signed out.
+    pub quota_refused: Option<(String, Option<u64>)>,
 }
 
 /// The host's answer to `session/compact`. A compaction that was admitted runs on its own and says what it left in the
@@ -311,6 +314,7 @@ impl MspSession {
                 }
                 self.last_turn_clean = params.and_then(|p| p.get("terminal")).and_then(Value::as_str) == Some("completed");
                 fx.sign_in_refused = params.and_then(|p| p.get("error")).and_then(auth_required);
+                fx.quota_refused = params.and_then(|p| p.get("error")).and_then(quota_refused);
                 self.settle(fx);
             }
             "session/contextUsage" if ours(params, &self.session_id) => {
@@ -536,4 +540,12 @@ fn auth_required(error: &Value) -> Option<String> {
         return None;
     }
     Some(error.get("message").and_then(Value::as_str).unwrap_or("not logged in").to_string())
+}
+
+/// The host's words and the reset time when a turn's `error` carries the plan's `quota` (Muse: `kind` `modelError`, a 429
+/// "Subscription quota exhausted", with `quota.resetsAtMs`); `None` for an error without one.
+fn quota_refused(error: &Value) -> Option<(String, Option<u64>)> {
+    let quota = error.get("quota").filter(|q| q.is_object())?;
+    let said = error.get("message").and_then(Value::as_str).unwrap_or("quota exhausted").to_string();
+    Some((said, quota.get("resetsAtMs").and_then(Value::as_u64)))
 }

@@ -229,7 +229,7 @@
         {
             "id": "factory",
             "label": "deeplinks.views.factory",
-            "icon": "industry",
+            "icon": "custom@factory",
             "build": 1,
             "effect": "none",
             "sensitivity": "public",

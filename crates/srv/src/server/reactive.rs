@@ -270,6 +270,7 @@ mod lan_v2_open; mod lan_v2_copy; mod lan_order; pub(crate) mod lan_outbox;
 use lan_v2_open::{open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
+pub(crate) mod lan_cause;
 pub(crate) mod replay;
 mod register;
 pub(super) use register::handle_reactive_register;

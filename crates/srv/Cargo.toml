@@ -30,6 +30,7 @@ test-release-source = ["agentmux-common/test-release-source", "agentmux-srv-core
 # The server's core: storage, registry, identity, agents, the event bus (crates/srv-core).
 agentmux-srv-core = { path = "../srv-core" }
 agentmux-common = { path = "../common", features = ["ts", "tls-provider"] }
+agentmux-local-proof = { path = "../local-proof" }
 # The Windows Firewall helper: `agentmux --configure-lan-firewall`, `agentmux service install` and `agentmux doctor` use it.
 agentmux-lan-firewall = { path = "../lan-firewall" }
 tokio = { version = "1", features = ["full"] }

@@ -35,7 +35,7 @@ afterEach(() => {
 
 describe("the default widget bar", () => {
     // SPEC_WORKSPACES_2026_10_23.md §3.1.
-    it("pins eight widgets, in the operator's order", () => {
+    it("pins nine widgets, in the operator's order", () => {
         expect(getPinnedKeys({}, wmap)).toEqual([
             "agent",
             "swarm",
@@ -45,6 +45,7 @@ describe("the default widget bar", () => {
             "browser",
             "settings",
             "help",
+            "factory",
         ]);
     });
 
@@ -62,7 +63,6 @@ describe("the default widget bar", () => {
             "tower",
             "audit",
             "atlas",
-            "factory",
         ]);
     });
 

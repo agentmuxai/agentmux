@@ -109,7 +109,7 @@ function tarballOf(dir, programs) {
     return out;
 }
 
-function run({ codesign = SIGNED, spctl = NOTARIZED, programs = ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap"], team = "ABCDE12345", extra = [] } = {}) {
+function run({ codesign = SIGNED, spctl = NOTARIZED, programs = ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap", "agentmux-tray"], team = "ABCDE12345", extra = [] } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "check-signed-"));
     const bin = stubs(dir, { codesign, spctl });
     const tarball = tarballOf(dir, programs);
@@ -161,10 +161,10 @@ describe.skipIf(!haveBash)("scripts/release-check-signed-macos.sh", () => {
         expect(r.out).toMatch(/not a notarized Developer ID program to Gatekeeper after five tries/);
     });
 
-    it("fails when the package has fewer than the four programs", () => {
+    it("fails when the package has fewer than the five programs", () => {
         const r = run({ programs: ["agentmux", "agentmux-srv"] });
         expect(r.status, r.out).toBe(1);
-        expect(r.out).toMatch(/has 2 programs in bin\/, not the four/);
+        expect(r.out).toMatch(/has 2 programs in bin\/, not the five/);
     });
 
     it("needs a team id and something to check", () => {
@@ -219,9 +219,9 @@ describe.skipIf(!havePwsh)("scripts/windows-signing.ps1: the audit and the Headl
         }
     });
 
-    it("the Headless layout names the four programs a package cannot do without", () => {
+    it("the Headless layout names the five programs a package cannot do without", () => {
         const src = readFileSync(ps1, "utf8");
-        expect(src).toContain('@("agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap")');
+        expect(src).toContain('@("agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap", "agentmux-tray")');
         expect(src).toContain('[ValidateSet("portable", "headless")][string]$Layout = "portable"');
     });
 });
