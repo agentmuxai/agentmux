@@ -7,26 +7,26 @@
 // box naming it; a silent setup (the in-app update) logs one `AGENTMUX_RUNNING:` line, which the updater shows, and stops with
 // nothing changed.
 //
-// Only the root launcher counts: a host or a server in a version folder (runtime\<version>\) is not replaced by this setup. A
-// program whose path Windows will not show to setup (an elevated one, when setup is not) is not seen, and setup goes on as before.
+// Only a program that holds a file this setup replaces counts: the root launcher (when the rename was refused) and any program in
+// this version's own folder (runtime\<version>\, installed again while it runs). A host or a server in another version's folder
+// is not replaced by this setup. A program whose path Windows will not show to setup (an elevated one, when setup is not) is not
+// seen, and setup goes on as before.
 
 const
   // How long a silent setup waits for programs that are on their way out (the old version's host after its launcher exited).
   RunningPatienceMs = 20000;
 
-// The file names of the programs of this folder that run now, as `name (process N)` lines, separated by ', '; '' for none.
-function RunningFromInstall: String;
+// The processes that run from a file under the install folder, as `<process id>|<path>` lines; False when the question could not
+// be asked (setup then goes on as it did before).
+function ListRunningPaths(var Lines: TArrayOfString): Boolean;
 var
-  Dir, OutFile, PsDir, PsOut, Params, Name: String;
-  Lines: TArrayOfString;
-  Code, I, P: Integer;
-  IsProgram: Boolean;
+  OutFile, PsDir, PsOut, Params: String;
+  Code: Integer;
 begin
-  Result := '';
-  Dir := ExpandConstant('{app}') + '\';
+  Result := False;
   OutFile := ExpandConstant('{tmp}\agentmux-running.txt');
   DeleteFile(OutFile);
-  PsDir := Dir;
+  PsDir := ExpandConstant('{app}') + '\';
   StringChangeEx(PsDir, '''', '''''', True);
   PsOut := OutFile;
   StringChangeEx(PsOut, '''', '''''', True);
@@ -38,16 +38,50 @@ begin
     Log('running programs: could not look (code ' + IntToStr(Code) + '); going on');
     Exit;
   end;
-  if not LoadStringsFromFile(OutFile, Lines) then
+  Result := LoadStringsFromFile(OutFile, Lines);
+  DeleteFile(OutFile);
+end;
+
+// True when a program runs from a file under Folder (given with its closing backslash).
+function ProgramRunsUnder(const Folder: String): Boolean;
+var
+  Lines: TArrayOfString;
+  I, P: Integer;
+begin
+  Result := False;
+  if not ListRunningPaths(Lines) then
+    Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    P := Pos('|', Lines[I]);
+    if (P >= 2) and (CompareText(Copy(Lines[I], P + 1, Length(Folder)), Folder) = 0) then
+      Result := True;
+  end;
+end;
+
+// The file names of the programs that hold a file this setup replaces, as `name (process N)` entries separated by ', '; '' for none.
+function RunningFromInstall: String;
+var
+  Dir, VersionDir, Name, Path: String;
+  Lines: TArrayOfString;
+  I, P: Integer;
+  IsProgram: Boolean;
+begin
+  Result := '';
+  Dir := ExpandConstant('{app}') + '\';
+  VersionDir := Dir + 'runtime\{#AppVersion}\';
+  if not ListRunningPaths(Lines) then
     Exit;
   for I := 0 to GetArrayLength(Lines) - 1 do
   begin
     P := Pos('|', Lines[I]);
     if P >= 2 then
     begin
-      Name := ExtractFileName(Copy(Lines[I], P + 1, Length(Lines[I])));
-      // The root launcher only: `{app}\\agentmux.exe`, not a host or a server in a version folder.
-      IsProgram := (CompareText(Name, 'agentmux.exe') = 0) and (CompareText(ExtractFilePath(Copy(Lines[I], P + 1, Length(Lines[I]))), Dir) = 0);
+      Path := Copy(Lines[I], P + 1, Length(Lines[I]));
+      Name := ExtractFileName(Path);
+      // The root launcher (the agentmux.exe in the install folder), or anything in this version's own folder; not another version's folder.
+      IsProgram := ((CompareText(Name, 'agentmux.exe') = 0) and (CompareText(ExtractFilePath(Path), Dir) = 0)) or
+        (CompareText(Copy(Path, 1, Length(VersionDir)), VersionDir) = 0);
       if IsProgram then
       begin
         if Result <> '' then
@@ -56,7 +90,6 @@ begin
       end;
     end;
   end;
-  DeleteFile(OutFile);
 end;
 
 // Waits (up to Patience ms) for the programs of this folder to end; what still runs, as RunningFromInstall says it.

@@ -205,12 +205,26 @@ try {
   Check (Test-Path (Join-Path $flat 'agentmux-0.60.28.exe')) 'the flat previous version (the way back) stays'
   Check (-not (Test-Path (Join-Path $flat 'agentmux-0.60.27.exe'))) 'the older flat version goes'
   Check ((Text (Join-Path $flat "$vA\libcef.dll")) -eq "cef $vA") "A is installed in its own folder, runtime\$vA"
+  # The old launcher's hand-off script (which setup cannot change) looks for the host at the flat path: a link to it is left there.
+  Check (Test-Path (Join-Path $flat "agentmux-$vA.exe")) 'the host of the new version is also at the flat path (a link, for the old launcher check)'
   $r = Run-Setup $setupB $dir4 'flat-b'
   Check ($r.Code -eq 0) "the next setup exits 0 (got $($r.Code))"
   Check (-not (Test-Path (Join-Path $flat 'agentmux-0.60.28.exe'))) 'the flat versioned files go once the previous version is a folder'
   Check ((Test-Path (Join-Path $flat $vA)) -and (Test-Path (Join-Path $flat $vB))) 'the previous version and this one are folders'
 
-  Write-Host "`n5. uninstall removes runtime\ and the launchers set aside"
+  Write-Host "`n5. the same version installed again while it runs is named, and the launcher stays"
+  $dir5 = Install-Fresh $setupB 'same'
+  $hostB = Start-StandIn (Join-Path $dir5 "runtime\$vB\agentmux-$vB.exe")
+  $before = Snapshot $dir5
+  $r = Run-Setup $setupB $dir5 'same'
+  Check ($r.Code -ne 0) "setup exits non-zero (got $($r.Code))"
+  Check ($r.Log -match [regex]::Escape("agentmux-$vB.exe (process $hostB)")) 'the line names the host of this version and its process'
+  Check ((Text (Join-Path $dir5 'agentmux.exe')) -eq "launcher $vB") 'the launcher moved aside is put back'
+  Check ((Get-ChildItem -LiteralPath $dir5 -Filter 'agentmux.exe.old-*' -ErrorAction SilentlyContinue).Count -eq 0) 'no launcher is left set aside'
+  Check ($before -eq (Snapshot $dir5)) 'nothing in the install changed'
+  Stop-StandIn $hostB
+
+  Write-Host "`n6. uninstall removes runtime\ and the launchers set aside"
   $un = Join-Path $dir 'unins000.exe'
   Check (Test-Path $un) 'the uninstaller is there'
   Start-Process -FilePath $un -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait | Out-Null

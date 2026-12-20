@@ -18,9 +18,9 @@
 //!
 //! Only version names, only older than the running version (compared as numbers, so 0.60.9 is
 //! older than 0.60.10), and only in an install with Inno Setup's uninstaller: a portable folder
-//! is a single version by design. A folder that a running version uses cannot be renamed on
-//! Windows (a loaded program is inside it), so a folder is removed by renaming it aside first
-//! and skipped when the rename is refused; the next start tries again.
+//! is a single version by design. A folder with a program of a running version in it (a program
+//! file that refuses a write open) is left whole and tried again at the next start; a free one is
+//! renamed aside and removed.
 
 use std::path::{Path, PathBuf};
 
@@ -109,7 +109,9 @@ pub fn stale_folders(runtime_dir: &Path, running: &str, keep: usize) -> Vec<Path
 
 /// An install that moved to version folders still holds the flat layout's shared files (the CEF
 /// files, `tools\`, `frontend\`, the marker) until the flat layout's last versioned file is gone;
-/// these are what remains then: every entry of `runtime_dir` that is not a version folder.
+/// these are what remains then: the entries of `runtime_dir` that this version's folder also has
+/// (the flat copies of what the version carries), and nothing else: an entry the version folder
+/// does not carry is not this layout's to remove.
 /// Nothing is named while this version has no folder of its own, or while a flat versioned file
 /// is left (a flat version may still be the way back or still running).
 pub fn legacy_shared(runtime_dir: &Path, running: &str) -> Vec<PathBuf> {
@@ -124,12 +126,13 @@ pub fn legacy_shared(runtime_dir: &Path, running: &str) -> Vec<PathBuf> {
     if flat_versioned {
         return Vec::new();
     }
+    let own = runtime_dir.join(running);
     entries
         .into_iter()
         .filter(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
-            !(is_dir && version_of_folder(&name).is_some()) && !name.ends_with(PRUNING_SUFFIX)
+            !(is_dir && version_of_folder(&name).is_some()) && !name.ends_with(PRUNING_SUFFIX) && own.join(&name).exists()
         })
         .map(|e| e.path())
         .collect()
@@ -156,10 +159,35 @@ fn tree_size(path: &Path) -> u64 {
     std::fs::read_dir(path).map(|rd| rd.filter_map(|e| e.ok()).map(|e| tree_size(&e.path())).sum()).unwrap_or(0)
 }
 
-/// Remove a version folder, or leave it: a folder with a running version's program in it cannot be
-/// renamed (Windows refuses), so it is renamed aside first and removed only when that works. A folder
-/// whose removal stops halfway stays as `<name>.pruning` and is finished at the next prune.
+/// Whether a program runs from `folder`: a running executable or loaded library cannot be opened for
+/// writing, so a program file of the folder that refuses a write open is in use. (Renaming the folder
+/// is no test: Windows lets a folder with a running program in it be renamed.)
+fn in_use(folder: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(folder) else { return false };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            if in_use(&path) {
+                return true;
+            }
+        } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe") || x.eq_ignore_ascii_case("dll"))
+            && std::fs::OpenOptions::new().write(true).open(&path).is_err()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Remove a version folder, or leave it whole: a folder with a running version's program in it is
+/// never touched (a delete would take what it can and leave the rest); one that is not in use is
+/// renamed aside and removed. A folder whose removal stops halfway stays as `<name>.pruning` and is
+/// finished at the next prune.
 fn remove_folder(folder: &Path) -> Option<u64> {
+    if in_use(folder) {
+        return None;
+    }
     let name = folder.file_name()?.to_string_lossy().into_owned();
     let aside = folder.with_file_name(format!("{name}{PRUNING_SUFFIX}"));
     let _ = std::fs::remove_dir_all(&aside);
@@ -460,7 +488,11 @@ mod tests {
         for f in folders {
             std::fs::create_dir_all(dir.join(f).join("frontend")).unwrap();
             std::fs::write(dir.join(f).join(format!("agentmux-{f}.exe")), b"x").unwrap();
-            std::fs::write(dir.join(f).join("libcef.dll"), b"x").unwrap();
+            // What a version folder carries besides its programs: the CEF files, the marker, tools.
+            for shared in ["libcef.dll", "chrome_elf.dll", "resources.pak", "agentmux-portable.marker"] {
+                std::fs::write(dir.join(f).join(shared), b"x").unwrap();
+            }
+            std::fs::create_dir_all(dir.join(f).join("tools")).unwrap();
         }
         dir
     }
@@ -512,6 +544,8 @@ mod tests {
         let dir = install_with(&shared, &["0.60.27", "0.60.28"]);
         std::fs::create_dir_all(dir.join("frontend")).unwrap();
         std::fs::create_dir_all(dir.join("tools")).unwrap();
+        // An entry the version folder does not carry is not named, whatever it is.
+        std::fs::write(dir.join("notes.txt"), b"mine").unwrap();
         assert_eq!(names(legacy_shared(&dir, "0.60.28")), ["agentmux-portable.marker", "chrome_elf.dll", "frontend", "libcef.dll", "resources.pak", "tools"]);
         // This version has no folder yet (a flat install, or the setup is not done): nothing is named.
         let flat = runtime_with(&["libcef.dll"]);

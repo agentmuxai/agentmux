@@ -74,8 +74,8 @@ end;
 { Removes the versions older than Running from RuntimeDir, except the newest older one (the way back): the files of an install made
   before the per-version layout (agentmux-<ver>.exe, .dll and the server, directly in RuntimeDir), and the version folders
   (RuntimeDir\<ver>\). The newest older version is counted across both, so a migrated install keeps the one way back, whichever
-  layout it is in. A version folder is renamed aside before it is deleted: Windows refuses to rename a folder that holds a running
-  program, so a folder in use stays whole and is tried again by the next setup or launcher start (the launcher also removes the flat
+  layout it is in. A version folder that a running program uses is left whole (ProgramRunsUnder) and is tried again by the next setup
+  or launcher start; one that is not in use is renamed aside and then deleted (the launcher also removes the flat
   shared files once no flat versioned file is left).
   Returns how many files it removed. }
 function PruneOldVersions(const RuntimeDir, Running: String): Integer;
@@ -138,13 +138,16 @@ begin
             Aside := RuntimeDir + '\' + Find.Name + '.pruning';
             if DirExists(Aside) then
               DelTree(Aside, True, True, True);
-            if RenameFile(RuntimeDir + '\' + Find.Name, Aside) then
+            // A folder that a running program uses is left whole: a delete would take what it can and leave the rest.
+            if ProgramRunsUnder(RuntimeDir + '\' + Find.Name + '\') then
+              Log('old versions: ' + Find.Name + ' is in use; left whole')
+            else if RenameFile(RuntimeDir + '\' + Find.Name, Aside) then
             begin
               DelTree(Aside, True, True, True);
               Folders := Folders + 1;
             end
             else
-              Log('old versions: could not remove the folder ' + Find.Name + ' (in use?)');
+              Log('old versions: could not remove the folder ' + Find.Name);
           end;
         end;
       until not FindNext(Find);
