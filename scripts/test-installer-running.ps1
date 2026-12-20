@@ -93,6 +93,7 @@ function Get-ProtocolHandler {
   $dump = New-Object System.Text.StringBuilder
   try { Add-ProtocolHandlerDump $key 'Software\Classes\agentmux' $dump } finally { $key.Dispose() }
   $dump.ToString()
+}
 
 function Text([string]$path) { (Get-Content -Raw -LiteralPath $path).Trim() }
 
