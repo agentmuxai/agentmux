@@ -1055,6 +1055,10 @@ declare global {
         /** Agents whose Dreams passes wait for a person even in autonomous mode: their ids. Default none. */
         "dreams:reviewfirst"?: string[];
         "pollination:enabled"?: boolean;
+        /** Let agents attach read-only to this AgentMux with the Debug tool. Default on. */
+        "debug:attach:enabled"?: boolean;
+        /** Agents (ids) that may not attach with the Debug tool. Default none. */
+        "debug:attach:blocked"?: string[];
         /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */

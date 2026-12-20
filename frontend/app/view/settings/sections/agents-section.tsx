@@ -10,6 +10,7 @@ import type { JSX } from "solid-js";
 
 import { SectionHeader } from "../settings-controls";
 import { AGENT_VIEW_SETTING, AgentViewSetting } from "./agent-view-setting";
+import { DEBUG_ATTACH_SETTING, DebugAttach } from "./debug-attach-setting";
 import { DESKTOP_DRIVING_SETTING, DesktopDriving } from "./desktop-driving";
 import { FLOAT_BROWSERS_SETTING, FloatBrowsers } from "./float-browsers";
 import { FORK_SLUG_SETTING, ForkSlugMigration } from "./fork-slug-migration";
@@ -21,6 +22,7 @@ import { START_AGENTS_SETTING, StartAgents } from "./start-agents";
 
 export const AGENTS_SETTINGS = {
     desktopDriving: DESKTOP_DRIVING_SETTING,
+    debugAttach: DEBUG_ATTACH_SETTING,
     startAgents: START_AGENTS_SETTING,
     floatBrowsers: FLOAT_BROWSERS_SETTING,
     signInTestMode: SIGN_IN_TEST_MODE_SETTING,
@@ -35,6 +37,8 @@ export function AgentsSection(): JSX.Element {
         <div class="settings-section-body">
             <SectionHeader label={t("settings.agents.group.desktopDriving")} />
             <DesktopDriving />
+            <SectionHeader label={t("settings.agents.group.debugAttach")} />
+            <DebugAttach />
             <SectionHeader label={t("settings.agents.group.startingAgents")} />
             <StartAgents />
             <SectionHeader label={t("settings.agents.group.browserWindows")} />
