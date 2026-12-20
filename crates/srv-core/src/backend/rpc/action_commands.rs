@@ -53,6 +53,7 @@ pub const ALWAYS: &[&str] = &[
     "agent:memory:dream_now",
     "agent:memory:dream_reject",
     "agent:memory:dream_revert",
+    "agent:memory:history_undo_pass",
     "agent:memory:release",
     "agent:memory:revert",
     "agent:memory:write_file",

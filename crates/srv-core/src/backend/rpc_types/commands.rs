@@ -1049,6 +1049,8 @@ pub const COMMAND_DREAMS_METRICS: &str = "agent:memory:dreams_metrics";
 pub const COMMAND_POLLINATION: &str = "agent:memory:pollination";
 /// An agent's history layer: topics, entries with their links, and the passes that wrote them (SPEC_DREAMS_V2 §5.7). Read only. Window only.
 pub const COMMAND_HISTORY_LAYER: &str = "agent:memory:history_layer";
+/// Undo one pass of an agent's history: the entries it wrote are marked undone, not deleted (SPEC_DREAMS_V2 §5.7). Window only.
+pub const COMMAND_HISTORY_UNDO_PASS: &str = "agent:memory:history_undo_pass";
 /// A dream of one agent's memory, asked for now by the person (queued as a `person` dream). Window only.
 pub const COMMAND_DREAM_NOW: &str = "agent:memory:dream_now";
 /// What the person decides about a dream in the Memory pane: apply it, reject it, or revert an applied one. Window only.

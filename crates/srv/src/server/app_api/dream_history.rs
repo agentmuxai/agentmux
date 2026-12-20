@@ -150,6 +150,18 @@ pub(crate) fn layer(state: &AppState, agent_id: &str, topic: Option<&str>) -> Re
     }))
 }
 
+/// Undo one pass of an agent's history as a whole (`agent:memory:history_undo_pass`): every entry version the pass wrote is
+/// marked undone, so entries it changed show their earlier version again and entries it created leave the current view.
+/// Nothing is deleted. The layer is the person's record, and the view's only write, so the handler is window-only.
+pub(crate) fn undo_pass(state: &AppState, agent_id: &str, pass_id: &str, now_ms: i64) -> Result<usize, String> {
+    const L: &str = "agent:memory:history_undo_pass";
+    let agent = state.mstore.agent_def_get(agent_id).map_err(|e| format!("{L}: store: {e}"))?.ok_or_else(|| format!("{L}: no agent {agent_id}"))?;
+    if agent.is_seeded != 0 {
+        return Err(format!("{L}: {} is a template, not an agent with a history", agent.name));
+    }
+    state.id_store.history_undo_pass(pass_id, now_ms).map_err(|e| format!("{L}: store: {e}"))
+}
+
 /// The local day each agent's pass last ended on, so an agent has one a night. Kept in memory: after a restart an agent may
 /// run once more that night, and what it already read is not read again (`db_history_reads`).
 static LAST_RUN_DAY: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
