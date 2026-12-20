@@ -4,8 +4,8 @@
 /**
  * The New Agent card's "Click to install" ribbon. On a wide card it stays one line.
  * On a narrow card the words wrap at spaces and stay inside the card, clear of the title
- * and the caption. 80px is a card narrower than the label. A 168px pane at 200% is the
- * case where a reserved line used to let a four-line ribbon cover the title.
+ * and the caption. A 200px pane at 200% still shows the words. A card narrower than
+ * that (80px, and a 168px pane at 200%) shows the icon alone, and the box stays inside.
  *
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
@@ -32,17 +32,21 @@ body{margin:0;background:#000;color:#ddd;font:13px "Segoe UI",sans-serif}
 .ui-tag > i{display:inline-block;width:1em;height:1em}
 .pane{box-sizing:border-box;padding:16px}`;
 
-function card(id: string, width: number, narrow: boolean, chips: boolean, zoom = 1): string {
+function card(id: string, width: number, narrow: boolean, chips: boolean, zoom = 1, icon = false): string {
     const classes = ["agent-card", "agent-card--has-action", "agent-card--needs-install"];
     if (narrow) classes.push("agent-card--narrow");
     if (chips) classes.push("agent-card--has-tags");
+    if (icon) classes.push("agent-card--ribbon-icon");
     const tags = chips
         ? `<span class="ui-tag-list agent-card-tags"><span class="ui-tag ui-tag--neutral ui-tag--xs">Free</span><span class="ui-tag ui-tag--neutral ui-tag--xs">Local</span></span>`
         : "";
+    const ribbon = icon
+        ? `<span class="ui-tag ui-tag--ribbon ui-tag--ok ui-tag--xs ui-tag--bottom-right" title="Click to install" aria-label="Click to install"><i></i></span>`
+        : `<span class="ui-tag ui-tag--ribbon ui-tag--ok ui-tag--xs ui-tag--bottom-right"><i></i>Click to install</span>`;
     const body = `<div id="${id}" class="${classes.join(" ")}" style="width:100%">
 <span class="agent-card-icon"></span>
 <span class="agent-card-info"><span class="agent-card-title">Antigravity CLI</span><span class="agent-card-caption">Runs on this computer from your own sign-in.</span></span>
-<span class="ui-tag ui-tag--ribbon ui-tag--ok ui-tag--xs ui-tag--bottom-right"><i></i>Click to install</span>
+${ribbon}
 ${tags}
 </div>`;
     if (zoom === 1) return `<div class="pane" style="width:${width}px">${body}</div>`;
@@ -56,10 +60,10 @@ const measure = (id) => {
   const caption = card.querySelector(".agent-card-caption");
   const title = card.querySelector(".agent-card-title");
   const tags = card.querySelector(".agent-card-tags");
-  const textNode = Array.from(ribbon.childNodes).find((n) => n.nodeType === Node.TEXT_NODE);
+  const textNode = Array.from(ribbon.childNodes).find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
   const range = document.createRange();
-  range.selectNodeContents(textNode);
-  const text = range.getBoundingClientRect();
+  if (textNode) range.selectNodeContents(textNode);
+  const text = textNode ? range.getBoundingClientRect() : null;
   const c = card.getBoundingClientRect();
   const cap = caption.getBoundingClientRect();
   const tit = title.getBoundingClientRect();
@@ -67,22 +71,25 @@ const measure = (id) => {
   const tagBox = tags ? tags.getBoundingClientRect() : null;
   const cs = getComputedStyle(ribbon);
   return {
+    hasText: !!textNode,
     whiteSpace: cs.whiteSpace,
     overflowWrap: cs.overflowWrap,
-    pastRight: text.right - c.right,
-    pastRibbon: text.right - r.right,
-    pastLeft: c.left - text.left,
+    pastRight: text ? text.right - c.right : 0,
+    pastRibbon: text ? text.right - r.right : 0,
+    pastLeft: text ? c.left - text.left : 0,
     boxPastLeft: c.left - r.left,
     boxPastRight: r.right - c.right,
-    lineCount: range.getClientRects().length,
+    lineCount: textNode ? range.getClientRects().length : 0,
     overCaption: cap.bottom - r.top,
     overTitle: tit.bottom - r.top,
     overTags: tagBox ? tagBox.bottom - r.top : 0,
+    label: ribbon.getAttribute("aria-label"),
   };
 };
 const result = {
   wide: measure("wide"),
   pane250: measure("pane250"),
+  wrap: measure("wrap"),
   tight: measure("tight"),
   chips: measure("chips"),
   zoomed: measure("zoomed"),
@@ -94,6 +101,7 @@ document.body.appendChild(out);
 `;
 
 interface Box {
+    hasText: boolean;
     whiteSpace: string;
     overflowWrap: string;
     pastRight: number;
@@ -105,19 +113,21 @@ interface Box {
     overCaption: number;
     overTitle: number;
     overTags: number;
+    label: string | null;
 }
 
-let measured: { wide: Box; pane250: Box; tight: Box; chips: Box; zoomed: Box };
+let measured: { wide: Box; pane250: Box; wrap: Box; tight: Box; chips: Box; zoomed: Box };
 
 beforeAll(async () => {
     if (!BROWSER) return;
     const html = [
         card("wide", 420, false, false),
         card("pane250", 250, true, false),
-        card("tight", 80, true, false),
+        card("wrap", 200, true, false, 2),
+        card("tight", 80, true, false, 1, true),
         card("chips", 80, true, true),
     ].join("");
-    const zoomed = card("zoomed", 168, true, false, 2);
+    const zoomed = card("zoomed", 168, true, false, 2, true);
     measured = await measureInBrowser(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${tagCss}\n${pickerCss}</style><div class="agent-view"><div class="agent-picker">${html}</div></div>${zoomed}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
@@ -135,9 +145,10 @@ describe("the install ribbon on a New Agent card", () => {
         expect(measured.wide.overCaption).toBeLessThanOrEqual(1);
     });
 
-    it("wraps inside a narrow card and a card narrower than the label, clear of the caption", () => {
+    it("wraps inside a narrow card, clear of the caption, with the words whole", () => {
         if (!BROWSER) return;
-        for (const box of [measured.pane250, measured.tight, measured.zoomed]) {
+        for (const box of [measured.pane250, measured.wrap]) {
+            expect(box.hasText).toBe(true);
             expect(box.whiteSpace).toBe("normal");
             expect(box.overflowWrap).toBe("normal");
             expect(box.pastRight).toBeLessThanOrEqual(1);
@@ -148,8 +159,19 @@ describe("the install ribbon on a New Agent card", () => {
             expect(box.overCaption).toBeLessThanOrEqual(1);
             expect(box.overTitle).toBeLessThanOrEqual(1);
         }
-        expect(measured.tight.lineCount).toBeGreaterThan(1);
-        expect(measured.zoomed.lineCount).toBeGreaterThan(1);
+        expect(measured.wrap.lineCount).toBeGreaterThan(1);
+    });
+
+    it("shows the icon alone on a card the words do not fit, inside the card", () => {
+        if (!BROWSER) return;
+        for (const box of [measured.tight, measured.zoomed]) {
+            expect(box.hasText).toBe(false);
+            expect(box.label).toBe("Click to install");
+            expect(box.boxPastLeft).toBeLessThanOrEqual(1);
+            expect(box.boxPastRight).toBeLessThanOrEqual(1);
+            expect(box.overCaption).toBeLessThanOrEqual(1);
+            expect(box.overTitle).toBeLessThanOrEqual(1);
+        }
     });
 
     it("stays clear of the chips on a narrow card", () => {

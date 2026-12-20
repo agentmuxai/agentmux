@@ -371,18 +371,14 @@
                 }
             }
 
-            // At 168px and 200% the card is about 114px. The longest word fits, but a
-            // max-content box is wider than the card and, held to the right, hangs out
-            // of the left edge. A card with no chips fills its own width instead.
-            @container (max-width: 130px) {
-                &:not(.agent-card--has-tags) .ui-tag--ribbon {
-                    align-self: stretch;
-                    width: 100%;
-                    min-width: 0;
-                    max-width: 100%;
-                    padding-right: var(--space-1);
-                    padding-left: var(--space-1);
-                }
+            // Below the width where the words fit, the card drops them
+            // (`agent-card--ribbon-icon` in AgentCard). The icon is the ribbon.
+            // It takes the pointer so its tooltip, the words, can show.
+            &.agent-card--ribbon-icon .ui-tag--ribbon {
+                width: max-content;
+                min-width: 0;
+                white-space: nowrap;
+                pointer-events: auto;
             }
         }
 
