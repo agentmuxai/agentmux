@@ -5,6 +5,7 @@ import { createEffect, createMemo, createResource, createSignal, For, onCleanup,
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
 import { RpcApi } from "@/app/store/rpc-api";
+import { NodeStatusBadge } from "./drone-node-status";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { showCopyContextMenu, showTextInputContextMenu, type CopyMenuEntry } from "@/app/store/contextmenu";
 import { t } from "@/app/i18n/i18n";
@@ -628,6 +629,8 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
     const m = s.m;
     const meta = blockMeta(n.data.kind as BlockKind);
     const selected = () => m.selectedAtom() === n.id;
+    const runStatus = () => m.blockStatusAtom()[n.id];
+    const loopIteration = () => m.loopIterationsAtom()[n.id];
     // The node is as wide as its content, so its right-hand wire end follows the
     // measured width (offsetWidth ignores the viewport's scale, so it is flow pixels).
     const measure = (el: HTMLElement) => {
@@ -670,6 +673,7 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
                     }}
                 />
             </header>
+            <NodeStatusBadge status={runStatus()} iteration={loopIteration()} />
             <Show when={selected()} fallback={<div class="drone-node-summary">{nodeSummary(n)}</div>}>
                 <NodeFields model={m} node={n} />
             </Show>

@@ -19,6 +19,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
+import { dispatch as dispatchRun } from "@/app/store/drone-run-state-store";
 import { DroneViewModel } from "./drone-model";
 import { DroneView } from "./drone-view";
 
@@ -85,5 +86,34 @@ describe("a node's label", () => {
         fireEvent.input(label, { target: { value: "  " } });
         expect(header()).toBe("Task");
         expect(model!.draftAtom().graph.nodes[0].data["label"]).toBeUndefined();
+    });
+});
+
+describe("a node's run status", () => {
+    function mountNode() {
+        model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({ "drone:section": "drones" }) } as any);
+        model.showCanvas();
+        const node = model.addNode("task", { x: 0, y: 0 });
+        const view = render(() => <DroneView model={model!} />);
+        return { view, node };
+    }
+
+    it("draws nothing while the drone is idle, then the block's status as its run moves", async () => {
+        const { view, node } = mountNode();
+        const badge = () => view.container.querySelector(".drone-node-status");
+        expect(badge()).toBeNull();
+
+        dispatchRun("drone-test-block", { type: "RunStarted", runId: "r1", droneId: "test" });
+        dispatchRun("drone-test-block", { type: "BlockStarted", blockId: node.id });
+        expect(await view.findByText("Running")).toBeTruthy();
+        expect(badge()?.getAttribute("data-node-status")).toBe("running");
+
+        dispatchRun("drone-test-block", { type: "BlockWaiting", blockId: node.id, waitingOnPerson: true });
+        expect(await view.findByText("Waiting for you")).toBeTruthy();
+        expect(badge()?.getAttribute("data-node-status")).toBe("waiting-on-person");
+
+        dispatchRun("drone-test-block", { type: "BlockDone", blockId: node.id, output: "ok" });
+        expect(await view.findByText("Done")).toBeTruthy();
+        expect(badge()?.getAttribute("data-node-status")).toBe("done");
     });
 });

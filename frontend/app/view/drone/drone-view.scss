@@ -573,6 +573,38 @@
     --ui-close-fg: currentColor;
 }
 
+// The node's live run status, between its header and its body.
+.drone-node-statusrow {
+    padding: 3px 8px;
+    border-top: 1px solid var(--border-color);
+    font-size: var(--text-xs);
+}
+
+.drone-node-status {
+    font-weight: 500;
+    white-space: nowrap;
+
+    &--running {
+        color: var(--accent-color);
+    }
+    &--waiting,
+    &--pending,
+    &--skipped {
+        color: var(--secondary-text-color);
+    }
+    &--waiting-on-person,
+    &--needs-attention {
+        color: var(--warning-text-color);
+        font-weight: 600;
+    }
+    &--done {
+        color: var(--success-text-color);
+    }
+    &--error {
+        color: var(--error-text-color);
+    }
+}
+
 // Summary line shown when the node is unselected.
 .drone-node-summary {
     padding: 5px 8px;

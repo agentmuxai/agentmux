@@ -163,7 +163,14 @@ function FactoryGraph(props: {
 }
 
 /** The detail panel for the selected stage or gate, with its way into the Kanban (§4.2). */
-function FactoryDetail(props: { node: FactoryNode | null; gate: FactoryGate | null; afterNode: FactoryNode | undefined; now: number; onOpenStage: (source: string) => void }) {
+function FactoryDetail(props: {
+    node: FactoryNode | null;
+    gate: FactoryGate | null;
+    afterNode: FactoryNode | undefined;
+    now: number;
+    onOpenStage: (source: string) => void;
+    onOpenDrone: (droneId: string) => void;
+}) {
     return (
         <aside class="factory-detail" aria-label={t("factory.detailLabel")}>
             <Show when={props.node}>
@@ -180,6 +187,13 @@ function FactoryDetail(props: { node: FactoryNode | null; gate: FactoryGate | nu
                         <Button density="compact" tone="quiet" onClick={() => props.onOpenStage(node().sources[0])}>
                             {t("factory.openInKanban")}
                         </Button>
+                        <Show when={node().drone}>
+                            {(drone) => (
+                                <Button density="compact" tone="quiet" onClick={() => props.onOpenDrone(drone())}>
+                                    {t("factory.openDrone")}
+                                </Button>
+                            )}
+                        </Show>
                     </>
                 )}
             </Show>
@@ -283,6 +297,11 @@ function useFactoryBoardMeta(
     });
 }
 
+/** The Drone that automates a stage, where the graph definition names one: open it on its graph (§5 step 3). */
+function openDrone(droneId: string): void {
+    void openDestination({ view: "drone", place: "graph", values: { drone: droneId } }, { source: { kind: "person", via: "click" } });
+}
+
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [boards, setBoards] = createSignal<KanbanBoardInfo[]>([]);
     const [slug, setSlug] = createSignal<string | null>(
@@ -374,7 +393,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                     onPickGate={(id) => setSelected({ kind: "gate", id })}
                 />
                 <Show when={selected()}>
-                    <FactoryDetail node={selectedNode()} gate={selectedGate()} afterNode={gateAfterNode()} now={now()} onOpenStage={openStageInKanban} />
+                    <FactoryDetail node={selectedNode()} gate={selectedGate()} afterNode={gateAfterNode()} now={now()} onOpenStage={openStageInKanban} onOpenDrone={openDrone} />
                 </Show>
             </div>
         </div>

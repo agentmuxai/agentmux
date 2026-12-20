@@ -39,6 +39,8 @@ export interface FactoryNode {
     held: number;
     oldestUpdatedAt: number | null;
     medianTokens: number | null;
+    /** The Drone that automates this stage, when the graph definition names one; otherwise null. */
+    drone: string | null;
 }
 
 /** One drawn gate, attached after a node. */
@@ -71,11 +73,11 @@ function weightedMedian(pairs: Array<{ median: number; count: number }>): number
 /** The nodes a board draws from `graph`: one per board stage that takes a graphed source, in graph order. */
 export function factoryNodes(graph: KanbanFactoryGraph, counts: KanbanStageCounts | null, stages: readonly KanbanStage[]): FactoryNode[] {
     const bySource = new Map((counts?.stages ?? []).map((s) => [s.stage, s]));
-    const groups = new Map<string, { id: string; sources: string[]; stage: KanbanStage }>();
+    const groups = new Map<string, { id: string; sources: string[]; stage: KanbanStage; drone: string | null }>();
     for (const node of graph.nodes) {
         const stage = stages.find((s) => s.takes.includes(node.stage as KanbanStage["takes"][number]));
         if (!stage) continue;
-        const group = groups.get(stage.id) ?? { id: node.id, sources: [], stage };
+        const group = groups.get(stage.id) ?? { id: node.id, sources: [], stage, drone: node.drone ?? null };
         group.sources.push(node.stage);
         groups.set(stage.id, group);
     }
@@ -92,7 +94,7 @@ export function factoryNodes(graph: KanbanFactoryGraph, counts: KanbanStageCount
             if (c.oldest_updated_at !== null) oldest = oldest === null ? c.oldest_updated_at : Math.min(oldest, c.oldest_updated_at);
             if (c.median_tokens !== null) medians.push({ median: c.median_tokens, count: c.count });
         }
-        return { id: group.id, sources: group.sources, stage: group.stage, count, held, oldestUpdatedAt: oldest, medianTokens: weightedMedian(medians) };
+        return { id: group.id, sources: group.sources, stage: group.stage, count, held, oldestUpdatedAt: oldest, medianTokens: weightedMedian(medians), drone: group.drone };
     });
 }
 

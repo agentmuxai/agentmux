@@ -456,7 +456,8 @@ export interface KanbanGateCount {
 
 /** The stage graph as data (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §3): nodes are stage sources. */
 export interface KanbanFactoryGraph {
-    nodes: Array<{ id: string; stage: string }>;
+    /** `drone` names the Drone that automates the stage, where the graph definition has one (step 3). */
+    nodes: Array<{ id: string; stage: string; drone?: string }>;
     edges: Array<{ from: string; to: string; kind: string }>;
     gates: Array<{ id: string; after: string; tracked: boolean }>;
 }
