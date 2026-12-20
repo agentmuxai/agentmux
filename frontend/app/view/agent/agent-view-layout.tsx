@@ -98,6 +98,9 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
         <div
             ref={(el) => (late.root = el)}
             class="agent-view agent-view--presentation"
+            data-testid="agent-pane"
+            data-agent-name={found.agentName()}
+            data-block-id={model.blockId}
             // `zoom` lives on `.agent-view-zoomed` below, not here: the Shell drawer must render unscaled. xterm
             // measures cells in visual px and reclaims width in layout px, and CSS `zoom` makes them disagree
             // (fractional cells, a misplaced link layer; xtermjs/xterm.js #2584). `--agent-pane-zoom` is published
