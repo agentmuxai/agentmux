@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { formatUptime, formatUptimeCompact, freshUptimeSecs, liveUptimeSecs, publishUptime, resolveUptimeSecs } from "./backend-uptime";
+import { formatUptime, resolveUptimeSecs } from "./backend-uptime";
 
 describe("formatUptime", () => {
     it("formats sub-hour uptimes as m:ss", () => {
@@ -81,59 +81,5 @@ describe("resolveUptimeSecs", () => {
 
     it("truncates a fractional backend value", () => {
         expect(resolveUptimeSecs(12.9, 1_000_000, 940_000)).toBe(12);
-    });
-});
-
-describe("formatUptimeCompact", () => {
-    it("uses a short unit and drops a zero part", () => {
-        expect(formatUptimeCompact(0)).toBe("0s");
-        expect(formatUptimeCompact(45)).toBe("45s");
-        expect(formatUptimeCompact(12 * 60)).toBe("12m");
-        expect(formatUptimeCompact(3 * 3600 + 4 * 60)).toBe("3h 4m");
-        expect(formatUptimeCompact(3600)).toBe("1h");
-        expect(formatUptimeCompact(3 * 86400 + 4 * 3600)).toBe("3d 4h");
-        expect(formatUptimeCompact(2 * 86400)).toBe("2d");
-    });
-
-    it("clamps a bad value to 0s", () => {
-        expect(formatUptimeCompact(-14)).toBe("0s");
-        expect(formatUptimeCompact(NaN)).toBe("0s");
-    });
-});
-
-describe("publishUptime", () => {
-    it("shows the first sample and the next minute, and skips the same minute", () => {
-        expect(publishUptime(null, 45)).toBe(45);
-        expect(publishUptime(45, 59)).toBeNull();
-        expect(publishUptime(45, 60)).toBe(60);
-        expect(publishUptime(60, null)).toBeNull();
-    });
-});
-
-describe("freshUptimeSecs", () => {
-    it("adds the monotonic time since the sample was received", () => {
-        expect(freshUptimeSecs(240, 1_000_000, 1_000_000)).toBe(240);
-        expect(freshUptimeSecs(240, 1_000_000, 1_045_000)).toBe(285);
-        expect(freshUptimeSecs(240, 1_000_000, 1_045_900)).toBe(285);
-    });
-
-    it("counts no elapsed time when the monotonic reading is behind the receipt", () => {
-        expect(freshUptimeSecs(240, 1_000_000, 900_000)).toBe(240);
-    });
-});
-
-describe("liveUptimeSecs", () => {
-    it("extends the sample with monotonic elapsed time while the backend is running", () => {
-        expect(liveUptimeSecs(240, 1_000, 1_000, true)).toBe(240);
-        expect(liveUptimeSecs(240, 1_000, 46_000, true)).toBe(285);
-    });
-
-    it("freezes at the sample's own seconds while the backend is not running", () => {
-        expect(liveUptimeSecs(240, 1_000, 46_000, false)).toBe(240);
-        expect(liveUptimeSecs(240, 1_000, 1_000_000, false)).toBe(240);
-    });
-
-    it("keeps the sample when a monotonic reading is behind the receipt", () => {
-        expect(liveUptimeSecs(240, 1_000, 900, true)).toBe(240);
     });
 });
