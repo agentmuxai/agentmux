@@ -379,12 +379,40 @@ fn a_failed_note_puts_the_group_aim_back() {
     assert_eq!(held.target_group, "");
     let undo = started.undo.unwrap();
     assert_eq!(undo.was_group, "painters");
-    undo_start(&s, &undo, "agent-a", NOW);
+    undo_start(&s, &undo, "agent-a", NOW + 1);
     let back = s.work_queue_get("painted").unwrap().unwrap();
     assert_eq!(back.state, work_state::OPEN);
     assert_eq!(back.target_group, "painters");
     assert_eq!(back.claimed_by, "");
     assert_eq!(back.attempts, 0);
+}
+
+#[test]
+fn a_start_is_the_hold_the_ledger_reads_until_the_note_fails() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
+    add(&s, "job", "build");
+    let started = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "idle", 0)], NOW).unwrap();
+    let line = s.work_events("job", 10).unwrap().into_iter().find(|e| e.kind == "started").unwrap();
+    assert_eq!((line.body.as_str(), line.actor.as_str()), ("on bee", "agent-a"));
+    assert_eq!(s.work_holds_at("bee", NOW).unwrap(), vec!["job".to_string()]);
+    undo_start(&s, &started.undo.unwrap(), "agent-a", NOW);
+    assert!(s.work_holds_at("bee", NOW + 1).unwrap().is_empty());
+}
+
+#[test]
+fn a_hand_in_ends_the_hold() {
+    let (s, _d) = store();
+    add(&s, "job", "build");
+    let graph = |b: &crate::backend::storage::work_boards::Board| super::super::kanban_counts::graph_for_board(b);
+    super::advance(&s, &graph, me(), &json!({ "task": "job" }), &[], NOW).unwrap();
+    let started = s.work_events("job", 10).unwrap().into_iter().find(|e| e.kind == "started").unwrap();
+    assert_eq!(started.body, "on agent-a");
+    assert_eq!(s.work_holds_at("agent-a", NOW).unwrap(), vec!["job".to_string()]);
+    super::advance(&s, &graph, me(), &json!({ "task": "job" }), &[], NOW + 1).unwrap();
+    assert!(s.work_events("job", 10).unwrap().iter().any(|e| e.kind == "submitted"));
+    assert!(s.work_holds_at("agent-a", NOW + 1).unwrap().is_empty());
 }
 
 #[test]

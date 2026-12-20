@@ -9,8 +9,9 @@
 //! predicate). A stage move names a board the caller can see. Taking a waiting task refuses one aimed at
 //! another agent or at a group the caller is not in. `assign_next` starts only an agent the board lists, and
 //! only a member of the group the task names. A gate on the way refuses it. It tells the agent it started,
-//! and puts the task back when that note does not arrive. `act` returns `None` for any other action, the
-//! same shape as the gate actions.
+//! and puts the task back when that note does not arrive. A start and a hand-in are also the `started` and
+//! `submitted` lines a hold is read from. `act` returns `None` for any other action, the same shape as the
+//! gate actions.
 
 use serde_json::{json, Value};
 
@@ -402,7 +403,19 @@ fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str),
     refuse_limit(store, &board, to, now)?;
     let (before, after) = perform(store, &task, who, groups, now)?;
     record_task(store, &task.item.id, who.1, "factory_advance", &before, &after, &format!("{from} to {to}"), now)?;
+    if let Some((kind, body)) = hold_event(to, who.1) {
+        record_task(store, &task.item.id, who.1, kind, &before, &after, &body, now)?;
+    }
     Ok(json!({"ok": true, "task": task.card.task_ref, "from": from, "to": to, "by": who.1}))
+}
+
+/// The history line a hold is read from, beside the factory line. A start names its agent as `on {agent}`.
+fn hold_event(to: &str, holder: &str) -> Option<(&'static str, String)> {
+    match to {
+        "research" | "progress" => Some(("started", format!("on {holder}"))),
+        "review" => Some(("submitted", String::new())),
+        _ => None,
+    }
 }
 
 fn sets_limit(body: &Value) -> bool {
@@ -562,6 +575,9 @@ fn assign_next(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &s
     let was_group = task.item.target_group.clone();
     let row = store.work_start_for(&task.item.id, &id, &uid, now, LEASE_MS).map_err(store_err)?.ok_or("REFUSED: the task is no longer waiting")?;
     record_task(store, &task.item.id, who.1, "factory_assign", &was, &row.state, &id, now)?;
+    if let Some((kind, body)) = hold_event(to, &id) {
+        record_task(store, &task.item.id, who.1, kind, &was, &row.state, &body, now)?;
+    }
     let answer = json!({"started": true, "task": task.card.task_ref, "agent": id, "from": stage, "to": to, "by": who.1});
     Ok(Started {
         answer,
@@ -653,6 +669,10 @@ fn undo_start(store: &Store, undo: &Undo, actor: &str, now: i64) {
         let _ = store.work_restore_group(&undo.id, &undo.was_group, now);
     }
     let _ = record_task(store, &undo.id, actor, "factory_assign_failed", work_state::CLAIMED, &undo.was, &format!("couldn't reach {}", undo.agent), now);
+    // A hold ends only at a later time, and the note can fail in the same millisecond as the start.
+    if back {
+        let _ = record_task(store, &undo.id, actor, "taken_back", work_state::CLAIMED, &undo.was, &format!("couldn't reach {}", undo.agent), now.saturating_add(1));
+    }
 }
 
 async fn deliver(state: &AppState, who: (&str, &str), started: Started) -> Result<Value, String> {
