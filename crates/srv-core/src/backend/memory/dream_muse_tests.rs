@@ -40,6 +40,8 @@ fn the_adapter_keeps_the_contract_and_is_the_one_offered_for_muse() {
     }
     assert!(a.windows(2).any(|w| w == ["--approval-mode", "never"]));
     assert!(!args(" ").contains(&"--model".to_string()), "no model named: the login's own");
+    assert_eq!(&a[..3], ["exec", "--json", "--preset"].map(String::from), "the preset is named at once");
+    assert_eq!(a[3], "empty", "the empty preset is what withholds the tools: no other preset is ever passed");
 }
 
 #[test]
@@ -57,6 +59,8 @@ fn a_run_is_answered_by_the_first_json_value_of_the_terminal_text_with_the_runs_
 fn a_task_of_any_other_kind_is_taken_for_a_tool_call_and_fails_the_runner_test() {
     let out = run("{\"ops\":[]}", &[proposed("tool.read_file"), proposed("shell.exec")]);
     assert_eq!(tool_calls(&out), 2);
+    let with_events = run("{\"ops\":[]}", &[event("tool.call.started", json!({ "name": "read_file" })), proposed("model.meta.response")]);
+    assert_eq!(tool_calls(&with_events), 1, "an event of a tool. type is a call even when no task names it");
     let answer = parse(&out, "m").unwrap();
     let verdict = judge(&Ok(Called { answer, tool_calls: tool_calls(&out) }));
     assert!(!verdict.passed() && verdict.failures[0].contains("2 tool call"), "{verdict:?}");
@@ -75,7 +79,10 @@ fn a_failed_run_is_read_from_its_terminal_event_and_keeps_what_it_spent() {
     assert!(nothing.reason.contains("without a result"), "{nothing:?}");
     let signed_out = event("run.terminal.failed", json!({ "reason": "Please log in again: the session is signed out" }));
     let e = parse(&signed_out, "m").unwrap_err();
-    assert!(!e.reason.is_empty());
+    assert!(e.skip && e.reason == "the account is signed out", "{e:?}");
+    let spent = event("run.terminal.failed", json!({ "reason": "Weekly allowance used up until Monday" }));
+    let e = parse(&spent, "m").unwrap_err();
+    assert!(e.skip && e.reason == "the account is at its usage limit", "{e:?}");
 }
 
 #[test]

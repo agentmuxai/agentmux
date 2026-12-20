@@ -6,6 +6,15 @@
 //! no session log and `--approval-mode never`, in a scratch workspace, made no tool call and answered. Its output is one JSON
 //! event per line. The failure of a run is in its own terminal event, not in the exit code, which stays 0.
 //!
+//! **What withholds the tools is `--preset empty`, and nothing else.** Checked by running the same request ("create a file in the
+//! current folder") three ways: with the `native-basic` preset and the disable flags, the write ran (a `tool.write_file` task)
+//! under `--approval-mode never` and under `untrusted`; with the adapter's flags (the `empty` preset) it did not, and the run
+//! had no `tool.` event. So `--approval-mode` is no gate (it neither refuses nor asks in `muse exec`: its help only lists
+//! `untrusted|on-request|never`), and the `--disable-*` flags are not relied on. The call runs in an empty scratch folder that
+//! is removed afterwards, so a tool that did run could reach nothing of the machine's; and the runner test, which asks for a
+//! tool call and fails on any, is repeated every 14 days and after every Muse update, which is what notices a preset that
+//! changes.
+//!
 //! Two things in the output are the adapter's to handle: a reminder pass re-runs the answer, so the terminal text holds the
 //! answer twice and only its first JSON value is the answer; and the usage event reports the tokens of every model call.
 
@@ -78,6 +87,27 @@ fn first_value(text: &str) -> String {
     }
 }
 
+/// Words in a Muse failure that mean the account cannot be used now, besides those every CLI shares (`account_unusable`): the pass
+/// is skipped, not failed. Muse's own sign-in and allowance wording is matched here, not left to Claude's.
+const MUSE_UNUSABLE: [(&str, &str); 8] = [
+    ("log in again", "the account is signed out"),
+    ("please log in", "the account is signed out"),
+    ("signed out", "the account is signed out"),
+    ("not signed in", "the account is signed out"),
+    ("muse login", "the account is signed out"),
+    ("unauthorized", "the account is signed out"),
+    ("allowance", "the account is at its usage limit"),
+    ("quota", "the account is at its usage limit"),
+];
+
+fn muse_failed(reason: String) -> CallFailed {
+    let lower = reason.to_lowercase();
+    match MUSE_UNUSABLE.iter().find(|(needle, _)| lower.contains(needle)) {
+        Some((_, why)) => CallFailed { reason: why.to_string(), spent: None, skip: true },
+        None => failed(reason),
+    }
+}
+
 /// The answer in the run's events.
 pub fn parse(stdout: &str, model: &str) -> Result<ModelAnswer, CallFailed> {
     let (mut tokens_in, mut tokens_out) = (0u64, 0u64);
@@ -100,7 +130,7 @@ pub fn parse(stdout: &str, model: &str) -> Result<ModelAnswer, CallFailed> {
     }
     let Some((completed, text)) = end else { return Err(failed("Muse ended without a result".to_string())) };
     if !completed {
-        let mut f = failed(if text.is_empty() { "Muse reported a failed run".to_string() } else { text });
+        let mut f = muse_failed(if text.is_empty() { "Muse reported a failed run".to_string() } else { text });
         if !f.skip && (tokens_in > 0 || tokens_out > 0) {
             f.spent = Some(ModelAnswer { model: model.to_string(), input_tokens: tokens_in, output_tokens: tokens_out, ..Default::default() });
         }
@@ -110,11 +140,15 @@ pub fn parse(stdout: &str, model: &str) -> Result<ModelAnswer, CallFailed> {
     Ok(ModelAnswer { text: first_value(&text), model: model.to_string(), account_id: String::new(), input_tokens: tokens_in, output_tokens: tokens_out, cost_usd: None })
 }
 
-/// How many tasks the run proposed that were not the model's own answer or a reminder: any other kind is taken for a tool call.
+/// How many tool calls the run shows: each task it proposed that was not the model's own response or a reminder (any other
+/// kind is taken for a tool call), and each event of a `tool.` type.
 pub fn tool_calls(stdout: &str) -> u32 {
     events(stdout)
-        .filter(|(kind, _)| kind == "task.lifecycle.proposed")
-        .filter(|(_, p)| p["event"]["task_kind"].as_str().is_some_and(|k| !k.starts_with("model.") && !k.starts_with("reminder.")))
+        .filter(|(kind, p)| {
+            kind.starts_with("tool.")
+                || (kind == "task.lifecycle.proposed"
+                    && p["event"]["task_kind"].as_str().is_some_and(|k| !k.starts_with("model.") && !k.starts_with("reminder.")))
+        })
         .count() as u32
 }
 
