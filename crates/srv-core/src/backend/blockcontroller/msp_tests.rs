@@ -187,6 +187,37 @@ fn a_turn_that_failed_for_another_reason_is_not_a_refused_sign_in() {
     assert_eq!(fx.sign_in_refused, None);
 }
 
+/// What `muse serve` 1.4.14 sent for a turn on an account past its plan's window (a 429 with a `quota`), as it came.
+const QUOTA_TURN_ERROR: &str = "API error 429 [request_id=r1]: Subscription quota exhausted. Your usage window resets at 2026-12-21T00:00:00Z. (rate_limit_error)";
+
+#[test]
+fn a_turn_that_ran_into_the_plans_quota_is_a_usage_limit_not_a_sign_out() {
+    let mut s = opened(None);
+    let (id, _) = send(&mut s, "say hello");
+    ack(&mut s, id, "t1", "started");
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+        "sessionId": "s1", "turnId": "t1", "terminal": "failed", "reason": QUOTA_TURN_ERROR,
+        "error": {"kind": "modelError", "message": QUOTA_TURN_ERROR, "retryable": false,
+                  "quota": {"limitKind": "tierLimit", "resetsAtMs": 1797811200000u64}}}}));
+    assert_eq!(fx.sign_in_refused, None, "the sign-in is fine");
+    assert_eq!(fx.quota_refused, Some((QUOTA_TURN_ERROR.to_string(), Some(1797811200000))));
+    let f = quota_failure(QUOTA_TURN_ERROR, Some(1797811200000));
+    assert_eq!(f.code, crate::agents::failure::FailureClass::UsageLimit);
+    assert!(!f.retryable, "a retry cannot lift the window");
+    assert_eq!(f.resets_at_ms, Some(1797811200000));
+}
+
+#[test]
+fn a_model_error_without_a_quota_is_not_a_usage_limit() {
+    let mut s = opened(None);
+    let (id, _) = send(&mut s, "say hello");
+    ack(&mut s, id, "t1", "started");
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+        "sessionId": "s1", "turnId": "t1", "terminal": "failed",
+        "error": {"kind": "modelError", "message": "API error 500", "retryable": true}}}));
+    assert_eq!(fx.quota_refused, None);
+}
+
 #[test]
 fn a_refused_sign_in_is_stored_as_a_sign_in_failure() {
     let f = sign_in_failure("not logged in: run /login to add an API key");
