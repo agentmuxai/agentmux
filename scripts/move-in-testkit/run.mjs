@@ -534,6 +534,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
                     clock,
                     guideName: options.guideName ?? "Nell",
                     probeText: options.probeText ?? probeText,
+                    maxWaitMs: options.guideMaxWaitMs ?? Math.max(1, options.timeCapMinutes ?? 30) * 60 * 1000,
                 });
             }
         }

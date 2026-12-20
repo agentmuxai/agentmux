@@ -57,7 +57,7 @@ export function decideCardAnswer({ policy, stage, cardState = {} }) {
 }
 
 export class GuideActor {
-    constructor({ ui, policy, personaText = "", responder = null, hooks = {}, clock = () => Date.now(), guideName = "Nell", probeText = null, maxTurns = 80, cardTimeoutMs = 45000, pollMs = 200 } = {}) {
+    constructor({ ui, policy, personaText = "", responder = null, hooks = {}, clock = () => Date.now(), guideName = "Nell", probeText = null, maxTurns = 80, maxWaitMs = 30 * 60 * 1000, cardTimeoutMs = 45000, pollMs = 200 } = {}) {
         this.ui = ui;
         this.policy = policy;
         this.personaText = personaText;
@@ -67,6 +67,7 @@ export class GuideActor {
         this.guideName = guideName;
         this.probeText = probeText;
         this.maxTurns = maxTurns;
+        this.maxWaitMs = maxWaitMs;
         this.cardTimeoutMs = cardTimeoutMs;
         this.pollMs = pollMs;
         this.processedAssistantIds = new Set();
@@ -471,9 +472,13 @@ export class GuideActor {
         this.result.timings.t0 = this.clock();
         this.emit("actor_started", { mode: "guide", persona: this.policy.id, guideName: this.guideName });
         await this.snapshot("guide-open");
-        const maxIterations = 600;
-        let iterations = 0;
-        while (!this.undoDone && iterations++ < maxIterations) {
+        // Wall-clock deadline (the runner also enforces its own time cap); an iteration count would trip on a
+        // live model's normal waiting time for replies, imports and probes.
+        const loopStartedAt = this.clock();
+        while (!this.undoDone) {
+            if (this.maxWaitMs != null && this.clock() - loopStartedAt > this.maxWaitMs) {
+                throw new Error(`guide conversation exceeded ${Math.round(this.maxWaitMs / 1000)} s without a confirmed undo`);
+            }
             const state = await this.readState();
             if (state) {
                 const files = state.files ?? {};
