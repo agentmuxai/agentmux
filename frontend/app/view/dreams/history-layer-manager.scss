@@ -14,6 +14,20 @@
     padding-inline: 0;
 }
 
+// The layer's own blocker notice (“Blocked”): its shared prompt head is inline nowrap with flex: 0 0 auto,
+// which pinned the label wider than the notice at 200% zoom in a narrow pane. Inside History only, let the
+// head shrink and its label wrap whole; the shared prompt head elsewhere keeps its one-line look.
+.history-manager .ui-notice .prompt-frame__head--inline {
+    flex: 0 1 auto;
+    min-width: 0;
+
+    .prompt-frame__label {
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+}
+
 .history-header--embedded {
     display: flex;
     flex-wrap: wrap;

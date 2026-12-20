@@ -157,19 +157,6 @@
     font-size: var(--text-sm);
     min-width: 0;
     overflow-wrap: anywhere;
-
-    // The held note's “Blocked” header is the shared prompt head (icon + label, nowrap inline): at 200% zoom
-    // in a 168px pane its label ran 9px past the edge. Let the label wrap inside this note only; the shared
-    // prompt head elsewhere keeps its one-line look.
-    .prompt-frame__head {
-        min-width: 0;
-
-        .prompt-frame__label {
-            min-width: 0;
-            white-space: normal;
-            overflow-wrap: anywhere;
-        }
-    }
 }
 
 .dreams-detail {
