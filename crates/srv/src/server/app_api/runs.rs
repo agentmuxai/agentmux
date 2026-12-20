@@ -222,6 +222,147 @@ fn ids_of_drone(drone_id: &str, drones: &[DroneDefinition], aliases: &HashMap<St
     ids
 }
 
+fn load_aliases(state: &AppState) -> HashMap<String, String> {
+    let mut aliases: HashMap<String, String> = HashMap::new();
+    let conn = state.id_store.conn().lock().unwrap();
+    if let Ok(mut stmt) = conn.prepare("SELECT old_job_id, drone_id FROM db_drone_trigger_aliases WHERE drone_id <> ''") {
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            for (old, drone_id) in rows.flatten() {
+                aliases.insert(old, drone_id);
+            }
+        }
+    };
+    aliases
+}
+
+fn cloud_run_now_map() -> HashMap<String, (Option<String>, Option<String>)> {
+    let mut cloud_run_now: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
+    if let Some(service) = crate::backend::job_templates::service() {
+        for t in service.approved_clouds() {
+            let link = t.manifest.run_now.as_ref().and_then(|r| r.link.clone());
+            let ask = t.manifest.run_now.as_ref().and_then(|r| r.ask_owner.clone());
+            cloud_run_now.insert(t.id.clone(), (link, ask));
+        }
+    }
+    cloud_run_now
+}
+
+fn drone_of_job(
+    job_id: &str,
+    trigger_owner: &HashMap<String, (String, String, DroneTrigger)>,
+    drones: &[DroneDefinition],
+    aliases: &HashMap<String, String>,
+) -> Option<(String, String)> {
+    if let Some((did, dname, _)) = trigger_owner.get(job_id) {
+        return Some((did.clone(), dname.clone()));
+    }
+    if let Some(d) = drones.iter().find(|d| d.id == job_id) {
+        return Some((d.id.clone(), d.name.clone()));
+    }
+    aliases.get(job_id).cloned().map(|did| {
+        let name = drones.iter().find(|d| d.id == did).map(|d| d.name.clone()).unwrap_or_default();
+        (did, name)
+    })
+}
+
+fn row_for(
+    run: JobRun,
+    source: String,
+    drone_run: Option<&crate::drone::types::DroneRun>,
+    trigger_owner: &HashMap<String, (String, String, DroneTrigger)>,
+    drones: &[DroneDefinition],
+    aliases: &HashMap<String, String>,
+    cloud_run_now: &HashMap<String, (Option<String>, Option<String>)>,
+) -> RunRow {
+    let drone_run_id = run
+        .links
+        .get("drone_run_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| (run.job_source == jobs::SOURCE_DRONE).then(|| run.id.clone()));
+    let result = result_of(&run, drone_run);
+    let failing = verdict::run_failed(&run);
+    let cloud = source == "cloud";
+    let (drone_id, drone_name, drone_gone, trigger_name, cloud_link, cloud_ask) = if cloud {
+        (
+            String::new(),
+            run.job_name.clone(),
+            false,
+            String::new(),
+            cloud_run_now.get(&run.job_id).and_then(|c| c.0.clone()),
+            cloud_run_now.get(&run.job_id).and_then(|c| c.1.clone()),
+        )
+    } else {
+        let trigger_name = match trigger_owner.get(&run.job_id) {
+            Some((_, _, t)) => t.name.clone(),
+            None if matches!(source.as_str(), "trigger" | "catch_up" | "retry") => run.job_name.clone(),
+            None => String::new(),
+        };
+        match drone_of_job(&run.job_id, trigger_owner, drones, aliases) {
+            Some((id, name)) => (id, name, false, trigger_name, None, None),
+            None => {
+                let id = if run.job_source == jobs::SOURCE_DRONE { run.job_id.clone() } else { String::new() };
+                let name = if run.job_source == jobs::SOURCE_DRONE { run.job_name.clone() } else { String::new() };
+                (id, name, true, trigger_name, None, None)
+            }
+        }
+    };
+    let has_steps = drone_run.is_some();
+    RunRow {
+        run,
+        result,
+        failing,
+        source,
+        trigger_name,
+        drone_id,
+        drone_name,
+        drone_gone,
+        has_steps,
+        drone_run_id,
+        cloud_run_now_link: cloud_link,
+        cloud_run_now_ask_owner: cloud_ask,
+    }
+}
+
+fn next_runs_of(
+    drones: &[DroneDefinition],
+    engine_by_id: &HashMap<String, CronJob>,
+    running_ids: &HashSet<String>,
+    now: i64,
+) -> Vec<NextRunEntry> {
+    let mut next_runs: Vec<NextRunEntry> = Vec::new();
+    for d in drones {
+        for t in d.triggers() {
+            if !t.enabled || t.kind == "manual" {
+                continue;
+            }
+            let row = engine_by_id.get(&t.id);
+            let next_run_ms = row.and_then(|r| crate::backend::jobs::next_slot_after(r, now));
+            next_runs.push(NextRunEntry {
+                drone_id: d.id.clone(),
+                drone_name: d.name.clone(),
+                trigger_id: t.id.clone(),
+                trigger_name: t.name.clone(),
+                trigger_kind: t.kind.clone(),
+                next_run_ms,
+                event_only: t.kind == "event",
+                running: running_ids.contains(&t.id) || running_ids.contains(&d.id),
+                paused: false,
+                paused_reason: String::new(),
+            });
+        }
+    }
+    next_runs.sort_by(|a, b| {
+        let key = |e: &NextRunEntry| e.next_run_ms.unwrap_or(i64::MAX);
+        key(a)
+            .cmp(&key(b))
+            .then_with(|| a.drone_name.to_lowercase().cmp(&b.drone_name.to_lowercase()))
+            .then_with(|| a.trigger_name.to_lowercase().cmp(&b.trigger_name.to_lowercase()))
+    });
+    next_runs
+}
+
 pub(super) async fn list(state: &AppState, req: RunsListRequest) -> Result<RunsListResult, String> {
     let ledger = ledger(state)?;
     let limit = req.limit.unwrap_or(LIMIT_DEFAULT).clamp(1, LIMIT_MAX);
@@ -245,48 +386,19 @@ pub(super) async fn list(state: &AppState, req: RunsListRequest) -> Result<RunsL
                 trigger_owner.insert(t.id.clone(), (d.id.clone(), d.name.clone(), t.clone()));
             }
         }
-        let mut aliases: HashMap<String, String> = HashMap::new();
-        {
-            let conn = st.id_store.conn().lock().unwrap();
-            if let Ok(mut stmt) = conn.prepare("SELECT old_job_id, drone_id FROM db_drone_trigger_aliases WHERE drone_id <> ''") {
-                if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
-                    for (old, drone_id) in rows.flatten() {
-                        aliases.insert(old, drone_id);
-                    }
-                }
-            };
-        }
+        let aliases = load_aliases(&st);
         let id_filter: Option<Vec<String>> = req.drone_id.as_ref().map(|did| ids_of_drone(did, &drones, &aliases));
         let raw = ledger
             .store()
             .job_runs_recent(fetch, req.before, id_filter.as_deref())
             .map_err(|e| e.to_string())?;
         // Cloud run-now info by job id.
-        let mut cloud_run_now: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
-        if let Some(service) = crate::backend::job_templates::service() {
-            for t in service.approved_clouds() {
-                let link = t.manifest.run_now.as_ref().and_then(|r| r.link.clone());
-                let ask = t.manifest.run_now.as_ref().and_then(|r| r.ask_owner.clone());
-                cloud_run_now.insert(t.id.clone(), (link, ask));
-            }
-        }
+        let cloud_run_now = cloud_run_now_map();
         let occupying: HashSet<String> = ledger
             .store()
             .job_runs_occupying()
             .map(|rows| rows.into_iter().map(|r| r.job_id).collect())
             .unwrap_or_default();
-        let resolve = |job_id: &str| -> Option<(String, String)> {
-            if let Some((did, dname, _)) = trigger_owner.get(job_id) {
-                return Some((did.clone(), dname.clone()));
-            }
-            if let Some(d) = drones.iter().find(|d| d.id == job_id) {
-                return Some((d.id.clone(), d.name.clone()));
-            }
-            aliases.get(job_id).cloned().map(|did| {
-                let name = drones.iter().find(|d| d.id == did).map(|d| d.name.clone()).unwrap_or_default();
-                (did, name)
-            })
-        };
         let mut rows: Vec<RunRow> = Vec::new();
         for run in raw.into_iter() {
             let source = source_of(&run).to_string();
@@ -301,47 +413,7 @@ pub(super) async fn list(state: &AppState, req: RunsListRequest) -> Result<RunsL
                 .map(str::to_string)
                 .or_else(|| (run.job_source == jobs::SOURCE_DRONE).then(|| run.id.clone()));
             let drone_run = drone_run_id.as_deref().and_then(|id| st.mstore.drone_run_get(id).ok().flatten());
-            let result = result_of(&run, drone_run.as_ref());
-            let failing = verdict::run_failed(&run);
-            let cloud = source == "cloud";
-            let (drone_id, drone_name, drone_gone, trigger_name, cloud_link, cloud_ask) = if cloud {
-                (
-                    String::new(),
-                    run.job_name.clone(),
-                    false,
-                    String::new(),
-                    cloud_run_now.get(&run.job_id).and_then(|c| c.0.clone()),
-                    cloud_run_now.get(&run.job_id).and_then(|c| c.1.clone()),
-                )
-            } else {
-                let trigger_name = match trigger_owner.get(&run.job_id) {
-                    Some((_, _, t)) => t.name.clone(),
-                    None if matches!(source.as_str(), "trigger" | "catch_up" | "retry") => run.job_name.clone(),
-                    None => String::new(),
-                };
-                match resolve(&run.job_id) {
-                    Some((id, name)) => (id, name, false, trigger_name, None, None),
-                    None => {
-                        let id = if run.job_source == jobs::SOURCE_DRONE { run.job_id.clone() } else { String::new() };
-                        let name = if run.job_source == jobs::SOURCE_DRONE { run.job_name.clone() } else { String::new() };
-                        (id, name, true, trigger_name, None, None)
-                    }
-                }
-            };
-            let row = RunRow {
-                run,
-                result,
-                failing,
-                source,
-                trigger_name,
-                drone_id,
-                drone_name,
-                drone_gone,
-                has_steps: drone_run.is_some(),
-                drone_run_id,
-                cloud_run_now_link: cloud_link,
-                cloud_run_now_ask_owner: cloud_ask,
-            };
+            let row = row_for(run, source, drone_run.as_ref(), &trigger_owner, &drones, &aliases, &cloud_run_now);
             if !result_matches(&filter_result, &row) {
                 continue;
             }
@@ -360,35 +432,7 @@ pub(super) async fn list(state: &AppState, req: RunsListRequest) -> Result<RunsL
                 }
             }
         }
-        let mut next_runs: Vec<NextRunEntry> = Vec::new();
-        for d in &drones {
-            for t in d.triggers() {
-                if !t.enabled || t.kind == "manual" {
-                    continue;
-                }
-                let row = engine_by_id.get(&t.id);
-                let next_run_ms = row.and_then(|r| crate::backend::jobs::next_slot_after(r, now));
-                next_runs.push(NextRunEntry {
-                    drone_id: d.id.clone(),
-                    drone_name: d.name.clone(),
-                    trigger_id: t.id.clone(),
-                    trigger_name: t.name.clone(),
-                    trigger_kind: t.kind.clone(),
-                    next_run_ms,
-                    event_only: t.kind == "event",
-                    running: running_ids.contains(&t.id) || running_ids.contains(&d.id),
-                    paused: false,
-                    paused_reason: String::new(),
-                });
-            }
-        }
-        next_runs.sort_by(|a, b| {
-            let key = |e: &NextRunEntry| e.next_run_ms.unwrap_or(i64::MAX);
-            key(a)
-                .cmp(&key(b))
-                .then_with(|| a.drone_name.to_lowercase().cmp(&b.drone_name.to_lowercase()))
-                .then_with(|| a.trigger_name.to_lowercase().cmp(&b.trigger_name.to_lowercase()))
-        });
+        let next_runs = next_runs_of(&drones, &engine_by_id, &running_ids, now);
         let paused_all = ledger.paused_all();
         let dropped = crate::backend::jobs::cloud_events::drops()
             .into_iter()
