@@ -160,7 +160,7 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
     }
     let parts: Vec<&str> = req.patch.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
     let summary = format!("Changed by {}: {}", actor.name, parts.join(", "));
-    let previous = json!({ "stages": old_set_json, "record": rec.record, "rev": rec.rev, "name": board.name });
+    let previous = json!({ "stages": old_set_json, "record": rec.record, "rev": rec.rev, "name": board.name, "stages_changed": stages_changed, "renamed": renamed });
     let change_id = match record_change(state, actor, &board_now, ("change", summary.clone()), req.patch.clone(), previous, now) {
         Ok(id) => id,
         Err(e) => {
@@ -305,11 +305,15 @@ fn reverse_one(state: &AppState, board: &Board, rec: &FactoryRecord, c: &Factory
             let kept = || Refused::new("that change set did not keep what it replaced");
             let prev_stages = c.previous.get("stages").cloned().ok_or_else(kept)?;
             let prev_record = c.previous.get("record").cloned().ok_or_else(kept)?;
-            restore_stages(store, &board.id, &prev_stages, now)?;
+            // Only what the change set touched goes back: a limits-only change must not roll back stage edits made after it.
+            let touched = |key: &str| c.previous.get(key).and_then(Value::as_bool).unwrap_or(true);
+            if touched("stages_changed") {
+                restore_stages(store, &board.id, &prev_stages, now)?;
+            }
             let current = store.factory_record_get(&board.id).map_err(|e| Refused::new(e.to_string()))?.unwrap_or_else(|| rec.clone());
             let back = FactoryRecord { record: prev_record, rev: current.rev + 1, updated_at: now, ..current };
             store.factory_record_put(&back).map_err(|e| Refused::new(e.to_string()))?;
-            if let Some(name) = c.previous.get("name").and_then(Value::as_str) {
+            if let Some(name) = c.previous.get("name").and_then(Value::as_str).filter(|_| touched("renamed")) {
                 let edit = BoardEdit { name: Some(name.to_string()), ..Default::default() };
                 store.work_board_edit(&board.id, &edit, now).map_err(|e| Refused::new(e.to_string()))?;
             }
