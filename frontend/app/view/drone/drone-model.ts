@@ -38,6 +38,8 @@ import { createMemo, createSignal, type Accessor } from "solid-js";
 import { createStore, produce, reconcile, type SetStoreFunction } from "solid-js/store";
 
 import { blockMeta } from "./block-registry";
+import { layoutGraphInWorker } from "./drone-layout-runner";
+import type { LayoutPoint, LayoutTile } from "./drone-layout";
 import {
     defaultViewport,
     emptyGraph,
@@ -49,6 +51,28 @@ import {
     type DroneRun,
     type DroneViewport,
 } from "./drone-types";
+
+/** How the canvas gets node positions: derived by the layout engine each time (auto), or the stored ones the person placed (manual). */
+export type DroneLayoutMode = "auto" | "manual";
+
+/**
+ * The mode a freshly opened graph starts in. A graph with no positions of its own (a blank
+ * drone, or one an agent wrote position-less) opens in Auto, where the engine derives them;
+ * a graph carrying stored positions opens in Manual exactly as its author left it, with
+ * "Arrange to fit" one click away — nothing hand-placed is ever silently reshuffled.
+ */
+export function defaultLayoutMode(nodes: readonly { position: LayoutPoint }[]): DroneLayoutMode {
+    return nodes.every((n) => n.position.x === 0 && n.position.y === 0) ? "auto" : "manual";
+}
+
+/** The position a node is drawn at: its derived one in Auto (when the engine has answered for it), else the stored one. */
+export function displayedPosition(
+    mode: DroneLayoutMode,
+    derived: Record<string, LayoutPoint> | null,
+    node: { id: string; position: LayoutPoint }
+): LayoutPoint {
+    return mode === "auto" ? (derived?.[node.id] ?? node.position) : node.position;
+}
 
 const BLANK_DRONE = (): DroneDefinition => ({
     id: "",
@@ -161,6 +185,64 @@ export class DroneViewModel {
     setCanvasSize = (size: { w: number; h: number }): void => {
         this._canvasSize[1](size);
     };
+
+    // --- Auto/Manual layout (the wrapping-layout order, PR3): in Auto the canvas draws
+    // positions derived by the layout engine (drone-layout-runner) instead of the stored
+    // ones. Derived positions are view state only — never written into the draft, so a
+    // resize or zoom re-flow cannot churn the saved graph's content hash. "Tidy up" is the
+    // one explicit bake: it copies the derived positions into the draft and switches to
+    // Manual, like n8n's tidy.
+    private _layoutMode = createSignal<DroneLayoutMode>("auto");
+    layoutModeAtom: Accessor<DroneLayoutMode> = this._layoutMode[0];
+    private _derivedPositions = createSignal<Record<string, LayoutPoint> | null>(null);
+    derivedPositionsAtom: Accessor<Record<string, LayoutPoint> | null> = this._derivedPositions[0];
+    private layoutRequestSeq = 0;
+
+    setLayoutMode = (mode: DroneLayoutMode): void => {
+        this._layoutMode[1](mode);
+        if (mode === "manual") this._derivedPositions[1](null);
+    };
+
+    /** Forget the derived positions (a different drone was opened): the next Auto request starts clean. */
+    private clearDerivedPositions(): void {
+        this.layoutRequestSeq += 1;
+        this._derivedPositions[1](null);
+    }
+
+    /**
+     * Ask the layout worker for derived positions for the current draft at this wrap width
+     * (pane width / zoom, in flow units). Only the newest request applies; a null answer
+     * (worker failed or superseded) leaves the previous derived positions — and any node
+     * they do not cover — on their stored positions.
+     */
+    requestAutoLayout(wrapWidth: number, tile: LayoutTile): void {
+        const graph = this.draftAtom().graph;
+        if (graph.nodes.length === 0 || wrapWidth <= 0) return;
+        const seq = ++this.layoutRequestSeq;
+        void layoutGraphInWorker({
+            nodes: graph.nodes.map((n) => ({ id: n.id })),
+            edges: graph.edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
+            tile,
+            wrapWidth,
+        }).then((result) => {
+            if (seq === this.layoutRequestSeq && result) this._derivedPositions[1](result.positions);
+        });
+    }
+
+    /** Bake the derived positions into the draft as stored ones and switch to Manual (n8n's "Tidy up"). */
+    tidyUpLayout(): void {
+        const derived = this._derivedPositions[0]();
+        if (!derived) return;
+        this.setDraftStore(
+            produce((d) => {
+                for (const n of d.graph.nodes) {
+                    const p = derived[n.id];
+                    if (p) n.position = { x: p.x, y: p.y };
+                }
+            })
+        );
+        this.setLayoutMode("manual");
+    }
 
     // Node footprint is one fixed tile size (see TILE_W in drone-view.tsx): layout never
     // measures a node, and selecting a node opens its editor as an overlay that leaves
@@ -395,6 +477,8 @@ export class DroneViewModel {
             const wf = await RpcApi.GetDroneCommand(TabRpcClient, { id });
             if (wf) {
                 this.setDraft(wf);
+                this.clearDerivedPositions();
+                this.setLayoutMode(defaultLayoutMode(wf.graph.nodes));
                 this._changed[1](null);
                 void this.markBase(wf);
                 this.setSelected(null);
@@ -415,6 +499,8 @@ export class DroneViewModel {
         this.base = null;
         this._changed[1](null);
         this.setDraft(BLANK_DRONE());
+        this.clearDerivedPositions();
+        this.setLayoutMode("auto");
         this.setSelected(null);
         this.setViewport(defaultViewport());
         this.setRuns([]);

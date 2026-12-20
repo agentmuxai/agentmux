@@ -684,6 +684,18 @@
     font-size: var(--glyph-compact-control);
 }
 
+.drone-layout-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 6px;
+}
+
+.drone-layout-btn {
+    min-width: 76px;
+    justify-content: flex-start;
+}
+
 .drone-node {
     position: absolute;
     // The one fixed tile every node is: the kind's emoji on top, its name under it, then the

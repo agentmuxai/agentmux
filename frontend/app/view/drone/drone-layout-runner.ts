@@ -4,16 +4,16 @@
 // answered by id, and a superseded request dropped when a newer layout is asked for
 // (a resize drag asks often; only the newest answer is wanted).
 //
-// Behind a flag for now: PR2 of the wrapping-layout order lands the engine unwired
-// (the canvas still draws stored positions), and the Auto mode that consumes it
-// flips `elkLayoutEnabled` when it lands. While disabled, `layoutGraphInWorker`
-// resolves null and no worker is ever started — the elkjs bundle is loaded on first
-// use, not at app start.
+// Behind a flag: PR2 of the wrapping-layout order landed the engine unwired, and
+// the Auto mode that consumes it (PR3) flips `elkLayoutEnabled` on. While disabled,
+// `layoutGraphInWorker` resolves null and no worker is ever started — the elkjs
+// bundle is loaded on first use, not at app start. Manual mode never asks, so a
+// hand-placed graph pays nothing for the engine existing.
 
 import type { LayoutGraphInput, LayoutGraphResult } from "./drone-layout";
 
-/** The flag: the canvas consumes worker layouts only once Auto mode lands (PR3). */
-export const elkLayoutEnabled = false;
+/** The flag: the canvas consumes worker layouts in Auto mode (PR3). Off would mean no derived positions ever arrive. */
+export const elkLayoutEnabled = true;
 
 interface LayoutResponse {
     id: number;
@@ -53,7 +53,13 @@ export function layoutGraphInWorker(input: LayoutGraphInput): Promise<LayoutGrap
     for (const waiter of pending.values()) waiter.resolve(null);
     pending.clear();
     const id = nextId++;
-    const w = ensureWorker();
+    let w: Worker;
+    try {
+        w = ensureWorker();
+    } catch {
+        // No worker available (a failed construction): answer null like a failed worker does.
+        return Promise.resolve(null);
+    }
     return new Promise((resolve) => {
         pending.set(id, { resolve });
         w.postMessage({ id, input });
