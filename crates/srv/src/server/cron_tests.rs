@@ -40,6 +40,7 @@ fn state_delivering_to(block: &'static str) -> (AppState, String, String) {
     state.cron_scheduler.install_runs(ledger);
     let sched = state.cron_scheduler.clone();
     sched.install_delivery(Arc::new(move |_req, _uid| Box::pin(async move { json!({"success": true, "block_id": block}) })));
+    crate::drone::host::install(&state);
     crate::server::job_actions::install(&state);
     (state, owner, other)
 }
@@ -65,6 +66,7 @@ fn state_with_seats(extra: &[(&str, &str)]) -> (AppState, String, String, tempfi
     state.cron_scheduler.install_runs(ledger);
     let sched = state.cron_scheduler.clone();
     sched.install_delivery(Arc::new(move |_req, _uid| Box::pin(async move { json!({"success": true, "block_id": "b-target"}) })));
+    crate::drone::host::install(&state);
     crate::server::job_actions::install(&state);
     (state, owner, other, dir)
 }
@@ -150,7 +152,7 @@ async fn a_new_job_defaults_to_catch_up_skip_and_refuses_another_value() {
 
 /// Run now: the owner and the operator may; another agent may not. The run
 /// shows in the history and in list's last run.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
     let (state, owner, other) = state();
     let id = create(&state, &owner, json!({})).await;
@@ -162,10 +164,18 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
 
     let (status, v) = send(&state, Method::POST, Some(&owner), &uri, Some(json!({}))).await;
     assert_eq!((status, v["outcome"].as_str()), (StatusCode::OK, Some("delivered")), "{v}");
-    // While the first runs, the default overlap policy (skip) refuses another.
+    // While the first runs, the default overlap policy (skip) refuses another: reopen the row to simulate a run still
+    // going (a one-step Message drone normally finishes as soon as the message is delivered).
+    let first = v["run_id"].as_str().unwrap().to_string();
+    state
+        .identity_store
+        .conn()
+        .lock()
+        .unwrap()
+        .execute("UPDATE db_job_runs SET state = 'running', ended_at_ms = NULL WHERE id = ?1", rusqlite::params![&first])
+        .unwrap();
     let (_, busy) = send(&state, Method::POST, Some(&owner), &uri, Some(json!({}))).await;
     assert_eq!(busy["outcome"], "failed", "{busy}");
-    let first = v["run_id"].as_str().unwrap().to_string();
     state.cron_scheduler.runs().unwrap().turn_finished(&first, crate::backend::storage::job_runs::infra::OK, None, "");
     let (status, v) = send(&state, Method::POST, None, &uri, Some(json!({}))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a request with no token is nobody's: {v}");
@@ -189,7 +199,7 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
 
 /// The agent that ran a run reports its outcome; another agent can't; a
 /// bad outcome is refused.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_run_is_reported_by_the_agent_that_ran_it() {
     let (state, owner, other) = state();
     let id = create(&state, &owner, json!({})).await;
@@ -226,7 +236,7 @@ async fn a_run_is_reported_by_the_agent_that_ran_it() {
 /// A job created by name records no target UID. The run's receiver is
 /// resolved when it is delivered: from the pane's agent, or the agent
 /// registered in that pane. That agent can report; another can't.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn the_target_of_a_name_only_job_reports_its_run() {
     for via_meta in [true, false] {
         let block = if via_meta { "b-jobs-name-only-meta" } else { "b-jobs-name-only-reg" };
@@ -609,7 +619,7 @@ async fn host(state: &AppState, token: Option<&str>, body: Value) -> (StatusCode
 /// A spawn job starts workers that spend until stopped, so no connection
 /// of agent's or the app's ordinary one creates it, edits it into being, or
 /// runs it: only the host, with its own token.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_spawn_job_is_created_and_run_only_through_the_host() {
     let (state, owner, _) = state();
     *state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port: 1, token: "host-ipc-token".into() });
@@ -662,7 +672,7 @@ async fn a_spawn_job_is_created_and_run_only_through_the_host() {
 }
 
 /// A task job is an ordinary job: an agent may create its own.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn an_agent_creates_its_own_task_job_and_the_task_goes_on_the_board() {
     let (state, owner, _) = state();
     let task = definition(json!({
@@ -812,7 +822,7 @@ async fn a_drone_job_takes_a_timeout_and_cancel_other_but_not_retries() {
 }
 
 /// Manual, one-time and interval triggers.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn manual_once_and_every_triggers() {
     let (state, owner, _) = state();
     let now = agentmux_common::time::now_ms();
