@@ -28,6 +28,10 @@
     display: inline-flex;
     align-items: baseline;
     gap: var(--space-2);
+    // A stage cell never wider than the strip: at 200% zoom in a pane of a few hundred pixels a long stage
+    // name (and its oldest-age text) shrink inside the cell instead of the cell sticking out of the pane.
+    // The cell itself wraps to its own line first (the strip wraps), so this only bites inside one cell.
+    max-width: 100%;
     min-width: 0;
     padding: var(--space-1) var(--space-2);
     border: 1px solid var(--border-color);
@@ -42,13 +46,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .kanban-stage-strip__count {
     font-weight: 600;
+    flex: none;
 }
 
 .kanban-stage-strip__oldest {
     color: var(--secondary-text-color);
     white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }

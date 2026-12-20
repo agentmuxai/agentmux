@@ -362,6 +362,7 @@
 // The Trigger card: a strip above the canvas, so it never covers a node. One line; a long list scrolls sideways.
 .drone-trigger {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 14px;
     flex: none;
@@ -422,6 +423,7 @@
 
 .drone-approval-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-top: 6px;
@@ -432,6 +434,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    min-width: 0;
 }
 
 .drone-trigger-kind,
@@ -440,6 +443,8 @@
     margin: 0;
     color: var(--secondary-text-color);
     white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 // "New from a template": a panel in the stage above the canvas (not floating over it). It scrolls when it is long.

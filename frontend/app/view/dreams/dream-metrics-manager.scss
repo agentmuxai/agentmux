@@ -20,6 +20,15 @@
     align-items: center;
     gap: var(--space-2);
     padding-bottom: var(--space-1-5);
+
+    // The toolbar's buttons (Refresh, …) are nowrap: at 200% zoom in a narrow pane let their words wrap inside
+    // the button instead of the button sticking out of the pane. Toolbar only.
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
 }
 
 .metrics-scroll {
@@ -134,8 +143,10 @@
 
 .metrics-links {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: var(--space-1);
     justify-content: flex-end;
+    min-width: 0;
 }
 
 .metrics-spark {

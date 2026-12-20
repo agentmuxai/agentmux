@@ -38,6 +38,8 @@
 
 .dreams-group-label {
     font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .dreams-group-count {
@@ -116,20 +118,24 @@
 .dreams-row-when {
     font-variant-numeric: tabular-nums;
     color: var(--secondary-text-color);
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-whose {
     font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-trigger,
 .dreams-row-cost {
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-cost {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin-left: auto;
     font-variant-numeric: tabular-nums;
@@ -215,6 +221,7 @@
 
 .dreams-decisions {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin: 0 0 var(--space-2);
 }
@@ -239,10 +246,22 @@
         max-width: 100%;
         min-width: 0;
     }
+
+    // At 200% zoom in a pane of a few hundred pixels the row's buttons (Refresh, Dream now, …) are nowrap and wider
+    // than the row: let their words wrap inside the button instead of the button sticking out. Rows only; the shared
+    // button keeps its one-line look everywhere else.
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
 }
 
 .dreams-control-label {
     font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .dreams-control-note {

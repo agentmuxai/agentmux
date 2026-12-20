@@ -177,4 +177,18 @@
     gap: var(--space-2);
     padding: var(--space-1) var(--space-1-5);
     border-bottom: 1px solid var(--border-color);
+
+    // The pass line's words wrap on their own line in a narrow pane instead of running past the edge (only the
+    // timestamp and token count wrapped before); the failed/held pills wrap inside themselves, as on an entry.
+    > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .ui-pill {
+        flex: none;
+        white-space: normal;
+        overflow: visible;
+        overflow-wrap: anywhere;
+    }
 }
