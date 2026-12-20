@@ -671,8 +671,11 @@ $newHostOk = Test-Path -LiteralPath @NEW_HOST@;
 $frontendOk = Test-Path -LiteralPath @FRONTEND@;
 $oldFrontendOk = (Test-Path -LiteralPath @OLD_FRONTEND@) -or (Test-Path -LiteralPath @FLAT_FRONTEND@);
 $rootVersion = '';
-try { $rootVersion = ((& @RESTART@ --version) 2>$null | Out-String).Trim() } catch { }
-$rootOk = ($rootVersion -eq 'AgentMux @VERSION@') -or $rootVersion.StartsWith('AgentMux @VERSION@ ');
+# The version resource of the root launcher, not its `--version` output: the release launcher is a GUI program (no console), and
+# Windows PowerShell hands back nothing from such a program when its error stream is redirected (`2>$null`), so the check failed
+# on a good install. Reading the file starts nothing.
+try { $rootVersion = 'AgentMux ' + (Get-Item -LiteralPath @RESTART@).VersionInfo.FileVersion } catch { }
+$rootOk = ($rootVersion -eq 'AgentMux @VERSION@') -or ($rootVersion -eq 'AgentMux @VERSION@.0') -or $rootVersion.StartsWith('AgentMux @VERSION@ ');
 $ok = ($exitCode -eq 0 -and $newHostOk -and $frontendOk -and $rootOk);
 $starting = 'none';
 if ($ok) { $starting = 'new' } elseif ($oldFrontendOk) { $starting = 'old' }
@@ -1078,10 +1081,10 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let new_host_check = script.find(&format!("$newHostOk = Test-Path -LiteralPath {new_host}")).expect(&script);
         let frontend_check = script.find(&format!("$frontendOk = Test-Path -LiteralPath {frontend}")).expect(&script);
         let root_check = script
-            .find(&format!("$rootVersion = ((& {restart} --version) 2>$null | Out-String).Trim()"))
+            .find(&format!("$rootVersion = 'AgentMux ' + (Get-Item -LiteralPath {restart}).VersionInfo.FileVersion"))
             .expect(&script);
         let root_ok = script
-            .find(&format!("$rootOk = ($rootVersion -eq 'AgentMux 0.59.27') -or $rootVersion.StartsWith('AgentMux 0.59.27 ')"))
+            .find(&format!("$rootOk = ($rootVersion -eq 'AgentMux 0.59.27') -or ($rootVersion -eq 'AgentMux 0.59.27.0') -or $rootVersion.StartsWith('AgentMux 0.59.27 ')"))
             .expect(&script);
         let verify = script.find("$ok = ($exitCode -eq 0 -and $newHostOk -and $frontendOk -and $rootOk)").expect(&script);
         // The old app is restarted on its own frontend (its version folder, or the flat one), never on the new version's.
@@ -1157,9 +1160,11 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let version_dir = own.join("runtime").join("0.60.85");
         let frontend = version_dir.join("frontend").join("index.html");
         std::fs::create_dir_all(frontend.parent().unwrap()).unwrap();
-        // A stub root launcher that answers `--version` like the real launcher.
+        // A stub root launcher shaped like the real one: a GUI program (no console) with a version resource. The real launcher's
+        // `--version` output cannot be captured by Windows PowerShell with `2>$null` (the failure of 0.60.88's upgrade), so the
+        // script reads the version resource; a console stub that printed its version hid that.
         let compile = format!(
-            "Add-Type -TypeDefinition 'using System; public class Stub {{ public static int Main(string[] args) {{ System.Console.WriteLine(\"AgentMux 0.60.85\"); return 0; }} }}' -OutputAssembly {} -OutputType ConsoleApplication",
+            "Add-Type -TypeDefinition '[assembly: System.Reflection.AssemblyFileVersion(\"0.60.85\")] public class Stub {{ public static int Main(string[] args) {{ return 0; }} }}' -OutputAssembly {} -OutputType WindowsApplication",
             ps_quote(&own.join("agentmux.exe"))
         );
         let compiled = run_handoff_script(&compile);
