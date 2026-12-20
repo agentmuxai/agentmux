@@ -47,9 +47,20 @@ function gateWords(id: string, graphLabel: string | null = null): { label: strin
     };
 }
 
-/** What a mark is worth now, in words (`factory.mark.<effect>`). */
+/** What a mark is worth now, in words. */
 function markEffectWords(effect: KanbanGateMarkEffect): string {
-    return t(`factory.mark.${effect}`);
+    switch (effect) {
+        case "passed":
+            return t("factory.mark.passed");
+        case "passed_unattested":
+            return t("factory.mark.passedUnattested");
+        case "passed_stale":
+            return t("factory.mark.passedStale");
+        case "reset":
+            return t("factory.mark.reset");
+        case "failed":
+            return t("factory.mark.failed");
+    }
 }
 
 /** A node's words: its stage name, how many tasks wait in it, and how long the oldest has waited. */
