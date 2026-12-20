@@ -1,5 +1,70 @@
 # AgentMux Version History
 
+## 0.60.89 — 2026-12-20
+
+- fix(drone): scroll the Drone editor so the trigger and canvas stay reachable, and wrap the kind label in a narrow pane
+- Narrow panes at 200% zoom: Dreams, History, Drone, Kanban strip and My Agents panel controls wrap instead of sticking out
+- Kanban column labels, section names, and Collapse all wrap in a narrow pane
+- My Agents: Login on a signed-out agent open in another window brings that window to the front first
+- Messages handed to the cloud relay now keep the window they were promised and their outcome across a restart: the send answer states the relay's actual window, a message still unconfirmed when its window ends is reported to its sender once and reads `gave up` when asked for by either of its ids, and sending the same message again no longer delivers it twice.
+- Agent pane: jump between the persons messages with Alt+Up/Down and a button beside New activity
+- A setup install keeps one program folder per version, so installing a new version no longer fails while another channel runs an older one
+- Shared tray crate: extract the desktop tray backends and macOS accessory pump for the Headless tray icon
+- My Agents: keep a newer panel's edits when a pending signed-out Login completes
+- README: the Factory pane in the pane table and overview; Jobs now points at the Drone pane's Jobs section
+- Drone: an icon for each trigger kind, and the trigger strip as a wrapping grid of square tiles
+- feat(debug): agents can attach read-only to the running instance and read its real timings, re-run counts, stalls and load, with a status-bar chip and Stop
+- Dreams: a long unbroken word in an operation wraps inside its card instead of running out of the pane
+- Escape typographic apostrophes in installer running-programs PowerShell paths
+- Add a synthetic Move in test kit fixture generator with ground truth and parser conformance tests
+- feat(dreams): choose which agents the automatic dreams cover with groups and a never list (dreams:groups, dreams:never)
+- Move in test kit: fresh-profile runner, panel actor, platform adapters and report writer
+- Move in test kit: persona agent, guide-mode actor, scripted beats and guide pane hooks
+- fix(debug): the attach's processes group finds the browser host when the launcher started it, and the macOS helper processes
+- Move in test kit: deterministic scorer, rubric judge, suite report and comparison
+- docs(debug): the MuxAPI Operator Config entry names the Debug tool and says performance is measured on the live instance
+- feat(debug): observe reads every window of the instance, not only the agent's own
+- Debug attach: observe reads per-command counters of the reply path (calls, reply bytes, handler time) while attached
+- Headless: a tray helper on Windows with the Headless badge, status line, Open in browser sign-in and Stop
+- Contain long unbroken drone node labels in their tile
+- Drone canvas: one fixed node tile drives layout and ports, and a selected node's fields open as an overlay beside the tile instead of widening it
+- feat(dreams): a harness adapter contract and runner test for Dreams, with the Claude CLI as the first adapter
+- Debug attach: a setting turns attaches off for every agent, or for the agents named, and ends the ones running
+- fix(factory): switch an open Factory pane to the board the open names
+- A sign-in that finishes after its watcher's last poll no longer leaves the account signed out: the in-app login waits 20 s for a credential written after its process exits, and a signed-out Codex, Grok, Muse or Antigravity agent whose sign-in file was written after its turn failed clears itself
+- A Codex agent set to run in a container is refused when it is opened or started, with where it runs, like Antigravity and Copilot: no signed-out card and no Working timer that never ends
+- feat(dreams): every runner attempt of a pass is kept on record (db_dream_runs): runner, credential kind, tokens, cost, outcome and the checker's verdict
+- Dreams: a model call on any route of the catalog can use a named Vault api-key entry, and a runner's record names the entry by its label
+- New Agent cards: the install ribbon fits the card at narrow widths instead of running past its edge
+- Debug attach: profile, a bounded CPU profile of the agent's own window, reduced to the functions that spent the most time
+- Debug observe: windows are read at the same time, and a cancelled DevTools call leaves nothing pending
+- Debug attach: observe reads the sizes of what srv holds (memory, handles, structures by count and bytes)
+- New Agent cards: on a card too narrow for the words, the install ribbon shows the download icon and keeps the words as its tooltip
+- Dreams: a route runner has a runner test on the same fixed prompt as a harness runner, and that prompt names a file that does not exist
+- Dreams: the rules that decide which runner may take a pass (privacy levels, DeepSeek, never-failover, trust, quota order, three attempts) are checked in code
+- Dreams: a proposer model earns autonomy by the checker's agreement and is demoted by a revert, an invariant refusal or a poor run
+- Dreams: a group's runners (harness or route, model, credential, caps), mode and order are read and checked whole from dreams:groups
+- Drone layout engine: a pure layoutGraph core (fixed tiles in, wrapped positions out, loop edges held back) running ELK (elkjs 0.12.2) in a lazy worker behind a flag
+- Dreams: Muse can dream as a harness runner (its tool-less one-shot mode was checked on the installed binary), and a harness adapter may take its prompt from a file in a scratch folder
+- A Muse Code agent starts on the folder of the login it is linked to, so a new login or an account switch reaches a running agent at its next message instead of needing a stop and start
+- Drone editor overlay: clamp into the visible canvas, dock full-width at the bottom in a narrow pane
+- New Agent cards: chips on a narrow card stay inside the card, and a card too narrow for the word hides them
+- A Windows in-app upgrade no longer reports a failure when the root launcher is fine: the hand-off script reads the launcher's version resource instead of capturing its --version output
+- A Browser pane or any floating pane on Windows turns see-through again while the drop guides show over a window
+- feat(pins): record why a key was not vouched for, and what the pinned install says about the name
+- A pane's generated title that was last judged over a day ago is no longer shown as what the agent is doing; the agent's own status line shows instead
+- Windows release build checks the launcher version resource and GUI subsystem
+- A long unbroken Kanban stage name breaks inside its chip and column
+- Factory joins the widget bar pinned by default, with a proper factory icon
+- The release skill's upgrade test gives a Windows desktop host 10 minutes and reads the hand-off result, never lets a Headless result stand in for it, and adds a macOS artifact check
+- Dreams: the Muse adapter is marked as having no hard tool switch, its doc says what was measured, and a proposed task with no readable kind counts as a tool call
+- Move in test kit: memory spend cap safety checks and suite wall-clock/retry reporting
+- New Agent cards: a narrow card's chip grows to its word, so the word stays inside the chip
+- Headless tray on macOS and Linux, with X11 XEmbed fallback
+- The MuxAPI brief entry says Debug profile exists, how to ask for it, and when it refuses
+- A Muse Code turn that fails on the plan's quota (a 429 saying the subscription quota is exhausted) is a usage limit with the reset time Muse gave, not a rate limit to retry
+- Windows desktop: an in-app upgrade from 0.60.88 shows an "AgentMux update failed" box once although the upgrade worked and the app is already running (check the version in App health instead); upgrades from 0.60.89 on no longer do
+
 ## 0.60.88 — 2026-12-19
 
 - Omarchy: an agent running Omarchy's own Claude Code, Codex or Grok starts through the account command Omarchy keeps and uses the login the person already has, with no config folder of AgentMux's
