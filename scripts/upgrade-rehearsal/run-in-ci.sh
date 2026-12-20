@@ -34,14 +34,18 @@ if [ "${UPGRADE_REHEARSAL_SKIP:-}" = "true" ]; then
     exit 0
 fi
 
-# The release the candidate upgrades from: the newest published one below it. `agentmux update` goes only to the latest release.
-published() {
-    gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
-        --jq '.[] | select((.draft | not) and (.prerelease | not)) | .tag_name | ltrimstr("v")' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -uV
-}
-FROM="$(published | awk -v to="$TO" '$0 == to { exit } { last = $0 } END { print last }' || true)"
-# `sort -V` puts a later version after an earlier one, so a version above the candidate is never the previous one.
-if [ -n "$FROM" ] && [ "$(printf '%s\n%s\n' "$FROM" "$TO" | sort -V | tail -n 1)" != "$TO" ]; then FROM=""; fi
+# The release the candidate upgrades from: the newest published one strictly below it (`agentmux update` goes only to the latest release).
+# A failed request is a failure of this job, never "nothing to rehearse": the list is read first, and only an empty answer that came back
+# whole means there is no previous release.
+LIST="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+    --jq '.[] | select((.draft | not) and (.prerelease | not)) | .tag_name | ltrimstr("v")')" \
+    || { echo "::error::could not read the list of published releases, so the upgrade rehearsal cannot pick the release to upgrade from"; exit 1; }
+FROM=""
+while IFS= read -r v; do
+    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    [ "$v" != "$TO" ] && [ "$(printf '%s\n%s\n' "$v" "$TO" | sort -V | tail -n 1)" = "$TO" ] || continue
+    if [ -z "$FROM" ] || [ "$(printf '%s\n%s\n' "$FROM" "$v" | sort -V | tail -n 1)" = "$v" ]; then FROM="$v"; fi
+done <<< "$LIST"
 if [ -z "$FROM" ] || [ "$(printf '%s\n%s\n' 0.60.58 "$FROM" | sort -V | head -n 1)" != 0.60.58 ]; then
     say "Nothing to rehearse: the previous release is '${FROM:-none}', older than 0.60.58, the first release to upgrade from."
     exit 0

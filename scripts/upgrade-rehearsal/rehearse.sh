@@ -62,12 +62,12 @@ echo "== the previous release, v$FROM"
 PREV="$W/previous"
 mkdir -p "$PREV"
 PREV_PKG="agentmux-headless-$FROM-linux-x64.tar.gz"
-for f in "$PREV_PKG" "AgentMux-$FROM-manifest.json" "AgentMux-$FROM-envelope.json" "AgentMux-$FROM-envelope.json.sig"; do
+for f in "$PREV_PKG" "AgentMux-$FROM-manifest.json" "AgentMux-$FROM-envelope.json" "AgentMux-$FROM-envelope.json.sig" "AgentMux-$FROM-envelope.json.sshsig"; do
     curl -fsSL --retry 3 --retry-delay 5 -o "$PREV/$f" "https://github.com/agentmuxai/agentmux/releases/download/v$FROM/$f" || { echo "::error::could not download $f of v$FROM"; exit 1; }
 done
 KEY_ID="$(cut -d' ' -f1 < "$PREV/AgentMux-$FROM-envelope.json.sig" | head -n 1)"
 # Its signature against the keys this commit pins, and the package against what it signed.
-node "$ROOT/scripts/release-manifest.mjs" verify --dir "$PREV" --tag "v$FROM" --id "$KEY_ID" --keys-file "$ROOT/crates/common/update-keys.json" --no-ssh-keygen
+node "$ROOT/scripts/release-manifest.mjs" verify --dir "$PREV" --tag "v$FROM" --id "$KEY_ID" --keys-file "$ROOT/crates/common/update-keys.json"
 node -e '
     const { createHash } = require("node:crypto");
     const { readFileSync } = require("node:fs");

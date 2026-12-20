@@ -1,7 +1,7 @@
 # Spec: Rehearse the real upgrade to the signed candidate before the release is published
 
-**Status:** draft for review (spec for task #50716; follows #50711, the release skill's step 6a)
-**Date:** 2026-12-19. Repository: agentmux. Owner: Clamk. Workflow owner: the platform seat (`release-core.yml`).
+**Status:** draft for review (follows the release skill's step 6a)
+**Date:** 2026-12-19. Repository: agentmux. Workflow: `release-core.yml`.
 **Related:** `SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md` (the apply and its rollback), `SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md`
 (item 8, the release rehearsal), `SPEC_UPGRADE_FLOOR_IN_SIGNED_MANIFEST_2026_11_20.md`, `scripts/headless-upgrade-harness/`,
 `scripts/test-release/`, `.github/workflows/release-rehearsal.yml`, `.github/workflows/headless-upgrade-check.yml`.
@@ -185,7 +185,7 @@ compares.
 ## 8. Order of work
 
 1. Slice 1 (Linux Headless): the host-named server mode, the job, the digest hand-off, the `publish` `needs` change, the two refusal
-   cases, the PR-time run. Platform seat reviews the workflow change.
+   cases, the PR-time run. The release workflow change gets a second review.
 2. Slice 2 (Windows Headless), then slice 3 (macOS Headless when macOS changed).
 3. The release skill: step 6a notes that the mechanics are proved before publish, and the testbed step is for the desktop and
    service paths. (The skill owner updates it when slice 1 ships.)

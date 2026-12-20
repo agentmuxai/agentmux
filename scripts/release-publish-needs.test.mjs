@@ -131,3 +131,20 @@ describe("release-core.yml: the upgrade rehearsal before publish", () => {
         expect(publish).not.toContain("UPGRADE_REHEARSAL_SKIP");
     });
 });
+
+describe("headless-upgrade-check.yml: the pull-request rehearsal never runs under a release's own call", () => {
+    const check = readFileSync(join(ROOT, ".github/workflows/headless-upgrade-check.yml"), "utf8").replace(/\r\n/g, "\n");
+    const block = check.slice(check.search(/^  rehearsal:\n/m));
+
+    it("is told apart from the post-publish call by report-only, which a called workflow sees whatever the caller's event", () => {
+        expect(block).toMatch(/^    if: \$\{\{ inputs\.report-only != true && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/m);
+        // The release's call sets it.
+        expect(source).toMatch(/headless-upgrade-check\.yml@main\n {4}with:\n {6}to-version: .*\n {6}report-only: true/);
+    });
+
+    it("reads only", () => {
+        expect(block).toMatch(/^    permissions:\n {6}contents: read\n/m);
+        expect(block).not.toContain("id-token");
+        expect(block).not.toContain("secrets.");
+    });
+});

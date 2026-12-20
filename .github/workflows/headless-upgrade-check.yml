@@ -210,7 +210,9 @@ jobs:
   # to the latest release's real signed files, which a local server answers for under GitHub's host names. Same script as the release's job.
   rehearsal:
     name: pre-publish rehearsal, previous release to the latest
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+    # A called workflow sees its caller's event (release.yml can be started by hand), so the release's own call, which sets report-only, is
+    # told apart by that input.
+    if: ${{ inputs.report-only != true && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
