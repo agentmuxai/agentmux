@@ -25,6 +25,7 @@ import {
     registerPane,
     unregisterPane,
     type AgentBlockResult,
+    type BlockRunStatus,
 } from "@/app/store/drone-run-state-store";
 import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
@@ -215,6 +216,14 @@ export class DroneViewModel {
         return this.blockResultsAtom()[blockId];
     }
 
+    private _blockStatus = createSignal<Record<string, BlockRunStatus>>({});
+    /** Per-block live status for the canvas nodes; empty when no run has touched this drone. */
+    blockStatusAtom: Accessor<Record<string, BlockRunStatus>> = this._blockStatus[0];
+
+    private _loopIterations = createSignal<Record<string, number>>({});
+    /** The pass each loop block is on, by block id; absent means the first pass. */
+    loopIterationsAtom: Accessor<Record<string, number>> = this._loopIterations[0];
+
     // ── Non-reducer-backed view-only cells ─────────────────────────
     private _runs = createSignal<DroneRun[]>([]);
     runsAtom: Accessor<DroneRun[]> = this._runs[0];
@@ -295,6 +304,8 @@ export class DroneViewModel {
                 // projection a no-op so the slot surface stays uniform.
             },
             blockResults: (next) => this._blockResults[1](next),
+            blockStatus: (next) => this._blockStatus[1](next),
+            loopIterations: (next) => this._loopIterations[1](next),
             output: () => {
                 // The terminal `output` projection is unused today — the
                 // Run panel reads the runs-list row instead, and the
@@ -516,7 +527,7 @@ export class DroneViewModel {
                 // Backend writes the row update BEFORE publishing
                 // the terminal event (codex P2 on #843), so a
                 // refresh here lands the final state.
-                void this.refreshRuns(droneId);
+                void this.refreshRuns(droneId).then(() => this.reconcileTerminalRun(runId, droneId));
                 if (this.activeRunUnsub) {
                     this.activeRunUnsub();
                     this.activeRunUnsub = null;
@@ -578,21 +589,40 @@ export class DroneViewModel {
                     error: `Stopped: ${ev.reason ?? "cancelled"}`,
                 });
                 break;
+            case "waiting":
+                if (ev.block_id) {
+                    this.dispatchIfAlive({
+                        type: "BlockWaiting",
+                        blockId: ev.block_id,
+                        // An approval's wait carries its label and no key (the key stays inside
+                        // AgentMux); a timed wait carries resume_at, an event wait its key.
+                        waitingOnPerson: ev.on !== undefined && ev.key === undefined && ev.resume_at === undefined,
+                    });
+                }
+                break;
+            case "wait_ended":
+                if (ev.block_id) this.dispatchIfAlive({ type: "BlockWaitEnded", blockId: ev.block_id });
+                break;
+            case "needs_attention":
+                if (ev.block_id) {
+                    this.dispatchIfAlive({ type: "BlockNeedsAttention", blockId: ev.block_id, reason: ev.reason });
+                }
+                break;
+            case "attention_answered":
+                if (ev.block_id) {
+                    this.dispatchIfAlive({ type: "AttentionAnswered", blockId: ev.block_id, choice: ev.choice });
+                }
+                break;
+            case "loop_iteration":
+                if (ev.block_id) {
+                    this.dispatchIfAlive({ type: "LoopIteration", blockId: ev.block_id, iteration: ev.iteration });
+                }
+                break;
         }
     }
 
-    /** Look up the active run in the just-refreshed runs list and, if
-     *  it's already terminal, dispatch `BackfilledFromRow` so the slot
-     *  populates `blockResults` from persistence. Covers the codex P2
-     *  race for fast drones whose events fire before we subscribe. */
-    private maybeBackfillFromTerminalRun(runId: string, droneId: string): void {
-        // If streaming events already populated, the reducer treats
-        // backfill as authoritative — but the BlockDone events from the
-        // stream are equally authoritative. Skip to avoid clobbering
-        // a partial-but-correct mid-flight backlog.
-        if (Object.keys(this.blockResultsAtom()).length > 0) return;
-        const row = this.runsAtom().find((r) => r.id === runId);
-        if (!row || (row.status !== "done" && row.status !== "failed" && row.status !== "cancelled")) return;
+    /** Dispatch one terminal run row's persisted block states as the authoritative final fold. */
+    private backfillFromRow(row: DroneRun, runId: string, droneId: string): void {
         const blocks = Object.entries(row.block_states ?? {}).map(
             ([blockId, st]) => ({
                 blockId,
@@ -613,6 +643,36 @@ export class DroneViewModel {
             },
             "system",
         );
+    }
+
+    private terminalRow(runId: string): DroneRun | undefined {
+        const row = this.runsAtom().find((r) => r.id === runId);
+        return row && (row.status === "done" || row.status === "failed" || row.status === "cancelled") ? row : undefined;
+    }
+
+    /**
+     * After a streamed run terminates, reconcile the canvas with the persisted row even when streamed
+     * results already exist: blocks the executor skipped never emit a block event, so only the row
+     * carries their final `skipped` status.
+     */
+    private reconcileTerminalRun(runId: string, droneId: string): void {
+        const row = this.terminalRow(runId);
+        if (row) this.backfillFromRow(row, runId, droneId);
+    }
+
+    /** Look up the active run in the just-refreshed runs list and, if
+     *  it's already terminal, dispatch `BackfilledFromRow` so the slot
+     *  populates `blockResults` from persistence. Covers the codex P2
+     *  race for fast drones whose events fire before we subscribe. */
+    private maybeBackfillFromTerminalRun(runId: string, droneId: string): void {
+        // If streaming events already populated, the reducer treats
+        // backfill as authoritative — but the BlockDone events from the
+        // stream are equally authoritative. Skip to avoid clobbering
+        // a partial-but-correct mid-flight backlog.
+        if (Object.keys(this.blockResultsAtom()).length > 0) return;
+        const row = this.terminalRow(runId);
+        if (!row) return;
+        this.backfillFromRow(row, runId, droneId);
         if (this.activeRunUnsub) {
             this.activeRunUnsub();
             this.activeRunUnsub = null;

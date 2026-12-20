@@ -81,6 +81,16 @@ describe("factoryModel", () => {
         expect(gate("operator-word")?.count).toBeNull();
     });
 
+    it("carries the drone that automates a stage from the graph definition, where one is named", () => {
+        const graph = {
+            ...DEFAULT_FACTORY_GRAPH,
+            nodes: DEFAULT_FACTORY_GRAPH.nodes.map((n) => (n.stage === "progress" ? { ...n, drone: "drone-triager" } : n)),
+        };
+        const model = factoryModel(graph, counts([]), defaultStages());
+        expect(model.nodes.find((n) => n.id === "progress")?.drone).toBe("drone-triager");
+        expect(model.nodes.find((n) => n.id === "backlog")?.drone).toBeNull();
+    });
+
     it("moves a gate to the next drawn node when its stage is not on the board", () => {
         const stages = defaultStages().filter((s) => s.id !== "specd");
         const model = factoryModel(DEFAULT_FACTORY_GRAPH, counts([]), stages);
