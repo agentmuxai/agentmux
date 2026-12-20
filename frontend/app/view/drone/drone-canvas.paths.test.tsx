@@ -214,10 +214,10 @@ describe("the zoom buttons and fit view", () => {
         m.addNode("variables", { x: 0, y: 0 });
         m.addNode("response", { x: 500, y: 300 });
         click(button(q, "Fit view"));
-        // the nodes span x 0..748 (a node is 248 wide) and y 0..376 (76 tall)
-        const zoom = Math.min((800 - 80) / 748, (600 - 80) / 376);
+        // the nodes span x 0..644 (a node tile is 144 wide) and y 0..376 (76 tall)
+        const zoom = Math.min((800 - 80) / 644, (600 - 80) / 376);
         expect(m.viewportAtom().zoom).toBeCloseTo(zoom);
-        expect(m.viewportAtom().x).toBeCloseTo(400 - 374 * zoom);
+        expect(m.viewportAtom().x).toBeCloseTo(400 - 322 * zoom);
         expect(m.viewportAtom().y).toBeCloseTo(300 - 188 * zoom);
     });
 
@@ -228,7 +228,7 @@ describe("the zoom buttons and fit view", () => {
         click(button(q, "Fit view"));
         const zoom = (600 - 80) / 1076;
         expect(m.viewportAtom().zoom).toBeCloseTo(zoom);
-        expect(m.viewportAtom().x).toBeCloseTo(400 - 174 * zoom);
+        expect(m.viewportAtom().x).toBeCloseTo(400 - 122 * zoom);
         expect(m.viewportAtom().y).toBeCloseTo(300 - 538 * zoom);
     });
 
@@ -237,10 +237,10 @@ describe("the zoom buttons and fit view", () => {
         m.addNode("variables", { x: -200, y: -100 });
         m.addNode("response", { x: 100, y: 50 });
         click(button(q, "Fit view"));
-        // x -200..348, y -100..126
-        const zoom = Math.min(720 / 548, 520 / 226);
+        // x -200..244, y -100..126
+        const zoom = Math.min(720 / 444, 520 / 226);
         expect(m.viewportAtom().zoom).toBeCloseTo(zoom);
-        expect(m.viewportAtom().x).toBeCloseTo(400 - 74 * zoom);
+        expect(m.viewportAtom().x).toBeCloseTo(400 - 22 * zoom);
         expect(m.viewportAtom().y).toBeCloseTo(300 - 13 * zoom);
     });
 
@@ -248,9 +248,9 @@ describe("the zoom buttons and fit view", () => {
         const { m, q } = mount();
         m.addNode("variables", { x: 100, y: 100 });
         click(button(q, "Fit view"));
-        // one node, x 100..348 and y 100..176: its middle goes to the middle of the canvas
+        // one node, x 100..244 and y 100..176: its middle goes to the middle of the canvas
         expect(m.viewportAtom().zoom).toBe(2.5);
-        expect(m.viewportAtom().x).toBeCloseTo(400 - 224 * 2.5);
+        expect(m.viewportAtom().x).toBeCloseTo(400 - 172 * 2.5);
         expect(m.viewportAtom().y).toBeCloseTo(300 - 138 * 2.5);
     });
 
@@ -259,7 +259,7 @@ describe("the zoom buttons and fit view", () => {
         m.addNode("variables", { x: -1000, y: -1000 });
         click(button(q, "Fit view"));
         expect(m.viewportAtom().zoom).toBe(2.5);
-        expect(m.viewportAtom().x).toBeCloseTo(400 - (-1000 + 124) * 2.5);
+        expect(m.viewportAtom().x).toBeCloseTo(400 - (-1000 + 72) * 2.5);
         expect(m.viewportAtom().y).toBeCloseTo(300 - (-1000 + 38) * 2.5);
     });
 
@@ -268,7 +268,7 @@ describe("the zoom buttons and fit view", () => {
         const a = m.addNode("variables", { x: 0, y: 0 });
         click(button(q, "Fit view"));
         expect(m.viewportAtom().zoom).toBe(2.5);
-        expect(m.viewportAtom().x).toBeCloseTo(400 - 124 * 2.5);
+        expect(m.viewportAtom().x).toBeCloseTo(400 - 72 * 2.5);
         expect(m.viewportAtom().y).toBeCloseTo(300 - 38 * 2.5);
         m.moveNode(a.id, { x: 0, y: 0 });
         m.addNode("response", { x: 10000, y: 0 });
@@ -501,7 +501,7 @@ describe("dropping a chip on the canvas", () => {
         // (450 - 50 - 100) / 2 = 150 and (370 - 20 - 50) / 2 = 150, then half a node left and 20 up
         expect(nodes(m)).toHaveLength(1);
         expect(nodes(m)[0].data.kind).toBe("agent");
-        expect(nodes(m)[0].position).toEqual({ x: 150 - 124, y: 150 - 20 });
+        expect(nodes(m)[0].position).toEqual({ x: 150 - 72, y: 150 - 20 });
     });
 
     it("drops nothing, but still takes the drop, when the kind is empty", () => {
@@ -604,31 +604,27 @@ describe("wiring one port to another", () => {
         const { q, outPort } = wired();
         expect(preview(q)).toBeNull();
         down(outPort, 0, 0);
-        expect(preview(q)).toBe("M 248 26 C 288 26, 208 26, 248 26");
+        expect(preview(q)).toBe("M 144 26 C 184 26, 104 26, 144 26");
         move(850, 120);
         // the cursor is at (800, 100) in the canvas
-        expect(preview(q)).toBe("M 248 26 C 524 26, 524 100, 800 100");
+        expect(preview(q)).toBe("M 144 26 C 472 26, 472 100, 800 100");
         move(350, 120);
         // a short run keeps the 40px minimum curve
-        expect(preview(q)).toBe("M 248 26 C 288 26, 260 100, 300 100");
+        expect(preview(q)).toBe("M 144 26 C 222 26, 222 100, 300 100");
     });
 
-    it("starts at the node's own right edge when the node is narrower than the default width", () => {
+    it("starts at the fixed tile width, and selecting the node (editor overlay) does not move it", () => {
         const { m, q, a, outPort } = wired();
-        // A node is as wide as its content: a measured 150 px puts the output port at x 150, not 248.
-        m.setNodeWidth(a.id, 150);
+        // Every node is the one fixed tile: the output port sits at x + 144 whatever the
+        // node's content, and opening its editor as an overlay beside the tile leaves
+        // that — and the tile's own summary — exactly where it was.
+        m.setSelected(a.id);
+        expect(q(".drone-node-editor")).not.toBeNull();
+        // The overlay scrolls its own fields: the canvas wheel handler must leave it alone.
+        expect(q(".drone-node-editor")?.classList.contains("nowheel")).toBe(true);
+        expect(q(".drone-node-summary")).not.toBeNull();
         down(outPort, 0, 0);
-        expect(preview(q)).toBe("M 150 26 C 190 26, 110 26, 150 26");
-    });
-
-    it("measures the node and forgets it when the node goes", () => {
-        const { m, a } = wired();
-        const el = document.querySelector<HTMLElement>(".drone-node")!;
-        Object.defineProperty(el, "offsetWidth", { configurable: true, value: 137 });
-        observers.forEach((o) => o.cb());
-        expect(m.nodeWidthsAtom()[a.id]).toBe(137);
-        m.removeNode(a.id);
-        expect(m.nodeWidthsAtom()[a.id]).toBeUndefined();
+        expect(preview(q)).toBe("M 144 26 C 184 26, 104 26, 144 26");
     });
 
     it("joins the port under the pointer on release, and the preview goes", () => {
@@ -648,7 +644,7 @@ describe("wiring one port to another", () => {
         const falsePort = q(`.drone-port--out[data-node="${c.id}"][data-handle="false"]`);
         down(falsePort, 0, 0);
         // the second of two outputs sits 10px below the first
-        expect(preview(q)).toBe("M 248 236 C 288 236, 208 236, 248 236");
+        expect(preview(q)).toBe("M 144 236 C 184 236, 104 236, 144 236");
         hit(inPort);
         up();
         expect(edges(m)[0]).toMatchObject({ source: c.id, sourceHandle: "false", target: b.id });
@@ -783,9 +779,9 @@ describe("the edges", () => {
     it("is drawn from the output port to the input port", () => {
         const { m, q, qa, a, b } = two();
         m.connect({ source: a.id, target: b.id });
-        // out at (248, 26); in at (500, 126): a 252px run, so half of it is the curve
-        expect(qa(".drone-edge").map((p) => p.getAttribute("d"))).toEqual(["M 248 26 C 374 26, 374 126, 500 126"]);
-        expect(qa(".drone-edge-hit").map((p) => p.getAttribute("d"))).toEqual(["M 248 26 C 374 26, 374 126, 500 126"]);
+        // out at (144, 26); in at (500, 126): a 356px run, so half of it is the curve
+        expect(qa(".drone-edge").map((p) => p.getAttribute("d"))).toEqual(["M 144 26 C 322 26, 322 126, 500 126"]);
+        expect(qa(".drone-edge-hit").map((p) => p.getAttribute("d"))).toEqual(["M 144 26 C 322 26, 322 126, 500 126"]);
         expect(q(".drone-edge--selected")).toBeNull();
     });
 
@@ -804,15 +800,15 @@ describe("the edges", () => {
         m.moveNode(a.id, { x: 600, y: 0 });
         m.moveNode(b.id, { x: 0, y: 100 });
         m.connect({ source: a.id, target: b.id });
-        // out at (848, 26), in at (0, 126): an 848px run backwards
-        expect(qa(".drone-edge")[0].getAttribute("d")).toBe("M 848 26 C 1272 26, -424 126, 0 126");
+        // out at (744, 26), in at (0, 126): a 744px run backwards
+        expect(qa(".drone-edge")[0].getAttribute("d")).toBe("M 744 26 C 1116 26, -372 126, 0 126");
     });
 
     it("moves with its nodes", () => {
         const { m, qa, a, b } = two();
         m.connect({ source: a.id, target: b.id });
         m.moveNode(a.id, { x: 10, y: 20 });
-        expect(qa(".drone-edge")[0].getAttribute("d")).toBe("M 258 46 C 379 46, 379 126, 500 126");
+        expect(qa(".drone-edge")[0].getAttribute("d")).toBe("M 154 46 C 327 46, 327 126, 500 126");
     });
 
     it("uses the first port when the edge names none, or one the node does not have", () => {
@@ -823,7 +819,7 @@ describe("the edges", () => {
         m.addEdge({ source: a.id, sourceHandle: undefined, target: b.id, targetHandle: undefined });
         // the condition's first of two outputs: 26 - 10 = 16 below its top
         const ds = qa(".drone-edge").map((p) => p.getAttribute("d"));
-        expect(ds[0]).toBe("M 248 316 C 374 316, 374 126, 500 126");
+        expect(ds[0]).toBe("M 144 316 C 322 316, 322 126, 500 126");
         expect(ds[1]).toBe(ds[0]);
     });
 
@@ -876,14 +872,16 @@ describe("the nodes", () => {
         expect(qa(".drone-node--selected")).toEqual([first]);
     });
 
-    it("show a summary until selected, then their fields", () => {
+    it("keep their summary in the tile and open their fields in an overlay when selected", () => {
         const { m, q } = mount();
         const a = m.addNode("api", { x: 0, y: 0 });
         expect(q(".drone-node-summary")).not.toBeNull();
         expect(q(".drone-node-fields")).toBeNull();
+        expect(q(".drone-node-editor")).toBeNull();
         m.setSelected(a.id);
-        expect(q(".drone-node-summary")).toBeNull();
-        expect(q(".drone-node-fields")).not.toBeNull();
+        // The tile never changes footprint: summary stays, fields float beside it.
+        expect(q(".drone-node-summary")).not.toBeNull();
+        expect(q(".drone-node-editor .drone-node-fields")).not.toBeNull();
     });
 
     it("have a port per input and per output, in the right places", () => {

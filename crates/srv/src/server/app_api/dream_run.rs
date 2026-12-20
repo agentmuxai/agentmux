@@ -769,11 +769,33 @@ async fn call_model(state: &AppState, c: Call, prompt: String) -> Result<ModelAn
 /// One call on our private route: no tools, one turn, counted to the dreamed agent. An answer cut off at the token limit
 /// is a failure; what it cost is kept.
 pub(super) async fn ask_private(state: &AppState, model: &str, agent: &str, prompt: String) -> Result<ModelAnswer, CallFailed> {
-    let one = OneShot { route: "bedrock", model, system: dream_model::SYSTEM_PROMPT, prompt: &prompt, max_tokens: MAX_OUTPUT_TOKENS, agent };
+    ask_route(state, &RouteCall { route: "bedrock", model, key_label: None, agent }, prompt).await
+}
+
+/// Which route a runner calls, with which model and which Vault entry's key (`None`: the route's own), for which agent.
+pub(crate) struct RouteCall<'a> {
+    pub route: &'a str,
+    pub model: &'a str,
+    pub key_label: Option<&'a str>,
+    pub agent: &'a str,
+}
+
+/// One call on any route of the catalog, on the route's own key or a named Vault key: no tools, one turn, counted to the
+/// dreamed agent and held by the route's caps. An answer cut off at the token limit is a failure; what it cost is kept.
+pub(crate) async fn ask_route(state: &AppState, call: &RouteCall<'_>, prompt: String) -> Result<ModelAnswer, CallFailed> {
+    let one = OneShot {
+        route: call.route,
+        model: call.model,
+        system: dream_model::SYSTEM_PROMPT,
+        prompt: &prompt,
+        max_tokens: MAX_OUTPUT_TOKENS,
+        agent: call.agent,
+        key_label: call.key_label,
+    };
     let used = |a: &Answer| ModelAnswer {
         text: a.text.clone(),
         model: a.model.to_string(),
-        account_id: "bedrock".to_string(),
+        account_id: call.route.to_string(),
         input_tokens: a.tokens.input + a.tokens.cache_read + a.tokens.cache_creation,
         output_tokens: a.tokens.output,
         cost_usd: Some(a.cost_usd),
