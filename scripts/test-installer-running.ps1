@@ -14,7 +14,8 @@
        log carries one AGENTMUX_RUNNING line naming both, and nothing in the folder was changed;
     2. the same install once those programs have ended: setup passes and installs the new files;
     3. a stand-in for the server (agentmux-srv-...), which holds none of the shared files, does not stop setup;
-    4. a program with a host's name that runs from another folder does not stop setup.
+    4. a program with a host's name that runs from another folder does not stop setup;
+    5. an install folder whose name contains a typographic apostrophe still stops setup for a running launcher.
   It starts only its own stand-ins, ends them by their process ids, touches nothing but its own temp folder and one HKCU
   uninstall key it removes again. Its [Registry] section is dropped from the test copy, so a developer machine's real
   agentmux:// handler under HKCU\Software\Classes\agentmux is neither replaced nor removed.
@@ -43,6 +44,7 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('agentmux-running-test-' + [guid]:
 $appId = [guid]::NewGuid().ToString().ToUpper()
 $failures = New-Object System.Collections.Generic.List[string]
 $copies = New-Object System.Collections.Generic.List[string]
+$installs = New-Object System.Collections.Generic.List[string]
 $started = New-Object System.Collections.Generic.List[int]
 $standIn = Join-Path $env:SystemRoot 'System32\PING.EXE'
 
@@ -111,6 +113,7 @@ function Seed-Install([string]$label) {
   New-Item -ItemType Directory -Force -Path (Join-Path $runtime 'frontend') | Out-Null
   Set-Content -Path (Join-Path $runtime 'libcef.dll') -Value 'old'
   Set-Content -Path (Join-Path $runtime 'frontend\index.html') -Value 'old'
+  $script:installs.Add($dir)
   $dir
 }
 
@@ -149,6 +152,7 @@ try {
   $r = Run-Setup $setup $dir 'blocked'
   Check ($r.Code -ne 0) "setup exits non-zero (got $($r.Code))"
   Check ($r.Log -match 'AGENTMUX_RUNNING:') 'the setup log has an AGENTMUX_RUNNING line'
+  Check ($r.Log -notmatch 'could not look') 'the process query ran (no could-not-look line)'
   Check ($r.Log -match [regex]::Escape("agentmux.exe (process $launcherId)")) 'the line names the launcher and its process'
   Check ($r.Log -match [regex]::Escape("agentmux-$previous.exe (process $hostId)")) 'the line names the host and its process'
   Check ($r.Seconds -ge 15) "a silent setup waited for them to end (took $([int]$r.Seconds) s)"
@@ -165,6 +169,7 @@ try {
   Check ((Get-Content -Raw (Join-Path $dir 'runtime\libcef.dll')).Trim() -eq 'new') 'the shared file is replaced'
   Check ((Get-Content -Raw (Join-Path $dir 'runtime\frontend\index.html')).Trim() -eq 'new') 'the frontend is the new version'
   Check ($r.Log -notmatch 'AGENTMUX_RUNNING:') 'the log has no AGENTMUX_RUNNING line'
+  Check ($r.Log -notmatch 'could not look') 'the process query ran (no could-not-look line)'
 
   Write-Host "`n3. a running server does not stop setup (it holds no shared file)"
   $dirSrv = Seed-Install 'server'
@@ -172,6 +177,7 @@ try {
   $r = Run-Setup $setup $dirSrv 'server'
   Check ($r.Code -eq 0) "setup exits 0 (got $($r.Code))"
   Check ($r.Log -notmatch 'AGENTMUX_RUNNING:') 'the log has no AGENTMUX_RUNNING line'
+  Check ($r.Log -notmatch 'could not look') 'the process query ran (no could-not-look line)'
   Stop-StandIn $srvId
 
   Write-Host "`n4. a program with a host's name that runs from another folder does not stop setup"
@@ -180,12 +186,25 @@ try {
   $r = Run-Setup $setup $dirOther 'other'
   Check ($r.Code -eq 0) "setup exits 0 (got $($r.Code))"
   Check ($r.Log -notmatch 'AGENTMUX_RUNNING:') 'the log has no AGENTMUX_RUNNING line'
+  Check ($r.Log -notmatch 'could not look') 'the process query ran (no could-not-look line)'
   Stop-StandIn $otherId
+
+  Write-Host "`n5. an install folder with a typographic apostrophe stops setup for a running launcher"
+  $typo = [string][char]0x2019
+  $dirTypo = Seed-Install "O${typo}Neil"
+  $typoLauncherId = Start-StandIn (Join-Path $dirTypo 'agentmux.exe')
+  $r = Run-Setup $setup $dirTypo 'typo'
+  Check ($r.Code -ne 0) "setup exits non-zero (got $($r.Code))"
+  Check ($r.Log -match 'AGENTMUX_RUNNING:') 'the setup log has an AGENTMUX_RUNNING line'
+  Check ($r.Log -notmatch 'could not look') 'the process query ran (no could-not-look line)'
+  Check ($r.Log -match [regex]::Escape("agentmux.exe (process $typoLauncherId)")) 'the line names the launcher and its process'
+  Check ((Get-Content -Raw (Join-Path $dirTypo 'runtime\libcef.dll')).Trim() -eq 'old') 'a shared file is unchanged'
+  Stop-StandIn $typoLauncherId
 }
 finally {
   foreach ($id in $started) { Stop-StandIn $id }
-  foreach ($label in 'blocked', 'server', 'other') {
-    $un = Join-Path $work "install-$label\unins000.exe"
+  foreach ($dir in $installs) {
+    $un = Join-Path $dir 'unins000.exe'
     if (Test-Path $un) { Start-Process -FilePath $un -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait | Out-Null }
   }
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$appId}_is1"

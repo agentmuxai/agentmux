@@ -369,10 +369,12 @@ async fn observe(state: &AppState, who: &Who, body: &Value) -> Response {
     let want_page = !page_groups.is_empty() || body.get("groups").and_then(Value::as_array).is_none_or(|a| a.is_empty());
     let mut out = json!({ "ok": true, "attach_id": lease.id, "seconds_left": seconds_left(&lease, Instant::now()) });
     if want_page {
-        let (page, error) = page_snapshot(state, &lease.uid, &page_groups).await;
-        out["snapshot"] = page;
-        if let Some(e) = error {
-            out["snapshot_error"] = json!(e);
+        // Every window of the instance by default; `windows: "own"` reads only the one that holds the agent's pane.
+        let all = text(body, "windows") != "own";
+        let (page, error) = page_snapshot(state, &lease.uid, &page_groups, all).await;
+        match error {
+            Some(e) => out["windows_error"] = json!(e),
+            None => out["windows"] = page["windows"].clone(),
         }
     }
     if srv_groups.contains(&"processes") {
@@ -384,13 +386,14 @@ async fn observe(state: &AppState, who: &Who, body: &Value) -> Response {
     Json(out).into_response()
 }
 
-/// The snapshot of the window that holds the agent's own pane, or the reason there is none (a short phrase, never page text).
-async fn page_snapshot(state: &AppState, uid: &str, groups: &[String]) -> (Value, Option<String>) {
+/// The snapshots of the windows (the one that holds the agent's own pane, and with `all` the others), or the reason there are none
+/// (a short phrase, never page text).
+async fn page_snapshot(state: &AppState, uid: &str, groups: &[String], all: bool) -> (Value, Option<String>) {
     let block = match super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid) {
         Ok(Some(o)) => o.block.oid.clone(),
         _ => return (Value::Null, Some("you have no pane in a window, so there is no page to read".into())),
     };
-    match super::ui_handlers::proxy_value(state, "attach_observe", json!({ "block_id": block, "groups": groups }), Duration::from_secs(5)).await {
+    match super::ui_handlers::proxy_value(state, "attach_observe", json!({ "block_id": block, "groups": groups, "all": all }), Duration::from_secs(25)).await {
         Ok(v) => (v, None),
         Err((_, e)) => (Value::Null, Some(e.chars().take(160).collect())),
     }
