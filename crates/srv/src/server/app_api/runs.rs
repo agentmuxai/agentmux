@@ -436,6 +436,9 @@ mod tests {
     async fn runs_list_joins_a_triggered_run_to_its_drone_steps_and_lists_next_runs() {
         let mut state = crate::server::tests::test_state();
         crate::server::cron::use_test_store_for_jobs(&mut state);
+        let ledger = RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+        ledger.install_jobs(state.mstore.clone());
+        state.cron_scheduler.install_runs(ledger);
         let trigger = DroneTrigger {
             id: "trg-1".into(),
             name: "Morning".into(),
