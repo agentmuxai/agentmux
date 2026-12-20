@@ -245,7 +245,7 @@
 109 frontend/app/hook/useWindowDrag.win32.ts::installJsDragListener
 106 frontend/app/notification/notificationitem.tsx::NotificationItem
 108 frontend/app/platform/pane-overlay.ts::flushClip
-173 frontend/app/selection/selection-effects.ts::createSelectionRunner
+171 frontend/app/selection/selection-effects.ts::createSelectionRunner
 104 frontend/app/selection/selection-machine.ts::transition
 111 frontend/app/statusbar/BackendStatus.tsx::BackendStatus
 125 frontend/app/statusbar/BackendStatus.tsx::BackendStatusPanel
@@ -274,7 +274,7 @@
 141 frontend/app/view/agent/components/MyAgentsList.tsx::MyAgentsList
 128 frontend/app/view/agent/components/SeatRosterImport.tsx::SeatRosterImport
 108 frontend/app/view/agent/components/SlashCommandPicker.tsx::SlashCommandPicker
-208 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
+206 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
 120 frontend/app/view/agent/components/agent-picker-templates.ts::createTemplates
 114 frontend/app/view/agent/components/composer-stats-zone.tsx::useStatsZone
 257 frontend/app/view/agent/components/my-agents-list-data.ts::useMyAgentsData

@@ -14,6 +14,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: string[] = [];
+/** What focus_window answers, when a test needs to say the raise did not bring the window to the front. */
+let focusWindowResult: FocusWindowResult | undefined;
 let ws: { oid: string; pinnedtabids: string[]; tabids: string[] } | null;
 let tabs: Record<string, { blockids: string[] }>;
 let models: Record<string, any>;
@@ -55,7 +57,10 @@ vi.mock("@/app/store/global", () => ({
     pushNotification: (n: { title: string; message: string }) => notices.push(n),
     getApi: () => ({
         listWindowInstances: async () => windowInstances,
-        focusWindow: async (label: string) => calls.push(`focusWindow:${label}`),
+        focusWindow: async (label: string) => {
+            calls.push(`focusWindow:${label}`);
+            return focusWindowResult;
+        },
         openWorkspaceInNewWindow: (workspaceId: string) => openWorkspaceInNewWindow(workspaceId),
     }),
 }));
@@ -149,6 +154,7 @@ function modelMissingAPane() {
 
 beforeEach(() => {
     calls.length = 0;
+    focusWindowResult = undefined;
     located.length = 0;
     locateOpts.length = 0;
     notices.length = 0;
@@ -422,6 +428,23 @@ describe("revealBlock — a block in another window (spec §4.3)", () => {
     it("asks srv to reveal it there, then raises the window srv named", async () => {
         blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
         expect(await revealBlock("remote")).toEqual({ ok: true });
+        expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
+    });
+
+    it("reports a window that showed the pane but could not be brought to the front, instead of pretending it was raised", async () => {
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: false };
+        const result = await revealBlock("remote", { source: "picker", quiet: true, requireRaised: true });
+        expect(result).toMatchObject({ ok: false, reason: "remote-failed", detail: "window-not-raised" });
+        expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
+        expect(notices).toEqual([]);
+    });
+
+    it("does not turn a refused raise into a failure for callers that do not require it", async () => {
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: false };
+        const result = await revealBlock("remote");
+        expect(result).toEqual({ ok: true });
         expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
     });
 

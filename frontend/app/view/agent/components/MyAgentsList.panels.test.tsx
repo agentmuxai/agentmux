@@ -230,6 +230,87 @@ describe("MyAgentsList — tile and panels", () => {
         expect(first.dataset.view).toBe("actions");
     });
 
+    it("says a signed-out agent needs a sign-in and Login opens (starts) it with its sign-in panel", async () => {
+        const onAttach = vi.fn().mockResolvedValue(undefined);
+        const onSwitchToExisting = vi.fn().mockResolvedValue({ ok: true });
+        await mount([makeRow({ definition_id: "def-claude" })], {
+            onAttach,
+            onSwitchToExisting,
+            openDefinitions: () => new Map(),
+            resolveOpenDefinitions: async () => new Map(),
+            runtimeOf: () => ({
+                agent_id: "def-claude",
+                state: "signed_out",
+                desired: "running",
+                name: "Maks",
+                block_id: "blk-signed-out",
+            }),
+        });
+        await userEvent.click(screen.getByTestId("agent-my-agents-entry"));
+        expect(await screen.findByTestId("agent-signed-out-note")).toHaveTextContent(
+            "Maks is signed out and needs you to sign in again."
+        );
+        const login = screen.getByTestId("agent-login");
+        expect(login).toHaveTextContent("Login");
+        await userEvent.click(login);
+        await vi.waitFor(() => expect(onAttach).toHaveBeenCalled());
+        expect(onSwitchToExisting).not.toHaveBeenCalled();
+    });
+
+    it("leaves focus on the revealed pane after the panel closes", async () => {
+        const revealed = document.createElement("button");
+        revealed.textContent = "revealed pane";
+        document.body.append(revealed);
+        const onSwitchToExisting = vi.fn(async () => {
+            revealed.focus();
+            return { ok: true } as const;
+        });
+        try {
+            await mount([makeRow({ definition_id: "def-claude" })], {
+                onSwitchToExisting,
+                openDefinitions: () => new Map([["def-claude", "blk-other"]]),
+                resolveOpenDefinitions: async () => new Map([["def-claude", "blk-other"]]),
+                runtimeOf: () => ({ agent_id: "def-claude", state: "idle", desired: "running", name: "Maks" }),
+            });
+            await userEvent.click(screen.getByTestId("agent-my-agents-entry"));
+            const sw = await screen.findByTestId("agent-fork-switch");
+            sw.focus();
+            await userEvent.click(sw);
+            await vi.waitFor(() => expect(screen.queryByTestId("agent-row-panel")).toBeNull());
+            expect(document.activeElement).toBe(revealed);
+            expect(screen.getByTestId("agent-my-agents-entry")).not.toBe(document.activeElement);
+        } finally {
+            revealed.remove();
+        }
+    });
+
+    it("says in the panel when Switch could not find the pane, and offers Open here", async () => {
+        const onSwitchToExisting = vi.fn().mockResolvedValue({
+            ok: false,
+            message: "Couldn't switch to its pane: it is no longer open.",
+        });
+        const onReattach = vi.fn();
+        const reads = [new Map([["def-claude", "blk-other"]]), new Map<string, string>()];
+        await mount([makeRow({ definition_id: "def-claude" })], {
+            onReattach,
+            onSwitchToExisting,
+            // The panel opened with the pane open; by the click the fresh read no longer sees it.
+            openDefinitions: () => new Map([["def-claude", "blk-other"]]),
+            resolveOpenDefinitions: async () => reads.shift() ?? new Map(),
+            // Working: Open here is not normally offered, but a failed Switch still offers it.
+            runtimeOf: () => ({ agent_id: "def-claude", state: "working", desired: "running", name: "Maks" }),
+        });
+        await userEvent.click(screen.getByTestId("agent-my-agents-entry"));
+        await userEvent.click(await screen.findByTestId("agent-fork-switch"));
+        expect(await screen.findByTestId("agent-switch-error")).toHaveTextContent(
+            "Couldn't switch to its pane: it is no longer open."
+        );
+        // The panel stayed open and offers Open here beside the reason.
+        expect(screen.getByTestId("agent-row-panel")).toBeInTheDocument();
+        await userEvent.click(screen.getByTestId("agent-open-here"));
+        expect(onReattach).toHaveBeenCalledTimes(1);
+    });
+
     it("Switch to existing goes to the pane the agent is in when clicked, not where it was when the panel opened", async () => {
         const onSwitchToExisting = vi.fn();
         const reads = [new Map([["def-claude", "blk-old"]]), new Map([["def-claude", "blk-new"]])];

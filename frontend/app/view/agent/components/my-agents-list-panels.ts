@@ -27,7 +27,7 @@ import { createEnvDraft, type EnvDraft } from "./AgentEnvPanel";
 import { columnsForWidth, gridMetrics, type GridMetrics } from "./my-agents-grid-columns";
 import { computerChoices } from "./my-agents-move";
 import { createSeatForm, type SeatForm } from "./AgentSeatPanel";
-import type { MyAgentsListProps } from "./MyAgentsList";
+import type { MyAgentsListProps, SwitchToExistingResult } from "./MyAgentsList";
 import type { MyAgentsData } from "./my-agents-list-data";
 
 type ForkState =
@@ -51,6 +51,12 @@ export interface RowAction {
     onSelect: () => void;
 }
 
+/** "Switch to existing" in flight, or why it could not show the pane (shown in the panel). */
+export interface SwitchState {
+    busy: boolean;
+    error: string | null;
+}
+
 /** What the panel's functions share: the list's props and data, the signals, and the drafts that outlive a re-render. */
 interface RowPanelsState {
     props: MyAgentsListProps;
@@ -58,6 +64,8 @@ interface RowPanelsState {
     // Fork prompt state per row (keyed by definition_id)
     forkStates: Accessor<Map<string, ForkState>>;
     setForkStates: Setter<Map<string, ForkState>>;
+    switchStates: Accessor<Map<string, SwitchState>>;
+    setSwitchStates: Setter<Map<string, SwitchState>>;
     // Where the agents are open, read fresh when a panel opens (a pane can be in another window); until
     // then, and for a list that has no way to ask, the list's own map.
     freshOpen: Accessor<Map<string, string> | null>;
@@ -89,6 +97,7 @@ interface RowPanelsState {
 
 function createRowPanelsState(props: MyAgentsListProps, data: RowPanelsState["data"]): RowPanelsState {
     const [forkStates, setForkStates] = createSignal<Map<string, ForkState>>(new Map());
+    const [switchStates, setSwitchStates] = createSignal<Map<string, SwitchState>>(new Map());
     const [freshOpen, setFreshOpen] = createSignal<Map<string, string> | null>(null);
     // The panel under a tile (AgentRowPanel): one row's at a time, and the views of one row are
     // alternatives: the actions (the chevron), a rename, a fork name or the already-open choice (a tile
@@ -107,6 +116,8 @@ function createRowPanelsState(props: MyAgentsListProps, data: RowPanelsState["da
         data,
         forkStates,
         setForkStates,
+        switchStates,
+        setSwitchStates,
         freshOpen,
         setFreshOpen,
         openMenuId,
@@ -137,11 +148,25 @@ const setForkState = (s: RowPanelsState, definitionId: string, state: ForkState)
     });
 };
 
+const NO_SWITCH_STATE: SwitchState = { busy: false, error: null };
+const switchState = (s: RowPanelsState, definitionId: string): SwitchState =>
+    s.switchStates().get(definitionId) ?? NO_SWITCH_STATE;
+const setSwitchState = (s: RowPanelsState, definitionId: string, state: SwitchState): void => {
+    s.setSwitchStates((prev) => {
+        const next = new Map(prev);
+        next.set(definitionId, state);
+        return next;
+    });
+};
+
 /** An agent with no turn running can be moved without cutting work off; a working one keeps Switch and Fork only. */
 const canOpenHere = (state: string | undefined): boolean => state === "idle" || state === "stopped";
 
 const openMap = (s: RowPanelsState): Map<string, string> =>
     s.freshOpen() ?? s.props.openDefinitions?.() ?? new Map<string, string>();
+
+const signedOut = (s: RowPanelsState, definitionId: string): boolean =>
+    s.props.runtimeOf?.(definitionId)?.state === "signed_out";
 
 const runsWithoutPane = (s: RowPanelsState, definitionId: string): boolean => {
     const runtime = s.props.runtimeOf?.(definitionId);
@@ -240,10 +265,78 @@ async function handleOpenHere(s: RowPanelsState, row: RecentSessionRow): Promise
     }
 }
 
+/** Whether the panel is still the row's plain actions view: it may be closed/hidden by a finished action only then. */
+function stillOnActionsView(s: RowPanelsState, id: string): boolean {
+    return (
+        s.openMenuId() === id &&
+        s.subView() === null &&
+        getRenameState(s, id) === null &&
+        getForkState(s, id).kind === "idle"
+    );
+}
+
 async function handleSwitchToExisting(s: RowPanelsState, row: RecentSessionRow): Promise<void> {
-    const blockId = ((await readOpenNow(s)) ?? openMap(s)).get(row.definition_id);
-    closePanels(s);
-    if (blockId) s.props.onSwitchToExisting?.(blockId);
+    const id = row.definition_id;
+    if (switchState(s, id).busy) return;
+    setSwitchState(s, id, { busy: true, error: null });
+    try {
+        const fresh = s.props.resolveOpenDefinitions ? await s.props.resolveOpenDefinitions().catch(() => null) : null;
+        const cached = openMap(s);
+        // The fresh read wins when it names the pane; otherwise a pane that just closed or parked may still be
+        // the block the list knows, and clicking Switch can reopen or report it instead of doing nothing.
+        const blockId = fresh?.get(id) ?? cached.get(id);
+        if (!blockId) {
+            setSwitchState(s, id, { busy: false, error: stillOnActionsView(s, id) ? t("myAgentsRow.switchNoPane") : null });
+            return;
+        }
+        if (fresh?.has(id)) s.setFreshOpen(fresh);
+        const outcome: SwitchToExistingResult | void = await s.props.onSwitchToExisting?.(blockId);
+        if (outcome && outcome.ok === false) {
+            setSwitchState(s, id, { busy: false, error: stillOnActionsView(s, id) ? outcome.message : null });
+            return;
+        }
+        const current = stillOnActionsView(s, id);
+        setSwitchState(s, id, { busy: false, error: null });
+        // The person may have closed this panel and opened another row's Rename/Fork while the switch ran.
+        if (current) closePanels(s);
+    } catch (e) {
+        const reason = e instanceof Error ? e.message : String(e);
+        setSwitchState(s, id, { busy: false, error: stillOnActionsView(s, id) ? t("myAgentsRow.switchFailed", { reason }) : null });
+    }
+}
+
+async function handleLogin(s: RowPanelsState, row: RecentSessionRow): Promise<void> {
+    const id = row.definition_id;
+    if (switchState(s, id).busy) return;
+    setSwitchState(s, id, { busy: true, error: null });
+    try {
+        const runtime = s.props.runtimeOf?.(id);
+        if (runtime?.state !== "signed_out") {
+            // Not the signed-out action: show its existing pane as Switch does.
+            const fresh = s.props.resolveOpenDefinitions ? await s.props.resolveOpenDefinitions().catch(() => null) : null;
+            const blockId = fresh?.get(id) ?? openMap(s).get(id) ?? runtime?.block_id;
+            if (blockId && s.props.onSwitchToExisting) {
+                if (fresh?.has(id)) s.setFreshOpen(fresh);
+                const outcome: SwitchToExistingResult | void = await s.props.onSwitchToExisting(blockId);
+                if (outcome && outcome.ok === false) {
+                    setSwitchState(s, id, { busy: false, error: stillOnActionsView(s, id) ? outcome.message : null });
+                    return;
+                }
+                const current = stillOnActionsView(s, id);
+                setSwitchState(s, id, { busy: false, error: null });
+                if (current) closePanels(s);
+                return;
+            }
+        }
+        setSwitchState(s, id, { busy: false, error: null });
+        closePanels(s);
+        // A signed-out agent opens (attaches/starts) rather than just revealing: its pane shows the sign-in panel.
+        if (s.props.onAttach) await Promise.resolve(s.props.onAttach(row));
+        else s.props.onReattach(row);
+    } catch (e) {
+        const reason = e instanceof Error ? e.message : String(e);
+        setSwitchState(s, id, { busy: false, error: t("myAgentsRow.switchFailed", { reason }) });
+    }
 }
 
 async function handleForkStart(s: RowPanelsState, row: RecentSessionRow): Promise<void> {
@@ -305,6 +398,12 @@ function closePanels(s: RowPanelsState, keepId?: string): void {
     for (const id of [...s.renameStates().keys()]) if (id !== keepId) setRenameState(s, id, null);
     for (const [id, fs] of [...s.forkStates()])
         if (id !== keepId && fs.kind !== "idle") setForkState(s, id, { kind: "idle" });
+    if (keepId == null) {
+        s.setSwitchStates((prev) => {
+            const busy = new Map([...prev].filter(([, state]) => state.busy));
+            return busy.size === prev.size ? prev : busy;
+        });
+    }
 }
 
 const closeMenu = (s: RowPanelsState, definitionId: string): void => {
@@ -666,6 +765,9 @@ export function createRowPanels(
         handleAttachNoPane: (row: RecentSessionRow): void => handleAttachNoPane(s, row),
         handleOpenNewSession: (row: RecentSessionRow): Promise<void> => handleOpenNewSession(s, row),
         handleSwitchToExisting: (row: RecentSessionRow): Promise<void> => handleSwitchToExisting(s, row),
+        switchState: (definitionId: string): SwitchState => switchState(s, definitionId),
+        signedOut: (definitionId: string): boolean => signedOut(s, definitionId),
+        handleLogin: (row: RecentSessionRow): Promise<void> => handleLogin(s, row),
         handleOpenHere: (row: RecentSessionRow): Promise<void> => handleOpenHere(s, row),
         canOpenHere: (definitionId: string): boolean => canOpenHere(s.props.runtimeOf?.(definitionId)?.state),
         handleForkStart: (row: RecentSessionRow): Promise<void> => handleForkStart(s, row),

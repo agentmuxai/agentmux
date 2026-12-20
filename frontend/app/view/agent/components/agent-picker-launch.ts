@@ -10,7 +10,6 @@ import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { revealBlock } from "@/app/util/reveal-block";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
 import { createEffect, createSignal, type Accessor } from "solid-js";
@@ -22,6 +21,8 @@ import { beginAgentOpen, finishAgentOpen } from "../open-trace";
 import { getProvider } from "../providers";
 import { copyForkHistory } from "../quick-fork";
 import type { CreatedAgent } from "./AgentCreateForm";
+import type { SwitchToExistingResult } from "./MyAgentsList";
+import { switchToExistingAgent } from "./agent-switch";
 import { createdAgentStub } from "./created-agent-stub";
 import { isContainerAgentType } from "@/util/runtime-kind";
 import { attachRunningAgent } from "./attach-target";
@@ -251,11 +252,9 @@ export function createPickerLaunch(
         }
     };
 
-    // The agent may be in another window tab, or a background tab of a
-    // multi-tab pane: revealBlock switches to it (SPEC_REVEAL_BLOCK_ONE_PATH_2026_09_27.md).
-    const handleSwitchToExisting = (blockId: string): void => {
-        void revealBlock(blockId, { source: "picker" });
-    };
+    // The agent may be in another window tab, a background tab of a multi-tab pane, or parked: see agent-switch.ts.
+    const handleSwitchToExisting = (blockId: string): Promise<SwitchToExistingResult> =>
+        switchToExistingAgent(blockId);
 
     // My Agents row menu → View History (docs/specs/SPEC_AGENT_DELETE_2026_09_16.md
     // §4.3). openOrFocusHistoryTab needs a "current pane" to push the
