@@ -32,6 +32,7 @@ const LEASE_MS: i64 = 120_000;
 const LIST_CAP: usize = 2000;
 
 /// An agent `assign_next` may start. `qualifier` and `area` are its seat; either can match the stage.
+#[derive(Debug)]
 pub(crate) struct SeatCandidate {
     pub id: String,
     pub uid: String,
@@ -55,13 +56,14 @@ enum Choose {
 }
 
 /// What one operate action answered. `undo` is set only when `assign_next` claimed a task and still has to tell the agent.
+#[derive(Debug)]
 struct Started {
     answer: Value,
     undo: Option<Undo>,
 }
 
 /// The claim `assign_next` made, so a note that does not arrive can be taken back.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Undo {
     id: String,
     agent: String,
@@ -303,7 +305,7 @@ fn refuse_limit(store: &Store, board: &Board, source: &str, now: i64) -> Result<
 fn limit_of(body: &Value) -> Result<Option<i64>, String> {
     match body.get("limit") {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::Number(n)) => n.as_i64().filter(|v| *v >= 0).ok_or_else(|| "INVALID_ARG: limit must be a non-negative integer".to_string()),
+        Some(Value::Number(n)) => n.as_i64().filter(|v| *v >= 0).ok_or_else(|| "INVALID_ARG: limit must be a non-negative integer".to_string()).map(Some),
         Some(_) => Err("INVALID_ARG: limit must be a number or null".into()),
     }
 }
@@ -311,7 +313,7 @@ fn limit_of(body: &Value) -> Result<Option<i64>, String> {
 fn age_of(body: &Value) -> Result<Option<i64>, String> {
     match body.get("age_limit_s") {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::Number(n)) => n.as_i64().filter(|v| *v >= 0).ok_or_else(|| "INVALID_ARG: age_limit_s must be a non-negative integer".to_string()),
+        Some(Value::Number(n)) => n.as_i64().filter(|v| *v >= 0).ok_or_else(|| "INVALID_ARG: age_limit_s must be a non-negative integer".to_string()).map(Some),
         Some(_) => Err("INVALID_ARG: age_limit_s must be a number or null".into()),
     }
 }
