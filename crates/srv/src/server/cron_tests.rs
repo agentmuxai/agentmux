@@ -40,6 +40,7 @@ fn state_delivering_to(block: &'static str) -> (AppState, String, String) {
     state.cron_scheduler.install_runs(ledger);
     let sched = state.cron_scheduler.clone();
     sched.install_delivery(Arc::new(move |_req, _uid| Box::pin(async move { json!({"success": true, "block_id": block}) })));
+    crate::server::job_actions::install(&state);
     (state, owner, other)
 }
 
@@ -64,6 +65,7 @@ fn state_with_seats(extra: &[(&str, &str)]) -> (AppState, String, String, tempfi
     state.cron_scheduler.install_runs(ledger);
     let sched = state.cron_scheduler.clone();
     sched.install_delivery(Arc::new(move |_req, _uid| Box::pin(async move { json!({"success": true, "block_id": "b-target"}) })));
+    crate::server::job_actions::install(&state);
     (state, owner, other, dir)
 }
 
@@ -688,7 +690,7 @@ async fn an_agent_creates_its_own_task_job_and_the_task_goes_on_the_board() {
         if let Some(run) = state.identity_store.job_run_get(&ledger_id).unwrap() {
             if run.state == "finished" {
                 let drone_run_id = run.links["drone_run_id"].as_str().expect("linked to the drone run").to_string();
-                if let Some(dr) = state.identity_store.drone_run_get(&drone_run_id).unwrap() {
+                if let Some(dr) = state.mstore.drone_run_get(&drone_run_id).unwrap() {
                     if dr.status == "done" {
                         done = Some((run, dr));
                         break;
