@@ -77,9 +77,9 @@ pub(crate) fn get_window_on_ui(state: &Arc<AppState>, label: &str) -> Option<Win
             }
         }
     }
-    // On Linux/macOS a loaded BrowserView loses its Window reference (`browser_view.window()` returns None).
-    // The Window cached at on_window_created stays valid for the window's lifetime; without this fallback
-    // focus_window found no window after page load and never called Window::activate().
+    // On Linux/macOS a loaded BrowserView can lose its Window reference (`browser_view.window()` returns None).
+    // The Window cached at on_window_created stays valid for the window's lifetime; use it when the live lookup
+    // has no window, as the other window tasks already do.
     state.windows.lock().get(label).cloned()
 }
 
