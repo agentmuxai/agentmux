@@ -68,6 +68,25 @@ fn descendants(all: &[ProcInfo], root: &ProcInfo) -> Vec<u32> {
     found
 }
 
+/// Whether a program is the browser host (`agentmux-cef`, with or without a version or an extension).
+fn is_host_name(name: &str) -> bool {
+    name.to_lowercase().starts_with("agentmux-cef")
+}
+
+/// Whether a program is a macOS browser helper (the packaged app runs its renderer, GPU and utility processes as `AgentMux Helper`).
+fn is_helper_name(name: &str) -> bool {
+    name.to_lowercase().starts_with("agentmux helper")
+}
+
+/// srv's parent and the browser host. Started by the launcher, srv and the host are siblings under it; started by the host (a dev run),
+/// the host is srv's parent. With no program named like the host, the parent stands in for it.
+fn find_host<'a>(all: &'a [ProcInfo], srv: Option<&ProcInfo>) -> (Option<&'a ProcInfo>, Option<&'a ProcInfo>) {
+    let Some(srv) = srv else { return (None, None) };
+    let parent = all.iter().find(|p| srv.is_child_of(p));
+    let host = parent.filter(|p| is_host_name(&p.name)).or_else(|| parent.and_then(|pa| all.iter().find(|p| p.pid != srv.pid && p.is_child_of(pa) && is_host_name(&p.name)))).or(parent);
+    (parent, host)
+}
+
 /// The load of the instance's processes from two reads `wall` apart: the host, srv, the browser's children by role, and the rest
 /// of what runs under the host (the agents' own programs) added together. `kind_of` reads a browser child's `--type`.
 pub(super) fn process_load(first: &[ProcInfo], second: &[ProcInfo], wall: Duration, srv_pid: u32, kind_of: &dyn Fn(u32) -> Option<String>) -> Value {
@@ -75,19 +94,29 @@ pub(super) fn process_load(first: &[ProcInfo], second: &[ProcInfo], wall: Durati
     let cpu = |p: &ProcInfo| cpu_pct(before.get(&p.pid).copied(), p, wall);
     let mut rows: Vec<Value> = Vec::new();
     let srv = second.iter().find(|p| p.pid == srv_pid);
-    let host = srv.and_then(|s| second.iter().find(|p| s.is_child_of(p)));
+    let (parent, host) = find_host(second, srv);
     if let Some(h) = host {
         rows.push(row("host", h, cpu(h)));
     }
     if let Some(s) = srv {
         rows.push(row("srv", s, cpu(s)));
     }
-    let under_host: Vec<u32> = host.map(|h| descendants(second, h)).unwrap_or_default();
+    // The launcher that started them both is named when it is not the host itself.
+    if let Some(l) = parent.filter(|l| host.is_some_and(|h| h.pid != l.pid)) {
+        rows.push(row("launcher", l, cpu(l)));
+    }
+    // What runs under the host and under srv (its programs and the agents'), each once.
+    let mut under_host: Vec<u32> = host.map(|h| descendants(second, h)).unwrap_or_default();
+    for pid in srv.map(|s| descendants(second, s)).unwrap_or_default() {
+        if !under_host.contains(&pid) {
+            under_host.push(pid);
+        }
+    }
     let by_pid: HashMap<u32, &ProcInfo> = second.iter().map(|p| (p.pid, p)).collect();
     let (mut other_count, mut other_cpu, mut other_private) = (0u64, 0.0f64, 0u64);
-    for pid in under_host.into_iter().filter(|pid| *pid != srv_pid) {
+    for pid in under_host.into_iter().filter(|pid| *pid != srv_pid && Some(*pid) != host.map(|h| h.pid)) {
         let Some(p) = by_pid.get(&pid).copied() else { continue };
-        let is_cef = host.is_some_and(|h| h.name == p.name);
+        let is_cef = host.is_some_and(|h| h.name == p.name) || is_helper_name(&p.name);
         match is_cef.then(|| kind_of(pid)).flatten() {
             Some(kind) => {
                 let role = if CEF_ROLES.contains(&kind.as_str()) { kind } else { "cef-other".to_string() };
@@ -152,6 +181,35 @@ mod tests {
         assert_eq!(out["other_children"]["count"], 2);
         let text = out.to_string();
         assert!(!text.contains("secret-tool-name") && !text.contains("other-app") && !text.contains("unrelated"), "{text}");
+    }
+
+    #[test]
+    fn started_by_the_launcher_the_host_is_srvs_sibling_and_macos_helpers_are_the_browsers() {
+        let table = |extra: u64| {
+            vec![
+                proc(5, Some(1), "agentmux", 10 + extra, 20),
+                proc(10, Some(5), "agentmux-cef", 1000 + extra, 200),
+                proc(11, Some(5), "agentmux-srv", 500 + extra, 100),
+                proc(12, Some(10), "agentmux-cef", 900 + extra, 300),
+                proc(13, Some(10), "AgentMux Helper (GPU)", 100, 80),
+                proc(14, Some(11), "secret-tool-name", 50, 40),
+                proc(99, Some(1), "other-app", 7, 1),
+            ]
+        };
+        let kinds = |pid: u32| match pid {
+            12 => Some("renderer".to_string()),
+            13 => Some("gpu-process".to_string()),
+            _ => None,
+        };
+        let out = process_load(&table(0), &table(150), Duration::from_millis(300), 11, &kinds);
+        let rows = out["processes"].as_array().unwrap();
+        let roles: Vec<(&str, u64)> = rows.iter().map(|r| (r["role"].as_str().unwrap(), r["pid"].as_u64().unwrap())).collect();
+        assert_eq!(roles, [("host", 10), ("srv", 11), ("launcher", 5), ("renderer", 12), ("gpu-process", 13)]);
+        assert_eq!(rows[0]["cpu_pct"], 50.0, "the host, not the launcher, is read as the host");
+        // srv's own child is the one other program; the launcher is not counted twice and a process outside is left out.
+        assert_eq!(out["other_children"]["count"], 1);
+        let text = out.to_string();
+        assert!(!text.contains("secret-tool-name") && !text.contains("other-app"), "{text}");
     }
 
     #[test]
