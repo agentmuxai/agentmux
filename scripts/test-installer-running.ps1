@@ -16,7 +16,8 @@
     3. a stand-in for the server (agentmux-srv-...), which holds none of the shared files, does not stop setup;
     4. a program with a host's name that runs from another folder does not stop setup.
   It starts only its own stand-ins, ends them by their process ids, touches nothing but its own temp folder and one HKCU
-  uninstall key it removes again.
+  uninstall key it removes again. Its [Registry] section is dropped from the test copy, so a developer machine's real
+  agentmux:// handler under HKCU\Software\Classes\agentmux is neither replaced nor removed.
 
   Needs Inno Setup 6 (ISCC.exe). Run: pwsh scripts/test-installer-running.ps1
 #>
@@ -49,6 +50,40 @@ function Check([bool]$ok, [string]$what) {
   if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what"; $script:failures.Add($what) }
 }
 
+# The generated installer's copy of agentmux.iss would register agentmux:// under HKCU\Software\Classes\agentmux like a
+# real install, replacing an existing handler and deleting it when its uninstaller runs (uninsdeletekey). Drop the
+# whole [Registry] section from the test copy; fail loudly if the template's section changes so it cannot write it.
+function Remove-ProtocolRegistration([string]$iss) {
+  $out = [regex]::Replace($iss, '(?ms)^\[Registry\]\r?\n.*?(?=^\[)', '')
+  if ($out -eq $iss -or $out -match 'Software\\Classes\\agentmux') {
+    throw 'agentmux.iss: could not remove its [Registry] section (the test installer must not write HKCU\Software\Classes\agentmux)'
+  }
+  $out
+}
+
+function Add-ProtocolHandlerDump($key, [string]$path, $dump) {
+  $null = $dump.AppendLine("[$path]")
+  foreach ($name in $key.GetValueNames() | Sort-Object) {
+    $kind = $key.GetValueKind($name)
+    $value = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $null = $dump.AppendLine("$name ($kind) = $value")
+  }
+  foreach ($sub in $key.GetSubKeyNames() | Sort-Object) {
+    $child = $key.OpenSubKey($sub)
+    try { Add-ProtocolHandlerDump $child "$path\$sub" $dump } finally { $child.Dispose() }
+  }
+}
+
+# The real agentmux:// handler under HKCU\Software\Classes\agentmux, as text: the run must leave it exactly as it was
+# (absent stays absent; an existing one is not replaced or removed by cleanup).
+function Get-ProtocolHandler {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\agentmux')
+  if (-not $key) { return '<absent>' }
+  $dump = New-Object System.Text.StringBuilder
+  try { Add-ProtocolHandlerDump $key 'Software\Classes\agentmux' $dump } finally { $key.Dispose() }
+  $dump.ToString()
+}
+
 # A stand-in for the unpacked portable folder: just the files the installer names.
 $src = Join-Path $work 'portable'
 New-Item -ItemType Directory -Force -Path (Join-Path $src 'runtime\frontend') | Out-Null
@@ -59,7 +94,7 @@ foreach ($n in 'libcef.dll', "agentmux-$version.exe", "agentmux-srv-$version-win
 Set-Content -Path (Join-Path $src 'runtime\frontend\index.html') -Value 'new'
 
 function Build-Installer {
-  $text = (Get-Content -Raw $issPath).Replace('8654EA96-8EAA-4845-ADE9-352ADA712BC0', $appId)
+  $text = Remove-ProtocolRegistration ((Get-Content -Raw $issPath).Replace('8654EA96-8EAA-4845-ADE9-352ADA712BC0', $appId))
   $copy = Join-Path $winDir 'agentmux-running-test.iss'
   $copies.Add($copy)
   Set-Content -Path $copy -Value $text -NoNewline
@@ -99,6 +134,8 @@ function Run-Setup([string]$setup, [string]$dir, [string]$label) {
   $p = Start-Process -FilePath $setup -ArgumentList @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=$dir", "/LOG=$log") -Wait -PassThru
   [pscustomobject]@{ Code = $p.ExitCode; Log = $(if (Test-Path $log) { Get-Content -Raw $log } else { '' }); Seconds = $watch.Elapsed.TotalSeconds }
 }
+
+$handlerBefore = Get-ProtocolHandler
 
 try {
   Write-Host "work folder: $work"
@@ -155,6 +192,7 @@ finally {
   foreach ($c in $copies) { Remove-Item -Force -ErrorAction SilentlyContinue $c }
   Start-Sleep -Seconds 2
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $work
+  Check ((Get-ProtocolHandler) -eq $handlerBefore) 'HKCU\Software\Classes\agentmux is unchanged after the run'
 }
 
 if ($failures.Count -gt 0) {
