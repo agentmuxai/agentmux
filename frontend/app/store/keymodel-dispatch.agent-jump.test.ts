@@ -27,10 +27,14 @@ vi.mock("@/layout/index", () => ({
 }));
 vi.mock("@/app/store/block-component-registry", () => ({
     getBlockComponentModel: (id: string) => (state.viewType && id === "b1" ? { viewModel: { viewType: state.viewType } } : null),
+    getFocusedBlockId: () => "b1",
 }));
-vi.mock("@/app/store/command-registry", () => ({ commandRegistry: { run: vi.fn(() => false) } }));
+vi.mock("@/app/store/command-registry", () => ({
+    commandRegistry: { run: vi.fn(() => false), register: vi.fn(() => () => {}) },
+}));
 
 import { appHandleKeyDown, keyCommands } from "./keymodel-dispatch";
+import { registerMessageJumpCommands } from "@/app/view/agent/message-jump-commands";
 import { adaptFromReactOrNativeKeyEvent, setKeyUtilPlatform } from "@/util/keyutil";
 import { setPlatform } from "@/util/platformutil";
 
@@ -135,6 +139,18 @@ describe("agent person-message shortcuts in the dispatcher", () => {
         ac.remove();
         press("ArrowUp", { isComposing: true });
         expect(prev).toHaveBeenCalledTimes(2);
+    });
+
+    it("consumes the keys in an agent pane with no person message instead of page-scrolling", () => {
+        keyCommands.clear();
+        const off = registerMessageJumpCommands();
+        try {
+            state.viewType = "agent";
+            expect(press("ArrowUp")).toBe(true);
+            expect(press("ArrowDown")).toBe(true);
+        } finally {
+            off();
+        }
     });
 
     it("leave a terminal's Alt+Up/Down to the shell", () => {

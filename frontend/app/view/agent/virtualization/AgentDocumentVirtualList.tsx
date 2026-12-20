@@ -901,7 +901,9 @@ function createHandleScrollNow(props: AgentDocumentVirtualListProps, s: ListStat
         // (detach, re-attach, paging).
         if (!s.follow) return;
         const wasFollowing = s.follow.following();
+        if (!wasFollowing) s.oneWayFlow.noteDetachedScroll(geo);
         s.follow.scrolled(geo, hadUserInput);
+        if (!s.follow.following()) s.oneWayFlow.noteDetachedScroll(geo);
         // Re-baseline the rows. Not after a re-attach: its pin did it.
         if (hadUserInput && (wasFollowing || !s.follow.following())) {
             s.oneWayFlow.userScrolled(geo);

@@ -9,9 +9,22 @@
 import { t } from "@/app/i18n/i18n";
 import { getFocusedBlockId } from "@/app/store/block-component-registry";
 import { commandRegistry } from "@/app/store/command-registry";
+import { keyCommands, type KeyHandler } from "@/app/store/keymodel-dispatch";
 import { messageJumpControlsFor } from "./message-jump-bridge";
 
 const canJump = (): boolean => messageJumpControlsFor(getFocusedBlockId())?.canJump() ?? false;
+
+/** A key handler that consumes the press whether or not there is a target, so Alt+Up/Down never falls through to page scroll. */
+function bindKey(id: string, run: () => void): () => void {
+    const handler: KeyHandler = () => {
+        run();
+        return true;
+    };
+    keyCommands.set(id, handler);
+    return () => {
+        if (keyCommands.get(id) === handler) keyCommands.delete(id);
+    };
+}
 
 export function registerMessageJumpCommands(): () => void {
     const offs = [
@@ -37,6 +50,8 @@ export function registerMessageJumpCommands(): () => void {
             when: canJump,
             execute: () => messageJumpControlsFor(getFocusedBlockId())?.next(),
         }),
+        bindKey("agent:message:previous", () => messageJumpControlsFor(getFocusedBlockId())?.previous()),
+        bindKey("agent:message:next", () => messageJumpControlsFor(getFocusedBlockId())?.next()),
     ];
     return () => offs.forEach((off) => off());
 }

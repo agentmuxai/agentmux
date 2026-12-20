@@ -71,26 +71,28 @@
     .agent-transcript-actions {
         position: absolute;
         bottom: var(--space-3);
-        left: 50%;
+        // Centred over the conversation, excluding the scrollbar gutter on the right.
+        left: calc((100% - var(--agent-document-scrollbar-width, 14px)) / 2);
         transform: translateX(-50%);
         z-index: var(--z-over-content);
         display: flex;
         align-items: center;
         justify-content: center;
         gap: var(--space-2);
-        max-width: calc(100% - 2 * var(--space-3));
+        max-width: calc(100% - var(--agent-document-scrollbar-width, 14px) - 2 * var(--space-3));
         pointer-events: none;
     }
 
     .agent-transcript-actions > * {
         pointer-events: auto;
+        min-width: 0;
     }
 
     @container agent-pane (max-width: 280px) {
         .agent-transcript-actions {
             bottom: var(--space-2);
             gap: var(--space-1);
-            max-width: calc(100% - 2 * var(--space-2));
+            max-width: calc(100% - var(--agent-document-scrollbar-width, 14px) - 2 * var(--space-2));
         }
     }
 
@@ -102,11 +104,23 @@
     .agent-new-activity-pill {
         --ui-bg-hover: color-mix(in srgb, var(--ui-tone) var(--ui-tint-hover), var(--elevated-bg-color));
         background: var(--elevated-bg-color);
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        overflow: hidden;
+    }
+
+    .agent-new-activity-pill-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .agent-jump-last-message {
         --ui-bg-hover: color-mix(in srgb, var(--ui-tone) var(--ui-tint-hover), var(--elevated-bg-color));
         background: var(--elevated-bg-color);
+        flex: 0 0 auto;
     }
 
     // A `.agent-view--working-row-visible` rule used to live here, zeroing

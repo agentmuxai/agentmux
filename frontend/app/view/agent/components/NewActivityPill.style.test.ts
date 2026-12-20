@@ -53,10 +53,23 @@ describe("the New activity pill's fill", () => {
         const cluster = rule(css, ".agent-transcript-actions");
         expect(cluster).toMatch(/position: absolute;/);
         expect(cluster).toMatch(/bottom: var\(--space-3\);/);
-        expect(cluster).toMatch(/left: 50%;/);
+        expect(cluster).toMatch(/left: calc\(\(100% - var\(--agent-document-scrollbar-width, 14px\)\) \/ 2\);/);
+        expect(cluster).toMatch(/max-width: calc\(100% - var\(--agent-document-scrollbar-width, 14px\) - 2 \* var\(--space-3\)\);/);
         expect(cluster).toMatch(/display: flex;/);
         expect(cluster).toMatch(/pointer-events: none;/);
-        expect(css).toMatch(/\.agent-transcript-actions > \* \{\s*pointer-events: auto;/);
+        expect(css).toMatch(/\.agent-transcript-actions > \* \{\s*pointer-events: auto;\s*min-width: 0;/);
+        expect(jump).toMatch(/flex: 0 0 auto;/);
         expect(css).toMatch(/@container agent-pane \(max-width: 280px\) \{\s*\.agent-transcript-actions \{/);
+    });
+
+    it("keeps the jump button reachable and the pill inside the conversation at narrow widths", () => {
+        const pill = rule(css, ".agent-new-activity-pill");
+        expect(pill).toMatch(/flex: 0 1 auto;/);
+        expect(pill).toMatch(/min-width: 0;/);
+        expect(pill).toMatch(/overflow: hidden;/);
+        const label = rule(css, ".agent-new-activity-pill-label");
+        expect(label).toMatch(/overflow: hidden;/);
+        expect(label).toMatch(/text-overflow: ellipsis;/);
+        expect(css).toMatch(/@container agent-pane \(max-width: 280px\) \{\s*\.agent-transcript-actions \{[^}]*max-width: calc\(100% - var\(--agent-document-scrollbar-width, 14px\) - 2 \* var\(--space-2\)\);/);
     });
 });
