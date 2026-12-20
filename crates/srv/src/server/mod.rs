@@ -165,6 +165,7 @@ pub(crate) mod turn_gate_tasks;
 mod cli_version;
 mod ws_resync;
 mod drone_agent;
+mod factory_agent;
 mod drone_run_on;
 pub(crate) mod drone_approval_handlers;
 pub(crate) mod drone_access_handlers;

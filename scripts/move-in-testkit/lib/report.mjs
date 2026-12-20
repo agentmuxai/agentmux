@@ -159,6 +159,7 @@ export function buildRunReport(input = {}) {
         },
         timeCapMinutes: input.timeCapMinutes ?? 30,
         suiteWallClockCapMinutes: input.suiteWallClockCapMinutes ?? 30,
+        memoryCapUsd: input.memoryCapUsd ?? 2,
         outcome: input.outcome ?? "interrupted",
         verdict: input.verdict ?? "inconclusive",
         timings: { ...timings, durations: computeDurations(timings) },
@@ -232,6 +233,9 @@ export function renderRunReport(report) {
         }`
     );
     lines.push(`- **Outcome:** ${report.outcome} · **Verdict:** ${report.verdict}`);
+    lines.push(
+        `- **Caps:** run ${report.timeCapMinutes ?? 30} min · suite ${report.suiteWallClockCapMinutes ?? 30} min · memory spend $${report.memoryCapUsd ?? 2}`
+    );
     if (report.startedAt) lines.push(`- **Started:** ${report.startedAt} · **Ended:** ${report.endedAt}`);
     lines.push("");
     lines.push("## Scorecard");

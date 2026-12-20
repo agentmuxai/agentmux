@@ -1183,13 +1183,15 @@ impl Store {
     /// holds it (same attempt, fresh lease).
     pub fn work_send_back(&self, work_id: &str, now_ms: i64, lease_ms: i64) -> Result<Option<Moved>, StoreError> {
         let expires = now_ms + lease_ms;
-        self.work_move(work_id, &[work_state::REVIEW], work_state::CLAIMED, "claim_expires = ?5", &[&expires], now_ms)
+        let moved = self.work_move(work_id, &[work_state::REVIEW], work_state::CLAIMED, "claim_expires = ?5", &[&expires], now_ms)?;
+        self.factory_gates_undone_by_send_back(work_id, moved.is_some(), now_ms);
+        Ok(moved)
     }
 
     /// The operator sends a handed-in task back when its holder is gone: it
     /// waits again, for that agent.
     pub fn work_send_back_waiting(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
-        self.work_move(
+        let moved = self.work_move(
             work_id,
             &[work_state::REVIEW, work_state::BLOCKED],
             work_state::OPEN,
@@ -1197,7 +1199,9 @@ impl Store {
              claim_expires = NULL, max_attempts = MAX(max_attempts, attempts + 1)",
             &[],
             now_ms,
-        )
+        )?;
+        self.factory_gates_undone_by_send_back(work_id, moved.is_some(), now_ms);
+        Ok(moved)
     }
 
     /// Whether one of the tasks numbered `nums` is waiting on `agent`: open,

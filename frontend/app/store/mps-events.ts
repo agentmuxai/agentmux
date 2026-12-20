@@ -226,6 +226,10 @@ export const WpsEvent = {
     DronesChanged: "drones:changed",
     NamedAgentsChanged: "namedagents:changed",
     WorkQueueChanged: "workqueue:changed",
+    /** A factory gate's mark changed (the Factory pane recounts). */
+    FactoryGate: "factory:gate",
+    /** A factory stage crossed its limit or came back under it. */
+    FactoryLimit: "factory:limit",
     // Typed in srv; nothing subscribes to these yet.
     ProcessBrokerStatusChanged: "processbroker:status-changed",
     IdentityNoDirectLinks: "identity:no-direct-links",
