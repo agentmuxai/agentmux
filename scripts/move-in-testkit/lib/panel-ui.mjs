@@ -70,32 +70,37 @@ export class PanelUi {
     async setStoreChecked(id, checked) {
         const sel = T(`move-in-store-${id}`);
         if (!(await this.driver.exists(sel))) return false;
-        const current = await this.driver.evaluate(`Boolean(document.querySelector(${JSON.stringify(sel)})?.checked)`);
+        const current = await this.driver.call("(sel) => Boolean(document.querySelector(sel)?.checked)", [sel]);
         if (current === checked) return true;
         await this.driver.click(sel);
-        await this.driver.waitUntil(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); return el && Boolean(el.checked) === ${checked}; })()`, {
-            timeoutMs: 8000,
-        });
+        await this.driver.waitForCall(
+            "(sel, checked) => { const el = document.querySelector(sel); return Boolean(el) && Boolean(el.checked) === checked; }",
+            [sel, Boolean(checked)],
+            { timeoutMs: 8000, label: sel }
+        );
         return true;
     }
 
     async addFolder(folderPath) {
         await this.driver.type(T("move-in-folder-input"), folderPath, { clear: true });
         await this.driver.click(T("move-in-folder-add"));
-        await this.driver.waitUntil(
-            `(() => { const list = document.querySelector(".move-in-folders"); return list && (list.innerText || "").includes(${JSON.stringify(folderPath)}); })()`,
-            { timeoutMs: 8000 }
+        await this.driver.waitForCall(
+            "(folder) => { const list = document.querySelector('.move-in-folders'); return Boolean(list) && (list.innerText || '').includes(folder); }",
+            [folderPath],
+            { timeoutMs: 8000, label: "added folder" }
         );
     }
 
     async setModel(enabled) {
         const sel = T("move-in-model-toggle");
-        const current = await this.driver.evaluate(`Boolean(document.querySelector(${JSON.stringify(sel)})?.checked)`);
+        const current = await this.driver.call("(sel) => Boolean(document.querySelector(sel)?.checked)", [sel]);
         if (current === enabled) return;
         await this.driver.click(sel);
-        await this.driver.waitUntil(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); return el && Boolean(el.checked) === ${enabled}; })()`, {
-            timeoutMs: 8000,
-        });
+        await this.driver.waitForCall(
+            "(sel, checked) => { const el = document.querySelector(sel); return Boolean(el) && Boolean(el.checked) === checked; }",
+            [sel, Boolean(enabled)],
+            { timeoutMs: 8000, label: sel }
+        );
     }
 
     async runDryRun() {
@@ -150,9 +155,10 @@ export class PanelUi {
         const row = `[data-testid="move-in-domain-row"][data-domain-id="${cssAttr(id)}"]`;
         const input = `${row} [data-testid="move-in-domain-name"]`;
         await this.driver.type(input, name, { clear: true, enter: true, platform: this.platform });
-        await this.driver.waitUntil(
-            `(() => { const el = document.querySelector(${JSON.stringify(row)}); return el && el.getAttribute("data-domain-name") === ${JSON.stringify(name)}; })()`,
-            { timeoutMs: 15000 }
+        await this.driver.waitForCall(
+            "(row, name) => { const el = document.querySelector(row); return Boolean(el) && el.getAttribute('data-domain-name') === name; }",
+            [row, name],
+            { timeoutMs: 15000, label: "domain rename" }
         );
     }
 
@@ -160,11 +166,12 @@ export class PanelUi {
         const row = `[data-testid="move-in-domain-row"][data-domain-id="${cssAttr(id)}"]`;
         const box = `${row} [data-testid="move-in-domain-private-toggle"]`;
         if (!(await this.driver.exists(box))) throw new Error(`no private checkbox for domain ${id}`);
-        const current = await this.driver.evaluate(`Boolean(document.querySelector(${JSON.stringify(box)})?.checked)`);
+        const current = await this.driver.call("(sel) => Boolean(document.querySelector(sel)?.checked)", [box]);
         if (current !== value) await this.driver.click(box);
-        await this.driver.waitUntil(
-            `(() => { const el = document.querySelector(${JSON.stringify(row)}); return el && el.getAttribute("data-domain-private") === "${value ? "true" : "false"}"; })()`,
-            { timeoutMs: 15000 }
+        await this.driver.waitForCall(
+            "(row, value) => { const el = document.querySelector(row); return Boolean(el) && el.getAttribute('data-domain-private') === String(Boolean(value)); }",
+            [row, Boolean(value)],
+            { timeoutMs: 15000, label: "domain private" }
         );
     }
 
@@ -172,12 +179,13 @@ export class PanelUi {
         const row = `[data-testid="move-in-domain-row"][data-domain-id="${cssAttr(id)}"]`;
         const box = `${row} [data-testid="move-in-domain-include"]`;
         if (!(await this.driver.exists(box))) throw new Error(`no include checkbox for domain ${id}`);
-        const currentChecked = await this.driver.evaluate(`Boolean(document.querySelector(${JSON.stringify(box)})?.checked)`);
+        const currentChecked = await this.driver.call("(sel) => Boolean(document.querySelector(sel)?.checked)", [box]);
         const desiredChecked = !skipped;
         if (currentChecked !== desiredChecked) await this.driver.click(box);
-        await this.driver.waitUntil(
-            `(() => { const el = document.querySelector(${JSON.stringify(row)}); return el && el.getAttribute("data-domain-skipped") === "${skipped ? "true" : "false"}"; })()`,
-            { timeoutMs: 15000 }
+        await this.driver.waitForCall(
+            "(row, skipped) => { const el = document.querySelector(row); return Boolean(el) && el.getAttribute('data-domain-skipped') === String(Boolean(skipped)); }",
+            [row, Boolean(skipped)],
+            { timeoutMs: 15000, label: "domain skipped" }
         );
     }
 
@@ -201,11 +209,12 @@ export class PanelUi {
     async setTeamInclude(id, included) {
         const row = `[data-testid="move-in-team-row"][data-proposed-id="${cssAttr(id)}"]`;
         const box = `${row} [data-testid="move-in-team-include"]`;
-        const current = await this.driver.evaluate(`Boolean(document.querySelector(${JSON.stringify(box)})?.checked)`);
+        const current = await this.driver.call("(sel) => Boolean(document.querySelector(sel)?.checked)", [box]);
         if (current !== included) await this.driver.click(box);
-        await this.driver.waitUntil(
-            `(() => { const el = document.querySelector(${JSON.stringify(row)}); return el && el.getAttribute("data-agent-included") === "${included ? "true" : "false"}"; })()`,
-            { timeoutMs: 15000 }
+        await this.driver.waitForCall(
+            "(row, included) => { const el = document.querySelector(row); return Boolean(el) && el.getAttribute('data-agent-included') === String(Boolean(included)); }",
+            [row, Boolean(included)],
+            { timeoutMs: 15000, label: "team include" }
         );
     }
 
@@ -213,9 +222,10 @@ export class PanelUi {
         const row = `[data-testid="move-in-team-row"][data-proposed-id="${cssAttr(id)}"]`;
         const input = `${row} [data-testid="move-in-team-name"]`;
         await this.driver.type(input, name, { clear: true, enter: true, platform: this.platform });
-        await this.driver.waitUntil(
-            `(() => { const el = document.querySelector(${JSON.stringify(row)}); return el && el.getAttribute("data-agent-name") === ${JSON.stringify(name)}; })()`,
-            { timeoutMs: 15000 }
+        await this.driver.waitForCall(
+            "(row, name) => { const el = document.querySelector(row); return Boolean(el) && el.getAttribute('data-agent-name') === name; }",
+            [row, name],
+            { timeoutMs: 15000, label: "agent rename" }
         );
     }
 
@@ -365,21 +375,24 @@ export class PanelUi {
 
     /** A second undo through the same route the panel posts to, with the window's own auth headers. */
     async secondUndo(planId) {
-        const result = await this.driver.evaluate(`(async () => {
-            const headers = { "Content-Type": "application/json" };
-            const api = window.api || {};
-            const key = api.getAuthKey && api.getAuthKey();
-            const session = api.getSessionToken && api.getSessionToken();
-            if (key) headers["X-AuthKey"] = key;
-            if (session) headers["X-AM-Session"] = session;
-            const res = await fetch("/api/v1/move-in/undo", {
-                method: "POST",
-                headers,
-                body: JSON.stringify({ planId: ${JSON.stringify(planId)}, keepAgents: false, keepRecord: false }),
-            });
-            const json = await res.json().catch(() => null);
-            return { status: res.status, ok: Boolean(res.ok && json && json.ok), body: json };
-        })()`);
+        const result = await this.driver.call(
+            `async (planId) => {
+                const headers = { "Content-Type": "application/json" };
+                const api = window.api || {};
+                const key = api.getAuthKey && api.getAuthKey();
+                const session = api.getSessionToken && api.getSessionToken();
+                if (key) headers["X-AuthKey"] = key;
+                if (session) headers["X-AM-Session"] = session;
+                const res = await fetch("/api/v1/move-in/undo", {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({ planId, keepAgents: false, keepRecord: false }),
+                });
+                const json = await res.json().catch(() => null);
+                return { status: res.status, ok: Boolean(res.ok && json && json.ok), body: json };
+            }`,
+            [planId]
+        );
         return result;
     }
 

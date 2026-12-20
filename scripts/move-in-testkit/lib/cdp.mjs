@@ -116,20 +116,48 @@ export class CdpClient {
         return result.result?.value;
     }
 
+    /**
+     * Call a fixed page function with arguments passed over CDP as values (never interpolated into code).
+     * CodeQL code-injection safety and avoids quoting mistakes for selectors containing quotes or backslashes.
+     */
+    async call(fnDeclaration, args = [], { awaitPromise = true } = {}) {
+        const self = await this.send("Runtime.evaluate", { expression: "globalThis", returnByValue: false });
+        const objectId = self.result?.objectId;
+        if (!objectId) throw new Error("page evaluation failed: no global object context");
+        const result = await this.send("Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: String(fnDeclaration),
+            arguments: args.map((value) => ({ value })),
+            awaitPromise,
+            returnByValue: true,
+            userGesture: true,
+        });
+        if (result.exceptionDetails) {
+            const text = result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "evaluation failed";
+            throw new Error(`page evaluation failed: ${text}`);
+        }
+        return result.result?.value;
+    }
+
+    async waitForCall(fnDeclaration, args = [], { timeoutMs = 20000, pollMs = 120, label = "condition" } = {}) {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+            if (await this.call(fnDeclaration, args)) return true;
+            await sleep(pollMs);
+        }
+        throw new Error(`timed out after ${timeoutMs} ms waiting for ${label}`);
+    }
+
     async exists(selector) {
-        return Boolean(await this.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+        return Boolean(await this.call("(selector) => Boolean(document.querySelector(selector))", [selector]));
     }
 
     async waitForSelector(selector, { timeoutMs = 20000, pollMs = 120, visible = false } = {}) {
-        const deadline = Date.now() + timeoutMs;
-        const expr = `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; ${
-            visible ? "const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0;" : "return true;"
-        } })()`;
-        while (Date.now() < deadline) {
-            if (await this.evaluate(expr)) return true;
-            await sleep(pollMs);
-        }
-        throw new Error(`timed out after ${timeoutMs} ms waiting for ${selector}`);
+        const fn = visible
+            ? "(selector) => { const el = document.querySelector(selector); if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }"
+            : "(selector) => Boolean(document.querySelector(selector))";
+        await this.waitForCall(fn, [selector], { timeoutMs, pollMs, label: selector });
+        return true;
     }
 
     async waitForGone(selector, { timeoutMs = 20000, pollMs = 120 } = {}) {
@@ -152,21 +180,25 @@ export class CdpClient {
     }
 
     async readText(selector) {
-        return this.evaluate(
-            `(() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? (el.innerText ?? el.textContent ?? "").trim() : null; })()`
+        return this.call(
+            "(selector) => { const el = document.querySelector(selector); return el ? (el.innerText ?? el.textContent ?? '').trim() : null; }",
+            [selector]
         );
     }
 
     /** Real mouse click at the element's rendered center. */
     async click(selector) {
-        const rect = await this.evaluate(`(() => {
-            const el = document.querySelector(${JSON.stringify(selector)});
-            if (!el) return null;
-            el.scrollIntoView({ block: "center", inline: "center" });
-            const r = el.getBoundingClientRect();
-            if (r.width === 0 && r.height === 0) return { empty: true };
-            return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
-        })()`);
+        const rect = await this.call(
+            `(selector) => {
+                const el = document.querySelector(selector);
+                if (!el) return null;
+                el.scrollIntoView({ block: "center", inline: "center" });
+                const r = el.getBoundingClientRect();
+                if (r.width === 0 && r.height === 0) return { empty: true };
+                return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+            }`,
+            [selector]
+        );
         if (!rect) throw new Error(`click target not found: ${selector}`);
         if (rect.empty) throw new Error(`click target is not rendered: ${selector}`);
         const x = Math.round(rect.x);
@@ -213,30 +245,36 @@ export class CdpClient {
      * Ctrl+A (contenteditable), inserts the text, optionally presses Enter.
      */
     async type(selector, text, { clear = true, enter = false, platform = process.platform } = {}) {
-        const focused = await this.evaluate(`(() => {
-            const el = document.querySelector(${JSON.stringify(selector)});
-            if (!el) return "missing";
-            el.scrollIntoView({ block: "center", inline: "center" });
-            el.focus();
-            if (typeof el.select === "function" && ("value" in el)) el.select();
-            else if (el.isContentEditable) {
-                const range = document.createRange();
-                range.selectNodeContents(el);
-                const sel = window.getSelection();
-                sel.removeAllRanges();
-                sel.addRange(range);
-            }
-            return "focused";
-        })()`);
+        const focused = await this.call(
+            `(selector) => {
+                const el = document.querySelector(selector);
+                if (!el) return "missing";
+                el.scrollIntoView({ block: "center", inline: "center" });
+                el.focus();
+                if (typeof el.select === "function" && ("value" in el)) el.select();
+                else if (el.isContentEditable) {
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    const sel = window.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                }
+                return "focused";
+            }`,
+            [selector]
+        );
         if (focused === "missing") throw new Error(`type target not found: ${selector}`);
         if (clear && focused === "focused") {
-            const selection = await this.evaluate(`(() => {
-                const el = document.querySelector(${JSON.stringify(selector)});
-                if (!el) return { isText: false, selected: false };
-                const isText = typeof el.value === "string";
-                const selected = isText ? el.selectionStart === 0 && el.selectionEnd === el.value.length : true;
-                return { isText, selected };
-            })()`);
+            const selection = await this.call(
+                `(selector) => {
+                    const el = document.querySelector(selector);
+                    if (!el) return { isText: false, selected: false };
+                    const isText = typeof el.value === "string";
+                    const selected = isText ? el.selectionStart === 0 && el.selectionEnd === el.value.length : true;
+                    return { isText, selected };
+                }`,
+                [selector]
+            );
             if (!selection.isText || !selection.selected) {
                 const isMac = platform === "darwin" || platform === "macos";
                 await this.keyCombo(isMac ? "meta+a" : "ctrl+a");
