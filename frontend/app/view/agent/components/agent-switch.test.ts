@@ -60,6 +60,15 @@ describe("switch to existing agent", () => {
         });
     });
 
+    it("reports a parked agent reopened in another window that could not be brought to the front", async () => {
+        h.loadObject.mockResolvedValue({ meta: { "agent:parked": true, agentId: "def-1", agentName: "Maks" } });
+        h.openAgentInActiveTab.mockResolvedValue("its window could not be brought to the front");
+        await expect(switchToExistingAgent("blk-parked")).resolves.toEqual({
+            ok: false,
+            message: "Couldn't switch to its pane: its window could not be brought to the front.",
+        });
+    });
+
     it("says why when the pane is no longer there, instead of doing nothing", async () => {
         h.loadObject.mockResolvedValue(null);
         h.revealBlock.mockResolvedValue({ ok: false, reason: "not-found" });
