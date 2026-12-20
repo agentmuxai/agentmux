@@ -158,8 +158,8 @@
     "defwidget@factory": {
         "singleton": true,
         "display:order": 26,
-        "display:pinned": false,
-        "icon": "industry",
+        "display:pinned": true,
+        "icon": "custom@factory",
         "label": "Factory",
         "description": "Your board's stages as one graph, with the count in each and the gates between them",
         "blockdef": {
