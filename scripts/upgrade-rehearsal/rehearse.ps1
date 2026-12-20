@@ -228,8 +228,8 @@ try {
 
   # 3. Rollback: the candidate's server program is replaced in the staged copy only (a staged folder is used as it is), by a program
   #    that does not come up, so the helper puts the previous version back. (A Windows program cannot be made to ignore the server's
-  #    arguments and wait, as a shell script can, so this one ends at once; the helper rolls back on a candidate that exits before it
-  #    answers as it does on one that never answers.)
+  #    arguments and wait, as a shell script can, so this one ends at once; the helper still gives the candidate its whole grace period
+  #    of about five minutes before it rolls back, as on Linux.)
   Write-Host '-- case 3: a candidate whose server does not come up is rolled back'
   if (Install-Previous) {
     $un = Join-Path $W 'hang'
