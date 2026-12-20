@@ -233,7 +233,6 @@ mod tests {
     use super::*;
     use crate::helper::args::{HelperArgs, DEFAULT_CHANNEL};
     use crate::helper::auth::{Health, UpdateDownload, UpdateStatus};
-    use crate::helper::menu::RESTART_UPDATE;
     use crate::MenuEntry;
     use std::path::PathBuf;
     use std::sync::Mutex;
