@@ -158,9 +158,9 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         store.apply_identity_schema_for_tests().unwrap();
         entry(&store, "note", "Dream key", &["route:openrouter"], "text", "not-a-key-value");
-        let why = for_named(&store, "dream key", "openrouter", "OpenRouter API key", "rk-named", USED).unwrap_err();
+        let why = for_named(&store, "dream key", "openrouter", "OpenRouter API key", "rk-named", USED).err().unwrap();
         assert!(why.contains("is a note, not an api-key") && !why.contains("not-a-key-value"), "{why}");
-        assert!(for_named(&store, "nothing", "openrouter", "OpenRouter API key", "rk-named", USED).unwrap_err().contains("no entry labelled"));
+        assert!(for_named(&store, "nothing", "openrouter", "OpenRouter API key", "rk-named", USED).err().unwrap().contains("no entry labelled"));
 
         entry(&store, "api-key", "Dream key 2", &["Route:OpenRouter"], "value", "sk-tagged");
         let got = for_named(&store, "dream KEY 2", "openrouter", "OpenRouter API key", "rk-named", "used by Dreams").unwrap();
@@ -178,7 +178,7 @@ mod tests {
         entry(&store, "api-key", "Payments key", &[], "value", "sk-pay-0000");
         entry(&store, "api-key", "Other route key", &["route:bedrock"], "value", "sk-bedrock-0000");
         for label in ["Payments key", "Other route key"] {
-            let why = for_named(&store, label, "openrouter", "OpenRouter API key", "rk-named", USED).unwrap_err();
+            let why = for_named(&store, label, "openrouter", "OpenRouter API key", "rk-named", USED).err().unwrap();
             assert!(why.contains("is not bound to the openrouter route") && why.contains("route:openrouter"), "{why}");
             assert!(!why.contains("sk-pay-0000") && !why.contains("sk-bedrock-0000"), "no value in a refusal: {why}");
         }
