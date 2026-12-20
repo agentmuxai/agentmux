@@ -6,7 +6,10 @@
 //! These check the factory's gates and limits, then use the Kanban moves that already exist. Nothing here
 //! weakens a gate or releases a task on its own. A stage hold is a flag on the stage: the claim statements
 //! themselves skip a task that sits there (they do not share one statement, so each one AND-s in the same
-//! predicate). `act` returns `None` for any other action, the same shape as the gate actions.
+//! predicate). A stage move names a board the caller can see. Taking a waiting task refuses one aimed at
+//! another agent or at a group the caller is not in. `assign_next` tells the agent it started, and puts the
+//! task back when that note does not arrive. `act` returns `None` for any other action, the same shape as
+//! the gate actions.
 
 use serde_json::{json, Value};
 
@@ -46,6 +49,24 @@ struct GateBlock {
 enum Choose {
     Aimed,
     Why(&'static str),
+}
+
+/// What one operate action answered. `undo` is set only when `assign_next` claimed a task and still has to tell the agent.
+struct Started {
+    answer: Value,
+    undo: Option<Undo>,
+}
+
+/// The claim `assign_next` made, so a note that does not arrive can be taken back.
+#[derive(Clone)]
+struct Undo {
+    id: String,
+    agent: String,
+    uid: String,
+    attempt: i64,
+    was: String,
+    was_agent: String,
+    was_uid: String,
 }
 
 // ---- the pure choices ----
@@ -215,12 +236,15 @@ fn resolve_board(store: &Store, body: &Value, now: i64) -> Result<Board, String>
     store.work_board_resolve(named_board(body), now).map_err(board_err)
 }
 
-fn board_stage(store: &Store, body: &Value, now: i64) -> Result<(Board, String), String> {
+fn board_stage(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<(Board, String), String> {
     let stage = text(body, "stage");
     if stage.is_empty() {
         return Err("INVALID_ARG: stage is required".into());
     }
     let board = resolve_board(store, body, now)?;
+    if !board.visible_to(who.1, who.0) {
+        return Err(format!("FORBIDDEN: board {} is not one you can see", board.slug));
+    }
     if !stage_known(&board, &stage) {
         return Err(format!("INVALID_ARG: no stage {stage}"));
     }
@@ -306,12 +330,28 @@ fn record_board(store: &Store, board: &str, actor: &str, kind: &str, body: &str,
         .map_err(store_err)
 }
 
-fn perform(store: &Store, task: &BoardTask, who: (&str, &str), now: i64) -> Result<(String, String), String> {
+/// A waiting task is taken only by the agent it names, and only by a member of the group it names.
+fn refuse_aim(task: &BoardTask, who: (&str, &str), groups: &[String]) -> Result<(), String> {
+    let uid = task.item.target_agent_uid.trim();
+    let agent = task.item.target_agent.trim();
+    let mine = if !uid.is_empty() { !who.0.is_empty() && uid == who.0 } else { agent.is_empty() || agent == who.1 };
+    if !mine {
+        return Err("REFUSED: the task is aimed at another agent".into());
+    }
+    let group = task.item.target_group.trim();
+    if !group.is_empty() && !groups.iter().any(|g| g == group) {
+        return Err(format!("REFUSED: the task is for group {group}, which you aren't in"));
+    }
+    Ok(())
+}
+
+fn perform(store: &Store, task: &BoardTask, who: (&str, &str), groups: &[String], now: i64) -> Result<(String, String), String> {
     let before = task.item.state.clone();
     let id = task.item.id.as_str();
     let waiting = task.item.state == work_state::OPEN || task.item.state == work_state::HELD;
     match landing(task) {
         "research" | "progress" if waiting => {
+            refuse_aim(task, who, groups)?;
             let row = store.work_start_for(id, who.1, who.0, now, LEASE_MS).map_err(store_err)?.ok_or("REFUSED: the task is no longer waiting")?;
             Ok((before, row.state))
         }
@@ -328,7 +368,7 @@ fn perform(store: &Store, task: &BoardTask, who: (&str, &str), now: i64) -> Resu
     }
 }
 
-fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
+fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, groups: &[String], now: i64) -> Result<Value, String> {
     let (task, board) = resolve_task(store, who, &text(body, "task"), named_board(body), now)?;
     let graph = graph_of(&board);
     let from = stage_of(&task);
@@ -345,31 +385,62 @@ fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str),
     }
     refuse_held(store, &board, from)?;
     refuse_limit(store, &board, to, now)?;
-    let (before, after) = perform(store, &task, who, now)?;
+    let (before, after) = perform(store, &task, who, groups, now)?;
     record_task(store, &task.item.id, who.1, "factory_advance", &before, &after, &format!("{from} to {to}"), now)?;
     Ok(json!({"ok": true, "task": task.card.task_ref, "from": from, "to": to, "by": who.1}))
 }
 
-fn wip(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
-    let (board, stage) = board_stage(store, body, now)?;
+fn sets_limit(body: &Value) -> bool {
+    body.get("limit").is_some() || body.get("age_limit_s").is_some() || body.get("enforce").is_some()
+}
+
+fn seat_text(body: &Value) -> Result<Option<String>, String> {
+    match body.get("seat") {
+        None => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.trim().chars().take(80).collect())),
+        Some(_) => Err("INVALID_ARG: seat must be a string".into()),
+    }
+}
+
+fn write_limit(store: &Store, board: &Board, stage: &str, by: &str, body: &Value, now: i64) -> Result<(Option<i64>, bool), String> {
     let limit = limit_of(body)?;
     let enforce = body.get("enforce").and_then(Value::as_bool).unwrap_or(false);
     let age = age_of(body)?;
     if enforce {
         if let Some(n) = limit {
-            let have = count_in(store, &board, &stage, now)?;
+            let have = count_in(store, board, stage, now)?;
             if n < have {
                 return Err(format!("REFUSED: limit {n} is below the {have} tasks already in {stage}"));
             }
         }
     }
-    store.factory_stage_wip(&board.id, &stage, limit, age, enforce, who.1, now).map_err(store_err)?;
+    store.factory_stage_wip(&board.id, stage, limit, age, enforce, by, now).map_err(store_err)?;
+    Ok((limit, enforce))
+}
+
+fn wip(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
+    let (board, stage) = board_stage(store, who, body, now)?;
+    let seat = seat_text(body)?;
+    // A call that only names a seat must not clear the limit. A call with no seat still writes the limit, including clearing it.
+    let limits = sets_limit(body) || seat.is_none();
+    let written = if limits { Some(write_limit(store, &board, &stage, who.1, body, now)?) } else { None };
+    if let Some(name) = seat.as_deref() {
+        store.factory_stage_put_seat(&board.id, &stage, name, who.1, now).map_err(store_err)?;
+    }
     record_board(store, &board.id, who.1, "factory_wip", &stage, now)?;
-    Ok(json!({"ok": true, "stage": stage, "limit": limit, "enforce": enforce, "by": who.1}))
+    let mut answer = json!({"ok": true, "stage": stage, "by": who.1});
+    if let Some((limit, enforce)) = written {
+        answer["limit"] = json!(limit);
+        answer["enforce"] = json!(enforce);
+    }
+    if let Some(name) = seat {
+        answer["seat"] = json!(name);
+    }
+    Ok(answer)
 }
 
 fn hold_stage(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
-    let (board, stage) = board_stage(store, body, now)?;
+    let (board, stage) = board_stage(store, who, body, now)?;
     let reason = clip(&text(body, "reason"));
     if reason.is_empty() {
         return Err("INVALID_ARG: reason is required".into());
@@ -380,7 +451,7 @@ fn hold_stage(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Resul
 }
 
 fn release_stage(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
-    let (board, stage) = board_stage(store, body, now)?;
+    let (board, stage) = board_stage(store, who, body, now)?;
     store.factory_stage_release(&board.id, &stage, who.1, now).map_err(store_err)?;
     record_board(store, &board.id, who.1, "factory_release", &stage, now)?;
     Ok(json!({"ok": true, "stage": stage, "held": false, "by": who.1}))
@@ -413,12 +484,12 @@ fn choose<'a>(task: &BoardTask, seat: &str, cands: &'a [SeatCandidate]) -> Resul
         .ok_or(Choose::Aimed)
 }
 
-fn assign_next(store: &Store, _graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, cands: &[SeatCandidate], now: i64) -> Result<Value, String> {
-    let (board, stage) = board_stage(store, body, now)?;
+fn assign_next(store: &Store, _graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, cands: &[SeatCandidate], now: i64) -> Result<Started, String> {
+    let (board, stage) = board_stage(store, who, body, now)?;
     refuse_held(store, &board, &stage)?;
     let tasks = listed(store, &board.id, now)?;
     let Some(task) = next_waiting(&tasks, &board, &stage) else {
-        return Ok(json!({"started": false, "why": "no waiting task", "stage": stage, "by": who.1}));
+        return Ok(quiet(json!({"started": false, "why": "no waiting task", "stage": stage, "by": who.1})));
     };
     let seat = store.factory_stage_get(&board.id, &stage).map_err(store_err)?.map(|o| o.seat).unwrap_or_default();
     let to = landing(task);
@@ -429,14 +500,20 @@ fn assign_next(store: &Store, _graph_of: &dyn Fn(&Board) -> Value, who: (&str, &
     let agent = match choose(task, &seat, cands) {
         Ok(c) => c,
         Err(Choose::Aimed) => return Err("REFUSED: the task is aimed at another agent".into()),
-        Err(Choose::Why(why)) => return Ok(json!({"started": false, "why": why, "stage": stage, "by": who.1})),
+        Err(Choose::Why(why)) => return Ok(quiet(json!({"started": false, "why": why, "stage": stage, "by": who.1}))),
     };
     let id = agent.id.clone();
     let uid = agent.uid.clone();
-    let before = task.item.state.clone();
+    let was = task.item.state.clone();
+    let was_agent = task.item.target_agent.clone();
+    let was_uid = task.item.target_agent_uid.clone();
     let row = store.work_start_for(&task.item.id, &id, &uid, now, LEASE_MS).map_err(store_err)?.ok_or("REFUSED: the task is no longer waiting")?;
-    record_task(store, &task.item.id, who.1, "factory_assign", &before, &row.state, &id, now)?;
-    Ok(json!({"started": true, "task": task.card.task_ref, "agent": id, "from": stage, "to": to, "by": who.1}))
+    record_task(store, &task.item.id, who.1, "factory_assign", &was, &row.state, &id, now)?;
+    let answer = json!({"started": true, "task": task.card.task_ref, "agent": id, "from": stage, "to": to, "by": who.1});
+    Ok(Started {
+        answer,
+        undo: Some(Undo { id: task.item.id.clone(), agent: id, uid, attempt: row.attempts, was, was_agent, was_uid }),
+    })
 }
 
 fn candidate(defs: &crate::registry::DefinitionStore, work: &Store, mstore: &Store, reg: AgentRegistration) -> SeatCandidate {
@@ -458,31 +535,112 @@ fn gather(state: &AppState) -> Vec<SeatCandidate> {
     state.reactive_handler.list_agents().into_iter().map(|reg| candidate(&defs, &state.work_store, &state.mstore, reg)).collect()
 }
 
+fn quiet(answer: Value) -> Started {
+    Started { answer, undo: None }
+}
+
+fn caller_block(state: &AppState, who: (&str, &str)) -> Option<String> {
+    state.reactive_handler.list_agents().into_iter().find_map(|r| {
+        let same = (!who.0.is_empty() && r.uid.as_deref() == Some(who.0)) || r.agent_id == who.1;
+        same.then_some(r.block_id)
+    })
+}
+
+/// Group ids whose saved members include this block. Membership is `db_agent_groups` on the channel store.
+fn groups_of(store: &Store, block: Option<&str>) -> Result<Vec<String>, String> {
+    let Some(block) = block else { return Ok(Vec::new()) };
+    let all = store.agent_group_list().map_err(store_err)?;
+    Ok(all.into_iter().filter(|g| g.member_ids.iter().any(|id| id == block)).map(|g| g.id).collect())
+}
+
+fn run(store: &Store, action: &str, who: (&str, &str), body: &Value, cands: &[SeatCandidate], groups: &[String], now: i64) -> Result<Started, String> {
+    let graph = &super::kanban_counts::graph_for_board;
+    match action {
+        "advance" => advance(store, graph, who, body, groups, now).map(quiet),
+        "wip" => wip(store, who, body, now).map(quiet),
+        "hold_stage" => hold_stage(store, who, body, now).map(quiet),
+        "release_stage" => release_stage(store, who, body, now).map(quiet),
+        _ => assign_next(store, graph, who, body, cands, now),
+    }
+}
+
+fn seated(state: &AppState, undo: &Undo) -> Result<AgentRegistration, String> {
+    let reg = state.reactive_handler.list_agents().into_iter().find(|r| {
+        if undo.uid.is_empty() { r.agent_id == undo.agent } else { r.uid.as_deref() == Some(undo.uid.as_str()) }
+    });
+    let Some(reg) = reg else { return Err(format!("{} is not here", undo.agent)) };
+    if super::kanban::alive(&reg) { Ok(reg) } else { Err(format!("{} isn't running", reg.agent_id)) }
+}
+
+async fn note_text(state: &AppState, actor: &super::kanban::Actor, undo: &Undo) -> Result<String, String> {
+    let store = state.work_store.clone();
+    let id = undo.id.clone();
+    let attempt = undo.attempt;
+    let task = tokio::task::spawn_blocking(move || store.work_board_get(&id).map_err(store_err)?.ok_or_else(|| "factory: task missing".to_string()))
+        .await
+        .map_err(|e| format!("factory: {e}"))??;
+    Ok(super::kanban::start_text(&task, attempt, actor))
+}
+
+async fn put_back(state: &AppState, actor: &str, undo: &Undo, why: &str) -> Result<Value, String> {
+    let store = state.work_store.clone();
+    let agent = undo.agent.clone();
+    let undo = undo.clone();
+    let actor = actor.to_string();
+    let _ = tokio::task::spawn_blocking(move || {
+        let now = now_ms();
+        let _ = store.work_unstart(&undo.id, &undo.agent, undo.attempt, &undo.was, &undo.was_agent, &undo.was_uid, now);
+        let _ = record_task(&store, &undo.id, &actor, "factory_assign_failed", work_state::CLAIMED, &undo.was, &format!("couldn't reach {}", undo.agent), now);
+    })
+    .await;
+    crate::server::work_queue::publish_changed(state);
+    Err(format!("couldn't reach {agent}: {why}"))
+}
+
+async fn deliver(state: &AppState, who: (&str, &str), started: Started) -> Result<Value, String> {
+    let Some(undo) = started.undo else { return Ok(started.answer) };
+    let reg = match seated(state, &undo) {
+        Ok(reg) => reg,
+        Err(why) => return put_back(state, who.1, &undo, &why).await,
+    };
+    let actor = super::kanban::Actor::agent(who.1).with_uid(who.0);
+    let text = match note_text(state, &actor, &undo).await {
+        Ok(text) => text,
+        Err(why) => return put_back(state, who.1, &undo, &why).await,
+    };
+    if let Err(e) = super::kanban::tell(state, &reg, &actor, text).await {
+        return put_back(state, who.1, &undo, &e).await;
+    }
+    crate::server::work_queue::publish_changed(state);
+    crate::server::turn_gate_tasks::started(state, &undo.id, &crate::server::turn_gate_tasks::Who { is_operator: false, uid: who.0, name: who.1 }, &reg.block_id);
+    crate::server::task_flow_notes::note(state, &undo.id, crate::backend::task_flow::TaskFlowKind::Started, who.1, &reg.agent_id);
+    Ok(started.answer)
+}
+
 /// Run one operate action for the agent `who` (uid, slug). `None` when `action` is not one of them.
 pub(crate) async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) -> Option<Result<Value, String>> {
     if !matches!(action, "advance" | "wip" | "hold_stage" | "release_stage" | "assign_next") {
         return None;
     }
     let candidates = if action == "assign_next" { gather(state) } else { Vec::new() };
+    let block = if action == "advance" { caller_block(state, who) } else { None };
     let store = state.work_store.clone();
+    let groups_store = state.mstore.clone();
     let (uid, slug) = (who.0.to_string(), who.1.to_string());
     let (action, body) = (action.to_string(), body.clone());
     let done = tokio::task::spawn_blocking(move || {
         let who = (uid.as_str(), slug.as_str());
-        let now = now_ms();
-        let graph = &super::kanban_counts::graph_for_board;
-        match action.as_str() {
-            "advance" => advance(&store, graph, who, &body, now),
-            "wip" => wip(&store, who, &body, now),
-            "hold_stage" => hold_stage(&store, who, &body, now),
-            "release_stage" => release_stage(&store, who, &body, now),
-            _ => assign_next(&store, graph, who, &body, &candidates, now),
-        }
+        let groups = if action == "advance" { groups_of(&groups_store, block.as_deref())? } else { Vec::new() };
+        run(&store, &action, who, &body, &candidates, &groups, now_ms())
     })
     .await;
-    Some(match done {
+    let started = match done {
         Ok(r) => r,
-        Err(e) => Err(format!("factory: {e}")),
+        Err(e) => return Some(Err(format!("factory: {e}"))),
+    };
+    Some(match started {
+        Ok(s) => deliver(state, who, s).await,
+        Err(e) => Err(e),
     })
 }
 

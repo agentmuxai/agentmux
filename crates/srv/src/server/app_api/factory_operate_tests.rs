@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::backend::storage::work_board::BoardTask;
+use crate::backend::storage::work_boards::BoardEdit;
 use crate::backend::storage::work_card_prs::WorkCardPr;
 use crate::backend::storage::work_factory_gates::{mark_state, NewMark};
 use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
@@ -26,17 +27,21 @@ fn filter() -> ClaimFilter {
 }
 
 fn add(s: &Store, id: &str, kind: &str) {
+    add_to(s, id, kind, "", "", "");
+}
+
+fn add_to(s: &Store, id: &str, kind: &str, agent: &str, uid: &str, group: &str) {
     s.work_queue_enqueue(&WorkItem {
         id: id.into(),
         title: format!("task {id}"),
         payload: "do it".into(),
         kind: kind.into(),
-        target_agent: String::new(),
-        target_group: String::new(),
+        target_agent: agent.into(),
+        target_group: group.into(),
         priority: 0,
         state: String::new(),
         claimed_by: String::new(),
-        target_agent_uid: String::new(),
+        target_agent_uid: uid.into(),
         claimed_by_uid: String::new(),
         claim_expires: None,
         attempts: 0,
@@ -63,7 +68,12 @@ fn finish(s: &Store, id: &str) {
 }
 
 fn advance(s: &Store, task: &str) -> Result<Value, String> {
-    super::advance(s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "task": task }), NOW)
+    advance_in(s, task, &[])
+}
+
+fn advance_in(s: &Store, task: &str, groups: &[&str]) -> Result<Value, String> {
+    let groups: Vec<String> = groups.iter().map(|g| (*g).to_string()).collect();
+    super::advance(s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "task": task }), &groups, NOW)
 }
 
 fn mark(s: &Store, id: &str, gate: &str, state: &str, quote: bool) {
@@ -218,7 +228,8 @@ fn assign_next_starts_an_idle_agent_of_the_seat_and_says_why_otherwise() {
     s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
     add(&s, "job", "build");
     let none = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[], NOW).unwrap();
-    assert_eq!(none["why"], "none seated");
+    assert!(none.undo.is_none());
+    assert_eq!(none.answer["why"], "none seated");
     assert_eq!(s.work_queue_get("job").unwrap().unwrap().state, work_state::OPEN);
 
     let busy = assign_next(
@@ -230,7 +241,7 @@ fn assign_next_starts_an_idle_agent_of_the_seat_and_says_why_otherwise() {
         NOW,
     )
     .unwrap();
-    assert_eq!(busy["why"], "all busy");
+    assert_eq!(busy.answer["why"], "all busy");
 
     s.work_assign("job", "outsider", "", NOW).unwrap();
     let aimed = assign_next(
@@ -254,9 +265,70 @@ fn assign_next_starts_an_idle_agent_of_the_seat_and_says_why_otherwise() {
         NOW,
     )
     .unwrap();
-    assert_eq!(started["agent"], "first");
-    assert_eq!(started["by"], "agent-a");
+    assert_eq!(started.answer["agent"], "first");
+    assert_eq!(started.answer["by"], "agent-a");
+    assert_eq!(started.undo.as_ref().map(|u| u.agent.as_str()), Some("first"));
     assert_eq!(s.work_queue_get("job").unwrap().unwrap().claimed_by, "first");
     let line = s.work_events("job", 10).unwrap().into_iter().find(|e| e.kind == "factory_assign").unwrap();
     assert_eq!(line.actor, "agent-a");
+}
+
+#[test]
+fn a_stage_move_on_a_board_the_caller_cannot_see_is_refused() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.work_board_edit(&b.id, &BoardEdit { agents: Some(vec!["someone-else".into()]), ..BoardEdit::default() }, NOW).unwrap();
+    let hidden = wip(&s, me(), &json!({ "stage": "research", "limit": 1 }), NOW).unwrap_err();
+    assert!(hidden.contains("FORBIDDEN") && hidden.contains("not one you can see"), "{hidden}");
+    let held = hold_stage(&s, me(), &json!({ "stage": "backlog", "reason": "freeze" }), NOW).unwrap_err();
+    assert!(held.contains("FORBIDDEN"), "{held}");
+}
+
+#[test]
+fn advance_refuses_a_task_aimed_at_another_agent_or_another_group() {
+    let (s, _d) = store();
+    add_to(&s, "aimed", "spec", "other", "uid-other", "");
+    let err = advance(&s, "aimed").unwrap_err();
+    assert!(err.contains("aimed at another agent"), "{err}");
+    assert_eq!(s.work_queue_get("aimed").unwrap().unwrap().state, work_state::OPEN);
+
+    add_to(&s, "mine", "spec", "agent-a", "", "");
+    let moved = advance(&s, "mine").unwrap();
+    assert_eq!(moved["to"], "research");
+
+    add_to(&s, "grouped", "spec", "", "", "builders");
+    let outside = advance(&s, "grouped").unwrap_err();
+    assert!(outside.contains("group builders") && outside.contains("aren't in"), "{outside}");
+    assert_eq!(s.work_queue_get("grouped").unwrap().unwrap().state, work_state::OPEN);
+    let inside = advance_in(&s, "grouped", &["builders"]).unwrap();
+    assert_eq!(inside["to"], "research");
+}
+
+#[test]
+fn a_seat_on_wip_is_what_assign_next_matches_and_neither_write_clears_the_other() {
+    let (s, _d) = store();
+    hold_stage(&s, me(), &json!({ "stage": "backlog", "reason": "freeze" }), NOW).unwrap();
+    wip(&s, me(), &json!({ "stage": "backlog", "limit": 4, "enforce": false }), NOW).unwrap();
+    let seated = wip(&s, me(), &json!({ "stage": "backlog", "seat": "builder" }), NOW).unwrap();
+    assert_eq!(seated["seat"], "builder");
+    let b = board(&s);
+    let op = s.factory_stage_get(&b.id, "backlog").unwrap().unwrap();
+    assert_eq!((op.seat.as_str(), op.wip, op.held_reason.as_str()), ("builder", Some(4), "freeze"));
+
+    add(&s, "job", "build");
+    release_stage(&s, me(), &json!({ "stage": "backlog" }), NOW).unwrap();
+    let started = assign_next(
+        &s,
+        &|b| super::super::kanban_counts::graph_for_board(b),
+        me(),
+        &json!({ "stage": "backlog" }),
+        &[cand("bee", "builder", "", "idle", 0)],
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(started.answer["agent"], "bee");
+
+    wip(&s, me(), &json!({ "stage": "backlog", "limit": 2 }), NOW).unwrap();
+    let kept = s.factory_stage_get(&b.id, "backlog").unwrap().unwrap();
+    assert_eq!((kept.seat.as_str(), kept.wip), ("builder", Some(2)));
 }

@@ -38,7 +38,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 /// What srv is sent: the caller, and the arguments the actions take.
 fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
-    for key in ["board", "task", "gate", "state", "note", "evidence", "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason"] {
+    for key in ["board", "task", "gate", "state", "note", "evidence", "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason", "seat"] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }
