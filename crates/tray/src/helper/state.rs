@@ -86,6 +86,14 @@ impl Shared {
         }
     }
 
+    /// Remove the tray icon before the helper process exits.
+    pub fn shutdown_tray(&self) {
+        let handle = self.refresh.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(handle) = handle {
+            handle.shutdown();
+        }
+    }
+
     pub fn menu_entries(&self) -> Vec<MenuEntry> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         menu::menu(&MenuView {

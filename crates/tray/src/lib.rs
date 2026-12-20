@@ -126,17 +126,32 @@ pub trait TrayHost: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct TrayHandle {
     refresh: Arc<dyn Fn() + Send + Sync>,
+    shutdown: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl TrayHandle {
     pub(crate) fn new(refresh: impl Fn() + Send + Sync + 'static) -> TrayHandle {
-        TrayHandle { refresh: Arc::new(refresh) }
+        TrayHandle { refresh: Arc::new(refresh), shutdown: Arc::new(|| {}) }
+    }
+
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn with_shutdown(
+        refresh: impl Fn() + Send + Sync + 'static,
+        shutdown: impl Fn() + Send + Sync + 'static,
+    ) -> TrayHandle {
+        TrayHandle { refresh: Arc::new(refresh), shutdown: Arc::new(shutdown) }
     }
 
     /// Ask the backend to reread the host (menu, tooltip, icon, reachability)
     /// and redraw. Cheap and safe to call from any thread.
     pub fn refresh(&self) {
         (self.refresh)();
+    }
+
+    /// Ask the backend to remove the icon now, before the process exits, so the
+    /// OS does not leave a dead icon behind (Windows `Shell_NotifyIcon` `NIM_DELETE`).
+    pub fn shutdown(&self) {
+        (self.shutdown)();
     }
 }
 
@@ -170,6 +185,17 @@ pub fn start(host: Arc<dyn TrayHost>) -> Result<(TrayHandle, ActionReceiver), St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn tray_handle_shutdown_runs_its_callback() {
+        let called = Arc::new(AtomicBool::new(false));
+        let flag = called.clone();
+        let handle = TrayHandle::with_shutdown(|| {}, move || flag.store(true, Ordering::SeqCst));
+        handle.shutdown();
+        assert!(called.load(Ordering::SeqCst));
+        TrayHandle::new(|| {}).shutdown();
+    }
 
     #[test]
     fn tooltip_joins_only_a_nonempty_description() {

@@ -89,5 +89,6 @@ fn run_windows(args: HelperArgs) -> i32 {
         .name("agentmux-tray-actions".into())
         .spawn(move || flow::action_loop(rx, s, a, flow::SignInTimings::default()));
     shared.wait_for_exit();
+    shared.shutdown_tray();
     0
 }
