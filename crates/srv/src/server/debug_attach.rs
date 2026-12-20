@@ -267,6 +267,8 @@ fn audit(state: &AppState, l: &Lease, ended: Option<Ended>) {
     };
     tracing::info!(agent = %l.slug, attach_id = %l.id, "[debug-attach] {note}");
     state.reactive_handler.log_fleet_action_audit(Some(&l.slug), &l.slug, &block_id, AUDIT_ACTION, true, None, &request_id, Some(&note));
+    // Every attach that begins or ends is audited here, so this is the one place the chip is told the set changed.
+    state.broker.publish_event::<crate::backend::mps_events::DebugAttachChanged>(&(), vec![], 0);
 }
 
 /// Ends and audits what is over (the cap), and what the agent no longer holds a pane for.
