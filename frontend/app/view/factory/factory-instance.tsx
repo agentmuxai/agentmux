@@ -324,6 +324,12 @@ function useFactoryCounts(
     });
 }
 
+/** Recount when the queue moves, or when an agent marks a gate (so the gate's count and its recent marks move). */
+function useFactoryRecount(setChanged: (pick: (n: number) => number) => void): void {
+    onMount(() => onCleanup(onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1))));
+    onMount(() => onCleanup(onMuxEvent(WpsEvent.FactoryGate, () => setChanged((n) => n + 1))));
+}
+
 /** Follows `factory:board` in the pane's meta, so a deep link or a reused open of an already-open pane switches its board. */
 function useFactoryBoardMeta(
     ctx: PaneTabHostContext,
@@ -359,9 +365,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [changed, setChanged] = createSignal(0);
     let container: HTMLDivElement | undefined;
 
-    onMount(() => onCleanup(onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1))));
-    // An agent marked a gate: recount, so the gate's count and its recent marks move.
-    onMount(() => onCleanup(onMuxEvent(WpsEvent.FactoryGate, () => setChanged((n) => n + 1))));
+    useFactoryRecount(setChanged);
     useFactoryBoards(setBoards, setSlug);
     useFactoryNarrow(() => container, setNarrow);
     useFactoryCounts(ctx, slug, changed, setCounts);
