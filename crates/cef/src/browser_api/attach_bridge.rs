@@ -3,7 +3,8 @@
 
 //! The `Debug` tool's route to the page (docs/specs/SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md, section 2.1). srv has checked the
 //! caller's lease and sends the caller's own, verified block and the groups it asked for; this resolves the AgentMux window that
-//! holds that block and calls `window.__agentmux_attach.snapshot(<groups>)` there (frontend/perf/attach.ts). The expression is
+//! holds that block (and, when asked, every other window of AgentMux's own: top-level windows and floaters, never an approval window
+//! or a browser pane) and calls `window.__agentmux_attach.snapshot(<groups>)` in each (frontend/perf/attach.ts). The expression is
 //! fixed: no text from the request runs, and the groups reach the page as a JSON list of names from a short list, so a request
 //! cannot make the page do anything but read its own counters. The answer is the page's allow-listed numbers.
 
@@ -12,9 +13,16 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::Json;
 use serde::Deserialize;
+use serde_json::{json, Value};
 
-use super::shortcuts::{eval, open_app_window, reply, Reply};
+use super::cdp::CdpSession;
+use super::shortcuts::{eval, reply, Reply};
 use crate::state::AppState;
+
+/// The most windows one observe reads: a person has a few, and each is a call into a page.
+const MAX_WINDOWS: usize = 8;
+/// The longest a window's error is kept in the answer.
+const ERROR_MAX: usize = 160;
 
 /// The groups the page's snapshot has; any other name is dropped before the page is touched.
 const GROUPS: &[&str] = &["frames", "typing", "census", "ipc", "page"];
@@ -24,6 +32,9 @@ pub struct AttachObserveReq {
     pub block_id: String,
     #[serde(default)]
     pub groups: Vec<String>,
+    /// Every window of AgentMux's own, not only the one that holds `block_id`.
+    #[serde(default)]
+    pub all: bool,
 }
 
 /// The expression that asks the page for a snapshot of the named groups (all of them when none is named).
@@ -39,11 +50,35 @@ fn call_expr(groups: &[String]) -> String {
 
 /// `POST /agentmux/browser/attach_observe`
 pub async fn attach_observe(State(state): State<Arc<AppState>>, Json(req): Json<AttachObserveReq>) -> Reply {
-    let expr = call_expr(&req.groups);
-    reply(match open_app_window(&state, &req.block_id).await {
-        Err(e) => Err(e),
-        Ok(mut cdp) => eval(&mut cdp, &expr).await,
-    })
+    reply(observe_windows(&state, &req.block_id, &call_expr(&req.groups), req.all).await)
+}
+
+/// The windows to read: the one that holds the caller's pane first, then (when `all`) the other windows of AgentMux's own.
+async fn windows_to_read(state: &Arc<AppState>, block_id: &str, all: bool) -> Result<Vec<String>, String> {
+    let own = state.browser_api.target_cache.resolve(state, block_id).await?;
+    if !own.scope_to_block {
+        return Err(format!("pane {block_id:?} is a browser pane, not an AgentMux window: call from your own agent pane"));
+    }
+    let mut labels = vec![own.label.clone()];
+    if all {
+        let others = state.top_level_labels().into_iter().filter(|l| *l != own.label && !state.is_approval_window(l));
+        labels.extend(others.take(MAX_WINDOWS - 1));
+    }
+    Ok(labels)
+}
+
+/// `{ windows: [{ window, own_pane_here, snapshot | error }] }`: a window is named by its place in the list, never by its label.
+async fn observe_windows(state: &Arc<AppState>, block_id: &str, expr: &str, all: bool) -> Result<Value, String> {
+    let labels = windows_to_read(state, block_id, all).await?;
+    let mut windows = Vec::new();
+    for (i, label) in labels.iter().enumerate() {
+        let mut cdp = CdpSession::attach(state, label);
+        windows.push(match eval(&mut cdp, expr).await {
+            Ok(v) => json!({ "window": i, "own_pane_here": i == 0, "snapshot": v }),
+            Err(e) => json!({ "window": i, "own_pane_here": i == 0, "error": e.chars().take(ERROR_MAX).collect::<String>() }),
+        });
+    }
+    Ok(json!({ "windows": windows }))
 }
 
 #[cfg(test)]

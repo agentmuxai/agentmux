@@ -270,11 +270,11 @@ What PR #10740 ships, and where it differs from the sections above:
   from two reads of the process table 300 ms apart). The typing probe and the census gain a read-only `peek` that returns the window
   in progress and the last whole one as numbers. A test plants markers in text, ids, titles, attributes and URLs and fails on any
   field outside an allow-list.
-- **Window.** One window per observe: the one that holds the agent's pane. All windows, and the `window` parameter, are a follow-up.
+- **Windows.** Observe reads every window of AgentMux's own (top-level windows and floaters, at most 8, never an approval window or a browser pane) and answers `windows: [{ window, own_pane_here, snapshot | error }]`, a window named by its place in the list; `windows: "own"` reads only the one that holds the agent's pane. The `page` group says which window is visible and focused.
 - **Chip.** `agentmux:debug-attach` in the status bar: who, the minutes left, one click to Stop. Each window reads the state every
   4 seconds while it is in view (a typed event would need generated bindings; it is the follow-up that removes the poll).
 - **Not in this slice.** Per-command srv counters (calls, bytes, time), the instance-state sizes (tasks per board, store collections),
-  profile, probe, the settings switch to turn attaches off, and the MuxAPI brief entry for the tool.
+  profile, probe and the settings switch to turn attaches off.
 
 ## 11. Questions for the operator
 
