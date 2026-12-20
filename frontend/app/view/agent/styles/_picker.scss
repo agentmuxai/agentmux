@@ -332,11 +332,29 @@
         // its own under the chips, so a chip is never hidden under the ribbon.
         &.agent-card--narrow.agent-card--has-action {
             .agent-card-tags {
-                margin-bottom: var(--space-4);
+                // Room for a ribbon that has wrapped onto a second line.
+                margin-bottom: calc(var(--agent-card-ribbon-room) + var(--space-2));
             }
 
             &.agent-card--has-tags {
-                padding-bottom: calc(var(--space-4) + var(--space-3) + var(--space-4));
+                padding-bottom: calc(var(--space-4) + var(--space-3) + var(--agent-card-ribbon-room));
+            }
+
+            // The corner ribbon wraps at spaces so its words stay inside the card.
+            // A wide card is not narrow, so it keeps the one-line ribbon.
+            .ui-tag--ribbon {
+                // A flex row does not wrap its label. Block layout does, at spaces,
+                // and the max width keeps the words inside the card.
+                display: block;
+                width: max-content;
+                max-width: calc(100% - var(--space-2));
+                white-space: normal;
+                overflow-wrap: break-word;
+                text-align: right;
+            }
+
+            &:not(.agent-card--has-tags) {
+                padding-bottom: calc(var(--agent-card-ribbon-room) + var(--space-4));
             }
         }
 
