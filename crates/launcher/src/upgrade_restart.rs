@@ -1084,6 +1084,9 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
             .find(&format!("$rootOk = ($rootVersion -eq 'AgentMux 0.59.27') -or $rootVersion.StartsWith('AgentMux 0.59.27 ')"))
             .expect(&script);
         let verify = script.find("$ok = ($exitCode -eq 0 -and $newHostOk -and $frontendOk -and $rootOk)").expect(&script);
+        // The old app is restarted on its own frontend (its version folder, or the flat one), never on the new version's.
+        let old_frontend_check = script.find("$oldFrontendOk = (Test-Path -LiteralPath").expect(&script);
+        assert!(frontend_check < old_frontend_check && old_frontend_check < verify, "{script}");
         let result_write = script
             .find(&format!("Set-Content -LiteralPath {result_quote} -Value $resultText -Force"))
             .expect(&script);
@@ -1092,7 +1095,7 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
             .expect(&script);
         let old_started_init = script.find("$oldStarted = $false;").expect(&script);
         let failure_start = script
-            .find(&format!("if ($frontendOk) {{ try {{ Start-Process -FilePath {restart} -ErrorAction Stop; $oldStarted = $true }} catch {{ }} }}"))
+            .find(&format!("if ($oldFrontendOk) {{ try {{ Start-Process -FilePath {restart} -ErrorAction Stop; $oldStarted = $true }} catch {{ }} }}"))
             .expect(&script);
         let dialog = script.find("Add-Type -AssemblyName System.Windows.Forms").expect(&script);
         let started_text = script.find("if ($oldStarted) { \"The version you had has been started.\" }").expect(&script);
