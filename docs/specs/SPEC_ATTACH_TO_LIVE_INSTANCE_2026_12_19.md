@@ -1,6 +1,6 @@
 # Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux
 
-**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740; the instance-state sizes of 1a, the off switch, profile (1b) and the probe window (1c) remain.
+**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740 and its follow-ups (all windows, per-command counters, the off switch); profile (1b) is built; the instance-state sizes and the probe window (1c) remain.
 **Date:** 2026-12-19. Repository: agentmux. Owner: the performance seat.
 **Related:** `SPEC_CEF_CDP_IN_PROCESS_AND_DEBUG_PORT_OPT_IN_2026_09_25.md` (the in-process CDP transport this builds on),
 `SPEC_AGENT_UI_AUTOMATION_CLICK_SCREENSHOT_2026_08_18.md` (pane scoping), `SPEC_PERFORMANCE_INSTRUMENTATION_AND_OPTIMIZATION.md`,
@@ -273,8 +273,9 @@ What PR #10740 ships, and where it differs from the sections above:
 - **Windows.** Observe reads every window of AgentMux's own (top-level windows and floaters, at most 8, never an approval window or a browser pane) and answers `windows: [{ window, own_pane_here, snapshot | error }]`, a window named by its place in the list; `windows: "own"` reads only the one that holds the agent's pane. The `page` group says which window is visible and focused.
 - **Chip.** `agentmux:debug-attach` in the status bar: who, the minutes left, one click to Stop. Each window reads the state every
   4 seconds while it is in view (a typed event would need generated bindings; it is the follow-up that removes the poll).
-- **Not in this slice.** The instance-state sizes (tasks per board, store collections), profile, probe and the settings switch to turn
-  attaches off. (Per-command counters: section 10.2.)
+- **Not in this slice.** The instance-state sizes (tasks per board, store collections), the probe window, and the typed event that
+  replaces the chip's poll. (Per-command counters: 10.2. The switch in Settings: `debug:attach:enabled` and `debug:attach:blocked`, which
+  refuse and end attaches. The profile: 10.3.)
 
 ## 10.2 Per-command counters as built
 
@@ -285,6 +286,21 @@ What PR #10740 ships, and where it differs from the sections above:
 - **Only while someone is attached.** The table starts fresh when the first attach is granted and is dropped when the last one ends; with
   nobody attached a call costs one atomic read. The counts are "since the first attach began" (`since_s`), so compare two observes.
 - **Not counted yet:** streaming commands (their replies are many), and the time before the handler runs or after it answers.
+
+## 10.3 Profile as built
+
+- **`Debug profile`** takes a CPU profile of the window that holds the agent's own pane for `seconds` (2 to 30, default 10) and answers the
+  functions that spent the most self time, by function and script file name only, with the share of the busy time, and the idle,
+  garbage-collection and program totals (`crates/cef/src/browser_api/attach_profile.rs`: CDP `Profiler` start and stop at a 1 ms
+  interval fixed by the host; `crates/srv/src/server/debug_attach_profile.rs`: the rules).
+- **Level.** Asked at attach (`levels: ["profile"]`; observe is always held), shown on the chip, and never raised afterwards: an observe-only
+  attach answers `level_not_granted`.
+- **Refusals.** One profile at a time on the instance (`busy`); not while the person is typing (a key in the last 3 s: `busy` with
+  `retry_after_ms`). During the run the page's typing numbers are read each second: a key ends the run early and the answer carries what
+  was sampled (`stopped_early`). The run also ends, and returns nothing, when the attach ends (Stop, the cap, the switch in Settings), and
+  is stopped in the window if the caller's request is dropped.
+- **Not yet:** the regression stop on frame-time p95 (the keyboard check stands in for it), a host CPU and memory ceiling, the trace, the
+  heap sampling profile, and the raw profile written to a file.
 
 ## 11. Questions for the operator
 
