@@ -582,7 +582,10 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
     let lastLayoutKey = "";
     let prevStructureKey = "";
     let prevMode = m.layoutModeAtom();
-    let pendingAutoFit = false;
+    // The structure a fresh derived layout should fit the view to, once it lands. Keyed by
+    // structure (not a consumed flag) so effect ordering cannot lose it: the fit runs when
+    // derived positions are present for exactly this structure, whenever that happens.
+    let fitForStructureKey = "";
     createEffect(() => {
         const mode = m.layoutModeAtom();
         const graph = m.draftAtom().graph;
@@ -593,6 +596,7 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
         if (mode !== "auto") {
             lastLayoutKey = "";
             prevMode = mode;
+            fitForStructureKey = "";
             return;
         }
         if (graph.nodes.length === 0 || size.w <= 0) return;
@@ -606,14 +610,17 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
         // a fit the last tile of each row sits clipped past the edge. A pure resize
         // requantize (same structure, new column count) does not refit — the person's
         // pan/zoom stands (anchoring proper lands with the live-reflow step).
-        if (structureKey !== prevStructureKey || prevMode !== "auto") pendingAutoFit = true;
+        if (structureKey !== prevStructureKey || prevMode !== "auto") fitForStructureKey = structureKey;
         prevStructureKey = structureKey;
         prevMode = mode;
         m.requestAutoLayout(wrapWidth, { width: TILE_W, height: TILE_H });
     });
     createEffect(() => {
-        if (!pendingAutoFit || !m.derivedPositionsAtom() || m.layoutModeAtom() !== "auto") return;
-        pendingAutoFit = false;
+        if (!fitForStructureKey || !m.derivedPositionsAtom() || m.layoutModeAtom() !== "auto") return;
+        const graph = m.draftAtom().graph;
+        const currentKey = `${graph.nodes.map((n) => n.id).join(",")}|${graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",")}`;
+        if (currentKey !== fitForStructureKey) return;
+        fitForStructureKey = "";
         fitView(s);
     });
 
