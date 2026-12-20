@@ -4,10 +4,9 @@
 **Date:** 2026-12-16.
 **Author:** Tovi.
 **Builds on:** [Move in](SPEC_MOVE_IN_MIGRATION_2026_12_11.md) (the stores, parsers, plan, approval cards,
-Vault requests, seeded board and undo being exercised), and the companion
-[Move in guide agent](SPEC_MOVE_IN_GUIDE_AGENT_2026_12_16.md) spec (the guide, "Nell", whose instructions are
-refined against these runs; its §12 defines the shared metrics). This is a public document: no personal data,
-private details, machine names or task numbers appear in it.
+Vault requests, seeded board and undo being exercised), and the companion Move in guide agent spec (the guide,
+"Nell", whose instructions are refined against these runs; its §12 defines the shared metrics). This is a public
+document: no personal data, private details, machine names or task numbers appear in it.
 
 ## 1. Summary
 
