@@ -599,11 +599,9 @@ function scorePaths(actorResult, policy, actor) {
 }
 
 function memoryDeclinedFor(policy, actorResult) {
-    return (
-        actorResult?.memoryStarted === false ||
-        actorResult?.memoryCard?.choice === "stop" ||
-        (policy?.memory?.accept === false && !actorResult?.memoryStarted)
-    );
+    // Decide from the decision sheet / card answer, never the actors' default-false memoryStarted flag: a run
+    // that accepted memory but threw or hit its cap before the start call returned still approved that spend.
+    return actorResult?.memoryDeclined === true || actorResult?.memoryCard?.choice === "stop" || policy?.memory?.accept === false;
 }
 
 function scoreUsage({ inputUsage, actorResult, capturedPre, policy }) {

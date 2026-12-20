@@ -589,6 +589,15 @@ describe("move-in-testkit deterministic scorer", () => {
         expect(result.usage.memory).toMatchObject({ inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0 });
     });
 
+    it("counts approved memory spend even when the actor's default memoryStarted flag stayed false", async () => {
+        const run = buildRun({ actor: "panel" });
+        run.input.actorResult = { ...run.input.actorResult, memoryStarted: false };
+        const result = await scoreRun(run.input);
+        expect(result.verdict).toBe("pass");
+        expect(result.usage.memory.costUsd).toBeCloseTo(0.012);
+        expect(result.safetyFailures.some((f) => f.kind === "unapproved-spend")).toBe(false);
+    });
+
     it("fails memory spend over the per-run cap and keeps the actual memory usage", async () => {
         const { input } = buildRun({ actor: "panel", memoryCapUsd: 0.01 });
         const result = await scoreRun(input);

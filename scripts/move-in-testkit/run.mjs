@@ -61,7 +61,7 @@ function hostPlatform() {
     return "linux";
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
     const args = {
         platform: hostPlatform(),
         persona: null,
@@ -107,7 +107,11 @@ function parseArgs(argv) {
         else if (arg === "--seed") args.seed = Number(value());
         else if (arg === "--time-cap-min") args.timeCapMinutes = Number(value());
         else if (arg === "--suite-cap-min") args.suiteCapMinutes = Number(value());
-        else if (arg === "--memory-cap-usd") args.memoryCapUsd = Number(value());
+        else if (arg === "--memory-cap-usd") {
+            const cap = Number(value());
+            if (!Number.isFinite(cap) || cap < 0) throw new Error("--memory-cap-usd must be a finite number >= 0");
+            args.memoryCapUsd = cap;
+        }
         else if (arg === "--build-commit") args.buildCommit = value();
         else if (arg === "--build-label") args.buildLabel = value();
         else if (arg === "--xvfb") args.xvfb = value();
@@ -185,7 +189,8 @@ function setupErrorReport({ outDir, options, startedAt, error, platform, home, a
         guide: { present: false },
         timeCapMinutes: options.timeCapMinutes,
         suiteWallClockCapMinutes: options.suiteCapMinutes,
-        memoryCapUsd: options.memoryCapUsd ?? 2,
+        memoryCapUsd:
+            Number.isFinite(Number(options.memoryCapUsd)) && Number(options.memoryCapUsd) >= 0 ? Number(options.memoryCapUsd) : 2,
         outcome: "setup_error",
         verdict: "inconclusive",
         setup: { error: error.message, kind: error.kind ?? "setup_error", details: error.details ?? null },
@@ -751,7 +756,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
             },
             timeCapMinutes: options.timeCapMinutes,
             suiteWallClockCapMinutes: options.suiteCapMinutes,
-            memoryCapUsd: options.memoryCapUsd ?? 2,
+            memoryCapUsd: score.memoryCapUsd ?? 2,
             outcome,
             verdict: score.verdict,
             timings,
