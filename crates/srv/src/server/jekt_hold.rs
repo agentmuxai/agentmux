@@ -334,7 +334,6 @@ async fn hold_with_reason(
     if !hold_applies(auth_via, req, resp) && !peer_waits(reason, req, resp) {
         return None;
     }
-    if let Some(refused) = super::jekt_terms::refuse_hold_of_action(req) { return Some(refused); }
     let mut held = held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
     let mstore = state.mstore.clone();
     let outcome = tokio::task::spawn_blocking(move || {
@@ -365,6 +364,7 @@ async fn hold_with_reason(
             return Some(serde_json::to_value(&resp).unwrap_or_default());
         }
     }
+    if let Some(refused) = super::jekt_terms::refuse_hold_of_action(req) { return Some(refused); }
     let target_uid = outcome.target_uid.clone();
     let mstore = state.mstore.clone();
     let (outcome, duplicate_of) = tokio::task::spawn_blocking(move || keep_once(&mstore, reason, &outcome)).await.ok()?;
