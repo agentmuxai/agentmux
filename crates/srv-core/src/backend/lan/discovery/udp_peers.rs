@@ -75,6 +75,30 @@ pub(super) struct ProbeState {
     /// Keys of entries already logged as stale, so the crossing is logged
     /// once; an entry leaves the set when it is heard from again.
     pub(super) stale_logged: Mutex<std::collections::HashSet<String>>,
+    replies: Mutex<ProbeReplies>,
+}
+
+#[derive(Default)]
+struct ProbeReplies {
+    generation: u64,
+    endpoints: HashMap<(String, u16), (u64, String)>,
+}
+
+impl ProbeReplies {
+    fn record(&mut self, peer: &UdpPeer) {
+        self.generation += 1;
+        self.endpoints.insert(
+            (peer.address.to_string(), peer.port),
+            (self.generation, peer.hostname.clone()),
+        );
+        if self.endpoints.len() > MAX_UDP_PEERS {
+            let oldest = self.endpoints.iter().min_by_key(|(_, (generation, _))| generation)
+                .map(|(endpoint, _)| endpoint.clone());
+            if let Some(oldest) = oldest {
+                self.endpoints.remove(&oldest);
+            }
+        }
+    }
 }
 
 /// Key prefix of a peer learned over UDP in `LanDiscovery::instances` (mDNS
@@ -398,31 +422,16 @@ fn best_stale_entry<'a>(
         .min_by_key(|i| probe_target_rank(i))
 }
 
-/// Whether a directed probe to `address` has been answered, seen in `entries`
-/// as an entry at that address heard from after `before`: the probed endpoint
-/// itself (`port`) refreshed, or — the peer restarted on another port, so its
-/// reply inserted a fresh entry — an entry for `hostname` at that address on a
-/// different port heard from at or after `sent_at`, the moment the probe went
-/// out. The `sent_at` bound is what stops an already-fresh sibling instance
-/// of the same host (another channel, another port, heard from by mDNS before
-/// the probe) from satisfying the changed-port clause before any reply
-/// arrives; the probed endpoint needs no such bound, as one address and port
-/// serve one instance. An entry for a different host at the same address (the
-/// address was handed to another machine) never counts.
-fn probe_reply_seen<'a>(
-    mut entries: impl Iterator<Item = &'a LanInstance>,
+fn probe_reply_seen(
+    replies: &ProbeReplies,
     hostname: &str,
     address: &str,
-    port: u16,
     before: u64,
-    sent_at: u64,
 ) -> bool {
-    entries.any(|i| {
-        i.address == address
-            && ((i.port == port && i.last_seen > before)
-                || (i.port != port
-                    && i.last_seen >= sent_at
-                    && i.hostname.trim().eq_ignore_ascii_case(hostname.trim())))
+    replies.endpoints.iter().any(|((reply_address, _), (generation, reply_hostname))| {
+        reply_address == address
+            && *generation > before
+            && reply_hostname.trim().eq_ignore_ascii_case(hostname.trim())
     })
 }
 
@@ -471,26 +480,26 @@ impl LanDiscovery {
         let target = {
             let instances = self.instances.read();
             match stale_target_for_host(&instances, hostname, now) {
-                Some((_, entry)) => Some((entry.address.clone(), entry.port, entry.last_seen)),
+                Some((_, entry)) => Some(entry.address.clone()),
                 None => {
                     let quiet = super::recent_peers::kept_peers();
                     best_stale_entry(quiet.iter(), hostname, now)
-                        .map(|entry| (entry.address.clone(), entry.port, entry.last_seen))
+                        .map(|entry| entry.address.clone())
                 }
             }
         };
-        let Some((address, port, before)) = target else {
+        let Some(address) = target else {
             return false;
         };
-        let sent_at = agentmux_common::time::now_secs_u64();
+        let before = self.probe_state.replies.lock().generation;
         if !self.directed_probe(&address, DESKTOP_DISCOVERY_PORT).await {
             return false;
         }
         let deadline = std::time::Instant::now() + PROBE_REFRESH_WAIT;
         loop {
             {
-                let instances = self.instances.read();
-                if probe_reply_seen(instances.values(), hostname, &address, port, before, sent_at) {
+                let replies = self.probe_state.replies.lock();
+                if probe_reply_seen(&replies, hostname, &address, before) {
                     return true;
                 }
             }
@@ -645,6 +654,9 @@ impl LanDiscovery {
         }
         let now = agentmux_common::time::now_secs_u64();
         let outcome = merge_udp_peer(&mut self.instances.write(), &peer, now);
+        if outcome != Merge::Dropped {
+            self.probe_state.replies.lock().record(&peer);
+        }
         match outcome {
             Merge::Inserted => {
                 tracing::info!(
@@ -1237,29 +1249,47 @@ mod tests {
     /// address now answers as a different host.
     #[test]
     fn a_probe_reply_is_recognised_at_the_probed_endpoint_and_at_a_changed_port() {
-        let mut entry = |hostname: &str, address: &str, port: u16, last_seen: u64| {
-            let mut e = mdns_entry("id", address, port);
-            e.hostname = hostname.into();
-            e.last_seen = last_seen;
-            e
-        };
-        let before = 100;
-        let sent_at = 200;
-        let seen = |entries: &Vec<LanInstance>| probe_reply_seen(entries.iter(), "hostb", "10.0.0.26", 29700, before, sent_at);
-        let refreshed = vec![entry("hostb", "10.0.0.26", 29700, 101)];
-        assert!(seen(&refreshed), "the probed endpoint refreshed");
-        let changed_port = vec![entry("HostB", "10.0.0.26", 29701, sent_at)];
-        assert!(seen(&changed_port), "heard at a changed port once the probe went out");
-        let handed_over = vec![entry("otherhost", "10.0.0.26", 29701, sent_at)];
-        assert!(!seen(&handed_over), "the address now answers as another host");
-        let still_stale = vec![entry("hostb", "10.0.0.26", 29701, before)];
-        assert!(!seen(&still_stale));
-        let elsewhere = vec![entry("hostb", "10.0.0.27", 29701, sent_at)];
-        assert!(!seen(&elsewhere));
-        // A sibling instance of the same host (another channel, another port)
-        // already fresh from mDNS before the probe went out is not a reply.
-        let sibling = vec![entry("hostb", "10.0.0.26", 29701, sent_at - 1)];
-        assert!(!seen(&sibling), "already fresh before the probe was sent");
+        for port in [29700, 29701] {
+            let mut replies = ProbeReplies::default();
+            let before = replies.generation;
+            let mut reply = peer("id", "10.0.0.26", port);
+            reply.hostname = "HostB".into();
+            replies.record(&reply);
+            assert!(probe_reply_seen(&replies, "hostb", "10.0.0.26", before));
+            assert!(!probe_reply_seen(&replies, "otherhost", "10.0.0.26", before));
+            assert!(!probe_reply_seen(&replies, "hostb", "10.0.0.27", before));
+        }
+    }
+
+    #[test]
+    fn an_unchanged_sibling_is_not_a_reply_but_a_same_second_update_is() {
+        let mut table = HashMap::new();
+        let mut replies = ProbeReplies::default();
+        let mut sibling = peer("sibling", "10.0.0.26", 29701);
+        sibling.hostname = "hostb".into();
+        merge_udp_peer(&mut table, &sibling, 200);
+        replies.record(&sibling);
+        let before = replies.generation;
+        assert!(!probe_reply_seen(&replies, "hostb", "10.0.0.26", before));
+        merge_udp_peer(&mut table, &sibling, 200);
+        assert!(!probe_reply_seen(&replies, "hostb", "10.0.0.26", before));
+        replies.record(&sibling);
+        assert!(probe_reply_seen(&replies, "hostb", "10.0.0.26", before));
+        assert_eq!(table.values().next().unwrap().last_seen, 200);
+    }
+
+    #[test]
+    fn reply_history_is_bounded_and_keeps_the_latest_endpoint_update() {
+        let mut replies = ProbeReplies::default();
+        for offset in 0..=MAX_UDP_PEERS {
+            replies.record(&peer("id", "10.0.0.26", 29700 + offset as u16));
+        }
+        assert_eq!(replies.endpoints.len(), MAX_UDP_PEERS);
+        assert!(!replies.endpoints.contains_key(&("10.0.0.26".into(), 29700)));
+        let before = replies.generation;
+        replies.record(&peer("id", "10.0.0.26", 29701));
+        assert_eq!(replies.endpoints.len(), MAX_UDP_PEERS);
+        assert!(replies.endpoints[&("10.0.0.26".into(), 29701)].0 > before);
     }
 
     const LINK_LOCAL_V6_FOR_TEST: &str = "fe80::1";
@@ -1296,6 +1326,7 @@ mod tests {
         }
         assert!(a.probe_state.socket.lock().is_some());
 
+        let before = a.probe_state.replies.lock().generation;
         assert!(a.directed_probe("127.0.0.1", addr_b.port()).await, "first probe sent");
         assert!(!a.directed_probe("127.0.0.1", addr_b.port()).await, "rate-limited");
 
@@ -1310,6 +1341,7 @@ mod tests {
         let listed = a.get_all_instances();
         assert_eq!(listed.len(), 1, "the reply refreshed the stale entry: {listed:?}");
         assert_eq!(listed[0].hostname, "host-b");
+        assert!(probe_reply_seen(&a.probe_state.replies.lock(), "host-b", "127.0.0.1", before));
     }
 
     /// When the loop ends the held socket is released, so the port is free for
