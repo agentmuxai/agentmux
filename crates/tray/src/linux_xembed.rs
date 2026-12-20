@@ -77,7 +77,8 @@ fn selection_owner(conn: &RustConnection, screen_num: usize) -> Result<Window, S
 }
 
 fn tray_visual_id(conn: &RustConnection, owner: Window, atom: Atom) -> Option<Visualid> {
-    let reply = conn.get_property(false, owner, atom, AtomEnum::CARDINAL, 0, 1).ok()?.reply().ok()?;
+    // The system-tray spec types `_NET_SYSTEM_TRAY_VISUAL` as VISUALID, not CARDINAL.
+    let reply = conn.get_property(false, owner, atom, AtomEnum::VISUALID, 0, 1).ok()?.reply().ok()?;
     let visual = reply.value32()?.next().filter(|v| *v != 0);
     visual
 }
@@ -616,12 +617,13 @@ impl XEmbed {
     /// there is no outside-click or Escape delivery, and `wait_for_event` would block with no
     /// dismissal path.
     fn grab_popup(&self, window: Window) -> bool {
+        // XGrabPointer accepts only pointer-event mask bits; EXPOSURE and KEY_PRESS in this mask
+        // are a BadValue that makes the menu immediately close. Those masks stay on the popup
+        // window itself.
         let mask = EventMask::BUTTON_PRESS
             | EventMask::BUTTON_RELEASE
             | EventMask::POINTER_MOTION
-            | EventMask::EXPOSURE
-            | EventMask::LEAVE_WINDOW
-            | EventMask::KEY_PRESS;
+            | EventMask::LEAVE_WINDOW;
         let pointer = self
             .conn
             .grab_pointer(false, window, mask, GrabMode::ASYNC, GrabMode::ASYNC, NONE, NONE, CURRENT_TIME)
