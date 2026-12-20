@@ -90,7 +90,8 @@ fn the_call_names_a_scratch_workspace_and_a_prompt_file_in_it() {
     let PromptIn::File(args) = MUSE.prompt else { panic!("Muse reads its prompt from a file") };
     let dir = std::path::Path::new("/scratch/call");
     let a = args(dir);
-    assert_eq!(a, ["--workspace", "/scratch/call", "--prompt-file", "/scratch/call/prompt.txt"].map(String::from));
+    let file = dir.join("prompt.txt").to_string_lossy().into_owned();
+    assert_eq!(a, ["--workspace", "/scratch/call", "--prompt-file", file.as_str()].map(String::from));
 }
 
 #[test]
