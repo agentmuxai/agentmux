@@ -11,6 +11,8 @@
 //!   one is pressed during the run, because a profile costs the page a few percent and the person's keystroke is what is protected;
 //! - the regression stop: the long-frame time of the person's page in the last 5 s is read each second, and when it is more than 20%
 //!   (and 20 ms a second) above what it was in the minute before, the profile stops, returns what it sampled, and the attach ends;
+//! - the machine's ceiling: not started while the machine is busy (processor use or free memory, read the way the Dreams read it before
+//!   they take a turn), and ended early, with what was sampled, when it has stayed busy for 10 s of the run;
 //! - at most 30 s, and it ends with the attach (Stop, the cap, the switch in Settings) or when the caller's request is dropped.
 //!
 //! A profile that the host could not stop is dropped, never left running in the person's window.
@@ -40,6 +42,12 @@ const HOST_WAIT: Duration = Duration::from_secs(12);
 const REGRESS_SPAN_S: f64 = 5.0;
 const REGRESS_RATIO: f64 = 1.2;
 const REGRESS_FLOOR_MS: f64 = 20.0;
+/// The machine is busy for this many looks in a row (one a second) before a running profile is ended.
+const BUSY_FOR_LOOKS: usize = 10;
+/// The time the check before a profile reads the processor over (sysinfo needs 200 ms between two reads to give a figure).
+const ADMISSION_SAMPLE: Duration = Duration::from_millis(250);
+/// How long to wait before trying again when the machine was busy at the start.
+const BUSY_RETRY_MS: u64 = 10_000;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -134,6 +142,42 @@ fn regressed(baseline_ms_per_s: Option<f64>, looks: &[(f64, f64)]) -> bool {
     rate > baseline * REGRESS_RATIO + REGRESS_FLOOR_MS
 }
 
+/// The machine's processor and memory reader. The processor figure is the use between two refreshes, so a read is only as current as
+/// the refresh before it.
+static SYSTEM: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
+
+/// Whether the machine is too busy to be profiled: the same read and the same bar the Dreams use to wait their turn, over the time
+/// since the last refresh. Refreshing is what starts the next interval.
+fn machine_busy() -> bool {
+    use crate::backend::memory::dream_schedule::host_under_load;
+    match SYSTEM.lock() {
+        Ok(mut guard) => {
+            let sys = guard.get_or_insert_with(sysinfo::System::new);
+            sys.refresh_cpu_usage();
+            sys.refresh_memory();
+            host_under_load(sys.global_cpu_usage(), sys.available_memory(), sys.total_memory())
+        }
+        Err(_) => false,
+    }
+}
+
+/// The machine's load over the last quarter second, for the check before a profile starts: a read that averaged over the time since
+/// the previous profile (an hour, perhaps) would miss a machine that became busy a minute ago.
+async fn machine_busy_now() -> bool {
+    tokio::task::spawn_blocking(|| {
+        machine_busy();
+        std::thread::sleep(ADMISSION_SAMPLE);
+        machine_busy()
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Whether the last `need` looks were all busy (and there are that many).
+fn busy_for(busy: &[bool], need: usize) -> bool {
+    busy.len() >= need && busy[busy.len() - need..].iter().all(|b| *b)
+}
+
 fn audit_note(state: &AppState, l: &super::Lease, note: &str) {
     let block_id = state.reactive_handler.block_for_uid(&l.uid).unwrap_or_default();
     tracing::info!(agent = %l.slug, attach_id = %l.id, "[debug-attach] {note}");
@@ -166,6 +210,9 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
         Ok(Some(o)) => o.block.oid.clone(),
         _ => return Err(Refusal::new("no_window", "you have no pane in a window, so there is no page to profile")),
     };
+    if machine_busy_now().await {
+        return Err(Refusal { error: "busy", message: "the machine is busy (processor or free memory): a profile would only add to it, so try again in a few seconds".into(), retry_after_ms: Some(BUSY_RETRY_MS) });
+    }
     let before = look(state, &who.uid).await;
     if let Err(wait_ms) = quiet_for(before.since_last_key_ms, QUIET_BEFORE_MS) {
         return Err(Refusal { error: "busy", message: "the person is typing in your window: a profile waits until they stop".into(), retry_after_ms: Some(wait_ms + 1) });
@@ -194,6 +241,7 @@ async fn profile(state: &AppState, who: &Who, body: &Value) -> Result<Value, Ref
     let why = match early {
         Some(Early::PersonTyping) => Some("the person started typing in this window"),
         Some(Early::Regression) => Some("the page got slower while it was profiled, so the profile stopped and the attach ended"),
+        Some(Early::MachineBusy) => Some("the machine stayed busy for 10 s, so the profile stopped"),
         _ => None,
     };
     audit_note(state, &lease, &format!("profile ended after {} s{}", began.elapsed().as_secs(), why.map_or(String::new(), |w| format!(" ({w})"))));
@@ -214,12 +262,14 @@ enum Early {
     PersonTyping,
     AttachEnded,
     Regression,
+    MachineBusy,
 }
 
 /// Waits out the run, checking each second that the attach still stands, the person is not typing and the page is not slower.
 async fn watch_run(state: &AppState, uid: &str, lease_id: &str, seconds: u64, baseline: Option<f64>) -> Option<Early> {
     let began = Instant::now();
     let mut looks: Vec<(f64, f64)> = Vec::new();
+    let mut busy: Vec<bool> = Vec::new();
     let cap = Duration::from_secs(seconds);
     // The time of the last look at the keyboard: the one before the profile began (the quiet check) is this call's own start.
     let mut last_look = began;
@@ -230,6 +280,10 @@ async fn watch_run(state: &AppState, uid: &str, lease_id: &str, seconds: u64, ba
             return Some(Early::AttachEnded);
         }
         let looked = Instant::now();
+        busy.push(machine_busy());
+        if busy_for(&busy, BUSY_FOR_LOOKS) {
+            return Some(Early::MachineBusy);
+        }
         let seen = look(state, uid).await;
         if typed_in_the_gap(seen.since_last_key_ms, looked.duration_since(last_look).as_millis() as u64) {
             return Some(Early::PersonTyping);
@@ -292,6 +346,19 @@ mod tests {
         assert!(!regressed(Some(0.0), &looks(&[0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])));
         assert!(!regressed(None, &looks(&[500.0; 8])));
         assert!(!regressed(Some(0.0), &[]));
+    }
+
+    #[test]
+    fn the_machine_must_stay_busy_for_the_whole_stretch_before_a_run_is_ended() {
+        let mut busy = vec![true; 9];
+        assert!(!busy_for(&busy, BUSY_FOR_LOOKS), "nine looks are not ten");
+        busy.push(true);
+        assert!(busy_for(&busy, BUSY_FOR_LOOKS));
+        busy.insert(0, false);
+        assert!(busy_for(&busy, BUSY_FOR_LOOKS), "a calm look older than the last ten does not matter");
+        busy[5] = false;
+        assert!(!busy_for(&busy, BUSY_FOR_LOOKS), "a calm look inside the last ten does");
+        assert!(!busy_for(&[], BUSY_FOR_LOOKS));
     }
 
     #[test]
