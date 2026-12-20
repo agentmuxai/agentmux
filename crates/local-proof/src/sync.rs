@@ -162,6 +162,16 @@ impl LoopbackClient {
     pub fn health(&self) -> Result<Value, String> {
         self.post("/auth/health", &json!({}))
     }
+
+    /// The App update-status answer, over the signed channel (`POST /auth/update-status`).
+    pub fn update_status(&self) -> Result<Value, String> {
+        self.post("/auth/update-status", &json!({}))
+    }
+
+    /// Start the Headless upgrade to `version` the way `agentmux update` asks for it (`POST /auth/update`).
+    pub fn start_update(&self, version: &str) -> Result<Value, String> {
+        self.post("/auth/update", &json!({ "action": "upgrade", "version": version }))
+    }
 }
 
 /// One hello: a channel srv has proved itself on, at the address `bound`.
@@ -447,7 +457,7 @@ mod tests {
             let channels = crate::Channels::default();
             let bound = format!("127.0.0.1:{port}");
             let mut accepted = Vec::new();
-            for _ in 0..4 {
+            for _ in 0..6 {
                 let (mut conn, _) = listener.accept().unwrap();
                 let (method, path, headers, body) = read_http_request(&mut conn);
                 if path == "/auth/hello" {
@@ -474,6 +484,17 @@ mod tests {
                         accepted.push(req["accept"].as_bool().unwrap_or(false));
                         json!({ "found": true })
                     }
+                    "/auth/update-status" => json!({
+                        "state": "available",
+                        "latest": "0.60.55",
+                        "can_download": true,
+                        "download": { "version": "0.60.55", "state": "ready" }
+                    }),
+                    "/auth/update" => {
+                        let req: Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(req["action"], "upgrade");
+                        json!({ "answer": { "result": "started", "version": req["version"].clone() } })
+                    }
                     _ => json!({}),
                 };
                 let bytes = serde_json::to_vec(&answer).unwrap();
@@ -487,6 +508,12 @@ mod tests {
         assert_eq!(client.mint_code().unwrap(), "code-1");
         assert_eq!(client.entry("code-1").unwrap(), Entry::Entered("kela-mivo".into()));
         assert!(client.answer("code-1", true).unwrap());
+        let status = client.update_status().unwrap();
+        assert_eq!(status["latest"], "0.60.55");
+        assert_eq!(status["download"]["state"], "ready");
+        let started = client.start_update("0.60.55").unwrap();
+        assert_eq!(started["answer"]["result"], "started");
+        assert_eq!(started["answer"]["version"], "0.60.55");
         assert_eq!(server.join().unwrap(), vec![true]);
     }
 
