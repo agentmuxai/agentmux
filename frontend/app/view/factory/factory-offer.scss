@@ -1,23 +1,27 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The first-run factory card. It sits in the pane and scrolls its own type list, so a narrow
-// pane still reaches every type. Short labels are not broken here; the template rows own their wrap.
+// The first-run factory card. It keeps its title, the type list and the links, and the list
+// scrolls on its own. It does not shrink to a cap: at a larger zoom that cap hid the list.
 
 .factory-offer {
-    flex: 0 1 auto;
+    flex: 0 0 auto;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
     min-width: 0;
-    min-height: 0;
     max-width: 100%;
-    max-height: 40%;
     box-sizing: border-box;
     padding: var(--space-2);
     border-bottom: 1px solid var(--border-color);
     background: var(--main-bg-color);
-    overflow: hidden;
+    overflow-x: hidden;
+}
+
+.factory-offer > * {
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .factory-offer__title {
@@ -36,10 +40,7 @@
 }
 
 .factory-offer__types {
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 0;
-    max-width: 100%;
+    min-height: 4.5rem;
     overflow: auto;
 }
 

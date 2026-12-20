@@ -1,0 +1,76 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The template rows. The component imports this, so a Kanban or Shortcuts card has the rows
+// without opening a Factory pane. A word breaks only when it is wider than the row.
+
+.factory-template-options {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    max-height: 16rem;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+// A row holds three lines and must not shrink to a one-line button. The list scrolls instead.
+.factory-template-options .factory-template-option {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+    width: 100%;
+    height: auto;
+    min-width: 0;
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    text-align: start;
+    white-space: normal;
+    box-sizing: border-box;
+}
+
+.factory-template-option--picked {
+    border-color: var(--accent-color);
+    outline: 1px solid var(--accent-color);
+}
+
+.factory-template-option__name {
+    // Stretched to the row. The Preview pill may shrink; a word breaks only when it is wider than the row.
+    display: flex;
+    align-self: stretch;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    font-weight: 600;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+// The Preview pill stays one line. In a pane too narrow for it whole, it shrinks instead of widening the row.
+.factory-template-option__name .ui-pill {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.factory-template-option__purpose {
+    color: var(--secondary-text-color);
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+.factory-template-option__meta {
+    color: var(--secondary-text-color);
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
