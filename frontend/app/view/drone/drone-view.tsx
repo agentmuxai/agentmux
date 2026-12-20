@@ -328,7 +328,7 @@ function fitView(s: CanvasState) {
     for (const n of nodes) {
         minX = Math.min(minX, n.position.x);
         minY = Math.min(minY, n.position.y);
-        maxX = Math.max(maxX, n.position.x + nodeWidth(m, n.id));
+        maxX = Math.max(maxX, n.position.x + TILE_W);
         maxY = Math.max(maxY, n.position.y + NH);
     }
     const w = maxX - minX || 1,
@@ -444,7 +444,7 @@ function onDrop(s: CanvasState, e: DragEvent) {
     if (!kind) return;
     const p0 = screenToFlow(s, e.clientX, e.clientY);
     // Center the node body roughly under the cursor.
-    s.m.addNode(kind, { x: p0.x - NODE_W / 2, y: p0.y - 20 });
+    s.m.addNode(kind, { x: p0.x - TILE_W / 2, y: p0.y - 20 });
     endChipDrag("drop");
 }
 
@@ -511,7 +511,7 @@ function startConn(s: CanvasState, e: PointerEvent, nodeId: string, handleId: st
     e.stopPropagation(); // don't start a node drag
     const node = s.m.draftAtom().graph.nodes.find((n) => n.id === nodeId);
     if (!node) return;
-    const sp = portFlowPos(s.m, node, "out", handleId);
+    const sp = portFlowPos(node, "out", handleId);
     s.setConn({ sourceId: nodeId, sourceHandle: handleId, x1: sp.x, y1: sp.y, x2: sp.x, y2: sp.y });
     window.addEventListener("pointermove", s.connMove);
     window.addEventListener("pointerup", s.connUp, { once: true });
@@ -599,8 +599,8 @@ const DroneEdge = (p: { model: DroneViewModel; edge: FlowEdge }): JSX.Element =>
     const src = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.source);
     const dst = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.target);
     const d = () => {
-        const a = portFlowPos(m, src()!, "out", edge.sourceHandle ?? "out");
-        const b = portFlowPos(m, dst()!, "in", edge.targetHandle ?? "in");
+        const a = portFlowPos(src()!, "out", edge.sourceHandle ?? "out");
+        const b = portFlowPos(dst()!, "in", edge.targetHandle ?? "in");
         return bezierPath(a.x, a.y, b.x, b.y);
     };
     return (
@@ -631,22 +631,18 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
     const selected = () => m.selectedAtom() === n.id;
     const runStatus = () => m.blockStatusAtom()[n.id];
     const loopIteration = () => m.loopIterationsAtom()[n.id];
-    // The node is as wide as its content, so its right-hand wire end follows the
-    // measured width (offsetWidth ignores the viewport's scale, so it is flow pixels).
-    const measure = (el: HTMLElement) => {
-        const sync = () => m.setNodeWidth(n.id, el.offsetWidth);
-        sync();
-        const ro = new ResizeObserver(sync);
-        ro.observe(el);
-        onCleanup(() => {
-            ro.disconnect();
-            m.setNodeWidth(n.id, 0);
-        });
+    // The editor overlay opens beside the tile; near the stage's right edge it flips to
+    // the tile's left instead, so the fields stay on the visible canvas.
+    const editorLeft = () => {
+        const cs = m.canvasSizeAtom();
+        const vp = m.viewportAtom();
+        if (cs.w <= 0) return true;
+        const visibleRight = (cs.w - vp.x) / vp.zoom;
+        return n.position.x + TILE_W + 12 + EDITOR_W <= visibleRight;
     };
     return (
         <div
             class="drone-node"
-            ref={measure}
             classList={{
                 "drone-node--selected": selected(),
             }}
@@ -674,8 +670,15 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
                 />
             </header>
             <NodeStatusBadge status={runStatus()} iteration={loopIteration()} />
-            <Show when={selected()} fallback={<div class="drone-node-summary">{nodeSummary(n)}</div>}>
-                <NodeFields model={m} node={n} />
+            <div class="drone-node-summary">{nodeSummary(n)}</div>
+            <Show when={selected()}>
+                <div
+                    class="drone-node-editor nowheel"
+                    classList={{ "drone-node-editor--flip": !editorLeft() }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                >
+                    <NodeFields model={m} node={n} />
+                </div>
             </Show>
             <NodePorts s={s} n={n} />
         </div>
@@ -802,29 +805,26 @@ export function runCopyEntries(r: { id: string; output: string; error?: string |
 
 
 // ── Port + edge geometry ──────────────────────────────────────────────
-// Node body is NODE_W wide; ports sit on the left (inputs) and right
-// (outputs) edges, distributed vertically around the header. These
-// helpers are the single source of truth for where a wire attaches, used
-// by both the rendered ports and the edge paths so they always line up.
+// Every node is the same fixed tile (TILE_W wide, `.drone-node`); ports sit on the left
+// (inputs) and right (outputs) edges, distributed vertically around the header. These
+// helpers are the single source of truth for where a wire attaches, used by both the
+// rendered ports and the edge paths so they always line up. Nothing measures a node:
+// the tile size is the layout footprint, and a selected node's editor is an overlay
+// beside the tile, so wires never move when a node is selected.
 
-// A node is as wide as its content (see `.drone-node`), up to this width; NODE_W is
-// also the width a selected node has, and what a wire assumes for a node that has
-// not been measured yet.
-const NODE_W = 248;
+// The one tile width, in flow pixels; `.drone-node`'s CSS width is this same value.
+export const TILE_W = 144;
+
+// The editor overlay's width: the node's fields at a readable measure, beside the tile.
+const EDITOR_W = 248;
 
 /** Vertical offset (px, node-relative) of port `idx` of `count`. */
 function portOffsetY(count: number, idx: number): number {
     return 26 + (idx - (count - 1) / 2) * 20;
 }
 
-/** A node's measured width, or the default before it is measured. */
-function nodeWidth(m: DroneViewModel, id: string): number {
-    return m.nodeWidthsAtom()[id] ?? NODE_W;
-}
-
 /** Flow-space center of a node's port. */
 function portFlowPos(
-    m: DroneViewModel,
     node: FlowNode,
     side: "in" | "out",
     handleId: string,
@@ -833,7 +833,7 @@ function portFlowPos(
     const list = side === "out" ? meta.outputs : meta.inputs;
     const idx = Math.max(0, list.findIndex((h) => h.id === handleId));
     return {
-        x: side === "out" ? node.position.x + nodeWidth(m, node.id) : node.position.x,
+        x: side === "out" ? node.position.x + TILE_W : node.position.x,
         y: node.position.y + portOffsetY(list.length, idx),
     };
 }
@@ -844,12 +844,13 @@ function bezierPath(x1: number, y1: number, x2: number, y2: number): string {
     return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
 
-// ── NodeFields — inline in-node parameter editing ────────────────────
+// ── NodeFields — the selected node's parameter editing ───────────────
 //
-// Rendered inside the node body when the node is selected. Replaces the
-// old right-side InspectorPanel: no more slide-over. Every interactive
-// element carries class "nodrag" so interacting with a field never drags
-// the node or pans/zooms the canvas.
+// Rendered in the editor overlay beside the node when it is selected (see
+// `.drone-node-editor`), so editing never changes the node's tile footprint.
+// Replaces the old right-side InspectorPanel: no more slide-over. Every
+// interactive element carries class "nodrag" so interacting with a field
+// never drags the node or pans/zooms the canvas.
 //
 // Long text fields (task, body, template) use auto-grow textareas capped
 // at 5 lines. The Variables list stays inline here in PR1; a popover

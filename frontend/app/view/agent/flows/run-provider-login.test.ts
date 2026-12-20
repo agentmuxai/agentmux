@@ -936,9 +936,8 @@ describe("runProviderLogin — awaited in-app session (awaitTier1Completion)", (
             awaitTier1Completion: true,
             existingAccountId: "acct-existing",
         });
-        // 2 grace re-checks after the first child-gone observation, same
-        // window as the "no credential ever landing" case.
-        await vi.advanceTimersByTimeAsync(6_000);
+        // The same grace after the first child-gone observation as the "no credential ever landing" case.
+        await vi.advanceTimersByTimeAsync(24_000);
         const outcome = await promise;
 
         expect(outcome).toBe("inapp-ended");
@@ -988,7 +987,7 @@ describe("runProviderLogin — awaited in-app session (awaitTier1Completion)", (
             awaitTier1Completion: true,
             existingAccountId: "acct-existing",
         });
-        await vi.advanceTimersByTimeAsync(6_000);
+        await vi.advanceTimersByTimeAsync(24_000);
         const outcome = await promise;
 
         expect(outcome).toBe("inapp-ended");
@@ -1037,9 +1036,8 @@ describe("runProviderLogin — awaited in-app session (awaitTier1Completion)", (
             log: vi.fn(),
             awaitTier1Completion: true,
         });
-        // 2 grace re-checks after the first child-gone observation = 3
-        // poll ticks (6s), nowhere near the 5-minute window.
-        await vi.advanceTimersByTimeAsync(6_000);
+        // The grace after the first child-gone observation (20 s) is nowhere near the 5-minute window.
+        await vi.advanceTimersByTimeAsync(24_000);
         const outcome = await promise;
 
         expect(outcome).toBe("inapp-ended");
@@ -1047,6 +1045,31 @@ describe("runProviderLogin — awaited in-app session (awaitTier1Completion)", (
         expect(hub.cancelCliLogin).toHaveBeenCalledTimes(1);
         // No automatic tier 3 fallback — the user already has the URL.
         expect(hub.openLoginTerminal).not.toHaveBeenCalled();
+    });
+
+    it("keeps waiting after the child is gone, and completes when the credential is written 10 s later (a CLI that writes after its login process exits)", async () => {
+        vi.useFakeTimers();
+        hub.runCliLogin.mockResolvedValue(CLAUDE_AUTHORIZE_URL);
+        hub.getCliLoginStatus.mockResolvedValue({ active: false, credential_changed: true });
+        let written = false;
+        hub.checkCliAuthCommand.mockImplementation(async () => ({ authenticated: written }));
+
+        const promise = runProviderLogin({
+            provider: claude,
+            cliPath: "x",
+            authEnv: { CLAUDE_CONFIG_DIR: "C:/auth" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            awaitTier1Completion: true,
+        });
+        // Past the old 6 s cut-off, still no credential: not ended yet.
+        await vi.advanceTimersByTimeAsync(10_000);
+        written = true;
+        await vi.advanceTimersByTimeAsync(4_000);
+        const outcome = await promise;
+
+        expect(outcome).not.toBe("inapp-ended");
+        expect(outcome).not.toBe("inapp-timeout");
     });
 
     it("returns 'inapp-timeout' promptly when cancelled, reaping the child", async () => {

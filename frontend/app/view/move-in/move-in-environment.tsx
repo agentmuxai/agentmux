@@ -182,7 +182,7 @@ function OngoingSection(props: { ongoing: SummaryOngoing | null; stores: Summary
                     <>
                         <p class="move-in-muted">{t("moveIn.ongoing.offHint")}</p>
                         <div class="move-in-actions">
-                            <Button tone="accent" onClick={() => props.onOngoing("start")}>
+                            <Button tone="accent" onClick={() => props.onOngoing("start")} data-testid="move-in-ongoing-start">
                                 {t("moveIn.ongoing.start")}
                             </Button>
                         </div>
@@ -209,10 +209,10 @@ function OngoingSection(props: { ongoing: SummaryOngoing | null; stores: Summary
                     </p>
                 </Show>
                 <div class="move-in-actions">
-                    <Button tone="accent" onClick={() => props.onOngoing("extend", { days: 30 })}>
+                    <Button tone="accent" onClick={() => props.onOngoing("extend", { days: 30 })} data-testid="move-in-ongoing-extend">
                         {t("moveIn.ongoing.extend")}
                     </Button>
-                    <Button tone="quiet" onClick={() => props.onOngoing("stop")}>
+                    <Button tone="quiet" onClick={() => props.onOngoing("stop")} data-testid="move-in-ongoing-stop">
                         {t("moveIn.ongoing.stop")}
                     </Button>
                 </div>
@@ -325,14 +325,14 @@ export function MoveInSummary(props: SummaryProps): JSX.Element {
                 <div class="move-in-actions">
                     <Show when={first()}>
                         {(agent) => (
-                            <Button tone="accent" onClick={() => props.onStartAgent(agent())}>
+                            <Button tone="accent" onClick={() => props.onStartAgent(agent())} data-testid="move-in-start-agent">
                                 {t("moveIn.summary.startAgent", { name: agent().name })}
                             </Button>
                         )}
                     </Show>
                     <Show when={props.board}>
                         {(board) => (
-                            <Button onClick={() => props.onOpenBoard(board().slug)}>
+                            <Button onClick={() => props.onOpenBoard(board().slug)} data-testid="move-in-open-board">
                                 {t(board().tasks === 1 ? "moveIn.summary.openBoardOne" : "moveIn.summary.openBoard", {
                                     name: board().name,
                                     count: String(board().tasks),
@@ -342,6 +342,7 @@ export function MoveInSummary(props: SummaryProps): JSX.Element {
                     </Show>
                     <Button
                         tone={props.ongoing?.active ? "quiet" : "accent"}
+                        data-testid="move-in-ongoing-summary"
                         onClick={() =>
                             props.ongoing?.active ? props.onOngoing("extend", { days: 30 }) : props.onOngoing("start")
                         }

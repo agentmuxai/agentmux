@@ -267,7 +267,7 @@ describe("the Drone pane's sections", () => {
         hostApply = (patch) => void h.setMeta(patch);
         const { container } = render(() => <DroneView model={model} />);
         await waitFor(() => expect(container.querySelector(".drone-trigger")).toBeTruthy());
-        const open = [...container.querySelectorAll(".drone-trigger button")].find((b) => b.textContent === "Open job") as HTMLButtonElement;
+        const open = [...container.querySelectorAll(".drone-trigger-tile")].find((b) => b.textContent?.includes("File the report")) as HTMLButtonElement;
         fireEvent.click(open);
         await waitFor(() => expect(openDest.fn).toHaveBeenCalledWith({ view: "drone", place: "job", values: { job: "j-task" } }, expect.anything()));
         await waitFor(() => expect(h.meta()["drone:section"]).toBe("jobs"));
