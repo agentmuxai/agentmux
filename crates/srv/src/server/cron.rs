@@ -523,6 +523,31 @@ fn attach_or_convert_job(
     }
 }
 
+/// Parse a create body: the cron shape (no `jobVersion`) carries its target, creator and limits beside the definition.
+fn parse_create_definition(
+    state: &AppState,
+    caller: Option<&Caller>,
+    body: &Value,
+    check: Check,
+) -> Result<(JobDefinition, Option<CronCreateRequest>), String> {
+    let legacy = match body.get("jobVersion") {
+        Some(_) => None,
+        None => Some(serde_json::from_value::<CronCreateRequest>(body.clone()).map_err(|e| format!("invalid job: {e}"))?),
+    };
+    let def = match &legacy {
+        Some(req) => {
+            super::actor::check_actor(state, caller, super::actor::ActorSite::CronCreate, Some(&req.created_by));
+            legacy_definition(req, check)?
+        }
+        None => {
+            let mut body = body.clone();
+            jobs::from_template::apply(&mut body, None)?;
+            JobDefinition::parse(&body, check)?
+        }
+    };
+    Ok((def, legacy))
+}
+
 /// Create a job from a definition or the cron shape. `origin.from_host`: the
 /// operator's decision, from the host route (`handle_host_jobs`) or the
 /// app's own proven window (`jobs.save`): the only way to create a job that
@@ -533,27 +558,8 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
     let from_host = origin.from_host;
     let check = Check { fresh: true, now_ms: agentmux_common::time::now_ms() };
     let who = if from_host { Who::Operator } else { who(state, caller) };
-    // The cron shape (no `jobVersion`) carries its target, creator and limits
-    // beside the definition.
-    let legacy = match body.get("jobVersion") {
-        Some(_) => None,
-        None => match serde_json::from_value::<CronCreateRequest>(body.clone()) {
-            Ok(req) => Some(req),
-            Err(e) => return bad_request(format!("invalid job: {e}")),
-        },
-    };
-    let parsed = match &legacy {
-        Some(req) => {
-            super::actor::check_actor(state, caller, super::actor::ActorSite::CronCreate, Some(&req.created_by));
-            legacy_definition(req, check)
-        }
-        None => {
-            let mut body = body.clone();
-            jobs::from_template::apply(&mut body, None).and_then(|()| JobDefinition::parse(&body, check))
-        }
-    };
-    let mut def = match parsed {
-        Ok(def) => def,
+    let (mut def, legacy) = match parse_create_definition(state, caller, &body, check) {
+        Ok(x) => x,
         Err(e) => return bad_request(e),
     };
     if let Err(e) = may_define_job(state, &who, &def, None) {
