@@ -1,6 +1,6 @@
 # Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux
 
-**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740; the per-command counters and instance-state sizes of 1a, profile (1b) and the probe window (1c) remain.
+**Status:** active (spec for task #50731, approved; the build is #50732). Slice 1a (observe) is built by PR #10740; the instance-state sizes of 1a, the off switch, profile (1b) and the probe window (1c) remain.
 **Date:** 2026-12-19. Repository: agentmux. Owner: the performance seat.
 **Related:** `SPEC_CEF_CDP_IN_PROCESS_AND_DEBUG_PORT_OPT_IN_2026_09_25.md` (the in-process CDP transport this builds on),
 `SPEC_AGENT_UI_AUTOMATION_CLICK_SCREENSHOT_2026_08_18.md` (pane scoping), `SPEC_PERFORMANCE_INSTRUMENTATION_AND_OPTIMIZATION.md`,
@@ -273,8 +273,8 @@ What PR #10740 ships, and where it differs from the sections above:
 - **Windows.** Observe reads every window of AgentMux's own (top-level windows and floaters, at most 8, never an approval window or a browser pane) and answers `windows: [{ window, own_pane_here, snapshot | error }]`, a window named by its place in the list; `windows: "own"` reads only the one that holds the agent's pane. The `page` group says which window is visible and focused.
 - **Chip.** `agentmux:debug-attach` in the status bar: who, the minutes left, one click to Stop. Each window reads the state every
   4 seconds while it is in view (a typed event would need generated bindings; it is the follow-up that removes the poll).
-- **Not in this slice.** Per-command srv counters (calls, bytes, time), the instance-state sizes (tasks per board, store collections),
-  profile, probe and the settings switch to turn attaches off.
+- **Not in this slice.** The instance-state sizes (tasks per board, store collections), profile, probe and the settings switch to turn
+  attaches off. (Per-command counters: section 10.2.)
 
 ## 10.2 Per-command counters as built
 
