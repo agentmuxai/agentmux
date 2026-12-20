@@ -28,7 +28,7 @@ const TOKENS = `:root{
   --font-sans:Arial,sans-serif;--space-0-5:2px;--space-1:4px;--space-1-5:6px;--space-2:8px;--space-3:12px;--space-4:16px;
   --radius-sm:0;--radius-full:999px;--leading-tight:1.2;--duration-decorative-base:0s;--ease-out:linear;
 }
-body{margin:0;background:#000;color:#ddd;font:13px Arial,sans-serif}
+body{margin:0;background:#000;color:#ddd;font:13px "Segoe UI",sans-serif}
 .ui-tag > i{display:inline-block;width:1em;height:1em}
 .pane{box-sizing:border-box;padding:16px}`;
 
@@ -70,6 +70,7 @@ const measure = (id) => {
     whiteSpace: cs.whiteSpace,
     overflowWrap: cs.overflowWrap,
     pastRight: text.right - c.right,
+    pastRibbon: text.right - r.right,
     pastLeft: c.left - text.left,
     lineCount: range.getClientRects().length,
     overCaption: cap.bottom - r.top,
@@ -94,6 +95,7 @@ interface Box {
     whiteSpace: string;
     overflowWrap: string;
     pastRight: number;
+    pastRibbon: number;
     pastLeft: number;
     lineCount: number;
     overCaption: number;
@@ -135,6 +137,7 @@ describe("the install ribbon on a New Agent card", () => {
             expect(box.whiteSpace).toBe("normal");
             expect(box.overflowWrap).toBe("normal");
             expect(box.pastRight).toBeLessThanOrEqual(1);
+            expect(box.pastRibbon).toBeLessThanOrEqual(1);
             expect(box.pastLeft).toBeLessThanOrEqual(1);
             expect(box.overCaption).toBeLessThanOrEqual(1);
             expect(box.overTitle).toBeLessThanOrEqual(1);
@@ -146,6 +149,7 @@ describe("the install ribbon on a New Agent card", () => {
     it("stays clear of the chips on a narrow card", () => {
         if (!BROWSER) return;
         expect(measured.chips.pastRight).toBeLessThanOrEqual(1);
+        expect(measured.chips.pastRibbon).toBeLessThanOrEqual(1);
         expect(measured.chips.pastLeft).toBeLessThanOrEqual(1);
         expect(measured.chips.overTags).toBeLessThanOrEqual(1);
     });

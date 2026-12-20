@@ -343,11 +343,14 @@
             // The corner ribbon wraps at spaces so its words stay inside the card.
             // Words stay whole. A wide card is not narrow, so it keeps the one-line ribbon.
             .ui-tag--ribbon {
-                // A flex row does not wrap its label. Block layout does, at spaces,
-                // and the max width keeps the words inside the card.
+                // A flex row does not wrap its label. Block layout does, at spaces.
+                // min-content keeps the longest word, "install", inside the box. A
+                // max-content width was sizing the box to "Click" and letting the
+                // longer word paint past the card.
                 display: block;
                 width: max-content;
-                max-width: calc(100% - var(--space-2));
+                min-width: min-content;
+                max-width: 100%;
                 white-space: normal;
                 overflow-wrap: normal;
                 hyphens: none;
@@ -365,6 +368,15 @@
                     align-self: flex-end;
                     max-width: 100%;
                     margin-top: var(--space-2);
+                }
+            }
+
+            // At 168px and 200% the card is about 114px and "install" is the wide word.
+            // Tighter padding gives that word the card's inner width without breaking it.
+            @container (max-width: 130px) {
+                .ui-tag--ribbon {
+                    padding-right: var(--space-1);
+                    padding-left: var(--space-1);
                 }
             }
         }
