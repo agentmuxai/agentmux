@@ -504,6 +504,73 @@ describe("Open, Attach and Switch", () => {
         expect(panels.isRowExpanded("a")).toBe(false);
     });
 
+    it("Login brings the window holding a signed-out agent's pane to the front, then starts its sign-in there", async () => {
+        const order: string[] = [];
+        const onAttach = vi.fn(async () => {
+            order.push("attach");
+        });
+        const onSwitchToExisting = vi.fn(async (blockId: string) => {
+            order.push(`switch:${blockId}`);
+            return { ok: true } as const;
+        });
+        const { panels } = build({
+            onAttach,
+            onSwitchToExisting,
+            openDefinitions: () => new Map([["a", "blk-other"]]),
+            openLocations: () => new Map([["a", { blockId: "blk-other", here: false, label: "open in another window" }]]),
+            resolveOpenDefinitions: vi.fn().mockResolvedValue(new Map([["a", "blk-other"]])),
+            runtimeOf: () => ({ state: "signed_out", block_id: "blk-other" }) as never,
+        });
+        panels.setOpenMenuId("a");
+        await panels.handleLogin(A);
+        expect(onSwitchToExisting).toHaveBeenCalledWith("blk-other");
+        expect(onAttach).toHaveBeenCalledWith(A);
+        expect(order).toEqual(["switch:blk-other", "attach"]);
+        expect(panels.isRowExpanded("a")).toBe(false);
+        expect(panels.switchState("a")).toEqual({ busy: false, error: null });
+    });
+
+    it("Login keeps the plain open path for a signed-out agent whose pane is in this window", async () => {
+        const onAttach = vi.fn().mockResolvedValue(undefined);
+        const onSwitchToExisting = vi.fn().mockResolvedValue({ ok: true });
+        const { panels } = build({
+            onAttach,
+            onSwitchToExisting,
+            openDefinitions: () => new Map([["a", "blk-here"]]),
+            openLocations: () => new Map([["a", { blockId: "blk-here", here: true, label: "open in another pane" }]]),
+            runtimeOf: () => ({ state: "signed_out", block_id: "blk-here" }) as never,
+        });
+        panels.setOpenMenuId("a");
+        await panels.handleLogin(A);
+        expect(onSwitchToExisting).not.toHaveBeenCalled();
+        expect(onAttach).toHaveBeenCalledWith(A);
+        expect(panels.isRowExpanded("a")).toBe(false);
+    });
+
+    it("Login keeps the panel open with the reason when the signed-out agent's window could not be brought to the front", async () => {
+        const onAttach = vi.fn().mockResolvedValue(undefined);
+        const onSwitchToExisting = vi.fn().mockResolvedValue({
+            ok: false,
+            message: "Couldn't switch to its pane: its window could not be brought to the front.",
+        });
+        const { panels } = build({
+            onAttach,
+            onSwitchToExisting,
+            openDefinitions: () => new Map([["a", "blk-other"]]),
+            openLocations: () => new Map([["a", { blockId: "blk-other", here: false, label: "open in another window" }]]),
+            runtimeOf: () => ({ state: "signed_out", block_id: "blk-other" }) as never,
+        });
+        panels.setOpenMenuId("a");
+        await panels.handleLogin(A);
+        expect(onSwitchToExisting).toHaveBeenCalledWith("blk-other");
+        expect(onAttach).not.toHaveBeenCalled();
+        expect(panels.isRowExpanded("a")).toBe(true);
+        expect(panels.switchState("a")).toEqual({
+            busy: false,
+            error: "Couldn't switch to its pane: its window could not be brought to the front.",
+        });
+    });
+
     it("Login falls back to reattach when there is no attach handler", async () => {
         const onReattach = vi.fn();
         const noAttach = build({

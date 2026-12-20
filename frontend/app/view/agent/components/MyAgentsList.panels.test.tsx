@@ -257,6 +257,37 @@ describe("MyAgentsList — tile and panels", () => {
         expect(onSwitchToExisting).not.toHaveBeenCalled();
     });
 
+    it("brings the other window to the front before starting a signed-out agent's sign-in", async () => {
+        const order: string[] = [];
+        const onAttach = vi.fn(async () => {
+            order.push("attach");
+        });
+        const onSwitchToExisting = vi.fn(async (blockId: string) => {
+            order.push(`switch:${blockId}`);
+            return { ok: true } as const;
+        });
+        await mount([makeRow({ definition_id: "def-claude" })], {
+            onAttach,
+            onSwitchToExisting,
+            openDefinitions: () => new Map([["def-claude", "blk-other"]]),
+            openLocations: () => new Map([["def-claude", { blockId: "blk-other", here: false, label: "open in another window" }]]),
+            resolveOpenDefinitions: async () => new Map([["def-claude", "blk-other"]]),
+            runtimeOf: () => ({
+                agent_id: "def-claude",
+                state: "signed_out",
+                desired: "running",
+                name: "Maks",
+                block_id: "blk-other",
+            }),
+        });
+        await userEvent.click(screen.getByTestId("agent-my-agents-entry"));
+        await userEvent.click(await screen.findByTestId("agent-login"));
+        await vi.waitFor(() => expect(onAttach).toHaveBeenCalled());
+        expect(onSwitchToExisting).toHaveBeenCalledWith("blk-other");
+        expect(order).toEqual(["switch:blk-other", "attach"]);
+        expect(panel()).toBeNull();
+    });
+
     it("leaves focus on the revealed pane after the panel closes", async () => {
         const revealed = document.createElement("button");
         revealed.textContent = "revealed pane";
