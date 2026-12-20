@@ -162,8 +162,8 @@ function FactoryGraph(props: {
     );
 }
 
-/** The detail panel for the selected stage or gate, with its way into the Kanban (§4.2). */
-function FactoryDetail(props: {
+/** The detail panel for the selected stage or gate, with its way into the Kanban (§4.2). Exported for its render test. */
+export function FactoryDetail(props: {
     node: FactoryNode | null;
     gate: FactoryGate | null;
     afterNode: FactoryNode | undefined;
@@ -182,7 +182,8 @@ function FactoryDetail(props: {
                             <p>{t("kanbanBoard.collapsed.onHold", { n: node().held })}</p>
                         </Show>
                         <Show when={node().medianTokens !== null}>
-                            <p>{t("factory.medianTokens", { n: node().medianTokens as number })}</p>
+                            {/* A stage grouping several sources shows a count-weighted median of the per-source medians, which is approximate. */}
+                            <p>{t(node().sources.length > 1 ? "factory.medianTokensApprox" : "factory.medianTokens", { n: node().medianTokens as number })}</p>
                         </Show>
                         <Button density="compact" tone="quiet" onClick={() => props.onOpenStage(node().sources[0])}>
                             {t("factory.openInKanban")}
@@ -199,13 +200,14 @@ function FactoryDetail(props: {
             </Show>
             <Show when={props.gate}>
                 {(gate) => {
-                    const words = gateWords(gate().id);
+                    // A memo, not a plain capture: this Show keeps its children across gate-to-gate changes, so the words must re-derive.
+                    const words = createMemo(() => gateWords(gate().id));
                     return (
                         <>
-                            <h3>{words.label}</h3>
-                            <p>{words.rule}</p>
+                            <h3>{words().label}</h3>
+                            <p>{words().rule}</p>
                             <p>
-                                {words.who} ·{" "}
+                                {words().who} ·{" "}
                                 {gate().count === null
                                     ? t("factory.ruleOnly")
                                     : t(gate().count === 1 ? "factory.gate.waiting.one" : "factory.gate.waiting.other", { count: gate().count as number })}
@@ -213,7 +215,7 @@ function FactoryDetail(props: {
                             <Show when={props.afterNode?.sources[0]}>
                                 {(source) => (
                                     <Button density="compact" tone="quiet" onClick={() => props.onOpenStage(source())}>
-                                        {t("factory.openInKanban")}
+                                        {t("factory.openFollowingStage", { stage: props.afterNode?.stage.name ?? "" })}
                                     </Button>
                                 )}
                             </Show>
