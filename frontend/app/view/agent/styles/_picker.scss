@@ -320,6 +320,27 @@
             margin-top: auto;
         }
 
+        // A narrow card, with or without a corner action. The list is inline-flex, so it
+        // grows with the chips and runs past a card narrower than the row. Stretch it
+        // to the card and let the chips wrap. min-width 0 lets that width win over the
+        // chips' min-content. An installed card with no session has chips and no action.
+        &.agent-card--narrow .agent-card-tags {
+            align-self: stretch;
+            max-width: 100%;
+            min-width: 0;
+        }
+
+        // At 200% in a 168px pane the card's content is about 35px. "Local" is wider
+        // than that, so a chip box stretched to the card lets the word paint past the
+        // edge. A 200px pane is about 51px and the chips fit. Hide the row only under 44px.
+        &.agent-card--narrow {
+            @container (max-width: 44px) {
+                .agent-card-tags {
+                    display: none;
+                }
+            }
+        }
+
         // A card with the corner action and no chips has no tag row to hold it: the ribbon is on the corner alone, and is
         // taller than the bottom padding, so it would sit over the caption's last line. It gets a line of its own at
         // any card width. (A card with chips reserves its own: see below.)
