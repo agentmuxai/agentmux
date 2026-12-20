@@ -168,7 +168,7 @@ async fn take_popup_window(
         return err_response(StatusCode::NOT_FOUND, format!("popup window {window_id:?} closed while it was being taken over"));
     }
     // The opener's strip names the new driver at once, with the person's take-back.
-    crate::server::ui_handlers::update_popup_windows_strip(state, &w.opener);
+    crate::server::ui_handoff_handlers::update_popup_windows_strip(state, &w.opener);
     let browsing_as = crate::server::browser_identity::browsing_as(&block.meta);
     note(&w.opener, agent, Kind::TookControl).detail(&format!("popup window {window_id}: {why}")).how(how).record(state);
     tracing::info!(agent_id = %agent, window = %window_id, opener = %w.opener, "[browser-owner] agent took control of a popup window");
@@ -314,7 +314,7 @@ fn release_popup_window(state: &AppState, agent: &str, window_id: &str) -> axum:
     if !crate::server::browser_popup::release_window(window_id) {
         return err_response(StatusCode::NOT_FOUND, format!("popup window {window_id:?} closed while it was being released"));
     }
-    crate::server::ui_handlers::update_popup_windows_strip(state, &w.opener);
+    crate::server::ui_handoff_handlers::update_popup_windows_strip(state, &w.opener);
     note(&w.opener, agent, Kind::Released).detail(&format!("popup window {window_id}")).how(How::Allowed).record(state);
     tracing::info!(agent_id = %agent, window = %window_id, "[browser-owner] agent released a popup window");
     (StatusCode::OK, Json(json!({ "ok": true, "data": { "pane": window_id } }))).into_response()

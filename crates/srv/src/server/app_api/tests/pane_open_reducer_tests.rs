@@ -2280,7 +2280,7 @@ async fn a_popup_window_is_driven_through_the_pane_that_opened_it() {
     // When the host registers (either side restarted), every popup window
     // record and every saved strip goes: those windows are gone or unknown.
     assert!(state.mstore.must_get::<crate::backend::obj::Block>(&persons).unwrap().meta["browser:popup_windows"].is_array());
-    crate::server::ui_handlers::reset_popup_windows(&state);
+    crate::server::ui_handoff_handlers::reset_popup_windows(&state);
     assert!(crate::server::browser_popup::window(win2).is_none());
     let block = state.mstore.must_get::<crate::backend::obj::Block>(&persons).unwrap();
     assert!(block.meta.get("browser:popup_windows").is_none_or(|v| v.is_null()));
