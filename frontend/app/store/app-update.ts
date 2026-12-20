@@ -99,6 +99,14 @@ export function downloadFollowsCheck(
     return availableRelease(s) !== null && releaseDownload(s) === null;
 }
 
+/**
+ * Drop a "restarting" download state left from the previous connection: once a fresh connection has answered, the
+ * old server that was restarting is gone, so the chip must not stay on "Restarting…" if the new status request fails.
+ */
+export function clearStaleRestarting(): void {
+    if (releaseDownload(appUpdate())?.state === "restarting") setAppUpdate(null);
+}
+
 /** Ask srv for the status now (a window opened after the last event). */
 export async function loadAppUpdate(): Promise<void> {
     try {

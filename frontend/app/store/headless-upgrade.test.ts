@@ -7,19 +7,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     actOnServer,
+    actOnVersion,
     clearUpgradeStarted,
     nextPhase,
     noteUpgradeStarted,
     outcomeOf,
+    readVersionReloadAttempt,
     refreshOnFreshServer,
     stepOf,
     upgradeView,
+    versionAction,
     viewOf,
     type Started,
 } from "./headless-upgrade";
 import { GIVE_UP_AFTER_MS, SIGNED_OUT_AFTER_MS, noteProbe, startWatching } from "./headless-upgrade";
 import { versionFrom, probeServerVersion } from "./headless-upgrade-probe";
-import { freshSrvVersion, noteSrvConnectionLost, noteSrvConnectionOpened, onSrvInfo } from "./srv-info";
+import { UI_VERSION, freshSrvVersion, noteSrvConnectionLost, noteSrvConnectionOpened, onSrvInfo } from "./srv-info";
 
 const asked: Started = { from: "0.60.54", to: "0.60.55", phase: "asked" };
 const down: Started = { ...asked, phase: "down" };
@@ -152,16 +155,16 @@ describe("the note this tab keeps, over a whole upgrade", () => {
         expect(upgradeView("ready", null)).toEqual({ kind: "hidden" });
     });
 
-    it("asks for the status again when a new connection has answered, only for a tab that started an upgrade", () => {
+    it("asks for the status again when a new connection has answered, on any open page", () => {
         const load = vi.fn();
         refreshOnFreshServer("0.60.54", load);
-        expect(load).not.toHaveBeenCalled();
+        expect(load).toHaveBeenCalledTimes(1);
+        refreshOnFreshServer(undefined, load);
+        expect(load).toHaveBeenCalledTimes(1);
         onSrvInfo({ version: "0.60.54" });
         noteUpgradeStarted("0.60.55");
-        refreshOnFreshServer(undefined, load);
-        expect(load).not.toHaveBeenCalled();
         refreshOnFreshServer("0.60.54", load);
-        expect(load).toHaveBeenCalledTimes(1);
+        expect(load).toHaveBeenCalledTimes(2);
     });
 
     it("is not fooled by a connection that drops and returns while agents are still waited for", () => {
@@ -281,6 +284,125 @@ describe("watching the public route while the cover is up", () => {
         noteProbe({ reachable: true, version: "0.60.55" }, 1_000);
         noteProbe({ reachable: true, version: "0.60.55" }, 1_000 + SIGNED_OUT_AFTER_MS * 2);
         expect(upgradeView("restarting", null)).not.toMatchObject({ kind: "signed-out" });
+    });
+});
+
+describe("a page left open across a Headless restart, that did not start the upgrade", () => {
+    const waited = (over: Partial<{ coverMs: number; answeringMs: number; answering: string | null }> = {}) => ({
+        coverMs: 0,
+        answeringMs: 0,
+        answering: null,
+        ...over,
+    });
+
+    it("says it is reconnecting while the server is given time to answer", () => {
+        expect(viewOf(null, null, undefined, true, null, waited(), "", null, "headless")).toEqual({ kind: "reconnecting" });
+    });
+
+    it("leaves a desktop page and a live connection alone", () => {
+        expect(viewOf(null, null, undefined, true, null, waited(), "", null, "desktop")).toEqual({ kind: "hidden" });
+        expect(viewOf(null, null, undefined, false, null, waited(), "", null, "headless")).toEqual({ kind: "hidden" });
+    });
+
+    it("says it was signed out when the server answers its public route for a while and this page has not joined it", () => {
+        expect(viewOf(null, null, undefined, true, null, waited({ answering: "0.60.55", answeringMs: SIGNED_OUT_AFTER_MS - 1 }), "", null, "headless")).toEqual({ kind: "reconnecting" });
+        expect(viewOf(null, null, undefined, true, null, waited({ answering: "0.60.55", answeringMs: SIGNED_OUT_AFTER_MS }), "", null, "headless")).toEqual({
+            kind: "signed-out-restart",
+            answering: "0.60.55",
+        });
+    });
+
+    it("never waits for ever: after the time allowed it says what it knows, with Reload", () => {
+        expect(viewOf(null, null, undefined, true, null, waited({ coverMs: GIVE_UP_AFTER_MS - 1 }), "", null, "headless")).toEqual({ kind: "reconnecting" });
+        expect(viewOf(null, null, undefined, true, null, waited({ coverMs: GIVE_UP_AFTER_MS }), "", null, "headless")).toEqual({ kind: "unreachable", answering: null });
+        expect(viewOf(null, null, undefined, true, null, waited({ coverMs: GIVE_UP_AFTER_MS, answering: "0.60.55" }), "", null, "headless")).toEqual({
+            kind: "unreachable",
+            answering: "0.60.55",
+        });
+    });
+
+    it("shows the version mismatch instead of looping when reloading already came back as the old page", () => {
+        expect(viewOf(null, null, undefined, false, null, waited(), "", "0.60.55", "headless")).toEqual({ kind: "version-mismatch", server: "0.60.55" });
+    });
+
+    it("probes the public route and turns signed out after the new version answers while the connection stays down", async () => {
+        vi.useFakeTimers();
+        try {
+            window.sessionStorage.clear();
+            clearUpgradeStarted();
+            onSrvInfo({ version: "0.60.54", platform: "win32", serverKind: "headless" });
+            noteSrvConnectionLost();
+            const probe = vi.fn().mockResolvedValue({ reachable: true, version: "0.60.55" });
+            const stop = startWatching(probe, 2_000);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(upgradeView(undefined, null)).toEqual({ kind: "reconnecting" });
+            await vi.advanceTimersByTimeAsync(SIGNED_OUT_AFTER_MS + 2_000);
+            expect(upgradeView(undefined, null)).toEqual({ kind: "signed-out-restart", answering: "0.60.55" });
+            stop();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("after the time allowed with nothing answering, says so and offers Reload", async () => {
+        vi.useFakeTimers();
+        try {
+            window.sessionStorage.clear();
+            clearUpgradeStarted();
+            onSrvInfo({ version: "0.60.54", serverKind: "headless" });
+            noteSrvConnectionLost();
+            const stop = startWatching(vi.fn().mockResolvedValue({ reachable: false, version: null }), 2_000);
+            await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS + 2_000);
+            expect(upgradeView(undefined, null)).toEqual({ kind: "unreachable", answering: null });
+            stop();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+describe("a page reloads itself once when the server version changes", () => {
+    beforeEach(() => {
+        window.sessionStorage.clear();
+        clearUpgradeStarted();
+        onSrvInfo({ version: UI_VERSION, serverKind: "headless" });
+    });
+    afterEach(() => {
+        clearUpgradeStarted();
+        window.sessionStorage.clear();
+        noteSrvConnectionOpened();
+    });
+
+    it("decides reload once per changed version, then mismatch instead of looping, and none when the versions agree", () => {
+        expect(versionAction(undefined, "0.60.54", null)).toBe("none");
+        expect(versionAction("0.60.54", "0.60.54", "0.60.55")).toBe("none");
+        expect(versionAction("0.60.55", "0.60.54", null)).toBe("reload");
+        expect(versionAction("0.60.55", "0.60.54", "0.60.55")).toBe("mismatch");
+        expect(versionAction("0.60.55", "0.60.54", "0.60.56")).toBe("reload");
+    });
+
+    it("reloads an open Headless page once, remembers the target, and shows a mismatch if it comes back old", () => {
+        const reload = vi.fn();
+        expect(actOnVersion("0.60.55", reload)).toBe("reload");
+        expect(reload).toHaveBeenCalledTimes(1);
+        expect(readVersionReloadAttempt()).toBe("0.60.55");
+        expect(actOnVersion("0.60.55", reload)).toBe("mismatch");
+        expect(reload).toHaveBeenCalledTimes(1);
+        onSrvInfo({ version: "0.60.55", serverKind: "headless" });
+        expect(upgradeView(undefined, null)).toEqual({ kind: "version-mismatch", server: "0.60.55" });
+        // Once the page is on the server's version again, the guard is cleared and a later upgrade reloads again.
+        onSrvInfo({ version: UI_VERSION, serverKind: "headless" });
+        expect(actOnVersion(UI_VERSION, reload)).toBe("none");
+        expect(readVersionReloadAttempt()).toBeNull();
+        expect(actOnVersion("0.60.56", reload)).toBe("reload");
+        expect(reload).toHaveBeenCalledTimes(2);
+    });
+
+    it("leaves a desktop page alone", () => {
+        onSrvInfo({ version: UI_VERSION, serverKind: "desktop" });
+        const reload = vi.fn();
+        expect(actOnVersion("0.60.55", reload)).toBe("none");
+        expect(reload).not.toHaveBeenCalled();
     });
 });
 

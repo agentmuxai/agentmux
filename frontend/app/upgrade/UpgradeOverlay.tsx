@@ -8,8 +8,8 @@
 import { createEffect, createMemo, Match, onCleanup, Switch, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { Button } from "@/app/element/ui";
-import { appUpdate, loadAppUpdate, releaseDownload } from "@/app/store/app-update";
-import { actOnServer, dismissUpgradeNote, refreshOnFreshServer, startWatching, upgradeView } from "@/app/store/headless-upgrade";
+import { appUpdate, clearStaleRestarting, loadAppUpdate, releaseDownload } from "@/app/store/app-update";
+import { actOnServer, actOnVersion, dismissUpgradeNote, refreshOnFreshServer, startWatching, upgradeView } from "@/app/store/headless-upgrade";
 import { freshSrvVersion, srvLinkDown } from "@/app/store/srv-info";
 import { getApi } from "@/util/app-api";
 import "./UpgradeOverlay.scss";
@@ -26,18 +26,36 @@ const UpgradeOverlay = (): JSX.Element => {
         const d = releaseDownload(appUpdate());
         return upgradeView(d?.state, d?.error ?? null);
     };
-    // The new version answered: reload this tab, which started the upgrade, without asking.
+    // The new version answered: reload this page without asking — the tab that started the upgrade, and any other
+    // Headless page left open across the restart.
     createEffect(() => {
         const state = releaseDownload(appUpdate())?.state;
         srvLinkDown();
-        freshSrvVersion();
-        actOnServer(state, () => getApi().reloadWindow());
+        const version = freshSrvVersion();
+        const reload = () => getApi().reloadWindow();
+        const outcome = actOnServer(state, () => actOnVersion(version, reload));
+        if (outcome?.kind !== "reload") actOnVersion(version, reload);
     });
     // A new connection's answer comes with the status the server has now, not the one the last connection left behind.
-    createEffect(() => refreshOnFreshServer(freshSrvVersion(), () => void loadAppUpdate()));
+    createEffect(() =>
+        refreshOnFreshServer(freshSrvVersion(), () => {
+            clearStaleRestarting();
+            void loadAppUpdate();
+        })
+    );
     // While the page is covered, ask the server's public route whether the new version answers, which needs no sign-in, and keep
     // the clock the cover's waiting is judged by (store/headless-upgrade.ts).
-    const covered = createMemo(() => view().kind === "upgrading" || view().kind === "signed-out" || view().kind === "stalled");
+    const covered = createMemo(() => {
+        const kind = view().kind;
+        return (
+            kind === "upgrading" ||
+            kind === "signed-out" ||
+            kind === "stalled" ||
+            kind === "reconnecting" ||
+            kind === "signed-out-restart" ||
+            kind === "unreachable"
+        );
+    });
     createEffect(() => {
         if (covered()) onCleanup(startWatching());
     });
@@ -57,8 +75,76 @@ const UpgradeOverlay = (): JSX.Element => {
         const v = view();
         return v.kind === "rolled-back" ? v : null;
     };
+    const reconnecting = () => (view().kind === "reconnecting" ? true : null);
+    const signedOutRestart = () => {
+        const v = view();
+        return v.kind === "signed-out-restart" ? v : null;
+    };
+    const unreachable = () => {
+        const v = view();
+        return v.kind === "unreachable" ? v : null;
+    };
+    const versionMismatch = () => {
+        const v = view();
+        return v.kind === "version-mismatch" ? v : null;
+    };
     return (
         <Switch>
+            <Match when={reconnecting()}>
+                <div class="headless-upgrade-overlay" role="alert" aria-live="polite">
+                    <div class="headless-upgrade-card">
+                        <div class="headless-upgrade-title">{t("reconnect.title")}</div>
+                        <div class="headless-upgrade-hint">{t("reconnect.hint")}</div>
+                    </div>
+                </div>
+            </Match>
+            <Match when={signedOutRestart()}>
+                {(v) => (
+                    <div class="headless-upgrade-overlay" role="alertdialog" aria-live="assertive">
+                        <div class="headless-upgrade-card">
+                            <div class="headless-upgrade-title">{t("reconnect.signedOut")}</div>
+                            <div class="headless-upgrade-reason">
+                                {v().answering
+                                    ? t("reconnect.signedOutAnswering", { version: v().answering as string })
+                                    : t("reconnect.signedOutUnknown")}
+                            </div>
+                            <div class="headless-upgrade-actions">
+                                <Button onClick={() => getApi().reloadWindow()}>{t("headlessUpgrade.reload")}</Button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </Match>
+            <Match when={unreachable()}>
+                {(v) => (
+                    <div class="headless-upgrade-overlay" role="alertdialog" aria-live="assertive">
+                        <div class="headless-upgrade-card">
+                            <div class="headless-upgrade-title">{t("reconnect.unreachable")}</div>
+                            <div class="headless-upgrade-reason">
+                                {v().answering
+                                    ? t("headlessUpgrade.stalledAnswering", { version: v().answering as string })
+                                    : t("headlessUpgrade.stalledSilent")}
+                            </div>
+                            <div class="headless-upgrade-actions">
+                                <Button onClick={() => getApi().reloadWindow()}>{t("headlessUpgrade.reload")}</Button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </Match>
+            <Match when={versionMismatch()}>
+                {(v) => (
+                    <div class="headless-upgrade-overlay" role="alertdialog" aria-live="assertive">
+                        <div class="headless-upgrade-card">
+                            <div class="headless-upgrade-title">{t("reconnect.versionMismatch", { version: v().server })}</div>
+                            <div class="headless-upgrade-reason">{t("reconnect.versionMismatchBody")}</div>
+                            <div class="headless-upgrade-actions">
+                                <Button onClick={() => getApi().reloadWindow()}>{t("headlessUpgrade.reload")}</Button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </Match>
             <Match when={upgrading()}>
                 {(v) => (
                     <div class="headless-upgrade-overlay" role="alert" aria-live="polite">

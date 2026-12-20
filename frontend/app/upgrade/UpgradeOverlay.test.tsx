@@ -9,11 +9,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const store = vi.hoisted(() => ({ view: null as null | (() => unknown), stop: vi.fn(), start: vi.fn() }));
 const reloadWindow = vi.hoisted(() => vi.fn());
 
-vi.mock("@/app/store/app-update", () => ({ appUpdate: () => null, loadAppUpdate: async () => {}, releaseDownload: () => undefined }));
+vi.mock("@/app/store/app-update", () => ({
+    appUpdate: () => null,
+    clearStaleRestarting: () => {},
+    loadAppUpdate: async () => {},
+    releaseDownload: () => undefined,
+}));
 vi.mock("@/app/store/srv-info", () => ({ freshSrvVersion: () => undefined, srvLinkDown: () => false }));
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ reloadWindow }) }));
 vi.mock("@/app/store/headless-upgrade", () => ({
     actOnServer: () => null,
+    actOnVersion: () => "none",
     dismissUpgradeNote: () => {},
     refreshOnFreshServer: () => {},
     upgradeView: () => store.view?.(),
@@ -74,6 +80,45 @@ describe("the upgrade overlay", () => {
         store.view = () => ({ kind: "stalled", to: "0.60.64", answering: null });
         render(() => <UpgradeOverlay />);
         expect(document.body.textContent).toContain("has not answered yet");
+        screen.getByRole("button", { name: "Reload" }).click();
+        expect(reloadWindow).toHaveBeenCalledTimes(1);
+    });
+
+    it("covers a page that did not start the upgrade while it reconnects", () => {
+        store.view = () => ({ kind: "reconnecting" });
+        render(() => <UpgradeOverlay />);
+        expect(document.body.textContent).toContain("Reconnecting to AgentMux");
+        expect(document.body.textContent).toContain("reconnects by itself");
+        expect(store.start).toHaveBeenCalledTimes(1);
+    });
+
+    it("says the page was signed out by the restart and offers Reload", () => {
+        store.view = () => ({ kind: "signed-out-restart", answering: "0.60.64" });
+        render(() => <UpgradeOverlay />);
+        expect(document.body.textContent).toContain("Signed out by the restart");
+        expect(document.body.textContent).toContain("AgentMux 0.60.64 is answering");
+        screen.getByRole("button", { name: "Reload" }).click();
+        expect(reloadWindow).toHaveBeenCalledTimes(1);
+    });
+
+    it("says the server has not answered, with what is known and Reload", () => {
+        store.view = () => ({ kind: "unreachable", answering: "0.60.64" });
+        render(() => <UpgradeOverlay />);
+        expect(document.body.textContent).toContain("AgentMux has not answered");
+        expect(document.body.textContent).toContain("answering as 0.60.64");
+        cleanup();
+        store.view = () => ({ kind: "unreachable", answering: null });
+        render(() => <UpgradeOverlay />);
+        expect(document.body.textContent).toContain("has not answered yet");
+        screen.getByRole("button", { name: "Reload" }).click();
+        expect(reloadWindow).toHaveBeenCalledTimes(1);
+    });
+
+    it("says the page is still the old version when reloading already came back old, and offers Reload", () => {
+        store.view = () => ({ kind: "version-mismatch", server: "0.60.64" });
+        render(() => <UpgradeOverlay />);
+        expect(document.body.textContent).toContain("AgentMux is now running 0.60.64");
+        expect(document.body.textContent).toContain("still the old version");
         screen.getByRole("button", { name: "Reload" }).click();
         expect(reloadWindow).toHaveBeenCalledTimes(1);
     });
