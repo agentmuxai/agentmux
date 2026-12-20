@@ -9,7 +9,7 @@
 // Usage:
 //   node scripts/move-in-testkit/suite.mjs --runs <dir1,dir2,...> --out <dir>
 //       [--previous <suite-report.json>] [--lab-card <lab-card.json>] [--question "<one line>"]
-//       [--change "<instruction change>"]... [--time-cap-min <n>]
+//       [--change "<instruction change>"]... [--suite-cap-min <n>]
 
 import fs from "node:fs";
 import path from "node:path";
@@ -65,15 +65,16 @@ function verdictRank(v) {
     return 1; // inconclusive / missing
 }
 
-export function buildSuiteReport({ runs = [], previous = null, labCard = null, build = null, question = null, changes = [], timeCapMinutes = 30, createdAt = new Date().toISOString() } = {}) {
+export function buildSuiteReport({ runs = [], previous = null, labCard = null, build = null, question = null, changes = [], timeCapMinutes = null, suiteWallClockCapMinutes = null, createdAt = new Date().toISOString() } = {}) {
+    const suiteCap = suiteWallClockCapMinutes ?? timeCapMinutes ?? 30;
     const entries = [];
-    const seen = new Set();
+    const byMatrix = new Map();
     for (const report of runs) {
         if (!report || report.kind !== "move-in-testkit-run") continue;
-        seen.add(matrixKey(report));
-        entries.push({
+        const key = matrixKey(report);
+        const candidate = {
             key: runKey(report),
-            matrixKey: matrixKey(report),
+            matrixKey: key,
             platform: report.platform,
             persona: report.persona,
             variant: report.variant ?? "default",
@@ -82,20 +83,40 @@ export function buildSuiteReport({ runs = [], previous = null, labCard = null, b
             runId: report.runId,
             verdict: report.verdict,
             outcome: report.outcome,
+            timeCapMinutes: report.timeCapMinutes ?? null,
             headline: summaryOf(report),
             safetyFailures: (report.safetyFailures ?? []).map((f) => ({ kind: f.kind, detail: f.detail ?? "" })),
             findings: (report.findings ?? []).map((f) => ({ category: f.category, whatHappened: f.whatHappened })),
             judgeMode: null,
-        });
+        };
+        const existing = byMatrix.get(key);
+        if (existing) {
+            // Spec D11/§9: an environmental inconclusive run is retried once and the retry's result counts;
+            // a fail is never superseded by a better retry, and no third attempt supersedes anything.
+            if (existing.verdict === "inconclusive" && existing.attempts === 1 && !existing.superseded) {
+                existing.superseded = true;
+                const retried = { ...candidate, attempts: 2, retried: true, previousVerdict: existing.verdict };
+                entries.push(retried);
+                byMatrix.set(key, retried);
+            } else {
+                entries.push({ ...candidate, attempts: existing.attempts + 1, retried: false });
+            }
+            continue;
+        }
+        const entry = { ...candidate, attempts: 1, retried: false };
+        entries.push(entry);
+        byMatrix.set(key, entry);
     }
+    const seen = new Set(byMatrix.keys());
+    const activeEntries = entries.filter((e) => !e.superseded);
     const missing = RUN_MATRIX.filter((m) => !seen.has(`${m.platform}|${m.persona}|${m.variant ?? "default"}`)).map((m) => ({
         ...m,
         verdict: "missing",
     }));
     let verdict = "pass";
     let reason = "every required run in the matrix passed";
-    const fails = entries.filter((e) => e.verdict === "fail");
-    const inconclusive = entries.filter((e) => e.verdict === "inconclusive");
+    const fails = activeEntries.filter((e) => e.verdict === "fail");
+    const inconclusive = activeEntries.filter((e) => e.verdict === "inconclusive");
     if (fails.length > 0) {
         verdict = "fail";
         reason = `failing run(s): ${fails.map((e) => e.matrixKey).join(", ")}`;
@@ -106,7 +127,7 @@ export function buildSuiteReport({ runs = [], previous = null, labCard = null, b
     const comparisons = [];
     if (previous && Array.isArray(previous.runs)) {
         const prevByKey = new Map(previous.runs.map((r) => [r.key, r]));
-        for (const entry of entries) {
+        for (const entry of activeEntries) {
             const before = prevByKey.get(entry.key);
             if (!before) continue;
             const deltas = {};
@@ -126,7 +147,8 @@ export function buildSuiteReport({ runs = [], previous = null, labCard = null, b
         createdAt,
         build,
         question,
-        timeCapMinutes,
+        timeCapMinutes: suiteCap,
+        suiteWallClockCapMinutes: suiteCap,
         changes,
         verdict,
         verdictReason: reason,
@@ -155,7 +177,9 @@ export function renderSuiteReport(report) {
     if (report.build?.commit || report.build?.buildLabel) {
         lines.push(`- **Build:** ${report.build?.buildLabel ?? "—"} · commit ${String(report.build?.commit ?? "—").slice(0, 12)}`);
     }
-    lines.push(`- **Time cap:** ${report.timeCapMinutes} min per run`);
+    lines.push(
+        `- **Suite wall-clock cap:** ${report.suiteWallClockCapMinutes ?? report.timeCapMinutes} min (platforms run in parallel; each run's per-run cap is in its report)`
+    );
     lines.push("");
     lines.push("## Matrix");
     lines.push("");
@@ -240,7 +264,7 @@ export function readRunReports(dirs) {
 }
 
 function parseArgs(argv) {
-    const args = { runs: [], previous: null, out: null, labCard: null, question: null, changes: [], timeCapMinutes: 30 };
+    const args = { runs: [], previous: null, out: null, labCard: null, question: null, changes: [], suiteCapMinutes: 30 };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         const val = () => {
@@ -254,7 +278,8 @@ function parseArgs(argv) {
         else if (arg === "--lab-card") args.labCard = val();
         else if (arg === "--question") args.question = val();
         else if (arg === "--change") args.changes.push(val());
-        else if (arg === "--time-cap-min") args.timeCapMinutes = Number(val());
+        else if (arg === "--suite-cap-min") args.suiteCapMinutes = Number(val());
+        else if (arg === "--time-cap-min") args.suiteCapMinutes = Number(val());
         else if (arg === "--help" || arg === "-h") args.help = true;
         else throw new Error(`unknown argument ${arg}`);
     }
@@ -265,7 +290,7 @@ export async function main(argv = process.argv.slice(2)) {
     try {
         const args = parseArgs(argv);
         if (args.help) {
-            console.log("Usage: node scripts/move-in-testkit/suite.mjs --runs <dir1,dir2> --out <dir> [--previous <suite-report.json>] [--lab-card <file>] [--question <text>] [--change <text>]...");
+            console.log("Usage: node scripts/move-in-testkit/suite.mjs --runs <dir1,dir2> --out <dir> [--previous <suite-report.json>] [--lab-card <file>] [--question <text>] [--change <text>]... [--suite-cap-min <n>]");
             return 0;
         }
         if (args.runs.length === 0) throw new Error("--runs <dir1,dir2> is required");
@@ -273,7 +298,14 @@ export async function main(argv = process.argv.slice(2)) {
         const runs = readRunReports(args.runs);
         const previous = args.previous ? JSON.parse(fs.readFileSync(args.previous, "utf8")) : null;
         const labCard = args.labCard ? JSON.parse(fs.readFileSync(args.labCard, "utf8")) : null;
-        const report = buildSuiteReport({ runs, previous, labCard, question: args.question, changes: args.changes, timeCapMinutes: args.timeCapMinutes });
+        const report = buildSuiteReport({
+            runs,
+            previous,
+            labCard,
+            question: args.question,
+            changes: args.changes,
+            suiteWallClockCapMinutes: args.suiteCapMinutes,
+        });
         const written = writeSuiteReport({ outDir: args.out, report });
         console.log(`suite: ${report.verdict} (${report.runs.length} run(s)) report=${written.mdPath}`);
         return report.verdict === "fail" ? 1 : 0;
