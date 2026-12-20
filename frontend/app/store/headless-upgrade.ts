@@ -13,7 +13,7 @@
 
 import { createSignal, untrack } from "solid-js";
 import { probeServerVersion, type Probe } from "./headless-upgrade-probe";
-import { freshSrvVersion, srvInfo, srvLinkDown, UI_VERSION } from "./srv-info";
+import { freshSrvVersion, srvInfo, srvLinkDown, srvLinkDownAt, UI_VERSION } from "./srv-info";
 
 const KEY = "amx-upgrade-started";
 /** The new server version this tab already reloaded into, so a page that comes back as the old version does not reload in a loop. */
@@ -164,13 +164,15 @@ function underwayState(state: string | undefined): boolean {
 /** How long the new version may answer the health route while this page's own connection still has not said so, before the page says
  *  it was signed out by the upgrade (a session that survives reconnects within a few seconds). */
 export const SIGNED_OUT_AFTER_MS = 8_000;
+/** How long the connection must be down before any open Headless page gets the full-page Reconnecting cover. */
+export const RECONNECT_GRACE_MS = 5_000;
 /** How long the cover waits for the new version before it says what it knows and offers Reload. */
 export const GIVE_UP_AFTER_MS = 120_000;
 /** How often the health route is asked while the cover is up. */
 const PROBE_EVERY_MS = 2_000;
 
 /** What the overlay shows; `hidden` when this tab has no upgrade to show. */
-type View =
+export type View =
     | { kind: "hidden" }
     | { kind: "upgrading"; to: string; step: "waiting" | "stopping" | "starting" | "answering"; platform: string }
     /** The new version answers but this page is not signed in to it: sign in again. */
@@ -214,10 +216,11 @@ export function viewOf(
     platform = "",
     versionMismatch: string | null = null,
     serverKind = "",
+    linkDownMs = 0,
 ): View {
     if (!s) {
         if (versionMismatch) return { kind: "version-mismatch", server: versionMismatch };
-        if (serverKind !== "headless" || !linkDown) return { kind: "hidden" };
+        if (serverKind !== "headless" || !linkDown || linkDownMs < RECONNECT_GRACE_MS) return { kind: "hidden" };
         // A page that did not start the upgrade has no note to say what version is coming: the public health route
         // tells it the server is answering while this page's own connection has not joined it.
         if (waited.answering && waited.answeringMs >= SIGNED_OUT_AFTER_MS) return { kind: "signed-out-restart", answering: waited.answering };
@@ -256,7 +259,14 @@ export function upgradeView(state: string | undefined, reason: string | null): V
         kind === "headless" && serverVersion !== undefined && versionAction(serverVersion, UI_VERSION, readVersionReloadAttempt()) === "mismatch"
             ? serverVersion
             : null;
-    return viewOf(s, outcome, state, srvLinkDown(), reason, waited, info?.platform ?? "", mismatch, kind);
+    const linkAt = srvLinkDownAt();
+    const linkDownMs = linkAt === null ? 0 : Math.max(0, now - linkAt);
+    return viewOf(s, outcome, state, srvLinkDown(), reason, waited, info?.platform ?? "", mismatch, kind, linkDownMs);
+}
+
+/** Move the clock the reconnect grace is judged by (for the timeout that wakes a page while no cover runs yet). */
+export function pulseClock(now = Date.now()): void {
+    setNowMs(now);
 }
 
 /** What one health answer changes: when the new version was first seen answering while this page's own connection has not said
@@ -314,7 +324,7 @@ export function startWatching(doProbe: () => Promise<Probe> = () => probeServerV
  * open page, so a stale "Restarting…" is replaced by what the server that answered says.
  */
 export function refreshOnFreshServer(serverVersion: string | undefined, load: () => void): void {
-    if (serverVersion !== undefined) load();
+    if (serverVersion !== undefined) untrack(load);
 }
 
 /** The person closed the "did not start" note. */

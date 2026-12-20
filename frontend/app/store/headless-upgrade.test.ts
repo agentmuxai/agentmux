@@ -4,7 +4,9 @@
 //
 // The tab that started a Headless upgrade: when it reloads, when it says the new version did not start, and what it shows.
 
+import { createEffect, createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { acceptAppUpdate, appUpdate, clearStaleRestarting, type AppUpdateStatus } from "./app-update";
 import {
     actOnServer,
     actOnVersion,
@@ -12,6 +14,7 @@ import {
     nextPhase,
     noteUpgradeStarted,
     outcomeOf,
+    pulseClock,
     readVersionReloadAttempt,
     refreshOnFreshServer,
     stepOf,
@@ -20,7 +23,7 @@ import {
     viewOf,
     type Started,
 } from "./headless-upgrade";
-import { GIVE_UP_AFTER_MS, SIGNED_OUT_AFTER_MS, noteProbe, startWatching } from "./headless-upgrade";
+import { GIVE_UP_AFTER_MS, RECONNECT_GRACE_MS, SIGNED_OUT_AFTER_MS, noteProbe, startWatching } from "./headless-upgrade";
 import { versionFrom, probeServerVersion } from "./headless-upgrade-probe";
 import { UI_VERSION, freshSrvVersion, noteSrvConnectionLost, noteSrvConnectionOpened, onSrvInfo } from "./srv-info";
 
@@ -167,6 +170,43 @@ describe("the note this tab keeps, over a whole upgrade", () => {
         expect(load).toHaveBeenCalledTimes(2);
     });
 
+    it("does not tie the fresh-connection effect to appUpdate when it clears a stale restarting status", async () => {
+        const restarting = {
+            state: "available",
+            current: "0.60.88",
+            latest: "0.60.89",
+            url: "https://github.com/agentmuxai/agentmux/releases/tag/v0.60.89",
+            checked_ms: 1,
+            install: "headless-user",
+            can_download: true,
+            download: { version: "0.60.89", state: "restarting", received: 0, total: 0, waiting_for: 0, stopping: [] },
+        } as AppUpdateStatus;
+        acceptAppUpdate(restarting);
+        const [version, setVersion] = createSignal<string | undefined>(undefined);
+        let loads = 0;
+        const dispose = createRoot((dispose) => {
+            createEffect(() => {
+                refreshOnFreshServer(version(), () => {
+                    clearStaleRestarting();
+                    loads++;
+                });
+            });
+            return dispose;
+        });
+        await Promise.resolve();
+        setVersion("0.60.89");
+        await Promise.resolve();
+        expect(loads).toBe(1);
+        expect(appUpdate()).toBeNull();
+        // A later status on a live connection must not re-run the effect and clear it again.
+        acceptAppUpdate(restarting);
+        await Promise.resolve();
+        expect(loads).toBe(1);
+        expect(appUpdate()?.download?.state).toBe("restarting");
+        dispose();
+        clearStaleRestarting();
+    });
+
     it("is not fooled by a connection that drops and returns while agents are still waited for", () => {
         const reload = vi.fn();
         onSrvInfo({ version: "0.60.54" });
@@ -294,28 +334,37 @@ describe("a page left open across a Headless restart, that did not start the upg
         answering: null,
         ...over,
     });
+    const pastGrace = (over: Partial<{ coverMs: number; answeringMs: number; answering: string | null }> = {}) =>
+        waited({ coverMs: RECONNECT_GRACE_MS, ...over });
+
+    it("does not cover a working page for a short drop, and says reconnecting once past the grace", () => {
+        expect(viewOf(null, null, undefined, true, null, waited(), "", null, "headless", RECONNECT_GRACE_MS - 1)).toEqual({ kind: "hidden" });
+        expect(viewOf(null, null, undefined, true, null, waited(), "", null, "headless", RECONNECT_GRACE_MS)).toEqual({ kind: "reconnecting" });
+    });
 
     it("says it is reconnecting while the server is given time to answer", () => {
-        expect(viewOf(null, null, undefined, true, null, waited(), "", null, "headless")).toEqual({ kind: "reconnecting" });
+        expect(viewOf(null, null, undefined, true, null, pastGrace(), "", null, "headless", RECONNECT_GRACE_MS)).toEqual({ kind: "reconnecting" });
     });
 
     it("leaves a desktop page and a live connection alone", () => {
-        expect(viewOf(null, null, undefined, true, null, waited(), "", null, "desktop")).toEqual({ kind: "hidden" });
-        expect(viewOf(null, null, undefined, false, null, waited(), "", null, "headless")).toEqual({ kind: "hidden" });
+        expect(viewOf(null, null, undefined, true, null, pastGrace(), "", null, "desktop", RECONNECT_GRACE_MS)).toEqual({ kind: "hidden" });
+        expect(viewOf(null, null, undefined, false, null, waited(), "", null, "headless", RECONNECT_GRACE_MS)).toEqual({ kind: "hidden" });
     });
 
     it("says it was signed out when the server answers its public route for a while and this page has not joined it", () => {
-        expect(viewOf(null, null, undefined, true, null, waited({ answering: "0.60.55", answeringMs: SIGNED_OUT_AFTER_MS - 1 }), "", null, "headless")).toEqual({ kind: "reconnecting" });
-        expect(viewOf(null, null, undefined, true, null, waited({ answering: "0.60.55", answeringMs: SIGNED_OUT_AFTER_MS }), "", null, "headless")).toEqual({
+        expect(viewOf(null, null, undefined, true, null, pastGrace({ answering: "0.60.55", answeringMs: SIGNED_OUT_AFTER_MS - 1 }), "", null, "headless", RECONNECT_GRACE_MS)).toEqual({
+            kind: "reconnecting",
+        });
+        expect(viewOf(null, null, undefined, true, null, pastGrace({ answering: "0.60.55", answeringMs: SIGNED_OUT_AFTER_MS }), "", null, "headless", RECONNECT_GRACE_MS)).toEqual({
             kind: "signed-out-restart",
             answering: "0.60.55",
         });
     });
 
     it("never waits for ever: after the time allowed it says what it knows, with Reload", () => {
-        expect(viewOf(null, null, undefined, true, null, waited({ coverMs: GIVE_UP_AFTER_MS - 1 }), "", null, "headless")).toEqual({ kind: "reconnecting" });
-        expect(viewOf(null, null, undefined, true, null, waited({ coverMs: GIVE_UP_AFTER_MS }), "", null, "headless")).toEqual({ kind: "unreachable", answering: null });
-        expect(viewOf(null, null, undefined, true, null, waited({ coverMs: GIVE_UP_AFTER_MS, answering: "0.60.55" }), "", null, "headless")).toEqual({
+        expect(viewOf(null, null, undefined, true, null, pastGrace({ coverMs: GIVE_UP_AFTER_MS - 1 }), "", null, "headless", RECONNECT_GRACE_MS)).toEqual({ kind: "reconnecting" });
+        expect(viewOf(null, null, undefined, true, null, pastGrace({ coverMs: GIVE_UP_AFTER_MS }), "", null, "headless", RECONNECT_GRACE_MS)).toEqual({ kind: "unreachable", answering: null });
+        expect(viewOf(null, null, undefined, true, null, pastGrace({ coverMs: GIVE_UP_AFTER_MS, answering: "0.60.55" }), "", null, "headless", RECONNECT_GRACE_MS)).toEqual({
             kind: "unreachable",
             answering: "0.60.55",
         });
@@ -323,6 +372,24 @@ describe("a page left open across a Headless restart, that did not start the upg
 
     it("shows the version mismatch instead of looping when reloading already came back as the old page", () => {
         expect(viewOf(null, null, undefined, false, null, waited(), "", "0.60.55", "headless")).toEqual({ kind: "version-mismatch", server: "0.60.55" });
+    });
+
+    it("waits for the grace before the reconnecting cover on the live view too", () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(1_000_000);
+            window.sessionStorage.clear();
+            clearUpgradeStarted();
+            onSrvInfo({ version: "0.60.54", serverKind: "headless" });
+            noteSrvConnectionLost();
+            pulseClock(Date.now() + RECONNECT_GRACE_MS - 1);
+            expect(upgradeView(undefined, null)).toEqual({ kind: "hidden" });
+            pulseClock(Date.now() + RECONNECT_GRACE_MS);
+            expect(upgradeView(undefined, null)).toEqual({ kind: "reconnecting" });
+        } finally {
+            vi.useRealTimers();
+            noteSrvConnectionOpened();
+        }
     });
 
     it("probes the public route and turns signed out after the new version answers while the connection stays down", async () => {
@@ -335,8 +402,10 @@ describe("a page left open across a Headless restart, that did not start the upg
             const probe = vi.fn().mockResolvedValue({ reachable: true, version: "0.60.55" });
             const stop = startWatching(probe, 2_000);
             await vi.advanceTimersByTimeAsync(0);
+            expect(upgradeView(undefined, null)).toEqual({ kind: "hidden" });
+            await vi.advanceTimersByTimeAsync(RECONNECT_GRACE_MS + 1_000);
             expect(upgradeView(undefined, null)).toEqual({ kind: "reconnecting" });
-            await vi.advanceTimersByTimeAsync(SIGNED_OUT_AFTER_MS + 2_000);
+            await vi.advanceTimersByTimeAsync(SIGNED_OUT_AFTER_MS);
             expect(upgradeView(undefined, null)).toEqual({ kind: "signed-out-restart", answering: "0.60.55" });
             stop();
         } finally {

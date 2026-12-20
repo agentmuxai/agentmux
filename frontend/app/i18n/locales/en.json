@@ -1948,7 +1948,7 @@
     "headlessUpgrade.reload": "Reload",
     "reconnect.title": "Reconnecting to AgentMux…",
     "reconnect.hint": "This page reconnects by itself when the server answers.",
-    "reconnect.signedOut": "You were signed out",
+    "reconnect.signedOut": "This page is no longer signed in",
     "reconnect.signedOutAnswering": "AgentMux {{version}} is answering, but this page is no longer signed in. Reload to sign in again.",
     "reconnect.signedOutUnknown": "AgentMux is answering, but this page is no longer signed in. Reload to sign in again.",
     "reconnect.unreachable": "AgentMux has not answered",

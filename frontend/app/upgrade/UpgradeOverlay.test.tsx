@@ -21,6 +21,8 @@ vi.mock("@/app/store/headless-upgrade", () => ({
     actOnServer: () => null,
     actOnVersion: () => "none",
     dismissUpgradeNote: () => {},
+    pulseClock: () => {},
+    RECONNECT_GRACE_MS: 5_000,
     refreshOnFreshServer: () => {},
     upgradeView: () => store.view?.(),
     startWatching: () => {
@@ -92,10 +94,10 @@ describe("the upgrade overlay", () => {
         expect(store.start).toHaveBeenCalledTimes(1);
     });
 
-    it("says the page was signed out and offers Reload", () => {
+    it("says the page is no longer signed in and offers Reload", () => {
         store.view = () => ({ kind: "signed-out-restart", answering: "0.60.64" });
         render(() => <UpgradeOverlay />);
-        expect(document.body.textContent).toContain("You were signed out");
+        expect(document.body.textContent).toContain("This page is no longer signed in");
         expect(document.body.textContent).toContain("AgentMux 0.60.64 is answering");
         screen.getByRole("button", { name: "Reload" }).click();
         expect(reloadWindow).toHaveBeenCalledTimes(1);
