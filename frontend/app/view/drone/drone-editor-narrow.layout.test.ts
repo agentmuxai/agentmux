@@ -5,8 +5,8 @@
  * The Drone editor in a narrow pane, measured in a real browser. At 200% the bar and the trigger
  * strip are CSS-zoomed and wrap, and the stage used to be overflow: hidden with no floor, so the
  * strip and the canvas were cut off with no way to scroll to them. The editor scrolls and the
- * stage keeps a floor. The strip is not height-capped, so it has no inner vertical scroller.
- * A pane of 370px and up at 100% keeps the strip on one line and does not scroll.
+ * stage keeps a floor and grows with the strip, so the editor pane is the only scroller. The strip
+ * is not height-capped. A pane of 370px and up at 100% keeps the strip on one line and does not scroll.
  *
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
@@ -83,6 +83,17 @@ const reveal = (el) => {
     }
   }
 };
+// The pane is the scroller that has to reach the canvas. An inner stage scroller does not count:
+// on macOS that scroller shrank to the stage floor and the rest stayed clipped.
+const revealIn = (scroller, el) => {
+  scroller.scrollTop = 0;
+  for (let i = 0; i < 4; i++) {
+    const er = el.getBoundingClientRect();
+    const pr = scroller.getBoundingClientRect();
+    if (er.top < pr.top) scroller.scrollTop -= pr.top - er.top;
+    else if (er.bottom > pr.bottom) scroller.scrollTop += er.bottom - pr.bottom;
+  }
+};
 const seen = (el) => {
   let r = el.getBoundingClientRect();
   let box = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
@@ -109,6 +120,10 @@ for (const pane of document.querySelectorAll(".case")) {
   const lastSeen = seen(last);
   reveal(canvas);
   const canvasSeen = seen(canvas);
+  revealIn(editor, last);
+  const editorLastSeen = seen(last);
+  revealIn(editor, canvas);
+  const editorCanvasSeen = seen(canvas);
   result[pane.id] = {
     editorOverflow: getComputedStyle(editor).overflowY,
     stageOverflow: getComputedStyle(stage).overflowY,
@@ -119,7 +134,7 @@ for (const pane of document.querySelectorAll(".case")) {
     triggerH: trigger.getBoundingClientRect().height,
     stageH: stage.getBoundingClientRect().height,
     canvasH: canvas.getBoundingClientRect().height,
-    triggerSeen, lastSeen, canvasSeen,
+    triggerSeen, lastSeen, canvasSeen, editorLastSeen, editorCanvasSeen,
     pastPane: Math.max(0, trigger.getBoundingClientRect().right - paneBox.right, canvas.getBoundingClientRect().right - paneBox.right, kind.getBoundingClientRect().right - paneBox.right),
   };
 }
@@ -145,6 +160,8 @@ interface Measured {
     triggerSeen: Seen;
     lastSeen: Seen;
     canvasSeen: Seen;
+    editorLastSeen: Seen;
+    editorCanvasSeen: Seen;
     pastPane: number;
 }
 
@@ -179,14 +196,16 @@ describe.skipIf(!BROWSER)("Drone editor in a narrow pane", () => {
         it(`keeps the whole trigger and the canvas reachable at ${c.width}×${c.height}px / ${c.zoom * 100}%`, () => {
             const m = measured[c.id];
             expect(m.editorOverflow, JSON.stringify(m)).toBe("auto");
-            expect(m.stageOverflow, JSON.stringify(m)).toBe("auto");
+            expect(m.stageOverflow, JSON.stringify(m)).toBe("visible");
             expect(m.editorClientH, JSON.stringify(m)).toBeGreaterThan(100);
-            // No inner scroller on the strip: the editor scroll is what reaches a later row.
+            expect(m.stageSlack, JSON.stringify(m)).toBeLessThanOrEqual(1);
+            // The stage box includes the strip and the canvas. A 12rem floor alone clips both.
+            expect(m.stageH, JSON.stringify(m)).toBeGreaterThanOrEqual(m.triggerH + m.canvasH - 4);
             expect(m.triggerSlack, JSON.stringify(m)).toBeLessThanOrEqual(1);
             expect(m.triggerH, JSON.stringify(m)).toBeGreaterThan(56);
             expect(m.canvasH, JSON.stringify(m)).toBeGreaterThanOrEqual(48);
-            expect(m.lastSeen.height, JSON.stringify(m)).toBeGreaterThanOrEqual(m.lastSeen.fullH - 2);
-            expect(m.canvasSeen.height, JSON.stringify(m)).toBeGreaterThanOrEqual(40);
+            expect(m.editorLastSeen.height, JSON.stringify(m)).toBeGreaterThanOrEqual(m.editorLastSeen.fullH - 2);
+            expect(m.editorCanvasSeen.height, JSON.stringify(m)).toBeGreaterThanOrEqual(m.canvasH - 2);
             expect(m.pastPane, JSON.stringify(m)).toBeLessThanOrEqual(1);
         });
     }

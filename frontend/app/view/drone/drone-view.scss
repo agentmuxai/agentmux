@@ -51,6 +51,11 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    // Width container for the trigger strip (one line from 340px up). It stays off the scroller:
+    // a size container on the scrolling pane makes WebKit shrink the stage to its floor and clip
+    // the rest, so the editor's scroll range never reaches the canvas.
+    container-type: inline-size;
+    container-name: drone-editor;
 
     &.is-hidden {
         display: none;
@@ -70,11 +75,6 @@
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
-    // Named so the trigger strip can stay one line on a normal pane and wrap only when this
-    // column is narrow. The query does not change the pane's size: its width already comes from
-    // the parent, and its height stays the pane's height.
-    container-type: inline-size;
-    container-name: drone-editor;
 }
 
 // The Jobs view: its own named inline-size container so the editor's @container rule still
@@ -243,17 +243,16 @@
 
 // ── Stage: everything below the bar is canvas ─────────────────────────
 
-// min-height 0 let a tall bar shrink the stage to nothing, and overflow hidden then cut the trigger
-// strip and the canvas off with no way to scroll to them. The floor keeps both a real box. The stage
-// scrolls when the strip and the canvas floor together are taller than the room under the bar.
+// The stage grows with the strip and the canvas, and it does not shrink below them. The editor pane
+// is the scroller. A nested scroller here shrank to the 12rem floor on macOS, and the pane's scroll
+// range stopped at that floor, so the rest of the strip and the canvas could not be reached.
 .drone-stage {
     position: relative;
     display: flex;
     flex-direction: column;
-    flex: 1;
+    flex: 1 0 auto;
     min-height: 12rem;
-    overflow-x: hidden;
-    overflow-y: auto;
+    overflow: visible;
     background: color-mix(in srgb, var(--main-text-color) 2%, var(--main-bg-color));
     background-image: radial-gradient(
         circle,
